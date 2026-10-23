@@ -309,6 +309,57 @@ export interface CloudRunSummary {
   creditsUsed: number | null;
 }
 
+export const CLOUD_RUN_SNAPSHOT_TIMEOUT_MS = 20_000;
+
+/** A monitoring failure does not establish the outcome of the actual run. */
+export class CloudRunPollingError extends Error {
+  constructor(readonly kind: 'timeout' | 'http' | 'invalid-response' | 'network' | 'aborted', readonly status?: number) {
+    super(kind === 'http' ? `Cloud status check failed (${status}).` : `Cloud status check ${kind}.`);
+    this.name = 'CloudRunPollingError';
+  }
+}
+
+/** Bound only active-run monitoring, including body parsing and non-abortable hosts. */
+export async function getCloudRunForPolling(runId: string, signal: AbortSignal): Promise<CloudRunSnapshot> {
+  if (signal.aborted) throw new CloudRunPollingError('aborted');
+  const controller = new AbortController();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let rejectAborted: (error: CloudRunPollingError) => void = () => undefined;
+  const aborted = new Promise<never>((_, reject) => { rejectAborted = reject; });
+  const onAbort = () => {
+    rejectAborted(new CloudRunPollingError('aborted'));
+    controller.abort();
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+  const request = (async () => {
+    const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}`, { signal: controller.signal });
+    if (!response.ok) throw new CloudRunPollingError('http', response.status);
+    let value: unknown;
+    try { value = await response.json(); } catch { throw new CloudRunPollingError('invalid-response'); }
+    const snapshot = value as CloudRunSnapshot | null;
+    if (!snapshot || typeof snapshot !== 'object' || snapshot.id !== runId || typeof snapshot.logs !== 'string'
+      || !['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(snapshot.status)) {
+      throw new CloudRunPollingError('invalid-response');
+    }
+    return { ...snapshot, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
+  })();
+  try {
+    // Promise.race observes late rejection/settlement without adopting old data.
+    return await Promise.race([request, aborted, new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => {
+        reject(new CloudRunPollingError('timeout'));
+        controller.abort();
+      }, CLOUD_RUN_SNAPSHOT_TIMEOUT_MS);
+    })]);
+  } catch (error) {
+    if (error instanceof CloudRunPollingError) throw error;
+    throw new CloudRunPollingError('network');
+  } finally {
+    clearTimeout(deadline);
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /** Bounded, team-scoped metadata for restoring the editor's cloud run drawer. */
 export async function listCloudRunSummaries(): Promise<CloudRunSummary[]> {
   const summaries = await call<CloudRunSummary[]>('/runs?view=summary');

@@ -216,6 +216,19 @@ function QueueRunCard({
           {progress.pending > 0 && <span>{t('console.pendingCount', { count: progress.pending })}</span>}
           {progress.failed > 0 && <span className="queue-run-error">{t('console.failedCount', { count: progress.failed })}</span>}
         </div>
+        {run.options?.cloud === true && run.cloud_monitoring_warning && (
+          <div style={{ color: 'var(--text)', fontSize: 11, overflowWrap: 'anywhere' }}>
+            <div role="status">{run.cloud_monitoring_warning.message}</div>
+            {run.cloud_monitoring_warning.last_successful_check_at && (
+              <div>
+                {t('console.lastCloudStatusCheck', { defaultValue: 'Last successful status check:' })}{' '}
+                <time dateTime={run.cloud_monitoring_warning.last_successful_check_at}>
+                  {new Date(run.cloud_monitoring_warning.last_successful_check_at).toLocaleString()}
+                </time>
+              </div>
+            )}
+          </div>
+        )}
       </div>
       <div className="queue-run-actions">
         {onMoveRun && run.options?.cloud !== true && (

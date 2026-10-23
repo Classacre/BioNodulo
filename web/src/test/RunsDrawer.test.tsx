@@ -113,6 +113,31 @@ describe('RunsDrawer', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('shows cloud monitoring warnings visibly without turning the queued run into a failure', async () => {
+    const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
+    const onCancelRun = vi.fn();
+    const run = runRecord({ run_id: 'delayed-cloud', status: 'pending', options: { cloud: true },
+      workflow_name: 'Waiting example', cloud_monitoring_warning: {
+        kind: 'startup-delayed', message: 'No worker progress received. Last confirmed status: Queued.',
+        last_successful_check_at: '2026-10-23T05:39:35Z',
+      } });
+    const { rerender } = render(<Provider><RunsDrawer open queue={[run]} history={[]} onClose={() => undefined} onCancelRun={onCancelRun} /></Provider>);
+    expect(screen.getByRole('status')).toHaveTextContent('No worker progress received');
+    expect(screen.getByRole('status').querySelector('time')).toBeNull();
+    expect(screen.getByText('Waiting example').closest('.queue-run-card')?.querySelector('time')).toHaveAttribute('dateTime', '2026-10-23T05:39:35Z');
+    expect(screen.getByText('Waiting example').closest('.queue-run-card')).toHaveClass('is-pending');
+    expect(onCancelRun).not.toHaveBeenCalled();
+    const announcement = screen.getByRole('status').textContent;
+    rerender(<Provider><RunsDrawer open queue={[{ ...run, cloud_monitoring_warning: {
+      ...run.cloud_monitoring_warning!, last_successful_check_at: '2026-10-23T05:40:35Z',
+    } }]} history={[]} onClose={() => undefined} /></Provider>);
+    expect(screen.getByRole('status')).toHaveTextContent(announcement!);
+    expect(screen.getByRole('status').querySelector('time')).toBeNull();
+    expect(screen.getByText('Waiting example').closest('.queue-run-card')?.querySelector('time')).toHaveAttribute('dateTime', '2026-10-23T05:40:35Z');
+    rerender(<Provider><RunsDrawer open queue={[{ ...run, cloud_monitoring_warning: undefined }]} history={[]} onClose={() => undefined} /></Provider>);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('shows committed cloud outputs and obtains a fresh verified link through the MCP host', async () => {
     const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
     const openLink = vi.fn().mockResolvedValue(undefined);

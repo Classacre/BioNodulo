@@ -128,7 +128,7 @@ import { recoverAndReprompt } from './collab/collabAuthRecovery';
 import { setCollabRemoteBase } from './collab/remoteBase';
 import { defaultsFor, valuesFromUnknownRecord } from './utils';
 import { apiGet, apiGetText, apiPost, apiDelete, ApiError } from './api/client';
-import { cancelCloudRun, getCloudRun, getCloudCredits, getCloudOutputPreview, type CloudRunInputs } from './api/website';
+import { cancelCloudRun, getCloudRun, getCloudRunForPolling, getCloudCredits, getCloudOutputPreview, type CloudRunInputs } from './api/website';
 import { createCloudWorkflow, saveCloudWorkflow, listCloudRunSummaries, CloudRunSubmissionError, type CloudRunSummary } from './api/website';
 import {
   mapCloudRunStatus,
@@ -1937,44 +1937,86 @@ export default function App() {
     let lastLen = 0;
     let stopped = false;
     let stopPolling: (() => void) | null = null;
-    // Provisioning heartbeat. A fresh run sits in `queued` with empty logs
-    // until the worker boots and its first progress callback lands — one to
-    // three minutes of silence that read as "stuck". Narrate that phase and
-    // keep a 30s cadence until the first real log line arrives.
-    const submittedAt = context.start_time ? Date.parse(context.start_time) || Date.now() : Date.now();
+    const pollingController = new AbortController();
+    // Empty logs only establish that no worker progress was received. They
+    // cannot prove a VM is provisioning or that a stalled run has failed.
+    let submittedAt = context.start_time ? Date.parse(context.start_time) || Date.now() : Date.now();
     let announcedProvisioning = false;
     let lastHeartbeatAt = 0;
+    let consecutiveFailures = 0;
+    let unavailableAnnounced = false;
+    let startupDelayAnnounced = false;
+    let lastSuccessfulCheckAt: string | undefined;
     const formatElapsed = () => {
       const seconds = Math.max(0, Math.round((Date.now() - submittedAt) / 1000));
       return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
     };
-    const lifecycleLog = (message: string) => {
+    const lifecycleLog = (message: string, level: 'info' | 'warn' = 'info') => {
       addLog({
         run_id: runId,
         node_id: 'cloud',
-        level: 'info',
+        level,
         message,
         timestamp: new Date().toISOString(),
       });
     };
     const tick = async () => {
       if (stopped) return;
-      const snap = await getCloudRun(runId);
+      let snap: Awaited<ReturnType<typeof getCloudRunForPolling>>;
+      try {
+        snap = await getCloudRunForPolling(runId, pollingController.signal);
+      } catch {
+        if (stopped || generation !== cloudRunPollGeneration.current) return;
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 3) {
+          const message = t('console.actions.cloudStatusUnavailable', {
+            defaultValue: 'Cloud status updates are unavailable after repeated checks. The run status is unconfirmed; we will keep checking. Avoid starting a duplicate run.',
+          });
+          updateRun(runId, { cloud_monitoring_warning: {
+            kind: 'updates-unavailable', message, last_successful_check_at: lastSuccessfulCheckAt,
+          } });
+          if (!unavailableAnnounced) lifecycleLog(message, 'warn');
+          unavailableAnnounced = true;
+        }
+        return;
+      }
       if (stopped || generation !== cloudRunPollGeneration.current) return;
       if (snap) {
+        const recovered = unavailableAnnounced;
+        consecutiveFailures = 0;
+        unavailableAnnounced = false;
+        lastSuccessfulCheckAt = new Date().toISOString();
+        const serverCreatedAt = snap.createdAt ? Date.parse(snap.createdAt) : NaN;
+        if (Number.isFinite(serverCreatedAt)) submittedAt = serverCreatedAt;
         workflowId = snap.workflowId || workflowId;
-        const hasLogs = typeof snap.logs === 'string' && snap.logs.length > 0;
-        if (!hasLogs && !isTerminalCloudStatus(snap.status)) {
+        const hasLogs = typeof snap.logs === 'string' && snap.logs.trim().length > 0;
+        const delayedStartup = snap.status === 'queued' && !hasLogs && Date.now() - submittedAt >= 10 * 60_000;
+        if (recovered) lifecycleLog(t('console.actions.cloudStatusRecovered', {
+          defaultValue: 'Cloud status updates have resumed. Latest server status: {{status}}.', status: snap.status,
+        }));
+        if (delayedStartup) {
+          const message = t('console.actions.cloudStartupDelayed', {
+            defaultValue: 'Cloud startup has exceeded 10 minutes without a worker progress update. Last confirmed status: Queued. We are still checking; avoid starting a duplicate run.',
+          });
+          updateRun(runId, { cloud_monitoring_warning: {
+            kind: 'startup-delayed', message, last_successful_check_at: lastSuccessfulCheckAt,
+          } });
+          if (!startupDelayAnnounced) lifecycleLog(message, 'warn');
+          startupDelayAnnounced = true;
+        } else {
+          updateRun(runId, { cloud_monitoring_warning: undefined });
+        }
+        if (!hasLogs && !isTerminalCloudStatus(snap.status) && !delayedStartup) {
           if (!announcedProvisioning) {
             announcedProvisioning = true;
             lastHeartbeatAt = Date.now();
-            lifecycleLog(t('console.actions.cloudRunProvisioning', {
-              defaultValue: 'Cloud runner queued — provisioning a machine and starting the engine. A warm machine starts in 1–3 minutes; a cold start can take up to ~5 minutes. Live progress streams here as soon as the runner is up.',
+            lifecycleLog(t('console.actions.cloudRunAwaitingProgress', {
+              defaultValue: 'Cloud run accepted. Waiting for the first worker progress update; startup can take several minutes.',
             }));
           } else if (Date.now() - lastHeartbeatAt >= 30_000) {
             lastHeartbeatAt = Date.now();
-            lifecycleLog(t('console.actions.cloudRunProvisioningWait', {
-              defaultValue: 'Still provisioning the cloud runner… ({{elapsed}} elapsed)',
+            lifecycleLog(t('console.actions.cloudRunAwaitingProgressWait', {
+              defaultValue: 'Waiting for the first cloud worker progress update… ({{elapsed}} elapsed)',
               elapsed: formatElapsed(),
             }));
           }
@@ -2080,7 +2122,7 @@ export default function App() {
         }
       }
     };
-    cloudRunPollers.current.set(runId, () => { stopped = true; stopPolling?.(); });
+    cloudRunPollers.current.set(runId, () => { stopped = true; pollingController.abort(); stopPolling?.(); });
     stopPolling = startVisibilityAwarePolling(
       tick,
       CLOUD_RUN_POLL_VISIBLE_MS,

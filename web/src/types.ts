@@ -239,6 +239,12 @@ export interface RunRecord {
   end_time?: string;
   options?: Record<string, unknown>;
   error?: string;
+  /** Monitoring feedback only; never an inferred execution failure. */
+  cloud_monitoring_warning?: {
+    kind: 'startup-delayed' | 'updates-unavailable';
+    message: string;
+    last_successful_check_at?: string;
+  };
   /** Committed cloud outputs returned by the verified run-output endpoint. */
   cloud_outputs?: CloudRunOutput[];
   /** Only IDs, types and edges captured at submission or a verified executed artifact. */
