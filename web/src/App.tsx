@@ -154,7 +154,6 @@ import {
 import InviteDialog from './collab/InviteDialog';
 const OpenWorkflowModal = lazy(() => import('./components/modals/OpenWorkflowModal'));
 import { safeValidateHostStatus } from './api/validators';
-import { instantiateBlueprint } from './state/subgraphLibrary';
 import { getLocalTemplateWorkflow, isCuratedTemplateInputArtifact } from './localTemplates';
 import {
   computeSpecAtom,
@@ -3413,7 +3412,7 @@ export default function App() {
         />
       ));
     }
-    if (tab === 'environments') return wrap('environments', <EnvironmentPanel onClose={() => closePanel(tab)} currentWorkflow={activeWorkflow} />);
+    if (tab === 'environments') return wrap('environments', <EnvironmentPanel onClose={() => closePanel(tab)} />);
     if (tab === 'runtimeArtifacts') return wrap('runtimeArtifacts', (
       <RuntimeArtifactsPanel
         onClose={() => closePanel(tab)}
@@ -3471,12 +3470,6 @@ export default function App() {
               ui: { title: meta.display_name },
             };
             handleNodesChange([...activeWorkflowRef.current.nodes, newNode]);
-            pushHistory();
-            if (closeLibraryAfterAdd) closePanel(tab);
-          }}
-          onAddBlueprint={(bp) => {
-            const newNode = instantiateBlueprint(bp, newNodePosition());
-            handleNodesChange([...activeWorkflow.nodes, newNode]);
             pushHistory();
             if (closeLibraryAfterAdd) closePanel(tab);
           }}

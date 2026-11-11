@@ -1,13 +1,8 @@
 // Snippet library: a flat copy of one or more nodes + their interconnecting
-// edges captured under a name. Unlike subgraph blueprints (which collapse a
-// selection into one composite node), a snippet stamps the original nodes
-// back onto the canvas with fresh ids — useful for "I want this exact 4-node
-// QC sub-pipeline somewhere else in the workflow."
-//
-// Storage shape is intentionally similar to subgraphLibrary so the two can
-// share UI conventions, but kept as a separate file because the semantics
-// (flat paste vs collapsed encapsulation) are different enough that mixing
-// them in one store would lead to surprising behaviour.
+// edges captured under a name. Unlike a subgraph (which collapses a selection
+// into one composite node), a snippet stamps the original nodes back onto the
+// canvas with fresh ids — useful for "I want this exact 4-node QC
+// sub-pipeline somewhere else in the workflow."
 
 import type { WorkflowNode, WorkflowEdge } from '../types';
 import { browserStorageKey, LOCAL_BROWSER_STORAGE_SCOPE, type BrowserStorageScope } from '../utils/browserStorageScope';

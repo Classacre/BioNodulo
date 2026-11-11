@@ -15,7 +15,6 @@ import {
 import Icon from '../ui/Icon';
 import { SkeletonList } from '../ui/Skeleton';
 import { Spinner } from '../ui';
-import { deleteBlueprint, listBlueprints, subscribeBlueprints, type SubgraphBlueprint } from '../../state/subgraphLibrary';
 
 const BiotoolsRegistryPanel = lazy(() => import('./BiotoolsRegistryPanel'));
 const ToolAtlas = lazy(() => import('../modals/ToolAtlas'));
@@ -27,7 +26,6 @@ interface NodeLibraryPanelProps {
   onRetry?: () => void;
   onAddNode: (meta: NodeMetadata) => void;
   onAddGeneratedNode: (nodeId: string) => Promise<void>;
-  onAddBlueprint?: (blueprint: SubgraphBlueprint) => void;
   onClose: () => void;
 }
 
@@ -241,7 +239,7 @@ function NodeLibraryResult({
   );
 }
 
-export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, onAddNode, onAddGeneratedNode, onAddBlueprint, onClose }: NodeLibraryPanelProps) {
+export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, onAddNode, onAddGeneratedNode, onClose }: NodeLibraryPanelProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [showAtlas, setShowAtlas] = useState(false);
@@ -256,17 +254,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
       .catch(() => { /* The registry panel owns its retry and error state. */ });
     return () => controller.abort();
   }, []);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set(['Input', 'Quality Control', 'Subgraphs']));
-  const [blueprints, setBlueprints] = useState<SubgraphBlueprint[]>(() => listBlueprints());
-  useEffect(() => {
-    const unsubscribe = subscribeBlueprints(() => setBlueprints(listBlueprints()));
-    return unsubscribe;
-  }, []);
-  const filteredBlueprints = useMemo(() => {
-    if (!query.trim()) return blueprints;
-    const q = query.toLowerCase();
-    return blueprints.filter(bp => bp.name.toLowerCase().includes(q) || (bp.description ?? '').toLowerCase().includes(q));
-  }, [blueprints, query]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set(['Input', 'Quality Control']));
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
 
   // Active category filters: chips above the search input that narrow the
@@ -478,63 +466,6 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
             <div className="node-search-group" style={{ padding: '8px 12px' }}>
               <SkeletonList count={6} rowHeight={18} widths={['65%', '90%', '40%', '75%', '85%', '55%']} />
             </div>
-          )}
-          {filteredBlueprints.length > 0 && onAddBlueprint && (
-            <section className="node-search-group">
-              <button
-                type="button"
-                className="node-category-toggle"
-                onClick={() => toggle('Subgraphs')}
-                title={expanded.has('Subgraphs')
-                  ? t('nodeLibrary.collapseGroup', { label: t('nodeLibrary.subgraphs') })
-                  : t('nodeLibrary.expandGroup', { label: t('nodeLibrary.subgraphs') })}
-              >
-                <Icon name={expanded.has('Subgraphs') ? 'chevronDown' : 'chevronRight'} size={12} />
-                <span>{t('nodeLibrary.subgraphs')}</span>
-                <span className="node-category-count">{filteredBlueprints.length}</span>
-              </button>
-              {expanded.has('Subgraphs') && (
-                <div className="node-result-list">
-                  {filteredBlueprints.map(bp => (
-                    <div
-                      key={bp.id}
-                      className="node-search-result node-library-result"
-                      style={{ display: 'flex', alignItems: 'center', gap: 6, paddingRight: 8 }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onAddBlueprint(bp)}
-                        style={{
-                          flex: 1, background: 'transparent', border: 'none', color: 'inherit',
-                          cursor: 'pointer', textAlign: 'left', padding: 0,
-                        }}
-                        title={t('nodeLibrary.addNodeTitle', { name: bp.name })}
-                      >
-                        <span className="node-search-result-main">
-                          <span className="node-search-result-title">{bp.name}</span>
-                          <span className="node-search-result-desc">
-                            {t('nodeLibrary.blueprintPorts', {
-                              nodes: bp.workflow.nodes?.length ?? 0,
-                              inputs: bp.inputPorts.length,
-                              outputs: bp.outputPorts.length,
-                            })}
-                          </span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteBlueprint(bp.id)}
-                        title={t('nodeLibrary.deleteBlueprint')}
-                        style={{
-                          background: 'transparent', border: 'none', color: 'var(--muted)',
-                          cursor: 'pointer', padding: '0 4px', fontSize: 14,
-                        }}
-                      >×</button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
           )}
           {groups.map(group => {
             const isHeuristic = group.recent || group.frequent;

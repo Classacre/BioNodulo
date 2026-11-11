@@ -22,7 +22,6 @@ interface EnvInfo {
 
 interface EnvironmentPanelProps {
   onClose: () => void;
-  currentWorkflow?: Record<string, any>;
 }
 
 function shortId(id: string) {

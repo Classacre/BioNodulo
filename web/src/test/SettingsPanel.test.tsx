@@ -43,7 +43,6 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByRole('button', { name: 'Ejecucion' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Archivos' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Asistente de IA' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Funciones experimentales' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Telemetria' })).toBeInTheDocument();
 
     const search = screen.getByRole('searchbox', { name: 'Buscar ajustes' });
@@ -89,16 +88,7 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByRole('option', { name: 'Desactivado' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Cada 30 s' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Cada minuto' })).toBeInTheDocument();
-    expect(screen.getByText('Calidad de renderizado')).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Auto (recomendado)' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Alta (siempre)' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Baja (rapida)' })).toBeInTheDocument();
-    expect(screen.getByText('Color por estado')).toBeInTheDocument();
-    expect(screen.getByText('Tintar encabezados de nodos segun el ultimo estado de ejecucion (completado/error/almacenado)')).toBeInTheDocument();
-    expect(screen.getByText('Color de enlaces')).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Por tipo de dato' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Gradiente (resalta incompatibilidad)' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Uniforme' })).toBeInTheDocument();
+    expect(screen.getByText('Sombra del nodo')).toBeInTheDocument();
   });
 
   it('renders Collaboration, Cache, Execution, and Files rows from the active locale', async () => {
@@ -131,8 +121,6 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByText('Detener colaboracion')).toBeInTheDocument();
     expect(screen.getByText('Devolver este navegador al modo sin conexion.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Detener' })).toBeInTheDocument();
-    expect(screen.getByText('Cursores de presencia')).toBeInTheDocument();
-    expect(screen.getByText('Mostrar colaboradores en el lienzo')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Almacenamiento' }));
 
@@ -263,33 +251,24 @@ describe('SettingsPanel shell i18n', () => {
     );
   });
 
-  it('renders feature flags from optional locale keys', async () => {
+  it('offers no Feature flags section and no settings rows that nothing reads', async () => {
     const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
-    const { setLanguage } = await import('../i18n');
-    const { registerFlag } = await import('../state/featureFlags');
 
-    registerFlag({
-      key: 'settingsPanelI18nTestFlag',
-      defaultValue: false,
-      label: 'Fallback feature label',
-      description: 'Fallback feature description',
-      labelKey: 'settings.ai.provider',
-      descriptionKey: 'settings.ai.providerDescription',
-    });
+    render(<SettingsPanel collabEnabled onClose={() => undefined} />);
 
-    await setLanguage('es');
+    expect(screen.queryByRole('button', { name: 'Feature Flags' })).not.toBeInTheDocument();
 
-    render(<SettingsPanel onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Canvas' }));
+    for (const label of [
+      'Render Quality', 'Node Shadows', 'Smooth Links', 'Inline node previews',
+      'Auto-arrange around previews', 'Color by Status', 'Link Color',
+    ]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    expect(screen.getByText('Node shadow')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Funciones experimentales' }));
-
-    expect(screen.getByText('Proveedor')).toBeInTheDocument();
-    expect(screen.getByText('Proveedor de API LLM')).toBeInTheDocument();
-
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar ajustes' }), { target: { value: 'Fallback feature label' } });
-
-    expect(screen.getByText('Proveedor')).toBeInTheDocument();
-    expect(screen.getByText('Proveedor de API LLM')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Collaboration' }));
+    expect(screen.queryByText('Presence Cursors')).not.toBeInTheDocument();
   });
 
   it('keeps residual settings labels in the Spanish locale dictionary', async () => {

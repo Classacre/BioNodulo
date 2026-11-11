@@ -36,7 +36,6 @@ const DEFAULT_SETTINGS: Record<string, unknown> = {
   'bionodulo.hpc.cpus_per_task': 4,
   'bionodulo.hpc.mem_per_cpu': '4G',
   'bionodulo.collab.enabled': false,
-  'bionodulo.collab.presence': true,
   'bionodulo.getting_started.show_on_startup': true,
   'bionodulo.getting_started.dismissed': false,
 };
