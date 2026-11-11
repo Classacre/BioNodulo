@@ -28,7 +28,20 @@ function snapshot(workflow: Workflow): WorkflowHistorySnapshot {
   return { nodes: workflow.nodes, edges: workflow.edges, groups: workflow.groups, parameters: workflow.parameters };
 }
 
+// A snapshot's graph never changes after it is taken (only its viewport is
+// refreshed), so its signature is computed once rather than on every push.
+const signatures = new WeakMap<WorkflowHistorySnapshot, string>();
+
 function signature(value: WorkflowHistorySnapshot): string {
+  let sig = signatures.get(value);
+  if (sig === undefined) {
+    sig = graphSignature(value);
+    signatures.set(value, sig);
+  }
+  return sig;
+}
+
+function graphSignature(value: WorkflowHistorySnapshot): string {
   return JSON.stringify([
     value.nodes.map(node => [node.id, node.type, node.position, node.params, node.ui]),
     value.edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]),

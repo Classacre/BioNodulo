@@ -27,72 +27,29 @@ import { toast } from '../../components/ui';
 import { normalizeWorkflowPortAliases } from '../../utils/workflowPortCompatibility';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { createWorkflowId } from '../../utils/workflowId';
+import { usableEdges, withEdgeIds } from '../../utils/workflowEdges';
 
 /** A workflow held open in a tab. Every entry path assigns it an id. */
 export type OpenWorkflow = Workflow & { id: string };
 
-/**
- * Drop edges the canvas cannot draw.
- *
- * An edge is `{ from: {node, output}, to: {node, input} }`. Anything else --
- * a `{source, target}` pair from an importer, an edge left behind by a deleted
- * node -- used to reach the renderer and throw on `edge.from.node`, which
- * unmounts the whole editor and leaves a blank page. One malformed edge should
- * cost that edge, not the workflow.
- */
-function usableEdges(wf: Workflow): Workflow['edges'] {
-  if (!Array.isArray(wf.edges)) return [];
-  const nodeIds = new Set((Array.isArray(wf.nodes) ? wf.nodes : []).map(n => n?.id));
-  const kept = wf.edges.filter(edge => {
-    const from = edge?.from;
-    const to = edge?.to;
-    if (!from || !to || typeof from.node !== 'string' || typeof to.node !== 'string') return false;
-    return nodeIds.has(from.node) && nodeIds.has(to.node);
-  });
-  if (kept.length !== wf.edges.length) {
-    logError(
-      'workflow.edges.dropped',
-      new Error(`Dropped ${wf.edges.length - kept.length} unusable edge(s) from "${wf.name || wf.id}"`),
-    );
-  }
-  return kept;
+function isUsableNode(node: Workflow['nodes'][number] | null | undefined): boolean {
+  return Boolean(node && typeof node.id === 'string');
 }
 
-let edgeIdSeq = 0;
-
 /**
- * Assign an id to every edge that lacks one.
- *
- * Edge ids key the React list, the Yjs collab doc, and delete/reconnect
- * operations. Templates and imports can carry id-less edges; those rendered
- * fine locally, but `workflowToDoc` silently skipped them, so loading the
- * official Biopython template inside a collab session lost its four preview
- * links and the run then failed validation with "missing required input
- * 'file'". Normalize at the state boundary so no entry path can reintroduce
- * an id-less edge.
+ * Bring a workflow into the shape every tab holds. A workflow that already has
+ * that shape comes back as the same object, and unchanged nodes and edges keep
+ * their arrays, so an edit elsewhere does not invalidate every memo keyed on
+ * them.
  */
-function withEdgeIds(edges: Workflow['edges']): Workflow['edges'] {
-  const taken = new Set(edges.map(e => e.id).filter(Boolean));
-  return edges.map(edge => {
-    if (edge.id) return edge;
-    let id = '';
-    do {
-      edgeIdSeq += 1;
-      id = `e_auto_${edgeIdSeq}`;
-    } while (taken.has(id));
-    taken.add(id);
-    return { ...edge, id };
-  });
-}
-
-function normalizeWorkflow(wf: Workflow): OpenWorkflow {
-  return normalizeWorkflowPortAliases<OpenWorkflow>({
-    ...wf,
-    id: wf.id || createWorkflowId(),
-    nodes: Array.isArray(wf.nodes) ? wf.nodes.filter(n => n && typeof n.id === 'string') : [],
-    edges: withEdgeIds(usableEdges(wf)),
-    parameters: Array.isArray(wf.parameters) ? wf.parameters : [],
-  });
+export function normalizeWorkflow(wf: Workflow): OpenWorkflow {
+  const id = wf.id || createWorkflowId();
+  const nodes = !Array.isArray(wf.nodes) ? []
+    : wf.nodes.every(isUsableNode) ? wf.nodes : wf.nodes.filter(isUsableNode);
+  const edges = withEdgeIds(usableEdges(wf));
+  const parameters = Array.isArray(wf.parameters) ? wf.parameters : [];
+  const unchanged = id === wf.id && nodes === wf.nodes && edges === wf.edges && parameters === wf.parameters;
+  return normalizeWorkflowPortAliases<OpenWorkflow>(unchanged ? wf as OpenWorkflow : { ...wf, id, nodes, edges, parameters });
 }
 
 function emptyWorkflow(): OpenWorkflow {
@@ -102,14 +59,23 @@ function emptyWorkflow(): OpenWorkflow {
   };
 }
 
+// Tabs the user is not editing keep their object identity across updates, so
+// their keys are computed once rather than on every edit of another tab.
+const saveKeyCache = new WeakMap<Workflow, string>();
+
 /** Stable key of exactly what saveCloudWorkflow PUTs. Used to skip the
  * redundant re-save of a workflow that was just created and never edited. */
 function workflowSaveKey(wf: Workflow): string {
-  return JSON.stringify({
-    name: wf.name || 'Untitled',
-    description: wf.description || null,
-    definition: workflowDefinition(wf),
-  });
+  let key = saveKeyCache.get(wf);
+  if (key === undefined) {
+    key = JSON.stringify({
+      name: wf.name || 'Untitled',
+      description: wf.description || null,
+      definition: workflowDefinition(wf),
+    });
+    saveKeyCache.set(wf, key);
+  }
+  return key;
 }
 
 const LOCAL_WORKFLOWS_KEY = 'bionodulo.local.workflows';
@@ -154,10 +120,24 @@ function readCloudDrafts(storageKey: string | null): OpenWorkflow[] {
   } catch { return []; }
 }
 
+// The drafts last written per storage key. Tabs keep their object identity
+// until edited, so an edit of a server-backed tab, which is not a draft, finds
+// the same drafts and skips serialising them again. The stored text is checked
+// too, so a write by anything else is never mistaken for ours.
+const lastDraftWrites = new Map<string, { drafts: readonly Workflow[]; json: string }>();
+
+function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
 function writeCloudDrafts(storageKey: string | null, drafts: Workflow[]): boolean {
   if (!storageKey) return false;
   try {
-    localStorage.setItem(storageKey, JSON.stringify(drafts));
+    const last = lastDraftWrites.get(storageKey);
+    if (last && sameItems(last.drafts, drafts) && localStorage.getItem(storageKey) === last.json) return true;
+    const json = JSON.stringify(drafts);
+    localStorage.setItem(storageKey, json);
+    lastDraftWrites.set(storageKey, { drafts, json });
     return true;
   } catch (err) {
     logError('cloud.workflows.drafts', err);
@@ -250,13 +230,14 @@ function loadLocalWorkflows(): { workflows: OpenWorkflow[]; activeIndex: number 
   }
 }
 
-function saveLocalWorkflows(workflows: Workflow[], activeIndex: number) {
+// Every write path into the tab state normalises, so it is stored as it is.
+function saveLocalWorkflows(workflows: OpenWorkflow[], activeIndex: number) {
   try {
     localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({
       version: 1,
       savedAt: new Date().toISOString(),
       activeIndex,
-      workflows: workflows.map(normalizeWorkflow),
+      workflows,
     }));
   } catch {
     // Browser storage can be unavailable in private mode or quota exhaustion.
@@ -547,14 +528,18 @@ export function useWorkflow() {
   // Remember which tabs are open, so the next visit restores this set and not
   // whatever happens to be recent. Guarded on cloudLoadedRef so the initial
   // placeholder or a partial/failed restore does not overwrite the record.
+  // Every edit replaces `workflows`, but the record changes only with the set
+  // of open tabs or the selection, so an unchanged record is not rewritten.
+  const openTabsRecordRef = useRef<string | null>(null);
   useEffect(() => {
     if (!editorMode || cloudScopeChanging || !cloudRestored || !cloudTabRecordReadyRef.current) return;
-    writeOpenWorkflows(
-      workflows.filter(w => w.id && !w.cloudPending && cloudServerIdsRef.current.has(w.id))
-        .map(w => w.id as string),
-      cloudScope,
-      workflows[activeIndex]?.id ?? null,
-    );
+    const openIds = workflows.filter(w => w.id && !w.cloudPending && cloudServerIdsRef.current.has(w.id))
+      .map(w => w.id as string);
+    const selectedId = workflows[activeIndex]?.id ?? null;
+    const record = JSON.stringify([cloudScope, openIds, selectedId]);
+    if (record === openTabsRecordRef.current) return;
+    openTabsRecordRef.current = record;
+    writeOpenWorkflows(openIds, cloudScope, selectedId);
   }, [workflows, activeIndex, editorMode, cloudRestored, cloudScopeChanging, cloudScope]);
 
   // Keep unresolved cloud drafts and their idempotency keys across reloads.
@@ -626,6 +611,7 @@ export function useWorkflow() {
       if (!cloudTabRecordReadyRef.current && !cloudClosedDraftIds.current.has(tempId)) {
         const selectedId = activeWorkflowIdRef.current === tempId ? createdId : activeWorkflowIdRef.current;
         writeOpenWorkflows([...(readOpenWorkflows(cloudScope) || []), createdId], cloudScope, selectedId ?? null);
+        openTabsRecordRef.current = null;
       }
     }).catch(err => {
       if (!isCurrentCloudGeneration(cloudGeneration, cloudDraftKey)) return;

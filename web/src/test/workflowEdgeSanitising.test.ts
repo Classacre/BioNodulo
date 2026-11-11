@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Workflow } from '../types';
+import { usableEdges, withEdgeIds } from '../utils/workflowEdges';
 
 /**
  * A malformed edge must cost that edge, not the editor.
@@ -10,21 +11,7 @@ import type { Workflow } from '../types';
  * the editor and leaving a blank page. That is how a workflow generated from a
  * paper white-screened the app, and adding a tab re-rendered straight back
  * into it.
- *
- * The sanitiser is re-implemented here rather than imported because
- * useWorkflow pulls in the whole editor runtime; this pins the contract the
- * canvas depends on.
  */
-function usableEdges(wf: Partial<Workflow>): NonNullable<Workflow['edges']> {
-  if (!Array.isArray(wf.edges)) return [];
-  const nodeIds = new Set((Array.isArray(wf.nodes) ? wf.nodes : []).map(n => n?.id));
-  return wf.edges.filter(edge => {
-    const from = edge?.from;
-    const to = edge?.to;
-    if (!from || !to || typeof from.node !== 'string' || typeof to.node !== 'string') return false;
-    return nodeIds.has(from.node) && nodeIds.has(to.node);
-  });
-}
 
 const nodes = [
   { id: 'a', type: 'fastqc', position: [0, 0] as [number, number], params: {} },
@@ -83,24 +70,8 @@ describe('workflow edge sanitising', () => {
  * Yjs collab doc by edge id and silently skipped id-less edges -- so a
  * template loaded inside a collab session lost its preview links and the run
  * failed validation with "missing required input 'file'". The normaliser
- * assigns an id at the state boundary instead. Re-implemented here (like the
- * sanitiser above) to pin the contract without importing the editor runtime.
+ * assigns an id at the state boundary instead.
  */
-function withEdgeIds(edges: NonNullable<Workflow['edges']>): NonNullable<Workflow['edges']> {
-  const taken = new Set(edges.map(e => e.id).filter(Boolean));
-  let seq = 0;
-  return edges.map(edge => {
-    if (edge.id) return edge;
-    let id = '';
-    do {
-      seq += 1;
-      id = `e_auto_${seq}`;
-    } while (taken.has(id));
-    taken.add(id);
-    return { ...edge, id };
-  });
-}
-
 describe('workflow edge id assignment', () => {
   it('assigns an id to an edge that lacks one', () => {
     const edges = [
