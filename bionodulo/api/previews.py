@@ -12,6 +12,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from bionodulo.core.paths import is_sensitive_workspace_path
+
 router = APIRouter()
 
 
@@ -79,6 +81,8 @@ async def get_preview(request: Request, run_id: str, node_id: str, path: str = "
     file_path = _contain(path, root)
     if file_path is None:
         # Traversal / absolute path outside the root → 403, no filesystem probe.
+        raise HTTPException(status_code=403, detail="Preview path not permitted")
+    if is_sensitive_workspace_path(file_path, request.app.state.settings, root=root):
         raise HTTPException(status_code=403, detail="Preview path not permitted")
 
     if not file_path.exists() or not file_path.is_file():

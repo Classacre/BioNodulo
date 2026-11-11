@@ -26,6 +26,12 @@ def _no_vendor_binary_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BIONODULO_EXTERNAL_BINARY_OFFLINE", "1")
 
 
+@pytest.fixture(autouse=True)
+def _isolated_state_dir(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Keep machine-local state (the collab JWT secret) out of the real ~/.bionodulo."""
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(tmp_path_factory.getbasetemp() / "bionodulo-state"))
+
+
 # ---------------------------------------------------------------------------
 # Windows skip: applied at collection time so test files stay untouched.
 # ---------------------------------------------------------------------------

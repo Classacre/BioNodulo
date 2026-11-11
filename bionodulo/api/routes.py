@@ -53,7 +53,8 @@ from bionodulo.api.schemas import (
 from bionodulo.core.config import Settings
 from bionodulo.core.credentials import redact_tree
 from bionodulo.core.events import EventHub
-from bionodulo.core.paths import ensure_within
+from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, safe_child, workspace_secret_files
+from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.export import export_workflow
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
 from bionodulo.environments.manifest import (
@@ -74,6 +75,7 @@ from bionodulo.nodes.builtin.workflow_enhancement import CheckpointNode, PauseRe
 from bionodulo.manager.resolver import _resolve_workflow_async
 from bionodulo.manager.custom_nodes import list_installed_packages, registry_entries
 from bionodulo.workflow.graph import edge_source, edge_target
+from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import validate_workflow
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -262,18 +264,40 @@ def _safe_path(path_str: str, root: Path) -> Path:
     return ensure_within(Path(path_str), root)
 
 
+def _reject_sensitive_workspace_path(target: Path, settings: Settings) -> None:
+    """403 for dot-paths, credential files and this install's settings/config.
+
+    Checked before any existence test so the response does not reveal whether
+    such a file is present.
+    """
+    if is_sensitive_workspace_path(target, settings):
+        raise HTTPException(status_code=403, detail="This workspace file is not accessible")
+
+
+def _reject_directory_with_secret_files(target: Path, settings: Settings) -> None:
+    """403 when copying or uploading a directory would carry the settings or config file along."""
+    for secret_file in workspace_secret_files(settings):
+        if target in secret_file.parents and secret_file.is_file():
+            raise HTTPException(
+                status_code=403,
+                detail="This directory contains the BioNodulo settings or config file",
+            )
+
+
 _BUNDLED_TEMPLATE_DATA_ROOT = (REPO_ROOT / "templates" / "data").resolve()
 
 
-def _safe_cloud_input_source(path_str: str, workspace_root: Path) -> Path:
+def _safe_cloud_input_source(path_str: str, settings: Settings) -> Path:
     """Resolve a workspace input or a read-only bundled template fixture.
 
     Shared-editor Lambdas keep their writable workspace under ``/tmp`` while
     official template fixtures are packaged under ``REPO_ROOT/templates/data``.
     Only that public fixture subtree may fall back outside the workspace; all
-    other paths retain the normal workspace-containment contract.
+    other paths retain the normal workspace-containment contract, and
+    sensitive workspace files are refused with 403.
     """
-    workspace_target = _safe_path(path_str, workspace_root)
+    workspace_target = _safe_path(path_str, settings.project_root)
+    _reject_sensitive_workspace_path(workspace_target, settings)
     if workspace_target.exists():
         return workspace_target
 
@@ -1075,6 +1099,12 @@ async def get_run_details(request: Request, run_id: str) -> dict[str, Any]:
         run = queue.get_run(run_id)
         if run is None:
             raise HTTPException(status_code=404, detail=f"Run \\\'{run_id}\\\' not found")
+        # Where the outputs are on this computer. A shared editor never
+        # executes runs, so it has no local directory to point at.
+        if not app_state(request).cloud_settings.editor_mode and _RUN_ID_RE.match(run_id):
+            run_dir = _safe_run_dir(_get_settings(request), run_id)
+            if run_dir.is_dir():
+                run = {**run, "run_dir": str(run_dir.resolve())}
         return run
 
     runs: dict[str, Any] = getattr(request.app.state, "runs", {})
@@ -1133,6 +1163,80 @@ def _read_log_tail(log_path: Path, max_bytes: int) -> tuple[str, bool]:
         return "", False
 
 
+# Durable run events that mark when a node started or reached its final state.
+_NODE_START_EVENTS = frozenset({"node_start"})
+_NODE_END_EVENTS = frozenset({
+    "node_finished",
+    "node_complete",
+    "node_error",
+    "node_cache_hit",
+    "node_skip",
+    "node_skipped_cancelled",
+})
+
+
+def _epoch_seconds(value: Any) -> float | None:
+    """Read a stored time (epoch seconds or ISO-8601 text) as epoch seconds."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    return None
+
+
+def _iso_utc(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _first_time(*candidates: float | None, default: float) -> float:
+    return next((value for value in candidates if value is not None), default)
+
+
+def _node_failure_reason(node_id: str, error: Any) -> str:
+    """The stored error without the engine's ``Execution failed for <id>:`` wrapper."""
+    reason = str(error)
+    prefix = f"Execution failed for {node_id}: "
+    return reason[len(prefix):] if reason.startswith(prefix) else reason
+
+
+async def _run_record_and_events(request: Request, run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The local queue's record of a run and its durable events (empty in editor mode)."""
+    queue = getattr(request.app.state, "run_queue", None)
+    if queue is None:
+        return {}, []
+    record: Any = None
+    if hasattr(queue, "get_run"):
+        try:
+            record = queue.get_run(run_id)
+        except Exception:
+            logger.warning("Could not read run record for %s", run_id, exc_info=True)
+    events: Any = None
+    if hasattr(queue, "get_run_events"):
+        try:
+            events = await asyncio.to_thread(queue.get_run_events, run_id, RUN_EVENT_RETENTION)
+        except Exception:
+            logger.warning("Could not read run events for %s", run_id, exc_info=True)
+    return (
+        record if isinstance(record, dict) else {},
+        [event for event in events or [] if isinstance(event, dict)],
+    )
+
+
 @router.get("/runs/{run_id}/logs")
 async def get_run_logs(
     request: Request,
@@ -1146,54 +1250,111 @@ async def get_run_logs(
     workspace/runs/{run_id}/. Per-file reads are tail-capped and the assembled
     log array is paginated via ``offset``/``limit`` so a chatty tool cannot
     exhaust server memory.
+
+    Every timestamp is a time the run itself left behind: the run record and
+    its durable events first, then the modification time of the node's log
+    files, its directory, ``run_metadata.json`` and the run directory. Nothing
+    is stamped with the time of the request, so a run always returns the same
+    log. A failed node's line carries the stored reason.
     """
     settings = _get_settings(request)
     run_dir = _safe_run_dir(settings, run_id)
-    if not run_dir.exists():
+    run_dir_mtime = _mtime(run_dir) if run_dir.exists() else None
+    if run_dir_mtime is None:
         raise HTTPException(status_code=404, detail=f"Run directory not found: '{run_id}'")
 
     offset = max(0, int(offset))
     limit = max(1, min(int(limit), LOG_MAX_LIMIT))
 
-    logs: list[dict[str, Any]] = []
     truncated_files: list[str] = []
     meta_path = run_dir / "run_metadata.json"
-    nodes_meta: dict[str, Any] = {}
-    run_started_at = datetime.now(timezone.utc).isoformat()
-    final_status = "unknown"
-
+    meta: dict[str, Any] = {}
     if meta_path.exists():
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            nodes_meta = meta.get("nodes", {})
-            run_started_at = meta.get("started_at") or run_started_at
-            final_status = meta.get("status", final_status)
+            loaded = json.loads(await asyncio.to_thread(meta_path.read_text, encoding="utf-8"))
+            if isinstance(loaded, dict):
+                meta = loaded
         except (json.JSONDecodeError, OSError):
             pass
+    raw_nodes_meta = meta.get("nodes")
+    nodes_meta: dict[str, Any] = raw_nodes_meta if isinstance(raw_nodes_meta, dict) else {}
+    meta_mtime = _mtime(meta_path)
 
-    # Synthetic start event
-    exec_node_count = sum(1 for n in nodes_meta.values() if n.get("type") != "note")
-    logs.append({
-        "node_id": "engine",
-        "level": "info",
-        "message": f"Workflow started ({exec_node_count} nodes)",
-        "timestamp": run_started_at,
-        "stream": "event",
-    })
+    record, events = await _run_record_and_events(request, run_id)
+    node_started: dict[str, float] = {}
+    node_ended: dict[str, float] = {}
+    queue_started: float | None = None
+    queue_finished: float | None = None
+    for event in events:
+        ts = _epoch_seconds(event.get("ts"))
+        payload = event.get("payload")
+        event_type = event.get("type")
+        if ts is None or not isinstance(payload, dict):
+            continue
+        if event_type == "queue_start" and queue_started is None:
+            queue_started = ts
+        elif event_type == "queue_finish":
+            queue_finished = ts
+        node_id = payload.get("node_id")
+        # Nodes inside a subgraph report their inner ids, which can repeat an
+        # outer id; only the outer graph's nodes have sections here.
+        if not node_id or payload.get("subgraph_path"):
+            continue
+        if event_type in _NODE_START_EVENTS:
+            node_started.setdefault(str(node_id), ts)
+        elif event_type in _NODE_END_EVENTS:
+            node_ended[str(node_id)] = ts
 
-    for node_id, node_info in nodes_meta.items():
+    final_status = str(record.get("status") or meta.get("status") or "unknown")
+
+    sections: list[tuple[float, int, list[dict[str, Any]]]] = []
+    for index, (raw_node_id, node_info) in enumerate(nodes_meta.items()):
+        if not isinstance(node_info, dict):
+            continue
+        node_id = str(raw_node_id)
         node_dir = run_dir / node_id
-        if not node_dir.is_dir():
+        error = node_info.get("error")
+        # A node that failed before its directory existed (an input it could
+        # not resolve) still has a reason to show.
+        if not node_dir.is_dir() and not error:
             continue
 
-        node_status = node_info.get("status", "unknown")
-        logs.append({
-            "node_id": node_id,
-            "level": "info",
-            "message": f"Node {node_status}",
-            "timestamp": run_started_at,
-            "stream": "event",
-        })
+        log_mtimes = [
+            mtime
+            for mtime in (_mtime(node_dir / "stdout.log"), _mtime(node_dir / "stderr.log"))
+            if mtime is not None
+        ]
+        ended = _first_time(
+            node_ended.get(node_id),
+            max(log_mtimes) if log_mtimes else None,
+            _mtime(node_dir),
+            meta_mtime,
+            default=run_dir_mtime,
+        )
+        started = node_started.get(node_id, ended)
+
+        lines: list[dict[str, Any]] = []
+        if error:
+            reason = _node_failure_reason(node_id, error)
+            lines.append({
+                "node_id": node_id,
+                "level": "error",
+                "message": f"Node failed: {reason}",
+                "timestamp": _iso_utc(ended),
+                "stream": "event",
+                "status": "failed",
+                "error": reason,
+            })
+        else:
+            node_status = str(node_info.get("status") or "unknown")
+            lines.append({
+                "node_id": node_id,
+                "level": "info",
+                "message": f"Node {node_status}",
+                "timestamp": _iso_utc(ended),
+                "stream": "event",
+                "status": node_status,
+            })
 
         for stream_name, level in (("stdout", "stdout"), ("stderr", "stderr")):
             log_path = node_dir / f"{stream_name}.log"
@@ -1202,29 +1363,65 @@ async def get_run_logs(
             content, was_truncated = await asyncio.to_thread(_read_log_tail, log_path, LOG_MAX_BYTES_PER_FILE)
             if was_truncated:
                 truncated_files.append(f"{node_id}/{stream_name}.log")
-            try:
-                mtime = datetime.fromtimestamp(log_path.stat().st_mtime, tz=timezone.utc).isoformat()
-            except OSError:
-                mtime = run_started_at
+            line_time = _iso_utc(_first_time(_mtime(log_path), default=ended))
             for line in content.splitlines():
                 if not line.strip():
                     continue
-                logs.append({
+                lines.append({
                     "node_id": node_id,
                     "level": level,
                     "message": line,
-                    "timestamp": mtime,
+                    "timestamp": line_time,
                     "stream": stream_name,
                 })
+        sections.append((started, index, lines))
+    sections.sort(key=lambda section: (section[0], section[1]))
 
-    # Synthetic complete event
-    logs.append({
+    run_started = _first_time(
+        _epoch_seconds(record.get("started_at")),
+        queue_started,
+        _epoch_seconds(meta.get("started_at")),
+        min((section[0] for section in sections), default=None),
+        meta_mtime,
+        default=run_dir_mtime,
+    )
+    # The engine writes run_metadata.json when the run ends, so its
+    # modification time is the finish time of last resort. A run without
+    # one is still in progress and has no finish line yet.
+    run_finished = next(
+        (
+            value
+            for value in (
+                _epoch_seconds(record.get("finished_at")),
+                queue_finished,
+                _epoch_seconds(meta.get("finished_at")),
+                meta_mtime,
+            )
+            if value is not None
+        ),
+        None,
+    )
+
+    exec_node_count = sum(
+        1 for n in nodes_meta.values() if isinstance(n, dict) and not is_ui_only(n.get("type"))
+    )
+    logs: list[dict[str, Any]] = [{
         "node_id": "engine",
-        "level": "success" if final_status == "completed" else "error" if final_status == "failed" else "info",
-        "message": f"Workflow {final_status}",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "level": "info",
+        "message": f"Workflow started ({exec_node_count} nodes)",
+        "timestamp": _iso_utc(run_started),
         "stream": "event",
-    })
+    }]
+    for _started, _index, lines in sections:
+        logs.extend(lines)
+    if run_finished is not None:
+        logs.append({
+            "node_id": "engine",
+            "level": "success" if final_status == "completed" else "error" if final_status == "failed" else "info",
+            "message": f"Workflow {final_status}",
+            "timestamp": _iso_utc(run_finished),
+            "stream": "event",
+        })
 
     total = len(logs)
     page = logs[offset : offset + limit]
@@ -1236,6 +1433,9 @@ async def get_run_logs(
         "limit": limit,
         "has_more": offset + limit < total,
         "truncated_files": truncated_files,
+        "status": final_status,
+        "started_at": _iso_utc(run_started),
+        "finished_at": _iso_utc(run_finished) if run_finished is not None else None,
     }
 
 
@@ -1462,6 +1662,7 @@ async def read_file(request: Request, path: str) -> Any:
         target = _safe_path(path, settings.project_root)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _reject_sensitive_workspace_path(target, settings)
 
     if not target.exists():
         raise HTTPException(status_code=404, detail=f"File not found: \\\'{path}\\\'")
@@ -1504,7 +1705,7 @@ async def download_file(request: Request, path: str) -> FileResponse:
             # fixture paths. It is shared by unrelated editor callers.
             target = ensure_within(Path(path[len(prefix):]), _BUNDLED_TEMPLATE_DATA_ROOT)
         else:
-            target = _safe_cloud_input_source(path, settings.project_root)
+            target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_file():
@@ -1824,7 +2025,7 @@ async def cloud_upload(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="expected_size is required and must be within the upload limit")
     _validate_s3_url(url)
     try:
-        target = _safe_cloud_input_source(path, settings.project_root)
+        target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_file():
@@ -1865,11 +2066,12 @@ async def cloud_directory_info(request: Request) -> dict[str, Any]:
     if not path:
         raise HTTPException(status_code=400, detail="path is required")
     try:
-        target = _safe_cloud_input_source(path, settings.project_root)
+        target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: '{path}'")
+    _reject_directory_with_secret_files(target, settings)
     snapshot = _scan_cloud_directory(target)
     return {"bytes": snapshot["bytes"], "entries": snapshot["entries"]}
 
@@ -1884,11 +2086,12 @@ async def cloud_directory_archive(request: Request) -> dict[str, Any]:
     if not path:
         raise HTTPException(status_code=400, detail="path is required")
     try:
-        target = _safe_cloud_input_source(path, settings.project_root)
+        target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: '{path}'")
+    _reject_directory_with_secret_files(target, settings)
 
     snapshot = _scan_cloud_directory(target)
     descriptor, temporary_name = tempfile.mkstemp(prefix="bionodulo-cloud-input-", suffix=".tar")
@@ -2211,6 +2414,10 @@ async def file_operation(
         raise HTTPException(status_code=400, detail="Source and target must differ")
     if source.is_dir() and source in target.parents:
         raise HTTPException(status_code=400, detail="Cannot copy or move a directory into itself")
+    # A copy or move to an ordinary name would make a protected file readable.
+    _reject_sensitive_workspace_path(source, settings)
+    if source.is_dir():
+        _reject_directory_with_secret_files(source, settings)
 
     if not source.exists():
         raise HTTPException(status_code=404, detail=f"Source not found: \\\'{body.source}\\\'")
@@ -2388,13 +2595,21 @@ async def manager_install_git(
     return {"status": "installed", "directory": str(target_dir.name)}
 
 
+def _custom_node_package_dir(settings: Settings, name: str) -> Path:
+    """Resolve one installed package directory; 400 for anything but a plain name."""
+    try:
+        return safe_child(settings.custom_nodes_dir, name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid package name") from exc
+
+
 @router.post("/manager/update")
 async def manager_update(
     request: Request, body: ManagerPackageRequest
 ) -> dict[str, str]:
     """Update an installed package."""
     settings = _get_settings(request)
-    node_dir = settings.custom_nodes_dir / body.name
+    node_dir = _custom_node_package_dir(settings, body.name)
     if not node_dir.exists():
         raise HTTPException(
             status_code=404, detail=f"Package \\\'{body.name}\\\' not found"
@@ -2403,7 +2618,7 @@ async def manager_update(
     try:
         result = await asyncio.to_thread(
             subprocess.run,
-            ["git", "-C", str(node_dir), "pull"],
+            ["git", "-C", str(node_dir), "pull", "--ff-only"],
             capture_output=True,
             text=True,
             timeout=120,
@@ -2431,7 +2646,7 @@ async def manager_remove(
 ) -> dict[str, str]:
     """Remove an installed package."""
     settings = _get_settings(request)
-    node_dir = settings.custom_nodes_dir / body.name
+    node_dir = _custom_node_package_dir(settings, body.name)
     if not node_dir.exists():
         raise HTTPException(
             status_code=404, detail=f"Package \\\'{body.name}\\\' not found"
@@ -2620,13 +2835,30 @@ async def list_environments(request: Request) -> dict[str, Any]:
     return {"environments": envs, "count": len(envs)}
 
 
+# Environment ids are always 16 lowercase hex characters (a manifest hash or a
+# uuid4 prefix for duplicates); anything else cannot name an environment.
+_ENV_ID_RE = re.compile(r"[0-9a-f]{16}")
+_ENV_PACKAGE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _env_dir_or_404(settings: Settings, env_id: str) -> Path:
+    """Return an existing environment directory, or 404 for any other id."""
+    not_found = f"Environment '{env_id}' not found"
+    if not _ENV_ID_RE.fullmatch(env_id):
+        raise HTTPException(status_code=404, detail=not_found)
+    try:
+        env_dir = get_env_dir(env_id, settings.project_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=not_found) from exc
+    if not env_dir.exists():
+        raise HTTPException(status_code=404, detail=not_found)
+    return env_dir
+
+
 @router.get("/manager/environments/{env_id}")
 async def get_environment(env_id: str, request: Request) -> dict[str, Any]:
     """Get details for a specific environment including installed packages."""
-    settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
-    if not env_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Environment '{env_id}' not found")
+    env_dir = _env_dir_or_404(_get_settings(request), env_id)
     meta, packages, ready = await asyncio.to_thread(
         lambda: (get_env_meta(env_dir), get_env_packages(env_dir), is_env_ready(env_dir))
     )
@@ -2643,10 +2875,7 @@ async def get_environment(env_id: str, request: Request) -> dict[str, Any]:
 @router.post("/manager/environments/{env_id}/rename")
 async def rename_environment(env_id: str, request: Request, body: dict[str, Any]) -> dict[str, Any]:
     """Rename an environment (display name only — ID cannot change)."""
-    settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
-    if not env_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Environment '{env_id}' not found")
+    env_dir = _env_dir_or_404(_get_settings(request), env_id)
     new_name = body.get("name", "").strip()
     if not new_name:
         raise HTTPException(status_code=400, detail="Name is required")
@@ -2658,9 +2887,7 @@ async def rename_environment(env_id: str, request: Request, body: dict[str, Any]
 async def duplicate_environment(env_id: str, request: Request) -> dict[str, Any]:
     """Duplicate an environment."""
     settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
-    if not env_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Environment '{env_id}' not found")
+    env_dir = _env_dir_or_404(settings, env_id)
     success, message, new_id = await asyncio.to_thread(duplicate_env_dir, env_dir, settings.project_root)
     if not success:
         raise HTTPException(status_code=500, detail=message)
@@ -2670,10 +2897,9 @@ async def duplicate_environment(env_id: str, request: Request) -> dict[str, Any]
 @router.post("/manager/environments/{env_id}/packages/{pkg_name}/remove")
 async def remove_environment_package(env_id: str, pkg_name: str, request: Request) -> dict[str, Any]:
     """Remove a single package from an environment's manifest."""
-    settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
-    if not env_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Environment '{env_id}' not found")
+    env_dir = _env_dir_or_404(_get_settings(request), env_id)
+    if not _ENV_PACKAGE_NAME_RE.fullmatch(pkg_name):
+        raise HTTPException(status_code=400, detail="Invalid package name")
     success, message = await asyncio.to_thread(remove_package_from_env, env_dir, pkg_name)
     if not success:
         raise HTTPException(status_code=400, detail=message)
@@ -2683,8 +2909,7 @@ async def remove_environment_package(env_id: str, pkg_name: str, request: Reques
 @router.delete("/manager/environments/{env_id}")
 async def delete_environment(env_id: str, request: Request) -> dict[str, Any]:
     """Remove an environment directory."""
-    settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
+    env_dir = _env_dir_or_404(_get_settings(request), env_id)
     success, message = await asyncio.to_thread(delete_env_dir, env_dir)
     if not success:
         raise HTTPException(status_code=500, detail=message)
@@ -2734,7 +2959,7 @@ def _scan_workflow_templates(templates_dir: Path) -> dict[str, Any]:
                 # Use explicit metadata if provided, otherwise auto-derive
                 tools = data.get("tools")
                 if tools is None:
-                    tools = sorted({n.get("type", "") for n in nodes if n.get("type") and n.get("type") != "note"})
+                    tools = sorted({n.get("type", "") for n in nodes if n.get("type") and not is_ui_only(n.get("type"))})
 
                 category = data.get("category")
                 if category is None:
@@ -2747,7 +2972,7 @@ def _scan_workflow_templates(templates_dir: Path) -> dict[str, Any]:
                 preview_steps = [
                     (node.get("ui") or {}).get("title") or str(node.get("type", "")).replace("_", " ")
                     for node in nodes
-                    if node.get("type") and node.get("type") != "note"
+                    if node.get("type") and not is_ui_only(node.get("type"))
                 ][:5]
 
                 thumbnail_path = entry.with_suffix(".png")
@@ -2758,7 +2983,7 @@ def _scan_workflow_templates(templates_dir: Path) -> dict[str, Any]:
                     "name": name,
                     "filename": entry.name,
                     "description": description,
-                    "node_count": sum(1 for n in nodes if n.get("type") != "note"),
+                    "node_count": sum(1 for n in nodes if not is_ui_only(n.get("type"))),
                     "tools": tools,
                     "category": category,
                     "tags": tags,
@@ -2796,11 +3021,21 @@ async def list_workflow_templates(request: Request) -> dict[str, Any]:
     return cached[1]
 
 
+def _workflow_template_path(filename: str) -> Path:
+    """Resolve a bundled template JSON by file name; 400 for anything else."""
+    try:
+        target = safe_child(REPO_ROOT / "templates", filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid template name") from exc
+    if target.suffix.lower() != ".json":
+        raise HTTPException(status_code=400, detail="Invalid template name")
+    return target
+
+
 @router.get("/workflow_templates/{filename}")
 async def get_workflow_template(request: Request, filename: str) -> dict[str, Any]:
     """Return a specific workflow template JSON."""
-    templates_dir = REPO_ROOT / "templates"
-    target = templates_dir / filename
+    target = _workflow_template_path(filename)
 
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Template not found")
@@ -2816,8 +3051,7 @@ async def get_workflow_template(request: Request, filename: str) -> dict[str, An
 @router.get("/workflow_templates/{filename}/thumbnail.png")
 async def get_workflow_template_thumbnail(request: Request, filename: str) -> FileResponse:
     """Return the PNG thumbnail for a template (workflow JSON is embedded in tEXt)."""
-    templates_dir = REPO_ROOT / "templates"
-    json_path = templates_dir / filename
+    json_path = _workflow_template_path(filename)
     if not json_path.exists() or not json_path.is_file():
         raise HTTPException(status_code=404, detail="Template not found")
     thumbnail = json_path.with_suffix(".png")
@@ -2924,6 +3158,7 @@ async def workflow_import(request: Request, body: ImportWorkflowRequest) -> dict
         settings = _get_settings(request)
         try:
             file_path_obj = _safe_path(body.file_path, settings.project_root)
+            _reject_sensitive_workspace_path(file_path_obj, settings)
             if source == "cwl":
                 content = None
             else:
@@ -3225,18 +3460,12 @@ async def get_docs(request: Request, page: str) -> Any:
 @router.get("/examples/workflows/{filename}")
 async def get_example_workflow(request: Request, filename: str) -> Any:
     """Serve example workflow files."""
-    import re
-    if not re.match(r"^[a-zA-Z0-9_\\-\\.]+$", filename):
-        raise HTTPException(status_code=400, detail="Invalid filename")
-
     settings = _get_settings(request)
     examples_dir = settings.project_root / "examples" / "workflows"
-    file_path = examples_dir / filename
-
     try:
-        safe_path = ensure_within(file_path, settings.project_root)
+        safe_path = safe_child(examples_dir, filename)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail="Invalid filename") from exc
 
     if not safe_path.exists():
         raise HTTPException(status_code=404, detail=f"Example \\\'{filename}\\\' not found")

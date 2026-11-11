@@ -1,11 +1,10 @@
-import { expect, test } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { catalog as info, expect, test } from './fixtures';
 
 // Exercise actual shipped metadata, not simplified hand-written demo nodes.
 // Host APIs are stubbed: these tests prove editor presentation, not execution.
 const nodeRoot = resolve(process.cwd(), '../bionodulo/nodes');
-const info = JSON.parse(readFileSync(resolve(nodeRoot, 'node_metadata.json'), 'utf8'));
 const index: Record<string, string> = JSON.parse(readFileSync(resolve(nodeRoot, 'node_index.json'), 'utf8'));
 const generated = readdirSync(resolve(nodeRoot, 'generated'))
   .filter(name => name.endsWith('_node_ids.json'))
@@ -19,27 +18,8 @@ const families = [...new Set(additions.map(id => index[id].split('.')[3]))];
 // Allow a cold Vite start before the census begins on Windows test hosts.
 test.describe.configure({ timeout: 120_000 });
 
-test.beforeEach(async ({ context, page }) => {
-  // Keep the intentionally offline host stub from opening backend sockets.
-  await page.routeWebSocket(url => url.pathname.startsWith('/ws'), () => {});
-  await context.addInitScript(() => {
-    localStorage.setItem('bionodulo.language', 'en');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true,
-      'bionodulo.getting_started.show_on_startup': false,
-    }));
-  });
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const path = new URL(route.request().url()).pathname;
-    let body: unknown = {};
-    if (path.endsWith('/object_info')) body = info;
-    if (path.endsWith('/config')) body = { cloudMode: false, editorMode: false };
-    if (path.endsWith('/host_status')) body = { ready: true };
-    if (path.endsWith('/workflow/validate')) body = { valid: true, errors: [] };
-    if (path.endsWith('/registry/nodes')) body = { schema_version: 1, total: 34248 };
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+test.beforeEach(async ({ editorHost, page }) => {
+  await editorHost.open();
   await page.locator('nav.left-rail').getByRole('button', { name: /^Nodes/ }).click();
 });
 

@@ -25,6 +25,7 @@ from bionodulo.nodes.semantic_contracts import (
     SemanticContractLibrary,
 )
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
+from bionodulo.workflow.ui_nodes import is_ui_only
 
 
 # --------------------------------------------------------------------------
@@ -351,7 +352,7 @@ def check_workflow_semantics(
         if isinstance(node.get("widgets"), dict):
             params.update(node["widgets"])
         contract = library.contract_for(node_type)
-        if node_type == "note":
+        if is_ui_only(node_type):
             states[node_id] = {}
             continue
         metadata = node.get("meta") or {}

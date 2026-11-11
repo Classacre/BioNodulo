@@ -46,6 +46,13 @@ MSG_AWARENESS = 1
 SYNC_STEP1 = 0
 SYNC_STEP2 = 1
 SYNC_UPDATE = 2
+# Outside the client's auth close codes, so y-websocket reconnects and the
+# step 1 / step 2 handshake reconciles whatever the server did not apply.
+RATE_LIMIT_CLOSE_CODE = 4429
+
+
+class _UpdateRateLimited(Exception):
+    """A document update exceeded the per-socket rate."""
 
 
 def _read_length_prefixed_payload(payload: bytes) -> bytes | None:
@@ -201,14 +208,33 @@ class FastAPIYChannel:
             data = await self.websocket.receive_bytes()
             if not data:
                 continue
-            if not self._allow_message(data):
+            try:
+                allowed = self._allow_message(data)
+            except _UpdateRateLimited:
+                # y-websocket sends each local change exactly once, so dropping
+                # an update would leave this client diverged until it
+                # reconnects. Close now and let the reconnect resync.
+                logger.info("Closing Yjs socket over update rate: workflow=%s user=%s", self.path, self.user_id)
+                try:
+                    await self.websocket.close(code=RATE_LIMIT_CLOSE_CODE, reason="Update rate limit exceeded")
+                except Exception as exc:
+                    logger.debug("Yjs socket already closed for %s: %s", self.path, exc)
+                raise WebSocketDisconnect(code=RATE_LIMIT_CLOSE_CODE) from None
+            if not allowed:
                 continue
             await self._publish_remote(data)
             return data
 
     def _allow_message(self, data: bytes) -> bool:
+        """Decide whether a client frame may reach the room.
+
+        Raises _UpdateRateLimited when a writer exceeds the update rate.
+        """
         msg_type = data[0]
-        if msg_type == MSG_SYNC and len(data) > 1:
+        if msg_type == MSG_SYNC:
+            if len(data) < 2:
+                logger.debug("Dropping truncated sync message for %s", self.path)
+                return False
             sync_type = data[1]
             if sync_type not in {SYNC_STEP1, SYNC_STEP2, SYNC_UPDATE}:
                 logger.debug("Dropping unknown sync message type %s for %s", sync_type, self.path)
@@ -217,11 +243,13 @@ class FastAPIYChannel:
             if payload is None or payload == b"":
                 logger.debug("Dropping malformed sync payload for %s", self.path)
                 return False
+            # pycrdt applies the payload of step 2 exactly like an update, so a
+            # read-only client may only request state (step 1).
+            if self.read_only and sync_type in {SYNC_STEP2, SYNC_UPDATE}:
+                return False
             if sync_type == SYNC_UPDATE:
-                if self.read_only:
-                    return False
                 if not self.rate_limiter.check(self.websocket, "update"):
-                    return False
+                    raise _UpdateRateLimited
                 self._audit_update(len(data) - 2)
             elif sync_type == SYNC_STEP1:
                 if not self.rate_limiter.check(self.websocket, "sync"):
