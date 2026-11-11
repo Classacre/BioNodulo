@@ -18,6 +18,7 @@ from bionodulo.workflow.graph import (
     edge_target_port,
     topological_sort,
 )
+from bionodulo.workflow.ui_nodes import is_ui_only
 
 
 WORKFLOW_PARAMETER_REFERENCE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}")
@@ -64,7 +65,8 @@ def validate_workflow(
 
     Checks:
     1. Node types are registered (``subgraph`` nodes instead carry an embedded
-       workflow that is validated recursively with these same rules).
+       workflow that is validated recursively with these same rules; UI-only
+       nodes such as notes and group frames are never executed and are skipped).
     2. Edges reference valid node IDs.
     3. No cycles (DAG).
     4. Required inputs are connected or have defaults.
@@ -120,6 +122,8 @@ def validate_workflow(
         node_type = node.get("type", "") if isinstance(node, dict) else getattr(node, "type", "")
         if not node_type:
             errors.append(f"Node '{node_id}' has no type")
+            continue
+        if is_ui_only(node_type):
             continue
         if _is_subgraph_type(node_type):
             subgraph_orders[node_id] = _validate_subgraph_node(
@@ -211,7 +215,11 @@ def validate_workflow(
     # (body -> control node) into loop state, so those nodes and edges never
     # form part of the outer DAG. Validate the outer graph and each control
     # body as separate DAGs, mirroring the executor's own discovery.
-    outer_nodes = {nid: node for nid, node in nodes.items() if nid not in internal_nodes}
+    outer_nodes = {
+        nid: node
+        for nid, node in nodes.items()
+        if nid not in internal_nodes and not is_ui_only(_node_type(node))
+    }
     outer_workflow = {"nodes": outer_nodes, "edges": [
         edge
         for edge in edges
@@ -328,6 +336,10 @@ def _is_subgraph_type(node_type: Any) -> bool:
     return str(node_type or "") == SUBGRAPH_NODE_TYPE
 
 
+def _node_type(node: Any) -> Any:
+    return node.get("type", "") if isinstance(node, dict) else getattr(node, "type", "")
+
+
 def _node_is_subgraph(node: Any) -> bool:
     if isinstance(node, dict):
         return _is_subgraph_type(node.get("type", ""))
@@ -337,6 +349,14 @@ def _node_is_subgraph(node: Any) -> bool:
 def _node_params(node: Any) -> dict[str, Any]:
     params = node.get("params", {}) if isinstance(node, dict) else getattr(node, "params", {})
     return params if isinstance(params, dict) else {}
+
+
+def subgraph_inner_workflow(node: Any) -> dict[str, Any] | None:
+    """Return the workflow embedded in a ``subgraph`` node, or None when it has none."""
+    inner_workflow = _node_params(node).get("workflow")
+    if not isinstance(inner_workflow, dict) or not inner_workflow.get("nodes"):
+        return None
+    return inner_workflow
 
 
 def _subgraph_port_names(node: Any, key: str) -> set[str]:
@@ -379,8 +399,8 @@ def _validate_subgraph_node(
     so the outer result exposes ``<subgraph_id>/<inner_id>`` ordering.
     """
     params = _node_params(node)
-    inner_workflow = params.get("workflow")
-    if not isinstance(inner_workflow, dict) or not inner_workflow.get("nodes"):
+    inner_workflow = subgraph_inner_workflow(node)
+    if inner_workflow is None:
         errors.append(f"Subgraph node '{node_id}' is missing its embedded workflow")
         _validate_subgraph_port_lists(node_id, params, set(), errors)
         return []
