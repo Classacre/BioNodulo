@@ -216,7 +216,10 @@ def _invite(app: Any, workflow_id: str = "wf-room") -> str:
     ("POST", "/api/manager/resolve"),
     ("GET", "/api/workflow_templates"),
     ("GET", "/api/registry/nodes"),
-    ("GET", "/api/auth/me"),
+    ("POST", "/api/auth/me"),
+    ("HEAD", "/api/auth/me"),
+    ("GET", "/api/auth/me/extra"),
+    ("GET", "/api/auth/token"),
     ("POST", "/api/object_info"),
     ("DELETE", "/api/config"),
     ("GET", "/proxy/8000/api/settings"),
@@ -244,7 +247,8 @@ def test_tunnel_requests_reach_the_guest_surface(tunnel_app: tuple[Any, TestClie
     assert catalogue.status_code == 200 and catalogue.json()
     node_id = next(iter(catalogue.json()))
     assert client.get(f"/api/object_info/{node_id}", headers=TUNNEL).status_code == 200
-    # Collaboration routes answer for themselves (here: no token yet).
+    # Collaboration routes and the token check answer for themselves (here: no token yet).
+    assert client.get("/api/auth/me", headers=TUNNEL).status_code == 401
     assert client.get("/api/collab/presence", headers=TUNNEL).status_code == 401
     assert client.post("/api/collab/rooms/join", headers=TUNNEL, json={"workflow_id": "wf-room"}).status_code == 401
 

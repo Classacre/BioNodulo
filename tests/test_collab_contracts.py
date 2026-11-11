@@ -206,7 +206,10 @@ def test_open_room_api_access_grants_before_permission_checks(tmp_path, monkeypa
     monkeypatch.setenv("BIONODULO_COLLAB_OPEN_ROOMS", "1")
     checker = PermissionChecker(store=CollabStore(tmp_path / "collab.db"))
     checker.ensure_owner("wf-room", "owner")
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(permission_checker=checker)))
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(permission_checker=checker)),
+        scope={"type": "http", "headers": []},
+    )
 
     assert not checker.can_read("wf-room", "guest")
 

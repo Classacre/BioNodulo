@@ -53,10 +53,13 @@ class TunnelAllowlist:
     any_method_prefixes: tuple[str, ...]
     post_paths: frozenset[str]
     websocket_prefixes: tuple[str, ...]
+    get_paths: frozenset[str]  # GET only: HEAD and other methods stay refused.
 
     def allows(self, path: str, method: str) -> bool:
         path = _canonical(path)
         if _under(path, self.any_method_prefixes):
+            return True
+        if method == "GET" and path in self.get_paths:
             return True
         if method in _READ_METHODS:
             return path in self.read_paths or _under(path, self.read_prefixes)
@@ -69,12 +72,16 @@ class TunnelAllowlist:
 # A browser guest who opens an invite link is served the editor by the host's
 # backend through the tunnel. It needs the editor shell, the read-only node
 # catalogue to draw the room, the collaboration API and socket, and a guest
-# token (the auth route only mints one for a live invite). Settings, the
-# workspace, runs, the run-event socket and every other route stay host-only.
+# token (the auth route only mints one for a live invite). After a reload the
+# editor checks its stored token with GET /api/auth/me, which echoes only the
+# identity that token carries; refusing it signed the guest in again as someone
+# new on every reload. Settings, the workspace, runs, the run-event socket and
+# every other route stay host-only.
 TUNNEL_ALLOWED = TunnelAllowlist(
     read_paths=frozenset({"/", "/index.html", "/favicon.svg", "/api/health", "/api/config"}),
     read_prefixes=("/assets", "/api/object_info"),
     any_method_prefixes=("/api/collab",),
     post_paths=frozenset({"/api/auth/token"}),
     websocket_prefixes=("/ws/collab",),
+    get_paths=frozenset({"/api/auth/me"}),
 )

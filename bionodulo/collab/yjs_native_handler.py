@@ -24,6 +24,7 @@ from pycrdt.websocket import YRoom, exception_logger
 from pycrdt.websocket.yroom import read_message
 
 from bionodulo.api.app_state import app_state_from_app
+from bionodulo.api.collab_dependencies import open_collab_rooms_enabled
 from bionodulo.collab.auth import generate_user_id, get_auth_ws
 from bionodulo.collab.doc_store import (
     CRDT_TOP_LEVEL_MAPS,
@@ -63,16 +64,6 @@ def _read_length_prefixed_payload(payload: bytes) -> bytes | None:
         return read_message(payload)
     except Exception:
         return None
-
-
-def _open_room_join_enabled() -> bool:
-    """Allow authenticated link visitors into trusted local/open rooms."""
-    return os.environ.get("BIONODULO_COLLAB_OPEN_ROOMS", "").lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
 
 
 def _store_for_websocket(websocket: WebSocket) -> CollabStore:
@@ -556,7 +547,7 @@ async def yjs_websocket(
 
     effective_user_id = auth_payload.get("sub", "") or generate_user_id()
     permissions = _permissions_for_websocket(websocket)
-    if _open_room_join_enabled() and not permissions.can_read(workflow_id, effective_user_id):
+    if open_collab_rooms_enabled(websocket) and not permissions.can_read(workflow_id, effective_user_id):
         permissions.grant(
             workflow_id,
             effective_user_id,
