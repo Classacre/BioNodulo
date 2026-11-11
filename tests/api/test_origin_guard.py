@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -455,8 +456,6 @@ def test_a_shared_editor_started_without_a_secret_keeps_the_origin_guard(
 def test_cloud_upload_relays_refuse_bodies_a_page_can_send_without_a_preflight(
     local_app: tuple[Any, TestClient], isolated_env: Path,
 ) -> None:
-    import json
-
     _app, client = local_app
     (isolated_env / "workspace" / "notes.txt").write_text("WORKSPACE-NOTE", encoding="utf-8")
     upload = json.dumps({
