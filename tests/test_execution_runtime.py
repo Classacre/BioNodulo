@@ -13,12 +13,10 @@ import pytest
 from bionodulo.api.app_state import AppState
 from bionodulo.api.routes import _extract_workflow_subgraph
 from bionodulo.api.schemas import HPCSubmitRequest, RunCreateRequest, WorkflowExtractRequest
-from bionodulo.execution.arq_executor import ArqWorkflowExecutor, maybe_wrap_with_arq
 from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.subprocess_runner import run_subprocess
-from bionodulo.manager.diagnostics import _check_r_packages_env_aware
 from bionodulo.nodes.command_node import CommandNode, _shell_join
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.graph import (
@@ -2123,32 +2121,12 @@ def test_workflow_subgraph_extraction_keeps_only_internal_references() -> None:
     assert extracted["outputs"] == [{"name": "keep", "node_id": "b", "output_name": "out"}]
 
 
-@pytest.mark.asyncio
-async def test_sync_r_diagnostics_do_not_block_running_event_loop() -> None:
-    result = _check_r_packages_env_aware(["DefinitelyMissingPackage"], {})
-    assert result["DefinitelyMissingPackage"]["available"] is False
-
-
 def test_dependency_installer_is_app_scoped() -> None:
     state_one = AppState(SimpleNamespace())
     state_two = AppState(SimpleNamespace())
 
     assert state_one.dependency_installer is state_one.dependency_installer
     assert state_one.dependency_installer is not state_two.dependency_installer
-
-
-def test_arq_execution_backend_is_opt_in(monkeypatch) -> None:
-    executor = SimpleNamespace(workspace_dir="workspace", cache=SimpleNamespace(cache_dir="cache"))
-
-    monkeypatch.delenv("BIONODULO_EXECUTION_BACKEND", raising=False)
-    assert maybe_wrap_with_arq(executor) is executor
-
-    monkeypatch.setenv("BIONODULO_EXECUTION_BACKEND", "arq")
-    wrapped = maybe_wrap_with_arq(executor)
-
-    assert isinstance(wrapped, ArqWorkflowExecutor)
-    assert str(wrapped.workspace_dir) == "workspace"
-    assert str(wrapped.cache_dir) == "cache"
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -55,14 +56,13 @@ class PresenceManager:
         socket: Any | None = None,
     ) -> LivePresence:
         """Register or refresh one live session."""
-        import time
-
         now = time.time()
         session_id = str(presence.get("session_id") or "")
         if not session_id:
             raise ValueError("presence session_id is required")
         room = self._sessions.setdefault(workflow_id, {})
         self._created_at.setdefault(workflow_id, datetime.now(timezone.utc).isoformat())
+        previous = room.get(session_id)
         session = LivePresence(
             workflow_id=workflow_id,
             session_id=session_id,
@@ -71,7 +71,7 @@ class PresenceManager:
             color=str(presence.get("color") or "#3b82f6"),
             role=str(presence.get("role") or "viewer"),
             socket=socket,
-            connected_at=room.get(session_id, LivePresence(workflow_id, session_id, "", "", "", "")).connected_at or now,
+            connected_at=(previous.connected_at if previous is not None else 0.0) or now,
             updated_at=now,
         )
         room[session_id] = session

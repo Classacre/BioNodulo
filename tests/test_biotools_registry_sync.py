@@ -81,7 +81,6 @@ def test_ledger_covers_every_record_without_promoting_name_candidates(tmp_path, 
     index = {"wrapped": "builtin.demo.node", "candidate": "builtin.other.node"}
     (nodes / "node_index.json").write_text(json.dumps(index))
     (nodes / "node_metadata.json").write_text(json.dumps({key: {} for key in index}))
-    (nodes / "generated/catalog.operational.json").write_text(json.dumps({"nodes": {}, "summary": {}}))
     monkeypatch.setattr(coverage, "declared_links", lambda _: {"wrapped": "linked"})
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()

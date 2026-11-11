@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import inspect
 import json
 import logging
 import os
@@ -21,7 +20,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.execution.arq_executor import maybe_wrap_with_arq
 from bionodulo.execution.run_store import RunStore
 from bionodulo.workflow.graph import edge_source, edge_target, topological_sort
 from bionodulo.workflow.ui_nodes import is_ui_only
@@ -88,7 +86,7 @@ class RunQueue:
         max_history: int = 100,
         store: RunStore | None = None,
     ) -> None:
-        self.executor = maybe_wrap_with_arq(executor or WorkflowExecutor())
+        self.executor = executor or WorkflowExecutor()
         self.max_concurrent = max_concurrent if max_concurrent > 0 else min(4, os.cpu_count() or 1)
         self.max_history = max(1, int(max_history))
         self.emit = emit or (lambda _evt, _data: None)
@@ -780,11 +778,6 @@ class RunQueue:
         close = getattr(cache, "close", None)
         if callable(close):
             close()
-        executor_close = getattr(self.executor, "close", None)
-        if callable(executor_close):
-            maybe_close = executor_close()
-            if inspect.isawaitable(maybe_close):
-                await maybe_close
         if self._store is not None:
             try:
                 self._store.close()
@@ -924,7 +917,7 @@ class RunQueue:
         return None
 
     def _latest_checkpoint_for_run(self, run_id: str) -> dict[str, Any] | None:
-        workspace_dir = getattr(getattr(self.executor, "executor", self.executor), "workspace_dir", None)
+        workspace_dir = getattr(self.executor, "workspace_dir", None)
         if workspace_dir is None:
             return None
         manifest_path = Path(workspace_dir) / "checkpoints" / "checkpoint_manifest.json"

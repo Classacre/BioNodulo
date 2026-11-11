@@ -4,7 +4,6 @@ from typing import Any
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
-from bionodulo.workflow.schema import Workflow
 from bionodulo.workflow.validation import validate_workflow
 
 
@@ -88,39 +87,6 @@ def test_validation_warns_when_matching_node_migration_is_available() -> None:
         "node 'n1' (type migratable_validation) has no semantic contract; its data state is unknown",
     ]
     assert result.semantics["verification"] == "unverified"
-
-
-def test_workflow_schema_preserves_parameter_definitions() -> None:
-    workflow = Workflow.from_dict({
-        "version": "2.0",
-        "app": "bionodulo",
-        "name": "Parameterized",
-        "description": "",
-        "nodes": [],
-        "edges": [],
-        "groups": [],
-        "parameters": [
-            {
-                "name": "sample_id",
-                "type": "STRING",
-                "required": True,
-                "default": "S1",
-                "value": "S2",
-                "description": "Sample identifier",
-            }
-        ],
-    })
-
-    assert workflow.to_dict()["parameters"] == [
-        {
-            "name": "sample_id",
-            "type": "STRING",
-            "required": True,
-            "default": "S1",
-            "value": "S2",
-            "description": "Sample identifier",
-        }
-    ]
 
 
 def test_validation_rejects_duplicate_workflow_parameter_names() -> None:

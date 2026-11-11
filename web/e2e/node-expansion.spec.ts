@@ -6,9 +6,11 @@ import { catalog as info, expect, test } from './fixtures';
 // Host APIs are stubbed: these tests prove editor presentation, not execution.
 const nodeRoot = resolve(process.cwd(), '../bionodulo/nodes');
 const index: Record<string, string> = JSON.parse(readFileSync(resolve(nodeRoot, 'node_index.json'), 'utf8'));
-const generated = readdirSync(resolve(nodeRoot, 'generated'))
-  .filter(name => name.endsWith('_node_ids.json'))
-  .flatMap(name => JSON.parse(readFileSync(resolve(nodeRoot, 'generated', name), 'utf8')).node_ids as string[]);
+// Each generator's manifest records the node ids it produced.
+const manifestRoot = resolve(process.cwd(), '../reports/node-expansion');
+const generated = readdirSync(manifestRoot)
+  .filter(name => name.endsWith('-generated.json'))
+  .flatMap(name => JSON.parse(readFileSync(resolve(manifestRoot, name), 'utf8')).generated_node_ids as string[]);
 const newFamilies = ['csvtk_family', 'emboss_family', 'htslib_tabix_family', 'seqfu_family', 'unikmer_family', 'vcflib_family'];
 const additions = [...new Set([...generated, ...Object.keys(index).filter(id =>
   newFamilies.some(family => index[id].startsWith(`bionodulo.nodes.builtin.${family}.`)),

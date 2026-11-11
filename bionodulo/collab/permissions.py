@@ -1,8 +1,8 @@
 """Permission checker for collaborative editing rooms.
 
-Implements a simple in-memory + JSON-file persistence model for MVP.
-All operations are async-safe because the data is protected by the
-event-loop's single-thread semantics.
+Roles live in the ``CollabStore`` shares table, cached in memory and mirrored
+to a JSON file. All operations are async-safe because the data is protected
+by the event-loop's single-thread semantics.
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ _ROLE_ACTIONS = {
 class PermissionChecker:
     """Check and manage collaboration permissions for workflows.
 
-    For MVP permissions are stored in-memory with periodic JSON backup.
-    The ``CollabStore`` SQLite backend is used for durable shares.
+    Roles are cached in memory and mirrored to a JSON file; the
+    ``CollabStore`` SQLite backend holds the durable shares.
     """
 
     def __init__(

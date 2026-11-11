@@ -1,16 +1,14 @@
 """Yjs collaboration endpoint backed by pycrdt-websocket primitives.
 
 The browser speaks the standard Yjs binary protocol. BioNodulo owns
-authentication, authorization, room roster JSON messages, and audit metadata,
-while :class:`pycrdt.websocket.YRoom` handles sync, awareness relay, update
+authentication, authorization, presence and rate limits, while
+:class:`pycrdt.websocket.YRoom` handles sync, awareness relay, update
 broadcasting, and persistence through :mod:`pycrdt.store`.
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
-import json
 import logging
 import os
 import time
@@ -33,11 +31,9 @@ from bionodulo.collab.doc_store import (
     persist_doc_update_async,
     ystore_for_workflow,
 )
-from bionodulo.collab.models import CollabAuditLogEntry, CollabStore
 from bionodulo.collab.permissions import PermissionChecker
 from bionodulo.collab.presence import PresenceManager
 from bionodulo.collab.rate_limiter import RateLimiter
-from bionodulo.collab.redis_broadcaster import RedisBroadcaster
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +63,6 @@ def _read_length_prefixed_payload(payload: bytes) -> bytes | None:
         return None
 
 
-def _store_for_websocket(websocket: WebSocket) -> CollabStore:
-    return app_state_from_app(websocket.app).collab_store
-
-
 def _permissions_for_websocket(websocket: WebSocket) -> PermissionChecker:
     return app_state_from_app(websocket.app).permission_checker
 
@@ -83,21 +75,16 @@ def _presence_for_websocket(websocket: WebSocket) -> PresenceManager:
     return app_state_from_app(websocket.app).presence_manager
 
 
-def _redis_for_websocket(websocket: WebSocket) -> RedisBroadcaster | None:
-    broadcaster = getattr(websocket.app.state, "redis_broadcaster", None)
-    return broadcaster if isinstance(broadcaster, RedisBroadcaster) else None
-
-
 _room_cache: dict[str, YRoom] = {}
 _room_locks: dict[str, asyncio.Lock] = {}
 _room_tasks: dict[str, asyncio.Task[None]] = {}
 _room_accessed_at: dict[str, float] = {}
-_room_redis_subscribed: set[str] = set()
-_room_broadcasters: dict[str, RedisBroadcaster] = {}
+# Sockets attached to each room, counted from before the room is fetched so a
+# room is never torn down under a socket that is still joining it.
+_room_connections: dict[str, int] = {}
 # Rooms still saving their last edits; loading a document waits for them.
 _room_teardowns: dict[str, asyncio.Task[None]] = {}
 _room_cleanup_task: asyncio.Task[None] | None = None
-_SERVER_INSTANCE_ID = uuid.uuid4().hex
 _ROOM_STOP_TIMEOUT_SECONDS = 10.0
 
 
@@ -116,56 +103,6 @@ def _touch_room(workflow_id: str) -> None:
     _room_accessed_at[workflow_id] = time.time()
 
 
-def _message_should_replicate(data: bytes) -> bool:
-    """Replicate only state-changing Yjs messages across Redis."""
-    if not data:
-        return False
-    msg_type = data[0]
-    if msg_type == MSG_AWARENESS:
-        return True
-    return msg_type == MSG_SYNC and len(data) > 1 and data[1] == SYNC_UPDATE
-
-
-async def _apply_remote_yjs_message(workflow_id: str, room: YRoom, envelope_bytes: bytes) -> None:
-    """Apply a Redis-delivered Yjs message to the local room."""
-    try:
-        envelope = json.loads(envelope_bytes.decode("utf-8"))
-        if envelope.get("origin") == _SERVER_INSTANCE_ID:
-            return
-        if envelope.get("workflow_id") != workflow_id:
-            return
-        payload = envelope.get("payload")
-        if not isinstance(payload, str):
-            return
-        message = base64.b64decode(payload.encode("ascii"), validate=True)
-    except Exception as exc:
-        logger.debug("Dropping malformed Redis Yjs envelope for %s: %s", workflow_id, exc)
-        return
-
-    if not message:
-        return
-    msg_type = message[0]
-    if msg_type == MSG_SYNC:
-        if len(message) < 2 or message[1] != SYNC_UPDATE:
-            return
-        update = _read_length_prefixed_payload(message[2:])
-        if update is None:
-            logger.debug("Dropping malformed Redis Yjs update for %s", workflow_id)
-            return
-        try:
-            room.ydoc.apply_update(update)
-        except Exception as exc:
-            logger.debug("Failed to apply Redis Yjs update for %s: %s", workflow_id, exc)
-    elif msg_type == MSG_AWARENESS:
-        clients = tuple(room.clients)
-        if clients:
-            await asyncio.gather(*(client.send(message) for client in clients), return_exceptions=True)
-        try:
-            room.awareness.apply_awareness_update(read_message(message[1:]), room)
-        except Exception as exc:
-            logger.debug("Failed to apply Redis awareness for %s: %s", workflow_id, exc)
-
-
 class FastAPIYChannel:
     """Adapter from FastAPI's WebSocket object to pycrdt's Channel protocol."""
 
@@ -177,16 +114,12 @@ class FastAPIYChannel:
         user_id: str,
         read_only: bool,
         rate_limiter: RateLimiter,
-        store: CollabStore,
-        broadcaster: RedisBroadcaster | None = None,
     ) -> None:
         self.websocket = websocket
         self.path = workflow_id
         self.user_id = user_id
         self.read_only = read_only
         self.rate_limiter = rate_limiter
-        self.store = store
-        self.broadcaster = broadcaster
 
     def __aiter__(self) -> FastAPIYChannel:
         return self
@@ -219,7 +152,6 @@ class FastAPIYChannel:
                 raise WebSocketDisconnect(code=RATE_LIMIT_CLOSE_CODE) from None
             if not allowed:
                 continue
-            await self._publish_remote(data)
             return data
 
     def _allow_message(self, data: bytes) -> bool:
@@ -244,16 +176,12 @@ class FastAPIYChannel:
             # read-only client may only request state (step 1).
             if self.read_only and sync_type in {SYNC_STEP2, SYNC_UPDATE}:
                 return False
-            # For the same reason a writer's step 2 is a document change: it
-            # spends the update budget and is audited. An honest client sends
-            # one per connection (its reply to the server's step 1), and when
-            # it brings nothing new that step 2 is the empty update, which
-            # changes nothing worth an audit row.
+            # For the same reason a writer's step 2 is a document change that
+            # spends the update budget. An honest client sends one per
+            # connection (its reply to the server's step 1).
             if sync_type in {SYNC_STEP2, SYNC_UPDATE}:
                 if not self.rate_limiter.check(self.websocket, "update"):
                     raise _UpdateRateLimited
-                if sync_type == SYNC_UPDATE or payload != _EMPTY_UPDATE:
-                    self._audit_update(len(data) - 2)
             elif sync_type == SYNC_STEP1:
                 if not self.rate_limiter.check(self.websocket, "sync"):
                     return False
@@ -264,39 +192,6 @@ class FastAPIYChannel:
             if not self.rate_limiter.check(self.websocket, "awareness"):
                 return False
         return True
-
-    def _audit_update(self, update_bytes: int) -> None:
-        try:
-            self.store.add_audit_entry(
-                CollabAuditLogEntry(
-                    workflow_id=self.path,
-                    user_id=self.user_id,
-                    action="crdt_update",
-                    payload={"update_bytes": update_bytes},
-                )
-            )
-        except Exception:
-            pass
-
-    async def _publish_remote(self, data: bytes) -> None:
-        """Publish document updates and awareness to sibling server instances."""
-        if self.broadcaster is None or not self.broadcaster.is_redis_available():
-            return
-        if not _message_should_replicate(data):
-            return
-        envelope = {
-            "origin": _SERVER_INSTANCE_ID,
-            "workflow_id": self.path,
-            "payload": base64.b64encode(data).decode("ascii"),
-        }
-        try:
-            await self.broadcaster.publish(
-                self.path,
-                json.dumps(envelope, separators=(",", ":")).encode("utf-8"),
-                deliver_local=False,
-            )
-        except Exception as exc:
-            logger.debug("Redis Yjs publish failed for %s: %s", self.path, exc)
 
 
 async def _new_doc(workflow_id: str) -> pycrdt.Doc:
@@ -363,42 +258,16 @@ async def stop_room_cache_cleanup() -> None:
         await asyncio.wait(saving, timeout=_ROOM_STOP_TIMEOUT_SECONDS)
 
 
-async def _subscribe_room_to_redis(
-    workflow_id: str,
-    broadcaster: RedisBroadcaster | None,
-) -> None:
-    if (
-        broadcaster is None
-        or not broadcaster.is_redis_available()
-        or workflow_id in _room_redis_subscribed
-    ):
-        return
-
-    async def _on_redis_message(message: bytes, *, room_id: str = workflow_id) -> None:
-        current_room = _room_cache.get(room_id)
-        if current_room is None:
-            return
-        await _apply_remote_yjs_message(room_id, current_room, message)
-
-    await broadcaster.subscribe(workflow_id, _on_redis_message)
-    _room_redis_subscribed.add(workflow_id)
-    _room_broadcasters[workflow_id] = broadcaster
-
-
-async def _get_room(workflow_id: str, broadcaster: RedisBroadcaster | None = None) -> YRoom:
+async def _get_room(workflow_id: str) -> YRoom:
     _touch_room(workflow_id)
     await _ensure_room_cleanup_task()
     if workflow_id in _room_cache:
-        room = _room_cache[workflow_id]
-        await _subscribe_room_to_redis(workflow_id, broadcaster)
-        return room
+        return _room_cache[workflow_id]
 
     lock = _room_locks.setdefault(workflow_id, asyncio.Lock())
     async with lock:
         if workflow_id in _room_cache:
-            room = _room_cache[workflow_id]
-            await _subscribe_room_to_redis(workflow_id, broadcaster)
-            return room
+            return _room_cache[workflow_id]
 
         await _wait_for_room_teardown(workflow_id)
         room = YRoom(
@@ -412,7 +281,6 @@ async def _get_room(workflow_id: str, broadcaster: RedisBroadcaster | None = Non
         await room.started.wait()
         _room_cache[workflow_id] = room
         _room_tasks[workflow_id] = task
-        await _subscribe_room_to_redis(workflow_id, broadcaster)
         return room
 
 
@@ -475,15 +343,7 @@ async def _release_room(
     workflow_id: str,
     room: YRoom | None,
     task: asyncio.Task[None] | None,
-    broadcaster: RedisBroadcaster | None,
 ) -> None:
-    if workflow_id in _room_redis_subscribed:
-        if broadcaster is not None:
-            try:
-                await broadcaster.unsubscribe(workflow_id)
-            except Exception as exc:
-                logger.debug("Redis unsubscribe failed during YRoom cleanup for %s: %s", workflow_id, exc)
-        _room_redis_subscribed.discard(workflow_id)
     if room is not None:
         await _stop_room(workflow_id, room, task)
     elif task is not None:
@@ -495,7 +355,7 @@ def _forget_teardown(workflow_id: str, teardown: asyncio.Task[None]) -> None:
         del _room_teardowns[workflow_id]
 
 
-async def _cleanup_doc_cache(workflow_id: str, broadcaster: RedisBroadcaster | None = None) -> None:
+async def _cleanup_doc_cache(workflow_id: str) -> None:
     """Stop and drop an empty pycrdt room, keeping every edit it applied.
 
     The teardown runs as its own task: the socket handler that ends a room can
@@ -506,9 +366,8 @@ async def _cleanup_doc_cache(workflow_id: str, broadcaster: RedisBroadcaster | N
     task = _room_tasks.pop(workflow_id, None)
     _room_locks.pop(workflow_id, None)
     _room_accessed_at.pop(workflow_id, None)
-    cleanup_broadcaster = broadcaster or _room_broadcasters.pop(workflow_id, None)
     teardown = asyncio.create_task(
-        _release_room(workflow_id, room, task, cleanup_broadcaster),
+        _release_room(workflow_id, room, task),
         name=f"bionodulo-yroom-stop-{workflow_id}",
     )
     if room is not None:
@@ -523,53 +382,6 @@ async def _get_doc(workflow_id: str) -> pycrdt.Doc:
     if room is not None:
         return room.ydoc
     return await _new_doc(workflow_id)
-
-
-def _room_presence_payload(
-    workflow_id: str,
-    room_sockets: dict[str, list[WebSocket]],
-    presence_manager: PresenceManager | None = None,
-) -> dict[str, Any]:
-    if presence_manager is not None:
-        return {
-            "type": "room.presence",
-            "workflow_id": workflow_id,
-            "users": presence_manager.users(workflow_id),
-        }
-    users: list[dict[str, str]] = []
-    for socket in room_sockets.get(workflow_id, []):
-        presence = getattr(socket.state, "yjs_presence", None)
-        if isinstance(presence, dict):
-            users.append(presence)
-    return {"type": "room.presence", "workflow_id": workflow_id, "users": users}
-
-
-async def _broadcast_room_presence(
-    workflow_id: str,
-    room_sockets: dict[str, list[WebSocket]],
-    presence_manager: PresenceManager | None = None,
-    broadcaster: RedisBroadcaster | None = None,
-) -> None:
-    message = json.dumps(_room_presence_payload(workflow_id, room_sockets, presence_manager))
-    targets = tuple(
-        socket
-        for socket in room_sockets.get(workflow_id, [])
-        if not getattr(socket.state, "yjs_binary_only", False)
-    )
-    if not targets:
-        return
-    results = await asyncio.gather(
-        *(socket.send_text(message) for socket in targets),
-        return_exceptions=True,
-    )
-    failed = {socket for socket, result in zip(targets, results) if isinstance(result, Exception)}
-    if failed and workflow_id in room_sockets:
-        room_sockets[workflow_id] = [
-            socket for socket in room_sockets[workflow_id] if socket not in failed
-        ]
-        if not room_sockets[workflow_id]:
-            del room_sockets[workflow_id]
-            await _cleanup_doc_cache(workflow_id, broadcaster)
 
 
 def _replace_flat_snapshot(doc: pycrdt.Doc, snapshot: dict[str, Any]) -> None:
@@ -587,7 +399,6 @@ def _replace_flat_snapshot(doc: pycrdt.Doc, snapshot: dict[str, Any]) -> None:
 async def publish_flat_snapshot_to_room(
     workflow_id: str,
     snapshot: dict[str, Any],
-    room_sockets: dict[str, list[WebSocket]] | None = None,
 ) -> dict[str, Any]:
     """Replace a room document with a flat snapshot.
 
@@ -595,7 +406,6 @@ async def publish_flat_snapshot_to_room(
     rooms are persisted as a full update through pycrdt-store so the next
     collaborator hydrates the same instance.
     """
-    del room_sockets
     snapshot = dict(snapshot)
     meta = dict(snapshot.get("meta") or {})
     meta["id"] = workflow_id
@@ -616,13 +426,9 @@ async def publish_flat_snapshot_to_room(
 async def yjs_websocket(
     websocket: WebSocket,
     workflow_id: str,
-    token: str = Query(default=""),
-    name: str = Query(default=""),
     color: str = Query(default="#3b82f6"),
     session_id: str = Query(default=""),
-    client: str = Query(default=""),
 ) -> None:
-    del token, name
     query_params = dict(websocket.query_params)
     auth_payload = get_auth_ws(query_params)
     if auth_payload is None:
@@ -647,14 +453,9 @@ async def yjs_websocket(
 
     subprotocols = websocket.scope.get("subprotocols", [])
     await websocket.accept(subprotocol="b-yjs" if "b-yjs" in subprotocols else None)
-    websocket.state.yjs_binary_only = client in {"y-websocket", "y-websocket-provider"}
 
     rate_limiter = _rate_limiter_for_websocket(websocket)
-    store = _store_for_websocket(websocket)
     presence_manager = _presence_for_websocket(websocket)
-    broadcaster = _redis_for_websocket(websocket)
-    room_sockets = websocket.app.state.yjs_room_sockets
-    room_sockets.setdefault(workflow_id, [])
 
     safe_session_id = session_id if session_id.replace("-", "").replace("_", "").isalnum() else ""
     websocket.state.yjs_presence = {
@@ -665,22 +466,18 @@ async def yjs_websocket(
         "role": permissions.get_role(workflow_id, effective_user_id) or "viewer",
         "workflow_id": workflow_id,
     }
-    room_sockets[workflow_id].append(websocket)
+    _room_connections[workflow_id] = _room_connections.get(workflow_id, 0) + 1
     presence_manager.register(workflow_id, websocket.state.yjs_presence, socket=websocket)
-    await _broadcast_room_presence(workflow_id, room_sockets, presence_manager, broadcaster)
-
-    room = await _get_room(workflow_id, broadcaster)
-    channel = FastAPIYChannel(
-        websocket,
-        workflow_id=workflow_id,
-        user_id=effective_user_id,
-        read_only=read_only,
-        rate_limiter=rate_limiter,
-        store=store,
-        broadcaster=broadcaster,
-    )
 
     try:
+        room = await _get_room(workflow_id)
+        channel = FastAPIYChannel(
+            websocket,
+            workflow_id=workflow_id,
+            user_id=effective_user_id,
+            read_only=read_only,
+            rate_limiter=rate_limiter,
+        )
         await room.serve(channel)
     except WebSocketDisconnect:
         logger.debug("Yjs WS disconnected: workflow=%s user=%s", workflow_id, effective_user_id)
@@ -692,16 +489,12 @@ async def yjs_websocket(
             workflow_id,
             str(getattr(websocket.state, "yjs_presence", {}).get("session_id", "")),
         )
-        if workflow_id in room_sockets:
-            try:
-                room_sockets[workflow_id].remove(websocket)
-            except ValueError:
-                pass
-            if not room_sockets[workflow_id]:
-                del room_sockets[workflow_id]
-                await _cleanup_doc_cache(workflow_id, broadcaster)
-            else:
-                await _broadcast_room_presence(workflow_id, room_sockets, presence_manager, broadcaster)
+        remaining = _room_connections.get(workflow_id, 1) - 1
+        if remaining > 0:
+            _room_connections[workflow_id] = remaining
+        else:
+            _room_connections.pop(workflow_id, None)
+            await _cleanup_doc_cache(workflow_id)
         try:
             await websocket.close()
         except Exception:

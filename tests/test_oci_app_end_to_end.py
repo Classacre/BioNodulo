@@ -45,7 +45,7 @@ def test_oci_app_discovery_readiness_queue_publication_and_crate(tmp_path: Path,
     for key, value in {
         "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0",
         "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
-        "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_DECLARATIVE_CATALOG": str(catalog),
+        "BIONODULO_DECLARATIVE_CATALOG": str(catalog),
         "BIONODULO_ALLOW_UNVERIFIED_CWL": "1", "LC_ALL": "C",
     }.items():
         monkeypatch.setenv(key, value)

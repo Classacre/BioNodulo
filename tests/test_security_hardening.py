@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from bionodulo.collab import doc_store
 from bionodulo.hpc.base import HPCJob
 from bionodulo.hpc.slurm import SLURMBackend
 
@@ -203,15 +202,6 @@ async def test_sge_and_pbs_reject_shell_syntax_in_job_ids_and_args() -> None:
 
 
 @pytest.mark.asyncio
-async def test_doc_store_sync_bridge_rejects_running_event_loop() -> None:
-    async def noop() -> None:
-        return None
-
-    with pytest.raises(RuntimeError, match="use the async doc_store API"):
-        doc_store._run_ystore_sync(noop)
-
-
-@pytest.mark.asyncio
 async def test_assistant_turns_keep_concurrent_workflows_isolated(monkeypatch) -> None:
     """The explicit driver keeps request state separate without a cached graph."""
     from bionodulo.ai import assistant
@@ -236,7 +226,7 @@ async def test_assistant_turns_keep_concurrent_workflows_isolated(monkeypatch) -
     replies = await asyncio.gather(*[
         assistant.chat_with_tools(
             user_message="Inspect", workflow={"id": workflow_id, "nodes": [], "edges": []},
-            workflow_id=workflow_id, history=[], tool_names=["get_current_workflow"],
+            workflow_id=workflow_id, history=[],
         )
         for workflow_id in ("alice-private", "bob-private")
     ])

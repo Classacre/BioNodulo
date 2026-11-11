@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 
-import scripts.build_catalog_ledger as ledger_builder
-from scripts.build_catalog_ledger import (
+# A pip-installed `scripts` package in site-packages can shadow the repo's own
+# scripts/ on some Python installs; skip the module rather than fail collection.
+ledger_builder = pytest.importorskip("scripts.build_catalog_ledger")
+from scripts.build_catalog_ledger import (  # noqa: E402
     DuplicateNodeIdError,
     LedgerEntry,
     Reconciliation,

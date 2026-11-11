@@ -70,12 +70,8 @@ class ToolContext:
 
     @property
     def executor(self) -> Any:
-        """The workflow executor backing this context, if any (unwrapped)."""
-        queue_executor = getattr(self.run_queue, "executor", None)
-        if queue_executor is None:
-            return None
-        # The queue may hold an ArqWorkflowExecutor wrapping the real executor.
-        return getattr(queue_executor, "executor", queue_executor)
+        """The workflow executor backing this context, if any."""
+        return getattr(self.run_queue, "executor", None)
 
     @property
     def runs_dir(self) -> Path:
@@ -85,33 +81,6 @@ class ToolContext:
             return Path(workspace) / "runs"
         project_root = getattr(self.settings, "project_root", None)
         return (Path(project_root) if project_root else REPO_ROOT) / "runs"
-
-
-def _param_schema(params: list[ToolParameter]) -> str:
-    lines = []
-    for p in params:
-        req = "required" if p.required else f"optional (default: {p.default!r})"
-        lines.append(f'    "{p.name}": <{p.type}>  # {p.description} ({req})')
-    return "\n".join(lines) if lines else "    (no parameters)"
-
-
-def format_tools_for_prompt(tools: list[ToolDefinition]) -> str:
-    """Format tool definitions for inclusion in a system prompt."""
-    lines = ["You have access to the following tools:", ""]
-    for t in tools:
-        mut = " [MUTATING - requires user confirmation]" if t.mutates else ""
-        lines.append(f"### {t.name}{mut}")
-        lines.append(t.description)
-        lines.append("Parameters:")
-        lines.append(_param_schema(t.parameters))
-        lines.append("")
-    lines.append(
-        """
-Use the model provider's native function calling interface to call tools.
-For mutating tools, the user must confirm before changes are applied.
-"""
-    )
-    return "\n".join(lines)
 
 
 def _json_schema_type(type_name: str) -> dict[str, Any]:

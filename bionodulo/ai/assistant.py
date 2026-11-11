@@ -5,8 +5,7 @@ and modify workflows, environments, and settings.
 
 File attachment handling:
 - Images (PNG, JPEG, WEBP, GIF) are passed through native vision APIs.
-- PDFs are sent as native document blocks to Anthropic; for OpenAI Chat
-  Completions they are decoded to text where possible.
+- PDFs are decoded to text; a PDF without readable text is rejected.
 - Text/code files are decoded and included inline.
 - Other binary files are described by metadata.
 """
@@ -230,62 +229,6 @@ def _build_openai_content(
     return content
 
 
-def _build_anthropic_content(
-    user_message: str,
-    files: list[dict[str, str]] | None,
-) -> list[dict[str, Any]]:
-    """Build Anthropic Messages API compatible content blocks.
-
-    Images are sent as native image blocks.
-    PDFs are sent as native document blocks.
-    Text files are decoded and inlined.
-    """
-    content: list[dict[str, Any]] = [{"type": "text", "text": user_message}]
-    if not files:
-        return content
-
-    for f in files:
-        name = f.get("name", "unknown")
-        mime = f.get("mime_type", "application/octet-stream")
-        data_url = f.get("content", "")
-
-        if mime.startswith("image/"):
-            media_type, b64 = _parse_data_url(data_url)
-            content.append({
-                "type": "image",
-                "source": {"type": "base64", "media_type": media_type or mime, "data": b64},
-            })
-        elif mime == "application/pdf":
-            _, b64 = _parse_data_url(data_url)
-            content.append({
-                "type": "document",
-                "source": {"type": "base64", "media_type": "application/pdf", "data": b64},
-            })
-        elif mime.startswith("text/") or mime in (
-            "application/json",
-            "application/yaml",
-            "application/x-yaml",
-            "application/javascript",
-            "application/typescript",
-            "application/x-sql",
-            "application/xml",
-        ):
-            decoded = _decode_text_file(data_url)
-            if decoded is not None:
-                content.append({
-                    "type": "text",
-                    "text": f"\n--- File: {name} ({mime}) ---\n{decoded}\n--- End of {name} ---\n",
-                })
-            else:
-                content.append({"type": "text", "text": f"\n[File: {name} — could not decode]\n"})
-        else:
-            content.append({
-                "type": "text",
-                "text": f"\n[Binary file attached: {name} ({mime})]\n",
-            })
-    return content
-
-
 def _complete_cited_paper_draft(
     workflow: dict[str, Any], registry: Any,
     method_contracts: list[dict[str, Any]], helper_contracts: list[dict[str, Any]],
@@ -391,42 +334,6 @@ def _complete_cited_paper_draft(
     return draft.workflow, ""
 
 
-def _convert_message_for_anthropic(msg: dict[str, Any]) -> dict[str, Any]:
-    """Convert a single message from OpenAI-format content to Anthropic format.
-
-    Anthropic uses slightly different block types for images.
-    """
-    raw_content = msg.get("content")
-    if isinstance(raw_content, str) or raw_content is None:
-        return msg
-
-    new_content: list[dict[str, Any]] = []
-    for part in raw_content:
-        ptype = part.get("type")
-        if ptype == "text":
-            new_content.append({"type": "text", "text": part.get("text", "")})
-        elif ptype == "image_url":
-            url = part.get("image_url", {}).get("url", "")
-            if url.startswith("data:"):
-                media_type, b64 = _parse_data_url(url)
-                new_content.append({
-                    "type": "image",
-                    "source": {"type": "base64", "media_type": media_type or "image/png", "data": b64},
-                })
-            else:
-                new_content.append({
-                    "type": "image",
-                    "source": {"type": "url", "url": url},
-                })
-        elif ptype == "document":
-            # Already in Anthropic format
-            new_content.append(part)
-        else:
-            # Fallback: stringify unknown parts
-            new_content.append({"type": "text", "text": str(part)})
-    return {**msg, "content": new_content}
-
-
 # ---------------------------------------------------------------------------
 # LLM backend
 # ---------------------------------------------------------------------------
@@ -488,24 +395,6 @@ def _parse_tool_call(call: Any) -> dict[str, Any] | None:
         "name": str(name),
         "arguments": arguments,
         "parse_error": parse_error,
-    }
-
-
-def _assistant_tool_call_message(content: str, tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
-    return {
-        "role": "assistant",
-        "content": content or "",
-        "tool_calls": [
-            {
-                "id": call["id"],
-                "type": "function",
-                "function": {
-                    "name": call["name"],
-                    "arguments": json.dumps(call.get("arguments", {}), default=str),
-                },
-            }
-            for call in tool_calls
-        ],
     }
 
 
@@ -704,8 +593,6 @@ async def chat_with_tools(
     settings_manager: Any = None,
     files: list[dict[str, str]] | None = None,
     run_queue: Any = None,
-    system_prompt: str | None = None,
-    tool_names: list[str] | None = None,
     max_tool_rounds: int | None = None,
     on_step: Callable[[ChatStep], None] | None = None,
 ) -> ChatResponse:
@@ -713,11 +600,6 @@ async def chat_with_tools(
 
     Returns a ChatResponse containing all reasoning steps, tool calls,
     and optionally a proposed workflow change for user confirmation.
-
-    ``system_prompt`` overrides the default assistant persona (used to spawn
-    focused sub-agents), and ``tool_names`` restricts the tools offered to a
-    subset of :data:`ALL_TOOLS` (e.g. a dataset sub-agent only needs research +
-    download + file tools).
     """
     ctx = ToolContext(
         workflow=workflow,
@@ -727,17 +609,11 @@ async def chat_with_tools(
         settings_manager=settings_manager,
         run_queue=run_queue,
     )
-    if tool_names:
-        wanted = set(tool_names)
-        active_tools = [tool for tool in ALL_TOOLS if tool.name in wanted]
-    else:
-        active_tools = ALL_TOOLS
-    active_tools = [tool for tool in active_tools if tool_available(tool.name)]
+    active_tools = [tool for tool in ALL_TOOLS if tool_available(tool.name)]
     tool_schemas = tools_to_openai_schema(active_tools)
-    system_prompt = system_prompt or BIONODULO_SYSTEM_PROMPT
 
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system_prompt},
+        {"role": "system", "content": BIONODULO_SYSTEM_PROMPT},
     ]
     # Drop older history beyond HISTORY_TURN_LIMIT so the prefill stays small.
     # Each tool round already re-sends the entire message list, so old turns
@@ -753,13 +629,13 @@ async def chat_with_tools(
             on_step(step)
         return ChatResponse(steps=[step])
 
-    doi_in_request = _first_doi(user_message)
-    bare_doi = bool(doi_in_request and user_message.strip().lower() in {
-        doi_in_request.lower(), f"https://doi.org/{doi_in_request}".lower(),
-        f"http://dx.doi.org/{doi_in_request}".lower(),
+    doi = _first_doi(user_message)
+    bare_doi = bool(doi and user_message.strip().lower() in {
+        doi.lower(), f"https://doi.org/{doi}".lower(),
+        f"http://dx.doi.org/{doi}".lower(),
     })
     attached_pdf = any(f.get("mime_type") == "application/pdf" for f in files or [])
-    if system_prompt == BIONODULO_SYSTEM_PROMPT and tool_names is None and (bare_doi or attached_pdf):
+    if bare_doi or attached_pdf:
         messages.append({"role": "system", "content": (
             "This turn requests a paper-based workflow draft. Inspect the available node catalog and relevant "
             "node schemas, then propose supported graph changes with the graph-edit tools when the paper "
@@ -779,8 +655,7 @@ async def chat_with_tools(
     paper_title = ""
     excerpt_truncated = False
     paper_source_url = ""
-    pdf_draft = bool(attached_pdf and not doi_in_request and registry and not ctx.workflow.get("nodes")
-                     and system_prompt == BIONODULO_SYSTEM_PROMPT and tool_names is None)
+    pdf_draft = bool(attached_pdf and not doi and registry and not ctx.workflow.get("nodes"))
     if pdf_draft:
         pdf_blocks = [block["text"] for block in user_content if isinstance(block, dict)
                       and block.get("type") == "text" and "--- Untrusted PDF source text:" in block.get("text", "")]
@@ -814,10 +689,8 @@ async def chat_with_tools(
         if on_step:
             on_step(step)
 
-    # Resolve a DOI before the model can guess which paper it names. This path
-    # belongs to ordinary chat, not reproduction sub-agents with restricted
-    # roles/tools. Open-access methods text is sought separately from metadata.
-    doi = _first_doi(user_message) if system_prompt == BIONODULO_SYSTEM_PROMPT and tool_names is None else None
+    # Resolve a DOI before the model can guess which paper it names.
+    # Open-access methods text is sought separately from metadata.
     if doi and tool_available("get_paper"):
         from bionodulo.ai.research_tools import open_access_excerpt_by_doi
 

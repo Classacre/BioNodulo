@@ -205,28 +205,6 @@ def render_prompt(template: str, variables: dict[str, Any] | None = None) -> str
     return re.sub(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}", replace, str(template))
 
 
-def safe_json_parse(text: str) -> dict[str, Any]:
-    """Parse JSON objects from plain or fenced LLM output."""
-    raw = str(text or "").strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
-        raw = re.sub(r"\s*```$", "", raw)
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
-        # Reasoning models often narrate around the JSON even when told not to,
-        # and `response_format` is not honoured by every provider. Recover the
-        # outermost object rather than discarding a good answer.
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not match:
-            return {}
-        try:
-            parsed = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
 def _stringify_prompt_value(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return "\n".join(_stringify_prompt_value(item) for item in value)
