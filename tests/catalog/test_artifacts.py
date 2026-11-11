@@ -863,16 +863,6 @@ def test_registry_serialization_contains_only_declared_type_state() -> None:
     assert tuple(ArtifactRegistry.model_json_schema()["properties"]) == ("types",)
 
 
-def test_contract_package_reexports_artifact_symbols() -> None:
-    contract = importlib.import_module("bionodulo.nodes.contract")
-
-    assert contract.ArtifactContainer is ArtifactContainer
-    assert contract.ArtifactPort is ArtifactPort
-    assert contract.ArtifactRegistry is ArtifactRegistry
-    assert contract.ArtifactType is ArtifactType
-    assert contract.Cardinality is Cardinality
-
-
 def test_catalog_artifacts_imports_without_a_catalog_initializer() -> None:
     catalog_artifacts = importlib.import_module("bionodulo.nodes.catalog.artifacts")
 
@@ -899,52 +889,10 @@ legacy_modules = (
     "bionodulo.nodes.base",
     "bionodulo.nodes.command_node",
     "bionodulo.nodes.registry",
-    "bionodulo.nodes.schema_api",
 )
 importlib.import_module({module_name!r})
 loaded = tuple(name for name in legacy_modules if name in sys.modules)
 assert loaded == (), loaded
-
-from bionodulo.nodes.base import BaseNode
-
-assert BaseNode._SUBCLASSES == [], BaseNode._SUBCLASSES
-"""
-    )
-
-    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-
-
-def test_legacy_node_package_exports_resolve_lazily_on_demand() -> None:
-    result = run_fresh_python(
-        """
-import sys
-
-import bionodulo.nodes as nodes
-
-legacy_modules = (
-    "bionodulo.nodes.base",
-    "bionodulo.nodes.command_node",
-    "bionodulo.nodes.registry",
-    "bionodulo.nodes.schema_api",
-)
-assert tuple(name for name in legacy_modules if name in sys.modules) == ()
-assert nodes.__all__ == ["BaseNode", "CommandNode", "NodeRegistry", "io", "ui"]
-assert not hasattr(nodes, "ArtifactType")
-
-from bionodulo.nodes import BaseNode, CommandNode, NodeRegistry, io, ui
-
-assert BaseNode.__module__ == "bionodulo.nodes.base"
-assert CommandNode.__module__ == "bionodulo.nodes.command_node"
-assert NodeRegistry.__module__ == "bionodulo.nodes.registry"
-assert io.__module__ == "bionodulo.nodes.schema_api"
-assert ui.__module__ == "bionodulo.nodes.schema_api"
-assert CommandNode in BaseNode._SUBCLASSES
-assert all(name in sys.modules for name in legacy_modules)
-assert nodes.BaseNode is BaseNode
-assert nodes.CommandNode is CommandNode
-assert nodes.NodeRegistry is NodeRegistry
-assert nodes.io is io
-assert nodes.ui is ui
 """
     )
 

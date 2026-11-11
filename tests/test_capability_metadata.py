@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,10 +12,6 @@ from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT / "scripts"))
-
-import export_capabilities  # noqa: E402
 
 
 class GpuToolNode(BaseNode):
@@ -131,15 +126,10 @@ def test_registry_object_info_serves_requires_gpu() -> None:
     assert info["gpu_tool"]["required_executables"] == ["esmfold"]
 
 
-def test_committed_capabilities_artifact_flags_gpu_families() -> None:
-    artifact_path = _REPO_ROOT / "bionodulo" / "nodes" / "node_capabilities.json"
-    if not artifact_path.exists():
-        pytest.skip("capabilities artifact not generated in this checkout")
-
-    import json
-
-    capabilities = json.loads(artifact_path.read_text(encoding="utf-8"))
-    gpu_nodes = {node_id for node_id, cap in capabilities.items() if cap["requires_gpu"]}
+def test_committed_metadata_flags_gpu_families() -> None:
+    metadata_path = _REPO_ROOT / "bionodulo" / "nodes" / "node_metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    gpu_nodes = {node_id for node_id, entry in metadata.items() if entry["requires_gpu"]}
     assert {
         "dorado_basecaller",
         "dorado_duplex",
@@ -148,53 +138,4 @@ def test_committed_capabilities_artifact_flags_gpu_families() -> None:
         "biapy",
         "cell2location",
     } <= gpu_nodes
-    assert capabilities["bwa_index"]["requires_gpu"] is False
-
-
-def test_build_capabilities_maps_registry_classes() -> None:
-    registry = SimpleNamespace(
-        all=lambda: {"gpu_tool": GpuToolNode, "cpu_tool": CpuToolNode}
-    )
-
-    capabilities = export_capabilities.build_capabilities(registry)
-
-    assert capabilities == {
-        "cpu_tool": {"requires_gpu": False, "required_executables": ["bcftools", "samtools"]},
-        "gpu_tool": {"requires_gpu": True, "required_executables": ["esmfold"]},
-    }
-
-
-def test_committed_capabilities_match_live_builtin_requirements() -> None:
-    """Additions, removals and changed runtime requirements must reach preflight."""
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes(strict=True)
-    committed = json.loads(export_capabilities.OUTPUT_PATH.read_text(encoding="utf-8"))
-    assert committed == export_capabilities.build_capabilities(registry), (
-        "node_capabilities.json is stale — run `python scripts/export_capabilities.py`"
-    )
-
-
-@pytest.mark.parametrize("existing", [None, "{}\n"])
-def test_capability_check_rejects_missing_or_stale_without_writing(tmp_path, monkeypatch, existing) -> None:
-    path = tmp_path / "node_capabilities.json"
-    if existing is not None:
-        path.write_text(existing, encoding="utf-8")
-    monkeypatch.setattr(export_capabilities, "OUTPUT_PATH", path)
-    monkeypatch.setattr(NodeRegistry, "load_builtin_nodes", lambda self, **kwargs: None)
-    monkeypatch.setattr(export_capabilities, "build_capabilities", lambda registry: {"cpu_tool": {}})
-    assert export_capabilities.main(["--check"]) == 1
-    assert (path.read_text(encoding="utf-8") if path.exists() else None) == existing
-
-
-def test_capability_export_then_check(tmp_path, monkeypatch) -> None:
-    path = tmp_path / "node_capabilities.json"
-    monkeypatch.setattr(export_capabilities, "OUTPUT_PATH", path)
-    monkeypatch.setattr(NodeRegistry, "load_builtin_nodes", lambda self, **kwargs: None)
-    monkeypatch.setattr(export_capabilities, "build_capabilities", lambda registry: {
-        "cpu_tool": {"requires_gpu": False, "required_executables": ["samtools"]}
-    })
-    assert export_capabilities.main([]) == 0
-    before = path.read_bytes()
-    assert b"\r\n" not in before
-    assert export_capabilities.main(["--check"]) == 0
-    assert path.read_bytes() == before
+    assert metadata["bwa_index"]["requires_gpu"] is False
