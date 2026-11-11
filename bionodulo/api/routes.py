@@ -67,7 +67,7 @@ from bionodulo.environments.manifest import (
     remove_package_from_env,
     set_env_meta,
 )
-from bionodulo.manager.diagnostics import host_diagnostics
+from bionodulo.manager.diagnostics import host_diagnostics, invalidate_host_diagnostics
 from bionodulo.manager.example_data import download_example_data
 from bionodulo.hpc.base import HPCBackend
 from bionodulo.nodes.builtin.workflow_enhancement import CheckpointNode, PauseResumeNode
@@ -2464,14 +2464,15 @@ async def manager_reload(request: Request) -> dict[str, str]:
 
 
 @router.get("/host_status")
-async def api_host_status() -> dict[str, Any]:
+async def api_host_status(refresh: bool = False) -> dict[str, Any]:
     """Return host-level prerequisite diagnostics.
 
     Checks for python3, pixi, node/npm, and Rscript.
     Pixi can be auto-installed; everything else must be
-    present on the host PATH.
+    present on the host PATH. The result is cached for a minute;
+    ``refresh=true`` recomputes it (the banner rechecks after an install).
     """
-    return await asyncio.to_thread(host_diagnostics)
+    return await asyncio.to_thread(host_diagnostics, refresh=refresh)
 
 
 @router.post("/host_status/install-pixi")
@@ -2489,6 +2490,8 @@ async def api_install_pixi(request: Request) -> dict[str, Any]:
     )
 
     if is_pixi_installed():
+        # A cached diagnosis may predate a pixi installed outside the app.
+        invalidate_host_diagnostics()
         return {"success": True, "message": "pixi is already installed", "already_installed": True}
 
     event_hub = request.app.state.event_hub
@@ -2507,6 +2510,7 @@ async def api_install_pixi(request: Request) -> dict[str, Any]:
 
     success = await asyncio.to_thread(install_managed_pixi, emit=emit)
     if success:
+        invalidate_host_diagnostics()
         return {"success": True, "message": "pixi installed successfully", "already_installed": False}
     return {"success": False, "message": "pixi installation failed. Check server logs for details.", "already_installed": False}
 

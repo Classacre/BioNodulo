@@ -152,10 +152,21 @@ def _get_cpu_temp() -> float | None:
     return None
 
 
+def prime_cpu_percent() -> None:
+    """Start the CPU usage window that the first /system_stats call reports.
+
+    psutil keeps one baseline per thread; call this on the event-loop thread
+    that serves the requests.
+    """
+    psutil.cpu_percent(interval=None)
+
+
 @router.get("/system_stats")
 async def system_stats() -> dict[str, Any]:
     """Return live hardware statistics."""
-    cpu_percent = psutil.cpu_percent(interval=0.1)
+    # Usage since the previous call. A sampling interval would sleep on the
+    # event loop and stall every concurrent request and websocket message.
+    cpu_percent = psutil.cpu_percent(interval=None)
     mem = psutil.virtual_memory()
     cpu_temp = _get_cpu_temp()
     gpus = _get_gpu_info()

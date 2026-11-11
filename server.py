@@ -25,6 +25,7 @@ from bionodulo.api.ai_routes import ai_router
 from bionodulo.api.auth_routes import auth_router
 from bionodulo.api.collab_runtime_routes import collab_runtime_router
 from bionodulo.api.settings_routes import settings_router
+from bionodulo.api.system_stats import prime_cpu_percent
 from bionodulo.api.websocket import websocket_router
 from bionodulo.api.collab_routes import collab_api_router
 from bionodulo.collab.yjs_native_handler import stop_room_cache_cleanup, yjs_router
@@ -47,6 +48,22 @@ _SPA_API_PREFIXES = frozenset({
     "runs", "queue", "history", "config", "ai", "settings",
     "hpc", "docs", "workflow_templates", "i18n",
 })
+_WEB_DIST = Path(__file__).parent / "web" / "dist"
+_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+
+class ImmutableStaticFiles(StaticFiles):
+    """Static files whose names carry a content hash, so they never change.
+
+    Vite fingerprints every file it writes to web/dist/assets; a new build
+    produces new names, which index.html (always revalidated) points to.
+    """
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = _IMMUTABLE_CACHE_CONTROL
+        return response
 
 
 class ProxyPrefixMiddleware:
@@ -226,6 +243,7 @@ class ProxySecretMiddleware:
 
 @asynccontextmanager
 async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    prime_cpu_percent()
     # Pixi installation is surfaced via /api/host_status and handled by the
     # frontend. RunQueue workers still auto-start on first submit.
     # In shared-editor mode the run/collab infrastructure is not created, so all
@@ -432,6 +450,9 @@ def create_app() -> FastAPI:
 
     # Node registry. In shared-editor mode we load BUILTINS ONLY — never load
     # arbitrary custom node code into the shared multi-tenant process.
+    # The eager load also decides what object_info serves: the prebuilt
+    # node_metadata.json stores every input section in sorted key order, but
+    # the editor lays out widgets and ports in the order nodes declare them.
     registry = NodeRegistry()
     registry.load_builtin_nodes()
     if not editor_mode:
@@ -566,13 +587,13 @@ def create_app() -> FastAPI:
     app.include_router(yjs_router)
 
     # Static files (frontend)
-    web_dist = Path(__file__).parent / "web" / "dist"
+    web_dist = _WEB_DIST
     web_assets = web_dist / "assets"
     if web_dist.exists():
         index_file = web_dist / "index.html"
         frontend_build_complete = index_file.exists() and web_assets.exists()
         if web_assets.exists():
-            app.mount("/assets", StaticFiles(directory=web_assets), name="assets")
+            app.mount("/assets", ImmutableStaticFiles(directory=web_assets), name="assets")
 
         @app.get("/{path:path}")
         async def serve_spa(request: Request, path: str) -> Response:
@@ -592,7 +613,9 @@ def create_app() -> FastAPI:
                     status_code=503,
                 )
             if frontend_build_complete:
-                return FileResponse(index_file)
+                # The shell names the current hashed asset files, so it must
+                # always be revalidated while those assets are cached forever.
+                return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
             return PlainTextResponse("Frontend not built. Run 'cd web && npm run build'.", status_code=404)
 
     return app

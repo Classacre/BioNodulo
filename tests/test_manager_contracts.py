@@ -9,6 +9,7 @@ def test_host_diagnostics_reports_python_sandbox_prerequisites(monkeypatch) -> N
     from bionodulo.manager import diagnostics
     from bionodulo.manager import runtime_installer
 
+    monkeypatch.setattr(diagnostics, "_HOST_DIAGNOSTICS_CACHE", None)
     monkeypatch.setattr(runtime_installer, "get_pixi_path", lambda: "/usr/bin/pixi")
     monkeypatch.setattr(
         diagnostics.shutil,
