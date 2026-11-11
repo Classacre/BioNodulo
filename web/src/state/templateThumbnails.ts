@@ -89,9 +89,3 @@ export async function getOrRenderTemplateThumbnail(
   inflight.set(templateId, pending);
   return pending;
 }
-
-/** Clear the cache (used by tests). */
-export function clearTemplateThumbnailCache(): void {
-  cache.forEach(entry => { if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl); });
-  cache.clear();
-}

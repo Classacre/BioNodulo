@@ -727,8 +727,6 @@ const es = {
     activeCount: '{{count}} transfiriendo',
     done: 'Listo',
     failed: 'Falló',
-    canceled: 'Cancelado',
-    cancel: 'Cancelar',
     clear: 'Limpiar finalizados',
     minimize: 'Minimizar',
   },

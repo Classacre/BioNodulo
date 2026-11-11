@@ -25,8 +25,6 @@ export interface ApiRequestInit extends Omit<RequestInit, 'body' | 'headers'> {
   headers?: Record<string, string>;
   /** Skip the auth header even when a token is available. */
   anonymous?: boolean;
-  /** Override the base path (defaults to `/api`). */
-  basePath?: string;
 }
 
 export class ApiError extends Error {
@@ -79,10 +77,10 @@ function buildHeaders(init: ApiRequestInit): Headers {
   return headers;
 }
 
-function buildUrl(path: string, basePath = DEFAULT_BASE): string {
+function buildUrl(path: string): string {
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
   const cleanPath = path.replace(/^\/+/, '');
-  const cleanBase = basePath.replace(/^\/+|\/+$/g, '');
+  const cleanBase = DEFAULT_BASE;
 
   // Shared editor: reroute the default `/api/*` editing calls to the editing
   // backend base (absolute from origin root, NOT prefixed by appBasePath, since
@@ -91,7 +89,7 @@ function buildUrl(path: string, basePath = DEFAULT_BASE): string {
   // /api/editor/<subpath> -> backend /<subpath>, so we must KEEP the api prefix:
   //   apiGet('/object_info') -> /api/editor/api/object_info -> backend /api/object_info
   // WebSocket paths are excluded (collab is disabled in editor mode anyway).
-  if (EDITOR_API_BASE && cleanBase === DEFAULT_BASE && !cleanPath.startsWith('ws/')) {
+  if (EDITOR_API_BASE && !cleanPath.startsWith('ws/')) {
     const apiPrefixed =
       cleanPath === cleanBase || cleanPath.startsWith(`${cleanBase}/`)
         ? cleanPath
@@ -115,15 +113,15 @@ function buildUrl(path: string, basePath = DEFAULT_BASE): string {
 export async function apiRequest(path: string, init: ApiRequestInit = {}): Promise<Response> {
   const mcp = getMcpRuntime();
   if (mcp) {
-    const { json, body, basePath: _base, anonymous: _anonymous, ...rest } = init;
+    const { json, body, anonymous: _anonymous, ...rest } = init;
     const response = await mcp.request('editor', path.startsWith('/') ? path : `/${path}`, {
       ...rest, body: json !== undefined ? JSON.stringify(json) : body,
     });
     if (!response.ok) throw new ApiError('Cloud editor request failed', response.status, response.statusText, await readErrorBody(response));
     return response;
   }
-  const url = buildUrl(path, init.basePath);
-  const { json, body, anonymous, basePath: _b, ...rest } = init;
+  const url = buildUrl(path);
+  const { json, body, anonymous, ...rest } = init;
   const send = () => fetch(url, {
     ...rest,
     headers: buildHeaders(init),

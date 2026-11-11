@@ -264,11 +264,6 @@ export interface CloudRunOutput {
   url: string;
 }
 
-export interface QueueState {
-  running: RunRecord | null;
-  pending: RunRecord[];
-}
-
 export interface LogEntry {
   run_id: string;
   node_id: string;
@@ -276,90 +271,6 @@ export interface LogEntry {
   message: string;
   timestamp: string;
   detail?: string;
-}
-
-export interface ManagerStatus {
-  custom_nodes_dir: string;
-  installed_nodes: ManagerInstalledNode[];
-  total: number;
-}
-
-export interface ManagerInstalledNode {
-  name: string;
-  version: string;
-  category: string;
-  builtin: boolean;
-}
-
-export interface ManagerRegistryResponse {
-  registries: Record<string, string>;
-  tool_paths: Record<string, string>;
-  custom_node_registries: Record<string, CustomNodeRegistryEntry>;
-  installed_packages: CustomNodePackage[];
-}
-
-export interface CustomNodeRegistryEntry {
-  name: string;
-  url: string;
-  description: string;
-  installed: boolean;
-  install_status: 'installed' | 'available' | string;
-  installed_package?: CustomNodePackage | null;
-  verified: boolean;
-  compatibility: CustomNodeRegistryCompatibility;
-}
-
-export interface CustomNodeRegistryCompatibility {
-  manifest_required: boolean;
-  supported_manifest: string;
-}
-
-export interface CustomNodePackage {
-  name: string;
-  version: string;
-  description: string;
-  repository: string;
-  entrypoints: string[];
-  requirements: string[];
-  directory: string;
-  manifest_path: string;
-  manifest_present: boolean;
-  valid: boolean;
-  errors: string[];
-}
-
-export interface EnvironmentSpec {
-  type: 'pixi' | 'docker' | 'apptainer' | 'singularity' | 'none';
-  name?: string;
-  file?: string;
-  image?: string;
-  channels?: string[];
-  packages?: string[];
-  pip?: string[];
-  mounts?: string[];
-  notes?: string;
-}
-
-export interface PixiEnvironment {
-  name: string;
-  path: string;
-  active: boolean;
-}
-
-export interface EnvPackage {
-  name: string;
-  version: string;
-  channel: string;
-  build: string;
-}
-
-export interface DependencyStatus {
-  name: string;
-  type: 'node' | 'executable' | 'package';
-  status: 'installed' | 'missing' | 'installing' | 'error';
-  source: string;
-  message: string;
-  envs: string[];
 }
 
 export interface HPCConfig {
@@ -373,16 +284,6 @@ export interface HPCConfig {
   cpus_per_task?: number;
   mem_per_cpu?: string;
   extra_args?: string;
-}
-
-export interface ExportRequest {
-  workflow: Workflow;
-  format: 'snakemake' | 'nextflow' | 'cwl' | 'galaxy';
-}
-
-export interface ImportRequest {
-  source: string;
-  format: 'snakemake' | 'nextflow' | 'cwl' | 'galaxy';
 }
 
 export interface MissingNode {

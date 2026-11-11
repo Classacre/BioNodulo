@@ -6,7 +6,7 @@ import { atom } from 'jotai';
 import { getDefaultStore } from 'jotai';
 
 export type TransferDirection = 'upload' | 'download';
-export type TransferStatus = 'active' | 'done' | 'error' | 'canceled';
+export type TransferStatus = 'active' | 'done' | 'error';
 
 export interface Transfer {
   id: string;
@@ -20,8 +20,6 @@ export interface Transfer {
   error?: string;
   /** Cloud object key once an upload finishes. */
   key?: string;
-  /** Abort handle so the window's cancel button can stop an in-flight transfer. */
-  abort?: () => void;
 }
 
 /** Active + recently finished transfers (newest last). */
@@ -51,7 +49,7 @@ export function removeTransfer(id: string): void {
   store.set(transfersAtom, prev => prev.filter(t => t.id !== id));
 }
 
-/** Drop every finished (done/error/canceled) transfer from the list. */
+/** Drop every finished (done/error) transfer from the list. */
 export function clearFinishedTransfers(): void {
   store.set(transfersAtom, prev => prev.filter(t => t.status === 'active'));
 }

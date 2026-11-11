@@ -723,8 +723,6 @@ const en = {
     activeCount: '{{count}} transferring',
     done: 'Done',
     failed: 'Failed',
-    canceled: 'Canceled',
-    cancel: 'Cancel',
     clear: 'Clear finished',
     minimize: 'Minimize',
   },

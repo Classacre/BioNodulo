@@ -119,10 +119,6 @@ export function registerCommandItems(sourceId: string, items: CommandItem[]): ()
   };
 }
 
-export function registerCommandItem(sourceId: string, item: CommandItem): () => void {
-  return registerCommandItems(sourceId, [item]);
-}
-
 export function subscribeCommandPalette(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

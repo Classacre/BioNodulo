@@ -24,13 +24,6 @@ export interface WorkflowSnippet {
   edges: WorkflowEdge[];
 }
 
-type Listener = () => void;
-const listeners = new Set<Listener>();
-
-function emit(): void {
-  for (const listener of listeners) listener();
-}
-
 function readStorage(scope: BrowserStorageScope): WorkflowSnippet[] {
   if (typeof window === 'undefined') return [];
   const key = browserStorageKey(STORAGE_KEY, scope);
@@ -63,7 +56,6 @@ function writeStorage(entries: WorkflowSnippet[], scope: BrowserStorageScope): v
   } catch {
     /* quota; the library is a convenience */
   }
-  emit();
 }
 
 export function listWorkflowSnippets(scope = LOCAL_BROWSER_STORAGE_SCOPE): WorkflowSnippet[] {
@@ -84,11 +76,6 @@ export function saveWorkflowSnippet(snippet: Omit<WorkflowSnippet, 'id' | 'creat
 export function deleteWorkflowSnippet(id: string, scope = LOCAL_BROWSER_STORAGE_SCOPE): void {
   const existing = readStorage(scope);
   writeStorage(existing.filter(entry => entry.id !== id), scope);
-}
-
-export function subscribeWorkflowSnippets(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
 }
 
 /**

@@ -98,10 +98,6 @@ export function promptDialog(input: string | PromptDialogOptions): Promise<strin
   return enqueuePrompt(input);
 }
 
-export const alertAction = alertDialog;
-export const confirmAction = confirmDialog;
-export const promptAction = promptDialog;
-
 export function resolveDialog(id: string, value: boolean | string | null): void {
   const request = queue.find(dialog => dialog.id === id);
   if (!request) return;
@@ -109,11 +105,6 @@ export function resolveDialog(id: string, value: boolean | string | null): void 
   queue = queue.filter(dialog => dialog.id !== id);
   request.resolve(value);
   emit();
-}
-
-export function dismissActiveDialog(): void {
-  const active = queue[0];
-  if (active) resolveDialog(active.id, false);
 }
 
 export function subscribeDialogs(listener: () => void): () => void {

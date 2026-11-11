@@ -40,21 +40,13 @@ export function isTopDialog(id: string): boolean {
   return stack[stack.length - 1] === id;
 }
 
-export function dialogDepth(id: string): number {
+function dialogDepth(id: string): number {
   const index = stack.indexOf(id);
   return index === -1 ? 0 : index;
 }
 
 export function dialogZIndex(id: string): number {
   return BASE_Z_INDEX + dialogDepth(id) * Z_INDEX_STEP;
-}
-
-export function getOpenDialogs(): readonly string[] {
-  return stack.slice();
-}
-
-export function hasOpenDialog(): boolean {
-  return stack.length > 0;
 }
 
 export function subscribeDialogStack(listener: Listener): () => void {

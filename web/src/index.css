@@ -4758,7 +4758,6 @@ kbd {
 .bio-xfer-fill { height: 100%; background: var(--accent); transition: width 140ms ease; }
 .bio-xfer-done .bio-xfer-fill { background: #22c55e; }
 .bio-xfer-error .bio-xfer-fill { background: #ef4444; }
-.bio-xfer-canceled .bio-xfer-fill { background: var(--muted); }
 .bio-xfer-meta { font-size: 10px; color: var(--muted); }
 .bio-xfer-err { color: #ef4444; }
 .bio-xfer-x { flex: 0 0 auto; background: none; border: none; color: var(--muted); cursor: pointer; padding: 3px; border-radius: 5px; display: inline-flex; }

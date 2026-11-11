@@ -1,12 +1,12 @@
-// Hand-rolled runtime validators for the API responses we depend on most
-// (run records, workflow JSON, template list). The goal is not to ship a
-// full Zod-style DSL — the goal is to fail loudly with an actionable
-// message when the backend returns something the client wasn't expecting,
-// rather than letting the bad shape propagate as `undefined`s into the UI.
+// Hand-rolled runtime validators for the editor-backend responses we depend
+// on most (run records and run lists, object_info, host and HPC status, and
+// the runtime-artifact endpoints). The goal is not to ship a full Zod-style
+// DSL — the goal is to fail loudly with an actionable message when the
+// backend returns something the client wasn't expecting, rather than letting
+// the bad shape propagate as `undefined`s into the UI.
 //
-// We keep this dependency-free because Zod's bundle cost (~10kB min+gz) is
-// hard to justify for ~5 endpoints. If validation coverage grows, swap to
-// Zod and these functions become drop-in shims.
+// We keep this dependency-free: the backend publishes no response schema to
+// generate from, and the subset below is small enough to maintain by hand.
 //
 // Convention:
 //   - `validateX(value)` throws `ApiValidationError` on shape mismatch.
@@ -14,13 +14,6 @@
 //   - Validators are *permissive* about extra fields — we only enforce the
 //     subset the UI relies on — so an additive backend change won't break
 //     the frontend.
-
-import type {
-  CustomNodePackage,
-  CustomNodeRegistryCompatibility,
-  CustomNodeRegistryEntry,
-  ManagerRegistryResponse,
-} from '../types';
 
 export class ApiValidationError extends Error {
   readonly path: string;
@@ -84,15 +77,6 @@ function stringArray(value: unknown, path: string): string[] {
   return requireArray(value, path).filter((item): item is string => typeof item === 'string');
 }
 
-function stringRecord(value: unknown, path: string): Record<string, string> {
-  const obj = requireObject(value, path);
-  const result: Record<string, string> = {};
-  for (const [key, raw] of Object.entries(obj)) {
-    if (typeof raw === 'string') result[key] = raw;
-  }
-  return result;
-}
-
 // ---------------------------------------------------------------------------
 // Run record validator. The frontend depends heavily on `run_id` + `status`;
 // other fields are optional / defaulted.
@@ -134,90 +118,6 @@ export function validateRunRecord(value: unknown, path = 'run'): ValidatedRunRec
 }
 
 // ---------------------------------------------------------------------------
-// Workflow JSON validator. We only enforce that `nodes` is an array of
-// objects with id+type; the inner params are intentionally `unknown` because
-// the schema varies per node type.
-// ---------------------------------------------------------------------------
-
-export interface ValidatedWorkflowNode {
-  id: string;
-  type: string;
-  params?: Record<string, unknown>;
-  position?: [number, number];
-  ui?: Record<string, unknown>;
-}
-
-export interface ValidatedWorkflowParameter {
-  name: string;
-  type: string;
-  required?: boolean;
-  default?: unknown;
-  value?: unknown;
-  description?: string;
-}
-
-export interface ValidatedWorkflow {
-  id?: string;
-  name?: string;
-  nodes: ValidatedWorkflowNode[];
-  edges: unknown[];
-  groups?: unknown[];
-  parameters?: ValidatedWorkflowParameter[];
-}
-
-export function validateWorkflow(value: unknown, path = 'workflow'): ValidatedWorkflow {
-  const obj = requireObject(value, path);
-  const nodes = requireArray(obj.nodes, `${path}.nodes`).map((raw, index) => {
-    const nodePath = `${path}.nodes[${index}]`;
-    const node = requireObject(raw, nodePath);
-    const position = Array.isArray(node.position) && node.position.length === 2
-      && typeof node.position[0] === 'number' && typeof node.position[1] === 'number'
-      ? [node.position[0], node.position[1]] as [number, number]
-      : undefined;
-    return {
-      id: requireString(node.id, `${nodePath}.id`),
-      type: requireString(node.type, `${nodePath}.type`),
-      params: isObject(node.params) ? node.params : undefined,
-      position,
-      ui: isObject(node.ui) ? node.ui : undefined,
-    };
-  });
-  const parameters = validateWorkflowParameters(obj.parameters, `${path}.parameters`);
-  return {
-    id: optionalString(obj.id, `${path}.id`),
-    name: optionalString(obj.name, `${path}.name`),
-    nodes,
-    edges: Array.isArray(obj.edges) ? obj.edges : [],
-    groups: Array.isArray(obj.groups) ? obj.groups : undefined,
-    parameters,
-  };
-}
-
-function validateWorkflowParameters(value: unknown, path: string): ValidatedWorkflowParameter[] | undefined {
-  if (value === undefined || value === null) return undefined;
-  const rawParameters = requireArray(value, path);
-  const seenNames = new Set<string>();
-  return rawParameters.map((raw, index) => {
-    const paramPath = `${path}[${index}]`;
-    const param = requireObject(raw, paramPath);
-    const name = requireString(param.name, `${paramPath}.name`).trim();
-    if (!name) throw new ApiValidationError(`${paramPath}.name`, 'non-empty string', param.name);
-    if (seenNames.has(name)) throw new ApiValidationError(`${paramPath}.name`, 'unique parameter name', name);
-    seenNames.add(name);
-    const type = requireString(param.type, `${paramPath}.type`).trim();
-    if (!type) throw new ApiValidationError(`${paramPath}.type`, 'non-empty string', param.type);
-    return {
-      name,
-      type,
-      required: typeof param.required === 'boolean' ? param.required : undefined,
-      default: param.default,
-      value: param.value,
-      description: typeof param.description === 'string' ? param.description : undefined,
-    };
-  });
-}
-
-// ---------------------------------------------------------------------------
 // Object-info validator. The object_info endpoint is the largest payload we
 // fetch and the most prone to backend shape drift, so we only enforce that
 // each key maps to an object — the per-node normalisation already happens in
@@ -254,9 +154,6 @@ function safe<T>(fn: () => T): ValidationResult<T> {
 
 export const safeValidateRunRecord = (value: unknown): ValidationResult<ValidatedRunRecord> =>
   safe(() => validateRunRecord(value));
-
-export const safeValidateWorkflow = (value: unknown): ValidationResult<ValidatedWorkflow> =>
-  safe(() => validateWorkflow(value));
 
 export const safeValidateObjectInfo = (value: unknown): ValidationResult<Record<string, Record<string, unknown>>> =>
   safe(() => validateObjectInfo(value));
@@ -319,25 +216,23 @@ export const safeValidateHpcStatus = (value: unknown): ValidationResult<Validate
   safe(() => validateHpcStatus(value));
 
 // ---------------------------------------------------------------------------
-// Runs list validator. The queue/history endpoints have had a few shapes over
-// time: { runs }, { pending, running }, { history }, plus legacy top-level
-// arrays. Normalize them here so callers do not duplicate shape handling.
+// Runs list validator. The engine's /queue returns { pending, running } and
+// /history returns { history }. Normalize both here so callers do not
+// duplicate shape handling.
 // ---------------------------------------------------------------------------
 
 export function validateRunsList(value: unknown): ValidatedRunRecord[] {
   const raw = (() => {
-    if (Array.isArray(value)) return value;
     if (!isObject(value)) {
-      throw new ApiValidationError('runs_list', '{ runs: [] }, { pending/running }, { history }, or array', value);
+      throw new ApiValidationError('runs_list', '{ pending/running } or { history }', value);
     }
-    if ('runs' in value) return requireArray(value.runs, 'runs_list.runs');
     if ('history' in value) return requireArray(value.history, 'runs_list.history');
     if ('pending' in value || 'running' in value) {
       const pending = value.pending === undefined ? [] : requireArray(value.pending, 'runs_list.pending');
       const running = value.running === undefined ? [] : requireArray(value.running, 'runs_list.running');
       return [...pending, ...running];
     }
-    throw new ApiValidationError('runs_list', '{ runs: [] }, { pending/running }, { history }, or array', value);
+    throw new ApiValidationError('runs_list', '{ pending/running } or { history }', value);
   })();
   const out: ValidatedRunRecord[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -581,103 +476,3 @@ export function validateWorkflowTriggerEvaluationResponse(
     ),
   };
 }
-
-export const safeValidateCheckpointManifestResponse = (
-  value: unknown,
-): ValidationResult<ValidatedCheckpointManifestResponse> =>
-  safe(() => validateCheckpointManifestResponse(value));
-
-export const safeValidateResolveCheckpointResponse = (
-  value: unknown,
-): ValidationResult<ValidatedResolveCheckpointResponse> =>
-  safe(() => validateResolveCheckpointResponse(value));
-
-export const safeValidatePauseRequestsResponse = (
-  value: unknown,
-): ValidationResult<ValidatedPauseRequestsResponse> =>
-  safe(() => validatePauseRequestsResponse(value));
-
-export const safeValidateResolvePauseRequestResponse = (
-  value: unknown,
-): ValidationResult<ValidatedResolvePauseRequestResponse> =>
-  safe(() => validateResolvePauseRequestResponse(value));
-
-export const safeValidateWorkflowTriggersResponse = (
-  value: unknown,
-): ValidationResult<ValidatedWorkflowTriggersResponse> =>
-  safe(() => validateWorkflowTriggersResponse(value));
-
-export const safeValidateWorkflowTriggerEvaluationResponse = (
-  value: unknown,
-): ValidationResult<ValidatedWorkflowTriggerEvaluationResponse> =>
-  safe(() => validateWorkflowTriggerEvaluationResponse(value));
-
-// ---------------------------------------------------------------------------
-// Manager registry validator. The /api/manager/registry endpoint drives
-// custom-node discovery/install surfaces, so callers need stable registry,
-// compatibility, and installed-package arrays even when optional manifest
-// fields are absent.
-// ---------------------------------------------------------------------------
-
-function validateCustomNodePackage(value: unknown, path: string): CustomNodePackage {
-  const obj = requireObject(value, path);
-  return {
-    name: requireString(obj.name, `${path}.name`),
-    version: requireString(obj.version, `${path}.version`),
-    description: typeof obj.description === 'string' ? obj.description : '',
-    repository: typeof obj.repository === 'string' ? obj.repository : '',
-    entrypoints: stringArray(obj.entrypoints, `${path}.entrypoints`),
-    requirements: stringArray(obj.requirements, `${path}.requirements`),
-    directory: requireString(obj.directory, `${path}.directory`),
-    manifest_path: typeof obj.manifest_path === 'string' ? obj.manifest_path : '',
-    manifest_present: typeof obj.manifest_present === 'boolean' ? obj.manifest_present : false,
-    valid: typeof obj.valid === 'boolean' ? obj.valid : true,
-    errors: stringArray(obj.errors, `${path}.errors`),
-  };
-}
-
-function validateRegistryCompatibility(value: unknown, path: string): CustomNodeRegistryCompatibility {
-  const obj = requireObject(value, path);
-  return {
-    manifest_required: requireBoolean(obj.manifest_required, `${path}.manifest_required`),
-    supported_manifest: requireString(obj.supported_manifest, `${path}.supported_manifest`),
-  };
-}
-
-function validateCustomNodeRegistryEntry(value: unknown, path: string): CustomNodeRegistryEntry {
-  const obj = requireObject(value, path);
-  return {
-    name: requireString(obj.name, `${path}.name`),
-    url: requireString(obj.url, `${path}.url`),
-    description: typeof obj.description === 'string' ? obj.description : '',
-    installed: requireBoolean(obj.installed, `${path}.installed`),
-    install_status: requireString(obj.install_status, `${path}.install_status`),
-    installed_package: obj.installed_package === undefined || obj.installed_package === null
-      ? null
-      : validateCustomNodePackage(obj.installed_package, `${path}.installed_package`),
-    verified: typeof obj.verified === 'boolean' ? obj.verified : false,
-    compatibility: validateRegistryCompatibility(obj.compatibility, `${path}.compatibility`),
-  };
-}
-
-export function validateManagerRegistry(value: unknown): ManagerRegistryResponse {
-  const obj = requireObject(value, 'manager_registry');
-  const rawRegistries = requireObject(obj.custom_node_registries, 'manager_registry.custom_node_registries');
-  const customNodeRegistries: Record<string, CustomNodeRegistryEntry> = {};
-  for (const [name, raw] of Object.entries(rawRegistries)) {
-    customNodeRegistries[name] = validateCustomNodeRegistryEntry(
-      raw,
-      `manager_registry.custom_node_registries.${name}`,
-    );
-  }
-  return {
-    registries: stringRecord(obj.registries, 'manager_registry.registries'),
-    tool_paths: stringRecord(obj.tool_paths, 'manager_registry.tool_paths'),
-    custom_node_registries: customNodeRegistries,
-    installed_packages: requireArray(obj.installed_packages, 'manager_registry.installed_packages')
-      .map((raw, index) => validateCustomNodePackage(raw, `manager_registry.installed_packages[${index}]`)),
-  };
-}
-
-export const safeValidateManagerRegistry = (value: unknown): ValidationResult<ManagerRegistryResponse> =>
-  safe(() => validateManagerRegistry(value));
