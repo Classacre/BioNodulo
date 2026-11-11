@@ -109,13 +109,14 @@ def infer_stasis_clusters(args: argparse.Namespace) -> None:
     null_min_ps = []
     all_positions = np.arange(gene_length)
     sf_cache: dict[tuple[int, int], float] = {}
+    rng = np.random.default_rng(args.seed)
 
     start_time = time.time()
     for i in range(args.permutations):
         if i > 0 and i % 1000 == 0:
             elapsed = time.time() - start_time
             print(f"  Processed {i} permutations... ({i / elapsed:.1f} per sec)")
-        shuffled = sorted(np.random.choice(all_positions, stasis_sites, replace=False))
+        shuffled = sorted(rng.choice(all_positions, stasis_sites, replace=False))
         min_p = scan_intervals(shuffled, gene_length, stasis_sites, args.max_cluster, sf_cache)
         null_min_ps.append(min_p)
 
@@ -182,6 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-cluster", type=int, default=30, help="Maximum number of stasis sites per interval scan")
     parser.add_argument("--merge", type=int, default=15, help="Distance in codons to merge adjacent clusters")
     parser.add_argument("--output", help="Path to save results in JSON format")
+    parser.add_argument("--seed", type=int, default=0, help="Seed for the permutation test, so reruns are reproducible")
     return parser
 
 
