@@ -461,6 +461,8 @@ const es = {
     thisWorkflow: 'este flujo de trabajo',
     closeUnsavedTitle: 'Cerrar pestana con cambios sin guardar?',
     closeUnsavedMessage: '{{name}} tiene cambios sin guardar. Cerrar de todos modos?',
+    closeUnsavedManyTitle: 'Cerrar pestanas con cambios sin guardar?',
+    closeUnsavedManyMessage: '{{count}} pestanas tienen cambios sin guardar: {{names}}. Cerrarlas de todos modos?',
     closeTabsLeft: 'Cerrar pestanas a la izquierda',
     closeTabsRight: 'Cerrar pestanas a la derecha',
   },

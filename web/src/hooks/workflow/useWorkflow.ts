@@ -13,6 +13,7 @@ import {
   type CloudWriteContext,
   rowToWorkflow,
   type WorkflowRow,
+  WebsiteApiError,
 } from '../../api/website';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { readOpenWorkflowRecord, readOpenWorkflows, writeOpenWorkflows } from '../../state/openWorkflows';
@@ -23,13 +24,11 @@ import { isCuratedTemplateInputArtifact } from '../../localTemplates';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { toast } from '../../components/ui';
 import { normalizeWorkflowPortAliases } from '../../utils/workflowPortCompatibility';
+import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
+import { createWorkflowId } from '../../utils/workflowId';
 
-function createWorkflowId(): string {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  return `wf-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
+/** A workflow held open in a tab. Every entry path assigns it an id. */
+export type OpenWorkflow = Workflow & { id: string };
 
 /**
  * Drop edges the canvas cannot draw.
@@ -85,8 +84,8 @@ function withEdgeIds(edges: Workflow['edges']): Workflow['edges'] {
   });
 }
 
-function normalizeWorkflow(wf: Workflow): Workflow {
-  return normalizeWorkflowPortAliases({
+function normalizeWorkflow(wf: Workflow): OpenWorkflow {
+  return normalizeWorkflowPortAliases<OpenWorkflow>({
     ...wf,
     id: wf.id || createWorkflowId(),
     nodes: Array.isArray(wf.nodes) ? wf.nodes.filter(n => n && typeof n.id === 'string') : [],
@@ -95,7 +94,7 @@ function normalizeWorkflow(wf: Workflow): Workflow {
   });
 }
 
-function emptyWorkflow(): Workflow {
+function emptyWorkflow(): OpenWorkflow {
   return {
     id: createWorkflowId(), version: '2.0', app: 'bionodulo', name: i18n.t('common.untitled'), description: '',
     nodes: [], edges: [], groups: [], outputs: {}, parameters: [],
@@ -122,7 +121,7 @@ function cloudScopeId(userId?: string, teamId?: string): string | null {
 }
 type CloudSaveState = { key: string; phase: 'pending' | 'saving' | 'error' | 'creating'; conflict?: boolean };
 type ParkedCloudSession = {
-  workflows: Workflow[]; activeIndex: number; serverIds: Set<string>;
+  workflows: OpenWorkflow[]; activeIndex: number; serverIds: Set<string>;
   pristine: Map<string, string>; saved: Map<string, string>;
   saveStates: Record<string, CloudSaveState>; restored: boolean; loaded: boolean;
   tabRecordReady: boolean; loadError: boolean; createdIds: Map<string, string>;
@@ -143,7 +142,7 @@ function isSubstantiveDraft(wf: Workflow): boolean {
     || wf.parameters?.length || wf.description?.trim() || wf.name !== i18n.t('common.untitled'));
 }
 
-function readCloudDrafts(storageKey: string | null): Workflow[] {
+function readCloudDrafts(storageKey: string | null): OpenWorkflow[] {
   if (!storageKey) return [];
   try {
     const parsed = JSON.parse(localStorage.getItem(storageKey) || '[]') as unknown;
@@ -163,6 +162,75 @@ function writeCloudDrafts(storageKey: string | null, drafts: Workflow[]): boolea
     logError('cloud.workflows.drafts', err);
     return false;
   }
+}
+
+const RUN_TARGETS_KEY = 'bionodulo.cloud.runTargets';
+const MAX_RUN_TARGETS = 200;
+/** The cloud row behind a local workflow, or the creation key of a POST whose
+ * response was never seen (replaying it resolves the same row). */
+type RunTarget = { cloudId: string } | { requestId: string };
+
+function readRunTargets(storageKey: string | null): Record<string, RunTarget> {
+  if (!storageKey) return {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(storageKey) || '{}') as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const targets: Record<string, RunTarget> = {};
+    for (const [localId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const target = value as Partial<{ cloudId: unknown; requestId: unknown }> | null;
+      if (typeof target?.cloudId === 'string' && target.cloudId) targets[localId] = { cloudId: target.cloudId };
+      else if (typeof target?.requestId === 'string' && target.requestId) targets[localId] = { requestId: target.requestId };
+    }
+    return targets;
+  } catch { return {}; }
+}
+
+function writeRunTarget(storageKey: string | null, localId: string, target: RunTarget | null): void {
+  if (!storageKey) return;
+  const targets = readRunTargets(storageKey);
+  delete targets[localId];
+  if (target) targets[localId] = target;
+  // Insertion order is recency order; keep the newest entries.
+  const kept = Object.fromEntries(Object.entries(targets).slice(-MAX_RUN_TARGETS));
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(kept));
+  } catch (err) {
+    logError('cloud.run.targets', err);
+  }
+}
+
+/**
+ * Desktop "Run on Cloud": update the cloud workflow this local workflow ran as
+ * before, or create it once. A PUT that finds no row (deleted in the cloud, or
+ * another account) creates a new one.
+ */
+async function persistRunOnCloudTarget(
+  wf: Workflow, writeContext: CloudWriteContext | null, storageKey: string | null,
+): Promise<string> {
+  const localId = wf.id;
+  const target = localId ? readRunTargets(storageKey)[localId] : undefined;
+  const save = (cloudId: string) => (writeContext
+    ? saveCloudWorkflow({ ...wf, id: cloudId }, writeContext) : saveCloudWorkflow({ ...wf, id: cloudId }));
+  if (target && 'cloudId' in target) {
+    try {
+      await save(target.cloudId);
+      return target.cloudId;
+    } catch (err) {
+      if (!(err instanceof WebsiteApiError && err.status === 404)) throw err;
+      if (localId) writeRunTarget(storageKey, localId, null);
+    }
+  }
+  const replayed = target && 'requestId' in target ? target.requestId : null;
+  const requestId = replayed ?? createRequestId();
+  if (localId) writeRunTarget(storageKey, localId, { requestId });
+  const created = await createCloudWorkflow(wf.name || i18n.t('common.untitled'), {
+    clientRequestId: requestId, workflow: wf, ...writeContext,
+  });
+  if (!created.id) throw new Error('Cloud workflow has no ID');
+  if (localId) writeRunTarget(storageKey, localId, { cloudId: created.id });
+  // A replayed creation returns the row as first created, not this definition.
+  if (replayed) await save(created.id);
+  return created.id;
 }
 
 function latestRunStatus<T extends string>(previous: T | undefined, incoming: T | undefined): T | undefined {
@@ -214,7 +282,7 @@ function upsertRun(runs: RunRecord[], incoming: Partial<RunRecord> & Pick<RunRec
     : [merged, ...runs];
 }
 
-function loadLocalWorkflows(): { workflows: Workflow[]; activeIndex: number } {
+function loadLocalWorkflows(): { workflows: OpenWorkflow[]; activeIndex: number } {
   try {
     const raw = localStorage.getItem(LOCAL_WORKFLOWS_KEY);
     if (!raw) return { workflows: [emptyWorkflow()], activeIndex: 0 };
@@ -246,7 +314,7 @@ function saveLocalWorkflows(workflows: Workflow[], activeIndex: number) {
 export function useWorkflow() {
   const initial = useState(() => getMcpRuntime() ? { workflows: [emptyWorkflow()], activeIndex: 0 } : loadLocalWorkflows())[0];
   const initialLocalKeys = useRef(new Map(initial.workflows.map(wf => [wf.id, workflowSaveKey(wf)])));
-  const [workflows, setWorkflows] = useState<Workflow[]>(initial.workflows);
+  const [workflows, setWorkflows] = useState<OpenWorkflow[]>(initial.workflows);
   const [activeIndex, setActiveIndexState] = useState(initial.activeIndex);
   const selectionEpochRef = useRef(0);
   const setActiveIndex = useCallback((next: SetStateAction<number>) => {
@@ -258,6 +326,7 @@ export function useWorkflow() {
   const [validation, setValidation] = useState<{ valid: boolean; errors: string[] }>({ valid: true, errors: [] });
   const [resolveReport, setResolveReport] = useState<ResolveReport | null>(null);
   const resolveRequestIdRef = useRef(0);
+  const validateRequestIdRef = useRef(0);
 
   const clearResolveReport = useCallback(() => {
     setResolveReport(null);
@@ -271,6 +340,7 @@ export function useWorkflow() {
   const editorMode = Boolean(cloudConfig?.editorMode);
   const cloudScope = cloudScopeId(cloudConfig?.user?.id, cloudConfig?.team?.id);
   const cloudDraftKey = cloudScope ? `${CLOUD_DRAFTS_KEY}.${cloudScope}` : null;
+  const runTargetsKey = browserStorageKey(RUN_TARGETS_KEY, resolveBrowserStorageScope(cloudConfig));
   const cloudWriteContextRef = useRef<CloudWriteContext | null>(null);
   cloudWriteContextRef.current = cloudConfig?.user?.id && cloudConfig?.team?.id ? {
     expectedUserId: cloudConfig.user.id,
@@ -386,6 +456,7 @@ export function useWorkflow() {
     setCloudRestored(Boolean(parked?.restored));
     setCloudLoadError(Boolean(parked?.loadError));
     setValidation({ valid: true, errors: [] });
+    validateRequestIdRef.current += 1;
     setResolveReport(null);
     resolveRequestIdRef.current += 1;
     setWorkflows(recovered);
@@ -455,7 +526,7 @@ export function useWorkflow() {
           ids.map(id => getCloudWorkflow(id).then(normalizeWorkflow).catch(() => null)),
         );
         if (!isCurrentCloudGeneration(cloudGeneration, cloudDraftKey)) return;
-        const tabs = loaded.filter((w): w is Workflow => w !== null);
+        const tabs = loaded.filter((w): w is OpenWorkflow => w !== null);
         if (tabs.length === 0) {
           // A transient fetch failure must not replace the remembered tabs
           // with the local placeholder on the next visit.
@@ -574,18 +645,19 @@ export function useWorkflow() {
       ...cloudWriteContextRef.current,
     }).then(created => {
       if (!isCurrentCloudGeneration(cloudGeneration, cloudDraftKey)) return;
-      if (!created.id) throw new Error('Cloud workflow has no ID');
-      cloudCreatedIds.current.set(tempId, created.id);
-      cloudServerIdsRef.current.add(created.id);
+      const createdId = created.id;
+      if (!createdId) throw new Error('Cloud workflow has no ID');
+      cloudCreatedIds.current.set(tempId, createdId);
+      cloudServerIdsRef.current.add(createdId);
       cloudLoadedRef.current = true;
-      cloudPristineRef.current.set(created.id, workflowSaveKey(created));
+      cloudPristineRef.current.set(createdId, workflowSaveKey(created));
       setCloudLoadError(false);
       setWorkflows(prev => {
         const draftIndex = prev.findIndex(item => item.id === tempId);
         if (draftIndex < 0) return prev;
-        const latestDraft = { ...prev[draftIndex], id: created.id,
+        const latestDraft = { ...prev[draftIndex], id: createdId,
           cloudPending: false, cloudRequestId: undefined };
-        const existingIndex = prev.findIndex(item => item.id === created.id);
+        const existingIndex = prev.findIndex(item => item.id === createdId);
         if (existingIndex < 0) return prev.map((item, index) => index === draftIndex ? latestDraft : item);
         const existingAfterRemoval = existingIndex > draftIndex ? existingIndex - 1 : existingIndex;
         const next = prev.filter((_, index) => index !== draftIndex);
@@ -601,8 +673,8 @@ export function useWorkflow() {
         return next;
       });
       if (!cloudTabRecordReadyRef.current && !cloudClosedDraftIds.current.has(tempId)) {
-        const selectedId = activeWorkflowIdRef.current === tempId ? created.id : activeWorkflowIdRef.current;
-        writeOpenWorkflows([...(readOpenWorkflows(cloudScope) || []), created.id], cloudScope, selectedId ?? null);
+        const selectedId = activeWorkflowIdRef.current === tempId ? createdId : activeWorkflowIdRef.current;
+        writeOpenWorkflows([...(readOpenWorkflows(cloudScope) || []), createdId], cloudScope, selectedId ?? null);
       }
     }).catch(err => {
       if (!isCurrentCloudGeneration(cloudGeneration, cloudDraftKey)) return;
@@ -895,7 +967,7 @@ export function useWorkflow() {
   // POST + GET serially before the tab rendered at all.
   const newCloudWorkflow = useCallback(async () => {
     if (!editorMode || !isCurrentCloudGeneration(cloudGeneration, cloudDraftKey)) return;
-    const placeholder: Workflow = { ...emptyWorkflow(), cloudPending: true,
+    const placeholder: OpenWorkflow = { ...emptyWorkflow(), cloudPending: true,
       cloudRequestId: createRequestId() };
     // A fast POST can settle before React commits the placeholder render.
     // Preserve its selection when the partial-restore fallback records its ID.
@@ -907,37 +979,60 @@ export function useWorkflow() {
     await startCloudCreation(placeholder);
   }, [editorMode, startCloudCreation, cloudGeneration, cloudDraftKey, isCurrentCloudGeneration, setActiveIndex]);
 
-  const closeTab = useCallback((index: number) => {
-    const closingId = workflows[index]?.id;
-    if (closingId) {
+  // Close several tabs in one update. Indices shift after every removal, so
+  // tabs are identified by id, and the active workflow stays active unless it
+  // was closed (then its nearest surviving neighbour, right first, takes over).
+  const closeTabs = useCallback((ids: readonly string[]) => {
+    const closing = new Set(ids.filter(Boolean));
+    if (closing.size === 0) return;
+    for (const closingId of closing) {
       cloudClosedDraftIds.current.add(closingId);
       cloudCreateFailed.current.delete(closingId);
-      writeCloudDrafts(cloudDraftKey, readCloudDrafts(cloudDraftKey).filter(wf => wf.id !== closingId));
       const timer = cloudSaveTimers.current.get(closingId);
       if (timer) clearTimeout(timer);
       cloudSaveTimers.current.delete(closingId);
       cloudScheduledKeys.current.delete(closingId);
       cloudLatestKeys.current.delete(closingId);
-      setCloudSaveStates(prev => {
-        if (!prev[closingId]) return prev;
-        const next = { ...prev };
-        delete next[closingId];
-        return next;
-      });
     }
-    let nextLen = 0;
-    setWorkflows(prev => {
-      const next = prev.filter((_, i) => i !== index);
-      // An empty editor is a local blank draft until New creates a server row.
-      if (next.length === 0) next.push(emptyWorkflow());
-      nextLen = next.length;
+    writeCloudDrafts(cloudDraftKey, readCloudDrafts(cloudDraftKey).filter(wf => !closing.has(wf.id)));
+    setCloudSaveStates(prev => {
+      if (!Object.keys(prev).some(id => closing.has(id))) return prev;
+      const next = { ...prev };
+      for (const id of closing) delete next[id];
       return next;
     });
-    // Clamp against the ACTUAL post-close length (captured in the updater),
-    // not the render-closure `workflows.length` which lags one render behind
-    // and could leave activeIndex pointing a tab off after rapid closes.
-    setActiveIndex(prev => Math.max(0, Math.min(prev, nextLen - 1)));
-  }, [workflows, cloudDraftKey, setActiveIndex]);
+    // Both updaters run in this order (workflows is declared first), so the
+    // index updater sees the exact lists this removal produced.
+    let before: OpenWorkflow[] = [];
+    let after: OpenWorkflow[] = [];
+    setWorkflows(prev => {
+      before = prev;
+      const next = prev.filter(wf => !closing.has(wf.id));
+      // An empty editor is a local blank draft until New creates a server row.
+      if (next.length === 0) next.push(emptyWorkflow());
+      after = next;
+      return next;
+    });
+    setActiveIndex(prev => {
+      const survivors = new Map(after.map((wf, index) => [wf.id, index]));
+      const activeId = before[prev]?.id;
+      if (activeId !== undefined && survivors.has(activeId)) return survivors.get(activeId)!;
+      for (let i = prev + 1; i < before.length; i += 1) {
+        const index = survivors.get(before[i].id);
+        if (index !== undefined) return index;
+      }
+      for (let i = Math.min(prev, before.length) - 1; i >= 0; i -= 1) {
+        const index = survivors.get(before[i].id);
+        if (index !== undefined) return index;
+      }
+      return 0;
+    });
+  }, [cloudDraftKey, setActiveIndex]);
+
+  const closeTab = useCallback((index: number) => {
+    const closingId = workflows[index]?.id;
+    if (closingId) closeTabs([closingId]);
+  }, [workflows, closeTabs]);
 
   const reorderWorkflows = useCallback((from: number, to: number) => {
     setWorkflows(prev => {
@@ -954,13 +1049,17 @@ export function useWorkflow() {
     });
   }, [setActiveIndex]);
 
+  // A failed validation request says nothing about the workflow: keep the last
+  // known result instead of reporting it valid, and let only the newest of
+  // overlapping requests (auto-validate plus Run) update the indicator.
   const validate = useCallback(async (wf: Workflow) => {
+    const requestId = ++validateRequestIdRef.current;
     try {
       const data = await apiPost<{ valid: boolean; errors: string[] }>('/workflow/validate', { workflow: wf });
       if (editorMode && !isCurrentCloudGeneration(cloudGeneration, cloudDraftKey)) {
         return { valid: false, errors: ['The account or team changed. Validate this workflow again.'] };
       }
-      setValidation(data);
+      if (requestId === validateRequestIdRef.current) setValidation(data);
       return data;
     } catch (error) {
       if (editorMode && !isCurrentCloudGeneration(cloudGeneration, cloudDraftKey)) {
@@ -968,12 +1067,12 @@ export function useWorkflow() {
       }
       if (getMcpRuntime()) {
         const failed = { valid: false, errors: [error instanceof Error ? error.message : 'Cloud validation failed.'] };
-        setValidation(failed);
+        if (requestId === validateRequestIdRef.current) setValidation(failed);
         return failed;
       }
+      logError('workflow.validate', error);
+      return null;
     }
-    setValidation({ valid: true, errors: [] });
-    return { valid: true, errors: [] };
   }, [editorMode, cloudGeneration, cloudDraftKey, isCurrentCloudGeneration]);
 
   const resolve = useCallback(async (wf: Workflow) => {
@@ -1047,20 +1146,23 @@ export function useWorkflow() {
           `Cloud run has unstaged local input paths: ${unstagedPaths.join(', ')}`,
         );
       }
-      // Ensure the workflow exists in the DB (it normally does after load), then
-      // persist the latest definition and submit to the cloud Batch runner.
-      // A local workflow id is generated client-side and does not identify a DB
-      // row. Forced cloud runs therefore always create a server-owned workflow.
-      let id = options?.forceCloud && !editorMode ? undefined : wf.id;
+      // Persist the latest definition, then submit to the cloud Batch runner.
       const writeContext = cloudWriteContextRef.current;
       if (editorMode && !writeContext) throw new Error('Cloud write identity unavailable');
-      if (!id) id = (await (writeContext
-        ? createCloudWorkflow(wf.name || i18n.t('common.untitled'), writeContext)
-        : createCloudWorkflow(wf.name || i18n.t('common.untitled')))).id as string;
-      ensureOwner();
-      const persisted = { ...wf, id };
+      let id: string;
       try {
-        await (writeContext ? saveCloudWorkflow(persisted, writeContext) : saveCloudWorkflow(persisted));
+        if (options?.forceCloud && !editorMode) {
+          // A local workflow id is generated client-side and does not identify
+          // a DB row, so the desktop remembers which cloud row it created.
+          id = await persistRunOnCloudTarget(wf, writeContext, runTargetsKey);
+        } else {
+          id = wf.id || (await (writeContext
+            ? createCloudWorkflow(wf.name || i18n.t('common.untitled'), writeContext)
+            : createCloudWorkflow(wf.name || i18n.t('common.untitled')))).id as string;
+          ensureOwner();
+          const persisted = { ...wf, id };
+          await (writeContext ? saveCloudWorkflow(persisted, writeContext) : saveCloudWorkflow(persisted));
+        }
       } catch (err) {
         logError('cloud.run.save', err);
         throw err;
@@ -1099,14 +1201,14 @@ export function useWorkflow() {
     });
     const data = await r.json();
     return data as RunRecord;
-  }, [editorMode, cloudGeneration, cloudDraftKey, isCurrentCloudGeneration]);
+  }, [editorMode, cloudGeneration, cloudDraftKey, isCurrentCloudGeneration, runTargetsKey]);
 
   return {
     workflows: editorMode && cloudScopeChanging ? [hiddenWorkflow.current] : workflows,
     activeIndex: editorMode && cloudScopeChanging ? 0 : activeIndex,
     activeWorkflow: editorMode && cloudScopeChanging ? hiddenWorkflow.current : activeWorkflow,
     validation: editorMode && cloudScopeChanging ? { valid: true, errors: [] } : validation, runs,
-    setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTab, reorderWorkflows, setActiveIndex,
+    setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTab, closeTabs, reorderWorkflows, setActiveIndex,
     openCloudWorkflow, newCloudWorkflow,
     cloudSaveStates: editorMode && cloudScopeChanging ? {} : cloudSaveStates, retryCloudSave,
     validate, resolve, resolveReport: editorMode && cloudScopeChanging ? null : resolveReport, clearResolveReport, submitRun,

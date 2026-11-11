@@ -291,7 +291,7 @@ export default function App() {
   const { get, getBool, set, ready: settingsReady } = useSettings();
   const {
     workflows, activeIndex, activeWorkflow, validation, resolveReport, runs,
-    setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTab, reorderWorkflows, setActiveIndex,
+    setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
     openCloudWorkflow, newCloudWorkflow,
     cloudSaveStates, retryCloudSave,
     validate, resolve, clearResolveReport, submitRun, addRun, updateRun, setRuns,
@@ -689,14 +689,7 @@ export default function App() {
     });
   }, [editorMode, configResolved, objectInfoLoading, authUser, cloudConfig, cloudRestored, objectInfo, addWorkflow, addCloudWorkflow, openCloudWorkflow, setWorkflow, updateWorkflow, t]);
 
-  const activeWorkflowId = useMemo(() => {
-    if (activeWorkflow.id) return activeWorkflow.id;
-    const existing = pendingWorkflowIdsRef.current.get(activeWorkflow);
-    if (existing) return existing;
-    const id = createWorkflowId();
-    pendingWorkflowIdsRef.current.set(activeWorkflow, id);
-    return id;
-  }, [activeWorkflow]);
+  const activeWorkflowId = activeWorkflow.id;
 
   // Startup URLs are navigated by useWorkflow. Only an explicit room join
   // gates collaboration; neither a URL nor room intent can rename other tabs.
@@ -733,13 +726,6 @@ export default function App() {
     }
     return { id: 'anonymous', name: appCollabCopy.anonymousUserName, color: getUserColor('anonymous') };
   }, [appCollabCopy.anonymousUserName, authUser?.color, authUser?.id, authUser?.name, guestSessionForWorkflow?.name]);
-  const pendingWorkflowIdsRef = useRef<WeakMap<Workflow, string>>(new WeakMap());
-
-  useEffect(() => {
-    if (!activeWorkflow.id) {
-      updateWorkflow(activeIndex, { id: activeWorkflowId });
-    }
-  }, [activeWorkflow.id, activeWorkflowId, activeIndex, updateWorkflow]);
 
   // Share-link guest session (cloud): carries identity + room access, so it
   // stands in for authUser in the collab gate below.
@@ -907,7 +893,7 @@ export default function App() {
       set('bionodulo.collab.enabled', true);
       setCollabRoomActive(true);
       try {
-        const { link } = await createCloudInvite(activeWorkflowId || activeWorkflow.id || '', 'editor');
+        const { link } = await createCloudInvite(activeWorkflowId, 'editor');
         setCloudShareLink(link);
         navigator.clipboard?.writeText(link).catch(() => undefined);
         toast.success(appCollabCopy.toast.linkReady, {
@@ -922,10 +908,6 @@ export default function App() {
       }
       setShowInviteDialog(true);
       return;
-    }
-    const workflowForRoom = withWorkflowId(activeWorkflow, activeWorkflowId);
-    if (activeWorkflow.id !== activeWorkflowId) {
-      updateWorkflow(activeIndex, workflowForRoom);
     }
     set('bionodulo.collab.enabled', true);
     let publicBaseUrl = collabPublicBaseUrl;
@@ -953,7 +935,7 @@ export default function App() {
       }
       setCollabInvite({ workflowId: room.workflow_id, inviteToken: room.invite_token });
       await apiPost(`/api/collab/workflows/${encodeURIComponent(room.workflow_id)}/snapshot`, {
-        workflow: workflowForRoom,
+        workflow: activeWorkflow,
       });
       setCollabRoomActive(true);
       const url = tunnelBase
@@ -982,7 +964,6 @@ export default function App() {
       logError('collab.room.create', err);
     }
   }, [
-    activeIndex,
     activeWorkflow,
     activeWorkflow.id,
     activeWorkflowId,
@@ -997,7 +978,6 @@ export default function App() {
     setShowShareDialog,
     setShowInviteDialog,
     t,
-    updateWorkflow,
   ]);
 
   const handleJoinCollabSession = useCallback(async (target?: CollabLinkTarget) => {
@@ -2047,7 +2027,8 @@ export default function App() {
           ? `${workflowFallbackName} (${index + 1}/${count})`
           : workflowFallbackName;
         const result = await submitRun(activeWorkflow, {
-          no_cache: !cacheEnabled,
+          // The cloud runner has no cache switch and rejects the option.
+          no_cache: !editorMode && !cacheEnabled,
           name: batchName,
           parameters: parameterOverrides,
           dry_run: dryRunPreview,
@@ -2199,7 +2180,7 @@ export default function App() {
       await validate(activeWorkflow);
       for (const sampleRun of runs) {
         const result = await submitRun(sampleRun.workflow, {
-          no_cache: !cacheEnabled,
+          no_cache: !editorMode && !cacheEnabled,
           name: sampleRun.name,
           parameters: sampleRun.parameters,
         });
@@ -2230,7 +2211,7 @@ export default function App() {
     } finally {
       setIsRunning(false);
     }
-  }, [activeWorkflow, addLog, addRun, cacheEnabled, setRailTab, submitRun, t, validate]);
+  }, [activeWorkflow, addLog, addRun, cacheEnabled, editorMode, setRailTab, submitRun, t, validate]);
 
   // Local "Run on Cloud": send the current workflow to BioNodulo Cloud (persist
   // to the team DB + submit to the Batch runner) instead of running it on this
@@ -2348,7 +2329,7 @@ export default function App() {
         return;
       }
       const result = await submitRun(activeWorkflow, {
-        no_cache: !cacheEnabled,
+        no_cache: !editorMode && !cacheEnabled,
         target_nodes: nodeIds,
         name: `${activeWorkflow.name || t('common.untitled')} (${t('workflowNaming.selectionSuffix')})`,
         parameters: parameterOverrides,
@@ -2378,7 +2359,7 @@ export default function App() {
       setRailTab('console');
     }
     setIsRunning(false);
-  }, [activeWorkflow, addLog, addRun, cacheEnabled, submitRun, validate, setRailTab, t]);
+  }, [activeWorkflow, addLog, addRun, cacheEnabled, editorMode, submitRun, validate, setRailTab, t]);
 
   const handleSaveSnippet = useCallback(async () => {
     if (browserStorageScope.mode === 'blocked') return;
@@ -2597,6 +2578,34 @@ export default function App() {
   const handleReorderTabs = useCallback((from: number, to: number) => {
     reorderWorkflows(from, to);
   }, [reorderWorkflows]);
+
+  // Every way of closing tabs (tab strip, its context menu, the palette) asks
+  // once per batch before discarding unsaved work.
+  const requestCloseTabs = useCallback(async (ids: string[]) => {
+    const closing = new Set(ids);
+    const closingWorkflows = workflows.filter(wf => closing.has(wf.id));
+    if (closingWorkflows.length === 0) return;
+    // Local mode tracks unsaved edits for the active tab only.
+    const unsaved = editorMode
+      ? closingWorkflows.filter(wf => cloudUnsavedIds.has(wf.id))
+      : closingWorkflows.filter(wf => dirty && wf.id === activeWorkflow.id);
+    if (unsaved.length > 0) {
+      const names = unsaved.map(wf => wf.name || t('workflowTabs.thisWorkflow'));
+      const ok = await confirmDialog(unsaved.length === 1 ? {
+        title: t('workflowTabs.closeUnsavedTitle'),
+        message: t('workflowTabs.closeUnsavedMessage', { name: names[0] }),
+        confirmLabel: t('common.close'),
+        tone: 'danger',
+      } : {
+        title: t('workflowTabs.closeUnsavedManyTitle'),
+        message: t('workflowTabs.closeUnsavedManyMessage', { count: unsaved.length, names: names.join(', ') }),
+        confirmLabel: t('common.close'),
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
+    closeTabs(closingWorkflows.map(wf => wf.id));
+  }, [workflows, editorMode, cloudUnsavedIds, dirty, activeWorkflow.id, closeTabs, t]);
 
   const togglePanel = useCallback((tab: Exclude<RailTab, null>) => {
     if (tab === 'console') {
@@ -2946,7 +2955,7 @@ export default function App() {
         label: t('commandPalette.commands.workflow.closeTab'),
         group: 'Workflow',
         groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => closeTab(activeIndex),
+        onSelect: () => { void requestCloseTabs([activeWorkflow.id]); },
       },
       {
         id: 'workflow.duplicateTab',
@@ -3040,7 +3049,8 @@ export default function App() {
     activeWorkflow.name,
     addTab,
     clearLogs,
-    closeTab,
+    requestCloseTabs,
+    activeWorkflow.id,
     editorMode,
     focusMode,
     get,
@@ -3218,7 +3228,11 @@ export default function App() {
   }, [activeIndex, clearResolveReport]);
 
   const workflowNamesKey = useMemo(() => workflowNameSignature(workflows), [workflows]);
-  const tabNames = useMemo(() => workflows.map(w => w.name || t('common.untitled')), [workflowNamesKey, t]);
+  const workflowTabs = useMemo(() => workflows.map((wf, index) => ({
+    id: wf.id,
+    name: wf.name || t('common.untitled'),
+    dirty: editorMode ? cloudUnsavedIds.has(wf.id) : dirty && index === activeIndex,
+  })), [workflowNamesKey, t, editorMode, cloudUnsavedIds, dirty, activeIndex]);
   const activeNodeTypeKey = useMemo(() => nodeTypeSignature(activeWorkflow.nodes), [activeWorkflow.nodes]);
   const missingTypesKey = useMemo(() => {
     const missingTypes = new Set<string>();
@@ -3502,29 +3516,15 @@ export default function App() {
       )}
 
       <WorkflowTabs
-        tabs={tabNames}
+        tabs={workflowTabs}
         active={activeIndex}
         onChange={setActiveIndex}
-        onClose={async (index) => {
-          if (editorMode ? cloudUnsavedIds.has(workflows[index]?.id || '') : index === activeIndex && dirty) {
-            const wfName = workflows[index]?.name || t('workflowTabs.thisWorkflow');
-            const ok = await confirmDialog({
-              title: t('workflowTabs.closeUnsavedTitle'),
-              message: t('workflowTabs.closeUnsavedMessage', { name: wfName }),
-              confirmLabel: t('common.close'),
-              tone: 'danger',
-            });
-            if (!ok) return;
-          }
-          closeTab(index);
-        }}
+        onClose={index => { const id = workflows[index]?.id; if (id) void requestCloseTabs([id]); }}
+        onCloseMany={ids => { void requestCloseTabs(ids); }}
         onAdd={createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab })}
         onRename={handleRenameTab}
         onDuplicate={handleDuplicateTab}
         onReorder={handleReorderTabs}
-        dirtyIndices={editorMode
-          ? new Set(workflows.flatMap((wf, index) => cloudUnsavedIds.has(wf.id || '') ? [index] : []))
-          : dirty ? new Set([activeIndex]) : undefined}
       />
 
       <LeftRail active={railTab} onChange={setRailTab} panelsSuspended={consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, Boolean(railTab && floatingPanels[railTab]))} />

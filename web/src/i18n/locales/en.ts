@@ -457,6 +457,8 @@ const en = {
     thisWorkflow: 'this workflow',
     closeUnsavedTitle: 'Close tab with unsaved changes?',
     closeUnsavedMessage: '{{name}} has unsaved changes. Close anyway?',
+    closeUnsavedManyTitle: 'Close tabs with unsaved changes?',
+    closeUnsavedManyMessage: '{{count}} tabs have unsaved changes: {{names}}. Close them anyway?',
     closeTabsLeft: 'Close tabs to left',
     closeTabsRight: 'Close tabs to right',
   },
