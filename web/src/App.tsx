@@ -3763,7 +3763,7 @@ export default function App() {
             onOpenConsole={() => { setConsoleVisible(true); setRailTab('console'); }}
             onRecheck={async () => {
               try {
-                const raw = await apiGet<unknown>('/api/host_status');
+                const raw = await apiGet<unknown>('/api/host_status?refresh=true');
                 const result = safeValidateHostStatus(raw);
                 if (result.ok) setHostStatus(result.value as HostStatus);
                 else logError('host_status.recheck.validate', result.error);
