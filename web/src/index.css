@@ -5326,3 +5326,11 @@ kbd {
   overflow-wrap: anywhere;
 }
 .island-peek-dismiss { position: absolute; top: 6px; right: 8px; }
+
+/* The card rises on its own; it is not centred by a transform like the
+   island around it, so its entrance must not shift it sideways. */
+.island > .island-peek { animation-name: island-card-rise; }
+@keyframes island-card-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}

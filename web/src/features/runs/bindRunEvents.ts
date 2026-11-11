@@ -24,6 +24,7 @@ import {
 } from '../../state/runs';
 import { nodeDownloadProgressAtom } from '../../state/runAtoms';
 import { runFeedback } from '../runFeedback/runFeedback';
+import { failureReason } from '../runFeedback/runResults';
 import type { LogEntry, NodeOutputValue, NodeStatus, RunRecord } from '../../types';
 
 type Payload = Record<string, unknown>;
@@ -296,7 +297,9 @@ export function handleRunEvent(message: unknown, { t }: RunEventDeps): void {
       run_id: runId,
       node_id: nodeId,
       level: nodeEvent.level,
-      message: t(nodeEvent.key, error === undefined ? nodeEvent.params?.(payload) : { message: error }),
+      // The node is named by the line itself, so the engine's "Execution
+      // failed for <node id>: " prefix is left out, as in the stored run log.
+      message: t(nodeEvent.key, error === undefined ? nodeEvent.params?.(payload) : { message: failureReason(error) }),
     });
     return;
   }

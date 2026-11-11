@@ -6,8 +6,9 @@
 // the newest run's lines (older runs stay behind a disclosure, never mixed in)
 // and sits next to the node, so the node itself stays in view.
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
+import { useStore } from '@xyflow/react';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
 import { logIndexAtom } from '../../state/logs';
@@ -58,7 +59,7 @@ export function groupLinesByRun(lines: readonly LogEntry[]): RunLines[] {
   });
 }
 
-/** Where the node is on screen, in viewport pixels. */
+/** A box on screen in viewport pixels: the node, or the free part of the canvas. */
 export interface PopoverAnchor {
   left: number;
   top: number;
@@ -72,27 +73,73 @@ export interface NodeLogsPopoverProps {
   title?: string;
   /** The node's box on screen; the panel opens beside it. */
   anchor: PopoverAnchor;
+  /** The part of the screen the panel may use; the whole window when absent. */
+  area?: PopoverAnchor;
   onClose: () => void;
 }
 
 /** Panel size, also used to keep it inside the viewport. */
 const WIDTH = 460;
 const MAX_HEIGHT = 320;
+/** Smallest panel worth showing in a tight spot; below that it overlaps the node instead. */
+const MIN_WIDTH = 300;
+const MIN_HEIGHT = 140;
 const MARGIN = 12;
 const GAP = 10;
 
+/** Where the panel goes: its left edge, its top or (above a node) its bottom edge, and its size. */
+export interface PopoverPlacement {
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  maxHeight: number;
+}
+
+const clamp = (value: number, low: number, high: number) => Math.min(Math.max(low, value), high);
+
 /**
- * Right of the node, or left of it when the right side has no room; inside the
- * viewport either way. Only a window narrower than node plus panel overlaps.
+ * Beside the node (right, else left), else under or over it with the height
+ * that is left, else beside it narrower; always inside the area. Only an area
+ * too small for any of these makes the panel overlap the node.
  */
-export function popoverPosition(anchor: PopoverAnchor, viewport: { width: number; height: number }): { left: number; top: number } {
-  const maxLeft = Math.max(MARGIN, viewport.width - WIDTH - MARGIN);
-  let left: number;
-  if (anchor.right + GAP + WIDTH <= viewport.width - MARGIN) left = anchor.right + GAP;
-  else if (anchor.left - GAP - WIDTH >= MARGIN) left = anchor.left - GAP - WIDTH;
-  else left = Math.min(Math.max(MARGIN, anchor.right + GAP), maxLeft);
-  const top = Math.min(Math.max(MARGIN, anchor.top), Math.max(MARGIN, viewport.height - MAX_HEIGHT - MARGIN));
-  return { left, top };
+export function popoverPosition(
+  anchor: PopoverAnchor,
+  area: PopoverAnchor,
+  viewportHeight = window.innerHeight,
+): PopoverPlacement {
+  const minLeft = area.left + MARGIN;
+  const minTop = area.top + MARGIN;
+  const fullHeight = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, area.bottom - MARGIN - minTop));
+  const besideTop = clamp(anchor.top, minTop, Math.max(minTop, area.bottom - MARGIN - fullHeight));
+  const rightRoom = area.right - MARGIN - (anchor.right + GAP);
+  const leftRoom = anchor.left - GAP - minLeft;
+  if (rightRoom >= WIDTH) return { left: anchor.right + GAP, top: besideTop, width: WIDTH, maxHeight: fullHeight };
+  if (leftRoom >= WIDTH) return { left: anchor.left - GAP - WIDTH, top: besideTop, width: WIDTH, maxHeight: fullHeight };
+
+  const width = Math.max(MIN_WIDTH, Math.min(WIDTH, area.right - area.left - 2 * MARGIN));
+  const stackedLeft = clamp(anchor.left, minLeft, Math.max(minLeft, area.right - MARGIN - width));
+  const belowRoom = area.bottom - MARGIN - (anchor.bottom + GAP);
+  const aboveRoom = anchor.top - GAP - minTop;
+  if (Math.max(belowRoom, aboveRoom) >= MIN_HEIGHT) {
+    const maxHeight = Math.min(MAX_HEIGHT, Math.max(belowRoom, aboveRoom));
+    return belowRoom >= aboveRoom
+      ? { left: stackedLeft, top: anchor.bottom + GAP, width, maxHeight }
+      : { left: stackedLeft, bottom: viewportHeight - (anchor.top - GAP), width, maxHeight };
+  }
+
+  const sideRoom = Math.max(rightRoom, leftRoom);
+  if (sideRoom >= MIN_WIDTH) {
+    return rightRoom >= leftRoom
+      ? { left: anchor.right + GAP, top: besideTop, width: rightRoom, maxHeight: fullHeight }
+      : { left: anchor.left - GAP - leftRoom, top: besideTop, width: leftRoom, maxHeight: fullHeight };
+  }
+  return {
+    left: clamp(anchor.right + GAP, minLeft, Math.max(minLeft, area.right - MARGIN - width)),
+    top: besideTop,
+    width,
+    maxHeight: fullHeight,
+  };
 }
 
 function LogLines({ lines, locale }: { lines: LogEntry[]; locale: string }) {
@@ -112,6 +159,7 @@ export default function NodeLogsPopover({
   nodeId,
   title,
   anchor,
+  area,
   onClose,
 }: NodeLogsPopoverProps) {
   const { t, i18n } = useTranslation();
@@ -142,13 +190,13 @@ export default function NodeLogsPopover({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const { left, top } = popoverPosition(anchor, { width: window.innerWidth, height: window.innerHeight });
+  const placement = popoverPosition(anchor, area ?? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
   const outputs = result?.outputs ? Object.entries(result.outputs) : [];
 
   return (
     <div
       className="node-logs-popover"
-      style={{ left, top, width: WIDTH, maxHeight: MAX_HEIGHT }}
+      style={placement}
       role="dialog"
       aria-label={t('canvas.nodeLogs.title')}
       onMouseDown={event => event.stopPropagation()}
@@ -207,4 +255,53 @@ export default function NodeLogsPopover({
       </div>
     </div>
   );
+}
+
+function sameBox(a: PopoverAnchor | undefined, b: PopoverAnchor): boolean {
+  return a !== undefined && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
+}
+
+function boxOf(rect: DOMRect): PopoverAnchor {
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
+
+/**
+ * The canvas minus the side panels docked over it, so the popover is not
+ * hidden under the runs drawer or the library.
+ */
+function freeCanvasArea(node: HTMLElement): PopoverAnchor {
+  const host = node.closest<HTMLElement>('.workflow-canvas-host');
+  if (!host) return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  const style = getComputedStyle(host);
+  const inset = (name: string) => {
+    const value = parseFloat(style.getPropertyValue(name));
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  };
+  const box = boxOf(host.getBoundingClientRect());
+  return { ...box, left: box.left + inset('--left-panel-inset'), right: box.right - inset('--right-panel-inset') };
+}
+
+/**
+ * The popover beside a node on the canvas. It re-measures the node whenever
+ * the view pans or zooms or the node moves, so it stays next to it; a node
+ * that is not on this canvas closes it.
+ */
+export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLogsPopoverProps, 'anchor' | 'area'>) {
+  const transform = useStore(state => state.transform);
+  const position = useStore(state => state.nodeLookup.get(nodeId)?.internals.positionAbsolute);
+  const [placement, setPlacement] = useState<{ anchor: PopoverAnchor; area: PopoverAnchor } | null>(null);
+  useLayoutEffect(() => {
+    const element = Array.from(document.querySelectorAll<HTMLElement>('.react-flow__node[data-id]'))
+      .find(candidate => candidate.dataset.id === nodeId);
+    if (!element) {
+      onClose();
+      return;
+    }
+    const anchor = boxOf(element.getBoundingClientRect());
+    const area = freeCanvasArea(element);
+    setPlacement(previous => (sameBox(previous?.anchor, anchor) && sameBox(previous?.area, area) ? previous : { anchor, area }));
+  }, [nodeId, onClose, transform, position]);
+  return placement
+    ? <NodeLogsPopover nodeId={nodeId} title={title} anchor={placement.anchor} area={placement.area} onClose={onClose} />
+    : null;
 }

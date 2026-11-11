@@ -128,22 +128,49 @@ describe('NodeLogsPopover', () => {
 });
 
 describe('popover placement', () => {
-  const viewport = { width: 1440, height: 900 };
+  const viewport = { left: 0, top: 0, right: 1440, bottom: 900 };
 
   it('opens to the right of the node', () => {
-    expect(popoverPosition({ left: 100, top: 200, right: 300, bottom: 320 }, viewport)).toEqual({ left: 310, top: 200 });
+    expect(popoverPosition({ left: 100, top: 200, right: 300, bottom: 320 }, viewport))
+      .toEqual({ left: 310, top: 200, width: 460, maxHeight: 320 });
   });
 
   it('flips to the left when the right side has no room', () => {
-    const { left } = popoverPosition({ left: 1100, top: 200, right: 1300, bottom: 320 }, viewport);
-    expect(left + 460).toBeLessThanOrEqual(1100);
+    const { left, width } = popoverPosition({ left: 1100, top: 200, right: 1300, bottom: 320 }, viewport);
+    expect(left + width).toBeLessThanOrEqual(1100);
   });
 
   it('stays inside the viewport near the bottom edge and never covers the node when there is room', () => {
     const node = { left: 600, top: 860, right: 800, bottom: 900 };
-    const { left, top } = popoverPosition(node, viewport);
-    expect(top + 320).toBeLessThanOrEqual(viewport.height);
-    expect(left >= node.right || left + 460 <= node.left).toBe(true);
+    const { left, top, width, maxHeight } = popoverPosition(node, viewport);
+    expect(top! + maxHeight).toBeLessThanOrEqual(viewport.bottom);
+    expect(left >= node.right || left + width <= node.left).toBe(true);
+  });
+
+  it('keeps out from under a panel docked over the right of the canvas, below the node when neither side fits', () => {
+    const canvas = { left: 56, top: 76, right: 1060, bottom: 900 };
+    const node = { left: 450, top: 330, right: 670, bottom: 550 };
+    const { left, top, width, maxHeight } = popoverPosition(node, canvas);
+    expect(left + width).toBeLessThanOrEqual(canvas.right);
+    expect(left).toBeGreaterThanOrEqual(canvas.left);
+    expect(top).toBeGreaterThanOrEqual(node.bottom);
+    expect(top! + maxHeight).toBeLessThanOrEqual(canvas.bottom);
+  });
+
+  it('uses the height that is left under the node in a small window', () => {
+    const canvas = { left: 56, top: 76, right: 644, bottom: 700 };
+    const node = { left: 243, top: 277, right: 463, bottom: 499 };
+    const { top, maxHeight } = popoverPosition(node, canvas);
+    expect(top).toBe(509);
+    expect(top! + maxHeight).toBeLessThanOrEqual(canvas.bottom);
+  });
+
+  it('goes above the node, bottom edge on the node, when there is no room beside or below it', () => {
+    const canvas = { left: 0, top: 0, right: 800, bottom: 900 };
+    const node = { left: 300, top: 600, right: 520, bottom: 820 };
+    const { top, bottom } = popoverPosition(node, canvas, 900);
+    expect(top).toBeUndefined();
+    expect(900 - bottom!).toBe(590);
   });
 });
 

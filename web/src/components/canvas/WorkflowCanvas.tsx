@@ -8,7 +8,7 @@
 // widgets, collab cursors/comments) was deleted — this file is intentionally
 // small so there is far less bespoke canvas code to maintain.
 import {
-  useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle,
+  useEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle,
 } from 'react';
 import {
   ReactFlow,
@@ -81,7 +81,7 @@ import CollabCursors from './CollabCursors';
 import NodeComments from './NodeComments';
 import ContextMenu, { type MenuItem } from './ContextMenu';
 import NodePropertiesDialog from './NodePropertiesDialog';
-import NodeLogsPopover, { type PopoverAnchor } from './NodeLogsPopover';
+import { AnchoredNodeLogsPopover } from './NodeLogsPopover';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { captureCanvasThumbnail } from '../../utils/canvasThumbnail';
 import { FIT_ALL, FIT_NODE, DEFAULT_VIEWPORT, shouldFitOnOpen } from '../../utils/cameraPolicy';
@@ -447,10 +447,10 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const [commentOpenNodeId, setCommentOpenNodeId] = useState<string | null>(null);
   const [propsNodeId, setPropsNodeId] = useState<string | null>(null);
   // Per-node log viewer, opened from the node context menu or a node's "View
-  // log". It opens beside the node, so it is anchored to the node's box.
+  // log". It sits beside the node and follows it.
   const logsNodeId = useAtomValue(nodeLogsTargetAtom);
   const setLogsNodeId = useSetAtom(nodeLogsTargetAtom);
-  const [logsAnchor, setLogsAnchor] = useState<PopoverAnchor | null>(null);
+  const closeLogs = useCallback(() => setLogsNodeId(null), [setLogsNodeId]);
   const [menu, setMenu] = useState<{ kind: 'node' | 'pane' | 'edge'; x: number; y: number; nodeId?: string; edgeId?: string; flow: { x: number; y: number } } | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   // Space is React Flow's pan key, but a drag that starts on a node or an edge
@@ -1098,31 +1098,39 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     if (nodesRef.current.length === 0) return;
     rf.fitView({ ...FIT_ALL, ...options, maxZoom: Math.min(options?.maxZoom ?? FIT_ALL.maxZoom, FIT_ALL.maxZoom) });
   }, [rf]);
-  // Select the node as well as centre it, so the node a message points at is
-  // the one the toolbar and the keyboard act on.
+  // Select the node as well as frame it, so the node a message points at is
+  // the one the toolbar and the keyboard act on. The frame leaves out the
+  // docked side panels and the toast island, which sit over the canvas.
   const focusNode = useCallback((nodeId: string) => {
     const n = rf.getNode(nodeId);
     if (!n) return;
     setRfNodes(ns => ns.map(node => (node.selected ?? false) === (node.id === nodeId)
       ? node
       : { ...node, selected: node.id === nodeId }));
-    rf.fitView({ ...FIT_NODE, nodes: [{ id: nodeId }] });
+    const host = hostRef.current;
+    const box = host?.getBoundingClientRect();
+    const style = host ? getComputedStyle(host) : null;
+    const inset = (name: string) => {
+      const value = parseFloat(style?.getPropertyValue(name) ?? '');
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+    const width = box?.width || window.innerWidth;
+    const height = box?.height || window.innerHeight;
+    // The same share of the canvas React Flow gives FIT_NODE.padding.
+    const share = (size: number) => Math.floor((size - size / (1 + FIT_NODE.padding)) * 0.5);
+    const island = document.querySelector('.island')?.getBoundingClientRect();
+    const islandClearance = box && island && island.height > 0 ? Math.max(0, box.bottom - island.top) + 12 : 0;
+    rf.fitView({
+      ...FIT_NODE,
+      nodes: [{ id: nodeId }],
+      padding: {
+        top: `${share(height)}px`,
+        bottom: `${Math.max(share(height), islandClearance)}px`,
+        left: `${share(width) + inset('--left-panel-inset')}px`,
+        right: `${share(width) + inset('--right-panel-inset')}px`,
+      },
+    });
   }, [rf]);
-  useLayoutEffect(() => {
-    if (!logsNodeId) {
-      setLogsAnchor(null);
-      return;
-    }
-    const element = Array.from(hostRef.current?.querySelectorAll<HTMLElement>('.react-flow__node[data-id]') ?? [])
-      .find(candidate => candidate.dataset.id === logsNodeId);
-    if (!element) {
-      // The node is not on this canvas level (another tab or subgraph).
-      setLogsNodeId(null);
-      return;
-    }
-    const box = element.getBoundingClientRect();
-    setLogsAnchor({ left: box.left, top: box.top, right: box.right, bottom: box.bottom });
-  }, [logsNodeId, setLogsNodeId]);
   const setViewport = useCallback((vp: { x: number; y: number; scale: number }) => {
     rf.setViewport({ x: vp.x, y: vp.y, zoom: vp.scale });
   }, [rf]);
@@ -1601,15 +1609,14 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={buildMenuItems(menu)} onClose={() => setMenu(null)} />
       )}
-      {logsNodeId && logsAnchor && (
-        <NodeLogsPopover
+      {logsNodeId && (
+        <AnchoredNodeLogsPopover
           nodeId={logsNodeId}
           title={
             (rf.getNode(logsNodeId)?.data as { g?: GraphNode } | undefined)?.g?.title
             ?? nodesRef.current.find(n => n.id === logsNodeId)?.type
           }
-          anchor={logsAnchor}
-          onClose={() => setLogsNodeId(null)}
+          onClose={closeLogs}
         />
       )}
       {propsNode && (

@@ -97,7 +97,8 @@ describe('one message per run', () => {
     advance(PROGRESS_DELAY_MS * 2);
 
     expect([...box.shown.values()]).toHaveLength(1);
-    expect(box.shown.get(runToastId('r1'))).toMatchObject({ tone: 'error', title: 'Math failed: Division by zero', duration: 0 });
+    // The late response only names the run; the toast stays a failure.
+    expect(box.shown.get(runToastId('r1'))).toMatchObject({ tone: 'error', title: 'Math failed: Division by zero', duration: 0, message: 'Calc' });
     expect(feedback.phaseOf('r1')).toBe('failed');
     expect(box.history.some(toast => toast.tone === 'success')).toBe(false);
   });

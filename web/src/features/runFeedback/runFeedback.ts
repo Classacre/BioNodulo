@@ -282,8 +282,21 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   return {
     onSubmitted(runId, name) {
       const state = stateOf(runId, true);
+      const renamed = Boolean(name) && name !== state.name;
       state.name = name || state.name;
-      if (isTerminalPhase(state.phase)) return;
+      if (isTerminalPhase(state.phase)) {
+        // The run ended before its submit response named it: correct the
+        // name on the toast in place, without moving the run back.
+        const id = runToastId(runId);
+        if (!renamed || !deps.toasts.isShown(id)) return;
+        if (state.phase === 'failed') {
+          const { title, message } = failureToast(state);
+          deps.toasts.update(id, { title, message });
+        } else {
+          deps.toasts.update(id, { message: runName(state) });
+        }
+        return;
+      }
       state.tracked = true;
       armTimer(state);
     },
