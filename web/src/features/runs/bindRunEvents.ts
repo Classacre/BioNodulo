@@ -158,7 +158,7 @@ interface NodeEvent {
   params?: (payload: Payload) => Record<string, unknown>;
 }
 
-const NODE_EVENTS: Record<string, NodeEvent> = {
+const NODE_EVENTS = new Map<unknown, NodeEvent>(Object.entries({
   node_start: {
     status: 'running', level: 'info', key: 'console.actions.nodeStartedLog',
     params: payload => ({ progress: payload.progress, type: payload.node_type }),
@@ -171,7 +171,7 @@ const NODE_EVENTS: Record<string, NodeEvent> = {
   },
   node_bypass: { status: 'skipped', level: 'warn', key: 'console.actions.nodeBypassedLog' },
   node_cache_hit: { status: 'cached', level: 'info', key: 'console.actions.nodeCacheHitLog' },
-};
+} satisfies Record<string, NodeEvent>));
 
 function toastRunFailure(t: TFunction, runId: string, detail: string): void {
   const name = getRuns().find(run => run.run_id === runId)?.workflow_name || t('console.actions.workflowFallback');
@@ -249,7 +249,7 @@ export function handleRunEvent(message: unknown, { t }: RunEventDeps): void {
     }
   }
 
-  const nodeEvent = typeof type === 'string' ? NODE_EVENTS[type] : undefined;
+  const nodeEvent = NODE_EVENTS.get(type);
   const runId = String(payload.run_id || data.source || 'workflow');
   if (nodeEvent) {
     const nodeId = String(payload.node_id);

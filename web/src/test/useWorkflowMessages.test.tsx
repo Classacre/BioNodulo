@@ -178,6 +178,8 @@ describe('event handling', () => {
     const send = mountMessages();
     send({ type: 'connected', data: {} });
     send({ type: 'ping' });
+    send({ type: 'constructor', data: { run_id: 'r1', node_id: 'a' } });
+    send({ type: 'toString', data: { run_id: 'r1', node_id: 'a' } });
     send('not an object');
     expect(logMessages()).toEqual([]);
     expect(getRuns()).toEqual([]);

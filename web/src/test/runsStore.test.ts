@@ -1,9 +1,10 @@
 import { getDefaultStore } from 'jotai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
+import { atom } from 'jotai';
 import {
   addRun, canvasRunAtom, canvasRunScopeAtom, getRuns, latestRunAtom, nodeErrorAtomFamily, nodeStatusAtomFamily,
-  nodeStatusMapAtom, queuedRunCountAtom, setNodeRunStatus, setRuns, updateRun,
+  nodeStatusMapAtom, queuedRunCountAtom, setNodeRunStatus, setRuns, subscribeRuns, updateRun,
 } from '../state/runs';
 import { cloudRunWorkflowKey } from '../utils/cloudRunStatus';
 import type { RunRecord, Workflow } from '../types';
@@ -163,5 +164,20 @@ describe('derived run state', () => {
     expect(store.get(latestRunAtom)?.status).toBe('completed');
     expect(store.get(queuedRunCountAtom)).toBe(1);
     stop();
+  });
+
+  it('lets a run-list subscriber publish to another atom without rendering anything', () => {
+    const projection = atom(0);
+    const seen = vi.fn();
+    const stopProjection = store.sub(projection, () => seen(store.get(projection)));
+    const stop = subscribeRuns(() => store.set(projection, getRuns().length));
+    addRun(run({ run_id: 'a' }));
+    addRun(run({ run_id: 'b' }));
+    expect(store.get(projection)).toBe(2);
+    expect(seen.mock.calls).toEqual([[1], [2]]);
+    stop();
+    addRun(run({ run_id: 'c' }));
+    expect(store.get(projection)).toBe(2);
+    stopProjection();
   });
 });
