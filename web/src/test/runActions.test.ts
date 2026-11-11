@@ -127,6 +127,43 @@ describe('run cancellation', () => {
   });
 });
 
+describe('clearing the queue', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('ends the messages of the cleared runs, leaving only "Queue cleared"', async () => {
+    vi.useFakeTimers();
+    mocks.apiPost.mockResolvedValue({});
+    runFeedback.onSubmitted('waiting', 'Waiting run');
+    runFeedback.onSubmitted('active', 'Active run');
+    vi.advanceTimersByTime(1_500);
+    expect(getNotificationsSnapshot().map(item => item.id).sort()).toEqual(['run:active', 'run:waiting']);
+    const runs = [
+      run({ run_id: 'waiting', status: 'pending' }),
+      run({ run_id: 'active', status: 'running' }),
+      run({ run_id: 'cloud', status: 'pending', options: { cloud: true } } as Partial<RunRecord>),
+    ];
+    const onCleared = vi.spyOn(runFeedback, 'onCleared');
+    const setRuns = vi.fn((update: (previous: RunRecord[]) => RunRecord[]) => update(runs));
+
+    await createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => runs, setRuns })();
+
+    expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/queue/clear');
+    expect(onCleared).toHaveBeenCalledExactlyOnceWith(['waiting']);
+    expect(onCleared.mock.invocationCallOrder[0]).toBeLessThan(setRuns.mock.invocationCallOrder[0]);
+    expect(setRuns.mock.results[0].value.map((item: RunRecord) => item.run_id)).toEqual(['active']);
+    expect(runFeedback.phaseOf('waiting')).toBe('cancelled');
+    expect(getNotificationsSnapshot().map(item => [item.id.startsWith('run:') ? item.id : 'other', item.title]))
+      .toEqual([['other', 'Queue cleared'], ['run:active', 'Starting Active run']]);
+  });
+
+  it('leaves the runs alone when the server could not clear the queue', async () => {
+    mocks.apiPost.mockRejectedValue(new Error('offline'));
+    runFeedback.onSubmitted('waiting', 'Waiting run');
+    await createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => [run({ run_id: 'waiting' })], setRuns: vi.fn() })();
+    expect(runFeedback.phaseOf('waiting')).toBe('queued');
+  });
+});
+
 describe('queue and history action failures', () => {
   const failure = new Error('offline');
   const cases: Array<[string, () => Promise<void>]> = [
@@ -137,7 +174,7 @@ describe('queue and history action failures', () => {
       t, addRun: vi.fn(), setRunsDrawerOpen: vi.fn() })(run())],
     ['app.queue.reorder', () => createMoveRunHandler({ consoleActionCopy: copy, setRuns: vi.fn(),
       getRuns: () => [run({ run_id: 'first' }), run({ run_id: 'run' })] })(run(), 'up')],
-    ['app.queue.clear', () => createClearQueueHandler({ consoleActionCopy: copy, setRuns: vi.fn() })()],
+    ['app.queue.clear', () => createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => [run()], setRuns: vi.fn() })()],
     ['app.history.clear', () => createClearHistoryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })()],
     ['app.history.delete', () => createDeleteHistoryEntryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })(run())],
   ];

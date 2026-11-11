@@ -165,6 +165,15 @@ export function reconcileActiveRuns(): void {
           const endedAt = serverTime(runData.finished_at) ?? new Date().toISOString();
           sweepRunning(runId, finished, endedAt);
           applyRunSnapshot(runId, runData, finished, endedAt);
+          // The run's own end event was missed: end its toast as the socket
+          // would have, then let the stored run name the failed node.
+          const result = runData.result as Record<string, unknown> | undefined;
+          if (finished === 'error' && typeof result?.error === 'string' && result.error) {
+            runFeedback.onRunEvent('queue_error', { run_id: runId, error: result.error });
+          } else {
+            runFeedback.onRunEvent('queue_finish', { run_id: runId, status: runData.status });
+          }
+          runFeedback.onSnapshot(runId);
         } else if (runData.status === 'running' || runData.status === 'pending') {
           applyRunSnapshot(runId, runData, runData.status);
         }

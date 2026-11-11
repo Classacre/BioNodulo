@@ -2414,7 +2414,7 @@ export default function App() {
 
   const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy, setRuns]);
 
-  const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
+  const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy, setRuns]);
 
   const handleClearHistory = useMemo(() => createClearHistoryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
 

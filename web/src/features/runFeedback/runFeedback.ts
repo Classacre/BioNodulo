@@ -100,6 +100,12 @@ export interface RunFeedback {
   onCancelled: (runId: string, name?: string) => void;
   /** The stored run was reloaded; a failure may now name its node. */
   onSnapshot: (runId: string) => void;
+  /**
+   * The person cleared the queue: these runs ended without events of their
+   * own. Their toasts go quietly, since the editor already says the queue was
+   * cleared.
+   */
+  onCleared: (runIds: string[]) => void;
   setHost: (host: RunFeedbackHost | null) => void;
   /** Current phase of a run, for tests and diagnostics. */
   phaseOf: (runId: string) => RunPhase | undefined;
@@ -378,6 +384,18 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       if (!state || state.phase !== 'failed' || state.failedNodeId) return;
       adoptFailedNode(state);
       if (state.failedNodeId && deps.toasts.isShown(runToastId(runId))) deps.toasts.notify(failureToast(state));
+    },
+
+    onCleared(runIds) {
+      for (const runId of runIds) {
+        const state = stateOf(runId, false);
+        if (isTerminalPhase(state.phase)) continue;
+        state.phase = 'cancelled';
+        state.endedAt = deps.now();
+        clearTimer(state);
+        const id = runToastId(runId);
+        if (deps.toasts.isShown(id)) deps.toasts.dismiss(id);
+      }
     },
 
     setHost(next) {

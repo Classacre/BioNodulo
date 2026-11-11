@@ -179,6 +179,41 @@ describe('one message per run', () => {
     expect(box.shown.get('run:r2')).toMatchObject({ tone: 'loading', title: 'Running Second' });
   });
 
+  it('ends a cleared queued run quietly, and ignores its late events', () => {
+    runs = [
+      record({ run_id: 'r2', status: 'pending' }),
+      record({ run_id: 'r1', status: 'running' }),
+    ];
+    feedback.onSubmitted('r1', 'First');
+    feedback.onSubmitted('r2', 'Second');
+    event('queue_start', { run_id: 'r1' });
+    advance(PROGRESS_DELAY_MS);
+    expect(box.shown.get('run:r2')).toMatchObject({ tone: 'info', title: 'Queued (1 ahead)', duration: 0 });
+
+    const before = box.history.length;
+    feedback.onCleared(['r2']);
+    expect(box.shown.has('run:r2')).toBe(false);
+    expect(feedback.phaseOf('r2')).toBe('cancelled');
+    // The running run is not part of the cleared queue.
+    expect(box.shown.get('run:r1')).toMatchObject({ tone: 'loading' });
+
+    event('queue_start', { run_id: 'r2' });
+    event('node_start', { run_id: 'r2', node_id: 'math', progress: '1/2' });
+    advance(PROGRESS_DELAY_MS);
+    event('queue_finish', { run_id: 'r2', status: 'cancelled' });
+    expect(box.shown.has('run:r2')).toBe(false);
+    expect(box.history.slice(before).filter(toast => toast.id === 'run:r2')).toEqual([]);
+  });
+
+  it('stops the progress timer of a cleared run that had no toast yet', () => {
+    runs = [record({ run_id: 'r1', status: 'pending' })];
+    feedback.onSubmitted('r1', 'Calc');
+    advance(PROGRESS_DELAY_MS - 1);
+    feedback.onCleared(['r1']);
+    advance(PROGRESS_DELAY_MS);
+    expect(box.history).toEqual([]);
+  });
+
   it('reports a failure of a run it never saw start, but not a finish', () => {
     event('queue_finish', { run_id: 'other', status: 'completed' });
     expect(box.shown.size).toBe(0);

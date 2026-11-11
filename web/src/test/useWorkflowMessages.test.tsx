@@ -275,4 +275,70 @@ describe('reconnect', () => {
     expect(mocks.apiGet).toHaveBeenCalledTimes(1);
     expect(mocks.apiGet).toHaveBeenCalledWith('/api/runs/finished');
   });
+
+  it('turns the progress toast of a run that failed while the socket was down into its outcome', async () => {
+    setRuns([record({ run_id: 'long', workflow_name: 'Calc', status: 'running', execution_plan: ['upper', 'math'] })]);
+    renderHook(() => useWorkflowMessages());
+    connectEvents(() => 'ws://host/ws');
+    FakeWebSocket.latest().open();
+    runFeedback.onSubmitted('long', 'Calc');
+    FakeWebSocket.latest().send({ type: 'queue_start', data: { run_id: 'long' } });
+    FakeWebSocket.latest().send({ type: 'node_start', data: { run_id: 'long', node_id: 'upper', progress: '1/2' } });
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(runToast('long')).toMatchObject({ tone: 'loading', title: 'Running Calc · 1 of 2 · upper' });
+
+    mocks.apiGet.mockResolvedValue({
+      run_id: 'long', status: 'failed', finished_at: 1_762_905_600, execution_plan: ['upper', 'math'],
+      node_statuses: [
+        { node_id: 'upper', status: 'completed' },
+        { node_id: 'math', status: 'failed', error: 'Execution failed for math: Division by zero' },
+      ],
+    });
+    FakeWebSocket.latest().drop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    FakeWebSocket.latest().open();
+
+    await vi.waitFor(() => expect(runToast('long')).toMatchObject({ tone: 'error', title: 'math failed: Division by zero', expiresAt: null }));
+    expect(getNotificationsSnapshot().filter(item => item.id.startsWith('run:'))).toHaveLength(1);
+    expect(runFeedback.phaseOf('long')).toBe('failed');
+  });
+
+  it('ends the starting toast of a run that finished while the socket was down', async () => {
+    setRuns([record({ run_id: 'offline', workflow_name: 'Strings', status: 'pending' })]);
+    renderHook(() => useWorkflowMessages());
+    connectEvents(() => 'ws://host/ws');
+    FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send({ type: 'connected', data: {} });
+    FakeWebSocket.latest().drop();
+    runFeedback.onSubmitted('offline', 'Strings');
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(runToast('offline')).toMatchObject({ tone: 'loading', title: 'Starting Strings' });
+
+    mocks.apiGet.mockResolvedValue({ run_id: 'offline', status: 'completed', node_statuses: [], execution_plan: [] });
+    FakeWebSocket.latest().open();
+
+    await vi.waitFor(() => expect(runToast('offline')).toMatchObject({ tone: 'success', message: 'Strings' }));
+    expect(runToast('offline')?.title).toMatch(/^Finished in /);
+    expect(getNotificationsSnapshot().filter(item => item.id.startsWith('run:'))).toHaveLength(1);
+  });
+
+  it('gives the run error of a missed failure that names no node', async () => {
+    setRuns([record({ run_id: 'crashed', workflow_name: 'Calc', status: 'running' })]);
+    renderHook(() => useWorkflowMessages());
+    connectEvents(() => 'ws://host/ws');
+    FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send({ type: 'connected', data: {} });
+    runFeedback.onSubmitted('crashed', 'Calc');
+    FakeWebSocket.latest().send({ type: 'queue_start', data: { run_id: 'crashed' } });
+    mocks.apiGet.mockResolvedValue({
+      run_id: 'crashed', status: 'failed', node_statuses: [], execution_plan: [],
+      result: { status: 'failed', error: 'Executor crashed\nTraceback' },
+    });
+    FakeWebSocket.latest().drop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    FakeWebSocket.latest().open();
+
+    await vi.waitFor(() => expect(runToast('crashed')).toMatchObject({ tone: 'error', title: 'Calc failed: Executor crashed' }));
+    expect(getNotificationsSnapshot().filter(item => item.id.startsWith('run:'))).toHaveLength(1);
+  });
 });

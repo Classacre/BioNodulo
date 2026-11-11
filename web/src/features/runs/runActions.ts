@@ -194,8 +194,9 @@ export function createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }: {
   };
 }
 
-export function createClearQueueHandler({ consoleActionCopy, setRuns }: {
+export function createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }: {
   consoleActionCopy: ConsoleActionCopy;
+  getRuns: () => RunRecord[];
   setRuns: SetRuns;
 }) {
   return async () => {
@@ -203,6 +204,10 @@ export function createClearQueueHandler({ consoleActionCopy, setRuns }: {
     if (!ok) return;
     try {
       await apiPost('/queue/clear');
+      // The server's queue_clear event names no runs, so end their messages here.
+      runFeedback.onCleared(getRuns()
+        .filter(run => run.status === 'pending' && run.options?.cloud !== true)
+        .map(run => run.run_id));
       setRuns(prev => prev.filter(run => run.status !== 'pending'));
       toast.success(consoleActionCopy.toast.queueCleared);
     } catch (err) {
