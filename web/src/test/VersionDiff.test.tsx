@@ -1,23 +1,7 @@
 import { render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import type { VersionDiffResult } from '../collab/types';
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 const populatedDiff: VersionDiffResult = {
   nodes: {
@@ -48,18 +32,6 @@ const emptyDiff: VersionDiffResult = {
 };
 
 describe('VersionDiff i18n', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
-  });
-
   it('renders diff labels and summaries from the active locale', async () => {
     const { default: VersionDiff } = await import('../collab/VersionDiff');
     const { setLanguage } = await import('../i18n');

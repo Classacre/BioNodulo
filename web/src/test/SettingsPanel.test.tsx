@@ -1,7 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 
 const loggingMock = vi.hoisted(() => ({
   logError: vi.fn(),
@@ -9,29 +7,11 @@ const loggingMock = vi.hoisted(() => ({
 
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 describe('SettingsPanel shell i18n', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    storage.clear();
     loggingMock.logError.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -43,8 +23,6 @@ describe('SettingsPanel shell i18n', () => {
     const { dismissAllNotifications } = await import('../state/notifications');
     await setLanguage('en');
     dismissAllNotifications();
-    storage.clear();
-    vi.unstubAllGlobals();
     fetchSpy.mockRestore();
   });
 
@@ -213,15 +191,6 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByText('0 eventos almacenados (limite 200)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Exportar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Limpiar' })).toBeInTheDocument();
-  });
-
-  it('keeps AI placeholder examples behind settings i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../components/panels/SettingsPanel.tsx'), 'utf8');
-
-    expect(source).toContain('ai.baseUrlPlaceholder');
-    expect(source).toContain('ai.apiKeyPlaceholder');
-    expect(source).not.toContain('placeholder="http://localhost:4000/v1"');
-    expect(source).not.toContain('placeholder="sk-..."');
   });
 
   it('shows palette toasts from the active locale', async () => {

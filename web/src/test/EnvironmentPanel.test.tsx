@@ -11,22 +11,6 @@ const loggingMock = vi.hoisted(() => ({
 
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 const environmentsResponse = {
   environments: [
     {
@@ -48,8 +32,6 @@ describe('EnvironmentPanel i18n', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     loggingMock.logError.mockReset();
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -83,11 +65,7 @@ describe('EnvironmentPanel i18n', () => {
     });
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
+  afterEach(() => {
     fetchSpy.mockRestore();
   });
 

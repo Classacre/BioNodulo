@@ -8,22 +8,6 @@ const cloudMocks = vi.hoisted(() => ({ call: vi.fn(), runtime: undefined as unkn
 vi.mock('../api/website', () => ({ call: cloudMocks.call }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => cloudMocks.runtime }));
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 function runRecord(partial: Partial<RunRecord> & Pick<RunRecord, 'run_id' | 'status'>): RunRecord {
   return {
     workflow_name: '',
@@ -40,16 +24,10 @@ describe('RunsDrawer', () => {
   beforeEach(() => {
     cloudMocks.call.mockReset();
     cloudMocks.runtime = undefined;
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     cloudMocks.runtime = undefined;
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders queued and historical runs in one right-side drawer', async () => {

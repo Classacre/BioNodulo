@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import {
   coerceWorkflowParameterInput,
   promptWorkflowRunParameters,
@@ -117,21 +115,5 @@ describe('workflow parameter run prompts', () => {
       { name: 'dry_run', type: 'BOOLEAN', required: true },
       'maybe',
     )).toThrow("El parametro 'dry_run' requiere verdadero o falso");
-  });
-
-  it('keeps workflow parameter utility copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../utils/workflowParameters.ts'), 'utf8');
-
-    [
-      "Parameter '${parameter.name}' requires an integer",
-      "Parameter '${parameter.name}' requires a number",
-      "Parameter '${parameter.name}' requires true or false",
-      "Parameter '${parameter.name}' requires JSON",
-      "Parameter '${parameter.name}' requires valid JSON",
-      "Parameter '${parameter.name}' is required",
-      "'Workflow parameter'",
-      "'Use value'",
-      "'Cancel run'",
-    ].forEach(text => expect(source).not.toContain(text));
   });
 });

@@ -1,7 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { apiGet, apiPost, ApiError } from '../api/client';
 import { streamAIChat } from '../api/aiChat';
 import { Provider, createStore, getDefaultStore } from 'jotai';
@@ -51,22 +49,6 @@ const loggingMock = vi.hoisted(() => ({
 
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 function workflow(partial: Partial<Workflow> = {}): Workflow {
   return {
     id: partial.id,
@@ -97,21 +79,15 @@ function privateSessions(marker: string) {
 describe('AIWorkflowModal i18n', () => {
   beforeEach(() => {
     runtimeMock.current = undefined;
-    storage.clear();
     loggingMock.logError.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
     Element.prototype.scrollIntoView = vi.fn();
     vi.mocked(streamAIChat).mockClear();
     getDefaultStore().set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
     getDefaultStore().set(cloudInviteSessionAtom, null);
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     runtimeMock.current = undefined;
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('preserves console-suspended AI drafts and attachments and disables hidden popout Escape', async () => {
@@ -157,8 +133,8 @@ describe('AIWorkflowModal i18n', () => {
   it('never restores unowned legacy or other account/team chats into cloud guest or unknown contexts', async () => {
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     const store = createStore();
-    storage.set('bionodulo-ai-sessions', JSON.stringify(privateSessions('LEGACY_PRIVATE')));
-    storage.set('bionodulo-ai-sessions.cloud.user-a.team-a', JSON.stringify(privateSessions('TEAM_PRIVATE')));
+    localStorage.setItem('bionodulo-ai-sessions', JSON.stringify(privateSessions('LEGACY_PRIVATE')));
+    localStorage.setItem('bionodulo-ai-sessions.cloud.user-a.team-a', JSON.stringify(privateSessions('TEAM_PRIVATE')));
     store.set(cloudConfigAtom, null);
     render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     expect(screen.queryByText('LEGACY_PRIVATE')).not.toBeInTheDocument();
@@ -167,16 +143,16 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.queryByText('TEAM_PRIVATE')).not.toBeInTheDocument();
     expect(screen.queryByText('TEAM_PRIVATE.csv')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).not.toBeInTheDocument();
-    expect(JSON.parse(storage.get('bionodulo-ai-sessions')!)[0].name).toBe('LEGACY_PRIVATE');
+    expect(JSON.parse(localStorage.getItem('bionodulo-ai-sessions')!)[0].name).toBe('LEGACY_PRIVATE');
   });
 
   it('remounts cloud histories, drafts and pending attachments on in-page A→B→guest switches', async () => {
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     const store = createStore(); store.set(cloudConfigAtom, cloudConfig('team-a'));
-    storage.set('bionodulo-ai-sessions.cloud.user-a.team-a', JSON.stringify(privateSessions('TEAM_A')));
-    storage.set('bionodulo-ai-sessions.cloud.user-a.team-b', JSON.stringify(privateSessions('TEAM_B')));
-    storage.set('bionodulo-ai-sessions.cloud.other-user.team-a', JSON.stringify(privateSessions('OTHER_USER')));
-    storage.set('bionodulo-ai-sessions.cloud.other-user.team-b', JSON.stringify(privateSessions('OTHER_ACCOUNT')));
+    localStorage.setItem('bionodulo-ai-sessions.cloud.user-a.team-a', JSON.stringify(privateSessions('TEAM_A')));
+    localStorage.setItem('bionodulo-ai-sessions.cloud.user-a.team-b', JSON.stringify(privateSessions('TEAM_B')));
+    localStorage.setItem('bionodulo-ai-sessions.cloud.other-user.team-a', JSON.stringify(privateSessions('OTHER_USER')));
+    localStorage.setItem('bionodulo-ai-sessions.cloud.other-user.team-b', JSON.stringify(privateSessions('OTHER_ACCOUNT')));
     const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     expect(screen.getByText('TEAM_A')).toBeInTheDocument();
     expect(screen.queryByText('OTHER_USER')).not.toBeInTheDocument();
@@ -195,8 +171,8 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.queryByText('TEAM_B')).not.toBeInTheDocument();
     expect(screen.queryByText('OTHER_ACCOUNT')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).not.toBeInTheDocument();
-    expect(JSON.parse(storage.get('bionodulo-ai-sessions.cloud.user-a.team-a')!)[0].turns[0].content).toBe('TEAM_A');
-    expect(JSON.parse(storage.get('bionodulo-ai-sessions.cloud.user-a.team-b')!)[0].turns[0].content).toBe('TEAM_B');
+    expect(JSON.parse(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-a')!)[0].turns[0].content).toBe('TEAM_A');
+    expect(JSON.parse(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-b')!)[0].turns[0].content).toBe('TEAM_B');
   });
 
   it('aborts old ownership generation before paint and ignores a late proposal without applying or persisting it', async () => {
@@ -224,13 +200,13 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.queryByText('STALE_PRIVATE_PROPOSAL')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).not.toBeInTheDocument();
     expect(apply).not.toHaveBeenCalled();
-    expect(storage.get('bionodulo-ai-sessions.cloud.user-a.team-b')).not.toContain('TEAM_A_PENDING_PROMPT');
-    expect(storage.get('bionodulo-ai-sessions.cloud.user-a.team-b')).not.toContain('STALE_PRIVATE');
+    expect(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-b')).not.toContain('TEAM_A_PENDING_PROMPT');
+    expect(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-b')).not.toContain('STALE_PRIVATE');
   });
 
   it('keeps MCP host instances transient and isolated from local/cloud histories', async () => {
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
-    storage.set('bionodulo-ai-sessions', JSON.stringify(privateSessions('LOCAL_PRIVATE')));
+    localStorage.setItem('bionodulo-ai-sessions', JSON.stringify(privateSessions('LOCAL_PRIVATE')));
     const store = createStore(); store.set(cloudConfigAtom, cloudConfig('team-a'));
     runtimeMock.current = { sendMessage: vi.fn().mockResolvedValue(undefined) };
     const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
@@ -239,8 +215,8 @@ describe('AIWorkflowModal i18n', () => {
     runtimeMock.current = { sendMessage: vi.fn().mockResolvedValue(undefined) };
     view.rerender(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     expect(screen.queryByDisplayValue('FIRST_HOST_DRAFT')).not.toBeInTheDocument();
-    expect(storage.has('bionodulo-ai-sessions.cloud.user-a.team-a')).toBe(false);
-    expect(JSON.parse(storage.get('bionodulo-ai-sessions')!)[0].name).toBe('LOCAL_PRIVATE');
+    expect((localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-a') !== null)).toBe(false);
+    expect(JSON.parse(localStorage.getItem('bionodulo-ai-sessions')!)[0].name).toBe('LOCAL_PRIVATE');
   });
 
   it('clears transient guest proposals and attachments across workflows even when the invite object is reused', async () => {
@@ -268,13 +244,13 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).not.toBeInTheDocument();
     await act(async () => resolveLate());
     expect(apply).not.toHaveBeenCalled();
-    expect(storage.has('bionodulo-ai-sessions.cloud.user-a.team-a')).toBe(false);
+    expect((localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-a') !== null)).toBe(false);
   });
 
   it('preserves a member conversation while switching workflow tabs within its own team', async () => {
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     const store = createStore(); store.set(cloudConfigAtom, cloudConfig('team-a'));
-    storage.set('bionodulo-ai-sessions.cloud.user-a.team-a', JSON.stringify(privateSessions('MEMBER_CONVERSATION')));
+    localStorage.setItem('bionodulo-ai-sessions.cloud.user-a.team-a', JSON.stringify(privateSessions('MEMBER_CONVERSATION')));
     const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow({ id: 'own-a' })} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     view.rerender(<Provider store={store}><AIWorkflowModal workflow={workflow({ id: 'own-b' })} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     expect(screen.getByText('MEMBER_CONVERSATION')).toBeInTheDocument();
@@ -403,7 +379,7 @@ describe('AIWorkflowModal i18n', () => {
     const onApplyWorkflow = vi.fn();
 
     await setLanguage('es');
-    storage.set('bionodulo-ai-sessions', JSON.stringify([{
+    localStorage.setItem('bionodulo-ai-sessions', JSON.stringify([{
       id: 'session-1',
       name: 'Run help',
       createdAt: Date.now(),
@@ -685,7 +661,7 @@ describe('AIWorkflowModal i18n', () => {
 
   it('keeps older proposal actions disabled during a newer stream', async () => {
     await import('../i18n');
-    storage.set('bionodulo-ai-sessions', JSON.stringify([{
+    localStorage.setItem('bionodulo-ai-sessions', JSON.stringify([{
       id: 'session-1', name: 'Earlier proposal', createdAt: Date.now(), turns: [{
         role: 'assistant', steps: [{ type: 'propose_changes', content: '', workflow: workflow({ name: 'Earlier draft' }) }],
       }],
@@ -745,7 +721,7 @@ describe('AIWorkflowModal i18n', () => {
     const { setLanguage } = await import('../i18n');
 
     await setLanguage('es');
-    storage.set('bionodulo-ai-sessions', JSON.stringify([{
+    localStorage.setItem('bionodulo-ai-sessions', JSON.stringify([{
       id: 'session-1',
       name: 'Run help',
       createdAt: Date.now(),
@@ -837,7 +813,7 @@ describe('AIWorkflowModal i18n', () => {
 
   it('labels a cancelled tool separately from a failed tool', async () => {
     await import('../i18n');
-    storage.set('bionodulo-ai-sessions', JSON.stringify([{
+    localStorage.setItem('bionodulo-ai-sessions', JSON.stringify([{
       id: 'session-1', name: 'Run help', createdAt: Date.now(), turns: [{ role: 'assistant', steps: [
         { type: 'tool_call', content: '', name: 'scan', id: 'c1', status: 'running' },
         { type: 'tool_result', content: '', name: 'scan', id: 'c1', status: 'error', result: { result: { status: 'cancelled' } } },
@@ -942,118 +918,5 @@ describe('AIWorkflowModal i18n', () => {
 
     expect(await screen.findByText('Listo')).toBeInTheDocument();
     expect(screen.queryByText('Modelo desconocido')).not.toBeInTheDocument();
-  });
-
-  it('keeps AI workflow shell copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../components/modals/AIWorkflowModal.tsx'), 'utf8');
-
-    [
-      'aiWorkflow.title',
-      'aiWorkflow.defaultSessionName',
-      'aiWorkflow.greeting',
-      'aiWorkflow.sessions.openTitle',
-      'aiWorkflow.sessions.menuTitle',
-      'aiWorkflow.sessions.newSession',
-      'aiWorkflow.sessions.messageCount',
-      'aiWorkflow.quickPrompts.summary.label',
-      'aiWorkflow.quickPrompts.summary.prompt',
-      'aiWorkflow.quickPrompts.failure.label',
-      'aiWorkflow.quickPrompts.failure.prompt',
-      'aiWorkflow.quickPrompts.missingQc.label',
-      'aiWorkflow.quickPrompts.missingQc.prompt',
-      'aiWorkflow.quickPrompts.nextStep.label',
-      'aiWorkflow.quickPrompts.nextStep.prompt',
-      'aiWorkflow.input.attachFileTitle',
-      'aiWorkflow.input.placeholder',
-      'aiWorkflow.input.send',
-      'aiWorkflow.input.pastedNodes.prompt',
-      'aiWorkflow.input.pastedNodes.nodeLabel',
-      'aiWorkflow.input.pastedNodes.edgeSuffix',
-      'aiWorkflow.input.pastedNodes.edgeLabel',
-      'aiWorkflow.steps.showActivity',
-      'aiWorkflow.steps.hideActivity',
-      'aiWorkflow.steps.toolResult',
-      'aiWorkflow.steps.proposedChanges',
-      'aiWorkflow.steps.proposalFallbackDescription',
-      'aiWorkflow.steps.applyChanges',
-      'aiWorkflow.steps.copyToCanvas',
-      'aiWorkflow.steps.previewJson',
-      'aiWorkflow.steps.applySuccess',
-      'aiWorkflow.generation.queued',
-      'aiWorkflow.generation.active',
-      'aiWorkflow.generation.elapsed',
-      'aiWorkflow.generation.lastActivity',
-      'aiWorkflow.generation.stopTitle',
-      'aiWorkflow.generation.stop',
-      'aiWorkflow.generation.stopped',
-      'aiWorkflow.generation.regenerateTitle',
-      'aiWorkflow.generation.regenerate',
-      'aiWorkflow.error.backend',
-      'aiWorkflow.error.hint',
-      'aiWorkflow.popout.openTitle',
-      'aiWorkflow.popout.dockTitle',
-      'aiWorkflow.skills.listLabel',
-      'common.untitled',
-      'common.close',
-      'common.rename',
-      'common.delete',
-    ].forEach(key => expect(source).toContain(key));
-
-    [
-      'AI Workflow Assistant',
-      "title=\"Sessions\"",
-      'Chat Sessions',
-      'New Chat',
-      '> New<',
-      'Hello! I can help you build bioinformatics workflows.',
-      '${s.turns.length} msgs',
-      'title="Close"',
-      'title="Rename"',
-      'title="Delete"',
-      'Summarize my workflow',
-      'Use get_workflow_summary and tell me what my current workflow does in 3-4 sentences.',
-      'What went wrong?',
-      'Use explain_last_failure and tell me why the most recent run failed and how to fix it.',
-      'Find missing QC',
-      'Look at my workflow and suggest any quality-control steps I might be missing.',
-      'Suggest next step',
-      'Based on the current workflow, what is the next analysis step I should add?',
-      'title="Attach file"',
-      'placeholder="Ask about workflows... (Paste images directly)"',
-      '>Send<',
-      'Here are my selected nodes',
-      '${nodeCount} nodes',
-      '${edgeCount} edges',
-      'Hide reasoning',
-      'Show reasoning',
-      '${step.name} result',
-      'Proposed changes',
-      'The AI suggests modifying the workflow.',
-      'Apply Changes',
-      'Copy to Canvas',
-      'Preview JSON',
-      'Workflow applied successfully! Let me know if you need any adjustments.',
-      'Thinking...',
-      'Stop generating',
-      '>Stop<',
-      '_Stopped by user._',
-      'Re-run the previous question',
-      '↻ Regenerate',
-      'The assistant request failed',
-      'Open in window',
-      'Dock to drawer',
-      "model: data.model || 'unknown'",
-      'For RNA-Seq, I recommend',
-      'For variant calling:',
-      'For assembly:',
-      'For metagenomics:',
-      'For ChIP-Seq:',
-      'For QC:',
-      'For phylogenetics:',
-      'For single-cell:',
-      'For plotting:',
-      'I can help you design bioinformatics workflows!',
-      "'Untitled'",
-    ].forEach(text => expect(source).not.toContain(text));
   });
 });

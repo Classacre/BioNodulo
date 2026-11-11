@@ -18,22 +18,6 @@ const loggingMock = vi.hoisted(() => ({
 vi.mock('../components/ui', () => dialogMocks);
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 describe('WorkspacePanel', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
   let originalLocalStorage: Storage;
@@ -43,13 +27,7 @@ describe('WorkspacePanel', () => {
     runtimeMock.current = undefined;
     getDefaultStore().set(cloudConfigAtom, null);
     getDefaultStore().set(cloudInviteSessionAtom, null);
-    storage.clear();
     originalLocalStorage = window.localStorage;
-    vi.stubGlobal('localStorage', localStorageStub);
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: localStorageStub,
-    });
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/api/workspace/root')) {
@@ -85,14 +63,10 @@ describe('WorkspacePanel', () => {
     loggingMock.logError.mockReset();
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     runtimeMock.current = undefined;
     getDefaultStore().set(cloudConfigAtom, null);
     getDefaultStore().set(cloudInviteSessionAtom, null);
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
       value: originalLocalStorage,
