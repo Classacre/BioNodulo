@@ -14,7 +14,7 @@ import ErrorBoundary from './components/layout/ErrorBoundary';
 import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/WorkflowCanvas';
 
 import { useConfirmTemplateReplace } from './components/panels/templateReplace';
-import { cloudLogStorageKey, useCloudLogStorage, useCloudScopeReset } from './hooks/cloud/useCloudLogStorage';
+import { cloudLogStorageKey, useCloudScopeReset } from './hooks/cloud/useCloudLogStorage';
 import { cloudNodeOutputsAtom } from './state/cloudPreview';
 import { deriveCloudNodeOutputs, latestCloudRunForWorkflow, parseCloudPreviewGraph } from './utils/cloudPreview';
 
@@ -56,15 +56,12 @@ import { installAppCommands } from './commands/definitions';
 import { useCommand } from './commands/useCommand';
 import { useSettings } from './hooks/settings';
 import { newNodePosition } from './state/canvasViewport';
-import { nodePreviewsAtom } from './state/nodePreviews';
-import { deriveLatestPreviews } from './utils/nodePreview';
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
-import { useWebSocket } from './hooks/useWebSocket';
 import { usePanelLayout } from './hooks/usePanelLayout';
 import { useResponsiveEditorLayout } from './hooks/useResponsiveEditorLayout';
-import { activateConsolePanel, consoleChromeFits, consoleHidesRailPanel, consolePanelLayout, fitDockedPanels, toggledRailPanel } from './utils/panelLayout';
+import { activateConsolePanel, consoleHidesRailPanel, consolePanelLayout, fitDockedPanels, toggledRailPanel } from './utils/panelLayout';
 import { useAutoSave, useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
@@ -92,6 +89,7 @@ import { makeAppFileActionCopy } from './utils/appFileActionCopy';
 import { promptWorkflowRunParameters } from './utils/workflowParameters';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
 import { createCloudRunPoller } from './features/runs/pollCloudRun';
+import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
 import {
   createCancelRunHandler,
   createClearHistoryHandler,
@@ -107,6 +105,9 @@ import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDro
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
+import { closeEvents, connectEvents } from './api/events';
+import { appendHistoryLogs, appendLog, setLogs } from './state/logs';
+import { canvasRunScopeAtom, getRuns, latestRunAtom, queuedRunCountAtom, subscribeRuns } from './state/runs';
 import { maybeSuggestCloud } from './utils/cloudSuggestion';
 import { logTelemetry } from './state/telemetry';
 import {
@@ -141,7 +142,6 @@ import {
   deriveCloudNodeStatuses,
   buildCloudNodeStatuses,
   cloudRunWorkflowKey,
-  canProjectCloudRunOntoWorkflow,
 } from './utils/cloudRunStatus';
 import InviteDialog from './collab/InviteDialog';
 const OpenWorkflowModal = lazy(() => import('./components/modals/OpenWorkflowModal'));
@@ -175,14 +175,13 @@ import {
   batchCountAtom,
   hostStatusAtom,
   isRunningAtom,
-  logsAtom,
 } from './state/runAtoms';
 import { Modals } from './components/modals/Modals';
 import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
 import { listCloudFiles } from './api/website';
-import type { Workflow, WorkflowNode, TemplateInfo, LogEntry, HostStatus, RunRecord, NodeStatus } from './types';
+import type { Workflow, WorkflowNode, TemplateInfo, LogEntry, HostStatus, RunRecord } from './types';
 import type { Comment, LivePresenceUser } from './collab';
 
 type OpenPanelTab = Exclude<RailTab, null | 'console'>;
@@ -214,10 +213,6 @@ function workflowExecutionPlan(workflow: Workflow, targetNodes?: string[]): stri
 
 function nodeTypeSignature(nodes: WorkflowNode[]): string {
   return JSON.stringify(nodes.map(node => [node.id, node.type]));
-}
-
-function nodeStatusSignature(statuses: NodeStatus[]): string {
-  return JSON.stringify(statuses.map(status => [status.node_id, status.status]));
 }
 
 function emptySharedWorkflow(id: string, name: string): Workflow {
@@ -284,7 +279,7 @@ export default function App() {
   const { t } = useTranslation();
   const { get, getBool, set, ready: settingsReady } = useSettings();
   const {
-    workflows, activeIndex, activeWorkflow, validation, resolveReport, runs,
+    workflows, activeIndex, activeWorkflow, validation, resolveReport,
     setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
     openCloudWorkflow, newCloudWorkflow,
     cloudSaveStates, retryCloudSave,
@@ -485,12 +480,7 @@ export default function App() {
   const setShowShareDialog = useSetAtom(showShareDialogAtom);
   const setShowInviteDialog = useSetAtom(showInviteDialogAtom);
   const setShowOpenWorkflow = useSetAtom(showOpenWorkflowAtom);
-  // Latest per-node run previews, consumed by BioNode's inline preview band.
-  const setNodePreviews = useSetAtom(nodePreviewsAtom);
   const setCloudNodeOutputs = useSetAtom(cloudNodeOutputsAtom);
-  useEffect(() => {
-    setNodePreviews(deriveLatestPreviews(runs.filter(run => run.options?.cloud !== true)));
-  }, [runs, setNodePreviews]);
   const resetCollabOnStartupRef = useRef(false);
 
   useEffect(() => {
@@ -1211,33 +1201,31 @@ export default function App() {
       .catch(() => { /* offline */ });
   }, [hostFeaturesEnabled]);
 
-  const setLogs = useSetAtom(logsAtom);
+  // Cloud editor: the console logs live in volatile atom state, so a page
+  // refresh wiped them. <CloudLogPersistence/> keeps a capped tail for an
+  // authenticated user/team; the old unscoped cache has no provable owner and
+  // is never restored.
   const cloudLogsKey = editorMode && (!cloudInviteSession || cloudInviteSession.member)
     ? cloudLogStorageKey(cloudConfig?.user?.id, cloudConfig?.team?.id)
     : null;
-  const MAX_LOGS = 5000;
-  const addLog = useCallback((entry: LogEntry) => {
-    setLogs(prev => {
-      const next = [...prev, entry];
-      if (next.length > MAX_LOGS) next.splice(0, next.length - MAX_LOGS);
-      return next;
-    });
-  }, []);
   const clearLogs = useCallback(() => {
     setLogs([]);
     if (cloudLogsKey) { try { localStorage.removeItem(cloudLogsKey); } catch { /* ignore */ } }
-  }, [cloudLogsKey, setLogs]);
+  }, [cloudLogsKey]);
 
-  // Cloud editor: the console logs live in volatile atom state, so a page
-  // refresh wiped them. Persist a capped tail for an authenticated user/team.
-  // The old unscoped cache has no provable owner and must never be restored.
-  const logs = useAtomValue(logsAtom);
-  useCloudLogStorage(editorMode, cloudLogsKey, logs, setLogs);
+  // The shell does not subscribe to the run list: the outputs are republished
+  // from a store subscription, so a run update renders only their readers.
   useLayoutEffect(() => {
-    setCloudNodeOutputs(editorMode && cloudConfig?.user?.id && cloudConfig.team?.id
-      && (!cloudInviteSession || cloudInviteSession.member)
-      ? deriveCloudNodeOutputs(runs, activeWorkflow, cloudConfig.team.id) : {});
-  }, [runs, activeWorkflow, editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, setCloudNodeOutputs]);
+    const teamId = editorMode && cloudConfig?.user?.id && cloudConfig.team?.id
+      && (!cloudInviteSession || cloudInviteSession.member) ? cloudConfig.team.id : null;
+    if (!teamId) {
+      setCloudNodeOutputs({});
+      return;
+    }
+    const publish = () => setCloudNodeOutputs(deriveCloudNodeOutputs(getRuns(), activeWorkflow, teamId));
+    publish();
+    return subscribeRuns(publish);
+  }, [activeWorkflow, editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, setCloudNodeOutputs]);
 
   // Remaining team credits, shown in the Cloud badge. Polled in the cloud editor
   // (same-origin cookie) AND in the locally-run app when signed into a cloud
@@ -1271,20 +1259,6 @@ export default function App() {
     };
   }, [creditsEligible, creditsTeamId, setCloudAccount]);
 
-  const updateNodeRunStatus = useCallback((runId: string, nodeId: string, status: NodeStatus['status'], error?: string) => {
-    setRuns(prev => prev.map(run => {
-      if (run.run_id !== runId) return run;
-      const existing = run.node_statuses.find(node => node.node_id === nodeId);
-      const nodeStatus = { ...existing, node_id: nodeId, status, ...(error ? { error } : {}) };
-      return {
-        ...run,
-        node_statuses: existing
-          ? run.node_statuses.map(node => node.node_id === nodeId ? nodeStatus : node)
-          : [...run.node_statuses, nodeStatus],
-      };
-    }));
-  }, [setRuns]);
-
   // Load queue and execution history from backend on startup. The cloud editor
   // has no local run queue/history (runs execute on Batch and are tracked in the
   // dashboard), so skip these polled endpoints entirely in editor mode.
@@ -1311,12 +1285,12 @@ export default function App() {
               message: String(l.message || ''),
               timestamp: String(l.timestamp || new Date().toISOString()),
             }));
-            setLogs(prev => [...prev, ...newLogs]);
+            appendHistoryLogs(newLogs);
           })
           .catch(() => { /* ignore */ });
       }
     }).catch(() => { /* offline */ });
-  }, [setRuns, addLog, setLogs, t, hostFeaturesEnabled]);
+  }, [setRuns, t, hostFeaturesEnabled]);
 
   // History and pending edits are invalidated before an owner/document can paint.
   const canvasRef = useRef<WorkflowCanvasRef>(null);
@@ -1340,9 +1314,10 @@ export default function App() {
   });
 
   const consoleVisible = useAtomValue(consoleVisibleAtom);
-  const [measuredConsoleHeight, setMeasuredConsoleHeight] = useState(280);
   const [consoleStatusTarget, setConsoleStatusTarget] = useState<HTMLDivElement | null>(null);
-  const [measuredConsoleChromeHeight, setMeasuredConsoleChromeHeight] = useState(0);
+  // Only whether the canvas controls still fit above the console reaches the
+  // shell; the console writes its own height to --console-height.
+  const [consoleChromeFits, setConsoleChromeFits] = useState(true);
   const setConsoleVisible = useSetAtom(consoleVisibleAtom);
   const [runsDrawerOpen, setRunsDrawerOpen] = useState(false);
   const [railTab, setRailTabState] = useState<RailTab>(null);
@@ -1548,25 +1523,20 @@ export default function App() {
     });
   }, [consoleLayout.exclusive, consoleOpen, focusMode, floatingPanels, railTab, setConsoleVisible]);
 
-  // WebSocket connection for real-time logs. The cloud editor (editorMode) has
-  // no such socket — it's served statically and the Lambda can't hold a WS — so
-  // we pass null to avoid an endless failed-reconnect loop against /build/ws.
-  const wsUrl = useMemo(() => {
-    if (!hostFeaturesEnabled) return null;
-    const token = getToken();
-    const params = token ? `?token=${encodeURIComponent(token)}` : '';
-    return appWebSocketUrl('/ws', params);
-  }, [authUser?.id, hostFeaturesEnabled]);
-  const { onMessage } = useWebSocket(wsUrl);
-
-  useWorkflowMessages({
-    onMessage,
-    addLog,
-    runs,
-    updateRun,
-    setRuns,
-    updateNodeRunStatus,
-  });
+  // Real-time run events. The cloud editor (editorMode) has no such socket —
+  // it's served statically and the Lambda can't hold a WS — so it never
+  // connects instead of retrying forever against /build/ws. A sign-in
+  // reconnects; every attempt reads the current token.
+  useWorkflowMessages();
+  const authUserId = authUser?.id;
+  useEffect(() => {
+    if (!hostFeaturesEnabled) return;
+    connectEvents(() => {
+      const token = getToken();
+      return appWebSocketUrl('/ws', token ? `?token=${encodeURIComponent(token)}` : '');
+    });
+    return closeEvents;
+  }, [authUserId, hostFeaturesEnabled]);
 
   // Getting Started modal visibility
   useEffect(() => {
@@ -1579,11 +1549,7 @@ export default function App() {
     }
   }, [getBool]);
 
-  const queuedRuns = useMemo(
-    () => runs.filter(r => r.status === 'pending' || r.status === 'running'),
-    [runs],
-  );
-  const queueCount = queuedRuns.length;
+  const queueCount = useAtomValue(queuedRunCountAtom);
 
   // Friendly name lookup for log lines: prefer the user-set node title, fall
   // back to the type. Built from every node across every open workflow tab so
@@ -1614,24 +1580,6 @@ export default function App() {
     }
     setDirty(true);
     updateActive({ nodes });
-    // Auto-clear error overlays for any node whose params changed. Compare
-    // against the previous active workflow so dismissals only fire on real
-    // edits (not on selection/UI churn).
-    const previousById = new Map(activeWorkflowRef.current.nodes.map(n => [n.id, n]));
-    setDismissedErrorNodeIds(prev => {
-      let next = prev;
-      for (const node of nodes) {
-        const previous = previousById.get(node.id);
-        if (!previous) continue;
-        if (previous.params === node.params) continue;
-        if (JSON.stringify(previous.params) === JSON.stringify(node.params)) continue;
-        if (!next.has(node.id)) {
-          if (next === prev) next = new Set(prev);
-          next.add(node.id);
-        }
-      }
-      return next;
-    });
   }, [updateActive, queueHistoryPatch]);
 
   const handleEdgesChange = useCallback((edges: Workflow['edges']) => {
@@ -1736,22 +1684,26 @@ export default function App() {
   }, [cloudLogsKey, editorMode]);
 
   const pollCloudRun = useMemo(() => createCloudRunPoller({
-    cloudRunPollers, cloudRunPollGeneration, setLogs, updateRun, addLog, t, teamId: cloudConfig?.team?.id,
-  }), [addLog, updateRun, setLogs, t, cloudConfig?.team?.id]);
+    cloudRunPollers, cloudRunPollGeneration, setLogs, updateRun, addLog: appendLog, t, teamId: cloudConfig?.team?.id,
+  }), [updateRun, t, cloudConfig?.team?.id]);
 
   const cloudPreviewHydrations = useRef(new Set<string>());
   useEffect(() => {
     if (!editorMode || !cloudConfig?.user?.id || !cloudConfig.team?.id
       || (cloudInviteSession && !cloudInviteSession.member)) return;
-    const run = latestCloudRunForWorkflow(runs, activeWorkflow.id);
-    if (!run || run.status !== 'completed' || run.cloud_outputs !== undefined) return;
-    const key = `${cloudRunPollGeneration.current}:${run.run_id}`;
-    if (cloudPreviewHydrations.current.has(key)) return;
-    cloudPreviewHydrations.current.add(key);
-    // Fetch only the selected workflow's latest completed run after reload;
-    // bounded summary restoration does not eagerly download all run histories.
-    pollCloudRun(run.run_id, { workflow_id: run.workflow_id, workflow_name: run.workflow_name, start_time: run.start_time });
-  }, [runs, activeWorkflow.id, editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, pollCloudRun]);
+    const hydrateLatestRun = () => {
+      const run = latestCloudRunForWorkflow(getRuns(), activeWorkflow.id);
+      if (!run || run.status !== 'completed' || run.cloud_outputs !== undefined) return;
+      const key = `${cloudRunPollGeneration.current}:${run.run_id}`;
+      if (cloudPreviewHydrations.current.has(key)) return;
+      cloudPreviewHydrations.current.add(key);
+      // Fetch only the selected workflow's latest completed run after reload;
+      // bounded summary restoration does not eagerly download all run histories.
+      pollCloudRun(run.run_id, { workflow_id: run.workflow_id, workflow_name: run.workflow_name, start_time: run.start_time });
+    };
+    hydrateLatestRun();
+    return subscribeRuns(hydrateLatestRun);
+  }, [activeWorkflow.id, editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, pollCloudRun]);
 
   const registerCloudRunSummaries = useCallback((summaries: CloudRunSummary[]) => {
     // Registration prepends new records; reverse newest-first API results so
@@ -1812,7 +1764,7 @@ export default function App() {
       registerCloudRunSummaries(summaries);
     }).catch(error => { if (!cancelled) logError('cloud.runs.restore', error); });
     return () => { cancelled = true; };
-  }, [editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, registerCloudRunSummaries, setRuns, setLogs]);
+  }, [editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, registerCloudRunSummaries, setRuns]);
 
   // The host opens the real cloud tabs and receives a redacted view of the
   // active graph. The conversation owns AI inference; the editor owns edits.
@@ -2043,7 +1995,7 @@ export default function App() {
           const executionOrder = Array.isArray(preview.execution_order)
             ? preview.execution_order
             : (Array.isArray(preview.execution_plan) ? preview.execution_plan : []);
-          addLog({
+          appendLog({
             run_id: result.run_id,
             node_id: 'engine',
             level: 'info',
@@ -2070,7 +2022,7 @@ export default function App() {
         // tracked in the dashboard, not as a local in-app run.
         const cloudResult = result as RunRecord & { cloud?: boolean; dashboard_url?: string };
         if (cloudResult.cloud) {
-          addLog({
+          appendLog({
             run_id: result.run_id || 'cloud',
             node_id: 'engine',
             level: 'info',
@@ -2141,7 +2093,7 @@ export default function App() {
       } else {
         toast.error(t('console.actions.runFailedTitle'), { message: msg });
       }
-      addLog({
+      appendLog({
         run_id: 'workflow',
         node_id: 'engine',
         // A post-submission failure is the UI's own follow-up call going wrong,
@@ -2161,7 +2113,7 @@ export default function App() {
       setRailTab('console');
     }
     setIsRunning(false);
-  }, [activeWorkflow, validate, submitRun, cacheEnabled, addLog, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, setConsoleVisible, setRailTab, t, getBool, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
+  }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, setConsoleVisible, setRailTab, t, getBool, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
 
   const handleBatchSheetSubmit = useCallback(async (runs: SampleSheetRun[]) => {
     if (runs.length === 0) return;
@@ -2191,7 +2143,7 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       toast.error(t('console.actions.sampleSheetBatchFailed'), { message: msg });
-      addLog({
+      appendLog({
         run_id: 'workflow',
         node_id: 'engine',
         level: 'error',
@@ -2201,7 +2153,7 @@ export default function App() {
     } finally {
       setIsRunning(false);
     }
-  }, [activeWorkflow, addLog, addRun, cacheEnabled, editorMode, setRailTab, submitRun, t, validate]);
+  }, [activeWorkflow, addRun, cacheEnabled, editorMode, setRailTab, submitRun, t, validate]);
 
   // Local "Run on Cloud": send the current workflow to BioNodulo Cloud (persist
   // to the team DB + submit to the Batch runner) instead of running it on this
@@ -2244,7 +2196,7 @@ export default function App() {
         inputs,
         parameters: parameterOverrides,
       }) as RunRecord & { cloud?: boolean; dashboard_url?: string };
-      addLog({
+      appendLog({
         run_id: result.run_id || 'cloud', node_id: 'engine', level: 'info',
         message: t('console.actions.cloudRunSubmitted'),
         detail: result.dashboard_url || '', timestamp: new Date().toISOString(),
@@ -2275,7 +2227,7 @@ export default function App() {
         toast.error(t('console.actions.cloudRunFailed'), { message: msg });
       }
       const unknownSubmission = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
-      addLog({ run_id: 'cloud', node_id: 'engine', level: unknownSubmission ? 'warn' : 'error',
+      appendLog({ run_id: 'cloud', node_id: 'engine', level: unknownSubmission ? 'warn' : 'error',
         message: unknownSubmission
           ? `${t('console.actions.submissionUnknownTitle')}. ${t('console.actions.submissionUnknownMessage', { message: msg })}`
           : msg,
@@ -2285,7 +2237,7 @@ export default function App() {
     } finally {
       setIsRunning(false);
     }
-  }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addLog, addRun, pollCloudRun, setConsoleVisible, setRailTab, setRunsDrawerOpen, setIsRunning, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
+  }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addRun, pollCloudRun, setConsoleVisible, setRailTab, setRunsDrawerOpen, setIsRunning, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
 
   const handleRunSelected = useCallback(async (nodeIds: string[]) => {
     if (nodeIds.length === 0) return;
@@ -2340,7 +2292,7 @@ export default function App() {
       setRunsDrawerOpen(true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      addLog({
+      appendLog({
         run_id: 'workflow',
         node_id: 'engine',
         level: 'error',
@@ -2351,7 +2303,7 @@ export default function App() {
       setRailTab('console');
     }
     setIsRunning(false);
-  }, [activeWorkflow, addLog, addRun, cacheEnabled, editorMode, submitRun, validate, setRailTab, t]);
+  }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, validate, setRailTab, t]);
 
   const handleSaveSnippet = useCallback(async () => {
     if (browserStorageScope.mode === 'blocked') return;
@@ -2444,7 +2396,7 @@ export default function App() {
     consoleActionCopy, openCloudWorkflow, pollCloudRun, t, addRun, setRunsDrawerOpen,
   }), [addRun, consoleActionCopy, openCloudWorkflow, pollCloudRun, t]);
 
-  const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, queuedRuns, setRuns }), [consoleActionCopy, queuedRuns, setRuns]);
+  const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy, setRuns]);
 
   const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
 
@@ -2739,12 +2691,13 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [workflowResolveKey, validate, resolve, clearResolveReport]);
 
+  const latestRun = useAtomValue(latestRunAtom);
   const { queueMode, setQueueMode } = useQueueMode({
     enabled: !editorMode,
     dirty: activeDirty,
     isRunning,
     activeNodes: activeWorkflow.nodes,
-    runs,
+    latestRun,
     triggerRun: handleRun,
   });
 
@@ -2791,33 +2744,13 @@ export default function App() {
     const missingTypes = new Set<string>(JSON.parse(missingTypesKey) as string[]);
     return new Set(activeWorkflow.nodes.filter(node => missingTypes.has(node.type)).map(node => node.id));
   }, [activeNodeTypeKey, missingTypesKey]);
-  const latestCanvasRun = runs.find((run, index) => run.options?.cloud === true
-    ? canProjectCloudRunOntoWorkflow(run, activeWorkflow, cloudRunCanvasSources.current.get(run.run_id))
-    : !editorMode && index === 0);
-  const latestNodeStatuses = latestCanvasRun?.node_statuses ?? [];
-  const latestNodeStatusKey = useMemo(() => nodeStatusSignature(latestNodeStatuses), [latestNodeStatuses]);
-  const nodeStatusMap = useMemo<Map<string, NodeStatus['status']>>(() => (
-    new Map(latestNodeStatuses.map(ns => [ns.node_id, ns.status]))
-  ), [latestNodeStatusKey]);
-  // Node error messages from the latest run. Cleared per-node when the user
-  // edits that node so a stale "missing arg" message doesn't linger after a
-  // fix. The clear happens in handleNodesChange below.
-  const [dismissedErrorNodeIds, setDismissedErrorNodeIds] = useState<Set<string>>(new Set());
-  const nodeErrorsMap = useMemo<Map<string, string>>(() => {
-    const map = new Map<string, string>();
-    for (const ns of latestNodeStatuses) {
-      if (ns.status === 'error' && ns.error && !dismissedErrorNodeIds.has(ns.node_id)) {
-        map.set(ns.node_id, ns.error);
-      }
-    }
-    return map;
-  }, [latestNodeStatusKey, dismissedErrorNodeIds]);
-  // Clear dismissed errors when a new run starts so a fresh failure on the
-  // same node surfaces again.
-  const latestRunId = latestCanvasRun?.run_id;
-  useEffect(() => {
-    setDismissedErrorNodeIds(new Set());
-  }, [latestRunId]);
+  // The canvas paints the node statuses of one run (canvasRunAtom); which one
+  // depends on the open workflow and the graphs this session's cloud runs were
+  // submitted from.
+  const setCanvasRunScope = useSetAtom(canvasRunScopeAtom);
+  useLayoutEffect(() => {
+    setCanvasRunScope({ workflow: activeWorkflow, editorMode, cloudSources: cloudRunCanvasSources.current });
+  }, [activeWorkflow, editorMode, setCanvasRunScope]);
   // A node renders an inline preview when it registered one under its own id
   // (image_preview, html_preview, table_preview, text_preview, and any
   // analysis node that self-registers a summary), branching by file extension.
@@ -2946,13 +2879,12 @@ export default function App() {
 
   return (
     <div
-      className={`${appShellClassName}${canvasChromeWidth < 300 ? ' canvas-crowded' : ''}${consoleOpen && !focusMode && !consoleChromeFits(editorLayout.height, measuredConsoleHeight, measuredConsoleChromeHeight) ? ' console-chrome-hidden' : ''}`}
+      className={`${appShellClassName}${canvasChromeWidth < 300 ? ' canvas-crowded' : ''}${consoleOpen && !focusMode && !consoleChromeFits ? ' console-chrome-hidden' : ''}`}
       style={{
         '--right-panel-inset': `${consoleLayout.rightInset}px`,
         '--editor-content-top': `${editorLayout.top}px`,
         '--ai-panel-width': `${editorLayout.aiWidth}px`,
         '--left-panel-inset': `${consoleLayout.leftInset}px`,
-        '--console-height': `${measuredConsoleHeight}px`,
         '--canvas-chrome-center': `${consoleLayout.leftInset + canvasChromeWidth / 2}px`,
         '--canvas-chrome-width': `${canvasChromeWidth}px`,
       } as Record<string, string>}
@@ -2960,6 +2892,7 @@ export default function App() {
       <ConfirmDialogHost />
       <CommandPaletteHost />
       <TransferWindow />
+      {editorMode && <CloudLogPersistence storageKey={cloudLogsKey} />}
       <KeyboardShortcutsModal open={showShortcuts} onOpenChange={setShowShortcuts} />
       {doiUploadRequest && <DoiUploadOverlay request={doiUploadRequest} />}
 
@@ -3075,8 +3008,6 @@ export default function App() {
       <ConsolePanelSlot suspended={consoleLayout.exclusive}>
       <RunsDrawer
         open={runsDrawerOpen}
-        queue={queuedRuns}
-        history={runs}
         onClose={() => setRunsDrawerOpen(false)}
         onCancelRun={handleCancelRun}
         onRetryRun={handleRetryRun}
@@ -3135,8 +3066,6 @@ export default function App() {
           onPushHistory={pushHistory}
           snapToGrid={getBool('bionodulo.snapToGrid')}
           showMinimap={getBool('bionodulo.showMinimap')}
-          nodeStatusMap={nodeStatusMap}
-          nodeErrorsMap={nodeErrorsMap}
           missingDependencyNodeIds={missingDependencyNodeIds}
           onExecuteSelected={handleRunSelected}
           onOpenNodeLibrary={openNodeSearch}
@@ -3272,15 +3201,13 @@ export default function App() {
         {(consoleVisible || railTab === 'console') && (
           <ErrorBoundary name="console" variant="inline" resetKeys={[railTab, consoleVisible]}>
             <BottomConsole
-              queue={queuedRuns}
-              history={runs}
               onClose={() => { setConsoleVisible(false); if (railTab === 'console') setRailTab(null); }}
               onClearLogs={clearLogs}
               nodeIdToName={nodeIdToNameMap}
               editorMode={editorMode}
-              onHeightChange={setMeasuredConsoleHeight}
+              canvasHeight={editorLayout.height}
+              onChromeFitsChange={setConsoleChromeFits}
               statusSlotRef={setConsoleStatusTarget}
-              onChromeHeightChange={setMeasuredConsoleChromeHeight}
             />
           </ErrorBoundary>
         )}
@@ -3296,7 +3223,6 @@ export default function App() {
         activeWorkflowRef,
         bridgeRef,
         canvasRef,
-        runs,
         objectInfo,
         currentUser,
         collabEnabled,

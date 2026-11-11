@@ -14,7 +14,7 @@ describe('cloud editor queue mode', () => {
     localStorage.setItem('bionodulo.queueMode', mode);
     const triggerRun = vi.fn();
     const { result, rerender } = renderHook(({ enabled }) => useQueueMode({
-      enabled, dirty: true, isRunning: false, activeNodes: [node], runs: [completed], triggerRun,
+      enabled, dirty: true, isRunning: false, activeNodes: [node], latestRun: completed, triggerRun,
     }), { initialProps: { enabled: false } });
     expect(result.current.queueMode).toBe('manual');
     act(() => { vi.advanceTimersByTime(2000); });
@@ -32,13 +32,13 @@ describe('instant queue mode', () => {
     localStorage.setItem('bionodulo.queueMode', 'instant');
     const triggerRun = vi.fn();
     const running = { run_id: 'run-one', status: 'running' } as RunRecord;
-    const { rerender } = renderHook(({ runs }) => useQueueMode({
-      dirty: false, isRunning: false, activeNodes: [node], runs, triggerRun,
-    }), { initialProps: { runs: [running] } });
-    rerender({ runs: [completed] });
+    const { rerender } = renderHook(({ latestRun }) => useQueueMode({
+      dirty: false, isRunning: false, activeNodes: [node], latestRun, triggerRun,
+    }), { initialProps: { latestRun: running } });
+    rerender({ latestRun: completed });
     act(() => { vi.advanceTimersByTime(10); });
     // The snapshot reconcile replaces the record with an equal, newer copy.
-    rerender({ runs: [{ ...completed, end_time: '2026-11-11T00:00:00Z' } as RunRecord] });
+    rerender({ latestRun: { ...completed, end_time: '2026-11-11T00:00:00Z' } as RunRecord });
     act(() => { vi.advanceTimersByTime(500); });
     expect(triggerRun).toHaveBeenCalledTimes(1);
   });
@@ -48,7 +48,7 @@ describe('instant queue mode', () => {
     localStorage.setItem('bionodulo.queueMode', 'instant');
     const triggerRun = vi.fn();
     const { result } = renderHook(() => useQueueMode({
-      dirty: false, isRunning: false, activeNodes: [node], runs: [completed], triggerRun,
+      dirty: false, isRunning: false, activeNodes: [node], latestRun: completed, triggerRun,
     }));
     act(() => { result.current.setQueueMode('manual'); });
     act(() => { vi.advanceTimersByTime(500); });

@@ -20,7 +20,7 @@ function Harness({ open, doi = EMPTY_DOI_TELEMETRY, targetKey = 0, hidden = fals
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   return <Provider><div className={`app-shell${open ? ' console-open' : ''}`}><div className="main-canvas">
     <DynamicIsland workflow={workflow} systemStats={false} doi={doi} hidden={hidden} portalTarget={open ? target : null} />
-    {open && <BottomConsole key={targetKey} queue={[]} history={[]} editorMode onClose={() => undefined} statusSlotRef={setTarget} />}
+    {open && <BottomConsole key={targetKey} editorMode onClose={() => undefined} statusSlotRef={setTarget} />}
   </div></div></Provider>;
 }
 

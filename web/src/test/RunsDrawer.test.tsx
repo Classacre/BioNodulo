@@ -3,6 +3,7 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
+import { runsAtom } from '../state/runs';
 
 const cloudMocks = vi.hoisted(() => ({ call: vi.fn(), runtime: undefined as unknown }));
 vi.mock('../api/website', () => ({ call: cloudMocks.call }));
@@ -18,6 +19,12 @@ function runRecord(partial: Partial<RunRecord> & Pick<RunRecord, 'run_id' | 'sta
     artifacts: {},
     ...partial,
   };
+}
+
+/** The drawer reads the run list from the runs store, newest first. */
+function storeWithRuns(runs: RunRecord[], store = createStore()) {
+  store.set(runsAtom, runs);
+  return store;
 }
 
 describe('RunsDrawer', () => {
@@ -40,30 +47,27 @@ describe('RunsDrawer', () => {
     await setLanguage('es');
 
     render(
-      <Provider>
-        <RunsDrawer
-          open
-          queue={[
-            runRecord({
-              run_id: 'pending-run-1',
-              status: 'pending',
-              workflow_name: 'Queued workflow',
-              execution_plan: ['input', 'qc'],
-            }),
-          ]}
-          history={[
-            runRecord({
-              run_id: 'completed-run-1',
+      <Provider store={storeWithRuns([
+        runRecord({
+          run_id: 'pending-run-1',
+          status: 'pending',
+          workflow_name: 'Queued workflow',
+          execution_plan: ['input', 'qc'],
+        }),
+        runRecord({
+          run_id: 'completed-run-1',
               status: 'completed',
               workflow_name: 'Completed workflow',
-              execution_plan: ['input', 'qc'],
-              node_statuses: [
-                { node_id: 'input', status: 'completed' },
-                { node_id: 'qc', status: 'completed' },
-              ],
-              end_time: '2026-06-12T12:00:00.000Z',
-            }),
-          ]}
+          execution_plan: ['input', 'qc'],
+          node_statuses: [
+            { node_id: 'input', status: 'completed' },
+            { node_id: 'qc', status: 'completed' },
+          ],
+          end_time: '2026-06-12T12:00:00.000Z',
+        }),
+      ])}>
+        <RunsDrawer
+          open
           onCancelRun={onCancelRun}
           onClose={onClose}
           onLoadRunWorkflow={onLoadRunWorkflow}
@@ -99,20 +103,21 @@ describe('RunsDrawer', () => {
         kind: 'startup-delayed', message: 'No worker progress received. Last confirmed status: Queued.',
         last_successful_check_at: '2026-10-23T05:39:35Z',
       } });
-    const { rerender } = render(<Provider><RunsDrawer open queue={[run]} history={[]} onClose={() => undefined} onCancelRun={onCancelRun} /></Provider>);
+    const store = storeWithRuns([run]);
+    render(<Provider store={store}><RunsDrawer open onClose={() => undefined} onCancelRun={onCancelRun} /></Provider>);
     expect(screen.getByRole('status')).toHaveTextContent('No worker progress received');
     expect(screen.getByRole('status').querySelector('time')).toBeNull();
     expect(screen.getByText('Waiting example').closest('.queue-run-card')?.querySelector('time')).toHaveAttribute('dateTime', '2026-10-23T05:39:35Z');
     expect(screen.getByText('Waiting example').closest('.queue-run-card')).toHaveClass('is-pending');
     expect(onCancelRun).not.toHaveBeenCalled();
     const announcement = screen.getByRole('status').textContent;
-    rerender(<Provider><RunsDrawer open queue={[{ ...run, cloud_monitoring_warning: {
+    act(() => store.set(runsAtom, [{ ...run, cloud_monitoring_warning: {
       ...run.cloud_monitoring_warning!, last_successful_check_at: '2026-10-23T05:40:35Z',
-    } }]} history={[]} onClose={() => undefined} /></Provider>);
+    } }]));
     expect(screen.getByRole('status')).toHaveTextContent(announcement!);
     expect(screen.getByRole('status').querySelector('time')).toBeNull();
     expect(screen.getByText('Waiting example').closest('.queue-run-card')?.querySelector('time')).toHaveAttribute('dateTime', '2026-10-23T05:40:35Z');
-    rerender(<Provider><RunsDrawer open queue={[{ ...run, cloud_monitoring_warning: undefined }]} history={[]} onClose={() => undefined} /></Provider>);
+    act(() => store.set(runsAtom, [{ ...run, cloud_monitoring_warning: undefined }]));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
@@ -124,11 +129,11 @@ describe('RunsDrawer', () => {
       key: 'team/run/result.bam', name: 'result.bam', size: 1024,
       sha256: 'abc', url: 'https://files.example/fresh',
     }] });
-    render(<Provider><RunsDrawer open queue={[]} history={[runRecord({
+    render(<Provider store={storeWithRuns([runRecord({
       run_id: 'run-1', status: 'completed', workflow_name: 'Cloud run',
       cloud_outputs: [{ key: 'team/run/result.bam', name: 'result.bam', size: 1024, sha256: 'abc', url: 'https://files.example/expired' }],
       credits_used: 1.5, duration_ms: 2500,
-    })]} onClose={() => undefined} /></Provider>);
+    })])}><RunsDrawer open onClose={() => undefined} /></Provider>);
     expect(screen.getByText('Verified outputs (1)')).toBeInTheDocument();
     expect(screen.getByText('1.5 credits used')).toBeInTheDocument();
     expect(screen.getByText('2.5 s')).toBeInTheDocument();
@@ -142,11 +147,11 @@ describe('RunsDrawer', () => {
     const openLink = vi.fn();
     cloudMocks.runtime = { openLink };
     cloudMocks.call.mockRejectedValue(new Error('Committed outputs are temporarily unavailable.'));
-    render(<Provider><RunsDrawer open queue={[]} history={[runRecord({
+    render(<Provider store={storeWithRuns([runRecord({
       run_id: 'run-2', status: 'completed', cloud_outputs: [
         { key: 'team/run/result.bam', name: 'result.bam', size: 1, sha256: 'abc', url: 'https://files.example/expired' },
       ],
-    })]} onClose={() => undefined} /></Provider>);
+    })])}><RunsDrawer open onClose={() => undefined} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: 'Download result.bam' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Committed outputs are temporarily unavailable.');
     expect(openLink).not.toHaveBeenCalled();
@@ -161,7 +166,8 @@ describe('RunsDrawer', () => {
     const config = (team: string) => ({ editorMode: true, user: { id: 'user' }, team: { id: team } }) as CloudConfig;
     store.set(cloudConfigAtom, config('a'));
     const output = { key: 'team/run/result.bam', name: 'result.bam', size: 1024, sha256: 'abc', url: 'https://files.example/fresh' };
-    render(<Provider store={store}><RunsDrawer open queue={[]} history={[runRecord({ run_id: 'run-1', status: 'completed', cloud_outputs: [output] })]} onClose={() => undefined} /></Provider>);
+    storeWithRuns([runRecord({ run_id: 'run-1', status: 'completed', cloud_outputs: [output] })], store);
+    render(<Provider store={store}><RunsDrawer open onClose={() => undefined} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: 'Download result.bam' }));
     act(() => store.set(cloudConfigAtom, config('b')));
     if (returnToOwner) act(() => store.set(cloudConfigAtom, config('a')));
@@ -176,27 +182,24 @@ describe('RunsDrawer', () => {
     await setLanguage('es');
 
     render(
-      <Provider>
+      <Provider store={storeWithRuns([
+        runRecord({
+          run_id: 'queue-run-1',
+          status: 'pending',
+          execution_plan: ['node-a', 'node-b'],
+          node_statuses: [{ node_id: 'node-a', status: 'running' }],
+        }),
+        runRecord({
+          run_id: 'history-run-1',
+          status: 'completed',
+          workflow_name: 'Completed workflow',
+          execution_plan: ['node-a'],
+          node_statuses: [{ node_id: 'node-a', status: 'completed' }],
+          end_time: new Date().toISOString(),
+        }),
+      ])}>
         <RunsDrawer
           open
-          queue={[
-            runRecord({
-              run_id: 'queue-run-1',
-              status: 'pending',
-              execution_plan: ['node-a', 'node-b'],
-              node_statuses: [{ node_id: 'node-a', status: 'running' }],
-            }),
-          ]}
-          history={[
-            runRecord({
-              run_id: 'history-run-1',
-              status: 'completed',
-              workflow_name: 'Completed workflow',
-              execution_plan: ['node-a'],
-              node_statuses: [{ node_id: 'node-a', status: 'completed' }],
-              end_time: new Date().toISOString(),
-            }),
-          ]}
           onCancelRun={() => undefined}
           onClearHistory={() => undefined}
           onClearQueue={() => undefined}
@@ -261,11 +264,9 @@ describe('RunsDrawer', () => {
     });
 
     render(
-      <Provider>
+      <Provider store={storeWithRuns([historyRun])}>
         <RunsDrawer
           open
-          queue={[]}
-          history={[historyRun]}
           onClose={() => undefined}
         />
       </Provider>,

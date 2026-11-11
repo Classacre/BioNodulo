@@ -1,9 +1,8 @@
 import { atom } from 'jotai';
-import type { HostStatus, LogEntry } from '../types';
+import type { HostStatus } from '../types';
 
 export const isRunningAtom = atom(false);
 export const batchCountAtom = atom(1);
-export const logsAtom = atom<LogEntry[]>([]);
 export const hostStatusAtom = atom<HostStatus | null>(null);
 
 

@@ -60,6 +60,7 @@ import { promptDialog } from '../ui';
 import { logError } from '../../state/logging';
 import { getResolvedPaletteMode } from '../../state/palettes';
 import { selectedNodeIdAtom } from '../../state/uiAtoms';
+import { nodeStatusMapAtom } from '../../state/runs';
 import {
   subgraphNavAtom, enterSubgraphAtom, jumpToDepthAtom,
   navStackFor, cacheViewport, readCachedViewport,
@@ -184,8 +185,6 @@ interface WorkflowCanvasProps {
   onPushHistory: () => void;
   snapToGrid: boolean;
   showMinimap: boolean;
-  nodeStatusMap?: Map<string, NodeStatus['status']>;
-  nodeErrorsMap?: Map<string, string>;
   missingDependencyNodeIds?: Set<string>;
   onExecuteSelected?: (nodeIds: string[]) => void;
   /** Open the node library (from the pane "Add node" context menu). */
@@ -300,7 +299,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   workflowId, workflowName,
   onNodesChange, onEdgesChange, onPushHistory,
   snapToGrid, showMinimap,
-  nodeStatusMap, missingDependencyNodeIds,
+  missingDependencyNodeIds,
   onExecuteSelected,
   onOpenNodeLibrary,
   collabSessionActive = false,
@@ -323,6 +322,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const canRunNodes = useCommand('workflow.runSelected').visible;
 
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
+  const nodeStatusMap = useAtomValue(nodeStatusMapAtom);
   const { getBool, getNumber, getString, set } = useSettings();
   const showGrid = getBool('bionodulo.canvas.showGrid', true);
   const gridSize = Math.min(200, Math.max(4, getNumber('bionodulo.canvas.gridSize', 20)));
@@ -528,7 +528,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           } satisfies RFNode;
         }
 
-        const g = toGraphNode(wn, connectedPorts.cin, connectedPorts.cout, objectInfo, nodeStatusMap?.get(wn.id), defaultNodeShape, allParamInputs, tRef.current);
+        const g = toGraphNode(wn, connectedPorts.cin, connectedPorts.cout, objectInfo, nodeStatusMap.get(wn.id), defaultNodeShape, allParamInputs, tRef.current);
         // Fix the width; leave height to React Flow's DOM measurement unless the
         // node has an explicit (fixed/collapsed/reroute/resized) height (g.height > 0).
         const style: React.CSSProperties = g.height > 0

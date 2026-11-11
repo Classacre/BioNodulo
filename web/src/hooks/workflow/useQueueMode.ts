@@ -20,7 +20,8 @@ export interface UseQueueModeArgs {
   dirty: boolean;
   isRunning: boolean;
   activeNodes: WorkflowNode[];
-  runs: RunRecord[];
+  /** The newest run; only its id and status are read. */
+  latestRun: Pick<RunRecord, 'run_id' | 'status'> | undefined;
   triggerRun: () => Promise<void> | void;
 }
 
@@ -34,7 +35,7 @@ export function useQueueMode({
   dirty,
   isRunning,
   activeNodes,
-  runs,
+  latestRun,
   triggerRun,
 }: UseQueueModeArgs): UseQueueModeResult {
   const [queueMode, setQueueModeState] = useState<QueueMode>(() => {
@@ -89,11 +90,10 @@ export function useQueueMode({
   useEffect(() => {
     if (!enabled || queueMode !== 'instant') return;
     if (isRunning) return;
-    const latest = runs[0];
-    if (!latest) return;
-    if (latest.status !== 'completed') return;
-    if (lastInstantRunRef.current === latest.run_id) return;
-    lastInstantRunRef.current = latest.run_id;
+    if (!latestRun) return;
+    if (latestRun.status !== 'completed') return;
+    if (lastInstantRunRef.current === latestRun.run_id) return;
+    lastInstantRunRef.current = latestRun.run_id;
     if (instantTimerRef.current) return;
     // Tiny delay so the UI can settle and the user can still cancel
     // the auto-queue by switching mode before the next run fires. The timer is
@@ -105,7 +105,7 @@ export function useQueueMode({
       if (isRunningRef.current) return;
       void triggerRunRef.current();
     }, 250);
-  }, [enabled, queueMode, isRunning, runs]);
+  }, [enabled, queueMode, isRunning, latestRun]);
 
   useEffect(() => () => {
     if (instantTimerRef.current) clearTimeout(instantTimerRef.current);
