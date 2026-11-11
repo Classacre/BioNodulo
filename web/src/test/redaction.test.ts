@@ -45,4 +45,31 @@ describe('frontend redaction helpers', () => {
     });
     expect(payload.headers[0]?.token).toBe('secret-token');
   });
+
+  it('masks secret names as whole words and keeps ordinary parameters that merely contain one', () => {
+    const redacted = redactSecrets({
+      keyword: 'BRCA1',
+      keywords: ['tumour'],
+      monkey: 'macaque',
+      oauth_flow: 'device',
+      sort_key: 'pvalue',
+      apiKey: 'a',
+      openaiApiKey: 'b',
+      accessToken: 'c',
+      'X-Api-Key': 'd',
+      'API Key': 'e',
+      ssh_private_key: 'f',
+      auth: 'g',
+    }) as Record<string, unknown>;
+
+    expect(redacted).toMatchObject({
+      keyword: 'BRCA1',
+      keywords: ['tumour'],
+      monkey: 'macaque',
+      oauth_flow: 'device',
+    });
+    for (const name of ['sort_key', 'apiKey', 'openaiApiKey', 'accessToken', 'X-Api-Key', 'API Key', 'ssh_private_key', 'auth']) {
+      expect(redacted[name], name).toBe('***');
+    }
+  });
 });
