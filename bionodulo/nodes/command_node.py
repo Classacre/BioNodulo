@@ -5,17 +5,18 @@ via the workflow context.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
 import shlex
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, ClassVar, Optional, Union
 
 from bionodulo.nodes.base import BaseNode
-from bionodulo.nodes.types import file_extension_for
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,107 @@ def _shell_join(cmd: list[str]) -> str:
         else:
             parts.append(shlex.quote(token))
     return " ".join(parts)
+
+
+class NodeConfigError(ValueError):
+    """A node's parameters cannot be rendered into its command template.
+
+    Carries a taxonomy ``code`` like ``bionodulo.execution.errors.NodeError``
+    without subclassing it: importing ``bionodulo.execution`` here would be
+    circular.
+    """
+
+    code = "node_config"
+
+
+# ``{output}``, ``{inputs.NAME}``, ``{params.NAME}`` or a bare ``{NAME}``.
+_PLACEHOLDER_RE = re.compile(r"\{(?:(inputs|params)\.)?([^{}\s]+)\}")
+_INDEXED_RE = re.compile(r"(\w+)\[\d+\]")
+
+
+def _placeholder_value(match: re.Match[str], inputs: dict[str, Any]) -> tuple[bool, Any]:
+    """Resolve one placeholder; the flag is False when the braces are literal text."""
+    namespace, name = match.groups()
+    if namespace is None:
+        if name in ("output", "output_dir"):
+            return True, inputs.get("output", inputs.get("output_dir", "."))
+        # Bare braces that name no set input belong to the command itself,
+        # e.g. awk '{print}' or a shell ${VAR}.
+        value = inputs.get(name)
+        # Indexing (``{reads[0]}``) is not template syntax; left literal it would
+        # reach the tool as a bogus argument instead of failing here.
+        indexed = _INDEXED_RE.fullmatch(name)
+        if value is None and indexed is not None and inputs.get(indexed.group(1)) is not None:
+            raise NodeConfigError(f"unsupported command placeholder {match.group(0)!r}")
+        return value is not None, value
+    if not name.isidentifier():
+        raise NodeConfigError(f"unsupported command placeholder {match.group(0)!r}")
+    return True, inputs.get(name)
+
+
+def _format_scalar(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+# Serialises blocking calls that share on-disk state (a staged reference, a
+# provisioned binary) now that they run in worker threads instead of on the loop.
+_IO_LOCKS: dict[str, threading.Lock] = {}
+_IO_LOCKS_GUARD = threading.Lock()
+
+
+def _io_lock(key: str) -> threading.Lock:
+    with _IO_LOCKS_GUARD:
+        return _IO_LOCKS.setdefault(key, threading.Lock())
+
+
+def _stage_cached_reference(refcache: Any, ref_id: str, node_out: Path) -> list[Path] | None:
+    """Copy a cached reference into ``node_out``; None on a cache miss.
+
+    Returns the paths it created, so a rejected entry can be removed again.
+    """
+    with _io_lock(f"reference:{ref_id}"):
+        staged = refcache.stage(ref_id)
+    if staged is None:
+        return None
+    node_out.mkdir(parents=True, exist_ok=True)
+    created: list[Path] = []
+    for item in Path(staged).iterdir():
+        dst = node_out / item.name
+        if not dst.exists():
+            if item.is_dir():
+                shutil.copytree(item, dst)
+            else:
+                shutil.copy2(item, dst)
+            created.append(dst)
+    return created
+
+
+def _publish_reference(refcache: Any, ref_id: str, node_out: Path) -> None:
+    with _io_lock(f"reference:{ref_id}"):
+        refcache.publish(ref_id, node_out)
+
+
+def _remove_paths(paths: list[Path]) -> None:
+    for path in paths:
+        try:
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _node_env(node_class: type[CommandNode]) -> dict[str, str] | None:
+    from bionodulo.execution.external_binary import env_with_binary
+
+    # Two nodes needing the same vendor binary would otherwise race on its
+    # download and unpack directory; the binary is the first executable.
+    executables = node_class.REQUIRED_EXECUTABLES or [""]
+    with _io_lock(f"external-binary:{executables[0]}"):
+        return env_with_binary(node_class, node_class.ENV_VARS or None)
 
 
 class CommandNode(BaseNode):
@@ -89,163 +191,45 @@ class CommandNode(BaseNode):
     def render_command(cls, inputs: dict[str, Any]) -> str | list[str]:
         """Render the COMMAND template with actual input values.
 
-        Args:
-            inputs: Dictionary of input parameter values.
-
-        Returns:
-            List of command tokens ready for subprocess execution.
+        A token that is exactly one placeholder becomes one argument per value
+        (several for a list, none for an unset value). A placeholder embedded in
+        a longer token takes exactly one value; a list or an unset value there
+        raises NodeConfigError instead of producing a malformed argument.
         """
-        if not cls.COMMAND:
-            return []
-
         rendered: list[str] = []
         for token in cls.COMMAND:
-            rendered_tokens = cls._render_token(token, inputs)
-            if rendered_tokens is not None:
-                if isinstance(rendered_tokens, list):
-                    rendered.extend(rendered_tokens)
-                else:
-                    rendered.append(str(rendered_tokens))
-        return rendered
+            whole = _PLACEHOLDER_RE.fullmatch(token)
+            if whole is not None:
+                is_placeholder, value = _placeholder_value(whole, inputs)
+                if is_placeholder:
+                    if isinstance(value, (list, tuple)):
+                        rendered.extend(str(item) for item in value)
+                    elif value is not None and (text := _format_scalar(value)):
+                        rendered.append(text)
+                    continue
 
-    @classmethod
-    def _render_token(cls, token: str, inputs: dict[str, Any]) -> list[str] | str | None:
-        """Render a single command token, replacing placeholders.
-
-        Supports placeholders:
-            {inputs.NAME}   - value from inputs dict
-            {params.NAME}   - alias for inputs.NAME
-            {output}        - resolved output directory
-            {output_dir}    - alias for output
-            {threads}       - common alias for inputs.threads
-
-        Args:
-            token: Template token string.
-            inputs: Input values dictionary.
-
-        Returns:
-            Rendered string, list of strings (for multi-value inputs), or None.
-        """
-        # Match {namespace.name} or {name} patterns
-        pattern = re.compile(r"\{([^}]+)\}")
-
-        # Track whether any placeholder expanded to a list
-        list_expansion: list[str] | None = None
-
-        def _replace(match: re.Match) -> str:
-            nonlocal list_expansion
-            key = match.group(1).strip()
-
-            # Helper to resolve a name with optional bracket index
-            def _resolve(name: str) -> Any:
-                # Handle bracket indexing: reads[0] → inputs["reads"][0]
-                bracket_match = re.match(r"^(\w+)\[(\d+)\]$", name)
-                if bracket_match:
-                    base_name = bracket_match.group(1)
-                    idx = int(bracket_match.group(2))
-                    base_val = inputs.get(base_name)
-                    if isinstance(base_val, (list, tuple)) and idx < len(base_val):
-                        return base_val[idx]
-                    return None
-                return inputs.get(name)
-
-            # Namespace-qualified lookups
-            if key.startswith("inputs."):
-                name = key[7:]
-                val = _resolve(name)
-                formatted = cls._format_value(val)
-                if isinstance(formatted, list):
-                    list_expansion = formatted
-                    return match.group(0)  # placeholder replaced later
-                return formatted
-
-            if key.startswith("params."):
-                name = key[7:]
-                val = _resolve(name)
-                formatted = cls._format_value(val)
-                if isinstance(formatted, list):
-                    list_expansion = formatted
+            def _substitute(match: re.Match[str], token: str = token) -> str:
+                is_placeholder, value = _placeholder_value(match, inputs)
+                if not is_placeholder:
                     return match.group(0)
-                return formatted
+                if value is None or isinstance(value, (list, tuple)):
+                    problem = "has no value" if value is None else "is a list"
+                    raise NodeConfigError(
+                        f"{cls.NODE_ID}: parameter '{match.group(2)}' {problem}, but the command "
+                        f"template embeds it in {token!r}, which takes exactly one value"
+                    )
+                return _format_scalar(value)
 
-            # Direct lookups
-            if key in ("output", "output_dir"):
-                return str(inputs.get("output", inputs.get("output_dir", ".")))
-
-            if key == "threads":
-                return str(inputs.get("threads", inputs.get("params.threads", 1)))
-
-            # Fallback: try direct input lookup (including bracket indexing)
-            val = _resolve(key)
-            if val is not None:
-                formatted = cls._format_value(val)
-                if isinstance(formatted, list):
-                    list_expansion = formatted
-                    return match.group(0)
-                return formatted
-
-            # Unknown placeholder - return as-is for shell variable substitution
-            return match.group(0)
-
-        rendered = pattern.sub(_replace, token)
-
-        # If a list value was expanded, the token must be a plain placeholder
-        # like "{inputs.reads}" — return the list directly so each element
-        # becomes its own subprocess argument.
-        if list_expansion is not None and rendered == token:
-            return list_expansion
-
-        if rendered == "":
-            return None
+            text = _PLACEHOLDER_RE.sub(_substitute, token)
+            if text:
+                rendered.append(text)
         return rendered
-
-    @classmethod
-    def _format_value(cls, value: Any) -> list[str] | str:
-        """Format a Python value for command-line use.
-
-        Args:
-            value: The value to format.
-
-        Returns:
-            String representation suitable for command-line, or a list of
-            strings for multi-value inputs (e.g. FASTQ file pairs).
-
-        Note:
-            We do NOT use shlex.quote() here because the rendered tokens are
-            passed directly to asyncio.create_subprocess_exec(), where each
-            list element is already a separate argument. Quoting would insert
-            literal quote characters into the argument strings.
-        """
-        if value is None:
-            return ""
-        if isinstance(value, bool):
-            return "true" if value else "false"
-        if isinstance(value, (list, tuple)):
-            return [str(v) for v in value]
-        if isinstance(value, Path):
-            return str(value)
-        return str(value)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        """Plan output paths and create output directories.
-
-        Args:
-            inputs: Input values.
-            output_dir: Base output directory.
-
-        Returns:
-            List of planned output paths.
-        """
-        output_dir = Path(output_dir)
-        node_out = output_dir / cls.NODE_ID
-        node_out.mkdir(parents=True, exist_ok=True)
-
-        paths: list[Path] = []
-        for i, ret_type in enumerate(cls.RETURN_TYPES):
-            name = cls.RETURN_NAMES[i] if i < len(cls.RETURN_NAMES) else f"output_{i}"
-            ext = file_extension_for(ret_type)
-            paths.append(node_out / f"{name}{ext}")
+        """Plan output paths and create the node's output directory."""
+        paths = super().PLAN_OUTPUTS(inputs, output_dir)
+        (Path(output_dir) / cls.NODE_ID).mkdir(parents=True, exist_ok=True)
         return paths
 
     @classmethod
@@ -344,18 +328,11 @@ class CommandNode(BaseNode):
                 from bionodulo.execution import reference_cache as _refcache
 
                 if _refcache.cache_enabled():
-                    staged = _refcache.stage(ref_id)
-                    if staged is not None:
-                        # Populate node_out with the staged reference contents.
-                        node_out.mkdir(parents=True, exist_ok=True)
-                        for item in Path(staged).iterdir():
-                            dst = node_out / item.name
-                            if not dst.exists():
-                                if item.is_dir():
-                                    shutil.copytree(item, dst)
-                                else:
-                                    shutil.copy2(item, dst)
-                                staged_paths.append(dst)
+                    # Download, unpack and copy of a multi-GB index: off the loop,
+                    # so concurrently running branches keep making progress.
+                    created = await asyncio.to_thread(_stage_cached_reference, _refcache, ref_id, node_out)
+                    if created is not None:
+                        staged_paths = created
                         staged_from_cache = True
                         logger.info(
                             "[%s] reference cache HIT %s — skipping build",
@@ -389,14 +366,7 @@ class CommandNode(BaseNode):
                         "[%s] cached reference %s is unusable (%s); rebuilding",
                         self.__class__.NODE_ID, ref_id, exc,
                     )
-                    for path in staged_paths:
-                        try:
-                            if path.is_dir():
-                                shutil.rmtree(path, ignore_errors=True)
-                            else:
-                                path.unlink(missing_ok=True)
-                        except OSError:
-                            pass
+                    await asyncio.to_thread(_remove_paths, staged_paths)
                     staged_paths = []
                     staged_from_cache = False
             stdout_output_index = self.__class__.STDOUT_OUTPUT_INDEX
@@ -449,9 +419,7 @@ class CommandNode(BaseNode):
             # needs its tarball fetched and put on PATH; without this the tool is
             # simply absent and the run dies as exit 127, naming nothing. Raises on
             # failure rather than letting that happen.
-            from bionodulo.execution.external_binary import env_with_binary
-
-            node_env = env_with_binary(self.__class__, self.__class__.ENV_VARS or None)
+            node_env = await asyncio.to_thread(_node_env, self.__class__)
 
             self.__class__.PREPARE_EXECUTION(kwargs, prepare_outputs)
 
@@ -466,6 +434,9 @@ class CommandNode(BaseNode):
             if getattr(self.__class__, "SHELL", False) and isinstance(cmd, list):
                 cmd = _shell_join(cmd)
 
+            cwd = self.__class__.WORKING_DIR or (
+                str(node_out) if self.__class__.RUN_IN_NODE_OUTPUT_DIR else output_dir
+            )
             if staged_from_cache:
                 # Reference restored from the shared cache — skip the build.
                 logger.info("[%s] using cached reference; skipping command",
@@ -476,13 +447,7 @@ class CommandNode(BaseNode):
 
                 # Execute via context if available
                 if context is not None and hasattr(context, "run_command"):
-                    command_kwargs: dict[str, Any] = {
-                        "env": node_env,
-                        "cwd": (
-                            self.__class__.WORKING_DIR
-                            or (str(node_out) if self.__class__.RUN_IN_NODE_OUTPUT_DIR else output_dir)
-                        ),
-                    }
+                    command_kwargs: dict[str, Any] = {"env": node_env, "cwd": cwd}
                     if stdout_path is not None:
                         command_kwargs["stdout_path"] = stdout_path
                     if stderr_path is not None:
@@ -495,10 +460,7 @@ class CommandNode(BaseNode):
                     result = await run_subprocess(
                         cmd,
                         env=node_env,
-                        cwd=(
-                            self.__class__.WORKING_DIR
-                            or (str(node_out) if self.__class__.RUN_IN_NODE_OUTPUT_DIR else output_dir)
-                        ),
+                        cwd=cwd,
                         stdout_path=(
                             stdout_path
                             if stdout_path is not None
@@ -544,7 +506,7 @@ class CommandNode(BaseNode):
                     from bionodulo.execution import reference_cache as _refcache
 
                     if _refcache.cache_enabled():
-                        _refcache.publish(ref_id, node_out)
+                        await asyncio.to_thread(_publish_reference, _refcache, ref_id, node_out)
                 except Exception as exc:  # noqa: BLE001 — publish is best-effort
                     logger.info("[%s] reference cache publish skipped: %s",
                                 self.__class__.NODE_ID, exc)
