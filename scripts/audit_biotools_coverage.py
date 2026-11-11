@@ -38,11 +38,6 @@ def declared_links(root: Path) -> dict[str, str]:
     declared = {node: entry["biotoolsID"].lower() for node, entry in links.items()
                 if entry.get("found") and entry.get("biotoolsID")}
     declared.update({node: accession.lower() for node, accession in EXPLICIT_IDS.items()})
-    typed = read_json(root / "bionodulo/nodes/generated/catalog.ui.json")["nodes"]
-    for node in typed.values():
-        identity = node["identity"]
-        if identity.get("tool_id"):
-            declared[identity["machine_id"]] = identity["tool_id"].lower()
     return declared
 
 
@@ -57,7 +52,6 @@ def audit(snapshot_dir: Path, output_dir: Path, *, root: Path = ROOT, check_impo
     metadata_path = root / "bionodulo/nodes/node_metadata.json"
     metadata = read_json(metadata_path)
     node_index = read_json(index_path)
-    operational = read_json(root / "bionodulo/nodes/generated/catalog.operational.json")
     declared = declared_links(root)
     candidate_terms = defaultdict(set)
     declared_by_tool = defaultdict(list)
@@ -81,7 +75,6 @@ def audit(snapshot_dir: Path, output_dir: Path, *, root: Path = ROOT, check_impo
             "visual_only": bool(meta.get("visual_only")),
             "requires_external_tools": bool(meta.get("requires_external_tools")),
             "required_executables": commands, "executables_on_audit_host_PATH": available,
-            "verification_status": operational["nodes"].get(node, {}).get("verification_status", "unknown"),
             "scientific_validation": "not_established_by_catalog_audit",
         })
     importability = None
@@ -181,7 +174,6 @@ def audit(snapshot_dir: Path, output_dir: Path, *, root: Path = ROOT, check_impo
         "registry_tool_types_nonexclusive": dict(types.most_common()),
         "duplicate_registry_names_distinct_accessions": {n: ids for n, ids in names.items() if len(ids) > 1},
         "normalized_node_id_collision_candidates": {n: ids for n, ids in aliases.items() if len(ids) > 1},
-        "operational_catalog_summary": operational.get("summary"),
         "importability_verified_this_audit": importability,
         "host_PATH_node_dependency_checks": {
             "nodes_declaring_executables": sum(bool(row["required_executables"]) for row in inventory),

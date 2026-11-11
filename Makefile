@@ -17,8 +17,9 @@ install: ## Install python (dev) + web dependencies
 	$(PY) -m pip install -e ".[dev]"
 	cd $(WEB) && npm ci
 
-catalog: ## Regenerate node index/metadata
+catalog: ## Regenerate node index/metadata and the catalog lock
 	$(PY) scripts/gen_node_index.py
+	$(PY) scripts/compile_catalog.py
 
 dev: ## Run the backend on 8765 and Vite on 5173
 	@set -eu; \

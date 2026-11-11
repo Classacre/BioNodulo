@@ -268,7 +268,7 @@ def priority_score(record: dict, types: set[str], labels: set[str], annotated: d
 
 
 def declared_links(root: Path) -> dict[str, str]:
-    """node_id -> accession, from checked-in generated links plus typed specs."""
+    """node_id -> accession, from checked-in generated links plus explicit ids."""
     declared: dict[str, str] = {}
     links_path = root / "bionodulo/nodes/generated/biotools_links.json"
     if links_path.is_file():
@@ -281,13 +281,6 @@ def declared_links(root: Path) -> dict[str, str]:
         EXPLICIT_IDS = {}
     for node, accession in EXPLICIT_IDS.items():
         declared[node] = str(accession).lower()
-    ui_path = root / "bionodulo/nodes/generated/catalog.ui.json"
-    if ui_path.is_file():
-        for node in read_json(ui_path).get("nodes", {}).values():
-            tool_id = (node.get("identity") or {}).get("tool_id")
-            machine_id = (node.get("identity") or {}).get("machine_id")
-            if tool_id and machine_id:
-                declared[machine_id] = str(tool_id).lower()
     return declared
 
 
@@ -411,8 +404,8 @@ def build(snapshot_dir: Path, output_dir: Path, cohort_size: int, root: Path = R
             if reconciliation == "existing_exact":
                 state = "reference_only"
                 next_action = (
-                    "Covered by an existing builtin. That builtin is evidence_pending in the "
-                    "operational catalog, so no executable admission is claimed here."
+                    "Covered by an existing builtin. Its run evidence is not part of this "
+                    "ledger, so no executable admission is claimed here."
                 )
             elif not types_list:
                 state = "reference_only"

@@ -140,19 +140,6 @@ if _inv_path.is_file():
     _WINDOWS_SKIP_TESTS.update(_inv.WINDOWS_SKIP_TESTS)
 
 
-# Modules to skip entirely when an optional import is unavailable (the
-
-# system `scripts` package can shadow the repo's scripts/ directory on some
-# Python installs, pulling in gguf → sentencepiece, which is not installed).
-try:
-    import scripts.build_catalog_ledger  # noqa: F401
-except ImportError:
-    # Handled by tests/catalog/conftest.py (collect_ignore_glob is
-    # directory-scoped: it only works from the conftest in the same
-    # directory as the module being ignored).
-    pass
-
-
 def pytest_collection_modifyitems(items: list) -> None:
     """Skip Windows-incompatible tests without editing any test file."""
     if not _IS_WINDOWS:
