@@ -2671,8 +2671,6 @@ const en = {
     cardShape: 'Card Shape',
     groupSelected: 'Group Selected',
     createSubgraph: 'Create Subgraph',
-    saveSubgraphToLibrary: 'Save Subgraph to Library',
-    promoteWidgetsToParent: 'Promote Widgets to Parent',
     saveParamsAsPreset: 'Save Params as Preset...',
     applyPreset: 'Apply Preset...',
     executeSelected: 'Execute Selected',

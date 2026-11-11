@@ -2677,8 +2677,6 @@ const es = {
     cardShape: 'Forma de tarjeta',
     groupSelected: 'Agrupar seleccionados',
     createSubgraph: 'Crear subgrafo',
-    saveSubgraphToLibrary: 'Guardar subgrafo en biblioteca',
-    promoteWidgetsToParent: 'Promover widgets al padre',
     saveParamsAsPreset: 'Guardar parametros como preset...',
     applyPreset: 'Aplicar preset...',
     executeSelected: 'Ejecutar seleccionados',
