@@ -2,7 +2,8 @@ from fastapi.testclient import TestClient
 from server import create_app
 
 
-def test_loopback_and_cloud_allowed(monkeypatch):
+def test_loopback_and_cloud_allowed(monkeypatch, tmp_path):
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
     monkeypatch.setenv("BIONODULO_CORS_ORIGINS", "https://cloud.bionodulo.com")
     monkeypatch.setenv("BIONODULO_CORS_ALLOW_LOOPBACK", "1")
     app = create_app()
