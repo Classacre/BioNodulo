@@ -1,31 +1,12 @@
-import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { catalog as objectInfo, expect, test } from './fixtures';
 
 // Exercise the shipped catalog, not a curated demo list. Only surrounding host
 // services are stubbed; this suite does not claim external-tool execution.
-const objectInfo = JSON.parse(readFileSync(resolve(process.cwd(), '../bionodulo/nodes/node_metadata.json'), 'utf8'));
 const catalogSize = Object.keys(objectInfo).length;
-const categoryCount = new Set(Object.values(objectInfo).map((meta: any) => meta.category)).size;
-test.beforeEach(async ({ context, page }) => {
-  await context.addInitScript(() => {
-    localStorage.setItem('bionodulo.language', 'en');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true,
-      'bionodulo.getting_started.show_on_startup': false,
-    }));
-  });
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const url = new URL(route.request().url());
-    let body: unknown = {};
-    if (url.pathname.endsWith('/object_info')) body = objectInfo;
-    if (url.pathname.endsWith('/config')) body = { cloudMode: false, editorMode: false };
-    if (url.pathname.endsWith('/host_status')) body = { ready: true };
-    if (url.pathname.endsWith('/workflow/validate')) body = { valid: true, errors: [] };
-    if (url.pathname.endsWith('/registry/nodes')) body = { schema_version: 1, total: 34248 };
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+const categoryCount = new Set(Object.values(objectInfo).map(meta => meta.category)).size;
+test.beforeEach(async ({ editorHost, page }) => {
+  await editorHost.open();
   await page.locator('nav.left-rail').getByRole('button', { name: /^Nodes/ }).click();
   await page.getByRole('button', { name: 'Open Tool Atlas' }).click();
 });
@@ -111,7 +92,7 @@ test('paginates, filters, and keeps the graph usable on a narrow screen', async 
   await atlas.locator('.atlas-library').getByRole('button', { name: 'Next', exact: true }).click();
   await expect(atlas.locator('.atlas-library .atlas-pagination')).toContainText('2 /');
   await atlas.locator('.atlas-library select').selectOption('samtools');
-  await expect(atlas.locator('.atlas-list-count')).toContainText(String(Object.values(objectInfo).filter((meta: any) => meta.category === 'samtools').length));
+  await expect(atlas.locator('.atlas-list-count')).toContainText(String(Object.values(objectInfo).filter(meta => meta.category === 'samtools').length));
   await atlas.getByRole('searchbox').fill('samtools_sort');
   await atlas.locator('.atlas-result').filter({ hasText: 'samtools_sort' }).click();
   await atlas.locator('.atlas-graph').scrollIntoViewIfNeeded();
