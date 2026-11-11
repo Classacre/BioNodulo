@@ -1,8 +1,8 @@
 # Assistant harness
 
-The assistant uses an explicit asynchronous turn driver, replacing the former
-two-node LangGraph loop. BioNodulo retains its Python tool registry, editor
-isolation rules, provider adapters, and user-approved workflow proposals.
+The assistant uses an explicit asynchronous turn driver. BioNodulo retains its
+Python tool registry, editor isolation rules, provider adapters, and
+user-approved workflow proposals.
 
 ## Design references
 
@@ -53,7 +53,7 @@ comments indicate an open connection, not completed model or tool work.
 
 ## Bounded execution and failure handling
 
-- Default 12 tool rounds; orchestrators may request up to 40.
+- Default 12 tool rounds; a caller may raise the limit to at most 40.
 - Model request: 90 seconds; individual tool: 45 seconds; entire turn: 240 seconds.
 - Three identical failing calls stop the turn rather than loop indefinitely.
 - Malformed arguments, unavailable tools, nested domain errors, empty replies,
@@ -78,8 +78,7 @@ token valid for the bounded turn so later model requests do not reuse a
 The cloud editor uses Lambda Web Adapter with `AWS_LWA_INVOKE_MODE=response_stream`
 and an IAM-authenticated Function URL in `RESPONSE_STREAM` mode. Lambda and
 website route budgets are 300 seconds. The website forwards cancellation and
-streams the body without buffering it. The legacy Mangum entrypoint remains
-available for buffered integrations; it does not supply live SSE delivery.
+streams the body without buffering it.
 
 The free-provider proxy has an 85-second total budget and bounded individual
 attempts. Provider-specific authentication/model failures may fall through to
