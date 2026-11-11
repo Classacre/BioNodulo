@@ -7,12 +7,19 @@ per-user JSON settings, and directory management.
 from __future__ import annotations
 
 import json
+import logging
 import os
-from dataclasses import asdict, dataclass, field
+import tempfile
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 import yaml
+
+from bionodulo.core.workspace import resolve_workspace_root
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_REGISTRIES: dict[str, str] = {
     "bioconda": "https://api.anaconda.org/packages/bioconda/",
@@ -20,14 +27,14 @@ _DEFAULT_REGISTRIES: dict[str, str] = {
     "biocontainers": "https://api.biocontainers.pro/ga4gh/trs/v2/",
 }
 
+_CONFIG_FILE_NAMES = ("bionodulo.yaml", "bionodulo.yml", "bionodulo.json")
+
 
 @dataclass
 class ExecutionSettings:
     """Execution-specific configuration."""
 
     max_workers: int = 4
-    cache_enabled: bool = True
-    cache_ttl_seconds: int = 86400
     env_isolation: str = "auto"
     timeout_seconds: int = 3600
     # How node input files are fingerprinted for the result cache:
@@ -48,9 +55,14 @@ class ExecutionSettings:
 _TRUE_FLAGS = ("1", "true", "yes", "on")
 
 
+def env_flag(name: str) -> bool:
+    """Whether the environment variable *name* is set to 1, true, yes or on."""
+    return os.environ.get(name, "").strip().lower() in _TRUE_FLAGS
+
+
 def editor_mode_from_env() -> bool:
     """Whether this process is the shared editor backend (``BIONODULO_EDITOR_MODE``)."""
-    return os.environ.get("BIONODULO_EDITOR_MODE", "").strip().lower() in _TRUE_FLAGS
+    return env_flag("BIONODULO_EDITOR_MODE")
 
 
 @dataclass
@@ -127,139 +139,105 @@ class CloudSettings:
 class Settings:
     """BioNodulo core settings loaded from config file and environment."""
 
-    project_root: Path = field(default_factory=lambda: Path.cwd())
-    runs_dir: Path = field(default_factory=lambda: Path("runs"))
+    project_root: Path = field(default_factory=resolve_workspace_root)
     cache_dir: Path = field(default_factory=lambda: Path("cache"))
     custom_nodes_dir: Path = field(default_factory=lambda: Path("custom_nodes"))
-    env_root: Path = field(default_factory=lambda: Path("environments"))
-    data_roots: list[Path] = field(default_factory=list)
     tool_paths: dict[str, str] = field(default_factory=dict)
     registries: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_REGISTRIES))
     api_secrets: dict[str, str] = field(default_factory=dict)
     execution: ExecutionSettings = field(default_factory=ExecutionSettings)
-    env_isolation_default: bool = True
     settings_file: Path = field(default_factory=lambda: Path("bionodulo.settings.json"))
 
     def __post_init__(self) -> None:
         self.project_root = Path(self.project_root)
-        self.runs_dir = Path(self.runs_dir)
         self.cache_dir = Path(self.cache_dir)
         self.custom_nodes_dir = Path(self.custom_nodes_dir)
-        self.data_roots = [Path(p) for p in self.data_roots]
         self.settings_file = Path(self.settings_file)
 
-        if not self.runs_dir.is_absolute():
-            self.runs_dir = self.project_root / self.runs_dir
         if not self.cache_dir.is_absolute():
             self.cache_dir = self.project_root / self.cache_dir
         if not self.custom_nodes_dir.is_absolute():
             self.custom_nodes_dir = self.project_root / self.custom_nodes_dir
-        if not self.env_root.is_absolute():
-            self.env_root = self.project_root / self.env_root
         if not self.settings_file.is_absolute():
             self.settings_file = self.project_root / self.settings_file
-        self.data_roots = [
-            p if p.is_absolute() else self.project_root / p
-            for p in self.data_roots
-        ]
+
+    @property
+    def runs_dir(self) -> Path:
+        """Where runs are stored. The run store and the executor always use this place."""
+        return self.project_root / "runs"
 
     @classmethod
-    def from_env(cls) -> Settings:
-        project_root = Path(os.environ.get("BIONODULO_ROOT", Path.cwd())).resolve()
+    def from_env(cls, workspace_root: Path | None = None) -> Settings:
+        """Settings from the workspace config file, overridden by environment variables.
 
-        config_file = os.environ.get("BIONODULO_CONFIG")
-        if config_file:
-            config_path = Path(config_file)
-        else:
-            config_path = project_root / "bionodulo.yaml"
-            if not config_path.exists():
-                config_path = project_root / "bionodulo.yml"
-            if not config_path.exists():
-                config_path = project_root / "bionodulo.json"
+        The config file is ``$BIONODULO_CONFIG``, else the first of
+        bionodulo.yaml, bionodulo.yml and bionodulo.json in the workspace root
+        (*workspace_root*, by default :func:`resolve_workspace_root`).
+        ``BIONODULO_<FIELD>`` and ``BIONODULO_<FIELD>__<KEY>`` variables
+        override it key by key, for example
+        ``BIONODULO_EXECUTION__MAX_WORKERS=8``. Values are converted to the
+        type of the field they set; unknown keys and values that do not fit are
+        logged and ignored.
+        """
+        project_root = Path(workspace_root or resolve_workspace_root()).resolve()
 
-        config_data: dict[str, Any] = {}
-        if config_path.exists():
+        config_data: Any = {}
+        config_path = _config_path(project_root)
+        if config_path is not None:
             config_data = load_config(config_path)
+        if not isinstance(config_data, dict):
+            logger.warning("Ignoring %s: the config file must hold a mapping of settings", config_path)
+            config_data = {}
 
-        env_overrides = _collect_env_overrides()
-        config_data.update(env_overrides)
-
-        if "project_root" in config_data:
-            project_root = Path(config_data["project_root"]).resolve()
-
-        exec_data = config_data.pop("execution", {})
-        execution = ExecutionSettings(**exec_data)
-
-        data_roots_raw = config_data.pop("data_roots", [])
-        data_roots = [Path(p) for p in data_roots_raw] if data_roots_raw else []
-
-        runs_dir = Path(config_data.pop("runs_dir", "runs"))
-        cache_dir = Path(config_data.pop("cache_dir", "cache"))
-        custom_nodes_dir = Path(config_data.pop("custom_nodes_dir", "custom_nodes"))
-        env_root = Path(config_data.pop("env_root", "environments"))
-        settings_file = Path(
-            config_data.pop("settings_file", str(project_root / "bionodulo.settings.json"))
-        )
-        tool_paths = config_data.pop("tool_paths", {})
-        registries = config_data.pop("registries", dict(_DEFAULT_REGISTRIES))
-        api_secrets = config_data.pop("api_secrets", {})
-        env_isolation_default = config_data.pop(
-            "env_isolation_default",
-            os.environ.get("BIONODULO_ENV_ISOLATION", "1").lower() not in ("0", "false", "no"),
-        )
-
-        return cls(
-            project_root=project_root,
-            runs_dir=runs_dir,
-            cache_dir=cache_dir,
-            custom_nodes_dir=custom_nodes_dir,
-            env_root=env_root,
-            data_roots=data_roots,
-            tool_paths=tool_paths,
-            registries=registries,
-            api_secrets=api_secrets,
-            execution=execution,
-            env_isolation_default=env_isolation_default,
-            settings_file=settings_file,
-        )
+        merged = _deep_merge(config_data, _collect_env_overrides())
+        values = _typed_fields(cls, merged, "")
+        values["project_root"] = Path(values.get("project_root", project_root)).resolve()
+        return cls(**values)
 
     def ensure_directories(self) -> None:
         self.project_root.mkdir(parents=True, exist_ok=True)
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.custom_nodes_dir.mkdir(parents=True, exist_ok=True)
-        self.env_root.mkdir(parents=True, exist_ok=True)
-        for dr in self.data_roots:
-            dr.mkdir(parents=True, exist_ok=True)
-
-    def as_effective_config(self) -> dict[str, Any]:
-        def _convert(obj: Any) -> Any:
-            if isinstance(obj, Path):
-                return str(obj)
-            if isinstance(obj, dict):
-                return {k: _convert(v) for k, v in obj.items()}
-            if isinstance(obj, list):
-                return [_convert(i) for i in obj]
-            return obj
-
-        result = _convert(asdict(self))
-        if "api_secrets" in result:
-            result["api_secrets"] = {k: "***" for k in result["api_secrets"]}
-        return result
 
     def effective_dump(self) -> dict[str, Any]:
-        """Resolved settings as a JSON-safe dict with secret-like values redacted.
+        """Resolved settings as a JSON-safe dict with secrets masked.
 
-        Used by ``main.py --dump-config`` and safe to print: values under keys
-        matching the shared secret-key heuristics (token/secret/password/key/
-        credential) are masked with the standard redaction marker.
+        Every ``api_secrets`` value is masked, and so is any value under a key
+        that looks secret (token/secret/password/key/credential). Used by
+        ``bionodulo --dump-config`` and ``GET /api/config/effective``.
         """
-        from bionodulo.core.credentials import redact_tree
+        from bionodulo.core.credentials import REDACTED, redact_tree
 
-        return redact_tree(self.as_effective_config())
+        result = _jsonable(asdict(self))
+        result["runs_dir"] = str(self.runs_dir)
+        result["api_secrets"] = {key: REDACTED for key in result["api_secrets"]}
+        return redact_tree(result)
 
 
-def load_config(path: Path) -> dict[str, Any]:
+def _jsonable(obj: Any) -> Any:
+    if isinstance(obj, Path):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {k: _jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_jsonable(i) for i in obj]
+    return obj
+
+
+def _config_path(project_root: Path) -> Path | None:
+    configured = os.environ.get("BIONODULO_CONFIG")
+    if configured:
+        path = Path(configured)
+        return path if path.exists() else None
+    for name in _CONFIG_FILE_NAMES:
+        candidate = project_root / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def load_config(path: Path) -> Any:
     if not path.exists():
         return {}
     content = path.read_text(encoding="utf-8")
@@ -275,72 +253,111 @@ def load_config(path: Path) -> dict[str, Any]:
 
 
 def _collect_env_overrides() -> dict[str, Any]:
+    """Raw string values of the BIONODULO_* variables that name a Settings field.
+
+    Other BIONODULO_* variables (ROOT, HOST, EDITOR_MODE, PROXY_SECRET, ...)
+    configure the process, not these settings, and are left out.
+    """
+    known = {f.name for f in fields(Settings) if f.init}
     overrides: dict[str, Any] = {}
     prefix = "BIONODULO_"
     for key, value in os.environ.items():
-        if key.startswith(prefix) and key != "BIONODULO_CONFIG":
-            stripped = key[len(prefix):].lower()
-            parts = stripped.split("__")
-            target = overrides
-            for part in parts[:-1]:
-                target.setdefault(part, {})
-                target = target[part]
-            target[parts[-1]] = _parse_env_value(value)
+        if not key.startswith(prefix):
+            continue
+        parts = key[len(prefix):].lower().split("__")
+        if parts[0] not in known or not all(parts):
+            continue
+        target = overrides
+        for part in parts[:-1]:
+            child = target.get(part)
+            if not isinstance(child, dict):
+                child = target[part] = {}
+            target = child
+        target[parts[-1]] = value
     return overrides
 
 
-def _parse_env_value(value: str) -> Any:
-    lower = value.lower()
-    if lower in ("true", "yes", "1"):
-        return True
-    if lower in ("false", "no", "0"):
-        return False
-    try:
-        return int(value)
-    except ValueError:
-        pass
-    try:
-        return float(value)
-    except ValueError:
-        pass
-    if value.startswith("[") or value.startswith("{"):
+def _deep_merge(base: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in overrides.items():
+        current = merged.get(key)
+        if isinstance(current, Mapping) and isinstance(value, Mapping):
+            merged[key] = _deep_merge(current, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _typed_fields(cls: type, data: Mapping[str, Any], prefix: str) -> dict[str, Any]:
+    """Constructor arguments for dataclass *cls*, each converted to its field type."""
+    hints = get_type_hints(cls)
+    known = {f.name for f in fields(cls) if f.init}
+    values: dict[str, Any] = {}
+    for key, value in data.items():
+        name = f"{prefix}{key}"
+        if key not in known:
+            logger.warning("Ignoring unknown setting %r", name)
+            continue
+        if value is None:
+            continue
+        hint = hints[key]
         try:
-            return json.loads(value)
-        except json.JSONDecodeError:
-            pass
-    return value
+            if isinstance(hint, type) and is_dataclass(hint):
+                if not isinstance(value, Mapping):
+                    raise ValueError("expected a mapping of settings")
+                values[key] = hint(**_typed_fields(hint, value, f"{name}."))
+            else:
+                values[key] = _coerce(value, hint)
+        except ValueError as exc:
+            logger.warning("Ignoring setting %r: %s", name, exc)
+    return values
+
+
+def _coerce(value: Any, hint: Any) -> Any:
+    """Convert a config-file or environment value to *hint*.
+
+    Errors never quote the value, which may be a secret.
+    """
+    if hint is int:
+        if isinstance(value, bool):
+            raise ValueError("expected a whole number")
+        if isinstance(value, int):
+            return value
+        try:
+            return int(str(value).strip())
+        except ValueError:
+            raise ValueError("expected a whole number") from None
+    if hint is Path:
+        if not isinstance(value, (str, Path)):
+            raise ValueError("expected a path")
+        return Path(value)
+    if hint is str or get_origin(hint) is Literal:
+        if isinstance(value, (Mapping, list)):
+            raise ValueError("expected a single value")
+        return str(value)
+    if get_origin(hint) is dict and get_args(hint) == (str, str):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                raise ValueError("expected a mapping or a JSON object") from None
+        if not isinstance(value, Mapping):
+            raise ValueError("expected a mapping")
+        return {str(k): str(v) for k, v in value.items() if v is not None}
+    raise ValueError(f"unsupported setting type {hint!r}")
 
 
 class SettingsManager:
-    """Per-user JSON settings file manager."""
+    """Per-user JSON settings file manager.
+
+    The editor keeps its own defaults for interface settings. The defaults
+    here are only the settings the backend itself reads.
+    """
 
     def __init__(self, settings_file: Path, *, persistent: bool = True) -> None:
         self._settings_file = settings_file
         self._persistent = persistent
         self._defaults: dict[str, Any] = {
-            "theme": "dark",
-            "locale": "en",
-            "auto_save": True,
-            "auto_save_interval": 30,
-            "show_preview": True,
-            "snap_to_grid": True,
-            "grid_size": 20,
-            "confirm_delete": True,
-            "default_workflow_directory": "",
-            "file_browser_sort": "name",
-            "node_library_sort": "category",
-            "console_log_level": "info",
-            "max_concurrent_runs": 4,
-            "default_env_isolation": True,
-            "cache_enabled": True,
-            "bionodulo.theme": "system",
-            "bionodulo.snapToGrid": False,
-            "bionodulo.showMinimap": True,
-            "bionodulo.linksHidden": False,
-            "bionodulo.viewportLocked": False,
-            "bionodulo.canvas.inlinePreviews": True,
-            "bionodulo.canvas.autoArrangePreviews": True,
-            "bionodulo.cacheEnabled": True,
             "bionodulo.llm.provider": "openai",
             "bionodulo.llm.model": "gpt-4.1-mini",
             "bionodulo.llm.baseUrl": "",
@@ -357,33 +374,20 @@ class SettingsManager:
             "bionodulo.hpc.cpus_per_task": 4,
             "bionodulo.hpc.mem_per_cpu": "4G",
             "bionodulo.collab.enabled": False,
-            "bionodulo.collab.presence": True,
-            "bionodulo.getting_started.show_on_startup": True,
-            "bionodulo.getting_started.dismissed": False,
-            "editor_settings": {
-                "font_size": 14,
-                "line_numbers": True,
-                "word_wrap": True,
-                "tab_size": 4,
-            },
         }
         self._settings: dict[str, Any] = {}
         if persistent:
             self._load()
-        else:
-            self._settings = dict(self._defaults)
 
     def _load(self) -> None:
-        if self._settings_file.exists():
-            try:
-                content = self._settings_file.read_text(encoding="utf-8")
-                loaded = json.loads(content)
-                if isinstance(loaded, dict):
-                    self._settings = self._flatten_app_settings(loaded)
-            except (json.JSONDecodeError, OSError):
-                self._settings = dict(self._defaults)
-        else:
-            self._settings = dict(self._defaults)
+        if not self._settings_file.exists():
+            return
+        try:
+            loaded = json.loads(self._settings_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return
+        if isinstance(loaded, dict):
+            self._settings = self._flatten_app_settings(loaded)
 
     @staticmethod
     def _flatten_app_settings(settings: dict[str, Any]) -> dict[str, Any]:
@@ -412,26 +416,28 @@ class SettingsManager:
     def _save(self) -> None:
         if not self._persistent:
             return
-        self._settings_file.parent.mkdir(parents=True, exist_ok=True)
-        self._settings_file.write_text(
-            json.dumps(self._settings, indent=2, sort_keys=True, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        # The file holds provider API keys. Writing it in place and crashing
+        # half way would leave invalid JSON, which _load treats as "no
+        # settings": write a sibling file and swap it in.
+        directory = self._settings_file.parent
+        directory.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(self._settings, indent=2, sort_keys=True, ensure_ascii=False)
+        fd, temp_name = tempfile.mkstemp(dir=directory, prefix=f".{self._settings_file.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+            os.replace(temp_name, self._settings_file)
+        except BaseException:
+            try:
+                os.unlink(temp_name)
+            except FileNotFoundError:
+                pass
+            raise
 
     def get(self, key: str, default: Any = None) -> Any:
         if key in self._settings:
             return self._settings[key]
-        default = self._defaults.get(key, default)
-        if "." in key:
-            parts = key.split(".")
-            target = self._settings
-            for part in parts:
-                if isinstance(target, dict) and part in target:
-                    target = target[part]
-                else:
-                    return self._settings.get(key, default)
-            return target
-        return self._settings.get(key, default)
+        return self._defaults.get(key, default)
 
     def get_all(self) -> dict[str, Any]:
         merged = dict(self._defaults)
@@ -439,18 +445,7 @@ class SettingsManager:
         return merged
 
     def set(self, key: str, value: Any) -> None:
-        if key.startswith("bionodulo."):
-            self._settings[key] = value
-        elif "." in key:
-            parts = key.split(".")
-            target = self._settings
-            for part in parts[:-1]:
-                if part not in target or not isinstance(target[part], dict):
-                    target[part] = {}
-                target = target[part]
-            target[parts[-1]] = value
-        else:
-            self._settings[key] = value
+        self._settings[key] = value
         self._save()
 
     def set_many(self, settings: dict[str, Any]) -> None:
@@ -460,10 +455,6 @@ class SettingsManager:
     def reset(self, key: str) -> None:
         if key in self._settings:
             del self._settings[key]
-        self._save()
-
-    def reset_all(self) -> None:
-        self._settings = dict(self._defaults)
         self._save()
 
     @property

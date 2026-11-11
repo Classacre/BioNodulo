@@ -1,69 +1,43 @@
-# BioNodulo Configuration File
-# Copy this to bionodulo.yaml and customize for your environment.
+# BioNodulo configuration file
+#
+# BioNodulo reads bionodulo.yaml (or bionodulo.yml / bionodulo.json) from the
+# workspace root: the --project-root folder, BIONODULO_ROOT, or by default the
+# "workspace" folder next to main.py. A copy in the repository root is NOT read.
+# A file elsewhere can be passed with --config <path> (or BIONODULO_CONFIG).
+#
+# Every key is optional. Unknown keys are reported in the log and ignored.
+# Environment variables override single keys, for example
+#   BIONODULO_EXECUTION__MAX_WORKERS=8
+#   BIONODULO_API_SECRETS__NCBI_API_KEY=...
+#
+# Choices made in the editor's Settings panel (assistant model and key,
+# collaboration, execution) are stored in bionodulo.settings.json instead.
+# Execution values saved there take precedence over this file at start-up.
 
-project_root: ./bionodulo_workspace
-runs_dir: ./runs
-cache_dir: ./cache
-custom_nodes_dir: ./custom_nodes
-data_roots: ["./data"]
+# Where workflows, runs and caches live. Defaults to the workspace root above.
+# A relative path is taken from the folder BioNodulo was started in.
+# project_root: /data/bionodulo
 
-# External tool paths (leave empty to use PATH)
-tool_paths:
-  bwa: /usr/bin/bwa
-  samtools: /usr/bin/samtools
-  fastqc: /usr/bin/fastqc
-  multiqc: /usr/bin/multiqc
-  gatk: /opt/gatk/gatk
-  bcftools: /usr/bin/bcftools
-  bowtie2: /usr/bin/bowtie2
-  minimap2: /usr/bin/minimap2
-  star: /usr/bin/STAR
-  hisat2: /usr/bin/hisat2
-  spades: /usr/bin/spades.py
-  megahit: /usr/bin/megahit
-  kraken2: /usr/bin/kraken2
-  macs2: /usr/bin/macs2
-  cellranger: /opt/cellranger/cellranger
+# Relative paths below are taken from project_root.
+cache_dir: cache
+custom_nodes_dir: custom_nodes
+# settings_file: bionodulo.settings.json
 
-# Conda/Mamba configuration
-conda:
-  executable: micromamba  # conda, mamba, or micromamba
-  channels: [bioconda, conda-forge]
-
-# Container configuration
-containers:
-  default_runtime: apptainer  # docker or apptainer
-  default_image: null
-
-# HPC configuration
-hpc:
-  enabled: false
-  backend: slurm  # slurm, pbs, sge
-  partition: normal
-  account: null
-  walltime: "01:00:00"
-  cpus_per_task: 4
-  mem_per_cpu: "4G"
-  modules: []
-  extra_args: ""
-
-# API configuration
-api:
-  host: "127.0.0.1"
-  port: 8000
-
-# LLM configuration
-llm:
-  provider: openai
-  model: gpt-4.1-mini
-  base_url: ""
-  api_key: ""
-  temperature: 0.2
-
-# Execution settings
 execution:
-  stop_on_error: true
-  max_parallel_jobs: 4
+  # Runs that execute at the same time, and tools that run at the same time
+  # within one run.
+  max_workers: 4
+  # Per-tool environments: auto, always or off.
+  env_isolation: auto
+  # Time limit in seconds for one CWL tool.
+  timeout_seconds: 3600
+  # How input files are fingerprinted for the result cache: fast (size and
+  # modification time), strong (sha256 of the contents) or off.
+  content_hashing: fast
+  # Runs cut off by a restart: manual (marked interrupted, you retry them) or
+  # auto_resume (resumed from their last checkpoint; queued runs start again).
+  on_interrupt: manual
 
-# Security
+# Secrets that tools can reference as credential://<name>. Keep this file
+# private if you put keys here.
 api_secrets: {}
