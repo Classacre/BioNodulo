@@ -76,8 +76,8 @@ describe('startup queue and history', () => {
 
   it('lists active runs first and skips history entries already in the queue', () => {
     const runs = runRecordsFromQueueAndHistory(
-      [record('active', 'running')],
-      [record('active', 'completed'), { ...record('done', 'completed'), workflow_name: 'Named' }],
+      { pending: [], running: [record('active', 'running')] },
+      { history: [record('active', 'completed'), { ...record('done', 'completed'), workflow_name: 'Named' }] },
       'Untitled',
     );
     expect(runs.map(item => [item.run_id, item.status, item.workflow_name])).toEqual([
@@ -88,9 +88,9 @@ describe('startup queue and history', () => {
   });
 
   it('drops a payload that fails validation instead of mapping it', () => {
-    expect(runRecordsFromQueueAndHistory({ not: 'a list' }, [record('done', 'completed')], 'Untitled').map(item => item.run_id))
+    expect(runRecordsFromQueueAndHistory({ not: 'a list' }, { history: [record('done', 'completed')] }, 'Untitled').map(item => item.run_id))
       .toEqual(['done']);
-    expect(runRecordsFromQueueAndHistory([{ status: 'running' }], null, 'Untitled')).toEqual([]);
+    expect(runRecordsFromQueueAndHistory({ running: [{ status: 'running' }] }, null, 'Untitled')).toEqual([]);
     expect(runRecordsFromQueueAndHistory(null, null, 'Untitled')).toEqual([]);
   });
 });

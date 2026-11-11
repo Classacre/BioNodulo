@@ -29,39 +29,22 @@ export const consoleVisibleAtom = atom(false);
 const FOCUS_MODE_KEY = 'bionodulo.focus_mode';
 const LEGACY_FOCUS_MODE_KEY = 'bionodulo.focusMode';
 
-function parseStoredBool(raw: string | null, fallback: boolean): boolean {
-  if (raw === null) return fallback;
-  if (raw === '1' || raw === 'true') return true;
-  if (raw === '0' || raw === 'false') return false;
+/** Builds before 2026-05-29 stored focus mode as "1"/"0" under
+ * bionodulo.focusMode. Copy that preference to the current key once (unless
+ * the current key already holds one), then drop the legacy key. */
+export function migrateLegacyFocusMode(): void {
   try {
-    return Boolean(JSON.parse(raw));
+    const legacy = localStorage.getItem(LEGACY_FOCUS_MODE_KEY);
+    if (legacy === null) return;
+    if (localStorage.getItem(FOCUS_MODE_KEY) === null) {
+      localStorage.setItem(FOCUS_MODE_KEY, JSON.stringify(legacy === '1' || legacy === 'true'));
+    }
+    localStorage.removeItem(LEGACY_FOCUS_MODE_KEY);
   } catch {
-    return fallback;
+    /* storage unavailable: focus mode simply starts off */
   }
 }
 
-// Focus mode is now stored under bionodulo.focus_mode, but older builds used
-// bionodulo.focusMode with "1"/"0" values. Read both so existing sessions keep
-// their preference, then write both while the transition is active.
-export const focusModeAtom = atomWithStorage<boolean>(FOCUS_MODE_KEY, false, {
-  getItem: (_key, initialValue) => {
-    try {
-      const raw = localStorage.getItem(FOCUS_MODE_KEY);
-      if (raw !== null) return parseStoredBool(raw, initialValue);
-      const legacyRaw = localStorage.getItem(LEGACY_FOCUS_MODE_KEY);
-      const migrated = parseStoredBool(legacyRaw, initialValue);
-      if (legacyRaw !== null) localStorage.setItem(FOCUS_MODE_KEY, String(migrated));
-      return migrated;
-    } catch {
-      return initialValue;
-    }
-  },
-  setItem: (_key, value) => {
-    localStorage.setItem(FOCUS_MODE_KEY, String(value));
-    localStorage.setItem(LEGACY_FOCUS_MODE_KEY, value ? '1' : '0');
-  },
-  removeItem: () => {
-    localStorage.removeItem(FOCUS_MODE_KEY);
-    localStorage.removeItem(LEGACY_FOCUS_MODE_KEY);
-  },
-});
+migrateLegacyFocusMode();
+
+export const focusModeAtom = atomWithStorage<boolean>(FOCUS_MODE_KEY, false);

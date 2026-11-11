@@ -38,14 +38,9 @@ function TransferRow({ t }: { t: Transfer }) {
           {t.status === 'active' && <span>{fmtBytes(t.loaded)} / {fmtBytes(t.total)} · {fmtSpeed(t.speedBps)}</span>}
           {t.status === 'done' && <span>{tr('transfers.done', { defaultValue: 'Done' })} · {fmtBytes(t.total)}</span>}
           {t.status === 'error' && <span className="bio-xfer-err">{t.error || tr('transfers.failed', { defaultValue: 'Failed' })}</span>}
-          {t.status === 'canceled' && <span>{tr('transfers.canceled', { defaultValue: 'Canceled' })}</span>}
         </div>
       </div>
-      {t.status === 'active' && t.abort ? (
-        <button className="bio-xfer-x" title={tr('transfers.cancel', { defaultValue: 'Cancel' })} onClick={() => t.abort?.()}><Icon name="close" size={12} /></button>
-      ) : (
-        <button className="bio-xfer-x" title={tr('common.close')} onClick={() => removeTransfer(t.id)}><Icon name="close" size={12} /></button>
-      )}
+      <button className="bio-xfer-x" title={tr('common.close')} onClick={() => removeTransfer(t.id)}><Icon name="close" size={12} /></button>
     </div>
   );
 }

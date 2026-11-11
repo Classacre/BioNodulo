@@ -415,7 +415,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   progress('doiFlow.stepPlan', 'Planning the pipeline…');
 
   const planned = recommended.map((rec, i) => {
-    const match = matchToolToNodeType(rec.name, rec.category, deps.objectInfo, rec.nodeType);
+    const match = matchToolToNodeType(rec.name, deps.objectInfo, rec.nodeType);
     const node: WorkflowNode = {
       id: slugify(rec.name, i),
       type: match.type,

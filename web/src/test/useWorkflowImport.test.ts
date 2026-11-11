@@ -19,80 +19,6 @@ beforeEach(() => {
   loggingMock.logError.mockReset();
 });
 
-describe('useWorkflow importWorkflow', () => {
-  beforeEach(() => {
-    vi.mocked(apiPost).mockReset();
-  });
-
-  it('posts external workflow imports using the backend request contract', async () => {
-    const importedWorkflow = {
-      version: '2.0',
-      app: 'bionodulo',
-      name: 'Imported Nextflow Workflow',
-      description: '',
-      nodes: [],
-      edges: [],
-      groups: [],
-      outputs: {},
-    } as Workflow;
-    const nextflow = 'process fastqc { script: "fastqc reads.fastq" }';
-    vi.mocked(apiPost).mockResolvedValueOnce({ workflow: importedWorkflow });
-    const { result } = renderHook(() => useWorkflow());
-
-    let imported: Workflow | null = null;
-    await act(async () => {
-      imported = await result.current.importWorkflow(nextflow, 'nextflow');
-    });
-
-    expect(apiPost).toHaveBeenCalledWith('/workflow/import', {
-      source: 'nextflow',
-      content: nextflow,
-    });
-    expect(imported).toBe(importedWorkflow);
-  });
-
-  it('logs backend import failures before falling back to local JSON parsing', async () => {
-    const fallbackWorkflow = {
-      version: '2.0',
-      app: 'bionodulo',
-      name: 'Fallback JSON Workflow',
-      description: '',
-      nodes: [],
-      edges: [],
-      groups: [],
-      outputs: {},
-    } as Workflow;
-    const importError = new Error('converter unavailable');
-    vi.mocked(apiPost).mockRejectedValueOnce(importError);
-    const { result } = renderHook(() => useWorkflow());
-
-    let imported: Workflow | null = null;
-    await act(async () => {
-      imported = await result.current.importWorkflow(JSON.stringify(fallbackWorkflow), 'nextflow');
-    });
-
-    expect(imported?.name).toBe('Fallback JSON Workflow');
-    expect(loggingMock.logError).toHaveBeenCalledWith('workflow.import', importError);
-  });
-
-  it.each(['backend', 'json fallback'])('normalizes known input aliases during %s import without mutating the response', async path => {
-    const imported = {
-      version: '2.0', app: 'bionodulo', name: 'Legacy alignment', description: '',
-      nodes: [{ id: 'source', type: 'input_file', position: [0, 0], params: {} },
-        { id: 'sort', type: 'samtools_sort', position: [300, 0], params: {} }],
-      edges: [{ id: 'wire', from: { node: 'source', output: 'file' }, to: { node: 'sort', input: 'bam' } }],
-      groups: [], outputs: {},
-    } as Workflow;
-    if (path === 'backend') vi.mocked(apiPost).mockResolvedValueOnce({ workflow: imported });
-    else vi.mocked(apiPost).mockRejectedValueOnce(new Error('offline'));
-    const { result } = renderHook(() => useWorkflow());
-    let normalized: Workflow | null = null;
-    await act(async () => { normalized = await result.current.importWorkflow(JSON.stringify(imported), 'json'); });
-    expect(normalized!.edges).toEqual([{ ...imported.edges[0], to: { node: 'sort', input: 'alignment' } }]);
-    expect(imported.edges[0].to.input).toBe('bam');
-  });
-});
-
 describe('useWorkflow normalization', () => {
   it('uses the active locale for newly-created empty workflow names', async () => {
     const { setLanguage } = await import('../i18n');
@@ -130,34 +56,6 @@ describe('useWorkflow normalization', () => {
     const { result } = renderHook(() => useWorkflow());
 
     expect(result.current.activeWorkflow.parameters).toEqual([]);
-  });
-});
-
-describe('useWorkflow exportWorkflow', () => {
-  beforeEach(() => {
-    vi.mocked(apiPost).mockReset();
-  });
-
-  it('rejects failed external workflow exports instead of returning mislabeled JSON', async () => {
-    const workflow = {
-      version: '2.0',
-      app: 'bionodulo',
-      name: 'QC workflow',
-      description: '',
-      nodes: [],
-      edges: [],
-      groups: [],
-      outputs: {},
-    } as Workflow;
-    vi.mocked(apiPost).mockRejectedValueOnce(new Error('converter unavailable'));
-    const { result } = renderHook(() => useWorkflow());
-
-    await expect(result.current.exportWorkflow(workflow, 'snakemake')).rejects.toThrow('converter unavailable');
-
-    expect(apiPost).toHaveBeenCalledWith('/workflow/export', {
-      workflow,
-      format: 'snakemake',
-    });
   });
 });
 

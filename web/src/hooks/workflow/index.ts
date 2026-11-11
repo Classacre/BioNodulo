@@ -1,5 +1,4 @@
-export { useAutoSave, type UseAutoSaveArgs, type UseAutoSaveResult } from './useAutoSave';
-export { useHistory, type HistorySnapshot, type UseHistoryOptions, type UseHistoryReturn, type Viewport } from './useHistory';
+export { useAutoSave, type UseAutoSaveArgs } from './useAutoSave';
 export { useQueueMode, type QueueMode, type UseQueueModeArgs, type UseQueueModeResult } from './useQueueMode';
 export { useWorkflow } from './useWorkflow';
 export { useDependencyInstall, installProgressMessage, type UseDependencyInstall } from './useDependencyInstall';

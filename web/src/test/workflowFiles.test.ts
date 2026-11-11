@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectLocalFilePaths, collectLocalInputArtifacts, baseName } from '../utils/workflowFiles';
+import { collectLocalInputArtifacts, baseName } from '../utils/workflowFiles';
 import type { NodeMetadata, ObjectInfo, Workflow } from '../types';
 
 function wf(nodes: Workflow['nodes']): Workflow {
@@ -19,14 +19,18 @@ function meta(
   };
 }
 
-describe('collectLocalFilePaths', () => {
+function inputPaths(...args: Parameters<typeof collectLocalInputArtifacts>): string[] {
+  return collectLocalInputArtifacts(...args).map(artifact => artifact.path);
+}
+
+describe('collectLocalInputArtifacts paths', () => {
   it('collects input_file paths and dedupes', () => {
     const w = wf([
       { id: 'a', type: 'input_file', position: [0, 0], params: { path: 'data/reads.fastq' } },
       { id: 'b', type: 'input_file', position: [0, 0], params: { path: 'data/reads.fastq' } },
       { id: 'c', type: 'input_file', position: [0, 0], params: { file: 'genome/ref.fa' } },
     ]);
-    expect(collectLocalFilePaths(w).sort()).toEqual(['data/reads.fastq', 'genome/ref.fa']);
+    expect(inputPaths(w).sort()).toEqual(['data/reads.fastq', 'genome/ref.fa']);
   });
 
   it('ignores urls, cloud keys, empty and non-path params', () => {
@@ -36,7 +40,7 @@ describe('collectLocalFilePaths', () => {
       { id: 'c', type: 'input_file', position: [0, 0], params: { path: '' } },
       { id: 'd', type: 'foo', position: [0, 0], params: { threads: 4, name: 'plain' } },
     ]);
-    expect(collectLocalFilePaths(w)).toEqual([]);
+    expect(inputPaths(w)).toEqual([]);
   });
 
   it('collects typed runtime file parameters, including lists', () => {
@@ -49,7 +53,7 @@ describe('collectLocalFilePaths', () => {
       ],
     };
 
-    expect(collectLocalFilePaths(w, {
+    expect(inputPaths(w, {
       alignment: '/workspace/tiny.sam',
       reads: ['data/R1.fastq.gz', 'data/R2.fastq.gz'],
       sample_id: 'cohort/sample.1',
@@ -95,7 +99,7 @@ describe('collectLocalFilePaths', () => {
       },
     ]);
 
-    expect(collectLocalFilePaths(w, {}, objectInfo).sort()).toEqual([
+    expect(inputPaths(w, {}, objectInfo).sort()).toEqual([
       'data/R1.fastq.gz',
       'data/R2.fastq.gz',
       'data/genes.gff3',
@@ -138,7 +142,7 @@ describe('collectLocalFilePaths', () => {
       },
     ]);
 
-    expect(collectLocalFilePaths(w)).toEqual([]);
+    expect(inputPaths(w)).toEqual([]);
   });
 });
 

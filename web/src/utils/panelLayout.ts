@@ -1,10 +1,10 @@
-export interface DockedPanelRequest {
-  id: string;
+export interface DockedPanelRequest<Id extends string = string> {
+  id: Id;
   width: number;
   side: 'left' | 'right';
 }
 
-export interface DockedPanelPlacement extends DockedPanelRequest {
+export interface DockedPanelPlacement<Id extends string = string> extends DockedPanelRequest<Id> {
   offset: number;
 }
 
@@ -32,9 +32,9 @@ export function activateConsolePanel(exclusive: boolean, setOpen: (value: (previ
 }
 
 /** Keep recent panels usable while retaining space to work on the canvas. */
-export function fitDockedPanels(
-  requests: DockedPanelRequest[], canvasWidth: number, reservedRight = 0,
-): DockedPanelPlacement[] {
+export function fitDockedPanels<Id extends string>(
+  requests: DockedPanelRequest<Id>[], canvasWidth: number, reservedRight = 0,
+): DockedPanelPlacement<Id>[] {
   const available = Math.max(0, canvasWidth - reservedRight);
   if (!available) return [];
   const toolbarSpace = Math.min(32, available);

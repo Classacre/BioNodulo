@@ -97,8 +97,6 @@ export interface UseWorkflowMessagesArgs {
   updateRun: (runId: string, partial: Partial<RunRecord>) => void;
   setRuns: React.Dispatch<React.SetStateAction<RunRecord[]>>;
   updateNodeRunStatus: (runId: string, nodeId: string, status: NodeStatus['status'], error?: string) => void;
-  recordNodeStart: (nodeId: string, progress: string | undefined) => void;
-  clearNodeRunProgress: (nodeId: string) => void;
 }
 
 export function useWorkflowMessages({
@@ -108,8 +106,6 @@ export function useWorkflowMessages({
   updateRun,
   setRuns,
   updateNodeRunStatus,
-  recordNodeStart,
-  clearNodeRunProgress,
 }: UseWorkflowMessagesArgs): void {
   const setNodeDownloadProgress = useSetAtom(nodeDownloadProgressAtom);
   const { t } = useTranslation();
@@ -193,7 +189,6 @@ export function useWorkflowMessages({
         });
       } else if (data.type === 'node_start') {
         updateNodeRunStatus(runId, String(payload.node_id), 'running');
-        recordNodeStart(String(payload.node_id), payload.progress as string | undefined);
         addLog({
           run_id: runId,
           node_id: String(payload.node_id),
@@ -206,7 +201,6 @@ export function useWorkflowMessages({
         });
       } else if (data.type === 'node_complete') {
         updateNodeRunStatus(runId, String(payload.node_id), 'completed');
-        clearNodeRunProgress(String(payload.node_id));
         addLog({
           run_id: runId,
           node_id: String(payload.node_id),
@@ -222,7 +216,6 @@ export function useWorkflowMessages({
           'error',
           errorMessage,
         );
-        clearNodeRunProgress(String(payload.node_id));
         addLog({
           run_id: runId,
           node_id: String(payload.node_id),
@@ -232,7 +225,6 @@ export function useWorkflowMessages({
         });
       } else if (data.type === 'node_skip') {
         updateNodeRunStatus(runId, String(payload.node_id), 'skipped');
-        clearNodeRunProgress(String(payload.node_id));
         addLog({
           run_id: runId,
           node_id: String(payload.node_id),
@@ -242,7 +234,6 @@ export function useWorkflowMessages({
         });
       } else if (data.type === 'node_bypass') {
         updateNodeRunStatus(runId, String(payload.node_id), 'skipped');
-        clearNodeRunProgress(String(payload.node_id));
         addLog({
           run_id: runId,
           node_id: String(payload.node_id),
@@ -252,7 +243,6 @@ export function useWorkflowMessages({
         });
       } else if (data.type === 'node_cache_hit') {
         updateNodeRunStatus(runId, String(payload.node_id), 'cached');
-        clearNodeRunProgress(String(payload.node_id));
         addLog({
           run_id: runId,
           node_id: String(payload.node_id),
@@ -424,8 +414,6 @@ export function useWorkflowMessages({
     updateRun,
     setRuns,
     updateNodeRunStatus,
-    recordNodeStart,
-    clearNodeRunProgress,
     t,
   ]);
 }

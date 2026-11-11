@@ -54,19 +54,19 @@ const objectInfo: ObjectInfo = {
 
 describe('matchToolToNodeType', () => {
   it('matches an exact display name', () => {
-    expect(matchToolToNodeType('FastQC', undefined, objectInfo).type).toBe('fastqc');
+    expect(matchToolToNodeType('FastQC', objectInfo).type).toBe('fastqc');
   });
 
   it('matches normalized spelling of a registered display name', () => {
-    expect(matchToolToNodeType('TRIMGALORE', undefined, objectInfo).type).toBe('trim_galore');
+    expect(matchToolToNodeType('TRIMGALORE', objectInfo).type).toBe('trim_galore');
   });
 
   it('matches a registry id', () => {
-    expect(matchToolToNodeType('star_aligner', undefined, objectInfo).type).toBe('star_aligner');
+    expect(matchToolToNodeType('star_aligner', objectInfo).type).toBe('star_aligner');
   });
 
   it('matches the exact registered display name', () => {
-    expect(matchToolToNodeType('STAR aligner', 'alignment', objectInfo).type).toBe('star_aligner');
+    expect(matchToolToNodeType('STAR aligner', objectInfo).type).toBe('star_aligner');
   });
 
   it('matches the registered DESeq2 tool but leaves algorithmic steps as notes', () => {
@@ -79,25 +79,25 @@ describe('matchToolToNodeType', () => {
       }),
       note: objectInfo.note,
     };
-    expect(matchToolToNodeType('DESeq2', 'differential_expression', info).type).toBe('deseq2');
-    expect(matchToolToNodeType('MultipleTestingCorrection', 'differential_expression', info).type).toBe('note');
-    expect(matchToolToNodeType('SizeFactorEstimation', 'differential_expression', info).type).toBe('note');
+    expect(matchToolToNodeType('DESeq2', info).type).toBe('deseq2');
+    expect(matchToolToNodeType('MultipleTestingCorrection', info).type).toBe('note');
+    expect(matchToolToNodeType('SizeFactorEstimation', info).type).toBe('note');
   });
 
   it('does not convert an alias or a close spelling into an executable tool', () => {
-    expect(matchToolToNodeType('quality control', 'qc', objectInfo).type).toBe('note');
-    expect(matchToolToNodeType('FastQCC', 'qc', objectInfo).type).toBe('note');
+    expect(matchToolToNodeType('quality control', objectInfo).type).toBe('note');
+    expect(matchToolToNodeType('FastQCC', objectInfo).type).toBe('note');
   });
 
   it('uses an explicit registry ID and never falls back when that ID is unknown', () => {
-    expect(matchToolToNodeType('Count matrix', 'input', objectInfo, 'fastqc').type).toBe('fastqc');
-    expect(matchToolToNodeType('FastQC', 'qc', objectInfo, 'invented_node').type).toBe('note');
-    expect(matchToolToNodeType('FastQC', 'qc', objectInfo, '__proto__').type).toBe('note');
-    expect(matchToolToNodeType('FastQC', 'qc', objectInfo, null).type).toBe('note');
+    expect(matchToolToNodeType('Count matrix', objectInfo, 'fastqc').type).toBe('fastqc');
+    expect(matchToolToNodeType('FastQC', objectInfo, 'invented_node').type).toBe('note');
+    expect(matchToolToNodeType('FastQC', objectInfo, '__proto__').type).toBe('note');
+    expect(matchToolToNodeType('FastQC', objectInfo, null).type).toBe('note');
   });
 
   it('falls back to note for unknown tools', () => {
-    const match = matchToolToNodeType('QuantumFluxinator 9000', undefined, objectInfo);
+    const match = matchToolToNodeType('QuantumFluxinator 9000', objectInfo);
     expect(match.type).toBe('note');
     expect(match.fellBackToNote).toBe(true);
   });
@@ -107,7 +107,7 @@ describe('matchToolToNodeType', () => {
       generic: meta({ id: 'generic', display_name: 'FastQC', category: 'alignment' }),
       note: objectInfo.note,
     };
-    expect(matchToolToNodeType('Unreported aligner', 'alignment', info).type).toBe('note');
+    expect(matchToolToNodeType('Unreported aligner', info).type).toBe('note');
   });
 });
 

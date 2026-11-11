@@ -115,10 +115,6 @@ export function updateNotification(id: string, patch: Partial<Omit<NotificationO
   emit();
 }
 
-export function setNotificationProgress(id: string, progress: number | null): void {
-  updateNotification(id, { progress });
-}
-
 export function dismissNotification(id: string): void {
   const index = notifications.findIndex(item => item.id === id);
   if (index < 0) return;
@@ -163,7 +159,5 @@ export const toast = {
   loading: (title: ReactNode, options: Omit<NotificationOptions, 'title' | 'tone' | 'duration'> = {}) =>
     notify({ ...options, title, tone: 'loading', duration: 0, progress: options.progress ?? 0 }),
   update: updateNotification,
-  progress: setNotificationProgress,
   dismiss: dismissNotification,
-  dismissAll: dismissAllNotifications,
 };

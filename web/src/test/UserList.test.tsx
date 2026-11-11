@@ -57,7 +57,6 @@ describe('UserList i18n', () => {
         currentUserId="owner-1"
         currentSessionId="session-owner"
         currentWorkflowId="workflow-1"
-        isOpen
         onClose={() => undefined}
       />,
     );
@@ -114,7 +113,6 @@ describe('UserList i18n', () => {
         currentUserId="owner-1"
         currentSessionId="session-owner"
         currentWorkflowId="workflow-1"
-        isOpen
         onClose={() => undefined}
       />,
     );
@@ -131,7 +129,6 @@ describe('UserList i18n', () => {
         currentUserId="owner-1"
         currentSessionId="session-owner"
         currentWorkflowId="workflow-1"
-        isOpen
         onClose={() => undefined}
       />,
     );
@@ -153,7 +150,6 @@ describe('UserList i18n', () => {
         currentUserId="owner-1"
         currentSessionId="session-owner"
         currentWorkflowId="workflow-1"
-        isOpen
         onClose={() => undefined}
       />,
     );

@@ -6,14 +6,13 @@ import type { AwarenessState, LivePresenceUser } from './types';
 import UserList from './UserList';
 import {
   showAuditAtom,
-  showCommentsAtom,
   showInviteDialogAtom,
   showShareDialogAtom,
   showVersionsAtom,
 } from '../state/uiAtoms';
 
 interface CollabBadgeProps {
-  onToggleComments?: () => void;
+  onToggleComments: () => void;
   enabled: boolean;
   connected: boolean;
   connecting: boolean;
@@ -24,7 +23,6 @@ interface CollabBadgeProps {
   currentWorkflowId: string;
   workflowNames?: Record<string, string>;
   followingUserId: string | null;
-  isShared: boolean;
   onFollow: (userId: string | null) => void;
   onOpenSettings: () => void;
   onCreateSession: () => void;
@@ -81,7 +79,6 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
   currentWorkflowId,
   workflowNames = {},
   followingUserId,
-  isShared,
   onFollow,
   onOpenSettings,
   onCreateSession,
@@ -99,7 +96,6 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
   const { t } = useTranslation();
   const setShowInviteDialog = useSetAtom(showInviteDialogAtom);
   const setShowShareDialog = useSetAtom(showShareDialogAtom);
-  const setShowComments = useSetAtom(showCommentsAtom);
   const setShowVersions = useSetAtom(showVersionsAtom);
   const setShowAudit = useSetAtom(showAuditAtom);
   const [open, setOpen] = useState(false);
@@ -180,7 +176,7 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
       <button
         className="collab-badge btn btn-sm"
         onClick={() => setOpen(value => !value)}
-        title={isShared ? t('collab.badgeTitleShared', { status: status.label }) : t('collab.badgeTitle', { status: status.label })}
+        title={t('collab.badgeTitle', { status: status.label })}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -296,12 +292,10 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
                 currentSessionId={currentSessionId}
                 currentWorkflowId={currentWorkflowId}
                 workflowNames={workflowNames}
-                isOpen
-                embedded
                 onClose={() => setUsersOpen(false)}
               />
             )}
-            <button style={enabled ? menuButtonStyle : disabledMenuButtonStyle} onClick={() => closeThen(() => onToggleComments ? onToggleComments() : setShowComments(value => !value))} disabled={!enabled}>
+            <button style={enabled ? menuButtonStyle : disabledMenuButtonStyle} onClick={() => closeThen(onToggleComments)} disabled={!enabled}>
               <Icon name="comment" size={14} /> {t('collab.commentsTitle')}
             </button>
             <button style={enabled ? menuButtonStyle : disabledMenuButtonStyle} onClick={() => closeThen(() => setShowVersions(value => !value))} disabled={!enabled}>

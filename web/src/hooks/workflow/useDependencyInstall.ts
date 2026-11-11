@@ -11,8 +11,7 @@ const INSTALL_PROGRESS_MESSAGE_KEYS: Record<string, string> = {
 };
 
 /** Translate a raw install-progress message from the backend into a localized
- * string. Exported so both the banner and the auto-install toast render the
- * same human-readable progress text. */
+ * string. */
 export function installProgressMessage(
   message: string,
   t: (key: string, values?: Record<string, unknown>) => string,
@@ -45,28 +44,19 @@ export interface UseDependencyInstall {
   installing: boolean;
   /** Latest job status (current_step, message, percent), or null when idle. */
   status: InstallJobStatus | null;
-  step: string;
-  percent: number;
 }
 
 const POLL_INTERVAL_MS = 1500;
 
 /**
  * Encapsulates the "ensure workflow env" install flow: POST the job, poll its
- * status until it finishes, and surface live progress. Shared between the
- * MissingDependenciesBanner (manual install) and the Run auto-install path so
- * both drive the exact same backend interaction.
- *
- * @param onProgress optional callback fired on every status poll, useful for
- *   updating a progress toast.
+ * status until it finishes, and surface live progress.
  */
-export function useDependencyInstall(onProgress?: (status: InstallJobStatus) => void): UseDependencyInstall {
+export function useDependencyInstall(): UseDependencyInstall {
   const [installing, setInstalling] = useState(false);
   const [status, setStatus] = useState<InstallJobStatus | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const statusPollErrorLoggedRef = useRef(false);
-  const onProgressRef = useRef(onProgress);
-  onProgressRef.current = onProgress;
 
   const clearPoll = useCallback(() => {
     if (pollRef.current) {
@@ -103,7 +93,6 @@ export function useDependencyInstall(onProgress?: (status: InstallJobStatus) => 
           try {
             const next = await apiGet<InstallJobStatus>(`/manager/status/${jobId}`);
             setStatus(next);
-            onProgressRef.current?.(next);
             if (next.status === 'completed' || next.status === 'failed' || next.status === 'cancelled') {
               clearPoll();
               setInstalling(false);
@@ -123,11 +112,5 @@ export function useDependencyInstall(onProgress?: (status: InstallJobStatus) => 
 
   useEffect(() => () => clearPoll(), [clearPoll]);
 
-  return {
-    install,
-    installing,
-    status,
-    step: status?.current_step ?? '',
-    percent: typeof status?.percent === 'number' ? status.percent : 0,
-  };
+  return { install, installing, status };
 }

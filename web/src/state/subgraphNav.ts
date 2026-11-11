@@ -60,12 +60,6 @@ export const jumpToDepthAtom = atom(
   },
 );
 
-/** Pop one level (Esc). */
-export const exitSubgraphAtom = atom(null, (get, set, owner: string) => {
-  const stack = get(subgraphNavAtom).stack;
-  set(jumpToDepthAtom, { owner, depth: stack.length - 1 });
-});
-
 export const resetSubgraphNavAtom = atom(null, (_get, set) => {
   set(subgraphNavAtom, { owner: null, stack: [] });
 });

@@ -9,7 +9,7 @@ export interface SkillSummary {
   source?: string;
 }
 
-export const SKILL_SUGGESTION_LIMIT = 8;
+const SKILL_SUGGESTION_LIMIT = 8;
 
 /**
  * Match skills for a slash-command query (the text after the leading '/').
@@ -38,7 +38,7 @@ export function filterSkills(
 
 export const AI_DRAWER_MIN_WIDTH = 320;
 export const AI_DRAWER_DEFAULT_WIDTH = 380;
-export const AI_DRAWER_MAX_VW_RATIO = 0.8;
+const AI_DRAWER_MAX_VW_RATIO = 0.8;
 
 /**
  * Clamp a drawer width (px) into [AI_DRAWER_MIN_WIDTH, 80% of the viewport].

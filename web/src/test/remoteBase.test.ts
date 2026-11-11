@@ -1,5 +1,4 @@
-import { getDefaultStore } from 'jotai';
-import { setCollabRemoteBase, resolveCollabUrl, collabRemoteBaseAtom } from '../collab/remoteBase';
+import { getCollabRemoteBase, setCollabRemoteBase, resolveCollabUrl } from '../collab/remoteBase';
 
 afterEach(() => {
   setCollabRemoteBase(null);
@@ -18,10 +17,9 @@ it('strips trailing slashes from the remote base', () => {
   expect(resolveCollabUrl('/api/collab/rooms')).toBe('https://x.trycloudflare.com/api/collab/rooms');
 });
 
-it('keeps collabRemoteBaseAtom in sync with the module var', () => {
-  const store = getDefaultStore();
-  setCollabRemoteBase('https://x.trycloudflare.com');
-  expect(store.get(collabRemoteBaseAtom)).toBe('https://x.trycloudflare.com');
+it('reports the normalised remote base and clears it', () => {
+  setCollabRemoteBase('https://x.trycloudflare.com/');
+  expect(getCollabRemoteBase()).toBe('https://x.trycloudflare.com');
   setCollabRemoteBase(null);
-  expect(store.get(collabRemoteBaseAtom)).toBeNull();
+  expect(getCollabRemoteBase()).toBeNull();
 });

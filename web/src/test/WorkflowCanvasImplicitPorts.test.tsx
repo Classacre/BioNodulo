@@ -35,7 +35,7 @@ const edges: WorkflowEdge[] = [
 function canvas(graphNodes: WorkflowNode[], graphEdges: WorkflowEdge[], onEdgesChange = vi.fn()) {
   return <WorkflowCanvas nodes={graphNodes} edges={graphEdges} objectInfo={objectInfo}
     workflowId="implicit-ports" workflowName="Root" onNodesChange={vi.fn()} onEdgesChange={onEdgesChange}
-    onPushHistory={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()} snapToGrid={false} showMinimap={false} />;
+    onPushHistory={vi.fn()} snapToGrid={false} showMinimap={false} />;
 }
 
 describe('actual React Flow implicit handles', () => {

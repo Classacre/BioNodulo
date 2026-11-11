@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
@@ -6,7 +6,6 @@ import { Awareness } from 'y-protocols/awareness';
 import { createWorkflowDoc, workflowToDoc, docToWorkflow } from './yjsDoc';
 import { useAwareness } from './useAwareness';
 import { getToken } from './auth';
-import { apiGet, apiPost } from '../api/client';
 import { getCollabClientToken } from '../api/website';
 import { useAtomValue } from 'jotai';
 import { cloudInviteSessionAtom } from './cloudInvite';
@@ -30,15 +29,8 @@ interface UseCollabReturn {
   connecting: boolean;
   offline: boolean;
   activeUsers: AwarenessState[];
-  localAwareness: AwarenessState;
   setCursor: (cursor: AwarenessState['cursor']) => void;
   setSelection: (selection: AwarenessState['selection']) => void;
-  setViewport: (viewport: AwarenessState['viewport']) => void;
-  setActivity: (activity: AwarenessState['activity']) => void;
-  claimDrag: (nodeId: string) => void;
-  releaseDrag: () => void;
-  shareWorkflow: (userId: string, role: string) => Promise<void>;
-  isShared: boolean;
   error: string | null;
   reconnectAttempt: number;
 }
@@ -68,7 +60,6 @@ export function useCollab(workflowId: string | null, currentUser: CollabUser): U
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [offline, setOffline] = useState(() => !navigator.onLine);
-  const [isShared, setIsShared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const localSessionIdRef = useRef<string>(newSessionId());
@@ -86,7 +77,6 @@ export function useCollab(workflowId: string | null, currentUser: CollabUser): U
   }), [currentUser.id, currentUser.name, currentUser.color, currentUser.role, workflowId]);
 
   const awarenessResult = useAwareness(doc, awarenessUser, awareness, connected);
-  const activeUsers = useMemo(() => awarenessResult.others, [awarenessResult.others]);
 
   useEffect(() => {
     tRef.current = t;
@@ -255,61 +245,15 @@ export function useCollab(workflowId: string | null, currentUser: CollabUser): U
     };
   }, [workflowId, currentUser.id, guestRoom?.roomToken, guestRoom?.room]);
 
-  useEffect(() => {
-    // Cloud collab shares == team membership (no per-workflow share list); the
-    // /api/collab/shares endpoint only exists on the local FastAPI backend.
-    if (CLOUD_COLLAB) {
-      setIsShared(false);
-      return;
-    }
-    if (!workflowId) {
-      setIsShared(false);
-      return;
-    }
-    const token = getToken();
-    if (!token) {
-      setIsShared(false);
-      return;
-    }
-    apiGet<{ shares?: unknown[] }>(`/api/collab/shares/${workflowId}`)
-      .then(data => {
-        setIsShared(Array.isArray(data?.shares) && data.shares.length > 0);
-      })
-      .catch(err => {
-        logError('collab.useCollab.shares', err);
-        setIsShared(false);
-      });
-  }, [workflowId]);
-
-  const shareWorkflow = useCallback(async (userId: string, role: string) => {
-    if (!workflowId) return;
-    const token = getToken();
-    if (!token) throw new Error(tRef.current('collab.shareSignInRequired'));
-    try {
-      await apiPost('/api/collab/share', { workflow_id: workflowId, user_id: userId, role });
-      setIsShared(true);
-    } catch (err) {
-      logError('collab.useCollab.share', err);
-      throw new Error(tRef.current('collab.shareWorkflowError'));
-    }
-  }, [workflowId]);
-
   return {
     doc,
     localSessionId: localSessionIdRef.current,
     connected,
     connecting,
     offline,
-    activeUsers,
-    localAwareness: awarenessResult.localState,
+    activeUsers: awarenessResult.others,
     setCursor: awarenessResult.setCursor,
     setSelection: awarenessResult.setSelection,
-    setViewport: awarenessResult.setViewport,
-    setActivity: awarenessResult.setActivity,
-    claimDrag: awarenessResult.claimDrag,
-    releaseDrag: awarenessResult.releaseDrag,
-    shareWorkflow,
-    isShared,
     error,
     reconnectAttempt,
   };

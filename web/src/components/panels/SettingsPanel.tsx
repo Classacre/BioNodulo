@@ -7,8 +7,6 @@ import { usePaletteTheme } from '../../hooks/usePaletteTheme';
 import { addCustomPalette, completePalette, paletteDisplayName, type PaletteMode, type PaletteToken, type PaletteTokens, type ThemePalette } from '../../state/palettes';
 import { toast } from '../ui';
 import Dialog from '../ui/Dialog';
-import { listFeatureFlags, useFeatureFlag, setFeatureFlag } from '../../state/featureFlags';
-import type { FeatureFlagDef } from '../../state/featureFlags';
 import {
   isTelemetryEnabled,
   setTelemetryEnabled,
@@ -40,7 +38,6 @@ type SettingsSectionId =
   | 'execution'
   | 'files'
   | 'ai'
-  | 'feature_flags'
   | 'telemetry';
 
 const SETTINGS_SECTIONS: Array<{ id: SettingsSectionId }> = [
@@ -51,7 +48,6 @@ const SETTINGS_SECTIONS: Array<{ id: SettingsSectionId }> = [
   { id: 'execution' },
   { id: 'files' },
   { id: 'ai' },
-  { id: 'feature_flags' },
   { id: 'telemetry' },
 ];
 
@@ -63,7 +59,6 @@ const SETTINGS_SECTION_TITLE_KEYS: Record<SettingsSectionId, string> = {
   execution: 'settings.section.execution',
   files: 'settings.section.files',
   ai: 'settings.section.aiAssistant',
-  feature_flags: 'settings.section.featureFlags',
   telemetry: 'settings.section.telemetry',
 };
 
@@ -378,43 +373,6 @@ export default function SettingsPanel({
               <option value="60s">{st('canvas.autoSaveEveryMinute')}</option>
             </select>
           </SettingRow>
-          <SettingRow query={query} label={st('canvas.renderQuality')} desc={st('canvas.renderQualityDescription')} keywords="quality performance shadows smoothing antialias fps calidad rendimiento">
-            <select
-              className="select-input"
-              value={String(get('bionodulo.canvas.quality') || 'auto')}
-              onChange={e => set('bionodulo.canvas.quality', e.target.value)}
-            >
-              <option value="auto">{st('canvas.renderQualityAuto')}</option>
-              <option value="high">{st('canvas.renderQualityHigh')}</option>
-              <option value="low">{st('canvas.renderQualityLow')}</option>
-            </select>
-          </SettingRow>
-          <SettingRow query={query} label={st('canvas.nodeShadows')} desc={st('canvas.nodeShadowsDescription')} keywords="shadow depth performance sombra nodos">
-            <div className={`toggle ${getBool('bionodulo.canvas.shadows', true) ? 'on' : ''}`} onClick={() => set('bionodulo.canvas.shadows', !getBool('bionodulo.canvas.shadows', true))} />
-          </SettingRow>
-          <SettingRow query={query} label={st('canvas.smoothLinks')} desc={st('canvas.smoothLinksDescription')} keywords="antialias smoothing links edges enlaces suavizado">
-            <div className={`toggle ${getBool('bionodulo.canvas.smoothLinks', true) ? 'on' : ''}`} onClick={() => set('bionodulo.canvas.smoothLinks', !getBool('bionodulo.canvas.smoothLinks', true))} />
-          </SettingRow>
-          <SettingRow query={query} label={st('canvas.inlinePreviews')} desc={st('canvas.inlinePreviewsDescription')} keywords="preview output thumbnail inline node vista previa salida">
-            <div className={`toggle ${getBool('bionodulo.canvas.inlinePreviews', true) ? 'on' : ''}`} onClick={() => set('bionodulo.canvas.inlinePreviews', !getBool('bionodulo.canvas.inlinePreviews', true))} />
-          </SettingRow>
-          <SettingRow query={query} label={st('canvas.autoArrangePreviews')} desc={st('canvas.autoArrangePreviewsDescription')} keywords="auto arrange layout overlap push preview vista previa reorganizar">
-            <div className={`toggle ${getBool('bionodulo.canvas.autoArrangePreviews', true) ? 'on' : ''}`} onClick={() => set('bionodulo.canvas.autoArrangePreviews', !getBool('bionodulo.canvas.autoArrangePreviews', true))} />
-          </SettingRow>
-          <SettingRow query={query} label={st('canvas.colorByStatus')} desc={st('canvas.colorByStatusDescription')} keywords="color status run completed error cached tint estado">
-            <div className={`toggle ${getBool('bionodulo.canvas.colorByStatus') ? 'on' : ''}`} onClick={() => set('bionodulo.canvas.colorByStatus', !getBool('bionodulo.canvas.colorByStatus'))} />
-          </SettingRow>
-          <SettingRow query={query} label={st('canvas.linkColor')} desc={st('canvas.linkColorDescription')} keywords="color edge link data type gradient enlace dato">
-            <select
-              className="select-input"
-              value={String(get('bionodulo.canvas.linkColorMode') || 'type')}
-              onChange={e => set('bionodulo.canvas.linkColorMode', e.target.value)}
-            >
-              <option value="type">{st('canvas.linkColorByType')}</option>
-              <option value="gradient">{st('canvas.linkColorGradient')}</option>
-              <option value="uniform">{st('canvas.linkColorUniform')}</option>
-            </select>
-          </SettingRow>
 
           {/* ---- Appearance: connections ---- */}
           <SettingRow query={query} label={st('canvas.edgeType')} desc={st('canvas.edgeTypeDescription')} keywords="connection edge shape curve bezier smoothstep step straight equation forma conexion curva">
@@ -514,9 +472,6 @@ export default function SettingsPanel({
               </button>
             </SettingRow>
           )}
-          <SettingRow query={query} label={st('collaboration.presenceCursors')} desc={st('collaboration.presenceCursorsDescription')} keywords="cursors awareness yjs cursores presencia colaboradores">
-            <div className={`toggle ${getBool('bionodulo.collab.presence') ? 'on' : ''}`} onClick={() => toggle('bionodulo.collab.presence')} />
-          </SettingRow>
         </SettingsGroup>
 
         {/* Cache */}
@@ -609,7 +564,6 @@ export default function SettingsPanel({
           </SettingRow>
         </SettingsGroup>
 
-        <FeatureFlagsGroup active={isSectionVisible('feature_flags')} query={query} title={sectionTitle('feature_flags')} />
         <TelemetryGroup active={isSectionVisible('telemetry')} query={query} title={sectionTitle('telemetry')} />
         </div>
       </div>
@@ -658,55 +612,6 @@ function TelemetryGroup({ active, query, title }: { active: boolean; query: stri
         </div>
       </SettingRow>
     </SettingsGroup>
-  );
-}
-
-function FeatureFlagsGroup({ active, query, title }: { active: boolean; query: string; title: string }) {
-  const { t } = useTranslation();
-  // Subscribe via useFeatureFlag for the first flag (forces re-render) — the
-  // hook below handles the rest. We re-read the definitions list every render
-  // since registerFlag() is cheap and is the source of truth.
-  const flags = listFeatureFlags();
-  if (flags.length === 0) return null;
-  return (
-    <SettingsGroup active={active} query={query} title={title}>
-      {flags.map(flag => {
-        const label = flag.labelKey ? t(flag.labelKey, { defaultValue: flag.label }) : flag.label;
-        const desc = flag.descriptionKey ? t(flag.descriptionKey, { defaultValue: flag.description || flag.key }) : (flag.description || flag.key);
-        const keywords = `flag experimental ${flag.key} ${flag.label} ${flag.description || ''}`;
-        return (
-          <FeatureFlagRow
-            desc={desc}
-            flag={flag}
-            key={flag.key}
-            keywords={keywords}
-            label={label}
-            query={query}
-          />
-        );
-      })}
-    </SettingsGroup>
-  );
-}
-
-function FeatureFlagRow({
-  query,
-  flag,
-  label,
-  desc,
-  keywords,
-}: {
-  query: string;
-  flag: FeatureFlagDef;
-  label: string;
-  desc: string;
-  keywords: string;
-}) {
-  const enabled = useFeatureFlag(flag as never);
-  return (
-    <SettingRow query={query} label={label} desc={desc} keywords={keywords}>
-      <div className={`toggle ${enabled ? 'on' : ''}`} onClick={() => setFeatureFlag(flag as never, !enabled)} />
-    </SettingRow>
   );
 }
 

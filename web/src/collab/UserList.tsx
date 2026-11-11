@@ -19,9 +19,7 @@ interface UserListProps {
   currentSessionId?: string;
   currentWorkflowId: string;
   workflowNames?: Record<string, string>;
-  isOpen: boolean;
   onClose: () => void;
-  embedded?: boolean;
 }
 
 function getInitials(name: string): string {
@@ -41,9 +39,7 @@ const UserList: React.FC<UserListProps> = ({
   currentSessionId,
   currentWorkflowId,
   workflowNames = {},
-  isOpen,
   onClose,
-  embedded = false,
 }) => {
   const { t } = useTranslation();
   const [shares, setShares] = useState<Record<string, ShareRecord[]>>({});
@@ -67,9 +63,8 @@ const UserList: React.FC<UserListProps> = ({
   }, [workflows]);
 
   useEffect(() => {
-    if (!isOpen) return;
     void fetchShares();
-  }, [fetchShares, isOpen]);
+  }, [fetchShares]);
 
   const currentRoles = useMemo(() => {
     const entries = Object.entries(shares).map(([workflowId, records]) => [
@@ -111,23 +106,17 @@ const UserList: React.FC<UserListProps> = ({
     void fetchShares();
   };
 
-  if (!isOpen) return null;
-
   return (
     <div className="collab-user-list" style={{
-      position: embedded ? 'relative' : 'fixed',
-      right: embedded ? undefined : 0,
-      top: embedded ? undefined : 0,
-      width: embedded ? '100%' : 340,
-      maxWidth: embedded ? undefined : 'calc(100vw - 48px)',
-      height: embedded ? 'min(360px, calc(100vh - 220px))' : '100vh',
+      position: 'relative',
+      width: '100%',
+      height: 'min(360px, calc(100vh - 220px))',
       overflow: 'hidden',
       background: 'var(--surface)',
-      border: embedded ? '1px solid var(--border)' : undefined,
-      borderLeft: embedded ? '1px solid var(--border)' : '1px solid var(--border)',
-      borderRadius: embedded ? 8 : 0,
-      zIndex: embedded ? 1 : 265,
-      boxShadow: embedded ? 'none' : '-10px 0 32px rgba(0,0,0,0.18)',
+      border: '1px solid var(--border)',
+      borderRadius: 8,
+      zIndex: 1,
+      boxShadow: 'none',
       display: 'flex',
       flexDirection: 'column',
     }}>

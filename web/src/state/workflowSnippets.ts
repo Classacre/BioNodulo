@@ -1,13 +1,8 @@
 // Snippet library: a flat copy of one or more nodes + their interconnecting
-// edges captured under a name. Unlike subgraph blueprints (which collapse a
-// selection into one composite node), a snippet stamps the original nodes
-// back onto the canvas with fresh ids — useful for "I want this exact 4-node
-// QC sub-pipeline somewhere else in the workflow."
-//
-// Storage shape is intentionally similar to subgraphLibrary so the two can
-// share UI conventions, but kept as a separate file because the semantics
-// (flat paste vs collapsed encapsulation) are different enough that mixing
-// them in one store would lead to surprising behaviour.
+// edges captured under a name. Unlike a subgraph (which collapses a selection
+// into one composite node), a snippet stamps the original nodes back onto the
+// canvas with fresh ids — useful for "I want this exact 4-node QC
+// sub-pipeline somewhere else in the workflow."
 
 import type { WorkflowNode, WorkflowEdge } from '../types';
 import { browserStorageKey, LOCAL_BROWSER_STORAGE_SCOPE, type BrowserStorageScope } from '../utils/browserStorageScope';
@@ -22,13 +17,6 @@ export interface WorkflowSnippet {
   createdAt: number;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
-}
-
-type Listener = () => void;
-const listeners = new Set<Listener>();
-
-function emit(): void {
-  for (const listener of listeners) listener();
 }
 
 function readStorage(scope: BrowserStorageScope): WorkflowSnippet[] {
@@ -63,7 +51,6 @@ function writeStorage(entries: WorkflowSnippet[], scope: BrowserStorageScope): v
   } catch {
     /* quota; the library is a convenience */
   }
-  emit();
 }
 
 export function listWorkflowSnippets(scope = LOCAL_BROWSER_STORAGE_SCOPE): WorkflowSnippet[] {
@@ -84,11 +71,6 @@ export function saveWorkflowSnippet(snippet: Omit<WorkflowSnippet, 'id' | 'creat
 export function deleteWorkflowSnippet(id: string, scope = LOCAL_BROWSER_STORAGE_SCOPE): void {
   const existing = readStorage(scope);
   writeStorage(existing.filter(entry => entry.id !== id), scope);
-}
-
-export function subscribeWorkflowSnippets(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
 }
 
 /**

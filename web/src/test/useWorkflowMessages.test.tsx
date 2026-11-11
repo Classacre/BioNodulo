@@ -41,7 +41,7 @@ describe('workflow completion progress', () => {
       }, []);
       useWorkflowMessages({
         onMessage, runs, setRuns, updateRun,
-        addLog: vi.fn(), updateNodeRunStatus: vi.fn(), recordNodeStart: vi.fn(), clearNodeRunProgress: vi.fn(),
+        addLog: vi.fn(), updateNodeRunStatus: vi.fn(),
       });
       return runs;
     });
@@ -73,7 +73,7 @@ describe('workflow completion progress', () => {
     renderHook(() => useWorkflowMessages({
       onMessage: handler => { messageHandler = handler; return () => {}; },
       runs: [], setRuns: vi.fn(), updateRun,
-      addLog: vi.fn(), updateNodeRunStatus: vi.fn(), recordNodeStart: vi.fn(), clearNodeRunProgress: vi.fn(),
+      addLog: vi.fn(), updateNodeRunStatus: vi.fn(),
     }));
     act(() => messageHandler?.({ type: 'queue_finish', data: { run_id: 'cached-run', status: 'completed' } }));
     await waitFor(() => expect(updateRun).toHaveBeenCalledWith('cached-run', expect.objectContaining({
@@ -115,7 +115,7 @@ describe('workflow completion progress', () => {
       }, []);
       useWorkflowMessages({
         onMessage, runs, setRuns, updateRun,
-        addLog: vi.fn(), updateNodeRunStatus: vi.fn(), recordNodeStart: vi.fn(), clearNodeRunProgress: vi.fn(),
+        addLog: vi.fn(), updateNodeRunStatus: vi.fn(),
       });
       return runs;
     });

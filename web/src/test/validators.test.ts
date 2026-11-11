@@ -2,11 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   ApiValidationError,
   safeValidateHostStatus,
-  safeValidateCheckpointManifestResponse,
   safeValidateHpcStatus,
   safeValidateRunRecord,
   safeValidateRunsList,
-  safeValidateWorkflow,
   validateCheckpointManifestResponse,
   validateHostStatus,
   validateHpcStatus,
@@ -80,17 +78,6 @@ describe('validateHpcStatus', () => {
 });
 
 describe('validateRunsList', () => {
-  it('parses { runs: [...] } shape', () => {
-    const result = validateRunsList({
-      runs: [
-        { run_id: 'r1', status: 'completed' },
-        { run_id: 'r2', status: 'pending' },
-      ],
-    });
-    expect(result).toHaveLength(2);
-    expect(result[0].run_id).toBe('r1');
-  });
-
   it('parses queue payloads with pending and running runs', () => {
     const result = validateRunsList({
       pending: [
@@ -117,14 +104,9 @@ describe('validateRunsList', () => {
     expect(result[0].status).toBe('completed');
   });
 
-  it('parses a top-level array as fallback', () => {
-    const result = validateRunsList([{ run_id: 'r1', status: 'pending' }]);
-    expect(result).toHaveLength(1);
-  });
-
   it('skips bad rows instead of failing the list', () => {
     const result = validateRunsList({
-      runs: [
+      history: [
         { run_id: 'r1', status: 'completed' },
         { run_id: 42 }, // bad
         { run_id: 'r3', status: 'pending' },
@@ -133,9 +115,10 @@ describe('validateRunsList', () => {
     expect(result.map(r => r.run_id)).toEqual(['r1', 'r3']);
   });
 
-  it('rejects shapes that are neither array nor { runs }', () => {
-    const result = safeValidateRunsList({ rubbish: true });
-    expect(result.ok).toBe(false);
+  it('rejects shapes that are neither { pending/running } nor { history }', () => {
+    expect(safeValidateRunsList({ rubbish: true }).ok).toBe(false);
+    expect(safeValidateRunsList({ runs: [{ run_id: 'r1', status: 'pending' }] }).ok).toBe(false);
+    expect(safeValidateRunsList([{ run_id: 'r1', status: 'pending' }]).ok).toBe(false);
   });
 });
 
@@ -179,13 +162,11 @@ describe('runtime artifact API validators', () => {
 
     expect(validateCheckpointManifestResponse(payload)).toEqual(payload);
 
-    const result = safeValidateCheckpointManifestResponse({
+    expect(() => validateCheckpointManifestResponse({
       exists: 'yes',
       manifest_path: '/workspace/checkpoints/checkpoint_manifest.json',
       manifest: {},
-    });
-
-    expect(result.ok).toBe(false);
+    })).toThrow(ApiValidationError);
   });
 
   it('normalises runtime artifact list payloads while skipping malformed rows', () => {
@@ -249,91 +230,5 @@ describe('runtime artifact API validators', () => {
     });
 
     expect(pauseResolution.pause_request.status).toBe('approved');
-  });
-});
-
-describe('safeValidateWorkflow', () => {
-  it('returns ok=false on a missing nodes array', () => {
-    const result = safeValidateWorkflow({ id: 'w1' });
-    expect(result.ok).toBe(false);
-  });
-
-  it('returns ok=true with normalised workflow when valid', () => {
-    const result = safeValidateWorkflow({
-      id: 'w1',
-      nodes: [{ id: 'n1', type: 't1', position: [10, 20] }],
-      edges: [],
-    });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.nodes[0].position).toEqual([10, 20]);
-    }
-  });
-
-  it('preserves workflow-level parameter definitions', () => {
-    const result = safeValidateWorkflow({
-      id: 'w1',
-      nodes: [],
-      edges: [],
-      parameters: [
-        {
-          name: 'sample_id',
-          type: 'STRING',
-          required: true,
-          default: 'S1',
-          value: 'S2',
-          description: 'Sample identifier',
-        },
-      ],
-    });
-
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.parameters).toEqual([
-        {
-          name: 'sample_id',
-          type: 'STRING',
-          required: true,
-          default: 'S1',
-          value: 'S2',
-          description: 'Sample identifier',
-        },
-      ]);
-    }
-  });
-
-  it('rejects malformed workflow-level parameter definitions', () => {
-    const result = safeValidateWorkflow({
-      id: 'w1',
-      nodes: [],
-      edges: [],
-      parameters: [
-        { name: '', type: 'STRING' },
-        { name: 'threshold', type: '' },
-        'sample_id',
-      ],
-    });
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.path).toBe('workflow.parameters[0].name');
-    }
-  });
-
-  it('rejects duplicate workflow-level parameter names', () => {
-    const result = safeValidateWorkflow({
-      id: 'w1',
-      nodes: [],
-      edges: [],
-      parameters: [
-        { name: 'sample_id', type: 'STRING' },
-        { name: 'sample_id', type: 'STRING' },
-      ],
-    });
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.path).toBe('workflow.parameters[1].name');
-    }
   });
 });

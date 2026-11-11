@@ -30,8 +30,7 @@ describe('console allocation and retained panel presentation', () => {
       <TopBar validationValid validationErrors={[]} onRun={() => undefined} hpcStatus="off" queueCount={0}
         onToggleQueue={onRuns} onOpenAI={onAI} />
       <LeftRail active="data" panelsSuspended onChange={onRail} />
-      <CollabBadge enabled connected connecting={false} activeUsers={[]} currentWorkflowId="audit" followingUserId={null}
-        isShared={false} onFollow={() => undefined} onOpenSettings={() => undefined} onCreateSession={() => undefined}
+      <CollabBadge enabled connected connecting={false} activeUsers={[]} currentWorkflowId="audit" followingUserId={null} onFollow={() => undefined} onOpenSettings={() => undefined} onCreateSession={() => undefined}
         onJoinSession={() => undefined} onLeaveSession={() => undefined} onToggleComments={onComments} />
     </Provider>);
     fireEvent.click(screen.getByRole('button', { name: /Open AI assistant/ })); expect(onAI).toHaveBeenCalledOnce();

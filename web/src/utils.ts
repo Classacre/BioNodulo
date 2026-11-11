@@ -1,9 +1,5 @@
 import type { ObjectInfo, NodeMetadata } from './types';
 
-export function clamp(n: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, n));
-}
-
 export function groupNodesByCategory(objectInfo: ObjectInfo | NodeMetadata[]): Record<string, NodeMetadata[]> {
   const groups: Record<string, NodeMetadata[]> = {};
   const values = Array.isArray(objectInfo) ? objectInfo : Object.values(objectInfo);

@@ -155,16 +155,6 @@ export function collectLocalInputArtifacts(
   return [...out].map(([path, kind]) => ({ path, kind }));
 }
 
-/** Backward-compatible path-only view used by callers that do not need kind. */
-export function collectLocalFilePaths(
-  workflow: Workflow,
-  runtimeParameters: Record<string, unknown> = {},
-  objectInfo: ObjectInfo = {},
-): string[] {
-  return collectLocalInputArtifacts(workflow, runtimeParameters, objectInfo)
-    .map(artifact => artifact.path);
-}
-
 /** Basename for a workspace path (handles both `/` and `\`). */
 export function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || path;

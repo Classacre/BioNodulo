@@ -133,7 +133,7 @@ function queueRefresh(oauth: OAuthConfig, delay: number): void {
 }
 
 /** Schedule a refresh shortly before the access token expires. */
-export function scheduleRefresh(oauth: OAuthConfig): void {
+function scheduleRefresh(oauth: OAuthConfig): void {
   let expMs = 0;
   try { expMs = Number(localStorage.getItem(EXP_KEY) || 0); } catch { /* ignore */ }
   const delay = Math.max(5_000, expMs - Date.now() - REFRESH_SKEW_MS);

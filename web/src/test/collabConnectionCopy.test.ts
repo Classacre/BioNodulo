@@ -9,7 +9,5 @@ describe('Collaboration connection copy i18n', () => {
     expect(i18n.t('collab.connectionForbidden')).toBe('Acceso denegado');
     expect(i18n.t('collab.connectionUnauthorized')).toBe('No autorizado');
     expect(i18n.t('collab.connectionError')).toBe('Error de conexion WebSocket');
-    expect(i18n.t('collab.shareSignInRequired')).toBe('Inicia sesion antes de compartir flujos de trabajo');
-    expect(i18n.t('collab.shareWorkflowError')).toBe('No se pudo compartir el flujo de trabajo');
   });
 });

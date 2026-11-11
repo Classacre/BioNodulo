@@ -56,19 +56,6 @@ export function toggleNodeBookmark(type: string): boolean {
   return next;
 }
 
-export function setNodeBookmark(type: string, enabled: boolean): void {
-  const set = readSet();
-  if (enabled && set.has(type)) return;
-  if (!enabled && !set.has(type)) return;
-  if (enabled) set.add(type);
-  else set.delete(type);
-  writeSet(set);
-}
-
-export function clearNodeBookmarks(): void {
-  writeSet(new Set());
-}
-
 export function subscribeNodeBookmarks(listener: Listener): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
