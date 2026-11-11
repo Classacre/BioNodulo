@@ -10,7 +10,8 @@
 import { call, presignCloudUpload, type CloudFile } from './website';
 import { assertUploadOrigin } from '../mcp/host';
 import { getMcpRuntime } from '../mcp/runtime';
-import { apiGet, apiPost, apiRequest } from './client';
+import { ApiError, apiGet, apiPost, apiRequest } from './client';
+import i18n from '../i18n';
 import {
   addTransfer, updateTransfer, newTransferId, type Transfer,
 } from '../state/transfers';
@@ -32,8 +33,32 @@ interface BackendTransferStart {
   error?: string | null;
 }
 
+// A refused request carries its reason (for example the protected file that
+// stopped a folder upload) in the response body, not in the status line.
 function errMsg(e: unknown): string {
+  if (e instanceof ApiError) {
+    const detail = (e.body as { detail?: unknown } | null)?.detail;
+    if (typeof detail === 'string' && detail.trim()) return detail;
+  }
   return e instanceof Error ? e.message : String(e);
+}
+
+interface DirectoryExclusions {
+  /** Hidden entries left out of the upload. */
+  excluded?: number;
+  /** Up to 50 of them, relative to the folder. */
+  excluded_paths?: string[];
+}
+
+const LISTED_EXCLUSIONS = 3;
+
+/** One line naming the hidden entries a folder upload leaves out, if any. */
+function exclusionNote(info: DirectoryExclusions): string | undefined {
+  const count = info.excluded ?? 0;
+  if (count <= 0) return undefined;
+  const paths = info.excluded_paths ?? [];
+  const names = paths.slice(0, LISTED_EXCLUSIONS).join(', ') + (count > LISTED_EXCLUSIONS ? ', …' : '');
+  return i18n.t('transfers.hiddenNotUploaded', { count, names });
 }
 
 /** Upload browser-selected bytes directly, then verify them before exposing the key. */
@@ -136,7 +161,12 @@ export async function localFileSize(path: string): Promise<number> {
 
 /** Recursively inspect one local directory using the backend's bounded scanner. */
 export async function localDirectorySize(path: string): Promise<number> {
-  const result = await apiPost<{ bytes: number; entries: number }>('/workspace/cloud-directory-info', { path });
+  let result: { bytes: number; entries: number };
+  try {
+    result = await apiPost('/workspace/cloud-directory-info', { path });
+  } catch (e) {
+    throw new Error(errMsg(e));
+  }
   if (!Number.isSafeInteger(result.bytes) || result.bytes < 0) {
     throw new Error(`Could not determine a trustworthy size for ${path}`);
   }
@@ -169,7 +199,7 @@ export async function uploadWorkspaceFileToCloud(path: string, name: string): Pr
   }
 }
 
-interface PreparedDirectoryArchive {
+interface PreparedDirectoryArchive extends DirectoryExclusions {
   archive_id: string;
   size: number;
   entries: number;
@@ -199,7 +229,7 @@ export async function uploadWorkspaceDirectoryToCloud(
   let uploadStarted = false;
   try {
     prepared = await apiPost<PreparedDirectoryArchive>('/workspace/cloud-directory-archive', { path });
-    updateTransfer(id, { total: prepared.size });
+    updateTransfer(id, { total: prepared.size, note: exclusionNote(prepared) });
     const { url, key } = await presignCloudUpload(
       prepared.name || `${name}.tar`,
       'application/x-tar',

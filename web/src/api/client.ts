@@ -109,6 +109,29 @@ function buildUrl(path: string): string {
   return appPath(`${cleanBase}/${cleanPath}`);
 }
 
+/**
+ * Send a request, and on a 401 retry it exactly once after forcing a token
+ * refresh. `send` must build its headers on every call so the retry carries
+ * the new token.
+ *
+ * getToken() clears an expired token and returns null, so a request made a
+ * second past the ~60s Clerk TTL is sent with NO Authorization header and is
+ * rejected. The refresh runs on a 45s interval, which browsers throttle in
+ * background tabs, so this window is missed routinely. Without this retry the
+ * user is told "Run failed: Unauthorized" for a run that is perfectly fine --
+ * observed on run 71c48448, which went on to complete normally.
+ *
+ * Strictly once, and never for an explicitly anonymous call: a genuine 401
+ * must still surface rather than loop. A 401 means the request was not
+ * admitted, so resending a POST cannot duplicate it.
+ */
+export async function sendWithAuthRetry(send: () => Promise<Response>, anonymous = false): Promise<Response> {
+  const response = await send();
+  if (response.status !== 401 || anonymous) return response;
+  const refreshed = await refreshToken();
+  return refreshed ? send() : response;
+}
+
 /** Low-level: returns the raw Response after an HTTP-status check. */
 export async function apiRequest(path: string, init: ApiRequestInit = {}): Promise<Response> {
   const mcp = getMcpRuntime();
@@ -128,23 +151,7 @@ export async function apiRequest(path: string, init: ApiRequestInit = {}): Promi
     body: json !== undefined ? JSON.stringify(json) : body,
   });
 
-  let response = await send();
-
-  // Retry a 401 exactly once, after forcing a token refresh.
-  //
-  // getToken() clears an expired token and returns null, so a request made a
-  // second past the ~60s Clerk TTL is sent with NO Authorization header and is
-  // rejected. The refresh runs on a 45s interval, which browsers throttle in
-  // background tabs, so this window is missed routinely. Without this retry the
-  // user is told "Run failed: Unauthorized" for a run that is perfectly fine --
-  // observed on run 71c48448, which went on to complete normally.
-  //
-  // Strictly once, and never for an explicitly anonymous call: a genuine 401
-  // must still surface rather than loop.
-  if (response.status === 401 && !anonymous) {
-    const refreshed = await refreshToken();
-    if (refreshed) response = await send();
-  }
+  const response = await sendWithAuthRetry(send, anonymous);
 
   if (!response.ok) {
     const errorBody = await readErrorBody(response);

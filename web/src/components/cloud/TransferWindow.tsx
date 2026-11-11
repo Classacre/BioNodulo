@@ -39,6 +39,7 @@ function TransferRow({ t }: { t: Transfer }) {
           {t.status === 'done' && <span>{tr('transfers.done', { defaultValue: 'Done' })} · {fmtBytes(t.total)}</span>}
           {t.status === 'error' && <span className="bio-xfer-err">{t.error || tr('transfers.failed', { defaultValue: 'Failed' })}</span>}
         </div>
+        {t.note && <div className="bio-xfer-meta bio-xfer-note" title={t.note}>{t.note}</div>}
       </div>
       <button className="bio-xfer-x" title={tr('common.close')} onClick={() => removeTransfer(t.id)}><Icon name="close" size={12} /></button>
     </div>

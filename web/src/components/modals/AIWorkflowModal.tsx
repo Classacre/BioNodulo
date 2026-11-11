@@ -6,6 +6,7 @@ import type { Workflow } from '../../types';
 import { apiGet, ApiError } from '../../api/client';
 import { streamAIChat, type AIChatStep } from '../../api/aiChat';
 import { logError } from '../../state/logging';
+import { toast } from '../ui';
 import { renderMarkdownToHtml } from '../../utils/markdown';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
@@ -30,11 +31,14 @@ interface ChatStep extends Omit<AIChatStep, 'workflow'> {
 }
 
 interface ChatTurn {
+  /** Stable React key; turns are only ever appended or truncated. */
+  id: string;
   role: 'user' | 'assistant';
   content?: string;
   steps?: ChatStep[];
   model?: string;
-  files?: AttachedFile[];
+  /** Attachments sent with a user turn. Only the names survive a reload. */
+  files?: Array<AttachedFile | AttachmentName>;
   /** Backend/network failure marker: renders the muted error bubble instead of
    *  markdown. `content` carries the raw error message. */
   isError?: boolean;
@@ -49,6 +53,12 @@ interface AttachedFile {
   content: string; // base64
 }
 
+type AttachmentName = Omit<AttachedFile, 'content'>;
+
+function hasContent(file: AttachedFile | AttachmentName): file is AttachedFile {
+  return typeof (file as Partial<AttachedFile>).content === 'string';
+}
+
 interface ChatSession {
   id: string;
   name: string;
@@ -59,6 +69,17 @@ interface ChatSession {
 const STORAGE_KEY = 'bionodulo-ai-sessions';
 const DRAWER_WIDTH_KEY = 'bionodulo.ai.drawerWidth';
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+// The backend refuses (422) more files or a longer message or history entry.
+const MAX_ATTACHMENTS = 5;
+const MAX_MESSAGE_CHARS = 200_000;
+// localStorage holds about 5 MB per origin. Streaming replies change the
+// sessions on every token, so writes are batched, and what is written is
+// bounded: attachment bytes never, oversized tool payloads and proposals only
+// in summary, and only the newest sessions and turns.
+const SAVE_INTERVAL_MS = 500;
+const MAX_SAVED_SESSIONS = 30;
+const MAX_SAVED_TURNS = 100;
+const MAX_SAVED_PAYLOAD_CHARS = 20_000;
 // The existing mobile media query collapses the drawer to full-width at this
 // breakpoint; below it the saved/inline width must not apply.
 const DRAWER_FULL_WIDTH_BREAKPOINT = 768;
@@ -76,18 +97,76 @@ function loadSessions(key: string | null, interruptedLabel: string): ChatSession
     const raw = localStorage.getItem(key);
     if (raw) return (JSON.parse(raw) as ChatSession[]).map(session => ({
       ...session,
-      turns: session.turns.map(turn => turn.streaming
-        ? { ...turn, streaming: false, steps: [...(turn.steps || []), { type: 'status', content: interruptedLabel }] }
-        : turn),
+      turns: session.turns.map(saved => {
+        // Turns saved before turns had ids get one now.
+        const turn = { ...saved, id: saved.id || makeId() };
+        return turn.streaming
+          ? { ...turn, streaming: false, steps: [...(turn.steps || []), { type: 'status', content: interruptedLabel }] }
+          : turn;
+      }),
     }));
   } catch { /* ignore */ }
   return [];
 }
 
-function saveSessions(key: string, sessions: ChatSession[]) {
+function jsonLength(value: unknown): number {
+  try { return JSON.stringify(value)?.length ?? 0; } catch { return Infinity; }
+}
+
+function savedStep(step: ChatStep): ChatStep {
+  if (step.workflow && jsonLength(step.workflow) > MAX_SAVED_PAYLOAD_CHARS) {
+    // The description stays; Apply needs the live proposal.
+    const { workflow: _workflow, ...rest } = step;
+    return rest;
+  }
+  if (step.result && jsonLength(step.result) > MAX_SAVED_PAYLOAD_CHARS) {
+    // Keep what the outcome label reads; drop the payload.
+    const inner = step.result.result;
+    const innerStatus = inner && typeof inner === 'object' ? (inner as Record<string, unknown>).status : undefined;
+    return { ...step, result: { status: step.result.status, ...(innerStatus !== undefined ? { result: { status: innerStatus } } : {}) } };
+  }
+  if (step.arguments && jsonLength(step.arguments) > MAX_SAVED_PAYLOAD_CHARS) {
+    return { ...step, arguments: {} };
+  }
+  return step;
+}
+
+function savedTurn(turn: ChatTurn): ChatTurn {
+  return {
+    ...turn,
+    ...(turn.files ? { files: turn.files.map(({ name, mime_type }) => ({ name, mime_type })) } : {}),
+    ...(turn.steps ? { steps: turn.steps.map(savedStep) } : {}),
+  };
+}
+
+/** Returns false when the browser refused the write (usually its quota). */
+function saveSessions(key: string, sessions: ChatSession[]): boolean {
   try {
-    localStorage.setItem(key, JSON.stringify(sessions));
-  } catch { /* ignore */ }
+    localStorage.setItem(key, JSON.stringify(sessions.slice(0, MAX_SAVED_SESSIONS).map(session => ({
+      ...session,
+      turns: session.turns.slice(-MAX_SAVED_TURNS).map(savedTurn),
+    }))));
+    return true;
+  } catch (error) {
+    logError('aiWorkflow.sessions.save', error);
+    return false;
+  }
+}
+
+/** Text of a refused request: a plain message, or FastAPI's validation list. */
+function apiErrorDetail(body: unknown): string | undefined {
+  if (typeof body === 'string') return body;
+  if (!body || typeof body !== 'object') return undefined;
+  const record = body as Record<string, unknown>;
+  const detail = record.error || record.detail || record.message;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map(item => (item && typeof item === 'object' ? (item as Record<string, unknown>).msg : undefined))
+      .filter((msg): msg is string => typeof msg === 'string' && msg.trim() !== '');
+    return messages.length ? messages.join('; ') : undefined;
+  }
+  return undefined;
 }
 
 function loadDrawerWidth(): number {
@@ -141,6 +220,7 @@ function createSession(name: string, greeting: string): ChatSession {
     name,
     turns: [
       {
+        id: makeId(),
         role: 'assistant',
         content: greeting,
       },
@@ -267,9 +347,37 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [turns, sending]);
 
+  // At most one write per SAVE_INTERVAL_MS, of the latest sessions, and still
+  // while a reply streams: a turn saved mid-stream is what loadSessions marks
+  // as interrupted after a crash or reload. Pending changes are written when
+  // the page is hidden or this session unmounts, always to the key it was
+  // mounted with, so another account's key is never written.
+  const latestSessionsRef = useRef(sessions);
+  const saveTimerRef = useRef<number | null>(null);
+  const unsavedRef = useRef(false);
+  const quotaReportedRef = useRef(false);
+  const flushSessions = useCallback(() => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    if (!storageKey || !unsavedRef.current) return;
+    unsavedRef.current = false;
+    if (saveSessions(storageKey, latestSessionsRef.current) || quotaReportedRef.current) return;
+    quotaReportedRef.current = true;
+    toast.warning(t('aiWorkflow.storage.saveFailedTitle'), { message: t('aiWorkflow.storage.saveFailedMessage') });
+  }, [storageKey, t]);
   useEffect(() => {
-    if (storageKey) saveSessions(storageKey, sessions);
-  }, [sessions, storageKey]);
+    latestSessionsRef.current = sessions;
+    if (!storageKey) return;
+    unsavedRef.current = true;
+    if (saveTimerRef.current === null) saveTimerRef.current = window.setTimeout(flushSessions, SAVE_INTERVAL_MS);
+  }, [sessions, storageKey, flushSessions]);
+  useEffect(() => {
+    window.addEventListener('pagehide', flushSessions);
+    return () => {
+      window.removeEventListener('pagehide', flushSessions);
+      flushSessions();
+    };
+  }, [flushSessions]);
 
   // Persist the drawer width (clamped value, so a tiny viewport never stores a
   // width that would be off-screen on a larger display).
@@ -355,19 +463,17 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
       if (inFlightRef.current) interruptCurrentTurn();
     }
     const replacement = createSession(t('aiWorkflow.defaultSessionName'), t('aiWorkflow.greeting'));
+    // The sessions updater runs first (its state is declared first), so the
+    // active-id updater sees the list this deletion produced.
+    let remaining: ChatSession[] = [];
     setSessions(prev => {
       const next = prev.filter(s => s.id !== id);
       if (next.length === 0) next.push(replacement);
+      remaining = next;
       return next;
     });
-    setActiveSessionId(prev => {
-      if (prev === id) {
-        const remaining = sessions.filter(s => s.id !== id);
-        return remaining[0]?.id || replacement.id;
-      }
-      return prev;
-    });
-  }, [sessions, t, interruptCurrentTurn]);
+    setActiveSessionId(prev => (prev === id ? remaining[0]?.id || replacement.id : prev));
+  }, [t, interruptCurrentTurn]);
 
   const startRename = useCallback((s: ChatSession, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -400,6 +506,14 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     };
   }, []);
 
+  const addAttachments = useCallback((added: AttachedFile[]) => {
+    if (added.length === 0) return;
+    if (attachments.length + added.length > MAX_ATTACHMENTS) {
+      toast.warning(t('aiWorkflow.input.tooManyFiles', { count: MAX_ATTACHMENTS }));
+    }
+    setAttachments(prev => [...prev, ...added].slice(0, MAX_ATTACHMENTS));
+  }, [attachments.length, t]);
+
   const handleFileSelect = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files) return;
@@ -408,9 +522,9 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
       const att = await readFileAsAttachment(file);
       if (att) newAttachments.push(att);
     }
-    setAttachments(prev => [...prev, ...newAttachments]);
+    addAttachments(newAttachments);
     if (fileInputRef.current) fileInputRef.current.value = '';
-  }, [readFileAsAttachment]);
+  }, [readFileAsAttachment, addAttachments]);
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent<HTMLInputElement>) => {
     const items = e.clipboardData.items;
@@ -428,7 +542,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
         const file = new File([blob], `selected_nodes_${nodeCount}.json`, { type: 'application/json' });
         const att = await readFileAsAttachment(file);
         if (att) {
-          setAttachments(prev => [...prev, att]);
+          addAttachments([att]);
           if (!input.trim()) {
             const nodeLabel = t('aiWorkflow.input.pastedNodes.nodeLabel', { count: nodeCount });
             const edgeSuffix = edgeCount > 0
@@ -459,10 +573,10 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
           const att = await readFileAsAttachment(file);
           if (att) newAttachments.push(att);
         }
-        setAttachments(prev => [...prev, ...newAttachments]);
+        addAttachments(newAttachments);
       }
     }
-  }, [readFileAsAttachment, input, t]);
+  }, [readFileAsAttachment, addAttachments, input, t]);
 
   const removeAttachment = useCallback((index: number) => {
     setAttachments(prev => prev.filter((_, i) => i !== index));
@@ -472,6 +586,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     userMsg: string,
     currentAttachments: AttachedFile[],
     historyOverride?: ChatTurn[],
+    notice?: string,
   ) => {
     const historyTurns = historyOverride ?? turns;
     const sessionId = activeSessionId;
@@ -481,8 +596,9 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     setSending(true);
     const startedAt = Date.now();
     setNow(startedAt);
+    const initialSteps: ChatStep[] = notice ? [{ type: 'status', content: notice, status: 'completed' }] : [];
     setSessions(prev => prev.map(s => s.id === sessionId
-      ? { ...s, turns: [...s.turns, { role: 'assistant', steps: [], streaming: true, startedAt, lastActivityAt: startedAt }] }
+      ? { ...s, turns: [...s.turns, { id: makeId(), role: 'assistant', steps: initialSteps, streaming: true, startedAt, lastActivityAt: startedAt }] }
       : s));
 
     const updateTurn = (update: (turn: ChatTurn) => ChatTurn) => {
@@ -499,7 +615,8 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
 
     const history = historyTurns.map(turn => ({
       role: turn.role,
-      content: turn.content || turn.steps?.filter(step => step.type === 'reply').map(step => step.content).join('\n') || '',
+      content: (turn.content || turn.steps?.filter(step => step.type === 'reply').map(step => step.content).join('\n') || '')
+        .slice(0, MAX_MESSAGE_CHARS),
     }));
     try {
       if (mcpRuntime) {
@@ -543,11 +660,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
       if (!stopped) logError('aiWorkflow.chat', err);
       let message = stopped ? t('aiWorkflow.generation.stopped') : err instanceof Error ? err.message : String(err);
       if (err instanceof ApiError) {
-        const body = err.body;
-        const detail = typeof body === 'string' ? body
-          : body && typeof body === 'object'
-            ? (body as Record<string, unknown>).error || (body as Record<string, unknown>).detail || (body as Record<string, unknown>).message
-            : undefined;
+        const detail = apiErrorDetail(err.body);
         message = typeof detail === 'string' && detail.trim() ? detail.slice(0, 500)
           : err.status === 401 ? t('aiWorkflow.error.signIn')
             : err.status === 429 ? t('aiWorkflow.error.quota') : message;
@@ -571,12 +684,17 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   const send = useCallback(async () => {
     if ((!input.trim() && (!attachments.length || mcpRuntime)) || sending) return;
     const userMsg = input.trim();
+    if (userMsg.length > MAX_MESSAGE_CHARS) {
+      toast.error(t('aiWorkflow.input.messageTooLong', { limit: MAX_MESSAGE_CHARS.toLocaleString() }));
+      return;
+    }
     setInput('');
     setSkillQuery(null);
     const currentAttachments = attachments;
     setAttachments([]);
 
     const userTurn: ChatTurn = {
+      id: makeId(),
       role: 'user',
       content: userMsg,
       files: currentAttachments.length > 0 ? currentAttachments : undefined,
@@ -589,7 +707,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     );
 
     await sendChat(userMsg, currentAttachments);
-  }, [input, attachments, sending, activeSessionId, sendChat, mcpRuntime]);
+  }, [input, attachments, sending, activeSessionId, sendChat, mcpRuntime, t]);
 
   const stop = useCallback(() => {
     inFlightRef.current?.abort();
@@ -605,15 +723,21 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     const realIdx = turns.length - 1 - lastUserIdx;
     const lastUserTurn = turns[realIdx];
     const userMsg = lastUserTurn.content || '';
-    const currentAttachments = lastUserTurn.files || [];
+    // Only names are kept across a reload, and the backend needs the bytes.
+    const files = lastUserTurn.files || [];
+    const currentAttachments = files.filter(hasContent);
+    const dropped = files.filter(file => !hasContent(file)).map(file => file.name);
+    const notice = dropped.length
+      ? t('aiWorkflow.generation.attachmentsNotResent', { names: dropped.join(', ') })
+      : undefined;
     // Keep everything up to AND including the last user turn; drop assistant
     // turns that came after it (there should be exactly one).
     const truncated = turns.slice(0, realIdx + 1);
     setSessions(prev =>
       prev.map(s => (s.id === activeSessionId ? { ...s, turns: truncated } : s))
     );
-    await sendChat(userMsg, currentAttachments, turns.slice(0, realIdx));
-  }, [sending, turns, activeSessionId, sendChat]);
+    await sendChat(userMsg, currentAttachments, turns.slice(0, realIdx), notice);
+  }, [sending, turns, activeSessionId, sendChat, t]);
 
   const insertQuickPrompt = useCallback((prompt: string) => {
     setInput(prompt);
@@ -630,7 +754,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
                 ...s,
                 turns: [
                   ...s.turns,
-                  { role: 'assistant', content: t('aiWorkflow.steps.applySuccess') },
+                  { id: makeId(), role: 'assistant', content: t('aiWorkflow.steps.applySuccess') },
                 ],
               }
             : s
@@ -663,6 +787,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   }, []);
 
   const handleInputKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (skillQuery !== null) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -796,8 +921,8 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   const chatBody = (
     <div className="ai-drawer-body">
       <div className="ai-chat-scroll">
-        {turns.map((turn, i) => (
-          <div key={i} className={`ai-turn ${turn.role}`}>
+        {turns.map(turn => (
+          <div key={turn.id} className={`ai-turn ${turn.role}`}>
             {turn.role === 'user' ? (
               <div className="ai-msg user">
                 {turn.content}

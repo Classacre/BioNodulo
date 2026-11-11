@@ -27,6 +27,19 @@ export interface CloudConfig {
 /** null = not yet fetched. Populated once on boot by useCloudConfig. */
 export const cloudConfigAtom = atom<CloudConfig | null>(null);
 
+/** The signed-in team's plan and credit balance from the website's billing API. */
+export interface CloudAccount {
+  plan: string | null;
+  credits: { remaining: number; total: number };
+}
+
+/**
+ * The live cloud account. Written only by App's visibility-aware credits
+ * poller; null while signed out or before the first answer. `/api/config`
+ * cannot supply this: the hosted editor and the desktop app have no plan there.
+ */
+export const cloudAccountAtom = atom<CloudAccount | null>(null);
+
 // Selected cloud compute spec for the next run (set in the Compute panel).
 // Persisted to localStorage so it survives reloads. Defaults to a small custom
 // size (2 vCPU / 16 GB) within the Free-plan cap; the Compute panel clamps to

@@ -145,10 +145,25 @@ export function normalizeKeybinding(binding: string | null | undefined): string 
   return [...ordered, key].join('+');
 }
 
-export function eventToKeybinding(event: KeyboardEvent | ReactKeyboardEvent): string | null {
-  const key = event.key;
-  if (key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta') return null;
+// With Shift held, `event.key` reports the shifted character ('?' for the '/'
+// key on US layouts), so a binding written as 'Ctrl+Shift+/' could never match.
+// For punctuation keys the physical key (`event.code`) names the character the
+// binding means.
+const PUNCTUATION_CODES: Record<string, string> = {
+  Slash: '/',
+  Backslash: '\\',
+  Period: '.',
+  Comma: ',',
+  Semicolon: ';',
+  Quote: "'",
+  Backquote: '`',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Minus: '-',
+  Equal: '=',
+};
 
+function bindingFromParts(event: KeyboardEvent | ReactKeyboardEvent, key: string): string {
   const parts: string[] = [];
   if (event.ctrlKey) parts.push('Ctrl');
   if (event.metaKey) parts.push('Meta');
@@ -158,10 +173,23 @@ export function eventToKeybinding(event: KeyboardEvent | ReactKeyboardEvent): st
   return parts.join('+');
 }
 
+function isModifierKey(key: string): boolean {
+  return key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta';
+}
+
+export function eventToKeybinding(event: KeyboardEvent | ReactKeyboardEvent): string | null {
+  const key = event.key;
+  if (isModifierKey(key)) return null;
+  const physical = event.shiftKey ? PUNCTUATION_CODES[event.code] : undefined;
+  return bindingFromParts(event, physical ?? key);
+}
+
 export function keybindingMatchesEvent(binding: string | null | undefined, event: KeyboardEvent | ReactKeyboardEvent): boolean {
   const normalized = normalizeKeybinding(binding);
-  if (!normalized) return false;
-  return normalized === eventToKeybinding(event);
+  if (!normalized || isModifierKey(event.key)) return false;
+  // The character form still matches, so bindings recorded before the physical
+  // key was used (for example 'Ctrl+Shift+?') keep working.
+  return normalized === eventToKeybinding(event) || normalized === bindingFromParts(event, event.key);
 }
 
 export function getKeybindingsSnapshot(): KeybindingRecord[] {

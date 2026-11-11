@@ -186,7 +186,7 @@ describe('AIWorkflowModal i18n', () => {
     });
     const store = createStore(); store.set(cloudConfigAtom, cloudConfig('team-a'));
     const apply = vi.fn();
-    render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={apply} /></Provider>);
+    const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={apply} /></Provider>);
     fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'TEAM_A_PENDING_PROMPT' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(signal.aborted).toBe(false);
@@ -200,6 +200,10 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.queryByText('STALE_PRIVATE_PROPOSAL')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).not.toBeInTheDocument();
     expect(apply).not.toHaveBeenCalled();
+    // Unmounting writes pending changes, each session to its own key.
+    view.unmount();
+    expect(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-a')).toContain('TEAM_A_PENDING_PROMPT');
+    expect(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-b')).not.toBeNull();
     expect(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-b')).not.toContain('TEAM_A_PENDING_PROMPT');
     expect(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-b')).not.toContain('STALE_PRIVATE');
   });

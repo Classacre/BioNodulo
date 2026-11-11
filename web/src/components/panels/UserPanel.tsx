@@ -3,9 +3,9 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { accountUrlFrom } from '../../utils/accountUrl';
 import Icon from '../ui/Icon';
-import { authUserAtom, cloudConfigAtom, showAuthDialogAtom } from '../../state/appAtoms';
+import { authUserAtom, cloudAccountAtom, cloudConfigAtom, showAuthDialogAtom } from '../../state/appAtoms';
 import { showInviteDialogAtom } from '../../state/uiAtoms';
-import { getCloudCredits, getCurrentUser, type CloudUser } from '../../api/website';
+import { getCurrentUser, type CloudUser } from '../../api/website';
 import type { UseClerkAuthResult } from '../../hooks/cloud/useClerkAuth';
 import { useDesktopAuth } from '../../hooks/cloud/useDesktopAuth';
 import { signOutOAuth } from '../../hooks/cloud/desktopOAuth';
@@ -19,7 +19,8 @@ interface UserPanelProps {
 /**
  * Account menu in the editor's left rail. It is the local sign-in entry point
  * AND the signed-in account hub. It deliberately reuses what already exists:
- *   - identity/plan/credits from /api/config + /api/me + /api/billing/credits
+ *   - identity from /api/config + /api/me; plan and credits from the app's
+ *     billing poller (cloudAccountAtom), falling back to /api/config
  *   - profile edit + session/device management via Clerk's hosted UserProfile
  *   - team members/roles via Clerk's hosted OrganizationProfile
  *   - billing + API keys deep-link into the managed cloud dashboard
@@ -67,22 +68,16 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
     return () => { active = false; };
   }, [hasCloudAccount]);
 
-  const [credits, setCredits] = useState<{ remaining: number; total: number } | null>(
-    cloudConfig?.credits && cloudConfig.credits.remaining != null
-      ? { remaining: cloudConfig.credits.remaining, total: cloudConfig.credits.total ?? 0 }
-      : null,
-  );
-  useEffect(() => {
-    if (!hasCloudAccount) { setCredits(null); return; }
-    let active = true;
-    getCloudCredits().then(c => { if (active && c) setCredits({ remaining: c.remaining, total: c.monthlyCredits }); }).catch(() => { /* keep seeded */ });
-    return () => { active = false; };
-  }, [hasCloudAccount]);
+  const cloudAccount = useAtomValue(cloudAccountAtom);
+  const configCredits = cloudConfig?.credits?.remaining != null
+    ? { remaining: cloudConfig.credits.remaining, total: cloudConfig.credits.total ?? 0 }
+    : null;
+  const credits = hasCloudAccount ? cloudAccount?.credits ?? configCredits : null;
 
   const name = configUser?.name || me?.name || authUser?.name || null;
   const email = configUser?.email || me?.email || null;
   const teamName = me?.team?.name || cloudConfig?.team?.name || null;
-  const plan = cloudConfig?.plan ?? null;
+  const plan = cloudAccount?.plan ?? cloudConfig?.plan ?? null;
   const planLabel = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : t('account.planFree', { defaultValue: 'Free' });
 
   const header = (

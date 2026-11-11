@@ -22,14 +22,17 @@ describe('WorkflowTabs i18n', () => {
 
     render(
       <WorkflowTabs
-        tabs={['Untitled', 'RNA workflow']}
+        tabs={[
+          { id: 'wf-untitled', name: 'Untitled', dirty: true },
+          { id: 'wf-rna', name: 'RNA workflow', dirty: false },
+        ]}
         active={0}
         onChange={() => undefined}
         onClose={() => undefined}
+        onCloseMany={() => undefined}
         onAdd={() => undefined}
         onRename={() => undefined}
         onDuplicate={() => undefined}
-        dirtyIndices={new Set([0])}
       />,
     );
 
