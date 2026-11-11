@@ -9,6 +9,7 @@
 // So: a suggestion, not a gate. Shown at most once, and never again after it is
 // dismissed or acted on.
 
+import i18n from '../i18n';
 import { notify } from '../state/notifications';
 
 const STORAGE_KEY = 'bionodulo.cloudSuggestion.dismissed';
@@ -67,14 +68,12 @@ export async function maybeSuggestCloud(onSwitchToCloud?: () => void): Promise<v
 
   rememberDismissal();
   notify({
-    title: 'Running on this PC',
-    message:
-      'Large workflows finish faster on the cloud, and leave your machine free. ' +
-      'Local runs use no credits and work offline.',
+    title: i18n.t('cloudSuggestion.title'),
+    message: i18n.t('cloudSuggestion.message'),
     tone: 'info',
     duration: 12000,
     actions: onSwitchToCloud
-      ? [{ label: 'Run on cloud instead', onClick: onSwitchToCloud }]
+      ? [{ label: i18n.t('cloudSuggestion.switchAction'), onClick: onSwitchToCloud }]
       : [],
   });
 }

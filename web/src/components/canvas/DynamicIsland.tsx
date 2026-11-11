@@ -188,12 +188,12 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
   const doiFailed = doi?.result === 'failed';
   const doiCancelled = doi?.result === 'cancelled';
   const doiTitle = doiFailed
-    ? t('doiFlow.islandTitleFailed', { defaultValue: 'Paper import failed' })
+    ? t('doiFlow.islandTitleFailed')
     : doiCancelled
-      ? t('doiFlow.islandTitleCancelled', { defaultValue: 'Paper import cancelled' })
+      ? t('doiFlow.islandTitleCancelled')
       : doiActive
-        ? t('doiFlow.islandTitleActive', { defaultValue: 'Building from paper' })
-        : t('doiFlow.islandTitleDone', { defaultValue: 'Built from paper' });
+        ? t('doiFlow.islandTitleActive')
+        : t('doiFlow.islandTitleDone');
   const showDoi = Boolean(doi && (doi.active || doi.lines.length > 0));
 
   // --- notifications: the island is the toast surface now -------------------
@@ -344,7 +344,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
           type="button"
           className="island-pill"
           onClick={expand}
-          title={t('island.expandTitle', { defaultValue: 'Expand' })}
+          title={t('island.expandTitle')}
           aria-expanded={false}
         >
           {doiActive && <span className="island-spinner" aria-hidden />}
@@ -352,7 +352,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
             {stats.nodes}{t('workflowStats.compactNodeSuffix')} · {stats.edges}{t('workflowStats.compactEdgeSuffix')}{sysSummary}
           </span>
           {notifications.length > 0 && (
-            <span className="island-badge" title={t('island.notificationsTitle', { defaultValue: 'Notifications' })}>
+            <span className="island-badge" title={t('island.notificationsTitle')}>
               {notifications.length > 9 ? '9+' : notifications.length}
             </span>
           )}
@@ -363,7 +363,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
               <>
                 <span className="island-peek-title" style={doiFailed ? { color: 'var(--danger)' } : undefined}>{doiTitle}</span>
                 {doi?.model && <span className="island-chip">{doi.model}</span>}
-                <span className="island-peek-line">{lastLine || t('doiFlow.islandWorking', { defaultValue: 'Working…' })}</span>
+                <span className="island-peek-line">{lastLine || t('doiFlow.islandWorking')}</span>
               </>
             ) : latestNotification ? (
               <>
@@ -435,7 +435,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
       {/* Notifications — the island is the toast surface */}
       {notifications.length > 0 && (
         <div className="island-notifications">
-          <div className="island-section-title">{t('island.notificationsTitle', { defaultValue: 'Notifications' })}</div>
+          <div className="island-section-title">{t('island.notificationsTitle')}</div>
           {notifications.slice(-6).reverse().map((n) => (
             <div key={n.id} className="island-notification" data-tone={n.tone}>
               <span className="island-notification-mark" style={{ color: toneColor(n.tone) }}>
@@ -468,7 +468,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
                   type="button"
                   className="island-notification-dismiss"
                   onClick={() => dismissNotification(n.id)}
-                  aria-label={t('island.dismissAria', { defaultValue: 'Dismiss' })}
+                  aria-label={t('island.dismissAria')}
                 >
                   ×
                 </button>

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
+import { useTranslation } from 'react-i18next';
 import { call, getCloudOutputPreview } from '../../api/website';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
@@ -12,6 +13,7 @@ import { useFocusTrap } from '../../hooks/ui/useFocusTrap';
 import type { CloudRunOutput } from '../../types';
 
 export default function CloudOutputPreviewModal() {
+  const { t } = useTranslation();
   const [selection, setSelection] = useAtom(cloudPreviewSelectionAtom);
   const config = useAtomValue(cloudConfigAtom);
   const teamId = config?.team?.id;
@@ -41,12 +43,12 @@ export default function CloudOutputPreviewModal() {
     setLoaded(null);
     setDownloadError(null);
     if (selection.output.size > CLOUD_PREVIEW_MAX_BYTES) {
-      setLoaded({ selection, error: 'This output exceeds the 2 MiB preview limit. Download it to view the complete file.' });
+      setLoaded({ selection, error: t('cloudPreview.outputTooLarge') });
       return () => controller.abort();
     }
     void getCloudOutputPreview(selection.runId, selection.output.key, controller.signal, teamId).then(async blob => {
       if (cancelled) return;
-      if (blob.size !== selection.output.size) throw new Error('The preview does not match the verified output size.');
+      if (blob.size !== selection.output.size) throw new Error(t('cloudPreview.sizeMismatch'));
       if (cloudPreviewKind(selection.output) === 'image') {
         objectUrl = URL.createObjectURL(blob);
         setLoaded({ selection, url: objectUrl });
@@ -58,10 +60,10 @@ export default function CloudOutputPreviewModal() {
         }
       }
     }).catch(error => {
-      if (!cancelled) setLoaded({ selection, error: error instanceof Error ? error.message : 'Could not preview this output. Download it instead.' });
+      if (!cancelled) setLoaded({ selection, error: error instanceof Error ? error.message : t('cloudPreview.previewFailed') });
     });
     return () => { cancelled = true; controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [active, selection, setSelection, teamId]);
+  }, [active, selection, setSelection, t, teamId]);
 
   useEffect(() => {
     if (!active) return;
@@ -79,27 +81,27 @@ export default function CloudOutputPreviewModal() {
       const { outputs } = await call<{ outputs: CloudRunOutput[] }>(`/runs/${encodeURIComponent(selection.runId)}/outputs`);
       if (currentSelection.current !== selection || currentDownloadOwner.current !== downloadEpoch) return;
       const output = outputs.find(item => item.key === selection.output.key);
-      if (!output?.url) throw new Error('This verified output is no longer available.');
-      if (output.size !== selection.output.size || output.sha256 !== selection.output.sha256) throw new Error('This output changed. Refresh the run before downloading.');
+      if (!output?.url) throw new Error(t('cloudPreview.outputUnavailable'));
+      if (output.size !== selection.output.size || output.sha256 !== selection.output.sha256) throw new Error(t('cloudPreview.outputChanged'));
       await openVerifiedCloudDownload(output);
     } catch (error) {
-      if (currentSelection.current === selection && currentDownloadOwner.current === downloadEpoch) setDownloadError({ selection, message: error instanceof Error ? error.message : 'Download unavailable.' });
+      if (currentSelection.current === selection && currentDownloadOwner.current === downloadEpoch) setDownloadError({ selection, message: error instanceof Error ? error.message : t('cloudPreview.downloadUnavailable') });
     }
   };
   return <div className="lightbox-overlay" onClick={event => { if (event.target === event.currentTarget) setSelection(null); }}>
-    <section ref={dialogRef} role="dialog" aria-modal="true" aria-label="Verified cloud output preview" style={{ position: 'absolute', inset: '24px', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 8, background: 'var(--surface)', color: 'var(--text)' }}>
+    <section ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('cloudPreview.dialogLabel')} style={{ position: 'absolute', inset: '24px', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 8, background: 'var(--surface)', color: 'var(--text)' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 12, minWidth: 0, flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
         <strong title={selection.output.name} style={{ flex: '1 1 180px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selection.output.name}</strong>
-        <span style={{ fontSize: 12 }}>Run {selection.runId.slice(0, 8)}</span>
-        <button className="btn btn-sm" onClick={() => { void download(); }}>Download</button>
-        <button className="btn btn-sm" aria-label="Close cloud preview" onClick={() => setSelection(null)}>Close</button>
+        <span style={{ fontSize: 12 }}>{t('cloudPreview.runLabel', { id: selection.runId.slice(0, 8) })}</span>
+        <button className="btn btn-sm" onClick={() => { void download(); }}>{t('cloudPreview.download')}</button>
+        <button className="btn btn-sm" aria-label={t('cloudPreview.closeLabel')} onClick={() => setSelection(null)}>{t('cloudPreview.close')}</button>
       </header>
       {downloadError?.selection === selection && <p role="alert" style={{ padding: 12 }}>{downloadError.message}</p>}
-      {!content && <p role="status" style={{ padding: 16 }}>Loading verified output…</p>}
+      {!content && <p role="status" style={{ padding: 16 }}>{t('cloudPreview.loading')}</p>}
       {content?.error && <p role="alert" style={{ padding: 16 }}>{content.error}</p>}
       {content?.url && <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'grid', placeItems: 'center' }}><img src={content.url} alt={selection.output.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} /></div>}
       {content?.text !== undefined && kind === 'html' && <>
-        <p style={{ margin: 0, padding: '6px 12px', fontSize: 12 }}>External assets and interactive scripts are disabled in this preview. Download the complete report when needed.</p>
+        <p style={{ margin: 0, padding: '6px 12px', fontSize: 12 }}>{t('cloudPreview.htmlNotice')}</p>
         <iframe title={selection.output.name} sandbox="" referrerPolicy="no-referrer" srcDoc={sandboxedCloudHtml(content.text)} style={{ flex: 1, minHeight: 0, width: '100%', border: 0, background: '#fff' }} />
       </>}
       {content?.text !== undefined && kind === 'text' && <pre style={{ flex: 1, minHeight: 0, margin: 0, padding: 16, overflow: 'auto', whiteSpace: 'pre' }}>{content.text}</pre>}

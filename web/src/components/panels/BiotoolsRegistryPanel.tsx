@@ -99,48 +99,48 @@ export default function BiotoolsRegistryPanel({ objectInfo, onAddNode, onAddGene
   return (
     <div className="rail-panel node-library-panel biotools-registry-panel">
       <div className="rail-panel-header">
-        <button type="button" className="btn btn-sm" onClick={onBack}>{t('registry.back', 'Back to nodes')}</button>
+        <button type="button" className="btn btn-sm" onClick={onBack}>{t('registry.back')}</button>
         <span>bio.tools</span>
-        <button type="button" className="btn btn-sm" onClick={onClose} aria-label={t('common.close', 'Close')}>×</button>
+        <button type="button" className="btn btn-sm" onClick={onClose} aria-label={t('common.close')}>×</button>
       </div>
       <div className="rail-panel-body">
-        <p className="biotools-explanation">{t('registry.generatedExplanation', 'Every bio.tools record can be added as a reference node. These generated definitions have no execution binding or inferred ports. Exact linked app nodes are shown separately where available.')}</p>
+        <p className="biotools-explanation">{t('registry.generatedExplanation')}</p>
         <input className="palette-search" type="search" value={query}
-          aria-label={t('registry.search', 'Search bio.tools registry')}
-          placeholder={t('registry.search', 'Search bio.tools registry')}
+          aria-label={t('registry.search')}
+          placeholder={t('registry.search')}
           onChange={event => { requestRevision.current++; edited.current = true; setResult(null); setLoading(true); setQuery(event.target.value); }} />
         <p className="biotools-summary" role="status">
-          {error ? t('registry.unavailable', 'Registry nodes are unavailable.') : loading
-            ? t('registry.loading', 'Loading registry nodes…')
-            : result && t('registry.matches', { defaultValue: '{{matches}} matches · {{total}} registry records', matches: result.matched_count.toLocaleString(), total: result.total.toLocaleString() })}
+          {error ? t('registry.unavailable') : loading
+            ? t('registry.loading')
+            : result && t('registry.matches', { matches: result.matched_count.toLocaleString(), total: result.total.toLocaleString() })}
         </p>
-        {error && <button type="button" className="btn btn-sm" onClick={() => setRetry(value => value + 1)}>{t('registry.retry', 'Retry')}</button>}
-        {result && <p className="biotools-summary">{t('registry.updated', 'Snapshot')}: {result.snapshot.updated_at.slice(0, 10)} · <a href="https://bio.tools" target="_blank" rel="noreferrer">bio.tools contributors</a> · CC BY 4.0</p>}
-        {addError && <p className="biotools-error" role="alert">{t('registry.addFailed', 'Could not add registry node')}: {addError}</p>}
+        {error && <button type="button" className="btn btn-sm" onClick={() => setRetry(value => value + 1)}>{t('registry.retry')}</button>}
+        {result && <p className="biotools-summary">{t('registry.updated')}: {result.snapshot.updated_at.slice(0, 10)} · <a href="https://bio.tools" target="_blank" rel="noreferrer">bio.tools contributors</a> · CC BY 4.0</p>}
+        {addError && <p className="biotools-error" role="alert">{t('registry.addFailed')}: {addError}</p>}
         <div className="biotools-results">
           {result?.entries.map(entry => {
             const linkedNodes = [...new Set(entry.linked_node_ids ?? [])].map(id => objectInfo[id]).filter((node): node is NodeMetadata => Boolean(node));
             return <article className="biotools-result" key={entry.node_id}>
               <a href={entry.reference_url} target="_blank" rel="noreferrer">{entry.name}</a>
-              <small>{entry.accession} · {entry.tool_types.join(', ') || t('registry.unspecifiedType', 'Type unspecified')}</small>
+              <small>{entry.accession} · {entry.tool_types.join(', ') || t('registry.unspecifiedType')}</small>
               {(entry.topics.length > 0 || entry.operations.length > 0) && <small>{[...entry.topics, ...entry.operations].join(' · ')}</small>}
               {entry.description && <p>{entry.description}</p>}
-              <small>{t('registry.definitionOnly', 'Execution unavailable for this generated definition')}</small>
+              <small>{t('registry.definitionOnly')}</small>
               {entry.blockers.length > 0 && <small>{entry.blockers.join('; ')}</small>}
               <button className="btn btn-sm" type="button" disabled={adding !== null} onClick={() => void addDefinition(entry)}>
-                {adding === entry.node_id ? t('registry.adding', 'Adding…') : t('registry.addDefinition', 'Add reference node')}
+                {adding === entry.node_id ? t('registry.adding') : t('registry.addDefinition')}
               </button>
-              {linkedNodes.length > 0 && <small>{t('registry.exactLinked', 'Exact linked app nodes (execution depends on your environment):')}</small>}
+              {linkedNodes.length > 0 && <small>{t('registry.exactLinked')}</small>}
               {linkedNodes.map(node => <button className="btn btn-sm" type="button" key={node.id} onClick={() => onAddNode(node)}>
-                {t('registry.addLinked', { defaultValue: 'Add {{name}}', name: node.display_name || node.id })}
+                {t('registry.addLinked', { name: node.display_name || node.id })}
               </button>)}
             </article>;
           })}
         </div>
         {result && <div className="biotools-pagination">
-          <button className="btn btn-sm" type="button" disabled={page === 0} onClick={() => setPage(value => value - 1)}>{t('registry.previous', 'Previous')}</button>
+          <button className="btn btn-sm" type="button" disabled={page === 0} onClick={() => setPage(value => value - 1)}>{t('registry.previous')}</button>
           <span>{page + 1} / {pages}</span>
-          <button className="btn btn-sm" type="button" disabled={page + 1 >= pages} onClick={() => setPage(value => value + 1)}>{t('registry.next', 'Next')}</button>
+          <button className="btn btn-sm" type="button" disabled={page + 1 >= pages} onClick={() => setPage(value => value + 1)}>{t('registry.next')}</button>
         </div>}
       </div>
     </div>

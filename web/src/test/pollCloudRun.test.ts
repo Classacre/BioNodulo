@@ -1,8 +1,8 @@
-import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
 import type { CloudRunSnapshot } from '../api/website';
 import { createCloudRunPoller } from '../features/runs/pollCloudRun';
+import i18n from '../i18n';
 
 const { getCloudRunForPolling } = vi.hoisted(() => ({ getCloudRunForPolling: vi.fn() }));
 vi.mock('../api/website', async importOriginal => ({
@@ -26,8 +26,7 @@ function setup() {
   const record: Partial<RunRecord> = { run_id: 'run-a', status: 'pending' };
   const updateRun = vi.fn((_id: string, patch: Partial<RunRecord>) => Object.assign(record, patch));
   const addLog = vi.fn();
-  const t = ((_key: string, options: { defaultValue: string; [key: string]: unknown }) =>
-    options.defaultValue.replace(/{{(\w+)}}/g, (_, key) => String(options[key]))) as unknown as TFunction;
+  const t = i18n.getFixedT('en');
   const poll = createCloudRunPoller({ cloudRunPollGeneration, cloudRunPollers,
     setLogs: vi.fn(), updateRun, addLog, t, teamId: 'team-a' });
   const stop = () => { for (const cancel of cloudRunPollers.current.values()) cancel(); cloudRunPollers.current.clear(); };

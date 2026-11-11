@@ -557,7 +557,7 @@ export default function BottomConsole({
       <div
         className="console-resize-handle"
         onMouseDown={handleResizeMouseDown}
-        title={t('console.resizeTitle', { defaultValue: 'Drag to resize' })}
+        title={t('console.resizeTitle')}
         aria-hidden="true"
       />
       <div className="console-tabs">
@@ -728,7 +728,7 @@ export default function BottomConsole({
                         className="btn btn-xs btn-ghost"
                         style={{ fontSize: 10, padding: '1px 4px' }}
                         onClick={e => { e.stopPropagation(); openInWindow(img.src, img.filename); }}
-                        title={t('console.openPreviewTitle', { defaultValue: 'Open in new window' })}
+                        title={t('console.openPreviewTitle')}
                       >
                         <Icon name="link" size={10} />
                       </button>
@@ -795,7 +795,7 @@ export default function BottomConsole({
                           className="btn btn-xs btn-ghost"
                           style={{ fontSize: 10, padding: '1px 4px' }}
                           onClick={e => { e.stopPropagation(); openInWindow(htmlItem.src, htmlItem.filename); }}
-                          title={t('console.openPreviewTitle', { defaultValue: 'Open in new window' })}
+                          title={t('console.openPreviewTitle')}
                         >
                           <Icon name="link" size={10} />
                         </button>

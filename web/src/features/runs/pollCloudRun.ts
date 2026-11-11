@@ -77,9 +77,7 @@ export function createCloudRunPoller({
         if (stopped || generation !== cloudRunPollGeneration.current) return;
         consecutiveFailures += 1;
         if (consecutiveFailures >= 3) {
-          const message = t('console.actions.cloudStatusUnavailable', {
-            defaultValue: 'Cloud status updates are unavailable after repeated checks. The run status is unconfirmed; we will keep checking. Avoid starting a duplicate run.',
-          });
+          const message = t('console.actions.cloudStatusUnavailable');
           updateRun(runId, { cloud_monitoring_warning: {
             kind: 'updates-unavailable', message, last_successful_check_at: lastSuccessfulCheckAt,
           } });
@@ -100,12 +98,10 @@ export function createCloudRunPoller({
         const hasLogs = typeof snap.logs === 'string' && snap.logs.trim().length > 0;
         const delayedStartup = snap.status === 'queued' && !hasLogs && Date.now() - submittedAt >= 10 * 60_000;
         if (recovered) lifecycleLog(t('console.actions.cloudStatusRecovered', {
-          defaultValue: 'Cloud status updates have resumed. Latest server status: {{status}}.', status: snap.status,
+          status: snap.status,
         }));
         if (delayedStartup) {
-          const message = t('console.actions.cloudStartupDelayed', {
-            defaultValue: 'Cloud startup has exceeded 10 minutes without a worker progress update. Last confirmed status: Queued. We are still checking; avoid starting a duplicate run.',
-          });
+          const message = t('console.actions.cloudStartupDelayed');
           updateRun(runId, { cloud_monitoring_warning: {
             kind: 'startup-delayed', message, last_successful_check_at: lastSuccessfulCheckAt,
           } });
@@ -118,22 +114,17 @@ export function createCloudRunPoller({
           if (!announcedProvisioning) {
             announcedProvisioning = true;
             lastHeartbeatAt = Date.now();
-            lifecycleLog(t('console.actions.cloudRunAwaitingProgress', {
-              defaultValue: 'Cloud run accepted. Waiting for the first worker progress update; startup can take several minutes.',
-            }));
+            lifecycleLog(t('console.actions.cloudRunAwaitingProgress'));
           } else if (Date.now() - lastHeartbeatAt >= 30_000) {
             lastHeartbeatAt = Date.now();
             lifecycleLog(t('console.actions.cloudRunAwaitingProgressWait', {
-              defaultValue: 'Waiting for the first cloud worker progress update… ({{elapsed}} elapsed)',
               elapsed: formatElapsed(),
             }));
           }
         }
         if (typeof snap.logs === 'string' && snap.logs.length > lastLen) {
           if (lastLen === 0) {
-            lifecycleLog(t('console.actions.cloudRunStreaming', {
-              defaultValue: 'Cloud runner is up — streaming live progress.',
-            }));
+            lifecycleLog(t('console.actions.cloudRunStreaming'));
           }
           const fresh = snap.logs.slice(lastLen);
           lastLen = snap.logs.length;
@@ -210,18 +201,14 @@ export function createCloudRunPoller({
           // and a run can die before its first log line (e.g. the worker's
           // release-attestation refusal), leaving nothing else to show.
           const failureMessage = snap.errorMessage
-            ? t('console.actions.cloudRunEndedWithError', {
-                defaultValue: `Cloud run ${snap.status}: ${snap.errorMessage}`,
-                status: snap.status,
-                error: snap.errorMessage,
-              })
-            : t('console.actions.cloudRunEnded', { defaultValue: `Cloud run ${snap.status}.`, status: snap.status });
+            ? t('console.actions.cloudRunEndedWithError', { status: snap.status, error: snap.errorMessage })
+            : t('console.actions.cloudRunEnded', { status: snap.status });
           addLog({
             run_id: runId,
             node_id: 'cloud',
             level: snap.status === 'completed' ? 'info' : 'error',
             message: snap.status === 'completed'
-              ? t('console.actions.cloudRunCompleted', { defaultValue: 'Cloud run completed.' })
+              ? t('console.actions.cloudRunCompleted')
               : failureMessage,
             detail: snap.errorMessage || undefined,
             timestamp: new Date().toISOString(),

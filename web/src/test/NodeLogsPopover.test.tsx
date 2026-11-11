@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { describe, expect, it, vi } from 'vitest';
+import '../i18n';
 import NodeLogsPopover from '../components/canvas/NodeLogsPopover';
 import { logsAtom } from '../state/runAtoms';
 import type { LogEntry } from '../types';

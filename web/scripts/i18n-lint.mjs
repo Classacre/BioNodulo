@@ -8,6 +8,7 @@
 // (b) a key ending in _plural (i18next 21+ ignores that suffix; use _one / _other)
 // (c) a static key used in source (t('a.b'), i18nKey / *Key: 'a.b') that en does not define
 // (d) a t() call that carries its own English, as a defaultValue option or a string second argument
+//     (a defaultValue computed from data, such as a custom palette's name, is allowed)
 // (e) en keys that no source file names and that sit under no dynamic prefix
 //
 // Dynamic prefixes are the static heads of template-literal keys and string literals ending in
@@ -81,6 +82,15 @@ function literalKeys(node) {
   return text === undefined ? [] : [text];
 }
 
+// A fallback computed from data (a palette's own name, an unknown status) is not inline copy;
+// one that spells out text is.
+function carriesText(node) {
+  if (ts.isTemplateExpression(node)) return true;
+  const text = literalText(node);
+  if (text !== undefined) return text.trim() !== '';
+  return ts.forEachChild(node, child => carriesText(child) || undefined) ?? false;
+}
+
 function isTranslateCall(node) {
   const callee = node.expression;
   if (ts.isIdentifier(callee)) return TRANSLATE_CALLEES.has(callee.text);
@@ -121,7 +131,9 @@ export function scanSource(files) {
           inlineDefaults.push({ at: where(node), why: 'string second argument' });
         } else if (second && ts.isObjectLiteralExpression(second)) {
           const fallback = second.properties.find(prop => prop.name && propertyName(prop.name) === 'defaultValue');
-          if (fallback) inlineDefaults.push({ at: where(fallback), why: 'defaultValue option' });
+          if (fallback && (!ts.isPropertyAssignment(fallback) || carriesText(fallback.initializer))) {
+            inlineDefaults.push({ at: where(fallback), why: 'defaultValue option' });
+          }
         }
       }
       if (ts.isPropertyAssignment(node) && /Key$/.test(propertyName(node.name) ?? '')) {

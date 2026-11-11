@@ -61,25 +61,21 @@ export async function offerUpdateOnStartup(
     id: 'app-update-available',
     title: t('update.availableTitle', {
       version: status.version,
-      defaultValue: 'BioNodulo {{version}} is available',
     }),
-    message: t('update.availableMessage', {
-      defaultValue:
-        'Installing restarts the app, so finish or stop any running workflow first.',
-    }),
+    message: t('update.availableMessage'),
     tone: 'info',
     // Stays until dismissed: a five-second toast about a restart is a toast
     // nobody reads in time.
     duration: 0,
     actions: [
       {
-        label: t('update.installNow', { defaultValue: 'Install and restart' }),
+        label: t('update.installNow'),
         onClick: () => {
           const invoke = invoker();
           if (!invoke) return;
           void invoke('install_update').catch((error: unknown) => {
             notify({
-              title: t('update.failedTitle', { defaultValue: 'Update failed' }),
+              title: t('update.failedTitle'),
               message: String(
                 (error as { message?: string })?.message ?? error ?? '',
               ),

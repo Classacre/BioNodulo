@@ -101,10 +101,10 @@ export default function LeftRail({ active, onChange, panelsSuspended = false }: 
       <RailButton active={active === 'console' || consoleVisible} icon="console" label={t('panels.console')} shortcut={getBinding('rail.console') ?? undefined} onClick={toggleConsole} />
       <div className="rail-sep" />
       {signedIn && (
-        <RailButton active={active === 'compute'} icon="cpu" label={t('panels.compute', { defaultValue: 'Cloud compute' })} onClick={() => toggle('compute')} />
+        <RailButton active={active === 'compute'} icon="cpu" label={t('panels.compute')} onClick={() => toggle('compute')} />
       )}
       {/* Account is always available — it's the local sign-in entry point. */}
-      <RailButton active={active === 'user'} icon="user" label={t('panels.account', { defaultValue: 'Account' })} onClick={() => toggle('user')} />
+      <RailButton active={active === 'user'} icon="user" label={t('panels.account')} onClick={() => toggle('user')} />
       <RailButton active={active === 'settings'} icon="settings" label={t('panels.settings')} shortcut={getBinding('settings.toggle') ?? undefined} onClick={() => toggle('settings')} />
     </nav>
   );

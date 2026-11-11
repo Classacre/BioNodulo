@@ -70,7 +70,7 @@ export default function NodeLogsPopover({
       className="node-logs-popover"
       style={{ left, top, width: WIDTH, maxHeight: MAX_HEIGHT }}
       role="dialog"
-      aria-label={t('canvas.nodeLogs.title', { defaultValue: 'Node logs' })}
+      aria-label={t('canvas.nodeLogs.title')}
       onMouseDown={event => event.stopPropagation()}
     >
       <header className="node-logs-popover-header">
@@ -80,15 +80,14 @@ export default function NodeLogsPopover({
         <span className="node-logs-popover-count">
           {t('canvas.nodeLogs.count', {
             count: nodeLogs.length,
-            defaultValue: '{{count}} lines',
           })}
         </span>
         <button
           type="button"
           className="btn btn-icon btn-sm"
           onClick={onClose}
-          aria-label={t('common.close', { defaultValue: 'Close' })}
-          title={t('common.close', { defaultValue: 'Close' })}
+          aria-label={t('common.close')}
+          title={t('common.close')}
         >
           <Icon name="close" size={12} />
         </button>
@@ -97,9 +96,7 @@ export default function NodeLogsPopover({
       <div className="node-logs-popover-body" ref={bodyRef}>
         {nodeLogs.length === 0 ? (
           <p className="node-logs-popover-empty">
-            {t('canvas.nodeLogs.empty', {
-              defaultValue: 'No logs for this node yet. Run the workflow to produce output.',
-            })}
+            {t('canvas.nodeLogs.empty')}
           </p>
         ) : (
           nodeLogs.map((entry, index) => (

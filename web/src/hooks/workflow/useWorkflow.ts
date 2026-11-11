@@ -245,7 +245,7 @@ function mergeRunRecord(previous: RunRecord | undefined, incoming: Partial<RunRe
     || incoming.cloud_workflow_context !== undefined;
   const shortId = incoming.run_id.length > 12 ? `${incoming.run_id.slice(0, 8)}...${incoming.run_id.slice(-4)}` : incoming.run_id;
   const fallbackName = cloudRun
-    ? i18n.t('console.cloudRunFallbackName', { defaultValue: 'Cloud run {{id}}', id: shortId }) : i18n.t('common.untitled');
+    ? i18n.t('console.cloudRunFallbackName', { id: shortId }) : i18n.t('common.untitled');
   const replaceCloudPlan = incoming.cloud_workflow_context !== undefined && incoming.execution_plan !== undefined;
   const plan = replaceCloudPlan
     ? [...new Set(incoming.execution_plan)]

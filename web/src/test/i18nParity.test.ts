@@ -2,21 +2,18 @@ import { describe, expect, it } from 'vitest';
 import en from '../i18n/locales/en';
 import es from '../i18n/locales/es';
 
-// Keys that exist in en but not yet in es. i18next falls back to en for them at
-// runtime; the list only shrinks.
-const KNOWN_GAPS: readonly string[] = [
-  'collab.badgeCloud',
-  'collab.badgeCloudConnected',
-  'collab.cloudCollabOn',
-  'collab.badgeCredits',
-  'collab.badgeCreditsTitle',
-];
-
 type LocaleTree = { readonly [key: string]: string | LocaleTree };
 
-// Plural forms are a per-language choice (Spanish may need forms English does
-// not), so keys are compared by their base name with all plural variants grouped.
-const PLURAL_SUFFIX = /_(zero|one|two|few|many|other|plural)$/;
+// Placeholders are compared per base key with its plural variants grouped, since
+// a singular form may spell the number out instead of using {{count}}.
+const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
+
+function leafKeys(tree: LocaleTree, prefix = ''): string[] {
+  return Object.entries(tree).flatMap(([key, value]) => {
+    const path = prefix ? `${prefix}.${key}` : key;
+    return typeof value === 'string' ? [path] : leafKeys(value, path);
+  });
+}
 
 function flatten(tree: LocaleTree, prefix = '', into = new Map<string, string[]>()): Map<string, string[]> {
   for (const [key, value] of Object.entries(tree)) {
@@ -40,13 +37,14 @@ const english = flatten(en as LocaleTree);
 const spanish = flatten(es as LocaleTree);
 
 describe('locale parity', () => {
-  it('defines every English key in Spanish, apart from the known gaps', () => {
-    const missing = [...english.keys()].filter(key => !spanish.has(key));
-    expect(missing).toEqual([...KNOWN_GAPS]);
+  it('defines every English key, plural forms included, in Spanish', () => {
+    const spanishKeys = new Set(leafKeys(es as LocaleTree));
+    expect(leafKeys(en as LocaleTree).filter(key => !spanishKeys.has(key))).toEqual([]);
   });
 
   it('defines no Spanish key that English lacks', () => {
-    expect([...spanish.keys()].filter(key => !english.has(key))).toEqual([]);
+    const englishKeys = new Set(leafKeys(en as LocaleTree));
+    expect(leafKeys(es as LocaleTree).filter(key => !englishKeys.has(key))).toEqual([]);
   });
 
   it('uses the same interpolation placeholders in both locales', () => {

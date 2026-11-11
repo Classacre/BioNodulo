@@ -36,8 +36,8 @@ function TransferRow({ t }: { t: Transfer }) {
         <div className="bio-xfer-bar"><div className="bio-xfer-fill" style={{ width: `${p}%` }} /></div>
         <div className="bio-xfer-meta">
           {t.status === 'active' && <span>{fmtBytes(t.loaded)} / {fmtBytes(t.total)} · {fmtSpeed(t.speedBps)}</span>}
-          {t.status === 'done' && <span>{tr('transfers.done', { defaultValue: 'Done' })} · {fmtBytes(t.total)}</span>}
-          {t.status === 'error' && <span className="bio-xfer-err">{t.error || tr('transfers.failed', { defaultValue: 'Failed' })}</span>}
+          {t.status === 'done' && <span>{tr('transfers.done')} · {fmtBytes(t.total)}</span>}
+          {t.status === 'error' && <span className="bio-xfer-err">{t.error || tr('transfers.failed')}</span>}
         </div>
         {t.note && <div className="bio-xfer-meta bio-xfer-note" title={t.note}>{t.note}</div>}
       </div>
@@ -59,24 +59,24 @@ export default function TransferWindow() {
 
   if (minimized) {
     return (
-      <button className="bio-xfer-pill" onClick={() => setMinimized(false)} title={t('transfers.title', { defaultValue: 'Transfers' })}>
+      <button className="bio-xfer-pill" onClick={() => setMinimized(false)} title={t('transfers.title')}>
         <Icon name={active.length ? 'activity' : 'check'} size={14} />
-        <span>{active.length ? t('transfers.activeCount', { count: active.length, defaultValue: '{{count}} transferring' }) : t('transfers.title', { defaultValue: 'Transfers' })}</span>
+        <span>{active.length ? t('transfers.activeCount', { count: active.length }) : t('transfers.title')}</span>
         <span className="bio-xfer-pill-bar"><span className="bio-xfer-pill-fill" style={{ width: `${aggPct}%` }} /></span>
       </button>
     );
   }
 
   return (
-    <div className="bio-xfer-window" role="dialog" aria-label={t('transfers.title', { defaultValue: 'Transfers' })}>
+    <div className="bio-xfer-window" role="dialog" aria-label={t('transfers.title')}>
       <header className="bio-xfer-head">
         <span className="bio-xfer-title">
-          <Icon name="server" size={13} /> {t('transfers.title', { defaultValue: 'Transfers' })}
+          <Icon name="server" size={13} /> {t('transfers.title')}
           {active.length > 0 && <span className="bio-xfer-count">{active.length}</span>}
         </span>
         <span className="bio-xfer-head-actions">
-          <button title={t('transfers.clear', { defaultValue: 'Clear finished' })} onClick={clearFinishedTransfers}><Icon name="trash" size={13} /></button>
-          <button title={t('transfers.minimize', { defaultValue: 'Minimize' })} onClick={() => setMinimized(true)}><Icon name="minus" size={14} /></button>
+          <button title={t('transfers.clear')} onClick={clearFinishedTransfers}><Icon name="trash" size={13} /></button>
+          <button title={t('transfers.minimize')} onClick={() => setMinimized(true)}><Icon name="minus" size={14} /></button>
         </span>
       </header>
       <div className="bio-xfer-list">

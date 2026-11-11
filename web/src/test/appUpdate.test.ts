@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const notify = vi.fn();
 vi.mock('../state/notifications', () => ({ notify: (o: unknown) => notify(o) }));
 
+import i18n from '../i18n';
 import { checkForUpdate, isDesktopApp, offerUpdateOnStartup } from '../utils/appUpdate';
 
 /** Pretend to be the desktop shell, with a scripted `invoke`. */
@@ -12,13 +13,8 @@ function withShell(handler: ((cmd: string) => Promise<unknown>) | null) {
     : undefined;
 }
 
-// Mirrors i18next's {{var}} interpolation so the assertions test the real
-// message the user sees, not the untouched template.
-const t = (key: string, opts?: Record<string, unknown>) =>
-  String(opts?.defaultValue ?? key).replace(
-    /\{\{(\w+)\}\}/g,
-    (_match, name: string) => String(opts?.[name] ?? ''),
-  );
+// The real English catalogue, so the assertions test the message the user sees.
+const t = i18n.getFixedT('en');
 
 beforeEach(() => {
   notify.mockClear();
