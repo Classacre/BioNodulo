@@ -47,14 +47,17 @@ _WINDOWS_SKIP_MODULES = {
     "tests/catalog/test_ledger.py": (
         "POSIX directory fsync + mode bits; sentencepiece optional dep"
     ),
-    "tests/test_workspace.py": (
-        "symlink creation requires privilege on Windows"
-    ),
 }
 
 # Individual tests (module_path::test_name) that exercise POSIX-only
 # primitives or assert POSIX paths.
 _WINDOWS_SKIP_TESTS = {
+    "tests/test_workspace.py::test_ensure_examples_link_replaces_stale_examples_symlink":
+        "symlink creation requires privilege on Windows",
+    "tests/test_workspace.py::test_cloud_directory_snapshot_rejects_symbolic_links":
+        "symlink creation requires privilege on Windows",
+    "tests/test_workspace.py::test_examples_link_survives_losing_a_race":
+        "symlink creation requires privilege on Windows",
     "tests/test_execution_runtime.py::test_run_subprocess_cancel_kills_process_tree":
         "process-group kill semantics differ on Windows",
     "tests/test_execution_runtime.py::test_executor_dry_run_preview_plans_command_outputs_and_cache":

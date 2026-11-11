@@ -9,6 +9,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -136,31 +137,106 @@ def workspace_secret_files(settings: Any, root: Path | None = None) -> set[Path]
     return resolved
 
 
+def _case_insensitive_key(path: Path) -> str:
+    return os.path.normcase(str(path)).casefold()
+
+
+def holds_workspace_secret_file(directory: Path, settings: Any) -> bool:
+    """True when *directory* contains this install's settings or config file.
+
+    Moving such a directory would give the file a path the sensitive-file
+    check no longer recognises. Compared without regard to case for the same
+    reason as :func:`sensitive_path_check`.
+    """
+    folded = _case_insensitive_key(Path(directory))
+    return any(
+        secret.is_file() and any(_case_insensitive_key(parent) == folded for parent in secret.parents)
+        for secret in workspace_secret_files(settings)
+    )
+
+
+def sensitive_path_check(settings: Any, *, root: Path | None = None) -> Callable[[Path], bool]:
+    """Build the :func:`is_sensitive_workspace_path` predicate once for many paths.
+
+    The secret files are resolved a single time, so walking a directory costs
+    one check per entry rather than one settings lookup per entry.
+
+    A custom settings or config name is matched without regard to case because
+    macOS and Windows file systems are case-insensitive but keep the case a
+    request spells, and by file identity so a hard link to it is caught too.
+    """
+    workspace = Path(root if root is not None else getattr(settings, "project_root", Path.cwd()))
+    try:
+        workspace_root: Path | None = workspace.resolve()
+    except (OSError, RuntimeError):
+        workspace_root = None
+    secret_files = workspace_secret_files(settings, workspace)
+    secret_keys = {_case_insensitive_key(secret) for secret in secret_files}
+    secret_identities: set[tuple[int, int]] = set()
+    for secret in secret_files:
+        try:
+            info = secret.stat()
+        except OSError:
+            continue
+        if info.st_ino:
+            secret_identities.add((info.st_dev, info.st_ino))
+
+    def is_sensitive(path: Path) -> bool:
+        if workspace_root is None:
+            return True
+        try:
+            target = Path(path).resolve()
+        except (OSError, RuntimeError):
+            return True
+        try:
+            relative_parts = target.relative_to(workspace_root).parts
+        except ValueError:
+            relative_parts = ()
+        if any(part.startswith(".") for part in relative_parts):
+            return True
+        name = target.name.lower()
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in _SECRET_NAME_PATTERNS):
+            return True
+        if _case_insensitive_key(target) in secret_keys:
+            return True
+        if not secret_identities:
+            return False
+        try:
+            info = target.stat()
+        except OSError:
+            return False
+        return (info.st_dev, info.st_ino) in secret_identities
+
+    return is_sensitive
+
+
 def is_sensitive_workspace_path(path: Path, settings: Any, *, root: Path | None = None) -> bool:
     """Return True when a workspace path must never be served or read back.
 
     Sensitive means: any component below the workspace root starts with a dot
     (``.git``, ``.env``, legacy secret files), the path is this install's
-    settings or config file, or its name matches a credential convention
-    (``.env*``, ``credentials*``, ``*.pem``, ``*.key``) or a default
-    settings/config name (``bionodulo.settings.json``, ``bionodulo.yaml``/``.yml``).
+    settings or config file (whatever the letter case, or a hard link to it),
+    or its name matches a credential convention (``.env*``, ``credentials*``,
+    ``*.pem``, ``*.key``) or a default settings/config name
+    (``bionodulo.settings.json``, ``bionodulo.yaml``/``.yml``).
     """
-    workspace = Path(root if root is not None else getattr(settings, "project_root", Path.cwd()))
-    try:
-        target = Path(path).resolve()
-        workspace_root = workspace.resolve()
-    except (OSError, RuntimeError):
-        return True
-    try:
-        relative_parts = target.relative_to(workspace_root).parts
-    except ValueError:
-        relative_parts = ()
-    if any(part.startswith(".") for part in relative_parts):
-        return True
-    name = target.name.lower()
-    if any(fnmatch.fnmatchcase(name, pattern) for pattern in _SECRET_NAME_PATTERNS):
-        return True
-    return target in workspace_secret_files(settings, workspace)
+    return sensitive_path_check(settings, root=root)(path)
+
+
+# Run identifiers come from requests and from the assistant's tool calls and
+# must always be one safe segment, never a traversal walking out of runs/.
+_RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+
+
+def safe_run_dir(runs_root: Path, run_id: str) -> Path:
+    """Resolve ``runs_root / run_id`` for a request-supplied run id.
+
+    Raises ValueError for a malformed id or one that resolves outside
+    *runs_root* (a drive-relative ``C:x`` on Windows, or a symlink).
+    """
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id):
+        raise ValueError(f"Invalid run id: {run_id!r}")
+    return ensure_within(Path(run_id), runs_root)
 
 
 def get_run_dir(runs_dir: Path, run_id: str) -> Path:

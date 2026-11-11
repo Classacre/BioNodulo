@@ -55,7 +55,14 @@ from bionodulo.api.schemas import (
 from bionodulo.core.config import Settings
 from bionodulo.core.credentials import redact_tree
 from bionodulo.core.events import EventHub
-from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, safe_child, workspace_secret_files
+from bionodulo.core.paths import (
+    ensure_within,
+    holds_workspace_secret_file,
+    is_sensitive_workspace_path,
+    safe_child,
+    safe_run_dir,
+    sensitive_path_check,
+)
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.export import export_workflow
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
@@ -283,13 +290,12 @@ def _reject_sensitive_workspace_path(target: Path, settings: Settings) -> None:
 
 
 def _reject_directory_with_secret_files(target: Path, settings: Settings) -> None:
-    """403 when copying or uploading a directory would carry the settings or config file along."""
-    for secret_file in workspace_secret_files(settings):
-        if target in secret_file.parents and secret_file.is_file():
-            raise HTTPException(
-                status_code=403,
-                detail="This directory contains the BioNodulo settings or config file",
-            )
+    """403 when copying or moving a directory would carry the settings or config file along."""
+    if holds_workspace_secret_file(target, settings):
+        raise HTTPException(
+            status_code=403,
+            detail="This directory contains the BioNodulo settings or config file",
+        )
 
 
 _BUNDLED_TEMPLATE_DATA_ROOT = (REPO_ROOT / "templates" / "data").resolve()
@@ -318,10 +324,6 @@ def _safe_cloud_input_source(path_str: str, settings: Settings) -> Path:
     return ensure_within(Path(relative), _BUNDLED_TEMPLATE_DATA_ROOT)
 
 
-# Run identifiers are server- or client-supplied but must always be a single
-# safe path segment — never a traversal sequence used to walk outside runs/.
-_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
-
 # Upper bounds for the (polling) log endpoint so a chatty tool can't OOM the
 # server or return an unbounded JSON array.
 LOG_MAX_BYTES_PER_FILE = 2 * 1024 * 1024
@@ -334,11 +336,8 @@ def _safe_run_dir(settings: Settings, run_id: str) -> Path:
 
     Raises ``HTTPException(400)`` for malformed or traversal-style run ids.
     """
-    if not _RUN_ID_RE.match(run_id or ""):
-        raise HTTPException(status_code=400, detail="Invalid run id")
-    runs_root = settings.project_root / "runs"
     try:
-        return ensure_within(Path(run_id), runs_root)
+        return safe_run_dir(settings.project_root / "runs", run_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid run id") from exc
 
@@ -1109,9 +1108,12 @@ async def get_run_details(request: Request, run_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail=f"Run \\\'{run_id}\\\' not found")
         # Where the outputs are on this computer. A shared editor never
         # executes runs, so it has no local directory to point at.
-        if not app_state(request).cloud_settings.editor_mode and _RUN_ID_RE.match(run_id):
-            run_dir = _safe_run_dir(_get_settings(request), run_id)
-            if run_dir.is_dir():
+        if not app_state(request).cloud_settings.editor_mode:
+            try:
+                run_dir: Path | None = safe_run_dir(_get_settings(request).project_root / "runs", run_id)
+            except ValueError:
+                run_dir = None
+            if run_dir is not None and run_dir.is_dir():
                 run = {**run, "run_dir": str(run_dir.resolve())}
         return run
 
@@ -1741,6 +1743,7 @@ _CLOUD_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024
 _CLOUD_DIRECTORY_MAX_ENTRIES = 10_000
 _CLOUD_DIRECTORY_MAX_DEPTH = 64
 _CLOUD_DIRECTORY_MAX_PATH_BYTES = 1024
+_CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED = 50
 _CLOUD_DIRECTORY_ARCHIVE_TTL = 15 * 60
 _CLOUD_DIRECTORY_ARCHIVES: dict[str, dict[str, Any]] = {}
 
@@ -1766,10 +1769,19 @@ def _safe_archive_relative_path(path: Path) -> str:
     return value
 
 
-def _scan_cloud_directory(target: Path) -> dict[str, Any]:
-    """Snapshot regular files/directories without following symbolic links."""
+def _scan_cloud_directory(target: Path, settings: Settings) -> dict[str, Any]:
+    """Snapshot regular files/directories without following symbolic links.
+
+    Hidden entries (a name starting with '.', such as .DS_Store, ._name, .git
+    or .snakemake) are left out together with everything under them and are
+    reported, the way workflow tools ignore hidden files. Any other entry the
+    single-file gate refuses (credential and key files, this install's
+    settings or config) makes the whole directory a 403 naming it.
+    """
+    is_sensitive = sensitive_path_check(settings)
     directories: list[tuple[str, Path, os.stat_result]] = []
     files: list[tuple[str, Path, os.stat_result]] = []
+    excluded: list[str] = []
     total_bytes = 0
     pending: list[tuple[Path, Path]] = [(target, Path())]
 
@@ -1785,36 +1797,58 @@ def _scan_cloud_directory(target: Path) -> dict[str, Any]:
             ) from exc
         for entry in entries:
             relative = relative_root / entry.name
-            relative_name = _safe_archive_relative_path(relative)
+            shown = relative.as_posix()
             try:
-                info = entry.stat(follow_symlinks=False)
+                # Not entry.stat(): on Windows a DirEntry reports st_ino and
+                # st_dev as 0, so the identity check at archive time would
+                # see every entry as replaced.
+                info = os.lstat(entry.path)
             except OSError as exc:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Could not inspect directory entry: {relative_name}",
+                    detail=f"Could not inspect directory entry: {shown}",
                 ) from exc
-            if stat_module.S_ISLNK(info.st_mode):
+            # Links are refused before the hidden-name exclusion, so a hidden
+            # link is refused rather than skipped unseen. os.lstat reports a
+            # Windows directory junction as a plain directory; only its reparse
+            # tag tells it apart. Other reparse tags (OneDrive placeholders, for
+            # one) are ordinary files.
+            if stat_module.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == getattr(
+                stat_module, "IO_REPARSE_TAG_MOUNT_POINT", -1
+            ):
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Directory inputs cannot contain symbolic links: {relative_name}",
+                    detail=f"Directory inputs cannot contain symbolic links: {shown}",
                 )
-            if stat_module.S_ISDIR(info.st_mode):
-                directories.append((relative_name, Path(entry.path), info))
-                pending.append((Path(entry.path), relative))
-            elif stat_module.S_ISREG(info.st_mode):
-                total_bytes += info.st_size
-                if total_bytes > _CLOUD_MAX_UPLOAD_BYTES:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="Directory exceeds the 5 GB cloud upload limit",
-                    )
-                files.append((relative_name, Path(entry.path), info))
+            if entry.name.startswith("."):
+                # Not descended into: what is under a hidden directory is
+                # neither inspected nor uploaded.
+                excluded.append(shown)
             else:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Directory inputs may contain only regular files and directories: {relative_name}",
-                )
-            if len(directories) + len(files) > _CLOUD_DIRECTORY_MAX_ENTRIES:
+                relative_name = _safe_archive_relative_path(relative)
+                if is_sensitive(Path(entry.path)):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Directory contains a protected file: {relative_name}",
+                    )
+                if stat_module.S_ISDIR(info.st_mode):
+                    directories.append((relative_name, Path(entry.path), info))
+                    pending.append((Path(entry.path), relative))
+                elif stat_module.S_ISREG(info.st_mode):
+                    total_bytes += info.st_size
+                    if total_bytes > _CLOUD_MAX_UPLOAD_BYTES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail="Directory exceeds the 5 GB cloud upload limit",
+                        )
+                    files.append((relative_name, Path(entry.path), info))
+                else:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Directory inputs may contain only regular files and directories: {relative_name}",
+                    )
+            # Excluded entries count too: the bound is on the work the scan does.
+            if len(directories) + len(files) + len(excluded) > _CLOUD_DIRECTORY_MAX_ENTRIES:
                 raise HTTPException(
                     status_code=413,
                     detail=f"Directory exceeds {_CLOUD_DIRECTORY_MAX_ENTRIES} entries",
@@ -1825,6 +1859,16 @@ def _scan_cloud_directory(target: Path) -> dict[str, Any]:
         "files": sorted(files, key=lambda item: item[0]),
         "bytes": total_bytes,
         "entries": len(directories) + len(files),
+        "excluded": sorted(excluded),
+    }
+
+
+def _cloud_directory_exclusions(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The hidden entries a directory input leaves out: a count and a capped list."""
+    excluded: list[str] = snapshot["excluded"]
+    return {
+        "excluded": len(excluded),
+        "excluded_paths": excluded[:_CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED],
     }
 
 
@@ -2089,9 +2133,8 @@ async def cloud_directory_info(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: '{path}'")
-    _reject_directory_with_secret_files(target, settings)
-    snapshot = _scan_cloud_directory(target)
-    return {"bytes": snapshot["bytes"], "entries": snapshot["entries"]}
+    snapshot = _scan_cloud_directory(target, settings)
+    return {"bytes": snapshot["bytes"], "entries": snapshot["entries"], **_cloud_directory_exclusions(snapshot)}
 
 
 @router.post("/workspace/cloud-directory-archive")
@@ -2109,9 +2152,7 @@ async def cloud_directory_archive(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: '{path}'")
-    _reject_directory_with_secret_files(target, settings)
-
-    snapshot = _scan_cloud_directory(target)
+    snapshot = _scan_cloud_directory(target, settings)
     descriptor, temporary_name = tempfile.mkstemp(prefix="bionodulo-cloud-input-", suffix=".tar")
     os.close(descriptor)
     temporary_path = Path(temporary_name)
@@ -2129,6 +2170,7 @@ async def cloud_directory_archive(request: Request) -> dict[str, Any]:
         "size": size,
         "entries": snapshot["entries"],
         "name": _CLOUD_DIRECTORY_ARCHIVES[archive_id]["name"],
+        **_cloud_directory_exclusions(snapshot),
     }
 
 
@@ -2436,6 +2478,9 @@ async def file_operation(
     # A copy or move to an ordinary name would make a protected file readable.
     _reject_sensitive_workspace_path(source, settings)
     if source.is_dir():
+        # Names inside the copied or moved directory keep their protection
+        # under the single-file gate (.env, .git, *.pem stay refused at the new
+        # path); only the settings/config file is matched by path, not name.
         _reject_directory_with_secret_files(source, settings)
 
     if not source.exists():
@@ -2562,14 +2607,18 @@ async def manager_install_git(
     """Install a custom node from a Git repository."""
     _validate_git_clone_inputs(body.url, body.branch, body.commit, body.directory)
     settings = _get_settings(request)
-    target_dir = settings.custom_nodes_dir
     if body.directory:
-        target_dir = target_dir / body.directory
+        name = body.directory
     else:
-        # Derive directory name from URL
         from urllib.parse import urlparse
-        repo_name = Path(urlparse(body.url).path).stem
-        target_dir = target_dir / repo_name
+
+        name = Path(urlparse(body.url).path).stem
+    # The name derived from the URL is as untrusted as the URL: 'C:evil' would
+    # be drive-relative on Windows and '.git' or '' would not be a package.
+    try:
+        target_dir = safe_child(settings.custom_nodes_dir, name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid package directory name: {name!r}") from exc
 
     if target_dir.exists():
         raise HTTPException(
