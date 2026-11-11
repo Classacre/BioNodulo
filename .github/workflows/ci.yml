@@ -189,7 +189,7 @@ jobs:
       # Vite is started by Playwright's own webServer config; the backend it
       # proxies to is started here. Several specs mock /api/* outright, but the
       # rest need a live backend, and CI must fail rather than skip when it is
-      # absent -- see the CI guard in the specs.
+      # absent.
       - name: Start backend
         run: |
           python main.py --dev --port 8765 --project-root workspace &

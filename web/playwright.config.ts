@@ -2,6 +2,9 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e',
+  // The MCP workbench runs only against the production build it is about:
+  // e2e/mcp-workbench.config.ts serves web/dist and a separate asset origin.
+  testIgnore: 'mcp-workbench.spec.ts',
   timeout: 30_000,
   fullyParallel: true,
   retries: 0,
