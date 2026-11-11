@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -25,7 +26,7 @@ def test_cli_cors_policy(
     cli_origins: str | None,
     allowed_origin: str,
 ) -> None:
-    import main
+    from bionodulo import cli
 
     # Record the original value even when the CLI adds the variable itself.
     monkeypatch.setenv("BIONODULO_CORS_ORIGINS", "")
@@ -37,7 +38,6 @@ def test_cli_cors_policy(
     monkeypatch.setenv("BIONODULO_HOST", "127.0.0.1")
     monkeypatch.setenv("BIONODULO_PORT", "8000")
     monkeypatch.delenv("BIONODULO_CORS_ALLOW_LOOPBACK", raising=False)
-    monkeypatch.setattr(main, "uvloop", None)
     arguments = ["main.py", "--project-root", str(tmp_path)]
     if cli_origins is not None:
         arguments.extend(["--cors-origins", cli_origins])
@@ -62,21 +62,31 @@ def test_cli_cors_policy(
                 assert blocked.status_code == 400
                 assert "access-control-allow-origin" not in blocked.headers
 
-    monkeypatch.setattr(main.uvicorn, "run", verify_server_policy)
-    main.main()
+    monkeypatch.setattr(cli.uvicorn, "run", verify_server_policy)
+    cli.main()
 
 
-def test_cli_refuses_unsupported_multi_user_isolation(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_main_py_starts_the_cli() -> None:
     import main
+    from bionodulo import cli
 
-    monkeypatch.setattr(sys, "argv", ["main.py", "--multi-user"])
+    assert main.main is cli.main
 
-    def fail_if_started(*args, **kwargs):
-        raise AssertionError("Server must not start without the promised isolation")
 
-    monkeypatch.setattr(main.uvicorn, "run", fail_if_started)
-    monkeypatch.setattr(main, "ensure_workspace_root", fail_if_started)
-    with pytest.raises(SystemExit) as error:
-        main.main()
-    assert error.value.code == 2
-    assert "separate backend and workspace per user" in capsys.readouterr().err
+def test_cli_starts_one_app_through_the_factory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from bionodulo import cli
+
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    for name in ("BIONODULO_ROOT", "BIONODULO_HOST", "BIONODULO_PORT"):
+        monkeypatch.setenv(name, "")  # restored after the CLI exports its own
+    monkeypatch.setattr(sys, "argv", ["bionodulo", "--project-root", str(tmp_path), "--port", "8123"])
+    monkeypatch.setattr(cli.uvicorn, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    cli.main()
+
+    [(args, kwargs)] = calls
+    assert args == ("server:create_app",)
+    assert kwargs["factory"] is True
+    assert kwargs["port"] == 8123
+    assert kwargs["reload"] is False
+    assert os.environ["BIONODULO_ROOT"] == str(tmp_path.resolve())

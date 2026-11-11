@@ -42,8 +42,8 @@ test-web: ## Run the frontend unit tests (CI: npm test)
 
 lint: lint-py lint-web ## Lint backend + frontend
 
-lint-py: ## Ruff lint (CI: ruff check bionodulo tests)
-	$(PY) -m ruff check bionodulo tests
+lint-py: ## Ruff lint (CI: ruff check bionodulo tests server.py main.py)
+	$(PY) -m ruff check bionodulo tests server.py main.py
 
 lint-web: ## ESLint the web sources (CI: npm run lint)
 	cd $(WEB) && npm run lint
