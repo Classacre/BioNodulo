@@ -182,6 +182,19 @@ def test_unparsable_text_with_a_long_unbroken_run_is_linear() -> None:
     assert elapsed < 2.0, elapsed
 
 
+def test_unparsable_text_with_many_short_secret_pairs_is_linear() -> None:
+    # A 2.4 MB line of empty quoted secrets: each value is matched in place, so
+    # the line is not copied once per key.
+    text = 'password:"" ' * 200_000
+
+    started = time.perf_counter()
+    redacted = _redact_structured_text(text, ".json")
+    elapsed = time.perf_counter() - started
+
+    assert redacted == 'password:"***" ' * 200_000
+    assert elapsed < 2.0, elapsed
+
+
 ORDINARY_FILES = {
     "plain json": ('{\n  "threads": 4,\n  "max_tokens": 512,\n  "author": "A. Person"\n}\n', ".json"),
     "over-broad looking keys": ('{"monkey": 1, "keyboard": "us", "tokens_per_second": 9, "maxTokens": 2}', ".json"),

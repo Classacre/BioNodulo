@@ -1776,12 +1776,14 @@ def _redact_secret_line(body: str) -> tuple[str, bool]:
         position = lead.end()
         if not is_secret_key(lead.group("key")):
             continue
-        rest = body[position:]
-        quoted = _QUOTED_VALUE_RE.match(rest)
+        # Match in place: slicing the rest of the line once per secret key would
+        # make a long line of short secret pairs quadratic.
+        quoted = _QUOTED_VALUE_RE.match(body, position)
         if quoted:
             parts.append(f"{quoted.group(0)[0]}{REDACTED}{quoted.group(0)[0]}")
-            position += quoted.end()
+            position = quoted.end()
             continue
+        rest = body[position:]
         if not rest.strip():
             continue
         parts.append(rest if _BLOCK_SCALAR_RE.fullmatch(rest) else REDACTED)

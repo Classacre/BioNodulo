@@ -93,6 +93,13 @@ def test_cloud_directory_snapshot_rejects_directory_junctions(tmp_path: Path) ->
         _scan_cloud_directory(source, _workspace_settings(tmp_path))
     assert raised.value.status_code == 400
 
+    # A hidden junction is refused too, not quietly left out.
+    (source / "j").rmdir()
+    _winapi.CreateJunction(str(outside), str(source / ".j"))
+    with pytest.raises(HTTPException, match="symbolic links: .j") as raised:
+        _scan_cloud_directory(source, _workspace_settings(tmp_path))
+    assert raised.value.status_code == 400
+
 
 class _ZeroIdentityEntry:
     """A directory entry whose stat() reports st_ino = st_dev = 0, as on Windows."""
@@ -147,16 +154,10 @@ def test_cloud_directory_archive_refuses_a_file_changed_after_the_scan(tmp_path:
 
 
 @pytest.mark.parametrize(
-    ("protected", "named"),
-    [
-        (".env", ".env"),
-        ("server.pem", "server.pem"),
-        (".git/config", ".git"),
-        ("nested/credentials.json", "nested/credentials.json"),
-        ("bionodulo.settings.json", "bionodulo.settings.json"),
-    ],
+    "protected",
+    ["server.pem", "keys/id_ed25519.key", "nested/credentials.json", "bionodulo.settings.json"],
 )
-def test_cloud_directory_snapshot_refuses_protected_files(tmp_path: Path, protected: str, named: str) -> None:
+def test_cloud_directory_snapshot_refuses_protected_files(tmp_path: Path, protected: str) -> None:
     source = _input_directory(tmp_path)
     (source / protected).parent.mkdir(parents=True, exist_ok=True)
     (source / protected).write_text("secret", encoding="utf-8")
@@ -165,7 +166,25 @@ def test_cloud_directory_snapshot_refuses_protected_files(tmp_path: Path, protec
         _scan_cloud_directory(source, _workspace_settings(tmp_path))
 
     assert error.value.status_code == 403
-    assert error.value.detail == f"Directory contains a protected file: {named}"
+    assert error.value.detail == f"Directory contains a protected file: {protected}"
+
+
+def test_cloud_directory_snapshot_leaves_out_hidden_entries_and_what_is_under_them(tmp_path: Path) -> None:
+    source = _input_directory(tmp_path)
+    for hidden in (".env", ".git/config", "nested/.cache/server.pem", "nested/._reference.fa"):
+        (source / hidden).parent.mkdir(parents=True, exist_ok=True)
+        (source / hidden).write_text("secret", encoding="utf-8")
+
+    snapshot = _scan_cloud_directory(source, _workspace_settings(tmp_path))
+    archive = tmp_path / "inputs.tar"
+    _write_cloud_directory_archive(snapshot, archive)
+
+    # A key file under a hidden directory is never looked at, so it neither
+    # refuses the folder nor is uploaded.
+    assert snapshot["excluded"] == [".env", ".git", "nested/._reference.fa", "nested/.cache"]
+    assert snapshot["entries"] == 3
+    with tarfile.open(archive) as members:
+        assert members.getnames() == ["nested", "nested/reference.fa", "reads.fastq"]
 
 
 def test_examples_link_survives_losing_a_race(tmp_path, monkeypatch):

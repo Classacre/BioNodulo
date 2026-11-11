@@ -17,13 +17,17 @@ from fastapi.testclient import TestClient
 
 from bionodulo.core.paths import holds_workspace_secret_file, is_sensitive_workspace_path, safe_run_dir
 
-# Project directory -> (protected entry inside it, path the refusal names).
+# Project directory -> the non-hidden protected entry inside it, which the
+# refusal names.
 PROTECTED_PROJECTS = {
-    "proj-env": (".env", ".env"),
-    "proj-pem": ("server.pem", "server.pem"),
-    "proj-git": (".git/config", ".git"),
-    "proj-key": ("keys/id_ed25519.key", "keys/id_ed25519.key"),
+    "proj-pem": "server.pem",
+    "proj-key": "keys/id_ed25519.key",
+    "proj-creds": "credentials.json",
+    "proj-nested-creds": "nested/credentials.json",
 }
+# Hidden entries a folder input leaves out (acceptance: the archive holds
+# reads.txt only).
+HIDDEN_ENTRIES = (".DS_Store", "._reads.fq", ".git/config", ".snakemake/log")
 
 
 @pytest.fixture()
@@ -39,10 +43,20 @@ def workspace_client(tmp_path: Path) -> Iterator[tuple[TestClient, Path]]:
     # Names that only resemble secret files are ordinary data.
     (clean / "keys.txt").write_text("k\n", encoding="utf-8")
     (clean / "notes.env.md").write_text("n\n", encoding="utf-8")
-    for project, (relative, _named) in PROTECTED_PROJECTS.items():
+    for project, relative in PROTECTED_PROJECTS.items():
         (workspace / project / relative).parent.mkdir(parents=True, exist_ok=True)
         (workspace / project / relative).write_text("secret\n", encoding="utf-8")
         (workspace / project / "reads.fq").write_text("ACGT\n", encoding="utf-8")
+    hidden = workspace / "proj-hidden"
+    for relative in HIDDEN_ENTRIES:
+        (hidden / relative).parent.mkdir(parents=True, exist_ok=True)
+        (hidden / relative).write_text("hidden\n", encoding="utf-8")
+    (hidden / "reads.txt").write_bytes(b"ACGT\n")
+    # A project folder as it is usually copied: an .env and a git checkout.
+    (workspace / "proj-env" / ".git").mkdir(parents=True)
+    (workspace / "proj-env" / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+    (workspace / "proj-env" / ".env").write_text("TOKEN=secret\n", encoding="utf-8")
+    (workspace / "proj-env" / "reads.fq").write_text("ACGT\n", encoding="utf-8")
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("BIONODULO_ROOT", str(workspace))
@@ -67,35 +81,111 @@ def test_cloud_directory_routes_refuse_a_directory_holding_a_protected_file(
     response = client.post(route, json={"path": project})
 
     assert response.status_code == 403
-    assert response.json()["detail"] == f"Directory contains a protected file: {PROTECTED_PROJECTS[project][1]}"
+    assert response.json()["detail"] == f"Directory contains a protected file: {PROTECTED_PROJECTS[project]}"
 
 
-@pytest.mark.parametrize("project", sorted(PROTECTED_PROJECTS))
-def test_directory_copy_refuses_a_directory_holding_a_protected_file(
-    workspace_client: tuple[TestClient, Path], project: str,
+def _archive_names(archive_id: str) -> list[str]:
+    from bionodulo.api import routes
+
+    record = routes._CLOUD_DIRECTORY_ARCHIVES.pop(archive_id)
+    archive_path = Path(record["path"])
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive_path.read_bytes()), mode="r:") as archive:
+            return [member.name for member in archive]
+    finally:
+        archive_path.unlink(missing_ok=True)
+
+
+def test_cloud_directory_routes_leave_out_and_report_hidden_entries(
+    workspace_client: tuple[TestClient, Path],
+) -> None:
+    client, _workspace = workspace_client
+    excluded = [".DS_Store", "._reads.fq", ".git", ".snakemake"]
+
+    info = client.post("/api/workspace/cloud-directory-info", json={"path": "proj-hidden"})
+    archive = client.post("/api/workspace/cloud-directory-archive", json={"path": "proj-hidden"})
+
+    assert info.status_code == 200
+    assert info.json() == {"bytes": 5, "entries": 1, "excluded": 4, "excluded_paths": excluded}
+    assert archive.status_code == 200
+    assert archive.json()["entries"] == 1
+    assert archive.json()["excluded_paths"] == excluded
+    assert _archive_names(archive.json()["archive_id"]) == ["reads.txt"]
+
+
+def test_cloud_directory_info_caps_the_list_of_excluded_entries(
+    workspace_client: tuple[TestClient, Path],
+) -> None:
+    from bionodulo.api import routes
+
+    client, workspace = workspace_client
+    many = workspace / "many-hidden"
+    many.mkdir()
+    (many / "reads.txt").write_text("ACGT\n", encoding="utf-8")
+    count = routes._CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED + 25
+    for index in range(count):
+        (many / f"._{index:03d}.fq").write_text("x", encoding="utf-8")
+
+    info = client.post("/api/workspace/cloud-directory-info", json={"path": "many-hidden"})
+
+    assert info.status_code == 200
+    assert info.json()["excluded"] == count
+    assert info.json()["excluded_paths"] == [
+        f"._{index:03d}.fq" for index in range(routes._CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED)
+    ]
+
+
+def test_directory_copy_keeps_hidden_entries_and_their_protection(
+    workspace_client: tuple[TestClient, Path],
 ) -> None:
     client, workspace = workspace_client
 
     response = client.post(
         "/api/workspace/file-operation",
-        json={"operation": "copy", "source": project, "target": "copied"},
+        json={"operation": "copy", "source": "proj-env", "target": "copied"},
+    )
+
+    assert response.status_code == 200
+    assert (workspace / "copied" / ".env").read_text(encoding="utf-8") == "TOKEN=secret\n"
+    assert (workspace / "copied" / ".git" / "config").is_file()
+    for path in ("copied/.env", "copied/.git/config"):
+        assert client.get("/api/workspace/file", params={"path": path}).status_code == 403
+        assert client.get("/api/workspace/download", params={"path": path}).status_code == 403
+    assert client.get("/api/workspace/file", params={"path": "copied/reads.fq"}).status_code == 200
+
+
+@pytest.mark.parametrize("operation", ["copy", "move"])
+def test_directory_copy_and_move_refuse_a_directory_holding_the_settings_file(
+    workspace_client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, operation: str,
+) -> None:
+    client, workspace = workspace_client
+    conf = workspace / "conf"
+    conf.mkdir()
+    (conf / "ui.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(client.app.state.settings, "settings_file", conf / "ui.json")
+
+    response = client.post(
+        "/api/workspace/file-operation",
+        json={"operation": operation, "source": "conf", "target": "copied"},
     )
 
     assert response.status_code == 403
-    assert response.json()["detail"] == f"Directory contains a protected file: {PROTECTED_PROJECTS[project][1]}"
+    assert response.json()["detail"] == "This directory contains the BioNodulo settings or config file"
     assert not (workspace / "copied").exists()
+    assert (conf / "ui.json").is_file()
 
 
 def test_directory_move_keeps_protected_files_protected(workspace_client: tuple[TestClient, Path]) -> None:
     client, workspace = workspace_client
     response = client.post(
         "/api/workspace/file-operation",
-        json={"operation": "move", "source": "proj-git", "target": "moved"},
+        json={"operation": "move", "source": "proj-env", "target": "moved"},
     )
 
     assert response.status_code == 200
     assert (workspace / "moved" / ".git" / "config").is_file()
     assert client.get("/api/workspace/file", params={"path": "moved/.git/config"}).status_code == 403
+    assert client.get("/api/workspace/file", params={"path": "moved/.env"}).status_code == 403
 
 
 def test_clean_directory_is_measured_archived_and_copied(workspace_client: tuple[TestClient, Path]) -> None:
@@ -110,6 +200,8 @@ def test_clean_directory_is_measured_archived_and_copied(workspace_client: tuple
 
     assert info.status_code == 200
     assert info.json()["entries"] == 5
+    assert info.json()["excluded"] == 0
+    assert info.json()["excluded_paths"] == []
     assert archive.status_code == 200
     assert archive.json()["entries"] == 5
     assert copy.status_code == 200
@@ -121,40 +213,13 @@ def test_clean_directory_is_measured_archived_and_copied(workspace_client: tuple
 
 
 def test_clean_directory_archive_holds_exactly_the_directory(workspace_client: tuple[TestClient, Path]) -> None:
-    from bionodulo.api import routes
-
     client, _workspace = workspace_client
 
     response = client.post("/api/workspace/cloud-directory-archive", json={"path": "clean"})
 
-    record = routes._CLOUD_DIRECTORY_ARCHIVES.pop(response.json()["archive_id"])
-    archive_path = Path(record["path"])
-    try:
-        with tarfile.open(fileobj=io.BytesIO(archive_path.read_bytes()), mode="r:") as archive:
-            names = [member.name for member in archive]
-    finally:
-        archive_path.unlink(missing_ok=True)
-    assert names == ["nested", "keys.txt", "nested/ref.fa", "notes.env.md", "reads.fq"]
-
-
-def test_directory_copy_refuses_a_link_to_a_protected_file(
-    workspace_client: tuple[TestClient, Path],
-) -> None:
-    client, workspace = workspace_client
-    linked = workspace / "linked"
-    linked.mkdir()
-    try:
-        (linked / "notes.txt").symlink_to(workspace / "proj-env" / ".env")
-    except OSError:
-        pytest.skip("symlink creation requires privilege on this machine")
-
-    response = client.post(
-        "/api/workspace/file-operation",
-        json={"operation": "copy", "source": "linked", "target": "linked-copy"},
-    )
-
-    assert response.status_code == 403
-    assert response.json()["detail"] == "Directory contains a protected file: notes.txt"
+    assert _archive_names(response.json()["archive_id"]) == [
+        "nested", "keys.txt", "nested/ref.fa", "notes.env.md", "reads.fq",
+    ]
 
 
 # ---------------------------------------------------------------------------
