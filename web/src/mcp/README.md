@@ -48,7 +48,7 @@ Automatic execution queues are disabled in cloud editor mode.
 The existing canvas, console and Runs drawer render cloud status and durable
 logs. Completed output manifests must be server-verified. Downloads request a
 fresh verified URL and open it through the host. The drawer also shows reported
-credits and duration. Local environments and HPC controls remain desktop-only.
+credits and duration. Local environments remain desktop-only.
 
 ## Verification
 

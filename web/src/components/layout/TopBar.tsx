@@ -7,7 +7,6 @@ import { useKeybindings } from '../../hooks/ui';
 import { batchCountAtom, isRunningAtom } from '../../state/runAtoms';
 import { showAIAtom, showBatchSheetAtom, showExportAtom } from '../../state/uiAtoms';
 
-export type HPCStatus = 'off' | 'error' | 'on';
 export type QueueMode = 'manual' | 'change' | 'instant';
 
 function withShortcut(label: string, binding?: string | null): string {
@@ -21,9 +20,6 @@ interface TopBarProps {
   onRun: () => void;
   /** Disable Run (e.g. a read-only collaboration viewer). */
   runDisabled?: boolean;
-  hpcStatus: HPCStatus;
-  /** When false, the HPC badge is hidden entirely (settings.hpc.enabled is off). */
-  hpcEnabled?: boolean;
   queueCount: number;
   queueMode?: QueueMode;
   onQueueModeChange?: (mode: QueueMode) => void;
@@ -84,7 +80,7 @@ const QUEUE_MODE_KEYS: Record<QueueMode, string> = {
 };
 
 export default function TopBar({
-  validationValid, validationErrors, onRun, runDisabled = false, hpcStatus, hpcEnabled = false,
+  validationValid, validationErrors, onRun, runDisabled = false,
   queueCount,
   queueMode = 'manual', onQueueModeChange,
   dryRunPreview = false, onDryRunPreviewChange,
@@ -190,16 +186,6 @@ export default function TopBar({
     else if (event.key === 'End') moveRunMenuFocus(event, 'last');
   };
 
-  const hpcBadgeClass =
-    hpcStatus === 'on' ? 'hpc-badge hpc-on' :
-    hpcStatus === 'error' ? 'hpc-badge hpc-error' :
-    'hpc-badge hpc-off';
-
-  const hpcLabel =
-    hpcStatus === 'on' ? t('topbar.hpcOn') :
-    hpcStatus === 'error' ? t('topbar.hpcError') :
-    t('topbar.hpcOff');
-
   const clampedCount = Math.max(1, Math.min(99, batchCount));
   const updateBatchCount = (count: number) => {
     setBatchCount(Math.max(1, Math.min(99, count)));
@@ -222,12 +208,6 @@ export default function TopBar({
 
       <div className="topbar-spacer" />
       {onHostFullscreen && <button className="btn btn-icon" title="Open full screen" aria-label="Open full screen" onClick={onHostFullscreen}><Icon name="maximize" size={16} /></button>}
-
-      {hpcEnabled && (
-        <span className={hpcBadgeClass} title={hpcLabel}>
-          <Icon name="server" size={14} /> {hpcLabel}
-        </span>
-      )}
 
       {cloudAccount && (
         <div className="cloud-account" title={cloudAccount.userEmail || cloudAccount.userName}>

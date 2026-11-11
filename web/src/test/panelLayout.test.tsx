@@ -27,7 +27,7 @@ describe('console allocation and retained panel presentation', () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const onAI = vi.fn(); const onRuns = vi.fn(); const onComments = vi.fn(); const onRail = vi.fn();
     render(<Provider>
-      <TopBar validationValid validationErrors={[]} onRun={() => undefined} hpcStatus="off" queueCount={0}
+      <TopBar validationValid validationErrors={[]} onRun={() => undefined} queueCount={0}
         onToggleQueue={onRuns} onOpenAI={onAI} />
       <LeftRail active="data" panelsSuspended onChange={onRail} />
       <CollabBadge enabled connected connecting={false} activeUsers={[]} currentWorkflowId="audit" followingUserId={null} onFollow={() => undefined} onOpenSettings={() => undefined} onCreateSession={() => undefined}

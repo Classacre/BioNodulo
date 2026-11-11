@@ -3,7 +3,7 @@
 // When a workflow is untitled (or empty), look at the dominant tools and
 // categories in the node graph to produce a short, recognisable name such as
 // BWA plus samtools alignment instead of forcing the user to think one up.
-// Used by Save / Save-as / template-save flows that need a default; callers
+// Used by Save / Save-as flows that need a default; callers
 // remain free to override.
 
 import i18n from '../i18n';

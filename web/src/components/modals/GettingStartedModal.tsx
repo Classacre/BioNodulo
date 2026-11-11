@@ -56,7 +56,6 @@ const CHANGELOG: BundledReleaseNote[] = [
       'gettingStarted.changelog.alpha15.items.environmentPanel',
       'gettingStarted.changelog.alpha15.items.biopythonFixes',
       'gettingStarted.changelog.alpha15.items.isolatedEnvironments',
-      'gettingStarted.changelog.alpha15.items.hpcSupport',
       'gettingStarted.changelog.alpha15.items.gettingStartedData',
     ],
   },

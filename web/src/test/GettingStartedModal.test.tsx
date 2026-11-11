@@ -232,7 +232,6 @@ describe('GettingStartedModal i18n', () => {
     expect(screen.getByText('Redisenio de galeria de plantillas con previsualizaciones, ranking de busqueda, etiquetas y resumenes de pasos del flujo de trabajo')).toBeInTheDocument();
     expect(screen.getByText('Redisenio completo del panel de entornos con migracion a pixi')).toBeInTheDocument();
     expect(screen.getByText('Entornos aislados por flujo de trabajo con entornos direccionados por contenido')).toBeInTheDocument();
-    expect(screen.getByText('Soporte HPC para sistemas de colas (SLURM, PBS, SGE)')).toBeInTheDocument();
     expect(screen.getByText('Asistente de IA con llamadas a herramientas para construir flujos de trabajo')).toBeInTheDocument();
     expect(screen.getByText('Exportacion de flujos de trabajo a Snakemake, Nextflow, CWL y Galaxy')).toBeInTheDocument();
     expect(screen.queryByText('Asistente de IA con llamadas a herramientas para construir workflows')).not.toBeInTheDocument();
