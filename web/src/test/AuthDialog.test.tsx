@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authMocks = vi.hoisted(() => ({
   fetchToken: vi.fn(),
@@ -16,38 +16,13 @@ const loggingMock = vi.hoisted(() => ({
 vi.mock('../collab/auth', () => authMocks);
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 describe('AuthDialog i18n', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     authMocks.fetchToken.mockReset();
     authMocks.generateGuestName.mockReturnValue('Guest User');
     authMocks.isAuthTokenError.mockImplementation((err: unknown) => Boolean(err && typeof err === 'object' && 'code' in err));
     authMocks.setAuthSession.mockReset();
     loggingMock.logError.mockReset();
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders join controls from the active locale', async () => {

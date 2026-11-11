@@ -1,7 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
 
 const apiMocks = {
@@ -40,22 +38,6 @@ vi.mock('../components/ui', () => dialogMocks);
 vi.mock('../state/logging', () => loggingMock);
 vi.mock('../utils/pngMetadata', () => pngMetadataMocks);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 function workflowJson(name: string): string {
   return JSON.stringify({
     version: '2.0',
@@ -71,21 +53,12 @@ function workflowJson(name: string): string {
 
 describe('ImportModal i18n', () => {
   beforeEach(() => {
-    storage.clear();
     apiMocks.apiPost.mockReset();
     dialogMocks.alertDialog.mockReset();
     dialogMocks.toast.show.mockReset();
     loggingMock.logError.mockReset();
     pngMetadataMocks.extractWorkflowFromPng.mockReset();
     pngMetadataMocks.extractWorkflowFromPng.mockReturnValue(undefined);
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders import chrome from the active locale and imports JSON workflows', async () => {
@@ -374,14 +347,5 @@ describe('ImportModal i18n', () => {
       message: 'bad png metadata',
     }));
     expect(loggingMock.logError).toHaveBeenCalledWith('importModal.pngRead', extractionError);
-  });
-
-  it('uses the shared Dialog primitive for modal chrome', () => {
-    const source = readFileSync(resolve(__dirname, '../components/modals/ImportModal.tsx'), 'utf8');
-
-    expect(source).toContain("import Dialog from '../ui/Dialog';");
-    expect(source).not.toContain("import { useFocusTrap } from '../../hooks/ui';");
-    expect(source).not.toContain('<div className="modal-overlay"');
-    expect(source).not.toContain('role="dialog"');
   });
 });

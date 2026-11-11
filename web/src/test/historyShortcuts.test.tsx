@@ -1,37 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { act, renderHook } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import ts from 'typescript';
-import { useGlobalShortcut } from '../hooks/ui/useKeybindings';
+import { useHistoryShortcuts } from '../features/history/historyShortcuts';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { installDomOverlayBridge } from '../state/overlays';
 import { resetAllKeybindings, setKeybinding } from '../state/keybindings';
 import type { Workflow } from '../types';
-
-// Run App's actual registrations with the real shortcut/history hooks. This
-// fails if production forgets any binding, without booting unrelated App IO.
-function productionRegistrations() {
-  const source = ts.createSourceFile('App.tsx', readFileSync(resolve(__dirname, '../App.tsx'), 'utf8'),
-    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const calls: ts.CallExpression[] = [];
-  const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node) && node.expression.getText(source) === 'useGlobalShortcut'
-      && node.arguments[0] && ts.isStringLiteral(node.arguments[0])
-      && ['canvas.undo', 'canvas.redo', 'canvas.redoAlternate'].includes(node.arguments[0].text)) calls.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  if (calls.length !== 3) throw new Error('App must register all three history shortcuts exactly once');
-  const script = ts.transpileModule(calls.map(call => `${call.getText(source)};`).join('\n'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  return new Function('useGlobalShortcut', 'undo', 'redo', script) as (
-    register: typeof useGlobalShortcut, undo: () => void, redo: () => void,
-  ) => void;
-}
-const registerProduction = productionRegistrations();
 
 function graph(id = 'doc-a'): Workflow {
   return { id, name: 'Synthetic shortcut audit', app: 'bionodulo', version: '2.0',
@@ -56,7 +30,7 @@ function setup() {
     const history = useOwnedWorkflowHistory({ owner, documentId, workflow: current,
       getViewport: () => undefined,
       apply: patch => { applied(patch); setWorkflow(previous => ({ ...previous, ...patch })); } });
-    registerProduction(useGlobalShortcut, history.undo, history.redo);
+    useHistoryShortcuts(history.undo, history.redo);
     useLayoutEffect(() => { duringLayout?.(); }, [duringLayout]);
     const insert = () => history.commitPatch({
       nodes: [...current.nodes, ...current.nodes.map(node => ({ ...node, id: `${node.id}-copy` }))],
@@ -82,7 +56,7 @@ afterEach(() => {
   stopOverlayBridge?.();
 });
 
-describe('actual App keyboard history registration', () => {
+describe('keyboard history shortcuts', () => {
   it('uses BODY Ctrl+Z/ Ctrl+Y/ Ctrl+Shift+Z for exactly one owned transaction per event', () => {
     const { result, applied, unmount } = setup();
     act(() => { result.current.insert(); });

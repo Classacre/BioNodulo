@@ -6,15 +6,9 @@ import DynamicIsland, { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from '../compon
 import BottomConsole from '../components/layout/BottomConsole';
 import { dismissAllNotifications, notify } from '../state/notifications';
 import type { Workflow } from '../types';
+import '../i18n';
 
 vi.mock('../api/client', () => ({ apiGet: vi.fn(), apiGetText: vi.fn() }));
-const storage = new Map<string, string>();
-const storageStub: Storage = {
-  get length() { return storage.size; },
-  clear: () => storage.clear(), getItem: key => storage.get(key) ?? null,
-  setItem: (key, value) => { storage.set(key, String(value)); },
-  removeItem: key => { storage.delete(key); }, key: index => [...storage.keys()][index] ?? null,
-};
 
 const workflow: Workflow = { id: 'synthetic', name: 'Portal audit', app: 'bionodulo', version: '2.0',
   nodes: [{ id: 'source', type: 'string_format', position: [0, 0], params: { template: 'A' } }],
@@ -30,15 +24,12 @@ function Harness({ open, doi = EMPTY_DOI_TELEMETRY, targetKey = 0, hidden = fals
   </div></div></Provider>;
 }
 
-beforeEach(async () => {
-  const { setLanguage } = await import('../i18n'); await setLanguage('en');
-  vi.stubGlobal('localStorage', storageStub);
-  localStorage.clear(); dismissAllNotifications();
+beforeEach(() => {
+  dismissAllNotifications();
 });
 afterEach(() => {
   act(() => dismissAllNotifications());
   vi.useRealTimers(); vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('one stateful island, inline Console markup', () => {

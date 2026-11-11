@@ -1,31 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { act, renderHook } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import ts from 'typescript';
-import type { Workflow } from '../types';
+import type { NodeMetadata, Workflow } from '../types';
+import { createAddNodeFromPalette } from '../features/canvasInput/addNodeFromPalette';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
-
-function paletteCallback(bindings: Record<string, unknown>): () => void {
-  const source = ts.createSourceFile('App.tsx', readFileSync(resolve(__dirname, '../App.tsx'), 'utf8'),
-    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let callback: ts.Expression | undefined;
-  const visit = (node: ts.Node) => {
-    if (ts.isObjectLiteralExpression(node) && node.properties.some(property => ts.isPropertyAssignment(property)
-      && property.name.getText(source) === 'id' && property.initializer.getText(source).startsWith('`addNode.'))) {
-      const property = node.properties.find(property => ts.isPropertyAssignment(property) && property.name.getText(source) === 'onSelect');
-      if (property && ts.isPropertyAssignment(property)) callback = property.initializer;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  if (!callback) throw new Error('Production dynamic palette node callback not found');
-  const script = ts.transpileModule(`const callback = ${callback.getText(source)};`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  return new Function(...Object.keys(bindings), `${script}\nreturn callback;`)(...Object.values(bindings));
-}
 
 function graph(): Workflow {
   return { id: 'owned', name: 'Synthetic palette audit', app: 'bionodulo', version: '2.0',
@@ -36,6 +14,11 @@ function graph(): Workflow {
     parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
 }
 
+const stringFormat = {
+  id: 'string_format', display_name: 'String Format', category: 'utility',
+  input_types: { required: { template: { type: 'STRING', default: '' }, variables: { type: 'STRING', default: '{}' } } },
+} as unknown as NodeMetadata;
+
 function setup() {
   const applied = vi.fn();
   const initialOwner = {};
@@ -45,11 +28,9 @@ function setup() {
     const history = useOwnedWorkflowHistory({ owner, documentId, workflow,
       getViewport: () => ({ x: 0, y: 0, scale: 1 }),
       apply: patch => { applied(patch); setWorkflow(current => ({ ...current, ...patch })); } });
-    const insert = paletteCallback({ meta: { id: 'string_format', display_name: 'String Format' },
+    const insert = createAddNodeFromPalette({ meta: stringFormat,
       canvasRef: { current: { getViewport: () => ({ x: 0, y: 0, scale: 1 }) } }, activeWorkflowRef,
-      isCurrentHistory: history.isCurrent, commitHistoryPatch: history.commitPatch,
-      defaultsFor: () => ({ template: '', variables: '{}' }),
-      activeWorkflow: workflow, activeIndex: 0, updateWorkflow: (_index: number, next: Workflow) => setWorkflow(next) });
+      isCurrentHistory: history.isCurrent, commitHistoryPatch: history.commitPatch });
     const edit = () => {
       const nodes = workflow.nodes.map((node, index) => index === 0 ? { ...node, params: { template: 'B' } } : node);
       history.queuePatch({ nodes }); setWorkflow(current => ({ ...current, nodes }));
@@ -61,7 +42,7 @@ function setup() {
 
 afterEach(() => vi.useRealTimers());
 
-describe('actual dynamic command palette node insertion', () => {
+describe('command palette node insertion', () => {
   it.each([0, 350])('commits only the node after the latest pending/flushed edit (%i ms)', delay => {
     vi.useFakeTimers();
     const { result, applied } = setup();

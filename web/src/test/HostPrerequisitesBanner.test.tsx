@@ -11,22 +11,6 @@ vi.mock('../api/client', () => ({
 }));
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 function hostStatus(): HostStatus {
   return {
     ready: false,
@@ -54,9 +38,7 @@ function hostStatus(): HostStatus {
 
 describe('HostPrerequisitesBanner i18n', () => {
   beforeEach(() => {
-    storage.clear();
     loggingMock.logError.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
   });
 
   afterEach(async () => {
@@ -64,8 +46,6 @@ describe('HostPrerequisitesBanner i18n', () => {
     const { apiPost } = await import('../api/client');
     await setLanguage('en');
     vi.mocked(apiPost).mockReset();
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders host prerequisite summary and expanded checks from the active locale', async () => {

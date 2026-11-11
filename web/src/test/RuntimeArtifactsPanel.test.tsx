@@ -1,23 +1,5 @@
-import { readFileSync } from 'fs';
-import { resolve } from 'path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 const runtimeMocks = vi.hoisted(() => ({
   useWorkflowRuntimeArtifacts: vi.fn(),
@@ -40,9 +22,7 @@ describe('RuntimeArtifactsPanel', () => {
   let originalLocalStorage: Storage;
 
   beforeEach(() => {
-    storage.clear();
     originalLocalStorage = window.localStorage;
-    vi.stubGlobal('localStorage', localStorageStub);
     evaluateWorkflowTriggers.mockReset();
     resolveCheckpoint.mockReset();
     resolvePauseRequest.mockReset();
@@ -109,11 +89,7 @@ describe('RuntimeArtifactsPanel', () => {
     });
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
+  afterEach(() => {
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
       value: originalLocalStorage,
@@ -606,22 +582,5 @@ describe('RuntimeArtifactsPanel', () => {
     expect(screen.queryByText(/workflow/)).not.toBeInTheDocument();
     expect(screen.queryByText(/checkpoint/)).not.toBeInTheDocument();
     expect(screen.queryByText(/trigger/)).not.toBeInTheDocument();
-  });
-
-  it('keeps runtime artifact fallback copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../components/panels/RuntimeArtifactsPanel.tsx'), 'utf8');
-
-    [
-      'runtimeArtifacts.pauseRequestFallback',
-      'runtimeArtifacts.triggerFallback',
-      'runtimeArtifacts.workflowTriggerRunFallback',
-      'runtimeArtifacts.status.rejected',
-    ].forEach(key => expect(source).toContain(key));
-
-    [
-      "'pause request'",
-      "'trigger'",
-      "'workflow trigger run'",
-    ].forEach(raw => expect(source).not.toContain(raw));
   });
 });

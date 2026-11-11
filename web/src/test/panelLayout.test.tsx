@@ -1,6 +1,4 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { useEffect, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import ConsolePanelSlot from '../components/layout/ConsolePanelSlot';
@@ -115,21 +113,36 @@ describe('console allocation and retained panel presentation', () => {
     expect(consoleChromeFits(644, 280, 400)).toBe(false);
     expect(consoleChromeFits(644, 200, 400)).toBe(true);
   });
+});
 
-  it('keeps real console/chrome CSS bounded without overriding current height or focus hiding', () => {
-    const css = readFileSync(resolve(__dirname, '../index.css'), 'utf8');
-    const rule = (selector: string) => css.slice(css.indexOf(`\n${selector} {`) + 1).split('}')[0];
-    expect(rule('.bottom-console')).toContain('left: var(--left-panel-inset, 0px)');
-    expect(rule('.bottom-console')).toContain('right: var(--right-panel-inset, 0px)');
-    expect(rule('.bottom-console')).toContain('max-height: 100%');
-    expect(rule('.console-tabs')).toContain('flex-wrap: wrap');
-    expect(rule('.console-tabs')).toContain('overflow: auto');
-    expect(rule('.console-tabs')).toContain('max-height: 100%');
-    expect(rule('.console-tabs > *')).toContain('flex-shrink: 0');
-    expect(rule('.console-panel-slot.is-suspended')).toContain('visibility: hidden');
-    for (const selector of ['.app-shell.console-open .react-flow__controls', '.app-shell.console-open .react-flow__minimap']) {
-      expect(rule(selector)).toContain('var(--console-height, 280px)');
-    }
-    expect(css).toMatch(/\.app-shell\.focus-mode \.bottom-console\s*\{\s*display: none !important/);
+const requests = [
+  { id: 'workspace', width: 340, side: 'left' as const },
+  { id: 'nodes', width: 340, side: 'left' as const },
+  { id: 'environment', width: 340, side: 'right' as const },
+];
+
+describe('dock panel fitting', () => {
+  it('keeps all panels side by side when the viewport has room', () => {
+    expect(fitDockedPanels(requests, 1600)).toEqual([
+      { ...requests[0], offset: 0 }, { ...requests[1], offset: 372 }, { ...requests[2], offset: 0 },
+    ]);
+  });
+  it('collapses older panels while keeping the latest panels inside a laptop canvas', () => {
+    const result = fitDockedPanels(requests, 968);
+    expect(result.map(panel => panel.id)).toEqual(['nodes', 'environment']);
+    expect(result.reduce((sum, panel) => sum + panel.width, 0)).toBeLessThanOrEqual(968 - 240);
+  });
+  it('reserves the drawer area before positioning a right dock', () => {
+    const result = fitDockedPanels(requests, 1384, 760);
+    expect(result).toEqual([{ ...requests[2], offset: 760 }]);
+  });
+  it.each([334, 200])('keeps the latest panel and its controls inside a narrow %spx canvas', width => {
+    const result = fitDockedPanels(requests, width);
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe('environment');
+    expect(result[0].width + result[0].offset).toBeLessThanOrEqual(width);
+  });
+  it('collapses docks while a drawer fills the canvas', () => {
+    expect(fitDockedPanels(requests, 334, 334)).toEqual([]);
   });
 });

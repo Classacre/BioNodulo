@@ -1,21 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { RunRecord } from '../types';
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 function runRecord(partial: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord {
   return {
@@ -32,18 +16,6 @@ function runRecord(partial: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): Run
 }
 
 describe('console action copy i18n', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
-  });
-
   it('returns queue and history action copy from the active locale', async () => {
     const { default: i18n, setLanguage } = await import('../i18n');
     const { makeConsoleActionCopy } = await import('../utils/consoleActionCopy');

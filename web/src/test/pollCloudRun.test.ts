@@ -1,29 +1,14 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import ts from 'typescript';
 import type { RunRecord } from '../types';
 import type { CloudRunSnapshot } from '../api/website';
-import { buildCloudNodeStatuses, deriveCloudNodeStatuses, isTerminalCloudStatus, mapCloudRunStatus, nodeIdFromTag, stripNodeTag } from '../utils/cloudRunStatus';
-import { CLOUD_RUN_POLL_HIDDEN_MS, CLOUD_RUN_POLL_VISIBLE_MS, startVisibilityAwarePolling } from '../utils/pollingPolicy';
+import { createCloudRunPoller } from '../features/runs/pollCloudRun';
 
-// Execute the real production callback and polling policy without unrelated App IO.
-function productionPoller(bindings: Record<string, unknown>): (id: string, context?: object) => void {
-  const source = ts.createSourceFile('App.tsx', readFileSync(resolve(__dirname, '../App.tsx'), 'utf8'),
-    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let callback: ts.Expression | undefined;
-  const visit = (node: ts.Node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'pollCloudRun'
-      && node.initializer && ts.isCallExpression(node.initializer)) callback = node.initializer.arguments[0];
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  if (!callback) throw new Error('Actual pollCloudRun callback was not found');
-  const script = ts.transpileModule(`const callback = ${callback.getText(source)};`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  return new Function(...Object.keys(bindings), `${script}\nreturn callback;`)(...Object.values(bindings));
-}
+const { getCloudRunForPolling } = vi.hoisted(() => ({ getCloudRunForPolling: vi.fn() }));
+vi.mock('../api/website', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/website')>(),
+  getCloudRunForPolling,
+}));
 
 const initialTime = Date.parse('2026-10-23T05:39:35Z');
 function snapshot(patch: Partial<CloudRunSnapshot> = {}): CloudRunSnapshot {
@@ -33,19 +18,18 @@ function snapshot(patch: Partial<CloudRunSnapshot> = {}): CloudRunSnapshot {
     durationMs: null, creditsUsed: null, outputLocation: null, ...patch };
 }
 function setup() {
-  const fetchSnapshot = vi.fn().mockResolvedValue(snapshot());
+  const fetchSnapshot = getCloudRunForPolling;
+  fetchSnapshot.mockReset();
+  fetchSnapshot.mockResolvedValue(snapshot());
   const cloudRunPollGeneration = { current: 0 };
   const cloudRunPollers = { current: new Map<string, () => void>() };
   const record: Partial<RunRecord> = { run_id: 'run-a', status: 'pending' };
   const updateRun = vi.fn((_id: string, patch: Partial<RunRecord>) => Object.assign(record, patch));
   const addLog = vi.fn();
-  const poll = productionPoller({ getCloudRunForPolling: fetchSnapshot, cloudRunPollGeneration, cloudRunPollers,
-    setLogs: vi.fn(), updateRun, addLog, deriveCloudNodeStatuses, buildCloudNodeStatuses, isTerminalCloudStatus,
-    mapCloudRunStatus, nodeIdFromTag, stripNodeTag, startVisibilityAwarePolling,
-    CLOUD_RUN_POLL_VISIBLE_MS, CLOUD_RUN_POLL_HIDDEN_MS,
-    t: (_key: string, options: { defaultValue: string; [key: string]: unknown }) => options.defaultValue.replace(/{{(\w+)}}/g, (_, key) => String(options[key])),
-    cloudConfig: { team: { id: 'team-a' } },
-  });
+  const t = ((_key: string, options: { defaultValue: string; [key: string]: unknown }) =>
+    options.defaultValue.replace(/{{(\w+)}}/g, (_, key) => String(options[key]))) as unknown as TFunction;
+  const poll = createCloudRunPoller({ cloudRunPollGeneration, cloudRunPollers,
+    setLogs: vi.fn(), updateRun, addLog, t, teamId: 'team-a' });
   const stop = () => { for (const cancel of cloudRunPollers.current.values()) cancel(); cloudRunPollers.current.clear(); };
   return { poll, fetchSnapshot, record, updateRun, addLog, cloudRunPollers, cloudRunPollGeneration, stop };
 }
@@ -53,7 +37,7 @@ function setup() {
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(initialTime); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false); });
 afterEach(() => { vi.clearAllTimers(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
-describe('actual App cloud-run monitoring', () => {
+describe('cloud-run monitoring', () => {
   it('warns immediately for a restored old queued run using server time, without changing its outcome', async () => {
     const s = setup(); s.poll('run-a', { start_time: new Date().toISOString() });
     await vi.advanceTimersByTimeAsync(0);

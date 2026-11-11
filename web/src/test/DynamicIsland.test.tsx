@@ -1,30 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolve } from 'node:path';
-import { readFileSync } from 'node:fs';
 import type { Workflow } from '../types';
+import en from '../i18n/locales/en';
+import es from '../i18n/locales/es';
 
 const apiMocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
 }));
 
 vi.mock('../api/client', () => apiMocks);
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 const workflow: Workflow = {
   version: '1.0',
@@ -49,11 +33,9 @@ import DynamicIsland, { EMPTY_DOI_TELEMETRY } from '../components/canvas/Dynamic
 
 describe('DynamicIsland', () => {
   beforeEach(() => {
-    vi.stubGlobal('localStorage', localStorageStub);
     apiMocks.apiGet.mockRejectedValue(new Error('no backend'));
   });
   afterEach(() => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -184,13 +166,8 @@ describe('DynamicIsland', () => {
 
 describe('DynamicIsland i18n', () => {
   it('has island keys in both locales', () => {
-    for (const locale of ['en', 'es']) {
-      const source = readFileSync(
-        resolve(__dirname, `../i18n/locales/${locale}.ts`),
-        'utf-8',
-      );
-      expect(source, `${locale} locale`).toContain('island: {');
-      expect(source, `${locale} locale`).toContain('notificationsTitle');
+    for (const [locale, messages] of [['en', en], ['es', es]] as const) {
+      expect(messages.island.notificationsTitle, `${locale} locale`).toBeTruthy();
     }
   });
 });

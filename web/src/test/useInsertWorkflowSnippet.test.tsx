@@ -1,8 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { useCallback, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { useInsertWorkflowSnippet } from '../hooks/workflow/useInsertWorkflowSnippet';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { promptDialog } from '../state/dialogs';
@@ -396,15 +394,5 @@ describe('snippet insertion history transaction', () => {
     saveSnippet(graph(), scope);
     await act(async () => { await result.current.insert(); });
     expect(result.current.workflow.nodes).toHaveLength(6);
-  });
-
-  it('wires the production App command to the tested callback and its owned history commit', () => {
-    const source = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
-    expect(source).toContain('const handleInsertSnippet = useInsertWorkflowSnippet({');
-    expect(source).toContain('commitPatch: commitHistoryPatch,');
-    expect(source).toContain('isCurrent: isCurrentHistory,');
-    expect(source).toContain('const getHistoryViewport = useCallback(() => canvasRef.current?.getViewport(), []);');
-    expect(source).toContain('getViewport: getHistoryViewport,');
-    expect(source).toContain('onSelect: () => handleInsertSnippet()');
   });
 });

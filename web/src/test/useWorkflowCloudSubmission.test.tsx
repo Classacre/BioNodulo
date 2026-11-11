@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
 
 const websiteMocks = vi.hoisted(() => ({
@@ -19,16 +19,6 @@ vi.mock('../state/logging', () => loggingMocks);
 
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() { return storage.size; },
-  clear: () => storage.clear(),
-  getItem: key => storage.get(key) ?? null,
-  key: index => Array.from(storage.keys())[index] ?? null,
-  removeItem: key => { storage.delete(key); },
-  setItem: (key, value) => { storage.set(key, String(value)); },
-};
-
 const workflow: Workflow = {
   id: 'wf-local-client-id',
   version: '2.0',
@@ -44,8 +34,6 @@ const workflow: Workflow = {
 
 describe('useWorkflow cloud submission', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     vi.clearAllMocks();
     websiteMocks.createCloudWorkflow.mockResolvedValue({
       ...workflow,
@@ -53,10 +41,6 @@ describe('useWorkflow cloud submission', () => {
     });
     websiteMocks.saveCloudWorkflow.mockResolvedValue({ id: workflow.id });
     websiteMocks.submitCloudRun.mockResolvedValue({ runId: 'run-cloud' });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it('creates a cloud row for a local id, persists it, then submits canonical inputs', async () => {
