@@ -1096,9 +1096,13 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const focusNode = useCallback((nodeId: string) => {
     const n = rf.getNode(nodeId);
     if (!n) return;
-    setRfNodes(ns => ns.map(node => (node.selected ?? false) === (node.id === nodeId)
-      ? node
-      : { ...node, selected: node.id === nodeId }));
+    // A node that is already part of the selection keeps the selection as it
+    // is (Fit selection frames the first of several selected nodes).
+    setRfNodes(ns => ns.some(node => node.id === nodeId && node.selected)
+      ? ns
+      : ns.map(node => (node.selected ?? false) === (node.id === nodeId)
+        ? node
+        : { ...node, selected: node.id === nodeId }));
     const host = hostRef.current;
     const box = host?.getBoundingClientRect();
     const style = host ? getComputedStyle(host) : null;
