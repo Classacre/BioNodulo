@@ -765,9 +765,6 @@ export default function App() {
     activeUsers: collabActiveUsers,
     setCursor: setCollabCursor,
     setSelection: setCollabSelection,
-    claimDrag: claimCollabDrag,
-    releaseDrag: releaseCollabDrag,
-    isShared: collabIsShared,
     error: collabError,
     reconnectAttempt: collabReconnectAttempt,
     offline: collabOffline,
@@ -821,8 +818,6 @@ export default function App() {
       getEdges: () => activeWorkflowRef.current.edges,
       getGroups: () => activeWorkflowRef.current.groups,
       getComments: () => activeWorkflowRef.current.comments ?? [],
-      onDragStart: claimCollabDrag,
-      onDragEnd: releaseCollabDrag,
     });
     bridge.bind();
     bridgeRef.current = bridge;
@@ -830,7 +825,7 @@ export default function App() {
       bridge.unbind();
       bridgeRef.current = null;
     };
-  }, [activeWorkflowId, collabDoc, collabConnecting, activeIndex, claimCollabDrag, releaseCollabDrag]);
+  }, [activeWorkflowId, collabDoc, collabConnecting, activeIndex]);
 
   // Phase 3 collaboration panels — App reads showAI / showComments for shell
   // class toggling.
@@ -3586,7 +3581,6 @@ export default function App() {
             currentWorkflowId={activeWorkflowId}
             workflowNames={knownWorkflowNames}
             followingUserId={followingUserId}
-            isShared={collabIsShared}
             onFollow={followPresenceUser}
             onOpenSettings={() => setRailTab('settings')}
             onCreateSession={handleCreateCollabSession}

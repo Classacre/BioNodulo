@@ -15,10 +15,6 @@ interface UseAwarenessReturn {
   others: AwarenessState[];
   setCursor: (cursor: AwarenessState['cursor']) => void;
   setSelection: (selection: AwarenessState['selection']) => void;
-  setViewport: (viewport: AwarenessState['viewport']) => void;
-  setActivity: (activity: AwarenessState['activity']) => void;
-  claimDrag: (nodeId: string) => void;
-  releaseDrag: () => void;
 }
 
 /** Build the local awareness state object from user + overrides */
@@ -27,16 +23,12 @@ function buildLocalState(
   cursor: AwarenessState['cursor'],
   selection: AwarenessState['selection'],
   viewport: AwarenessState['viewport'],
-  activity: AwarenessState['activity'],
-  dragOwnership: AwarenessState['dragOwnership'],
 ): AwarenessState {
   return {
     user,
     cursor,
     selection,
     viewport,
-    activity,
-    dragOwnership,
     timestamp: Date.now(),
   };
 }
@@ -61,8 +53,6 @@ export function useAwareness(
     cursor: null,
     selection: { nodeIds: [] },
     viewport: undefined,
-    activity: 'active',
-    dragOwnership: null,
     timestamp: Date.now(),
   });
 
@@ -84,11 +74,9 @@ export function useAwareness(
       localStateRef.current.cursor,
       localStateRef.current.selection,
       localStateRef.current.viewport,
-      localStateRef.current.activity,
-      localStateRef.current.dragOwnership,
     );
     awareness.setLocalState(state);
-  }, [awareness, localState.cursor, localState.selection, localState.viewport, localState.activity, localState.dragOwnership, localState.user]);
+  }, [awareness, localState.cursor, localState.selection, localState.viewport, localState.user]);
 
   // Listen for remote awareness changes
   useEffect(() => {
@@ -184,33 +172,7 @@ export function useAwareness(
     setLocalState(prev => ({ ...prev, selection, timestamp: Date.now() }));
   }, []);
 
-  const setViewport = useCallback((viewport: AwarenessState['viewport']) => {
-    setLocalState(prev => ({ ...prev, viewport, timestamp: Date.now() }));
-  }, []);
-
-  const setActivity = useCallback((activity: AwarenessState['activity']) => {
-    setLocalState(prev => ({ ...prev, activity, timestamp: Date.now() }));
-  }, []);
-
-  const claimDrag = useCallback((nodeId: string) => {
-    setLocalState(prev => ({
-      ...prev,
-      dragOwnership: { nodeId, startedAt: Date.now() },
-      activity: 'dragging',
-      timestamp: Date.now(),
-    }));
-  }, []);
-
-  const releaseDrag = useCallback(() => {
-    setLocalState(prev => ({
-      ...prev,
-      dragOwnership: null,
-      activity: 'active',
-      timestamp: Date.now(),
-    }));
-  }, []);
-
-  return { localState, others, setCursor, setSelection, setViewport, setActivity, claimDrag, releaseDrag };
+  return { localState, others, setCursor, setSelection };
 }
 
 export { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates };

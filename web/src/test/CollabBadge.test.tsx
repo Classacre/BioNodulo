@@ -17,7 +17,7 @@ describe('CollabBadge i18n', () => {
           activeUsers={[]}
           currentWorkflowId="workflow-1"
           followingUserId={null}
-          isShared={false}
+          onToggleComments={() => undefined}
           onFollow={() => undefined}
           onOpenSettings={() => undefined}
           onCreateSession={() => undefined}
@@ -77,7 +77,7 @@ describe('CollabBadge i18n', () => {
           currentSessionId="session-owner"
           currentWorkflowId="workflow-1"
           followingUserId={null}
-          isShared={false}
+          onToggleComments={() => undefined}
           onFollow={() => undefined}
           onOpenSettings={() => undefined}
           onCreateSession={() => undefined}

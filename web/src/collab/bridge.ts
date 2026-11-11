@@ -20,17 +20,10 @@ interface BridgeCallbacks {
   getEdges: () => WorkflowEdge[];
   getGroups: () => WorkflowGroup[];
   getComments: () => Comment[];
-  onDragStart?: (nodeId: string) => void;
-  onDragEnd?: () => void;
 }
 
 export class WorkflowYjsBridge {
   private _isApplyingRemote = false;
-  private _isDragging = false;
-  private _draggingNodeIds: Set<string> = new Set();
-  private _pendingRemotePositions: Map<string, [number, number]> = new Map();
-  private _positionThrottleTimer: ReturnType<typeof setTimeout> | null = null;
-  private _pendingPositionUpdates: Map<string, WorkflowNode> = new Map();
   private _unsubscribers: (() => void)[] = [];
 
   constructor(
@@ -67,53 +60,9 @@ export class WorkflowYjsBridge {
   unbind() {
     this._unsubscribers.forEach(fn => fn());
     this._unsubscribers = [];
-    if (this._positionThrottleTimer) {
-      clearTimeout(this._positionThrottleTimer);
-      this._positionThrottleTimer = null;
-    }
   }
 
   // Local changes from canvas → Yjs
-  onNodeAdded(node: WorkflowNode) {
-    if (this._isApplyingRemote) return;
-    const yNodes = this.ydoc.getMap('nodes');
-    this.ydoc.transact(() => {
-      yNodes.set(node.id, serializeNode(node));
-    }, 'local');
-  }
-
-  onNodeRemoved(nodeId: string) {
-    if (this._isApplyingRemote) return;
-    const yNodes = this.ydoc.getMap('nodes');
-    this.ydoc.transact(() => {
-      yNodes.delete(nodeId);
-    }, 'local');
-  }
-
-  onNodeMoved(nodeId: string, pos: [number, number]) {
-    if (this._isApplyingRemote) return;
-    // Throttle position updates during drag to ~20Hz so collaborators see
-    // motion without flooding the socket with every pointer event.
-    const currentNodes = this.callbacks.getNodes();
-    const node = currentNodes.find(n => n.id === nodeId);
-    if (!node) return;
-    const updated = { ...node, position: pos };
-    this._pendingPositionUpdates.set(nodeId, updated);
-
-    if (this._positionThrottleTimer) return; // already throttling
-    this._positionThrottleTimer = setTimeout(() => {
-      this._positionThrottleTimer = null;
-      if (this._pendingPositionUpdates.size === 0) return;
-      const yNodes = this.ydoc.getMap('nodes');
-      this.ydoc.transact(() => {
-        this._pendingPositionUpdates.forEach((n, id) => {
-          yNodes.set(id, serializeNode(n));
-        });
-      }, 'local');
-      this._pendingPositionUpdates.clear();
-    }, 50);
-  }
-
   onNodesChanged(nodes: WorkflowNode[]) {
     if (this._isApplyingRemote) return;
     const yNodes = this.ydoc.getMap('nodes');
@@ -131,22 +80,6 @@ export class WorkflowYjsBridge {
     }, 'local');
   }
 
-  onEdgeAdded(edge: WorkflowEdge) {
-    if (this._isApplyingRemote) return;
-    const yEdges = this.ydoc.getMap('edges');
-    this.ydoc.transact(() => {
-      yEdges.set(edge.id, serializeEdge(edge));
-    }, 'local');
-  }
-
-  onEdgeRemoved(edgeId: string) {
-    if (this._isApplyingRemote) return;
-    const yEdges = this.ydoc.getMap('edges');
-    this.ydoc.transact(() => {
-      yEdges.delete(edgeId);
-    }, 'local');
-  }
-
   onEdgesChanged(edges: WorkflowEdge[]) {
     if (this._isApplyingRemote) return;
     const yEdges = this.ydoc.getMap('edges');
@@ -161,22 +94,6 @@ export class WorkflowYjsBridge {
       yEdges.forEach((_, key) => {
         if (!currentIds.has(key)) yEdges.delete(key);
       });
-    }, 'local');
-  }
-
-  onGroupAdded(group: WorkflowGroup) {
-    if (this._isApplyingRemote) return;
-    const yGroups = this.ydoc.getMap('groups');
-    this.ydoc.transact(() => {
-      yGroups.set(group.id, serializeGroup(group));
-    }, 'local');
-  }
-
-  onGroupRemoved(groupId: string) {
-    if (this._isApplyingRemote) return;
-    const yGroups = this.ydoc.getMap('groups');
-    this.ydoc.transact(() => {
-      yGroups.delete(groupId);
     }, 'local');
   }
 
@@ -215,50 +132,9 @@ export class WorkflowYjsBridge {
     }, 'local');
   }
 
-  onDragStart(_nodeId: string) {
-    this._isDragging = true;
-    this._draggingNodeIds.add(_nodeId);
-    this.callbacks.onDragStart?.(_nodeId);
-  }
-
-  onDragEnd() {
-    this._isDragging = false;
-    this.callbacks.onDragEnd?.();
-    // Flush any pending position updates immediately
-    if (this._positionThrottleTimer) {
-      clearTimeout(this._positionThrottleTimer);
-      this._positionThrottleTimer = null;
-    }
-    if (this._pendingPositionUpdates.size > 0) {
-      const yNodes = this.ydoc.getMap('nodes');
-      this.ydoc.transact(() => {
-        this._pendingPositionUpdates.forEach((n, id) => {
-          yNodes.set(id, serializeNode(n));
-        });
-      }, 'local');
-      this._pendingPositionUpdates.clear();
-    }
-    // Apply any pending remote positions that arrived during drag
-    const currentNodes = this.callbacks.getNodes();
-    if (this._pendingRemotePositions.size > 0 && currentNodes.length > 0) {
-      const nextNodes = currentNodes.map(n => {
-        const pos = this._pendingRemotePositions.get(n.id);
-        if (pos && !this._draggingNodeIds.has(n.id)) {
-          return { ...n, position: pos };
-        }
-        return n;
-      });
-      this._pendingRemotePositions.clear();
-      this.callbacks.onNodesChange(nextNodes);
-    }
-    this._draggingNodeIds.clear();
-  }
-
   // Yjs → React state (remote changes)
   private _onYjsNodesChange(event: Y.YMapEvent<unknown>, yNodes: Y.Map<unknown>) {
     // Canvas handlers already applied our own Yjs writes to React state.
-    // Replaying them while a node is being dragged can restore an older
-    // throttled position over the pointer position.
     if (this._isApplyingRemote || event.transaction.origin === 'local') return;
     this._isApplyingRemote = true;
     try {
@@ -273,14 +149,7 @@ export class WorkflowYjsBridge {
             const nodeData = deserializeNode(raw);
             const existing = nodeMap.get(key);
             if (existing) {
-              // Preserve the pointer-owned position for the node currently
-              // being dragged, but still accept other remote node changes.
-              if (this._isDragging && this._draggingNodeIds.has(key)) {
-                this._pendingRemotePositions.set(key, nodeData.position);
-                nodeMap.set(key, { ...existing, ...nodeData, position: existing.position, id: key });
-              } else {
-                nodeMap.set(key, { ...existing, ...nodeData, id: key });
-              }
+              nodeMap.set(key, { ...existing, ...nodeData, id: key });
             } else {
               nodeMap.set(key, nodeData);
             }

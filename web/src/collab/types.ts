@@ -1,5 +1,3 @@
-import type * as Y from 'yjs';
-
 export interface CollabUser {
   id: string;
   name: string;
@@ -36,46 +34,7 @@ export interface AwarenessState {
     box?: { x: number; y: number; w: number; h: number } | null;
   };
   viewport?: { x: number; y: number; scale: number };
-  activity: 'active' | 'idle' | 'dragging' | 'typing';
-  dragOwnership?: { nodeId: string; startedAt: number } | null;
   timestamp: number;
-}
-
-/** Legacy JSON message types for backward compatibility */
-export interface CollabMessage {
-  type: 'sync' | 'update' | 'awareness';
-  payload: unknown;
-}
-
-export interface SyncPayload {
-  nodes?: Record<string, unknown>;
-  edges?: Record<string, unknown>;
-  groups?: Record<string, unknown>;
-  meta?: Record<string, unknown>;
-  viewport?: Record<string, unknown>;
-}
-
-export interface UpdatePayload {
-  nodes?: Record<string, unknown>;
-  edges?: Record<string, unknown>;
-  groups?: Record<string, unknown>;
-  removedNodes?: string[];
-  removedEdges?: string[];
-  removedGroups?: string[];
-}
-
-export interface AwarenessPayload {
-  clientId: number;
-  state: AwarenessState | null;
-}
-
-export interface CollabState {
-  doc: Y.Doc | null;
-  connected: boolean;
-  connecting: boolean;
-  reconnectAttempt: number;
-  activeUsers: AwarenessState[];
-  error: string | null;
 }
 
 export interface Comment {
@@ -129,7 +88,7 @@ export interface AuditEntry {
   performed_at: string;
 }
 
-export interface VersionDiffSummary {
+interface VersionDiffSummary {
   id: string;
   name: string | null;
   created_at?: string;
