@@ -24,6 +24,7 @@ from bionodulo.api.collab_dependencies import (
     open_collab_rooms_enabled,
     require_workflow_role,
 )
+from bionodulo.api.gates import is_tunnel_request
 from bionodulo.api.schemas import (
     CollabTunnelResponse,
     CreateCollabRoomRequest,
@@ -55,6 +56,25 @@ def _temporary_invites(request: Request) -> dict[str, dict[str, Any]]:
     return invites
 
 
+def _revoked_invitees(request: Request) -> set[tuple[str, str]]:
+    """``(workflow_id, user_id)`` pairs the host revoked, refused on invite join.
+
+    Kept in memory next to the invites: a restart drops every invite token, so
+    after one a revoked guest has nothing left to replay.
+    """
+    revoked = getattr(request.app.state, "collab_revoked_invitees", None)
+    if revoked is None:
+        revoked = set()
+        request.app.state.collab_revoked_invitees = revoked
+    return revoked
+
+
+def _refuse_through_tunnel(request: Request, detail: str) -> None:
+    """Keep host-only collaboration actions off the quick tunnel guests use."""
+    if is_tunnel_request(request):
+        raise HTTPException(status_code=403, detail=detail)
+
+
 def _role_rank(role: str | None) -> int:
     return {"viewer": 0, "commenter": 1, "editor": 2, "owner": 3}.get(role or "", -1)
 
@@ -79,10 +99,24 @@ def _is_local_host(host_header: str | None) -> bool:
     return hostname.lower() in _LOCAL_HOSTS
 
 
+def _owned_tunnel_url(request: Request) -> str | None:
+    """Address cloudflared reported for the quick tunnel this app is running."""
+    process = getattr(request.app.state, "collab_tunnel_process", None)
+    if process is None or process.returncode is not None:
+        return None
+    return _normalize_base_url(getattr(request.app.state, "collab_tunnel_url", None))
+
+
 def _public_base_from_request(request: Request) -> str | None:
     configured = _normalize_base_url(os.environ.get("BIONODULO_PUBLIC_URL"))
     if configured:
         return configured
+
+    # Requests through the quick tunnel carry forwarded headers the guest chose,
+    # so while the app owns a tunnel only cloudflared's own address counts.
+    tunnel_url = _owned_tunnel_url(request)
+    if tunnel_url:
+        return tunnel_url
 
     forwarded_host = request.headers.get("x-forwarded-host")
     host = forwarded_host or request.headers.get("host")
@@ -110,10 +144,9 @@ def _resolve_cloudflared() -> str | None:
 
 
 async def _start_cloudflare_tunnel(request: Request) -> str | None:
-    existing_url = getattr(request.app.state, "collab_public_url", None)
-    existing_process = getattr(request.app.state, "collab_tunnel_process", None)
-    if existing_url and existing_process and existing_process.returncode is None:
-        return str(existing_url)
+    existing_url = _owned_tunnel_url(request)
+    if existing_url:
+        return existing_url
 
     cloudflared = _resolve_cloudflared()
     if not cloudflared:
@@ -230,17 +263,19 @@ async def close_yjs_user_sessions(request: Request, workflow_id: str, user_id: s
 
 @collab_runtime_router.get("/collab/tunnel", response_model=CollabTunnelResponse)
 async def collab_tunnel_status(request: Request) -> dict[str, Any]:
-    """Return the current public app URL, if requests already arrive through one."""
+    """Return the current public app URL, if requests already arrive through one.
+
+    Read-only: this route needs no token and is reachable through the tunnel,
+    so only the authenticated POST may record the public URL that invite links
+    are built from.
+    """
     public_url = _same_origin_public_url(
         _public_base_from_request(request) or getattr(request.app.state, "collab_public_url", None)
     )
     if public_url:
-        request.app.state.collab_public_url = public_url
-        if not getattr(request.app.state, "collab_tunnel_provider", None):
-            request.app.state.collab_tunnel_provider = "external"
         return {
             "public_url": public_url,
-            "provider": getattr(request.app.state, "collab_tunnel_provider", None),
+            "provider": getattr(request.app.state, "collab_tunnel_provider", None) or "external",
             "status": "public",
             "message": "Public collaboration URL is available.",
         }
@@ -256,6 +291,7 @@ async def collab_tunnel_status(request: Request) -> dict[str, Any]:
 async def collab_start_tunnel(request: Request) -> dict[str, Any]:
     """Start a public quick tunnel when needed and when cloudflared is installed."""
     require_auth_payload(request)
+    _refuse_through_tunnel(request, "Only the host can manage the collaboration tunnel")
     public_url = _same_origin_public_url(
         _public_base_from_request(request) or getattr(request.app.state, "collab_public_url", None)
     )
@@ -300,6 +336,8 @@ async def collab_create_room(
     """
     workflow_id = _validate_workflow_id(body.workflow_id)
     payload = require_auth_payload(request)
+    # A guest would otherwise become owner of any workflow id nobody owns yet.
+    _refuse_through_tunnel(request, "Only the host can start collaboration rooms")
     caller_id = payload["sub"]
     state = app_state(request)
     store = state.collab_store
@@ -347,6 +385,8 @@ async def collab_join_room(
         invite = _temporary_invites(request).get(body.invite_token)
         if not invite or invite.get("workflow_id") != workflow_id:
             raise HTTPException(status_code=403, detail="Invalid or expired collaboration invite")
+        if (workflow_id, caller_id) in _revoked_invitees(request):
+            raise HTTPException(status_code=403, detail="The host removed your access to this room")
         invite_role = str(invite.get("role") or "editor")
         current_role = permissions.get_role(workflow_id, caller_id)
         if _role_rank(invite_role) > _role_rank(current_role):
@@ -384,6 +424,7 @@ async def collab_share(
         role=body.role,
         invited_by=caller_id,
     )
+    _revoked_invitees(request).discard((body.workflow_id, body.user_id))
     if body.user_id != caller_id:
         await close_yjs_user_sessions(request, body.workflow_id, body.user_id)
     return {
@@ -501,6 +542,9 @@ async def collab_revoke_share(
     # the row first made it miss the share and leave the role cached.
     success = permissions.revoke(share.workflow_id, share.user_id)
     if success:
+        # The invite link stays valid for the other guests, so remember who may
+        # no longer redeem it; an explicit share lifts this again.
+        _revoked_invitees(request).add((share.workflow_id, share.user_id))
         await close_yjs_user_sessions(request, share.workflow_id, share.user_id)
     return {"status": "revoked" if success else "not_found"}
 
