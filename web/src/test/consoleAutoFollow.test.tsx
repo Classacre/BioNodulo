@@ -2,12 +2,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry, RunRecord } from '../types';
-import { logsAtom } from '../state/runAtoms';
+import { logsAtom } from '../state/logs';
+import { runsAtom } from '../state/runs';
 
 const apiMocks = vi.hoisted(() => ({ apiGetText: vi.fn() }));
 vi.mock('../api/client', () => apiMocks);
 
-// The editor keeps at most this many lines (App's addLog drops the oldest).
+// The editor keeps at most this many lines (appendLog drops the oldest).
 const MAX_LOGS = 5000;
 
 function line(index: number): LogEntry {
@@ -38,7 +39,7 @@ describe('console auto-follow', () => {
     let contentHeight = 10_000;
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => contentHeight);
     const { container } = render(
-      <Provider store={store}><BottomConsole queue={[]} history={[]} onClose={() => undefined} /></Provider>,
+      <Provider store={store}><BottomConsole onClose={() => undefined} /></Provider>,
     );
     const body = container.querySelector<HTMLElement>('.console-body')!;
     expect(body.scrollTop).toBe(10_000);
@@ -59,7 +60,7 @@ describe('console auto-follow', () => {
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2_000);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200);
     const { container } = render(
-      <Provider store={store}><BottomConsole queue={[]} history={[]} onClose={() => undefined} /></Provider>,
+      <Provider store={store}><BottomConsole onClose={() => undefined} /></Provider>,
     );
     const body = container.querySelector<HTMLElement>('.console-body')!;
     body.scrollTop = 100;
@@ -72,15 +73,15 @@ describe('console auto-follow', () => {
 describe('console report selection', () => {
   it('moves off a run that was deleted from history', async () => {
     const { default: BottomConsole } = await import('../components/layout/BottomConsole');
-    const view = render(
-      <Provider><BottomConsole queue={[]} history={[runRecord('run-a'), runRecord('run-b')]} onClose={() => undefined} /></Provider>,
+    const store = createStore();
+    store.set(runsAtom, [runRecord('run-a'), runRecord('run-b')]);
+    render(
+      <Provider store={store}><BottomConsole onClose={() => undefined} /></Provider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Report' }));
     await waitFor(() => expect(apiMocks.apiGetText).toHaveBeenCalledWith('/api/runs/run-a/report'));
 
-    view.rerender(
-      <Provider><BottomConsole queue={[]} history={[runRecord('run-b')]} onClose={() => undefined} /></Provider>,
-    );
+    act(() => store.set(runsAtom, [runRecord('run-b')]));
 
     await waitFor(() => expect(apiMocks.apiGetText).toHaveBeenLastCalledWith('/api/runs/run-b/report'));
   });

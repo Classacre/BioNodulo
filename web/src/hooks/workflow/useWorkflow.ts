@@ -16,6 +16,7 @@ import {
   WebsiteApiError,
 } from '../../api/website';
 import { cloudConfigAtom } from '../../state/appAtoms';
+import { addRun, setRuns, updateRun } from '../../state/runs';
 import { readOpenWorkflowRecord, readOpenWorkflows, writeOpenWorkflows } from '../../state/openWorkflows';
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
@@ -233,55 +234,6 @@ async function persistRunOnCloudTarget(
   return created.id;
 }
 
-function latestRunStatus<T extends string>(previous: T | undefined, incoming: T | undefined): T | undefined {
-  const rank = (status: string) => status === 'pending' ? 0 : status === 'running' ? 1 : 2;
-  return previous && incoming && rank(previous) > rank(incoming) ? previous : incoming ?? previous;
-}
-
-// Socket events can arrive before the HTTP submission response registers the
-// run. Keep those updates and merge registration without resetting progress.
-function mergeRunRecord(previous: RunRecord | undefined, incoming: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord {
-  const cloudRun = incoming.options?.cloud === true || previous?.options?.cloud === true
-    || incoming.cloud_workflow_context !== undefined;
-  const shortId = incoming.run_id.length > 12 ? `${incoming.run_id.slice(0, 8)}...${incoming.run_id.slice(-4)}` : incoming.run_id;
-  const fallbackName = cloudRun
-    ? i18n.t('console.cloudRunFallbackName', { id: shortId }) : i18n.t('common.untitled');
-  const replaceCloudPlan = incoming.cloud_workflow_context !== undefined && incoming.execution_plan !== undefined;
-  const plan = replaceCloudPlan
-    ? [...new Set(incoming.execution_plan)]
-    : [...new Set([...(previous?.execution_plan ?? []), ...(incoming.execution_plan ?? [])])];
-  const planIds = new Set(plan);
-  const nodes = new Map((previous?.node_statuses ?? [])
-    .filter(node => !replaceCloudPlan || planIds.has(node.node_id)).map(node => [node.node_id, node]));
-  for (const node of incoming.node_statuses ?? []) {
-    const existing = nodes.get(node.node_id);
-    nodes.set(node.node_id, replaceCloudPlan ? node
-      : { ...existing, ...node, status: latestRunStatus(existing?.status, node.status)! });
-  }
-  return {
-    ...previous,
-    ...incoming,
-    run_id: incoming.run_id,
-    workflow_name: incoming.workflow_name || previous?.workflow_name || fallbackName,
-    status: latestRunStatus(previous?.status, incoming.status) ?? 'pending',
-    node_statuses: [...nodes.values()],
-    execution_plan: plan,
-    node_outputs: { ...previous?.node_outputs, ...incoming.node_outputs },
-    previews: { ...previous?.previews, ...incoming.previews },
-    artifacts: { ...previous?.artifacts, ...incoming.artifacts },
-    start_time: incoming.status === 'pending' && previous?.start_time
-      ? previous.start_time : incoming.start_time ?? previous?.start_time,
-  };
-}
-
-function upsertRun(runs: RunRecord[], incoming: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord[] {
-  const previous = runs.find(run => run.run_id === incoming.run_id);
-  const merged = mergeRunRecord(previous, incoming);
-  return previous
-    ? runs.map(run => run.run_id === incoming.run_id ? merged : run)
-    : [merged, ...runs];
-}
-
 function loadLocalWorkflows(): { workflows: OpenWorkflow[]; activeIndex: number } {
   try {
     const raw = localStorage.getItem(LOCAL_WORKFLOWS_KEY);
@@ -331,7 +283,6 @@ export function useWorkflow() {
   const clearResolveReport = useCallback(() => {
     setResolveReport(null);
   }, []);
-  const [runs, setRuns] = useState<RunRecord[]>([]);
 
   // Shared cloud editor: persist workflows to the website DB instead of
   // localStorage, and submit runs to the cloud Batch runner. Gated on
@@ -818,14 +769,6 @@ export function useWorkflow() {
     else void startCloudCreation(wf, true);
   }, [workflows, cloudScopeChanging, scheduleCloudSave, startCloudCreation, cloudGeneration, cloudDraftKey, isCurrentCloudGeneration]);
 
-  const addRun = useCallback((run: RunRecord) => {
-    setRuns(prev => upsertRun(prev, run));
-  }, []);
-
-  const updateRun = useCallback((runId: string, patch: Partial<RunRecord>) => {
-    setRuns(prev => upsertRun(prev, { ...patch, run_id: runId }));
-  }, []);
-
   const activeWorkflow = workflows[activeIndex] || emptyWorkflow();
   const currentWorkflows = useRef(workflows);
   currentWorkflows.current = workflows;
@@ -1207,7 +1150,7 @@ export function useWorkflow() {
     workflows: editorMode && cloudScopeChanging ? [hiddenWorkflow.current] : workflows,
     activeIndex: editorMode && cloudScopeChanging ? 0 : activeIndex,
     activeWorkflow: editorMode && cloudScopeChanging ? hiddenWorkflow.current : activeWorkflow,
-    validation: editorMode && cloudScopeChanging ? { valid: true, errors: [] } : validation, runs,
+    validation: editorMode && cloudScopeChanging ? { valid: true, errors: [] } : validation,
     setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTab, closeTabs, reorderWorkflows, setActiveIndex,
     openCloudWorkflow, newCloudWorkflow,
     cloudSaveStates: editorMode && cloudScopeChanging ? {} : cloudSaveStates, retryCloudSave,

@@ -1,0 +1,167 @@
+import { getDefaultStore } from 'jotai';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import '../i18n';
+import {
+  addRun, canvasRunAtom, canvasRunScopeAtom, getRuns, latestRunAtom, nodeErrorAtomFamily, nodeStatusAtomFamily,
+  nodeStatusMapAtom, queuedRunCountAtom, setNodeRunStatus, setRuns, updateRun,
+} from '../state/runs';
+import { cloudRunWorkflowKey } from '../utils/cloudRunStatus';
+import type { RunRecord, Workflow } from '../types';
+
+const store = getDefaultStore();
+
+const pendingRun: RunRecord = {
+  run_id: 'fast-run', workflow_name: 'Tiny workflow', status: 'pending',
+  node_statuses: [], execution_plan: ['input', 'normalize'], node_outputs: {}, previews: {}, artifacts: {},
+  start_time: '2026-09-19T12:00:01.000Z',
+};
+
+function run(patch: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord {
+  return { workflow_name: 'wf', status: 'completed', node_statuses: [], execution_plan: [], node_outputs: {},
+    previews: {}, artifacts: {}, ...patch };
+}
+
+const workflow = { id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'Flow', nodes: [], edges: [] } as unknown as Workflow;
+
+beforeEach(() => {
+  setRuns([]);
+  store.set(canvasRunScopeAtom, { workflow, editorMode: false, cloudSources: new Map() });
+});
+
+describe('local run registration and event ordering', () => {
+  it.each(['completed', 'error', 'cancelled'] as const)('retains an early %s event when the pending submission response arrives later', status => {
+    updateRun('fast-run', {
+      status,
+      start_time: '2026-09-19T12:00:00.000Z',
+      end_time: '2026-09-19T12:00:00.044Z',
+      node_statuses: [{ node_id: 'input', status: 'completed' }, { node_id: 'normalize', status: 'cached' }],
+      previews: { normalize: 'cached.tsv' },
+      execution_plan: ['input'],
+    });
+    addRun(pendingRun);
+    expect(getRuns()).toHaveLength(1);
+    expect(getRuns()[0]).toMatchObject({
+      status, workflow_name: 'Tiny workflow',
+      start_time: '2026-09-19T12:00:00.000Z', end_time: '2026-09-19T12:00:00.044Z',
+      execution_plan: ['input', 'normalize'], previews: { normalize: 'cached.tsv' },
+      node_statuses: [{ node_id: 'input', status: 'completed' }, { node_id: 'normalize', status: 'cached' }],
+    });
+    // Repeated registration or a late start must not revive a terminal run.
+    addRun(pendingRun);
+    updateRun('fast-run', { status: 'running' });
+    expect(getRuns()).toHaveLength(1);
+    expect(getRuns()[0].status).toBe(status);
+  });
+
+  it('merges same-batch start/registration/finish updates without dropping the run or its plan', () => {
+    updateRun('fast-run', { status: 'running' });
+    addRun(pendingRun);
+    updateRun('fast-run', { status: 'completed' });
+    expect(getRuns()).toHaveLength(1);
+    expect(getRuns()[0].status).toBe('completed');
+    expect(getRuns()[0].execution_plan).toEqual(['input', 'normalize']);
+  });
+
+  it('replaces a stale graph plan with immutable cloud submission IDs', () => {
+    addRun({ ...pendingRun, execution_plan: ['current-saved-node'],
+      node_statuses: [{ node_id: 'current-saved-node', status: 'completed' }], options: { cloud: true } });
+    updateRun('fast-run', {
+      cloud_workflow_context: { schemaVersion: 1, workflowName: 'Submitted graph', executionNodeIds: ['old-a', 'old-b'] },
+      execution_plan: ['old-a', 'old-b'], node_statuses: [{ node_id: 'old-a', status: 'completed' }, { node_id: 'old-b', status: 'running' }],
+    });
+    expect(getRuns()[0].execution_plan).toEqual(['old-a', 'old-b']);
+    expect(getRuns()[0].node_statuses.map(node => node.node_id)).toEqual(['old-a', 'old-b']);
+  });
+
+  it('drops unobserved legacy IDs and does not retain an inferred completion', () => {
+    addRun({ ...pendingRun, options: { cloud: true },
+      node_statuses: [{ node_id: 'input', status: 'completed' }, { node_id: 'normalize', status: 'completed' }] });
+    updateRun('fast-run', {
+      cloud_workflow_context: null, execution_plan: ['input'], node_statuses: [{ node_id: 'input', status: 'running' }],
+    });
+    expect(getRuns()[0].execution_plan).toEqual(['input']);
+    expect(getRuns()[0].node_statuses).toEqual([{ node_id: 'input', status: 'running' }]);
+  });
+
+  it('labels unknown legacy runs by stable ID while retaining a captured submission name', () => {
+    addRun({ ...pendingRun, run_id: 'legacy-run-1234567890', workflow_name: '', options: { cloud: true } });
+    expect(getRuns()[0].workflow_name).toBe('Cloud run legacy-r...7890');
+    addRun({ ...pendingRun, workflow_name: 'Captured submission', options: { cloud: true } });
+    addRun({ ...pendingRun, workflow_name: '', options: { cloud: true } });
+    expect(getRuns().find(record => record.run_id === pendingRun.run_id)?.workflow_name).toBe('Captured submission');
+  });
+});
+
+describe('node status writes', () => {
+  it('records a node status and its error on a known run only', () => {
+    addRun(run({ run_id: 'r1', status: 'running' }));
+    setNodeRunStatus('r1', 'a', 'running');
+    setNodeRunStatus('r1', 'a', 'error', 'bad input');
+    setNodeRunStatus('missing', 'a', 'completed');
+    expect(getRuns()).toHaveLength(1);
+    expect(getRuns()[0].node_statuses).toEqual([{ node_id: 'a', status: 'error', error: 'bad input' }]);
+  });
+});
+
+describe('derived run state', () => {
+  it('paints the newest local run on the canvas, and no local run in the hosted editor', () => {
+    setRuns([run({ run_id: 'new', node_statuses: [{ node_id: 'a', status: 'completed' }] }), run({ run_id: 'old' })]);
+    expect(store.get(canvasRunAtom)?.run_id).toBe('new');
+    store.set(canvasRunScopeAtom, { workflow, editorMode: true, cloudSources: new Map() });
+    expect(store.get(canvasRunAtom)).toBeNull();
+  });
+
+  it('paints a cloud run only while the open graph is the one it was submitted from', () => {
+    const cloudRun = run({ run_id: 'cloud', workflow_id: 'wf-1', options: { cloud: true } });
+    setRuns([cloudRun, run({ run_id: 'local' })]);
+    store.set(canvasRunScopeAtom, { workflow, editorMode: true, cloudSources: new Map([['cloud', cloudRunWorkflowKey(workflow)]]) });
+    expect(store.get(canvasRunAtom)?.run_id).toBe('cloud');
+    const edited = { ...workflow, name: 'Edited', nodes: [{ id: 'n', type: 'x', position: { x: 0, y: 0 }, params: { v: 1 } }] } as unknown as Workflow;
+    store.set(canvasRunScopeAtom, { workflow: edited, editorMode: true, cloudSources: new Map([['cloud', cloudRunWorkflowKey(workflow)]]) });
+    expect(store.get(canvasRunAtom)).toBeNull();
+  });
+
+  it('notifies a node only when its own status or error changes', () => {
+    setRuns([run({ run_id: 'r1', status: 'running', node_statuses: [{ node_id: 'a', status: 'running' }, { node_id: 'b', status: 'pending' }] })]);
+    const aStatus = vi.fn();
+    const bError = vi.fn();
+    const map = vi.fn();
+    const stops = [
+      store.sub(nodeStatusAtomFamily('a'), aStatus),
+      store.sub(nodeErrorAtomFamily('b'), bError),
+      store.sub(nodeStatusMapAtom, map),
+    ];
+    expect(nodeStatusAtomFamily('a')).toBe(nodeStatusAtomFamily('a'));
+
+    updateRun('r1', { previews: { a: 'plot.png' } });
+    expect(aStatus).not.toHaveBeenCalled();
+    expect(map).not.toHaveBeenCalled();
+
+    setNodeRunStatus('r1', 'b', 'error', 'boom');
+    expect(aStatus).not.toHaveBeenCalled();
+    expect(bError).toHaveBeenCalledTimes(1);
+    expect(map).toHaveBeenCalledTimes(1);
+    expect(store.get(nodeErrorAtomFamily('b'))).toBe('boom');
+    expect(store.get(nodeErrorAtomFamily('a'))).toBeNull();
+
+    setNodeRunStatus('r1', 'a', 'completed');
+    expect(aStatus).toHaveBeenCalledTimes(1);
+    expect(store.get(nodeStatusAtomFamily('a'))).toBe('completed');
+    expect(store.get(nodeStatusMapAtom).get('b')).toBe('error');
+    stops.forEach(stop => stop());
+  });
+
+  it('counts queued runs and republishes the newest run only when its id or status changes', () => {
+    setRuns([run({ run_id: 'r2', status: 'running' }), run({ run_id: 'r1', status: 'pending' }), run({ run_id: 'r0' })]);
+    expect(store.get(queuedRunCountAtom)).toBe(2);
+    const latest = vi.fn();
+    const stop = store.sub(latestRunAtom, latest);
+    setNodeRunStatus('r2', 'a', 'running');
+    expect(latest).not.toHaveBeenCalled();
+    updateRun('r2', { status: 'completed' });
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(store.get(latestRunAtom)?.status).toBe('completed');
+    expect(store.get(queuedRunCountAtom)).toBe(1);
+    stop();
+  });
+});

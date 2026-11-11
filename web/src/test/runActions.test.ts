@@ -131,7 +131,7 @@ describe('queue and history action failures', () => {
     ['app.run.retry', () => createRetryRunHandler({ consoleActionCopy: copy, openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn(),
       t, addRun: vi.fn(), setRunsDrawerOpen: vi.fn() })(run())],
     ['app.queue.reorder', () => createMoveRunHandler({ consoleActionCopy: copy, setRuns: vi.fn(),
-      queuedRuns: [run({ run_id: 'first' }), run({ run_id: 'run' })] })(run(), 'up')],
+      getRuns: () => [run({ run_id: 'first' }), run({ run_id: 'run' })] })(run(), 'up')],
     ['app.queue.clear', () => createClearQueueHandler({ consoleActionCopy: copy, setRuns: vi.fn() })()],
     ['app.history.clear', () => createClearHistoryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })()],
     ['app.history.delete', () => createDeleteHistoryEntryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })(run())],

@@ -3,7 +3,7 @@ import { Provider, createStore } from 'jotai';
 import { describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import NodeLogsPopover from '../components/canvas/NodeLogsPopover';
-import { logsAtom } from '../state/runAtoms';
+import { logsAtom } from '../state/logs';
 import type { LogEntry } from '../types';
 
 const entry = (node_id: string, message: string, level: LogEntry['level'] = 'info'): LogEntry => ({
