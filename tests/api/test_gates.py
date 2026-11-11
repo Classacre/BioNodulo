@@ -161,12 +161,9 @@ def test_host_guard_accepts_the_tunnel_host_once_the_tunnel_is_known(
         assert client.get("/api/health", headers=tunnel_host).status_code == 200
         assert client.get("/api/health", headers={"Host": "attacker.example"}).status_code == 400
 
-        # A guest can make the collaboration routes adopt a forwarded host as the
-        # public URL; that must not widen the Host allowlist.
-        poisoned = client.get(
-            "/api/collab/tunnel", headers={**tunnel_host, **TUNNEL, "X-Forwarded-Host": "attacker.example"},
-        )
-        assert poisoned.json()["public_url"] == "http://attacker.example"
+        # The collaboration routes may record a URL learned from request headers;
+        # that must not widen the Host allowlist.
+        app.state.collab_public_url = "http://attacker.example"
         assert client.get("/api/health", headers={"Host": "attacker.example"}).status_code == 400
         assert client.get("/api/health", headers=tunnel_host).status_code == 200
 

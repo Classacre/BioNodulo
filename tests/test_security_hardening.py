@@ -544,20 +544,48 @@ def test_jwt_secret_lives_in_the_state_directory_not_the_workspace(
     assert auth._jwt_secret() != secret  # type: ignore[attr-defined]
 
 
-def test_legacy_workspace_jwt_secret_is_moved_out_and_keeps_tokens_valid(
+def test_legacy_workspace_jwt_secret_is_replaced_not_adopted(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    # Older versions exposed this file through the workspace API, so tokens it
+    # signed must stop validating after the upgrade.
+    legacy = "legacy-secret-value-0123456789abcdef"
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / ".bionodulo_jwt_secret").write_text("legacy-secret-value-0123456789abcdef\n", encoding="utf-8")
+    (workspace / ".bionodulo_jwt_secret").write_text(legacy + "\n", encoding="utf-8")
     state = tmp_path / "state"
     monkeypatch.setenv("BIONODULO_STATE_DIR", str(state))
     auth = _fresh_jwt_secret(monkeypatch, workspace)
+    monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", legacy)
+    forged = auth.create_token("owner-1", "Owner", "owner")  # type: ignore[attr-defined]
+    monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
 
-    assert auth._jwt_secret() == "legacy-secret-value-0123456789abcdef"  # type: ignore[attr-defined]
+    secret = auth._jwt_secret()  # type: ignore[attr-defined]
+
+    assert secret != legacy
+    assert len(secret) == 64
     assert not (workspace / ".bionodulo_jwt_secret").exists()
     [secret_file] = list(state.glob("jwt-*.secret"))
-    assert secret_file.read_text(encoding="utf-8").strip() == "legacy-secret-value-0123456789abcdef"
+    assert secret_file.read_text(encoding="utf-8").strip() == secret
+    assert auth.validate_token(forged) is None  # type: ignore[attr-defined]
+
+
+def test_legacy_workspace_jwt_secret_is_removed_even_without_a_writable_state_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    legacy = "legacy-secret-value-0123456789abcdef"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".bionodulo_jwt_secret").write_text(legacy + "\n", encoding="utf-8")
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("", encoding="utf-8")
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(blocker))
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    secret = auth._jwt_secret()  # type: ignore[attr-defined]
+
+    assert secret != legacy
+    assert list(workspace.iterdir()) == []
 
 
 def test_unwritable_state_directory_falls_back_to_an_in_memory_secret(
