@@ -641,6 +641,8 @@ const es = {
       attachFileTitle: 'Adjuntar archivo',
       placeholder: 'Pregunta sobre flujos de trabajo... (pega imagenes directamente)',
       send: 'Enviar',
+      tooManyFiles: 'Adjunta como maximo {{count}} archivos a un mensaje.',
+      messageTooLong: 'Este mensaje es demasiado largo para enviarlo. El limite es de {{limit}} caracteres.',
       pastedNodes: {
         prompt: 'Aqui estan mis nodos seleccionados ({{nodeLabel}}{{edgeSuffix}}): {{nodeNames}}',
         nodeLabel: '{{count}} nodo',
@@ -687,12 +689,17 @@ const es = {
       stopped: 'Generacion detenida por el usuario.',
       regenerateTitle: 'Volver a ejecutar la pregunta anterior',
       regenerate: 'Regenerar',
+      attachmentsNotResent: 'Los adjuntos de antes de recargar no se enviaron de nuevo: {{names}}. Adjuntalos otra vez para incluirlos.',
     },
     error: {
       signIn: 'Inicia sesion de nuevo para usar el asistente.',
       quota: 'Se agoto la cuota del asistente. Intentalo mas tarde.',
       backend: 'La solicitud al asistente fallo: {{message}}',
       hint: 'Revisa tu conexion o inicia sesion, luego intentalo de nuevo.',
+    },
+    storage: {
+      saveFailedTitle: 'El historial del chat no se esta guardando',
+      saveFailedMessage: 'El almacenamiento del navegador esta lleno. Elimina chats antiguos para guardar los nuevos.',
     },
     popout: {
       openTitle: 'Abrir en ventana',

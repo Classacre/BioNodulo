@@ -637,6 +637,8 @@ const en = {
       attachFileTitle: 'Attach file',
       placeholder: 'Ask about workflows... (Paste images directly)',
       send: 'Send',
+      tooManyFiles: 'Attach at most {{count}} files to one message.',
+      messageTooLong: 'This message is too long to send. The limit is {{limit}} characters.',
       pastedNodes: {
         prompt: 'Here are my selected nodes ({{nodeLabel}}{{edgeSuffix}}): {{nodeNames}}',
         nodeLabel: '{{count}} node',
@@ -683,12 +685,17 @@ const en = {
       stopped: 'Stopped by user.',
       regenerateTitle: 'Re-run the previous question',
       regenerate: 'Regenerate',
+      attachmentsNotResent: 'Attachments from before the reload were not sent again: {{names}}. Attach them again to include them.',
     },
     error: {
       signIn: 'Sign in again to use the assistant.',
       quota: 'The assistant quota is exhausted. Try again later.',
       backend: 'The assistant request failed: {{message}}',
       hint: 'Check your connection or sign-in status, then try again.',
+    },
+    storage: {
+      saveFailedTitle: 'Chat history is not being saved',
+      saveFailedMessage: 'Browser storage is full. Delete old chats to save new ones.',
     },
     popout: {
       openTitle: 'Open in window',
