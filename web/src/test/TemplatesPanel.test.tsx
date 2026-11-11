@@ -77,7 +77,7 @@ describe('TemplatesPanel i18n', () => {
     fetchSpy.mockRestore();
   });
 
-  it('renders search, sort, save, and card labels from the active locale', async () => {
+  it('renders search, sort, and card labels from the active locale', async () => {
     const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
     const { setLanguage } = await import('../i18n');
 
@@ -87,24 +87,14 @@ describe('TemplatesPanel i18n', () => {
       <TemplatesPanel
         onClose={() => undefined}
         onLoadTemplate={() => undefined}
-        onSaveTemplate={() => undefined}
-        showSaveTemplateAction
       />,
     );
 
     await waitFor(() => expect(screen.getByText('RNA QC')).toBeInTheDocument());
 
     expect(screen.getByRole('dialog', { name: 'Plantillas' })).toBeInTheDocument();
-    expect(screen.getByTitle('Guardar flujo de trabajo como plantilla')).toBeInTheDocument();
-    expect(screen.queryByTitle('Guardar workflow como plantilla')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Guardar$/ }));
-
-    expect(screen.getByPlaceholderText('Nombre de plantilla')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Descripcion')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Categoria')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('etiquetas, separadas por comas')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Guardar plantilla' })).toBeInTheDocument();
+    expect(screen.queryByTitle('Guardar flujo de trabajo como plantilla')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Guardar$/ })).not.toBeInTheDocument();
 
     expect(screen.getByPlaceholderText('Buscar plantillas...')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Buscar plantillas' })).toBeInTheDocument();
@@ -147,35 +137,6 @@ describe('TemplatesPanel i18n', () => {
     expect(i18n.t('templates.unbookmark')).toBe('Quitar marcador');
     expect(i18n.t('templates.starred')).toBe('Marcada');
     expect(i18n.t('templates.unstar')).toBe('Quitar estrella');
-  });
-
-  it('keeps saved template category data stable when the UI is localized', async () => {
-    const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
-    const { setLanguage } = await import('../i18n');
-    const onSaveTemplate = vi.fn();
-
-    await setLanguage('es');
-
-    render(
-      <TemplatesPanel
-        onClose={() => undefined}
-        onLoadTemplate={() => undefined}
-        onSaveTemplate={onSaveTemplate}
-        saveTemplateInitialName="QC copy"
-        showSaveTemplateAction
-      />,
-    );
-
-    await waitFor(() => expect(screen.getByText('RNA QC')).toBeInTheDocument());
-
-    fireEvent.click(screen.getByTitle('Guardar flujo de trabajo como plantilla'));
-    expect(screen.getByPlaceholderText('Categoria')).toHaveValue('Personalizado');
-    expect(screen.queryByDisplayValue('Custom')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar plantilla' }));
-
-    await waitFor(() => expect(onSaveTemplate).toHaveBeenCalledWith(expect.objectContaining({
-      category: 'Custom',
-    })));
   });
 
   it('localizes the uncategorized template fallback without changing category filtering', async () => {

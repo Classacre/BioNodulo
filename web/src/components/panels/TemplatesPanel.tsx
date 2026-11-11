@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent } from 'react';
+import type { KeyboardEvent } from 'react';
 import Fuse from 'fuse.js';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -15,13 +15,6 @@ import { logError } from '../../state/logging';
 
 export type TemplateSortMode = 'ranked' | 'name' | 'category' | 'node_count' | 'recent';
 
-export interface TemplateSaveDraft {
-  name: string;
-  description: string;
-  category: string;
-  tags: string[];
-}
-
 type TemplateCardInfo = TemplateInfo & {
   thumbnail_url?: string;
   thumbnail?: string;
@@ -35,11 +28,6 @@ interface TemplatesPanelProps {
   onClose: () => void;
   /** Loads the template. Returning (or resolving) false means the user kept the open workflow. */
   onLoadTemplate: (template: TemplateInfo) => void | boolean | Promise<void | boolean>;
-  onSaveTemplate?: (draft: TemplateSaveDraft) => void | Promise<void>;
-  isSavingTemplate?: boolean;
-  showSaveTemplateAction?: boolean;
-  saveTemplateInitialName?: string;
-  saveTemplateInitialDescription?: string;
 }
 
 interface RankedTemplate {
@@ -56,14 +44,7 @@ const SORT_LABEL_KEYS: Record<TemplateSortMode, string> = {
 };
 
 const ALL_CATEGORY = '__all__';
-const DEFAULT_CUSTOM_CATEGORY = 'Custom';
 const DEFAULT_OTHER_CATEGORY = 'Other';
-
-function normalizeTags(input: string): string[] {
-  return input.split(',')
-    .map(tag => tag.trim())
-    .filter(Boolean);
-}
 
 function templateThumbnailUrl(template: TemplateCardInfo): string | undefined {
   // The shared app can render thumbnails from workflow JSON without a second
@@ -102,16 +83,6 @@ function compactStep(step: string): string {
 
 function templateCategoryLabel(category: string | undefined, t: TFunction): string {
   return nodeCategoryDisplayLabel(category, t, t('templates.otherCategory'));
-}
-
-function templateSaveCategoryValue(category: string, t: TFunction): string {
-  return category === DEFAULT_CUSTOM_CATEGORY ? t('templates.customCategory') : category;
-}
-
-function templateSaveCategoryCanonical(category: string, t: TFunction): string {
-  const trimmed = category.trim();
-  if (!trimmed || trimmed === t('templates.customCategory')) return DEFAULT_CUSTOM_CATEGORY;
-  return trimmed;
 }
 
 function sortRankedTemplates(items: RankedTemplate[], mode: TemplateSortMode): RankedTemplate[] {
@@ -200,11 +171,6 @@ function TemplateSkeletons() {
 export default function TemplatesPanel({
   onClose,
   onLoadTemplate,
-  onSaveTemplate,
-  isSavingTemplate = false,
-  showSaveTemplateAction = false,
-  saveTemplateInitialName = '',
-  saveTemplateInitialDescription = '',
 }: TemplatesPanelProps) {
   const { t } = useTranslation();
   const [templates, setTemplates] = useState<TemplateCardInfo[]>([]);
@@ -213,14 +179,6 @@ export default function TemplatesPanel({
   const [filter, setFilter] = useState('');
   const [catFilter, setCatFilter] = useState<string>(ALL_CATEGORY);
   const [sortMode, setSortMode] = useState<TemplateSortMode>('ranked');
-  const [saveOpen, setSaveOpen] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [saveDraft, setSaveDraft] = useState({
-    name: saveTemplateInitialName,
-    description: saveTemplateInitialDescription,
-    category: DEFAULT_CUSTOM_CATEGORY,
-    tags: '',
-  });
   // The gallery opens ready for typing: focus starts in the search field, not
   // on Close, where the first Space of a query would dismiss the dialog.
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -322,27 +280,6 @@ export default function TemplatesPanel({
     loadTemplate(first.template);
   };
 
-  const handleSaveTemplate = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const name = saveDraft.name.trim();
-    if (!name) {
-      setSaveError(t('templates.nameRequired'));
-      return;
-    }
-    if (!onSaveTemplate) return;
-
-    setSaveError(null);
-    await onSaveTemplate({
-      name,
-      description: saveDraft.description.trim(),
-      category: templateSaveCategoryCanonical(saveDraft.category, t),
-      tags: normalizeTags(saveDraft.tags),
-    });
-    setSaveOpen(false);
-  };
-
-  const showSaveAction = showSaveTemplateAction || Boolean(onSaveTemplate);
-
   return (
     <Dialog
       title={t('templates.title')}
@@ -352,69 +289,8 @@ export default function TemplatesPanel({
       // clear of the top bar and the workflow tabs.
       maxHeight="min(86vh, calc(100vh - 160px))"
       className="templates-menu-dialog templates-panel"
-      header={(
-        <div className="template-header-actions">
-          {showSaveAction && (
-            <button
-              className="btn btn-sm template-save-trigger"
-              type="button"
-              onClick={() => setSaveOpen(open => !open)}
-              disabled={!onSaveTemplate || isSavingTemplate}
-              title={onSaveTemplate ? t('templates.saveWorkflowAsTemplate') : t('templates.saveTemplateUnavailable')}
-            >
-              <Icon name="template" size={13} />
-              {t('templates.saveAction')}
-            </button>
-          )}
-        </div>
-      )}
     >
       <div className="templates-menu-body">
-        {saveOpen && (
-          <form className="template-save-form" onSubmit={handleSaveTemplate}>
-            <input
-              className="text-input"
-              value={saveDraft.name}
-              onChange={event => setSaveDraft(prev => ({ ...prev, name: event.target.value }))}
-              placeholder={t('templates.templateNamePlaceholder')}
-              disabled={isSavingTemplate}
-            />
-            <textarea
-              className="text-input"
-              value={saveDraft.description}
-              onChange={event => setSaveDraft(prev => ({ ...prev, description: event.target.value }))}
-              placeholder={t('templates.descriptionPlaceholder')}
-              rows={2}
-              disabled={isSavingTemplate}
-            />
-            <div className="template-save-row">
-              <input
-                className="text-input"
-                value={templateSaveCategoryValue(saveDraft.category, t)}
-                onChange={event => setSaveDraft(prev => ({ ...prev, category: event.target.value }))}
-                placeholder={t('templates.categoryPlaceholder')}
-                disabled={isSavingTemplate}
-              />
-              <input
-                className="text-input"
-                value={saveDraft.tags}
-                onChange={event => setSaveDraft(prev => ({ ...prev, tags: event.target.value }))}
-                placeholder={t('templates.tagsPlaceholder')}
-                disabled={isSavingTemplate}
-              />
-            </div>
-            {saveError && <div className="template-save-error">{saveError}</div>}
-            <div className="template-save-actions">
-              <button className="btn btn-sm btn-ghost" type="button" onClick={() => setSaveOpen(false)} disabled={isSavingTemplate}>
-                {t('templates.cancel')}
-              </button>
-              <button className="btn btn-sm btn-primary" type="submit" disabled={isSavingTemplate || !onSaveTemplate}>
-                {isSavingTemplate ? t('templates.saving') : t('templates.saveTemplate')}
-              </button>
-            </div>
-          </form>
-        )}
-
         <div className="template-toolbar">
           <div className="node-search-wrap template-search-wrap">
             <input

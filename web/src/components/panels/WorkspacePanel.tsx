@@ -6,7 +6,7 @@ import Icon from '../ui/Icon';
 import { alertDialog } from '../ui';
 import Dialog from '../ui/Dialog';
 import ContextMenu, { type MenuItem } from '../canvas/ContextMenu';
-import { apiGet, apiGetText, apiPost, ApiError } from '../../api/client';
+import { apiGet, apiGetText, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
 import { useSettings } from '../../hooks/settings';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
@@ -71,10 +71,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   // Hide dotfiles unless the user opts in (bionodulo.showHiddenFiles).
   const visibleFiles = showHidden ? files : files.filter(f => !f.name.startsWith('.'));
   const [loading, setLoading] = useState(false);
-  const [, setRootPath] = useState('');
-  const [rootInput, setRootInput] = useState('');
-  const [rootLoading, setRootLoading] = useState(false);
-  const [rootError, setRootError] = useState('');
+  const [rootPath, setRootPath] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [previewContent, setPreviewContent] = useState('');
@@ -225,10 +222,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const loadRoot = useCallback(async () => {
     try {
       const data = await apiGet<{ root?: string }>('/workspace/root');
-      if (data.root) {
-        setRootPath(data.root);
-        setRootInput(data.root);
-      }
+      if (data.root) setRootPath(data.root);
     } catch (err) {
       logError('workspace.root.load', err);
     }
@@ -261,37 +255,9 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     loadFiles('');
   }, [cloudOnly, loadRoot, loadFiles]);
 
-  const handleSetRoot = async () => {
-    setRootError('');
-    if (!rootInput.trim()) return;
-    setRootLoading(true);
-    try {
-      const data = await apiPost<{ root?: string; detail?: string }>('/workspace/root', { path: rootInput.trim() });
-      if (data.root) {
-        setRootPath(data.root);
-        setRootInput(data.root);
-        loadFiles('');
-      }
-    } catch (err) {
-      logError('workspace.root.change', err);
-      if (err instanceof ApiError) {
-        const detail = (err.body as { detail?: string } | null)?.detail?.trim();
-        setRootError(detail ? `${t('workspace.changeFailed')}: ${detail}` : t('workspace.changeFailed'));
-      } else {
-        setRootError(t('workspace.networkError'));
-      }
-    }
-    setRootLoading(false);
-  };
-
-  const handleDefaultRoot = async () => {
-    setRootError('');
-    // Default is workspace/ in project dir — we ask the backend to reset
-    // by sending empty which the backend doesn't support, so instead
-    // we compute the project default client-side or rely on the user
-    // to know their path. Simpler: reload current root from API.
+  const handleRefresh = async () => {
     await loadRoot();
-    loadFiles('');
+    loadFiles(path);
   };
 
   const handleSelect = (e: React.MouseEvent, file: FileEntry) => {
@@ -442,19 +408,9 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
         <div className="workspace-root-controls">
           <div className="workspace-root-label">{t('workspace.rootLabel')}</div>
           <div className="workspace-root-row">
-            <input
-              type="text"
-              className="text-input workspace-root-input"
-              value={rootInput}
-              onChange={e => setRootInput(e.target.value)}
-              placeholder={t('workspace.rootPlaceholder')}
-              onKeyDown={e => { if (e.key === 'Enter') handleSetRoot(); }}
-            />
-            <button className="btn btn-sm" onClick={handleSetRoot} disabled={rootLoading} title={t('workspace.setRootTitle')}>
-              {rootLoading ? '...' : t('workspace.setRoot')}
-            </button>
-            <button className="btn btn-sm" onClick={handleDefaultRoot} title={t('workspace.defaultRootTitle')}>
-              {t('workspace.defaultRoot')}
+            <span className="workspace-root-path" title={rootPath}>{rootPath}</span>
+            <button className="btn btn-icon btn-sm" onClick={handleRefresh} title={t('common.refresh', { defaultValue: 'Refresh' })} aria-label={t('common.refresh', { defaultValue: 'Refresh' })}>
+              <Icon name="activity" size={13} />
             </button>
             {onOpenSettings && (
               <button className="btn btn-icon btn-sm" onClick={onOpenSettings} title={t('workspace.openSettings')}>
@@ -462,7 +418,6 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
               </button>
             )}
           </div>
-          {rootError && <div className="workspace-root-error">{rootError}</div>}
         </div>
 
         <hr className="workspace-separator" />

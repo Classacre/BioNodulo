@@ -46,7 +46,7 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByRole('button', { name: 'Telemetria' })).toBeInTheDocument();
 
     const search = screen.getByRole('searchbox', { name: 'Buscar ajustes' });
-    expect(search).toHaveAttribute('placeholder', 'Buscar ajustes... (p. ej. tema, almacenamiento, hpc)');
+    expect(search).toHaveAttribute('placeholder', 'Buscar ajustes... (p. ej. tema, almacenamiento)');
 
     fireEvent.change(search, { target: { value: 'zzzz-no-match' } });
 

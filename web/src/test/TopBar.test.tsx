@@ -13,8 +13,6 @@ describe('TopBar i18n', () => {
         validationValid={false}
         validationErrors={['missing input', 'missing output']}
         onRun={() => undefined}
-        hpcStatus="on"
-        hpcEnabled
         queueCount={3}
         queueMode="change"
         onQueueModeChange={() => undefined}
@@ -28,7 +26,6 @@ describe('TopBar i18n', () => {
     expect(screen.queryByRole('button', { name: /Ejecutar workflow/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Exportar flujo de trabajo/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Exportar workflow/ })).not.toBeInTheDocument();
-    expect(screen.getByTitle('HPC activa')).toHaveTextContent('HPC activa');
     expect(screen.getByRole('button', { name: 'Opciones de ejecucion' })).toHaveAttribute(
       'title',
       'Opciones de ejecucion - lote 1, Al cambiar',
@@ -65,7 +62,6 @@ describe('TopBar i18n', () => {
         validationValid
         validationErrors={[]}
         onRun={() => undefined}
-        hpcStatus="off"
         queueCount={0}
         queueMode="manual"
         onQueueModeChange={() => undefined}
@@ -108,7 +104,6 @@ describe('TopBar i18n', () => {
         validationValid
         validationErrors={[]}
         onRun={() => undefined}
-        hpcStatus="off"
         queueCount={0}
         queueMode="manual"
         onQueueModeChange={() => undefined}
@@ -136,7 +131,6 @@ describe('TopBar i18n', () => {
         validationValid
         validationErrors={[]}
         onRun={() => undefined}
-        hpcStatus="off"
         queueCount={0}
         queueMode="manual"
         onQueueModeChange={() => undefined}
@@ -180,7 +174,6 @@ describe('TopBar i18n', () => {
         validationValid
         validationErrors={[]}
         onRun={() => undefined}
-        hpcStatus="off"
         queueCount={0}
         queueMode="manual"
         onQueueModeChange={() => undefined}

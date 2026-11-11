@@ -2,12 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   ApiValidationError,
   safeValidateHostStatus,
-  safeValidateHpcStatus,
   safeValidateRunRecord,
   safeValidateRunsList,
   validateCheckpointManifestResponse,
   validateHostStatus,
-  validateHpcStatus,
   validatePauseRequestsResponse,
   validateResolveCheckpointResponse,
   validateResolvePauseRequestResponse,
@@ -33,7 +31,7 @@ describe('validateHostStatus', () => {
       ready: true,
       checks: { python: { ok: true } },
       missing_required: [],
-      missing_optional: ['hpc'],
+      missing_optional: ['pixi'],
       message: 'all good',
     };
     expect(validateHostStatus(payload)).toEqual(payload);
@@ -52,28 +50,6 @@ describe('validateHostStatus', () => {
       missing_required: ['python', 42, null, 'samtools'],
     });
     expect(result.missing_required).toEqual(['python', 'samtools']);
-  });
-});
-
-describe('validateHpcStatus', () => {
-  it('returns status when valid', () => {
-    expect(validateHpcStatus({ status: 'on' })).toEqual({ status: 'on', connected: undefined });
-    expect(validateHpcStatus({ status: 'off' })).toEqual({ status: 'off', connected: undefined });
-    expect(validateHpcStatus({ status: 'error' })).toEqual({ status: 'error', connected: undefined });
-  });
-
-  it('treats unknown status strings as undefined', () => {
-    expect(validateHpcStatus({ status: 'connecting' }).status).toBeUndefined();
-    expect(validateHpcStatus({ status: 'lol' }).status).toBeUndefined();
-  });
-
-  it('falls back to connected boolean shape', () => {
-    expect(validateHpcStatus({ connected: true })).toEqual({ status: undefined, connected: true });
-  });
-
-  it('rejects non-objects via safe wrapper', () => {
-    const result = safeValidateHpcStatus([1, 2, 3]);
-    expect(result.ok).toBe(false);
   });
 });
 
