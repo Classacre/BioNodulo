@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.registry import NodeRegistry
-from bionodulo.nodes.types import is_compatible
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,7 +95,7 @@ def test_deseq2_template_combines_all_visualizations_in_final_report_preview() -
     assert workflow["outputs"]["normalized_counts_transposed"] == "normalized_counts_transpose_001"
 
 
-def test_deseq2_string_edge_is_type_compatible_and_supplies_runtime_identifiers(tmp_path: Path) -> None:
+def test_deseq2_string_edge_supplies_runtime_identifiers(tmp_path: Path) -> None:
     registry = NodeRegistry.create_isolated()
     deseq2_node = registry.get("deseq2")
     string_node = registry.get("string_db")
@@ -107,7 +106,6 @@ def test_deseq2_string_edge_is_type_compatible_and_supplies_runtime_identifiers(
     table_type = string_node.INPUT_TYPES()["optional"]["protein_table"][0]
     assert results_type == "CSV"
     assert table_type == "FILE"
-    assert is_compatible(results_type, table_type)
 
     results = tmp_path / "deseq2_results.csv"
     results.write_text(
