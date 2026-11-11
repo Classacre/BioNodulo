@@ -235,7 +235,10 @@ test.describe('the editor does not lie or jump', () => {
     await expect(dialog.locator('.template-card').first()).toContainText('FASTQ QC Pipeline');
     await expect(dialog.locator('.template-rank-badge')).toHaveCount(0);
     await expect(dialog.locator('.template-card-meta')).not.toContainText(/#\d/);
-    await expectNoOverlap(dialog, page.locator('.workflow-tabs'));
+    for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 700 }]) {
+      await page.setViewportSize(size);
+      await expectNoOverlap(dialog, page.locator('.workflow-tabs'));
+    }
     await look(page, PKG, 'templates-gallery');
 
     await page.keyboard.press('Enter');

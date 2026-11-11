@@ -343,7 +343,9 @@ export default function TemplatesPanel({
       title={t('templates.title')}
       onClose={onClose}
       width={980}
-      maxHeight="86vh"
+      // Centred, so twice the header height off the window keeps the dialog
+      // clear of the top bar and the workflow tabs.
+      maxHeight="min(86vh, calc(100vh - 160px))"
       className="templates-menu-dialog templates-panel"
       header={(
         <div className="template-header-actions">
