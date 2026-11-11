@@ -2,7 +2,6 @@ import { useCallback, useRef, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { confirmDialog } from '../../state/dialogs';
 import type { TemplateInfo, Workflow } from '../../types';
-import { resolveWorkflowName } from '../../utils/workflowNaming';
 
 /** Whose copy a template load overwrites: everyone's in a shared session, or the saved cloud workflow. */
 export type TemplateReplaceScope = 'session' | 'cloud';
@@ -45,7 +44,8 @@ export function useConfirmTemplateReplace({ collabSession, hostedEditor, workflo
     if (askingRef.current) return false;
     askingRef.current = true;
     try {
-      const names = { template: template.name || t('common.untitled'), workflow: resolveWorkflowName(workflow) };
+      // The workflow as its tab names it.
+      const names = { template: template.name || t('common.untitled'), workflow: workflow.name || t('common.untitled') };
       return await confirmDialog({
         title: t('templates.replaceTitle'),
         message: scope === 'session'
