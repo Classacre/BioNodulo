@@ -29,7 +29,7 @@ const workflow: Workflow = {
   groups: [],
 };
 
-import { notify, dismissNotification } from '../state/notifications';
+import { notify, dismissNotification, dismissAllNotifications, updateNotification } from '../state/notifications';
 import DynamicIsland, { EMPTY_DOI_TELEMETRY } from '../components/canvas/DynamicIsland';
 
 describe('DynamicIsland', () => {
@@ -162,6 +162,65 @@ describe('DynamicIsland', () => {
     const dismiss = screen.getByRole('button', { name: /dismiss/i });
     fireEvent.click(dismiss);
     await waitFor(() => expect(screen.queryByText('Run finished')).toBeNull());
+  });
+});
+
+describe('DynamicIsland toasts', () => {
+  beforeEach(() => {
+    apiMocks.apiGet.mockRejectedValue(new Error('no backend'));
+    dismissAllNotifications();
+  });
+  afterEach(() => {
+    dismissAllNotifications();
+    vi.useRealTimers();
+  });
+
+  it('peeks the newest toast, not the oldest', () => {
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => {
+      notify({ id: 'old', title: 'Old failure', tone: 'error', duration: 0 });
+      notify({ id: 'new', title: 'Finished in 12 s', tone: 'success' });
+    });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('Finished in 12 s');
+  });
+
+  it('keeps a toast that stays until dismissed in view, with its actions and a close button', () => {
+    vi.useFakeTimers();
+    const showNode = vi.fn();
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => {
+      notify({
+        id: 'run:r1', tone: 'error', duration: 0, title: 'Math failed: Division by zero',
+        actions: [{ label: 'Show node', onClick: showNode, dismiss: true }],
+      });
+    });
+    act(() => { vi.advanceTimersByTime(30_000); });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('Math failed: Division by zero');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show node' }));
+    expect(showNode).toHaveBeenCalledWith('run:r1');
+    // The action asked to close the toast once it ran.
+    expect(document.querySelector('.island-peek')).toBeNull();
+    expect(document.querySelector('.island-badge')).toBeNull();
+  });
+
+  it('dismisses a lasting toast from the peek', () => {
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => { notify({ id: 'run:r1', tone: 'error', duration: 0, title: 'Math failed' }); });
+    fireEvent.click(screen.getByRole('button', { name: /dismiss/i }));
+    expect(document.querySelector('.island-badge')).toBeNull();
+  });
+
+  it('peeks again when a toast is updated in place into another kind', () => {
+    vi.useFakeTimers();
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => { notify({ id: 'run:r1', tone: 'success', title: 'Copied' }); });
+    act(() => { vi.advanceTimersByTime(6_000); });
+    expect(document.querySelector('.island-peek')).toBeNull();
+    act(() => { notify({ id: 'run:r1', tone: 'error', duration: 0, title: 'Math failed' }); });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('Math failed');
+    act(() => { updateNotification('run:r1', { title: 'Math failed: Division by zero' }); });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('Division by zero');
   });
 });
 

@@ -13,6 +13,10 @@ const notificationMocks = vi.hoisted(() => ({
   toast: {
     error: vi.fn(),
   },
+  notify: vi.fn(),
+  updateNotification: vi.fn(),
+  dismissNotification: vi.fn(),
+  getNotificationsSnapshot: () => [],
 }));
 
 vi.mock('../state/notifications', () => notificationMocks);
@@ -59,6 +63,7 @@ describe('Workflow message copy i18n', () => {
   beforeEach(async () => {
     apiMocks.apiGet.mockReset().mockResolvedValue({});
     notificationMocks.toast.error.mockReset();
+    notificationMocks.notify.mockReset();
     const { setLogs } = await import('../state/logs');
     setLogs([]);
   });
@@ -71,11 +76,15 @@ describe('Workflow message copy i18n', () => {
     expect(i18n.t('console.actions.runFailedTitle')).toBe('Ejecución fallida');
     expect(i18n.t('console.actions.workflowFallback')).toBe('Flujo de trabajo');
     expect(i18n.t('console.actions.workflowFallback')).not.toBe('Workflow');
-    expect(i18n.t('console.actions.consoleDetailsFallback')).toBe('consulta la consola para más detalles');
-    expect(i18n.t('console.actions.runFailedMessage', {
-      name: 'RNA-seq',
-      detail: 'consulta la consola para más detalles',
-    })).toBe('RNA-seq - consulta la consola para más detalles');
+
+    const handler = await mountMessages([{ ...runningRun, run_id: 'run-es' }]);
+    act(() => {
+      handler?.({ type: 'node_error', data: { run_id: 'run-es', node_id: 'align', error: 'Execution failed for align: index missing' } });
+      handler?.({ type: 'queue_finish', data: { run_id: 'run-es', status: 'failed' } });
+    });
+    expect(notificationMocks.notify).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: 'run:run-es', tone: 'error', title: 'align falló: index missing',
+    }));
   });
 
   it('logs queue errors and interruptions from the active locale', async () => {
@@ -110,7 +119,7 @@ describe('Workflow message copy i18n', () => {
     expect(logs).toContain('Ejecución interrumpida');
     expect(logs).not.toContain('Run error: boom');
     expect(logs).not.toContain('Run interrupted');
-    expect((await runs())[0].node_statuses).toEqual([{ node_id: 'node-1', status: 'error' }]);
+    expect((await runs())[0].node_statuses).toEqual([{ node_id: 'node-1', status: 'error', ended_at: '2026-06-07T05:00:00.000Z' }]);
   });
 
   it('logs workflow lifecycle events from the active locale', async () => {
@@ -290,7 +299,7 @@ describe('Workflow message copy i18n', () => {
       });
     });
 
-    expect((await runs())[0].node_statuses).toEqual([{ node_id: 'node-2', status: 'error', error: 'Error de nodo' }]);
+    expect((await runs())[0].node_statuses).toEqual([{ node_id: 'node-2', status: 'error', error: 'Error de nodo', ended_at: '2026-06-07T05:00:03.000Z' }]);
     const logs = await loggedMessages();
     expect(logs).toContain('Error de nodo: Error de nodo');
     expect(logs).not.toContain('Node error: Node error');

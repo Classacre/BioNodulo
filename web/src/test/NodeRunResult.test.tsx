@@ -1,0 +1,97 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { Provider, createStore } from 'jotai';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import '../i18n';
+import NodeRunResult from '../features/runFeedback/NodeRunResult';
+import { nodeLogsTargetAtom, workflowParamsHashes } from '../features/runFeedback/runResults';
+import { htmlPreviewStateAtom, lightboxOpenAtom } from '../state/lightboxAtoms';
+import { canvasRunScopeAtom, runsAtom } from '../state/runs';
+import type { NodeOutputValue, NodeStatus, RunRecord, Workflow } from '../types';
+
+const writeText = vi.fn(() => Promise.resolve());
+
+beforeEach(() => {
+  writeText.mockClear();
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+});
+
+function setup(node: NodeStatus, outputs?: Record<string, NodeOutputValue>, options: {
+  previews?: Record<string, string>;
+  editedParams?: Record<string, unknown>;
+} = {}) {
+  const submitted = { nodes: [{ id: 'a', type: 'debug', position: [0, 0], params: { v: 1 } }] } as unknown as Workflow;
+  const current = options.editedParams
+    ? { nodes: [{ id: 'a', type: 'debug', position: [0, 0], params: options.editedParams }] } as unknown as Workflow
+    : submitted;
+  const store = createStore();
+  const run: RunRecord = {
+    run_id: 'r1', status: 'completed', workflow_name: 'wf', execution_plan: ['a'],
+    node_statuses: [node], node_outputs: outputs ? { a: outputs } : {},
+    node_params_hash: workflowParamsHashes(submitted), previews: options.previews ?? {}, artifacts: {},
+  };
+  store.set(runsAtom, [run]);
+  store.set(canvasRunScopeAtom, { workflow: current, editorMode: false, cloudSources: new Map() });
+  const view = render(
+    <Provider store={store}>
+      <NodeRunResult nodeId="a" />
+    </Provider>,
+  );
+  return { store, ...view };
+}
+
+describe('NodeRunResult', () => {
+  it('shows short outputs as name and value rows, one line each, full value on hover', () => {
+    const { container } = setup({ node_id: 'a', status: 'completed' }, { value: 'HELLO BIONODULO\nLINE2X' });
+    const row = screen.getByRole('button', { name: 'Copy value' });
+    expect(row.textContent).toContain('value');
+    expect(container.querySelector('.node-run-output-value')?.textContent).toBe('HELLO BIONODULO\nLINE2X');
+    expect(row.getAttribute('title')).toBe('HELLO BIONODULO\nLINE2X');
+    fireEvent.click(row);
+    expect(writeText).toHaveBeenCalledWith('HELLO BIONODULO\nLINE2X');
+    expect(row.textContent).toContain('Copied');
+  });
+
+  it('shows three rows and a "+N more" that opens the log', () => {
+    const { store } = setup({ node_id: 'a', status: 'cached' }, { a: 1, b: 2, c: 3, d: 4, e: 5 });
+    expect(screen.getAllByRole('button', { name: /^Copy / })).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: '+2 more' }));
+    expect(store.get(nodeLogsTargetAtom)).toBe('a');
+  });
+
+  it('shows a file as a chip that copies the path when the run has no preview', () => {
+    setup({ node_id: 'a', status: 'completed' }, { report: '/runs/r1/a/report.html' });
+    const chip = screen.getByRole('button', { name: 'report.html' });
+    fireEvent.click(chip);
+    expect(writeText).toHaveBeenCalledWith('/runs/r1/a/report.html');
+  });
+
+  it('opens the preview lightbox from a file chip when the run has a preview', () => {
+    const { store } = setup({ node_id: 'a', status: 'completed' }, { plot: '/runs/r1/a/plot.png' }, { previews: { a: '/runs/r1/a/plot.png' } });
+    fireEvent.click(screen.getByRole('button', { name: 'plot.png' }));
+    expect(store.get(lightboxOpenAtom)).toBe(true);
+    expect(store.get(htmlPreviewStateAtom)).toBeNull();
+  });
+
+  it('shows the reason of a failed node without the engine prefix, with View log and Copy', () => {
+    const { store, container } = setup({ node_id: 'a', status: 'error', error: 'Execution failed for a: Division by zero\nTraceback' });
+    expect(container.querySelector('.node-run-error')?.textContent).toBe('Division by zero');
+    fireEvent.click(screen.getByRole('button', { name: 'View log' }));
+    expect(store.get(nodeLogsTargetAtom)).toBe('a');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(writeText).toHaveBeenCalledWith('Division by zero\nTraceback');
+  });
+
+  it('dims a result once the node was edited after the run', () => {
+    const { container } = setup({ node_id: 'a', status: 'completed' }, { value: 'x' }, { editedParams: { v: 2 } });
+    const block = container.querySelector('.node-run-result') as HTMLElement;
+    expect(block.dataset.stale).toBe('true');
+    expect(block.getAttribute('title')).toBe('From the last run');
+  });
+
+  it('takes no space when there is nothing to show', () => {
+    const { container } = setup({ node_id: 'a', status: 'completed' });
+    expect(container.firstChild).toBeNull();
+    const running = setup({ node_id: 'a', status: 'running' }, { value: 'x' });
+    expect(running.container.firstChild).toBeNull();
+  });
+});

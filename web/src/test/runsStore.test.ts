@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import { atom } from 'jotai';
 import {
-  addRun, canvasRunAtom, canvasRunScopeAtom, getRuns, latestRunAtom, nodeErrorAtomFamily, nodeStatusAtomFamily,
-  nodeStatusMapAtom, queuedRunCountAtom, setNodeRunStatus, setRuns, subscribeRuns, updateRun,
+  addRun, canvasRunAtom, canvasRunScopeAtom, getRuns, latestRunAtom, nodeStatusAtomFamily,
+  nodeStatusMapAtom, normalizeNodeStatus, normalizeNodeStatuses, queuedRunCountAtom, setNodeRunStatus, setRuns,
+  skipReasonFromEvent, subscribeRuns, updateRun,
 } from '../state/runs';
+import { nodeResultAtomFamily } from '../features/runFeedback/runResults';
 import { cloudRunWorkflowKey } from '../utils/cloudRunStatus';
 import type { RunRecord, Workflow } from '../types';
 
@@ -102,6 +104,50 @@ describe('node status writes', () => {
     expect(getRuns()).toHaveLength(1);
     expect(getRuns()[0].node_statuses).toEqual([{ node_id: 'a', status: 'error', error: 'bad input' }]);
   });
+
+  it('records times, skip reasons and outputs with the status', () => {
+    addRun(run({ run_id: 'r1', status: 'running' }));
+    setNodeRunStatus('r1', 'a', 'running', undefined, { started_at: '2026-11-12T10:00:00.000Z' });
+    setNodeRunStatus('r1', 'a', 'completed', undefined, { ended_at: '2026-11-12T10:00:03.000Z', outputs: { result: 'HELLO' } });
+    setNodeRunStatus('r1', 'b', 'skipped', undefined, { skip_reason: 'upstream-failed' });
+    expect(getRuns()[0].node_statuses).toEqual([
+      { node_id: 'a', status: 'completed', started_at: '2026-11-12T10:00:00.000Z', ended_at: '2026-11-12T10:00:03.000Z' },
+      { node_id: 'b', status: 'skipped', skip_reason: 'upstream-failed' },
+    ]);
+    expect(getRuns()[0].node_outputs).toEqual({ a: { result: 'HELLO' } });
+  });
+});
+
+describe('node status words', () => {
+  it('reads engine, history and event words as the same statuses', () => {
+    expect(normalizeNodeStatus('failed')).toEqual({ status: 'error' });
+    expect(normalizeNodeStatus('error')).toEqual({ status: 'error' });
+    expect(normalizeNodeStatus('skipped_cancelled')).toEqual({ status: 'skipped', skip_reason: 'upstream-failed' });
+    expect(normalizeNodeStatus('cancelled')).toEqual({ status: 'skipped', skip_reason: 'cancelled' });
+    expect(normalizeNodeStatus('muted')).toEqual({ status: 'skipped', skip_reason: 'muted' });
+    expect(normalizeNodeStatus('resumed')).toEqual({ status: 'completed' });
+    expect(normalizeNodeStatus('unknown')).toBeNull();
+    expect(normalizeNodeStatus(3)).toBeNull();
+    expect(skipReasonFromEvent('skipped_cancelled')).toBe('upstream-failed');
+    expect(skipReasonFromEvent('inactive_branch')).toBe('inactive-branch');
+    expect(skipReasonFromEvent('off')).toBeUndefined();
+  });
+
+  it('normalizes a history list and drops entries it cannot read', () => {
+    expect(normalizeNodeStatuses([
+      { node_id: 'a', status: 'completed', type: 'string_primitive' },
+      { node_id: 'b', status: 'failed', error: 'Execution failed for b: boom' },
+      { node_id: 'c', status: 'skipped_cancelled' },
+      { node_id: 'd', status: 'unknown' },
+      { status: 'completed' },
+      'junk',
+    ])).toEqual([
+      { node_id: 'a', status: 'completed', type: 'string_primitive' },
+      { node_id: 'b', status: 'error', error: 'Execution failed for b: boom' },
+      { node_id: 'c', status: 'skipped', skip_reason: 'upstream-failed' },
+    ]);
+    expect(normalizeNodeStatuses(undefined)).toEqual([]);
+  });
 });
 
 describe('derived run state', () => {
@@ -129,7 +175,7 @@ describe('derived run state', () => {
     const map = vi.fn();
     const stops = [
       store.sub(nodeStatusAtomFamily('a'), aStatus),
-      store.sub(nodeErrorAtomFamily('b'), bError),
+      store.sub(nodeResultAtomFamily('b'), bError),
       store.sub(nodeStatusMapAtom, map),
     ];
     expect(nodeStatusAtomFamily('a')).toBe(nodeStatusAtomFamily('a'));
@@ -142,8 +188,8 @@ describe('derived run state', () => {
     expect(aStatus).not.toHaveBeenCalled();
     expect(bError).toHaveBeenCalledTimes(1);
     expect(map).toHaveBeenCalledTimes(1);
-    expect(store.get(nodeErrorAtomFamily('b'))).toBe('boom');
-    expect(store.get(nodeErrorAtomFamily('a'))).toBeNull();
+    expect(store.get(nodeResultAtomFamily('b'))?.error).toBe('boom');
+    expect(store.get(nodeResultAtomFamily('a'))?.error).toBeNull();
 
     setNodeRunStatus('r1', 'a', 'completed');
     expect(aStatus).toHaveBeenCalledTimes(1);

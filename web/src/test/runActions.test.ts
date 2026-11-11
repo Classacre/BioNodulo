@@ -2,7 +2,8 @@ import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
 import type { ConsoleActionCopy } from '../utils/consoleActionCopy';
-import { toast } from '../state/notifications';
+import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../state/notifications';
+import { runFeedback } from '../features/runFeedback/runFeedback';
 import {
   createCancelRunHandler,
   createClearHistoryHandler,
@@ -44,7 +45,7 @@ const copy = {
   clearHistoryDialog: () => ({ message: 'Clear history?' }),
   loadedRunWorkflowName: () => 'Loaded run',
   retryWorkflowName: () => 'Retry',
-  toast: { runCancelled: 'Cancelled', workflowLoadedFromRun: 'Loaded', retryQueued: 'Queued', queueCleared: 'Queue cleared', historyCleared: 'History cleared' },
+  toast: { workflowLoadedFromRun: 'Loaded', retryQueued: 'Queued', queueCleared: 'Queue cleared', historyCleared: 'History cleared' },
   error: {
     noRunWorkflowSnapshot: 'No workflow', couldNotCancelRun: 'Could not cancel', couldNotLoadWorkflow: 'Could not load',
     couldNotRetryRun: 'Could not retry', couldNotReorderQueue: 'Could not reorder', couldNotClearQueue: 'Could not clear queue',
@@ -61,6 +62,8 @@ function run(patch: Partial<RunRecord> = {}): RunRecord {
 let toastSpies: Record<'success' | 'info' | 'warning' | 'error', ReturnType<typeof vi.spyOn>>;
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
+  runFeedback.reset();
+  dismissAllNotifications();
   mocks.confirmDialog.mockResolvedValue(true);
   toastSpies = {
     success: vi.spyOn(toast, 'success'),
@@ -102,7 +105,9 @@ describe('run cancellation', () => {
     expect(mocks.cancelCloudRun).toHaveBeenCalledExactlyOnceWith('run');
     expect(mocks.apiPost).not.toHaveBeenCalled();
     expect(updateRun).toHaveBeenCalledWith('run', expect.objectContaining({ status: 'cancelled' }));
-    expect(toastSpies.warning).toHaveBeenCalledOnce();
+    // The run's own toast says so; the socket's later cancel event cannot add a second one.
+    runFeedback.onRunEvent('queue_cancel', { run_id: 'run' });
+    expect(getNotificationsSnapshot().map(item => [item.id, item.title])).toEqual([['run:run', 'Run cancelled']]);
   });
 
   it('cancels local runs through the local queue', async () => {
@@ -122,6 +127,43 @@ describe('run cancellation', () => {
   });
 });
 
+describe('clearing the queue', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('ends the messages of the cleared runs, leaving only "Queue cleared"', async () => {
+    vi.useFakeTimers();
+    mocks.apiPost.mockResolvedValue({});
+    runFeedback.onSubmitted('waiting', 'Waiting run');
+    runFeedback.onSubmitted('active', 'Active run');
+    vi.advanceTimersByTime(1_500);
+    expect(getNotificationsSnapshot().map(item => item.id).sort()).toEqual(['run:active', 'run:waiting']);
+    const runs = [
+      run({ run_id: 'waiting', status: 'pending' }),
+      run({ run_id: 'active', status: 'running' }),
+      run({ run_id: 'cloud', status: 'pending', options: { cloud: true } } as Partial<RunRecord>),
+    ];
+    const onCleared = vi.spyOn(runFeedback, 'onCleared');
+    const setRuns = vi.fn((update: (previous: RunRecord[]) => RunRecord[]) => update(runs));
+
+    await createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => runs, setRuns })();
+
+    expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/queue/clear');
+    expect(onCleared).toHaveBeenCalledExactlyOnceWith(['waiting']);
+    expect(onCleared.mock.invocationCallOrder[0]).toBeLessThan(setRuns.mock.invocationCallOrder[0]);
+    expect(setRuns.mock.results[0].value.map((item: RunRecord) => item.run_id)).toEqual(['active']);
+    expect(runFeedback.phaseOf('waiting')).toBe('cancelled');
+    expect(getNotificationsSnapshot().map(item => [item.id.startsWith('run:') ? item.id : 'other', item.title]))
+      .toEqual([['other', 'Queue cleared'], ['run:active', 'Starting Active run']]);
+  });
+
+  it('leaves the runs alone when the server could not clear the queue', async () => {
+    mocks.apiPost.mockRejectedValue(new Error('offline'));
+    runFeedback.onSubmitted('waiting', 'Waiting run');
+    await createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => [run({ run_id: 'waiting' })], setRuns: vi.fn() })();
+    expect(runFeedback.phaseOf('waiting')).toBe('queued');
+  });
+});
+
 describe('queue and history action failures', () => {
   const failure = new Error('offline');
   const cases: Array<[string, () => Promise<void>]> = [
@@ -132,7 +174,7 @@ describe('queue and history action failures', () => {
       t, addRun: vi.fn(), setRunsDrawerOpen: vi.fn() })(run())],
     ['app.queue.reorder', () => createMoveRunHandler({ consoleActionCopy: copy, setRuns: vi.fn(),
       getRuns: () => [run({ run_id: 'first' }), run({ run_id: 'run' })] })(run(), 'up')],
-    ['app.queue.clear', () => createClearQueueHandler({ consoleActionCopy: copy, setRuns: vi.fn() })()],
+    ['app.queue.clear', () => createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => [run()], setRuns: vi.fn() })()],
     ['app.history.clear', () => createClearHistoryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })()],
     ['app.history.delete', () => createDeleteHistoryEntryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })(run())],
   ];

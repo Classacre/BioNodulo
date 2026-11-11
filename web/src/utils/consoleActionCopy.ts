@@ -9,7 +9,6 @@ export interface ConsoleActionCopy {
   loadedRunWorkflowName: (run: RunRecord) => string;
   retryWorkflowName: (run: RunRecord) => string;
   toast: {
-    runCancelled: string;
     workflowLoadedFromRun: string;
     retryQueued: string;
     queueCleared: string;
@@ -55,7 +54,6 @@ export function makeConsoleActionCopy(t: TFunction): ConsoleActionCopy {
       name: run.workflow_name || t('console.untitledWorkflow'),
     }),
     toast: {
-      runCancelled: t('console.actions.runCancelled'),
       workflowLoadedFromRun: t('console.actions.workflowLoadedFromRun'),
       retryQueued: t('console.actions.retryQueued'),
       queueCleared: t('console.actions.queueCleared'),

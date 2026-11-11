@@ -108,6 +108,8 @@ import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { appendHistoryLogs, appendLog, setLogs } from './state/logs';
 import { canvasRunScopeAtom, getRuns, latestRunAtom, queuedRunCountAtom, subscribeRuns } from './state/runs';
+import { runFeedback } from './features/runFeedback/runFeedback';
+import { workflowParamsHashes } from './features/runFeedback/runResults';
 import { maybeSuggestCloud } from './utils/cloudSuggestion';
 import { logTelemetry } from './state/telemetry';
 import {
@@ -1967,6 +1969,7 @@ export default function App() {
         ? await stageCloudRunInputs(activeWorkflow, parameterOverrides)
         : undefined;
       const count = dryRunPreview ? 1 : Math.max(1, Math.min(99, batchCount));
+      let cloudRuns = 0;
       for (let index = 0; index < count; index += 1) {
         const workflowFallbackName = activeWorkflow.name || t('common.untitled');
         const batchName = count > 1
@@ -2054,6 +2057,7 @@ export default function App() {
             });
             pollCloudRun(result.run_id, { workflow_id: activeWorkflow.id, workflow_name: activeWorkflow.name, execution_plan: workflowExecutionPlan(activeWorkflow) });
           }
+          cloudRuns += 1;
           continue;
         }
         addRun({
@@ -2062,20 +2066,27 @@ export default function App() {
           workflow_name: result.workflow_name || batchName,
           node_statuses: [],
           node_outputs: {},
+          node_params_hash: workflowParamsHashes(activeWorkflow),
           execution_plan: workflowExecutionPlan(activeWorkflow),
           previews: {},
           artifacts: {},
           start_time: new Date().toISOString(),
         });
+        // A local run reports itself through its events: no toast at submit.
+        runFeedback.onSubmitted(result.run_id, result.workflow_name || batchName);
       }
       if (dryRunPreview) {
         toast.info(t('console.actions.dryRunPreviewGenerated'), {
           message: t('console.actions.dryRunPreviewMessage'),
         });
       } else {
-        toast.success(count > 1
-          ? t('console.actions.runsQueued', { count })
-          : t('console.actions.runQueued'));
+        // Cloud runs are followed by polling, not by run events, so their
+        // submission is still confirmed here.
+        if (cloudRuns > 0) {
+          toast.success(cloudRuns > 1
+            ? t('console.actions.runsQueued', { count: cloudRuns })
+            : t('console.actions.runQueued'));
+        }
         setRunsDrawerOpen(true);
       }
     } catch (err) {
@@ -2132,11 +2143,13 @@ export default function App() {
           workflow_name: result.workflow_name || sampleRun.name,
           node_statuses: [],
           node_outputs: {},
+          node_params_hash: workflowParamsHashes(sampleRun.workflow),
           execution_plan: workflowExecutionPlan(sampleRun.workflow),
           previews: {},
           artifacts: {},
           start_time: new Date().toISOString(),
         });
+        runFeedback.onSubmitted(result.run_id, result.workflow_name || sampleRun.name);
       }
       toast.success(t('console.actions.sampleSheetRunsQueued', { count: runs.length }));
       setRunsDrawerOpen(true);
@@ -2278,17 +2291,20 @@ export default function App() {
         name: `${activeWorkflow.name || t('common.untitled')} (${t('workflowNaming.selectionSuffix')})`,
         parameters: parameterOverrides,
       });
+      const selectionName = result.workflow_name || `${activeWorkflow.name || t('common.untitled')} (${t('workflowNaming.selectionSuffix')})`;
       addRun({
         run_id: result.run_id,
         status: 'pending',
-        workflow_name: result.workflow_name || `${activeWorkflow.name || t('common.untitled')} (${t('workflowNaming.selectionSuffix')})`,
+        workflow_name: selectionName,
         node_statuses: [],
         node_outputs: {},
+        node_params_hash: workflowParamsHashes(activeWorkflow),
         execution_plan: workflowExecutionPlan(activeWorkflow, nodeIds),
         previews: {},
         artifacts: {},
         start_time: new Date().toISOString(),
       });
+      runFeedback.onSubmitted(result.run_id, selectionName);
       setRunsDrawerOpen(true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2398,7 +2414,7 @@ export default function App() {
 
   const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy, setRuns]);
 
-  const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
+  const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy, setRuns]);
 
   const handleClearHistory = useMemo(() => createClearHistoryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
 
@@ -2751,6 +2767,29 @@ export default function App() {
   useLayoutEffect(() => {
     setCanvasRunScope({ workflow: activeWorkflow, editorMode, cloudSources: cloudRunCanvasSources.current });
   }, [activeWorkflow, editorMode, setCanvasRunScope]);
+  // Run messages name nodes the way the canvas does and can point it at them.
+  useEffect(() => {
+    runFeedback.setHost({
+      nodeTitle: (nodeId, nodeType) => {
+        const node = activeWorkflowRef.current.nodes.find(candidate => candidate.id === nodeId);
+        const type = node?.type ?? nodeType;
+        return node?.ui?.title || (type ? objectInfo[type]?.display_name : undefined) || type;
+      },
+      showNode: nodeId => canvasRef.current?.focusNode(nodeId),
+      showResults: runId => {
+        const run = getRuns().find(candidate => candidate.run_id === runId);
+        const onCanvas = new Set(activeWorkflowRef.current.nodes.map(node => node.id));
+        const done = new Set(run?.node_statuses
+          .filter(node => node.status === 'completed' || node.status === 'cached')
+          .map(node => node.node_id));
+        // The last step of the run is where its result is.
+        const last = [...(run?.execution_plan ?? [])].reverse().find(nodeId => done.has(nodeId) && onCanvas.has(nodeId));
+        if (last) canvasRef.current?.focusNode(last);
+        else setRunsDrawerOpen(true);
+      },
+    });
+    return () => runFeedback.setHost(null);
+  }, [objectInfo]);
   // A node renders an inline preview when it registered one under its own id
   // (image_preview, html_preview, table_preview, text_preview, and any
   // analysis node that self-registers a summary), branching by file extension.

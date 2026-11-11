@@ -4,9 +4,11 @@
 //   min  — the pill. Workflow shape + system summary + status badges
 //          (AI spinner, notification count). Default.
 //   peek — a partial, event-driven expansion. Appears when something new
-//          happens (an AI build stage advances, a toast arrives), shows the
-//          newest content, and folds back to the pill after a few seconds
-//          of quiet. Never opens on its own beyond this — the user stays in
+//          happens (an AI build stage advances, a toast arrives or changes
+//          its kind), shows the newest content, and folds back to the pill
+//          after a few seconds of quiet. A toast that stays until dismissed
+//          (a failed run, a run in progress) keeps the peek open, with its
+//          actions. Never opens on its own beyond this — the user stays in
 //          control of the full panel.
 //   full — the whole panel, only on click: AI build telemetry (stages,
 //          model, token rate, reasoning stream when the backend provides
@@ -237,16 +239,37 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
     };
   }, [doiActive, doi, armQuietTimer]);
 
-  // New toasts peek too.
+  // New toasts peek too, and so does a toast updated in place into another
+  // kind (a run that was in progress and has now failed). The newest toast is
+  // first in the list.
   const lastNotifIdsRef = useRef<Set<string>>(new Set());
+  const lastNewestRef = useRef<{ id: string; tone: string } | null>(null);
   useEffect(() => {
     const current = new Set(notifications.map((n) => n.id));
-    const fresh = notifications.find((n) => !lastNotifIdsRef.current.has(n.id));
+    const newest = notifications[0];
+    const fresh = notifications.some((n) => !lastNotifIdsRef.current.has(n.id));
+    const changedKind = Boolean(newest && lastNewestRef.current?.id === newest.id && lastNewestRef.current.tone !== newest.tone);
     lastNotifIdsRef.current = current;
-    if (!fresh || userPinnedRef.current || doiActive) return; // AI activity wins the peek slot
+    lastNewestRef.current = newest ? { id: newest.id, tone: newest.tone } : null;
+    if (!newest || !(fresh || changedKind) || userPinnedRef.current || doiActive) return; // AI activity wins the peek slot
     setMode((m) => (m === 'min' ? 'peek' : m));
-    armQuietTimer(PEEK_QUIET_MS);
+    if (newest.expiresAt === null) {
+      if (quietTimerRef.current !== null) window.clearTimeout(quietTimerRef.current);
+      quietTimerRef.current = null;
+    } else {
+      armQuietTimer(PEEK_QUIET_MS);
+    }
   }, [notifications, doiActive, armQuietTimer]);
+
+  // A peek whose lasting toast was dismissed or ran its actions folds away:
+  // at once when nothing is left, after the usual quiet when an older,
+  // timed toast is now the newest.
+  useEffect(() => {
+    if (mode !== 'peek' || showDoi) return;
+    const newest = notifications[0];
+    if (!newest) setMode('min');
+    else if (newest.expiresAt !== null && quietTimerRef.current === null) armQuietTimer(PEEK_QUIET_MS);
+  }, [mode, showDoi, notifications, armQuietTimer]);
 
   const expand = useCallback(() => {
     userPinnedRef.current = true;
@@ -330,7 +353,11 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
       : null;
 
   const lastLine = doi && doi.lines.length > 0 ? doi.lines[doi.lines.length - 1] : '';
-  const latestNotification = notifications.length > 0 ? notifications[notifications.length - 1] : null;
+  const latestNotification = notifications[0] ?? null;
+  const runAction = (notification: NotificationRecord, action: NotificationRecord['actions'][number]) => {
+    action.onClick(notification.id);
+    if (action.dismiss) dismissNotification(notification.id);
+  };
   const renderIsland = (content: ReactNode) => portalTarget ? createPortal(content, portalTarget) : content;
 
   // --- min / peek share the pill chrome; full is the panel ------------------
@@ -357,30 +384,51 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
             </span>
           )}
         </button>
-        {mode === 'peek' && (
-          <button type="button" className="island-peek" onClick={expand}>
-            {showDoi ? (
-              <>
-                <span className="island-peek-title" style={doiFailed ? { color: 'var(--danger)' } : undefined}>{doiTitle}</span>
-                {doi?.model && <span className="island-chip">{doi.model}</span>}
-                <span className="island-peek-line">{lastLine || t('doiFlow.islandWorking')}</span>
-              </>
-            ) : latestNotification ? (
-              <>
-                <span className="island-peek-title" style={{ color: toneColor(latestNotification.tone) }}>
-                  {TONE_MARK[latestNotification.tone]} {latestNotification.title}
-                </span>
-                {latestNotification.message && (
-                  <span className="island-peek-line">{latestNotification.message}</span>
-                )}
-                {latestNotification.progress !== null && (
-                  <span className="island-peek-progress">
-                    <span style={{ width: `${Math.min(100, Math.max(0, latestNotification.progress))}%` }} />
+        {mode === 'peek' && (showDoi || latestNotification) && (
+          <div className="island-peek" data-tone={showDoi ? undefined : latestNotification?.tone}>
+            <button type="button" className="island-peek-open" onClick={expand}>
+              {showDoi ? (
+                <>
+                  <span className="island-peek-title" style={doiFailed ? { color: 'var(--danger)' } : undefined}>{doiTitle}</span>
+                  {doi?.model && <span className="island-chip">{doi.model}</span>}
+                  <span className="island-peek-line">{lastLine || t('doiFlow.islandWorking')}</span>
+                </>
+              ) : latestNotification ? (
+                <>
+                  <span className="island-peek-title" style={{ color: toneColor(latestNotification.tone) }}>
+                    {TONE_MARK[latestNotification.tone]} {latestNotification.title}
                   </span>
-                )}
-              </>
-            ) : null}
-          </button>
+                  {latestNotification.message && (
+                    <span className="island-peek-line is-message">{latestNotification.message}</span>
+                  )}
+                  {latestNotification.progress !== null && (
+                    <span className="island-peek-progress">
+                      <span style={{ width: `${Math.min(100, Math.max(0, latestNotification.progress))}%` }} />
+                    </span>
+                  )}
+                </>
+              ) : null}
+            </button>
+            {!showDoi && latestNotification && latestNotification.actions.length > 0 && (
+              <div className="island-notification-actions">
+                {latestNotification.actions.map((a) => (
+                  <button key={a.label} type="button" onClick={() => runAction(latestNotification, a)}>
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!showDoi && latestNotification?.dismissible && latestNotification.expiresAt === null && (
+              <button
+                type="button"
+                className="island-notification-dismiss island-peek-dismiss"
+                onClick={() => dismissNotification(latestNotification.id)}
+                aria-label={t('island.dismissAria')}
+              >
+                ×
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -436,7 +484,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
       {notifications.length > 0 && (
         <div className="island-notifications">
           <div className="island-section-title">{t('island.notificationsTitle')}</div>
-          {notifications.slice(-6).reverse().map((n) => (
+          {notifications.slice(0, 6).map((n) => (
             <div key={n.id} className="island-notification" data-tone={n.tone}>
               <span className="island-notification-mark" style={{ color: toneColor(n.tone) }}>
                 {TONE_MARK[n.tone]}
@@ -455,7 +503,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
                       <button
                         key={a.label}
                         type="button"
-                        onClick={() => a.onClick(n.id)}
+                        onClick={() => runAction(n, a)}
                       >
                         {a.label}
                       </button>

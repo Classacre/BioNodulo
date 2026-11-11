@@ -1,6 +1,6 @@
 // Native React Flow custom node for the BioNodulo workflow canvas.
 //
-// Full-rewrite clean core: a header (colour swatch, title, run-status dot) plus
+// Full-rewrite clean core: a header (colour swatch, title, run status) plus
 // one row per input/output port, each carrying a native <Handle> whose id IS the
 // port name — so edges map 1:1 to WorkflowEdge.from.output / to.input. The on-
 // node action menu is React Flow's native <NodeToolbar>, shown while the node is
@@ -17,6 +17,8 @@ import { BioNodeActionsContext, MultiSelectContext } from './bioNodeActions';
 import NodeWidgets from './NodeWidgets';
 import NodePreview, { CloudNodePreviewMenu } from './NodePreview';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
+import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
+import NodeRunResult from '../../features/runFeedback/NodeRunResult';
 
 interface BioNodeData extends Record<string, unknown> {
   g: GraphNode;
@@ -144,6 +146,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
         <span className="bio-node-title" title={g.title}>{g.title}</span>
         {!g.visualOnly && <CloudNodePreviewMenu nodeId={g.id} />}
         {g.pinned && <span className="bio-node-flag" aria-hidden>📌</span>}
+        {!g.visualOnly && <NodeRunBadge nodeId={g.id} inactive={g.muted || g.bypassed} />}
       </div>
 
       {!g.visualOnly && <>
@@ -195,6 +198,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
           </div>
         </div>
         <NodeWidgets nodeId={id} meta={g.meta} params={g.params} promoted={g.promotedInputs} />
+        <NodeRunResult nodeId={g.id} />
         {/* Inline run-output preview (image / mini-table / chip). Subscribes
             to the previews atom itself, so the memoized node does not
             re-render when run history changes; the node auto-sizes to fit. */}

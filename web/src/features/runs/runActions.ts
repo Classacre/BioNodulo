@@ -6,9 +6,11 @@ import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
 import { confirmDialog } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
-import type { NodeStatus, RunRecord, Workflow } from '../../types';
+import { normalizeNodeStatuses } from '../../state/runs';
+import type { RunRecord, Workflow } from '../../types';
 import type { ConsoleActionCopy } from '../../utils/consoleActionCopy';
 import { createWorkflowId, withWorkflowId } from '../../utils/workflowId';
+import { runFeedback } from '../runFeedback/runFeedback';
 import type { CloudRunPollContext } from './pollCloudRun';
 
 type SetRuns = (update: (previous: RunRecord[]) => RunRecord[]) => void;
@@ -29,7 +31,7 @@ export function runRecordsFromQueueAndHistory(queueData: unknown, historyData: u
     run_id: h.run_id,
     status: h.status as RunRecord['status'],
     workflow_name: h.workflow_name || untitledWorkflowName,
-    node_statuses: h.node_statuses as NodeStatus[],
+    node_statuses: normalizeNodeStatuses(h.node_statuses),
     node_outputs: {},
     execution_plan: h.execution_plan,
     previews: h.previews as Record<string, string>,
@@ -70,7 +72,7 @@ export function createCancelRunHandler({ consoleActionCopy, updateRun }: {
         await apiPost(`/api/queue/${encodeURIComponent(run.run_id)}/cancel`);
       }
       updateRun(run.run_id, { status: 'cancelled', end_time: new Date().toISOString() });
-      toast.warning(consoleActionCopy.toast.runCancelled, { message: run.workflow_name || run.run_id });
+      runFeedback.onCancelled(run.run_id, run.workflow_name || run.run_id);
     } catch (err) {
       logError('app.queue.cancel', err);
       toast.error(consoleActionCopy.error.couldNotCancelRun, { message: err instanceof Error ? err.message : String(err) });
@@ -192,8 +194,9 @@ export function createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }: {
   };
 }
 
-export function createClearQueueHandler({ consoleActionCopy, setRuns }: {
+export function createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }: {
   consoleActionCopy: ConsoleActionCopy;
+  getRuns: () => RunRecord[];
   setRuns: SetRuns;
 }) {
   return async () => {
@@ -201,6 +204,10 @@ export function createClearQueueHandler({ consoleActionCopy, setRuns }: {
     if (!ok) return;
     try {
       await apiPost('/queue/clear');
+      // The server's queue_clear event names no runs, so end their messages here.
+      runFeedback.onCleared(getRuns()
+        .filter(run => run.status === 'pending' && run.options?.cloud !== true)
+        .map(run => run.run_id));
       setRuns(prev => prev.filter(run => run.status !== 'pending'));
       toast.success(consoleActionCopy.toast.queueCleared);
     } catch (err) {

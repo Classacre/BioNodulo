@@ -1,18 +1,22 @@
-// Per-node log viewer: a floating, scrollable panel anchored near the node it
-// belongs to, opened from the node's right-click menu.
+// Per-node log viewer: a floating, scrollable panel beside the node it belongs
+// to, opened from the node's right-click menu or its "View log" button.
 //
 // The console shows every line for the whole workflow, which is the wrong grain
-// when you are looking at one node that failed. This filters to that node and
-// puts the lines next to it, so you keep the canvas context you were already
-// looking at.
+// when you are looking at one node that failed. This filters to that node, shows
+// the newest run's lines (older runs stay behind a disclosure, never mixed in)
+// and sits next to the node, so the node itself stays in view.
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
+import { useStore } from '@xyflow/react';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
 import { logIndexAtom } from '../../state/logs';
+import { nodeResultAtomFamily, outputText } from '../../features/runFeedback/runResults';
 import Icon from '../ui/Icon';
 import type { LogEntry } from '../../types';
+import { formatClock } from '../../utils/runTime';
+import { shortRunId } from '../../utils/runDisplay';
 
 const NO_LINES: LogEntry[] = [];
 
@@ -23,40 +27,156 @@ function sameLines(a: LogEntry[], b: LogEntry[]): boolean {
   return a.length === b.length && a[0] === b[0] && a[a.length - 1] === b[b.length - 1];
 }
 
+interface RunLines {
+  runId: string;
+  lines: LogEntry[];
+  latest: number;
+  order: number;
+}
+
+/**
+ * A node's lines grouped by run, newest run first. Runs are ordered by their
+ * latest line's time, not by arrival: history loaded at startup arrives after
+ * live lines and newest run first. Arrival breaks ties.
+ */
+export function groupLinesByRun(lines: readonly LogEntry[]): RunLines[] {
+  const groups = new Map<string, RunLines>();
+  for (const line of lines) {
+    const runId = line.run_id || '';
+    const parsed = Date.parse(line.timestamp);
+    const time = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+    const group = groups.get(runId);
+    if (group) {
+      group.lines.push(line);
+      group.latest = Math.max(group.latest, time);
+    } else {
+      groups.set(runId, { runId, lines: [line], latest: time, order: groups.size });
+    }
+  }
+  return [...groups.values()].sort((a, b) => {
+    if (a.latest === b.latest) return b.order - a.order;
+    return b.latest > a.latest ? 1 : -1;
+  });
+}
+
+/** A box on screen in viewport pixels: the node, or the free part of the canvas. */
+export interface PopoverAnchor {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 export interface NodeLogsPopoverProps {
   nodeId: string;
   /** Node title for the header; falls back to the id. */
   title?: string;
-  /** Viewport position to anchor near, in screen pixels. */
-  x: number;
-  y: number;
+  /** The node's box on screen; the panel opens beside it. */
+  anchor: PopoverAnchor;
+  /** The part of the screen the panel may use; the whole window when absent. */
+  area?: PopoverAnchor;
   onClose: () => void;
 }
 
 /** Panel size, also used to keep it inside the viewport. */
 const WIDTH = 460;
 const MAX_HEIGHT = 320;
+/** Smallest panel worth showing in a tight spot; below that it overlaps the node instead. */
+const MIN_WIDTH = 300;
+const MIN_HEIGHT = 140;
 const MARGIN = 12;
+const GAP = 10;
+
+/** Where the panel goes: its left edge, its top or (above a node) its bottom edge, and its size. */
+export interface PopoverPlacement {
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  maxHeight: number;
+}
+
+const clamp = (value: number, low: number, high: number) => Math.min(Math.max(low, value), high);
+
+/**
+ * Beside the node (right, else left), else under or over it with the height
+ * that is left, else beside it narrower; always inside the area. Only an area
+ * too small for any of these makes the panel overlap the node.
+ */
+export function popoverPosition(
+  anchor: PopoverAnchor,
+  area: PopoverAnchor,
+  viewportHeight = window.innerHeight,
+): PopoverPlacement {
+  const minLeft = area.left + MARGIN;
+  const minTop = area.top + MARGIN;
+  const fullHeight = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, area.bottom - MARGIN - minTop));
+  const besideTop = clamp(anchor.top, minTop, Math.max(minTop, area.bottom - MARGIN - fullHeight));
+  const rightRoom = area.right - MARGIN - (anchor.right + GAP);
+  const leftRoom = anchor.left - GAP - minLeft;
+  if (rightRoom >= WIDTH) return { left: anchor.right + GAP, top: besideTop, width: WIDTH, maxHeight: fullHeight };
+  if (leftRoom >= WIDTH) return { left: anchor.left - GAP - WIDTH, top: besideTop, width: WIDTH, maxHeight: fullHeight };
+
+  const width = Math.max(MIN_WIDTH, Math.min(WIDTH, area.right - area.left - 2 * MARGIN));
+  const stackedLeft = clamp(anchor.left, minLeft, Math.max(minLeft, area.right - MARGIN - width));
+  const belowRoom = area.bottom - MARGIN - (anchor.bottom + GAP);
+  const aboveRoom = anchor.top - GAP - minTop;
+  if (Math.max(belowRoom, aboveRoom) >= MIN_HEIGHT) {
+    const maxHeight = Math.min(MAX_HEIGHT, Math.max(belowRoom, aboveRoom));
+    return belowRoom >= aboveRoom
+      ? { left: stackedLeft, top: anchor.bottom + GAP, width, maxHeight }
+      : { left: stackedLeft, bottom: viewportHeight - (anchor.top - GAP), width, maxHeight };
+  }
+
+  const sideRoom = Math.max(rightRoom, leftRoom);
+  if (sideRoom >= MIN_WIDTH) {
+    return rightRoom >= leftRoom
+      ? { left: anchor.right + GAP, top: besideTop, width: rightRoom, maxHeight: fullHeight }
+      : { left: anchor.left - GAP - leftRoom, top: besideTop, width: leftRoom, maxHeight: fullHeight };
+  }
+  return {
+    left: clamp(anchor.right + GAP, minLeft, Math.max(minLeft, area.right - MARGIN - width)),
+    top: besideTop,
+    width,
+    maxHeight: fullHeight,
+  };
+}
+
+function LogLines({ lines, locale }: { lines: LogEntry[]; locale: string }) {
+  return (
+    <>
+      {lines.map((entry, index) => (
+        <div key={`${entry.timestamp}-${index}`} className={`node-logs-popover-line is-${entry.level}`}>
+          <span className="node-logs-popover-time">{formatClock(entry.timestamp, locale)}</span>
+          <span className="node-logs-popover-message">{entry.message}</span>
+        </div>
+      ))}
+    </>
+  );
+}
 
 export default function NodeLogsPopover({
   nodeId,
   title,
-  x,
-  y,
+  anchor,
+  area,
   onClose,
 }: NodeLogsPopoverProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const nodeLinesAtom = useMemo(
     () => selectAtom(logIndexAtom, index => index.byNode.get(nodeId) ?? NO_LINES, sameLines),
     [nodeId],
   );
   const nodeLogs = useAtomValue(nodeLinesAtom);
+  const result = useAtomValue(nodeResultAtomFamily(nodeId));
+  const [newest, ...earlier] = useMemo(() => groupLinesByRun(nodeLogs), [nodeLogs]);
+  const newestLines = newest?.lines ?? NO_LINES;
   const bodyRef = useRef<HTMLDivElement>(null);
 
   // Follow the tail: a running node appends, and the interesting line is the
   // newest one. Scrolling up to read history still works -- this only fires
   // when a new line arrives.
-  const newestLine = nodeLogs[nodeLogs.length - 1];
+  const newestLine = newestLines[newestLines.length - 1];
   useEffect(() => {
     const body = bodyRef.current;
     if (body) body.scrollTop = body.scrollHeight;
@@ -70,15 +190,13 @@ export default function NodeLogsPopover({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // Clamp into the viewport so a node near the right or bottom edge does not
-  // open a panel that is half off-screen.
-  const left = Math.min(Math.max(MARGIN, x), window.innerWidth - WIDTH - MARGIN);
-  const top = Math.min(Math.max(MARGIN, y), window.innerHeight - MAX_HEIGHT - MARGIN);
+  const placement = popoverPosition(anchor, area ?? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
+  const outputs = result?.outputs ? Object.entries(result.outputs) : [];
 
   return (
     <div
       className="node-logs-popover"
-      style={{ left, top, width: WIDTH, maxHeight: MAX_HEIGHT }}
+      style={placement}
       role="dialog"
       aria-label={t('canvas.nodeLogs.title')}
       onMouseDown={event => event.stopPropagation()}
@@ -88,9 +206,7 @@ export default function NodeLogsPopover({
           {title || nodeId}
         </span>
         <span className="node-logs-popover-count">
-          {t('canvas.nodeLogs.count', {
-            count: nodeLogs.length,
-          })}
+          {t('canvas.nodeLogs.count', { count: newestLines.length })}
         </span>
         <button
           type="button"
@@ -104,24 +220,88 @@ export default function NodeLogsPopover({
       </header>
 
       <div className="node-logs-popover-body" ref={bodyRef}>
+        {outputs.length > 0 && (
+          <dl className="node-logs-popover-outputs" aria-label={t('canvas.nodeLogs.outputs')}>
+            {outputs.map(([name, value]) => (
+              <div key={name} className="node-logs-popover-output">
+                <dt>{name}</dt>
+                <dd>{outputText(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         {nodeLogs.length === 0 ? (
           <p className="node-logs-popover-empty">
             {t('canvas.nodeLogs.empty')}
           </p>
         ) : (
-          nodeLogs.map((entry, index) => (
-            <div
-              key={`${entry.timestamp}-${index}`}
-              className={`node-logs-popover-line is-${entry.level}`}
-            >
-              <span className="node-logs-popover-time">
-                {entry.timestamp.slice(11, 19)}
-              </span>
-              <span className="node-logs-popover-message">{entry.message}</span>
-            </div>
-          ))
+          <>
+            <LogLines lines={newestLines} locale={i18n.language} />
+            {earlier.length > 0 && (
+              <details className="node-logs-popover-earlier">
+                <summary>{t('canvas.nodeLogs.earlierRuns', { count: earlier.length })}</summary>
+                {earlier.map(group => (
+                  <section key={group.runId} className="node-logs-popover-run">
+                    <h4 className="node-logs-popover-run-title" title={group.runId}>
+                      {shortRunId(group.runId)} · {formatClock(group.lines[0]?.timestamp, i18n.language)}
+                    </h4>
+                    <LogLines lines={group.lines} locale={i18n.language} />
+                  </section>
+                ))}
+              </details>
+            )}
+          </>
         )}
       </div>
     </div>
   );
+}
+
+function sameBox(a: PopoverAnchor | undefined, b: PopoverAnchor): boolean {
+  return a !== undefined && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
+}
+
+function boxOf(rect: DOMRect): PopoverAnchor {
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
+
+/**
+ * The canvas minus the side panels docked over it, so the popover is not
+ * hidden under the runs drawer or the library.
+ */
+function freeCanvasArea(node: HTMLElement): PopoverAnchor {
+  const host = node.closest<HTMLElement>('.workflow-canvas-host');
+  if (!host) return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  const style = getComputedStyle(host);
+  const inset = (name: string) => {
+    const value = parseFloat(style.getPropertyValue(name));
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  };
+  const box = boxOf(host.getBoundingClientRect());
+  return { ...box, left: box.left + inset('--left-panel-inset'), right: box.right - inset('--right-panel-inset') };
+}
+
+/**
+ * The popover beside a node on the canvas. It re-measures the node whenever
+ * the view pans or zooms or the node moves, so it stays next to it; a node
+ * that is not on this canvas closes it.
+ */
+export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLogsPopoverProps, 'anchor' | 'area'>) {
+  const transform = useStore(state => state.transform);
+  const position = useStore(state => state.nodeLookup.get(nodeId)?.internals.positionAbsolute);
+  const [placement, setPlacement] = useState<{ anchor: PopoverAnchor; area: PopoverAnchor } | null>(null);
+  useLayoutEffect(() => {
+    const element = Array.from(document.querySelectorAll<HTMLElement>('.react-flow__node[data-id]'))
+      .find(candidate => candidate.dataset.id === nodeId);
+    if (!element) {
+      onClose();
+      return;
+    }
+    const anchor = boxOf(element.getBoundingClientRect());
+    const area = freeCanvasArea(element);
+    setPlacement(previous => (sameBox(previous?.anchor, anchor) && sameBox(previous?.area, area) ? previous : { anchor, area }));
+  }, [nodeId, onClose, transform, position]);
+  return placement
+    ? <NodeLogsPopover nodeId={nodeId} title={title} anchor={placement.anchor} area={placement.area} onClose={onClose} />
+    : null;
 }

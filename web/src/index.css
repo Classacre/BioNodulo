@@ -1331,10 +1331,10 @@ body.is-dragging-panel {
 .bio-node.bypassed { border-style: dashed; opacity: 0.7; }
 
 /* State highlights (border + glow). Ordered so the most "active" state wins:
-   missing-dep (amber) < done/error (solid) < running (animated) < selected. */
+   missing-dep (amber) < error (solid) < running (animated) < selected. A
+   finished node is marked by the check in its header, not by an outline, so
+   it cannot be mistaken for a selected one. */
 .bio-node.missing-dep { border-color: #f59e0b; box-shadow: 0 0 0 2px color-mix(in srgb, #f59e0b 45%, transparent); }
-.bio-node[data-status="completed"],
-.bio-node[data-status="cached"] { border-color: #22c55e; box-shadow: 0 0 0 2px color-mix(in srgb, #22c55e 55%, transparent); }
 .bio-node[data-status="error"] { border-color: #ef4444; box-shadow: 0 0 0 2px color-mix(in srgb, #ef4444 55%, transparent); }
 .bio-node.running {
   border-color: #22c55e;
@@ -4757,7 +4757,8 @@ kbd {
   z-index: 60;
   display: flex;
   flex-direction: column;
-  background: var(--panel, #1b1f24);
+  background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
@@ -4782,12 +4783,15 @@ kbd {
   line-height: 1.55;
 }
 .node-logs-popover-empty { color: var(--muted); font-family: inherit; margin: 8px 0; }
-.node-logs-popover-line { display: flex; gap: 8px; align-items: baseline; }
-.node-logs-popover-time { color: var(--muted); flex: none; }
+.node-logs-popover-line { display: flex; gap: 8px; align-items: baseline; padding-left: 6px; border-left: 2px solid transparent; }
+.node-logs-popover-time { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
 .node-logs-popover-message { overflow-wrap: anywhere; white-space: pre-wrap; }
-.node-logs-popover-line.is-error .node-logs-popover-message { color: var(--danger, #ff6b6b); }
-.node-logs-popover-line.is-warn .node-logs-popover-message { color: var(--warning, #ffb340); }
-.node-logs-popover-line.is-success .node-logs-popover-message { color: var(--success, #7ee6b4); }
+/* Levels mark the line's edge; only errors colour the text, because the
+   warning and success colours do not reach text contrast on a light surface. */
+.node-logs-popover-line.is-error { border-left-color: var(--danger); }
+.node-logs-popover-line.is-error .node-logs-popover-message { color: var(--danger); }
+.node-logs-popover-line.is-warn { border-left-color: var(--warning); }
+.node-logs-popover-line.is-success { border-left-color: var(--success); }
 
 /* Remote-input download progress, drawn across the top of the node. Green
    because it is progress, not a run status -- run states already own the header
@@ -5178,4 +5182,155 @@ kbd {
 }
 .banner-stack > * {
   pointer-events: auto;
+}
+
+/* Run status on the node header: spinner and elapsed time while running, then
+   a check, a cached or skipped tag, or an error mark. White on a dark wash so
+   it reads on every node colour. */
+.node-run-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.32);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.node-run-badge-icon { display: inline-flex; }
+.node-run-badge-time { font-variant-numeric: tabular-nums; }
+.node-run-badge.is-completed,
+.node-run-badge.is-error { width: 18px; padding: 0; justify-content: center; }
+.node-run-badge.is-error { background: var(--danger); }
+.node-run-badge.is-skipped { background: rgba(0, 0, 0, 0.45); }
+
+/* A node that did not run because an earlier one failed or the run stopped. */
+.bio-node[data-status="skipped"]:not(.muted):not(.bypassed) { border-style: dashed; border-color: var(--muted); }
+
+/* What the last run produced, under the node's parameters. */
+.node-run-result {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 2px 6px 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 11px;
+  min-width: 0;
+}
+.node-run-result[data-stale="true"] { opacity: 0.6; }
+.node-run-output {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  padding: 1px 0;
+  background: none;
+  border: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: copy;
+}
+.node-run-output-name { flex: none; max-width: 40%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-run-output-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+.node-run-output.is-path { cursor: default; }
+.node-run-output-chip {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.node-run-output-chip:hover,
+.node-run-output:hover .node-run-output-value { color: var(--accent-dark); }
+.node-run-error {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--danger);
+  line-height: 1.35;
+}
+.node-run-error-actions { display: flex; gap: 10px; margin-top: 2px; }
+.node-run-link {
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--accent-dark);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.node-run-link:hover { text-decoration: underline; }
+.node-run-more { align-self: flex-start; }
+
+/* Log popover: the node's outputs, and earlier runs behind a disclosure. */
+.node-logs-popover-outputs { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 8px; }
+.node-logs-popover-output { display: flex; gap: 8px; }
+.node-logs-popover-output dt { flex: none; color: var(--muted); }
+.node-logs-popover-output dd { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.node-logs-popover-earlier { margin-top: 8px; color: var(--muted); }
+.node-logs-popover-earlier summary { cursor: pointer; font-family: inherit; }
+.node-logs-popover-earlier[open] { color: var(--text); }
+.node-logs-popover-run-title { margin: 6px 0 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
+
+/* Toast peek: the card holds an open button, the toast's actions and, for a
+   toast that stays until dismissed, a close button. Long titles wrap to three
+   lines instead of running out of the card. */
+.island > .island-peek { position: relative; cursor: default; }
+.island-peek-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.island-peek[data-tone] .island-peek-open { padding-right: 14px; }
+.island-peek-open .island-peek-title,
+.island-peek-open .island-peek-line.is-message {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.island-peek-dismiss { position: absolute; top: 6px; right: 8px; }
+
+/* The card rises on its own; it is not centred by a transform like the
+   island around it, so its entrance must not shift it sideways. */
+.island > .island-peek { animation-name: island-card-rise; }
+@keyframes island-card-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }

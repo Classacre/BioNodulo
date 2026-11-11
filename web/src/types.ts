@@ -208,15 +208,21 @@ export interface Workflow {
   cloudRequestId?: string;
 }
 
+/** Why a node did not run: an earlier node failed or the run stopped, a branch was not taken, or the node is switched off. */
+export type NodeSkipReason = 'upstream-failed' | 'cancelled' | 'inactive-branch' | 'muted' | 'bypassed';
+
 export interface NodeStatus {
   node_id: string;
   status: 'pending' | 'running' | 'cached' | 'completed' | 'error' | 'skipped';
   started_at?: string;
   ended_at?: string;
   error?: string;
+  skip_reason?: NodeSkipReason;
   log_url?: string;
-  outputs?: Record<string, string>;
 }
+
+/** A node output as the run keeps it: scalars as they came, anything else as capped JSON text. */
+export type NodeOutputValue = string | number | boolean | null;
 
 /** Server-owned submission metadata, independent of later saved-graph edits. */
 export interface CloudRunContext {
@@ -231,7 +237,9 @@ export interface RunRecord {
   status: 'pending' | 'running' | 'completed' | 'error' | 'cancelled' | 'dry_run';
   workflow_name: string;
   node_statuses: NodeStatus[];
-  node_outputs: Record<string, Record<string, string>>;
+  node_outputs: Record<string, Record<string, NodeOutputValue>>;
+  /** Parameters of each node when the run was submitted, to tell a result from an edited node. */
+  node_params_hash?: Record<string, string>;
   execution_plan: string[];
   previews: Record<string, string>;
   artifacts: Record<string, string>;

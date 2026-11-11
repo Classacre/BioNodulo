@@ -1,0 +1,140 @@
+// What the last run produced, shown on the node under its parameters: short
+// values as "name  value" rows, files as chips, or the failure reason with a
+// way to the node's log. Takes no space when there is nothing to show.
+
+import { memo, useState } from 'react';
+import { useAtomValue, useSetAtom } from 'jotai';
+import { useTranslation } from 'react-i18next';
+import { htmlPreviewStateAtom, openLightboxAtom } from '../../state/lightboxAtoms';
+import { appPath } from '../../utils/appBase';
+import { previewKindForPath } from '../../utils/nodePreview';
+import type { NodeOutputValue } from '../../types';
+import {
+  classifyOutput,
+  fileName,
+  firstLine,
+  nodeLogsTargetAtom,
+  nodeResultAtomFamily,
+  outputText,
+  type NodeResult,
+} from './runResults';
+
+/** Output rows shown on the node before "+N more". */
+export const VISIBLE_OUTPUTS = 3;
+
+function copyText(text: string): void {
+  void navigator.clipboard?.writeText(text).catch(() => {});
+}
+
+function useCopied(): [string | null, (key: string, text: string) => void] {
+  const [copied, setCopied] = useState<string | null>(null);
+  return [copied, (key, text) => {
+    copyText(text);
+    setCopied(key);
+    window.setTimeout(() => setCopied(current => current === key ? null : current), 1200);
+  }];
+}
+
+function OutputRow({ nodeId, name, value, result, copied, onCopy }: {
+  nodeId: string;
+  name: string;
+  value: NodeOutputValue;
+  result: NodeResult;
+  copied: boolean;
+  onCopy: (key: string, text: string) => void;
+}) {
+  const { t } = useTranslation();
+  const openLightbox = useSetAtom(openLightboxAtom);
+  const setHtmlPreview = useSetAtom(htmlPreviewStateAtom);
+  const text = outputText(value);
+
+  if (classifyOutput(value) === 'path') {
+    const label = fileName(text);
+    const preview = result.previewPath;
+    const open = () => {
+      if (!preview) {
+        onCopy(name, text);
+        return;
+      }
+      const src = appPath(`/api/previews/${result.runId}/${nodeId}?path=${encodeURIComponent(preview)}`);
+      const filename = fileName(preview);
+      if (previewKindForPath(preview) === 'image') openLightbox({ images: [{ src, alt: filename, filename }], index: 0 });
+      else setHtmlPreview({ src, filename });
+    };
+    return (
+      <div className="node-run-output is-path">
+        <span className="node-run-output-name" title={name}>{name}</span>
+        <button
+          type="button"
+          className="node-run-output-chip nodrag"
+          title={preview ? t('runFeedback.openPreview', { path: text }) : t('runFeedback.copyPath', { path: text })}
+          onClick={open}
+        >
+          {copied ? t('runFeedback.copied') : label}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="node-run-output nodrag"
+      title={text}
+      aria-label={t('runFeedback.copyNamedValue', { name })}
+      onClick={() => onCopy(name, text)}
+    >
+      <span className="node-run-output-name">{name}</span>
+      <span className="node-run-output-value">{copied ? t('runFeedback.copied') : text}</span>
+    </button>
+  );
+}
+
+function NodeRunResult({ nodeId }: { nodeId: string }) {
+  const { t } = useTranslation();
+  const result = useAtomValue(nodeResultAtomFamily(nodeId));
+  const openLogs = useSetAtom(nodeLogsTargetAtom);
+  const [copied, copy] = useCopied();
+  if (!result) return null;
+
+  const staleProps = result.stale
+    ? { 'data-stale': 'true', title: t('runFeedback.fromLastRun') }
+    : {};
+
+  if (result.status === 'error') {
+    const reason = result.error ?? '';
+    return (
+      <div className="node-run-result is-error nodrag" {...staleProps}>
+        {reason && <p className="node-run-error" title={reason}>{firstLine(reason)}</p>}
+        <div className="node-run-error-actions">
+          <button type="button" className="node-run-link nodrag" onClick={() => openLogs(nodeId)}>{t('runFeedback.viewLog')}</button>
+          {reason && (
+            <button type="button" className="node-run-link nodrag" onClick={() => copy('error', reason)}>
+              {copied === 'error' ? t('runFeedback.copied') : t('runFeedback.copy')}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if ((result.status !== 'completed' && result.status !== 'cached') || !result.outputs) return null;
+  const entries = Object.entries(result.outputs);
+  if (entries.length === 0) return null;
+  const hidden = entries.length - VISIBLE_OUTPUTS;
+
+  return (
+    <div className="node-run-result nodrag" {...staleProps}>
+      {entries.slice(0, VISIBLE_OUTPUTS).map(([name, value]) => (
+        <OutputRow key={name} nodeId={nodeId} name={name} value={value} result={result} copied={copied === name} onCopy={copy} />
+      ))}
+      {hidden > 0 && (
+        <button type="button" className="node-run-link node-run-more nodrag" onClick={() => openLogs(nodeId)}>
+          {t('runFeedback.more', { count: hidden })}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export default memo(NodeRunResult);

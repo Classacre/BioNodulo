@@ -7,12 +7,18 @@ import { useWorkflowMessages } from '../hooks/workflow/useWorkflowMessages';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
 import { nodeDownloadProgressAtom } from '../state/runAtoms';
 import { getRuns, setRuns } from '../state/runs';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { runFeedback } from '../features/runFeedback/runFeedback';
 import type { NodeStatus, RunRecord } from '../types';
 import { FakeWebSocket, installFakeWebSocket } from './helpers/fakeWebSocket';
 
-const mocks = vi.hoisted(() => ({ apiGet: vi.fn(), toastError: vi.fn() }));
+const mocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
 vi.mock('../api/client', () => ({ apiGet: mocks.apiGet }));
-vi.mock('../state/notifications', () => ({ toast: { error: mocks.toastError } }));
+
+/** The one toast a run left, if any. */
+function runToast(runId: string) {
+  return getNotificationsSnapshot().find(item => item.id === `run:${runId}`);
+}
 
 function record(patch: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord {
   return { workflow_name: 'Workflow', status: 'running', node_statuses: [], node_outputs: {},
@@ -39,6 +45,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   setRuns([]);
   setLogs([]);
+  runFeedback.reset();
+  dismissAllNotifications();
 });
 
 describe('workflow completion progress', () => {
@@ -67,7 +75,31 @@ describe('workflow completion progress', () => {
     expect(getRuns()[0].status).toBe(status === 'failed' ? 'error' : 'completed');
     expect(mocks.apiGet).toHaveBeenCalledWith('/api/runs/fast-run');
     if (includeResult) await waitFor(() => expect(getRuns()[0].previews).toEqual({ input: 'counts.tsv' }));
-    expect(mocks.toastError).toHaveBeenCalledTimes(status === 'failed' ? 1 : 0);
+    // The snapshot names the failed node, so the run's one toast does too.
+    if (status === 'failed') await waitFor(() => expect(runToast('fast-run')?.title).toBe('normalize failed: Invalid counts'));
+    else expect(runToast('fast-run')).toBeUndefined();
+  });
+
+  it('keeps the outputs and normalized statuses of the stored run', async () => {
+    mocks.apiGet.mockResolvedValue({
+      run_id: 'stored', status: 'failed', execution_plan: ['a', 'b', 'c'],
+      node_statuses: [{ node_id: 'a', status: 'completed' }, { node_id: 'b', status: 'failed', error: 'Execution failed for b: bad' }],
+      result: {
+        node_results: {
+          a: { status: 'completed', outputs: { value: 'hello', count: 3 } },
+          b: { status: 'failed', error: 'Execution failed for b: bad' },
+          c: { status: 'skipped_cancelled' },
+        },
+      },
+    });
+    const send = mountMessages();
+    send({ type: 'queue_finish', data: { run_id: 'stored', status: 'failed' } });
+    await waitFor(() => expect(getRuns()[0].node_statuses).toEqual([
+      { node_id: 'a', status: 'completed' },
+      { node_id: 'b', status: 'error', error: 'Execution failed for b: bad' },
+      { node_id: 'c', status: 'skipped', skip_reason: 'upstream-failed' },
+    ]));
+    expect(getRuns()[0].node_outputs).toEqual({ a: { value: 'hello', count: 3 } });
   });
 
   it('recovers a cache hit omitted by the older top-level run summary', async () => {
@@ -114,14 +146,16 @@ describe('workflow completion progress', () => {
     send({ type: 'queue_error', data: { run_id: 'failed-run', error: 'Workflow failed' } });
     // The sweep marks the stragglers failed at once; the snapshot then restores the truth.
     await waitFor(() => expect(getRuns()[0].node_statuses).toEqual([
-      { node_id: 'input', status: 'completed' },
-      { node_id: 'validate', status: 'error', error: 'BED coordinates contradict declaration' },
+      { node_id: 'input', status: 'completed', ended_at: expect.any(String) },
+      { node_id: 'validate', status: 'error', error: 'BED coordinates contradict declaration', ended_at: expect.any(String) },
     ]));
     expect(getRuns()[0].status).toBe('error');
     expect(mocks.apiGet).toHaveBeenCalledWith('/api/runs/failed-run');
-    expect(mocks.toastError).toHaveBeenCalledWith('Run failed', expect.objectContaining({
-      message: expect.stringContaining('Coordinate validation'),
+    // queue_error alone names only the run; the stored run then names the node.
+    await waitFor(() => expect(runToast('failed-run')).toMatchObject({
+      tone: 'error', title: 'validate failed: BED coordinates contradict declaration', expiresAt: null,
     }));
+    expect(getNotificationsSnapshot()).toHaveLength(1);
   });
 });
 
@@ -136,16 +170,33 @@ describe('event handling', () => {
     send({ type: 'node_bypass', data: { run_id: 'r1', node_id: 'd' } });
     send({ type: 'node_error', data: { run_id: 'r1', node_id: 'e', error: 'boom' } });
     expect(getRuns()[0].node_statuses).toEqual([
-      { node_id: 'a', status: 'completed' },
-      { node_id: 'b', status: 'cached' },
-      { node_id: 'c', status: 'skipped' },
-      { node_id: 'd', status: 'skipped' },
-      { node_id: 'e', status: 'error', error: 'boom' },
+      expect.objectContaining({ node_id: 'a', status: 'completed', started_at: expect.any(String), ended_at: expect.any(String) }),
+      expect.objectContaining({ node_id: 'b', status: 'cached' }),
+      expect.not.objectContaining({ skip_reason: expect.anything() }),
+      expect.objectContaining({ node_id: 'd', status: 'skipped', skip_reason: 'bypassed' }),
+      expect.objectContaining({ node_id: 'e', status: 'error', error: 'boom' }),
     ]);
+    expect(getRuns()[0].node_statuses[2]).toMatchObject({ node_id: 'c', status: 'skipped' });
     flushLogs();
     expect(getDefaultStore().get(logsAtom).map(entry => [entry.node_id, entry.level])).toEqual([
       ['a', 'info'], ['a', 'success'], ['b', 'info'], ['c', 'warn'], ['d', 'warn'], ['e', 'error'],
     ]);
+  });
+
+  it('keeps capped node outputs from node_complete and stamps node times from the event', () => {
+    setRuns([record({ run_id: 'r1' })]);
+    const send = mountMessages();
+    const long = 'x'.repeat(2500);
+    const many = Object.fromEntries(Array.from({ length: 15 }, (_, index) => [`port${index}`, index]));
+    send({ type: 'node_start', data: { run_id: 'r1', node_id: 'a', timestamp: '2026-11-12T10:00:00.000Z' } });
+    send({ type: 'node_complete', data: { run_id: 'r1', node_id: 'a', outputs: { text: long, list: [1, 2] }, timestamp: '2026-11-12T10:00:02.000Z' } });
+    send({ type: 'node_complete', data: { run_id: 'r1', node_id: 'b', outputs: many } });
+    send({ type: 'node_skip', data: { run_id: 'r1', node_id: 'c', reason: 'skipped_cancelled' } });
+    const run = getRuns()[0];
+    expect(run.node_outputs.a).toEqual({ text: 'x'.repeat(2000), list: '[1,2]' });
+    expect(Object.keys(run.node_outputs.b)).toHaveLength(12);
+    expect(run.node_statuses[0]).toMatchObject({ started_at: '2026-11-12T10:00:00.000Z', ended_at: '2026-11-12T10:00:02.000Z' });
+    expect(run.node_statuses[2]).toMatchObject({ node_id: 'c', status: 'skipped', skip_reason: 'upstream-failed' });
   });
 
   it('merges a preview into the run and keeps earlier previews', () => {
@@ -223,5 +274,71 @@ describe('reconnect', () => {
     }));
     expect(mocks.apiGet).toHaveBeenCalledTimes(1);
     expect(mocks.apiGet).toHaveBeenCalledWith('/api/runs/finished');
+  });
+
+  it('turns the progress toast of a run that failed while the socket was down into its outcome', async () => {
+    setRuns([record({ run_id: 'long', workflow_name: 'Calc', status: 'running', execution_plan: ['upper', 'math'] })]);
+    renderHook(() => useWorkflowMessages());
+    connectEvents(() => 'ws://host/ws');
+    FakeWebSocket.latest().open();
+    runFeedback.onSubmitted('long', 'Calc');
+    FakeWebSocket.latest().send({ type: 'queue_start', data: { run_id: 'long' } });
+    FakeWebSocket.latest().send({ type: 'node_start', data: { run_id: 'long', node_id: 'upper', progress: '1/2' } });
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(runToast('long')).toMatchObject({ tone: 'loading', title: 'Running Calc · 1 of 2 · upper' });
+
+    mocks.apiGet.mockResolvedValue({
+      run_id: 'long', status: 'failed', finished_at: 1_762_905_600, execution_plan: ['upper', 'math'],
+      node_statuses: [
+        { node_id: 'upper', status: 'completed' },
+        { node_id: 'math', status: 'failed', error: 'Execution failed for math: Division by zero' },
+      ],
+    });
+    FakeWebSocket.latest().drop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    FakeWebSocket.latest().open();
+
+    await vi.waitFor(() => expect(runToast('long')).toMatchObject({ tone: 'error', title: 'math failed: Division by zero', expiresAt: null }));
+    expect(getNotificationsSnapshot().filter(item => item.id.startsWith('run:'))).toHaveLength(1);
+    expect(runFeedback.phaseOf('long')).toBe('failed');
+  });
+
+  it('ends the starting toast of a run that finished while the socket was down', async () => {
+    setRuns([record({ run_id: 'offline', workflow_name: 'Strings', status: 'pending' })]);
+    renderHook(() => useWorkflowMessages());
+    connectEvents(() => 'ws://host/ws');
+    FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send({ type: 'connected', data: {} });
+    FakeWebSocket.latest().drop();
+    runFeedback.onSubmitted('offline', 'Strings');
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(runToast('offline')).toMatchObject({ tone: 'loading', title: 'Starting Strings' });
+
+    mocks.apiGet.mockResolvedValue({ run_id: 'offline', status: 'completed', node_statuses: [], execution_plan: [] });
+    FakeWebSocket.latest().open();
+
+    await vi.waitFor(() => expect(runToast('offline')).toMatchObject({ tone: 'success', message: 'Strings' }));
+    expect(runToast('offline')?.title).toMatch(/^Finished in /);
+    expect(getNotificationsSnapshot().filter(item => item.id.startsWith('run:'))).toHaveLength(1);
+  });
+
+  it('gives the run error of a missed failure that names no node', async () => {
+    setRuns([record({ run_id: 'crashed', workflow_name: 'Calc', status: 'running' })]);
+    renderHook(() => useWorkflowMessages());
+    connectEvents(() => 'ws://host/ws');
+    FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send({ type: 'connected', data: {} });
+    runFeedback.onSubmitted('crashed', 'Calc');
+    FakeWebSocket.latest().send({ type: 'queue_start', data: { run_id: 'crashed' } });
+    mocks.apiGet.mockResolvedValue({
+      run_id: 'crashed', status: 'failed', node_statuses: [], execution_plan: [],
+      result: { status: 'failed', error: 'Executor crashed\nTraceback' },
+    });
+    FakeWebSocket.latest().drop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    FakeWebSocket.latest().open();
+
+    await vi.waitFor(() => expect(runToast('crashed')).toMatchObject({ tone: 'error', title: 'Calc failed: Executor crashed' }));
+    expect(getNotificationsSnapshot().filter(item => item.id.startsWith('run:'))).toHaveLength(1);
   });
 });
