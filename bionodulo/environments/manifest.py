@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from bionodulo.core.paths import safe_segment
 from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
 from bionodulo.environments.constants import (
     EXECUTABLE_TO_CONDA_PACKAGE,
@@ -215,8 +216,13 @@ def get_environment_plan_id(plan: WorkflowEnvironmentPlan) -> str:
 
 
 def get_env_dir(env_id: str, workspace_dir: str | Path) -> Path:
-    """Return the directory for a given environment ID."""
-    return Path(workspace_dir) / "envs" / env_id
+    """Return the directory for a given environment ID.
+
+    Raises ValueError when *env_id* is not a single safe path segment. The
+    result is deliberately not resolved, so a symlinked or junctioned
+    ``envs/`` directory keeps working.
+    """
+    return Path(workspace_dir) / "envs" / safe_segment(env_id)
 
 
 def _workflow_nodes(workflow: dict[str, Any]) -> list[Any]:

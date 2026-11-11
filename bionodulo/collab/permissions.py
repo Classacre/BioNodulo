@@ -68,6 +68,8 @@ class PermissionChecker:
                 self._cache = raw.get("permissions", {})
             except (json.JSONDecodeError, OSError) as exc:
                 logger.warning("Could not load permission cache: %s", exc)
+        if store is not None and self._cache:
+            self._drop_roles_without_share()
         for workflow_id, users in self._cache.items():
             for user_id, role in users.items():
                 self._sync_role(workflow_id, user_id, role)
@@ -178,6 +180,26 @@ class PermissionChecker:
     # ------------------------------------------------------------------
     # Persistence helpers
     # ------------------------------------------------------------------
+
+    def _drop_roles_without_share(self) -> None:
+        """Make the durable share store authoritative over the fallback file.
+
+        Every grant writes a share row, so a cached role without one is a
+        revoked share: older versions deleted the row before revoking and left
+        the role behind in the file.
+        """
+        reconciled: dict[str, dict[str, str]] = {}
+        changed = False
+        for workflow_id, users in self._cache.items():
+            for user_id, role in users.items():
+                stored = self._store.get_user_role(workflow_id, user_id)
+                if stored:
+                    reconciled.setdefault(workflow_id, {})[user_id] = stored
+                if stored != role:
+                    changed = True
+        self._cache = reconciled
+        if changed:
+            self._persist_cache()
 
     def _persist_cache(self) -> None:
         if self._fallback_file is None:
