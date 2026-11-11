@@ -23,23 +23,39 @@ from bionodulo.core.workspace import resolve_workspace_root
 logger = logging.getLogger(__name__)
 
 
+# Both store paths are resolved on first use and then kept, so both stores
+# read the same workspace for the life of the process, and importing this
+# module touches no file system.
+_YSTORE_DB_PATH: Path | None = None
+_LEGACY_DB_PATH: Path | None = None
+
+
 def _ystore_db_path() -> Path:
     """Resolve the pycrdt-store SQLite database path."""
-    path = resolve_workspace_root() / "crdt_ystore.db"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+    global _YSTORE_DB_PATH
+    if _YSTORE_DB_PATH is None:
+        path = resolve_workspace_root() / "crdt_ystore.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _YSTORE_DB_PATH = path
+    return _YSTORE_DB_PATH
+
+
+def _legacy_db_path() -> Path:
+    global _LEGACY_DB_PATH
+    if _LEGACY_DB_PATH is None:
+        _LEGACY_DB_PATH = resolve_workspace_root() / "crdt_docs.db"
+    return _LEGACY_DB_PATH
 
 
 class BioNoduloSQLiteYStore(SQLiteYStore):
     """pycrdt-store SQLite backend scoped to BioNodulo's workspace."""
 
-    db_path = str(_ystore_db_path())
+    def __init__(self, path: str, *args: Any, **kwargs: Any) -> None:
+        super().__init__(path, *args, **kwargs)
+        self.db_path = str(_ystore_db_path())
+
 
 CRDT_TOP_LEVEL_MAPS = ("meta", "nodes", "edges", "groups", "viewport")
-
-# Resolved once, like the ystore path above, so both stores read the same
-# workspace for the life of the process.
-_LEGACY_DB_PATH = resolve_workspace_root() / "crdt_docs.db"
 
 
 def _jsonable_crdt_value(value: Any) -> Any:
@@ -130,7 +146,7 @@ def _load_doc_from_legacy_sqlite(workflow_id: str) -> pycrdt.Doc | None:
     The file is opened read-only and never created: an install that never had
     it has nothing to load.
     """
-    path = _LEGACY_DB_PATH
+    path = _legacy_db_path()
     if not path.is_file():
         return None
     try:

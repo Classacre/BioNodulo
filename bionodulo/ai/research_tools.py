@@ -28,12 +28,15 @@ import logging
 import re
 import time
 import xml.etree.ElementTree as ET
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import httpx
 
-from bionodulo.ai.tools import ToolContext, ToolDefinition, ToolParameter
+from bionodulo.ai.tool_types import ToolDefinition, ToolParameter
+
+if TYPE_CHECKING:
+    from bionodulo.ai.tools import ToolContext
 
 logger = logging.getLogger(__name__)
 

@@ -12,17 +12,18 @@ operator opts in.
 from __future__ import annotations
 
 import ipaddress
-import os
 import socket
 from typing import TYPE_CHECKING, Any, Callable, Coroutine
 from urllib.parse import urlparse
+
+from bionodulo.core.config import env_flag
 
 if TYPE_CHECKING:
     import httpx
 
 
 def _private_egress_allowed() -> bool:
-    return os.environ.get("BIONODULO_ALLOW_PRIVATE_EGRESS", "").strip().lower() in {"1", "true", "yes", "on"}
+    return env_flag("BIONODULO_ALLOW_PRIVATE_EGRESS")
 
 
 def _ip_is_blocked(ip: str, allow_private: bool) -> bool:

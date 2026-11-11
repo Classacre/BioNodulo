@@ -4,18 +4,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 
-from bionodulo.collab.audit import AuditLogger
-from bionodulo.collab.models import CollabStore
-from bionodulo.collab.permissions import PermissionChecker
-from bionodulo.collab.presence import PresenceManager
-from bionodulo.collab.rate_limiter import RateLimiter
-from bionodulo.collab.templates import TemplateManager
 from bionodulo.core.workspace import resolve_workspace_root
-from bionodulo.manager.installer import DependencyInstaller
+
+# The collaboration stores pull in sqlalchemy, casbin and pycrdt. They are
+# imported where they are first built, so the shared editor, which never
+# builds them, never loads them.
+if TYPE_CHECKING:
+    from bionodulo.collab.audit import AuditLogger
+    from bionodulo.collab.models import CollabStore
+    from bionodulo.collab.permissions import PermissionChecker
+    from bionodulo.collab.presence import PresenceManager
+    from bionodulo.collab.rate_limiter import RateLimiter
+    from bionodulo.collab.templates import TemplateManager
+    from bionodulo.manager.installer import DependencyInstaller
 
 
 @dataclass(frozen=True)
@@ -61,6 +66,8 @@ class AppState:
     def collab_store(self) -> CollabStore:
         store = getattr(self.state, "collab_store", None)
         if store is None:
+            from bionodulo.collab.models import CollabStore
+
             db_path = self.workspace_root / "collab.db"
             db_path.parent.mkdir(parents=True, exist_ok=True)
             store = CollabStore(str(db_path))
@@ -71,6 +78,8 @@ class AppState:
     def permission_checker(self) -> PermissionChecker:
         checker = getattr(self.state, "permission_checker", None)
         if checker is None:
+            from bionodulo.collab.permissions import PermissionChecker
+
             checker = PermissionChecker(
                 store=self.collab_store,
                 fallback_file=self.workspace_root / "permissions.json",
@@ -82,6 +91,8 @@ class AppState:
     def audit_logger(self) -> AuditLogger:
         audit = getattr(self.state, "audit_logger", None)
         if audit is None:
+            from bionodulo.collab.audit import AuditLogger
+
             db_path = self.workspace_root / "audit.db"
             db_path.parent.mkdir(parents=True, exist_ok=True)
             audit = AuditLogger(str(db_path))
@@ -92,6 +103,8 @@ class AppState:
     def template_manager(self) -> TemplateManager:
         manager = getattr(self.state, "template_manager", None)
         if manager is None:
+            from bionodulo.collab.templates import TemplateManager
+
             db_path = self.workspace_root / "collab.db"
             db_path.parent.mkdir(parents=True, exist_ok=True)
             manager = TemplateManager(str(db_path))
@@ -102,6 +115,8 @@ class AppState:
     def rate_limiter(self) -> RateLimiter:
         limiter = getattr(self.state, "rate_limiter", None)
         if limiter is None:
+            from bionodulo.collab.rate_limiter import RateLimiter
+
             limiter = RateLimiter()
             self.state.rate_limiter = limiter
         return limiter
@@ -110,6 +125,8 @@ class AppState:
     def presence_manager(self) -> PresenceManager:
         manager = getattr(self.state, "presence_manager", None)
         if manager is None:
+            from bionodulo.collab.presence import PresenceManager
+
             manager = PresenceManager()
             self.state.presence_manager = manager
         return manager
@@ -118,6 +135,8 @@ class AppState:
     def dependency_installer(self) -> DependencyInstaller:
         installer = getattr(self.state, "dependency_installer", None)
         if installer is None:
+            from bionodulo.manager.installer import DependencyInstaller
+
             installer = DependencyInstaller()
             self.state.dependency_installer = installer
         return installer
