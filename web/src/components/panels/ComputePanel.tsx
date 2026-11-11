@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
-import { cloudConfigAtom, computeAutoAtom, computeSpecAtom } from '../../state/appAtoms';
+import { cloudAccountAtom, cloudConfigAtom, computeAutoAtom, computeSpecAtom } from '../../state/appAtoms';
 import {
   GPU_MAX_COUNT,
   capsForPlanName,
@@ -44,9 +44,12 @@ interface ComputePanelProps {
 export default function ComputePanel({ onClose, nodes, edges, objectInfo }: ComputePanelProps) {
   const { t } = useTranslation();
   const cloudConfig = useAtomValue(cloudConfigAtom);
+  const cloudAccount = useAtomValue(cloudAccountAtom);
   const [spec, setSpec] = useAtom(computeSpecAtom);
   const [auto, setAuto] = useAtom(computeAutoAtom);
-  const plan = cloudConfig?.plan ?? null;
+  // The team's plan from the billing API; /api/config carries one only when an
+  // orchestrator launched this instance with a plan.
+  const plan = cloudAccount?.plan ?? cloudConfig?.plan ?? null;
   const accountUrl = cloudConfig?.accountUrl ?? null;
 
   const caps = useMemo(() => capsForPlanName(plan), [plan]);

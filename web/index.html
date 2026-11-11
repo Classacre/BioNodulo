@@ -98,6 +98,23 @@
         min-height: 16px;
         letter-spacing: 0.01em;
       }
+      .bn-boot-reload {
+        padding: 7px 18px;
+        border: 0;
+        border-radius: 8px;
+        background: #0d9488;
+        color: #ffffff;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .bn-boot-reload:hover { background: #0f766e; }
+      .bn-boot-reload:focus-visible { outline: 2px solid #8fb7ff; outline-offset: 2px; }
+      #bn-boot.bn-boot-failed .bn-boot-bar { display: none; }
+      #bn-boot.bn-boot-failed .bn-boot-status { opacity: 0.9; max-width: 320px; text-align: center; }
+      #bn-boot.bn-boot-failed .bn-edge,
+      #bn-boot.bn-boot-failed .bn-node { animation: none; stroke-dashoffset: 0; opacity: 0.45; }
       @media (prefers-reduced-motion: reduce) {
         .bn-boot-logo .bn-edge,
         .bn-boot-logo .bn-node,
@@ -121,6 +138,7 @@
       <div class="bn-boot-title">BioNodulo<small>%APP_VERSION%</small></div>
       <div class="bn-boot-bar bn-indeterminate"><div class="bn-boot-fill"></div></div>
       <div class="bn-boot-status">Starting up…</div>
+      <button type="button" class="bn-boot-reload" hidden>Reload</button>
     </div>
     <script>
       // Minimal boot-loader API the app drives as it initializes. Kept tiny and
@@ -130,7 +148,10 @@
         var bar = el && el.querySelector('.bn-boot-bar');
         var fill = el && el.querySelector('.bn-boot-fill');
         var status = el && el.querySelector('.bn-boot-status');
+        var reload = el && el.querySelector('.bn-boot-reload');
         var pct = 0;
+        var failed = false;
+        if (reload) reload.addEventListener('click', function () { window.location.reload(); });
         window.__bnLoader = {
           setProgress: function (value, label) {
             if (!el) return;
@@ -142,6 +163,8 @@
             }
             if (label && status) status.textContent = label;
           },
+          // Also clears the failure state: an interface that arrives after the
+          // safety-net timeout gave up must not stay hidden behind it.
           done: function () {
             if (!el || el.classList.contains('bn-boot-hide')) return;
             this.setProgress(100);
@@ -150,11 +173,26 @@
               if (el && el.parentNode) el.parentNode.removeChild(el);
             }, 500);
           },
+          // The interface could not load: stop the animation and offer Reload
+          // instead of spinning forever.
+          fail: function () {
+            if (!el || failed || el.classList.contains('bn-boot-hide')) return;
+            failed = true;
+            el.classList.add('bn-boot-failed');
+            el.setAttribute('role', 'alert');
+            if (status) status.textContent = 'BioNodulo could not start. Check your connection, then reload.';
+            if (reload) { reload.hidden = false; reload.focus(); }
+          },
         };
-        // Safety net: never leave the loader stuck forever if the app fails to
-        // signal readiness.
+        // Safety net: never leave the loader up forever. An interface that
+        // rendered but is still waiting for data is shown as it is; one that
+        // never rendered gets the failure state.
         window.setTimeout(function () {
-          if (window.__bnLoader) window.__bnLoader.done();
+          var loader = window.__bnLoader;
+          var root = document.getElementById('root');
+          if (!loader) return;
+          if (root && root.hasChildNodes()) loader.done();
+          else loader.fail();
         }, 30000);
       })();
     </script>

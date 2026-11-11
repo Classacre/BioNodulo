@@ -3,23 +3,32 @@ import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { isUntitledWorkflowName } from '../../utils/workflowNaming';
 
+export interface WorkflowTab {
+  id: string;
+  name: string;
+  /** Unsaved changes; rendered with a small dot. */
+  dirty: boolean;
+}
+
 interface WorkflowTabsProps {
-  tabs: string[];
+  tabs: readonly WorkflowTab[];
   active: number;
   onChange: (index: number) => void;
   onClose: (index: number) => void;
+  /** Close several tabs at once (to the left, to the right, others). */
+  onCloseMany: (ids: string[]) => void;
   onAdd: () => void;
   onRename?: (index: number, name: string) => void;
   onDuplicate?: (index: number) => void;
   onReorder?: (from: number, to: number) => void;
-  /** Indices whose workflow has unsaved changes; rendered with a small dot. */
-  dirtyIndices?: ReadonlySet<number>;
 }
 
-export default function WorkflowTabs({ tabs, active, onChange, onClose, onAdd, onRename, onDuplicate, onReorder, dirtyIndices }: WorkflowTabsProps) {
+export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onRename, onDuplicate, onReorder }: WorkflowTabsProps) {
   const { t } = useTranslation();
-  const [menu, setMenu] = useState<{ x: number; y: number; index: number } | null>(null);
-  const [renaming, setRenaming] = useState<{ index: number; name: string } | null>(null);
+  // Menu and rename target are held by tab id: indices shift when tabs close,
+  // reorder, or arrive from a cloud restore while the menu is open.
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const renameRef = useRef<HTMLInputElement>(null);
@@ -71,11 +80,18 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onAdd, o
   }, [menu]);
 
   const handleRenameSubmit = () => {
-    if (renaming && onRename) {
+    const index = renaming ? tabs.findIndex(tab => tab.id === renaming.id) : -1;
+    if (renaming && onRename && index >= 0) {
       const name = renaming.name.trim();
-      if (name) onRename(renaming.index, name);
+      if (name) onRename(index, name);
     }
     setRenaming(null);
+  };
+
+  const menuIndex = menu ? tabs.findIndex(tab => tab.id === menu.id) : -1;
+  const closeMany = (ids: string[]) => {
+    setMenu(null);
+    if (ids.length) onCloseMany(ids);
   };
 
   const handleDragStart = (e: React.DragEvent, index: number) => {
@@ -127,9 +143,9 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onAdd, o
           <Icon name="chevronLeft" size={14} />
         </button>
       )}
-      {tabs.map((name, i) => (
+      {tabs.map((tab, i) => (
         <button
-          key={i}
+          key={tab.id}
           ref={el => { tabRefs.current[i] = el; }}
           className={`wf-tab ${i === active ? 'active' : ''} ${dragOverIndex === i ? 'drag-over' : ''}`}
           draggable={!!onReorder}
@@ -139,30 +155,30 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onAdd, o
           onDragEnd={handleDragEnd}
           onClick={() => onChange(i)}
           onMouseDown={e => { if (e.button === 1) { e.preventDefault(); onClose(i); } }}
-          onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, index: i }); }}
+          onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: tab.id }); }}
           style={{ opacity: dragIndex === i ? 0.4 : 1 }}
         >
-          {renaming?.index === i ? (
+          {renaming && renaming.id === tab.id ? (
             <input
               ref={renameRef}
               className="text-input"
               style={{ width: 120, fontSize: 12, padding: '2px 6px' }}
               value={renaming.name}
-              onChange={e => setRenaming({ index: i, name: e.target.value })}
+              onChange={e => setRenaming({ id: tab.id, name: e.target.value })}
               onBlur={handleRenameSubmit}
               onKeyDown={e => { if (e.key === 'Enter') handleRenameSubmit(); if (e.key === 'Escape') setRenaming(null); }}
               onClick={e => e.stopPropagation()}
             />
           ) : (
-            <span onDoubleClick={() => setRenaming({ index: i, name: displayName(name) })}>
-              {dirtyIndices?.has(i) && (
+            <span onDoubleClick={() => setRenaming({ id: tab.id, name: displayName(tab.name) })}>
+              {tab.dirty && (
                 <span
                   className="wf-tab-dirty"
                   aria-label={t('dialogs.unsavedChangesTitle')}
                   title={t('dialogs.unsavedChangesTitle')}
                 />
               )}
-              {displayName(name)}
+              {displayName(tab.name)}
             </span>
           )}
           {tabs.length > 1 && (
@@ -187,16 +203,16 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onAdd, o
         </button>
       )}
 
-      {menu && (
+      {menu && menuIndex >= 0 && (
         <div className="tab-context-menu context-menu" style={{ left: menu.x, top: menu.y, position: 'fixed', zIndex: 300 }}>
           <div className="context-menu-body">
-            <div className="context-menu-item" onClick={() => { setRenaming({ index: menu.index, name: displayName(tabs[menu.index] || '') }); setMenu(null); }}>{t('workflowTabs.rename')}</div>
-            {onDuplicate && <div className="context-menu-item" onClick={() => { onDuplicate(menu.index); setMenu(null); }}>{t('common.duplicate')}</div>}
+            <div className="context-menu-item" onClick={() => { setRenaming({ id: menu.id, name: displayName(tabs[menuIndex].name) }); setMenu(null); }}>{t('workflowTabs.rename')}</div>
+            {onDuplicate && <div className="context-menu-item" onClick={() => { onDuplicate(menuIndex); setMenu(null); }}>{t('common.duplicate')}</div>}
             <div className="context-menu-sep" />
-            <div className="context-menu-item" onClick={() => { onClose(menu.index); setMenu(null); }}>{t('topbar.closeTab')}</div>
-            <div className="context-menu-item" onClick={() => { tabs.forEach((_, i) => { if (i < menu.index) onClose(i); }); setMenu(null); }}>{t('workflowTabs.closeTabsLeft')}</div>
-            <div className="context-menu-item" onClick={() => { for (let i = tabs.length - 1; i > menu.index; i--) onClose(i); setMenu(null); }}>{t('workflowTabs.closeTabsRight')}</div>
-            <div className="context-menu-item" onClick={() => { tabs.forEach((_, i) => { if (i !== menu.index) onClose(i > menu.index ? i - 1 : i); }); setMenu(null); }}>{t('topbar.closeOtherTabs')}</div>
+            <div className="context-menu-item" onClick={() => { onClose(menuIndex); setMenu(null); }}>{t('topbar.closeTab')}</div>
+            <div className="context-menu-item" onClick={() => closeMany(tabs.slice(0, menuIndex).map(tab => tab.id))}>{t('workflowTabs.closeTabsLeft')}</div>
+            <div className="context-menu-item" onClick={() => closeMany(tabs.slice(menuIndex + 1).map(tab => tab.id))}>{t('workflowTabs.closeTabsRight')}</div>
+            <div className="context-menu-item" onClick={() => closeMany(tabs.filter(tab => tab.id !== menu.id).map(tab => tab.id))}>{t('topbar.closeOtherTabs')}</div>
           </div>
         </div>
       )}

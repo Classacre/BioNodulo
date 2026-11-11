@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { useNodeSearch } from '../utils/nodeSearch';
+import { useNodeSearch, useNodeUsageStats, useRecentNodes } from '../utils/nodeSearch';
 import type { NodeMetadata, ObjectInfo } from '../types';
 
 function meta(id: string, display_name: string, opts: {
@@ -48,5 +48,30 @@ describe('useNodeSearch', () => {
     const { result } = renderHook(() => useNodeSearch(info, 'qc', 'FASTQ'));
     const first = result.current[0]?.meta.id;
     expect(first).toBe('fastqc');
+  });
+});
+
+describe('node history before the registry loads', () => {
+  afterEach(() => localStorage.clear());
+
+  it('keeps recents and most-used while object_info is still empty, then prunes removed nodes', () => {
+    localStorage.setItem('bionodulo.recentNodes', JSON.stringify(['bwa', 'retired_tool', 'fastqc']));
+    localStorage.setItem('bionodulo.nodeUsageStats', JSON.stringify({
+      bwa: { count: 3, lastUsedAt: 2 }, retired_tool: { count: 9, lastUsedAt: 1 },
+    }));
+    const { result, rerender } = renderHook(({ objectInfo }) => ({
+      recent: useRecentNodes(objectInfo),
+      usage: useNodeUsageStats(objectInfo),
+    }), { initialProps: { objectInfo: {} as ObjectInfo } });
+
+    expect(JSON.parse(localStorage.getItem('bionodulo.recentNodes')!)).toEqual(['bwa', 'retired_tool', 'fastqc']);
+    expect(Object.keys(JSON.parse(localStorage.getItem('bionodulo.nodeUsageStats')!))).toEqual(['bwa', 'retired_tool']);
+
+    rerender({ objectInfo: info });
+
+    expect(result.current.recent.recentNodes.map(node => node.id)).toEqual(['bwa', 'fastqc']);
+    expect(result.current.usage.frequentNodes.map(entry => entry.meta.id)).toEqual(['bwa']);
+    expect(JSON.parse(localStorage.getItem('bionodulo.recentNodes')!)).toEqual(['bwa', 'fastqc']);
+    expect(Object.keys(JSON.parse(localStorage.getItem('bionodulo.nodeUsageStats')!))).toEqual(['bwa']);
   });
 });

@@ -20,6 +20,8 @@ export interface Transfer {
   error?: string;
   /** Cloud object key once an upload finishes. */
   key?: string;
+  /** One line about what the transfer leaves out, shown under its progress. */
+  note?: string;
 }
 
 /** Active + recently finished transfers (newest last). */

@@ -87,3 +87,36 @@ test('does not poll host-only endpoints in editor mode', async ({ editorHost, pa
   await page.waitForTimeout(5000);
   expect(hostCalls, `unexpected host-only polls: ${hostCalls.join(', ')}`).toHaveLength(0);
 });
+
+test('runs a workflow in the cloud editor while the local cache setting is off', async ({ editorHost, page }) => {
+  const row = {
+    id: 'wf-cache-off', name: 'Cache off workflow', description: '', updatedAt: '2026-10-14T00:00:00Z',
+    definition: { version: '2.0', app: 'bionodulo', nodes: [{
+      id: 'reads', type: 'input_file', position: [0, 0], params: { file: 'https://example.test/data.tsv' },
+    }], edges: [], groups: [], outputs: {}, parameters: [] },
+  };
+  const submissions: unknown[] = [];
+  editorHost.api({
+    '/workflows': { success: true, data: [row] },
+    '/workflows/wf-cache-off': { success: true, data: row },
+    '/runs': request => {
+      if (request.method() !== 'POST') return { success: true, data: [] };
+      submissions.push(request.postDataJSON());
+      return { success: true, data: { runId: 'run-cache-off' } };
+    },
+  });
+  // The cache switch is a local-host setting; the cloud runner has none.
+  editorHost.beforeLoad(target => target.addInitScript(() => {
+    const settings = JSON.parse(localStorage.getItem('bionodulo.settings') || '{}');
+    localStorage.setItem('bionodulo.settings', JSON.stringify({ ...settings, 'bionodulo.cacheEnabled': false }));
+  }));
+
+  await editorHost.open();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('bionodulo.settings') || '{}')['bionodulo.cacheEnabled'])).toBe(false);
+  await expect(page.locator('.workflow-tabs .wf-tab.active')).toContainText('Cache off workflow');
+  await page.getByRole('button', { name: /^Run workflow/ }).click();
+
+  await expect.poll(() => submissions.length).toBe(1);
+  expect(submissions[0]).toMatchObject({ workflowId: 'wf-cache-off' });
+  await expect(page.getByText(/do not yet support/)).toHaveCount(0);
+});

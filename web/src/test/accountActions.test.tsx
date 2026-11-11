@@ -22,7 +22,6 @@ vi.mock('../hooks/cloud/useDesktopAuth', () => ({
 vi.mock('../api/website', async importOriginal => ({
   ...await importOriginal<typeof import('../api/website')>(),
   getCurrentUser: vi.fn().mockResolvedValue(null),
-  getCloudCredits: vi.fn().mockResolvedValue(null),
 }));
 
 const signedOutClerk: UseClerkAuthResult = { clerkEnabled: false, clerkSignedIn: false, openSignIn: vi.fn(), signOut: vi.fn() };

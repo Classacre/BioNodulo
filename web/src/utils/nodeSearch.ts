@@ -135,7 +135,10 @@ export function useRecentNodes(
   const [recentIds, setRecentIds] = useState<string[]>(() => readRecentNodeIds(storageKey, limit));
   const availableIds = useMemo(() => new Set(Object.keys(objectInfo)), [objectInfo]);
 
+  // Drop nodes that left the registry. An empty registry means it has not
+  // loaded (or failed to): pruning against it would wipe the whole history.
   useEffect(() => {
+    if (availableIds.size === 0) return;
     setRecentIds(prev => {
       const next = prev.filter(id => availableIds.has(id)).slice(0, limit);
       if (next.length === prev.length && next.every((id, idx) => id === prev[idx])) return prev;
@@ -228,8 +231,10 @@ export function useNodeUsageStats(
 ) {
   const [stats, setStats] = useState<StoredStats>(() => readUsageStats(storageKey));
 
-  // Prune entries for nodes that no longer exist in the registry.
+  // Prune entries for nodes that no longer exist in the registry, once it has
+  // loaded; see useRecentNodes.
   useEffect(() => {
+    if (Object.keys(objectInfo).length === 0) return;
     setStats(prev => {
       let changed = false;
       const next: StoredStats = {};
