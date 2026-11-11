@@ -9,7 +9,8 @@ vi.mock('../hooks/workflow', () => ({
 }));
 
 const workflow: Workflow = {
-  version: '2.0', app: 'BioNodulo', name: 'Flow', description: '', nodes: [], edges: [], groups: [], outputs: {},
+  id: 'flow', version: '2.0', app: 'BioNodulo', name: 'Flow', description: '',
+  nodes: [{ id: 'n0', type: 'fastqc', position: [0, 0], params: {} }], edges: [], groups: [], outputs: {},
 };
 
 function hostStatus(missing: string[]): HostStatus {
@@ -38,17 +39,29 @@ function report(executables: string[], envId = 'env-1'): ResolveReport {
   };
 }
 
-function renderStack(host: HostStatus | null, deps: ResolveReport | null) {
-  return render(
+function flow(id: string, nodeCount = 1): Workflow {
+  return {
+    ...workflow,
+    id,
+    nodes: Array.from({ length: nodeCount }, (_, i) => ({ id: `n${i}`, type: 'fastqc', position: [0, 0] as [number, number], params: {} })),
+  };
+}
+
+function stack(host: HostStatus | null, deps: ResolveReport | null, open: Workflow = workflow) {
+  return (
     <BannerStack
       hostStatus={host}
       resolveReport={deps}
-      workflow={workflow}
+      workflow={open}
       onOpenConsole={() => undefined}
       onRecheckHost={() => undefined}
       onResolve={() => undefined}
-    />,
+    />
   );
+}
+
+function renderStack(host: HostStatus | null, deps: ResolveReport | null, open: Workflow = workflow) {
+  return render(stack(host, deps, open));
 }
 
 const hostTitle = 'Host prerequisite missing:';
@@ -95,19 +108,79 @@ describe('BannerStack', () => {
   });
 
   it('brings a dismissed banner back when what it reports changes', () => {
+    const view = renderStack(hostStatus(['pixi']), report(['fastqc']));
+    for (const button of screen.getAllByRole('button', { name: 'Dismiss' })) fireEvent.click(button);
+    expect(screen.queryByText(hostTitle)).not.toBeInTheDocument();
+    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
+
+    view.rerender(stack(hostStatus(['pixi']), report(['fastqc'])));
+    expect(screen.queryByText(hostTitle)).not.toBeInTheDocument();
+    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
+
+    view.rerender(stack(hostStatus(['pixi', 'bwrap']), report(['fastqc', 'multiqc'])));
+    expect(screen.getByText(hostTitle)).toBeInTheDocument();
+    expect(screen.getByText(depsTitle)).toBeInTheDocument();
+
+    for (const button of screen.getAllByRole('button', { name: 'Dismiss' })) fireEvent.click(button);
+    view.rerender(stack(null, report(['fastqc', 'multiqc'], 'env-2')));
+    expect(screen.getByText(depsTitle)).toBeInTheDocument();
+  });
+
+  it('keeps a dependency dismissal to the workflow it was made in', () => {
+    const view = renderStack(null, report(['fastqc']), flow('a'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
+
+    // Workflow b reports the same missing tool in the same environment.
+    view.rerender(stack(null, report(['fastqc']), flow('b')));
+    expect(screen.getByText(depsTitle)).toBeInTheDocument();
+
+    view.rerender(stack(null, report(['fastqc']), flow('a')));
+    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
+  });
+
+  it('shows the dependency banner again when the problem clears and comes back', () => {
+    const view = renderStack(null, report(['fastqc']), flow('a'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+    // Unknown is not cleared: while the next check runs, the dismissal holds.
+    view.rerender(stack(null, null, flow('a')));
+    view.rerender(stack(null, report(['fastqc']), flow('a')));
+    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
+
+    view.rerender(stack(null, { ...report([]), has_issues: false }, flow('a')));
+    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
+    view.rerender(stack(null, report(['fastqc']), flow('a')));
+    expect(screen.getByText(depsTitle)).toBeInTheDocument();
+
+    // Removing every node clears it too.
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    view.rerender(stack(null, null, flow('a', 0)));
+    view.rerender(stack(null, report(['fastqc']), flow('a')));
+    expect(screen.getByText(depsTitle)).toBeInTheDocument();
+  });
+
+  it('does not let a clean report left over from the previous tab clear another workflow', () => {
+    const clean = { ...report([]), has_issues: false };
+    const view = renderStack(null, report(['fastqc']), flow('b'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    view.rerender(stack(null, clean, flow('a')));
+
+    // Switching to b: for one render the report is still a's.
+    view.rerender(stack(null, clean, flow('b')));
+    view.rerender(stack(null, null, flow('b')));
+    view.rerender(stack(null, report(['fastqc']), flow('b')));
+    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
+  });
+
+  it('keeps dependency dismissals out of storage and out of the next session', () => {
     const first = renderStack(null, report(['fastqc']));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
+    expect(localStorage.getItem(BANNER_DISMISSED_KEY)).toBeNull();
     first.unmount();
 
-    const again = renderStack(null, report(['fastqc']));
-    expect(screen.queryByText(depsTitle)).not.toBeInTheDocument();
-    again.unmount();
-
-    const other = renderStack(null, report(['fastqc', 'multiqc']));
-    expect(screen.getByText(depsTitle)).toBeInTheDocument();
-    other.unmount();
-
-    renderStack(null, report(['fastqc'], 'env-2'));
+    renderStack(null, report(['fastqc']));
     expect(screen.getByText(depsTitle)).toBeInTheDocument();
   });
 

@@ -49,6 +49,8 @@ SYNC_UPDATE = 2
 # Outside the client's auth close codes, so y-websocket reconnects and the
 # step 1 / step 2 handshake reconciles whatever the server did not apply.
 RATE_LIMIT_CLOSE_CODE = 4429
+# A Yjs v1 update with no structs and an empty delete set.
+_EMPTY_UPDATE = b"\x00\x00"
 
 
 class _UpdateRateLimited(Exception):
@@ -247,10 +249,16 @@ class FastAPIYChannel:
             # read-only client may only request state (step 1).
             if self.read_only and sync_type in {SYNC_STEP2, SYNC_UPDATE}:
                 return False
-            if sync_type == SYNC_UPDATE:
+            # For the same reason a writer's step 2 is a document change: it
+            # spends the update budget and is audited. An honest client sends
+            # one per connection (its reply to the server's step 1), and when
+            # it brings nothing new that step 2 is the empty update, which
+            # changes nothing worth an audit row.
+            if sync_type in {SYNC_STEP2, SYNC_UPDATE}:
                 if not self.rate_limiter.check(self.websocket, "update"):
                     raise _UpdateRateLimited
-                self._audit_update(len(data) - 2)
+                if sync_type == SYNC_UPDATE or payload != _EMPTY_UPDATE:
+                    self._audit_update(len(data) - 2)
             elif sync_type == SYNC_STEP1:
                 if not self.rate_limiter.check(self.websocket, "sync"):
                     return False

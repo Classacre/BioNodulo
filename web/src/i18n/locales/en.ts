@@ -1124,6 +1124,10 @@ const en = {
     noSearchMatches: 'No templates match your search.',
     workflowStepsSummary: '{{category}} workflow: {{steps}}',
     workflowTemplateSummary: '{{category}} workflow template',
+    replaceTitle: 'Replace the open workflow?',
+    replaceSessionMessage: 'Loading "{{template}}" replaces "{{workflow}}" for everyone in this shared session.',
+    replaceCloudMessage: 'Loading "{{template}}" replaces "{{workflow}}" and saves over it in your cloud workspace.',
+    replaceConfirm: 'Replace workflow',
   },
   environment: {
     title: 'Environment',

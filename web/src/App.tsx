@@ -14,6 +14,7 @@ import ErrorBoundary from './components/layout/ErrorBoundary';
 import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/WorkflowCanvas';
 
 import type { TemplateSaveDraft } from './components/panels/TemplatesPanel';
+import { useConfirmTemplateReplace } from './components/panels/templateReplace';
 import { cloudLogStorageKey, useCloudLogStorage, useCloudScopeReset } from './hooks/cloud/useCloudLogStorage';
 import { cloudNodeOutputsAtom } from './state/cloudPreview';
 import { deriveCloudNodeOutputs, latestCloudRunForWorkflow, parseCloudPreviewGraph } from './utils/cloudPreview';
@@ -73,6 +74,7 @@ import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/use
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
 import { useAuth, useCollabPolling, useDeepLinkJoin } from './hooks/collab';
 import { useCollabRoomTarget } from './hooks/collab/useCollabRoomTarget';
+import { useCollabDocSync } from './hooks/collab/useCollabDocSync';
 import { useCloudConfig, useClerkAuth } from './hooks/cloud';
 import { useGlobalShortcut, useKeybindings, useRegisteredCommands } from './hooks/ui';
 import { usePaletteTheme } from './hooks/usePaletteTheme';
@@ -132,7 +134,7 @@ import {
   storedGuestName,
 } from './collab/cloudInvite';
 import {
-  WorkflowYjsBridge, useCollab, workflowToDoc, docToWorkflow,
+  WorkflowYjsBridge, useCollab, workflowToDoc,
   CollabBadge,
   getUserColor, getToken, clearToken, AuthDialog,
 } from './collab';
@@ -777,54 +779,23 @@ export default function App() {
   useEffect(() => { activeWorkflowRef.current = activeWorkflow; }, [activeWorkflow]);
   useEffect(() => { updateWorkflowRef.current = updateWorkflow; }, [updateWorkflow]);
 
-  useEffect(() => {
-    if (!collabDoc || collabConnecting) {
-      bridgeRef.current?.unbind();
-      bridgeRef.current = null;
-      return;
-    }
-    const yNodes = collabDoc.getMap('nodes');
-    const yEdges = collabDoc.getMap('edges');
-    const yGroups = collabDoc.getMap('groups');
-    const yComments = collabDoc.getMap('comments');
-    const remoteHasWorkflow = yNodes.size > 0 || yEdges.size > 0 || yGroups.size > 0 || yComments.size > 0;
-    if (remoteHasWorkflow) {
-      const remoteWorkflow = docToWorkflow(collabDoc);
-      updateWorkflowRef.current(activeIndex, {
-        id: activeWorkflowId,
-        name: remoteWorkflow.name || activeWorkflowRef.current.name,
-        nodes: remoteWorkflow.nodes,
-        edges: remoteWorkflow.edges,
-        groups: remoteWorkflow.groups,
-        parameters: remoteWorkflow.parameters,
-        comments: remoteWorkflow.comments,
-      });
-    } else if (
-      suppressLocalSeedForWorkflowRef.current !== activeWorkflowId
-      && activeWorkflowRef.current.nodes.length > 0
-    ) {
-      workflowToDoc(activeWorkflowRef.current, collabDoc);
-    }
-    if (suppressLocalSeedForWorkflowRef.current === activeWorkflowId) {
-      suppressLocalSeedForWorkflowRef.current = null;
-    }
-    const bridge = new WorkflowYjsBridge(collabDoc, {
-      onNodesChange: (nodes) => updateWorkflowRef.current(activeIndex, { nodes }),
-      onEdgesChange: (edges) => updateWorkflowRef.current(activeIndex, { edges }),
-      onGroupsChange: (groups) => updateWorkflowRef.current(activeIndex, { groups }),
-      onCommentsChange: (comments) => updateWorkflowRef.current(activeIndex, { comments }),
-      getNodes: () => activeWorkflowRef.current.nodes,
-      getEdges: () => activeWorkflowRef.current.edges,
-      getGroups: () => activeWorkflowRef.current.groups,
-      getComments: () => activeWorkflowRef.current.comments ?? [],
-    });
-    bridge.bind();
-    bridgeRef.current = bridge;
-    return () => {
-      bridge.unbind();
-      bridgeRef.current = null;
-    };
-  }, [activeWorkflowId, collabDoc, collabConnecting, activeIndex]);
+  // A shared workflow that fills an empty tab is framed once its nodes have
+  // rendered; the canvas leaves an empty tab at 100 % and never fits on a
+  // local first node.
+  const frameRemoteFill = useCallback(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => canvasRef.current?.fitView()));
+  }, []);
+  useCollabDocSync({
+    doc: collabDoc,
+    connecting: collabConnecting,
+    workflowId: activeWorkflowId,
+    tabIndex: activeIndex,
+    workflowRef: activeWorkflowRef,
+    updateWorkflowRef,
+    suppressLocalSeedForWorkflowRef,
+    bridgeRef,
+    onRemoteFill: frameRemoteFill,
+  });
 
   // Phase 3 collaboration panels — App reads showAI / showComments for shell
   // class toggling.
@@ -2582,11 +2553,18 @@ export default function App() {
     activateConsolePanel(consoleLayout.exclusive, setRunsDrawerOpen, closeConsoleForPanel, true);
   }, [consoleLayout.exclusive, closeConsoleForPanel]);
 
-  const handleLoadTemplate = useCallback(async (template: TemplateInfo) => {
+  const confirmTemplateReplace = useConfirmTemplateReplace({
+    collabSession: collabSessionActive,
+    hostedEditor: editorMode,
+    workflowRef: activeWorkflowRef,
+  });
+  // Resolves false when the user keeps the open workflow, so the gallery stays open.
+  const handleLoadTemplate = useCallback(async (template: TemplateInfo): Promise<boolean> => {
+    if (!await confirmTemplateReplace(template)) return false;
     logTelemetry('template.load', { id: template.id, name: template.name, category: template.category });
     const wf = await fetchTemplateWorkflow(template);
     if (!wf || browserStorageScopeRef.current !== browserStorageOwnership) {
-      return;
+      return true;
     }
     if (collabSessionActive || editorMode) {
       // Keep the SAME workflow id and replace its content. Collab needs this so
@@ -2620,7 +2598,8 @@ export default function App() {
       requestAnimationFrame(() => canvasRef.current?.fitView());
     });
     // Resolve is auto-triggered by the activeWorkflow useEffect
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, editorMode, publishCollabWorkflowSnapshot, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
+    return true;
+  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, confirmTemplateReplace, editorMode, publishCollabWorkflowSnapshot, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
 
   const handleImport = useCallback((wf: Workflow) => {
     if (browserStorageScopeRef.current !== browserStorageOwnership) return;
@@ -3689,7 +3668,7 @@ export default function App() {
       >
         <BannerStack
           hostStatus={!cloudMode && !editorMode && hostStatus && !hostStatus.ready ? hostStatus : null}
-          resolveReport={(!editorMode || getBool('bionodulo.dependencies.promptBeforeInstall')) && resolveReport?.has_issues ? resolveReport : null}
+          resolveReport={!editorMode || getBool('bionodulo.dependencies.promptBeforeInstall') ? resolveReport : null}
           workflow={activeWorkflow}
           onOpenConsole={() => { setConsoleVisible(true); setRailTab('console'); }}
           onRecheckHost={async () => {

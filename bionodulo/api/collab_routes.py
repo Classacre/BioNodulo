@@ -21,6 +21,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from bionodulo.api.app_state import app_state
 from bionodulo.api.collab_dependencies import require_workflow_role
+from bionodulo.api.gates import is_tunnel_request
 from bionodulo.api.schemas import (
     CreateTemplateRequest,
     CreateVersionRequest,
@@ -407,6 +408,9 @@ async def fork_template(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """Fork a template into a new workflow."""
+    if is_tunnel_request(request):
+        # Forking writes a new room document on the host; guests only join rooms.
+        raise HTTPException(status_code=403, detail="Only the host can fork templates")
     manager = _get_template_manager(request)
 
     user_id = token_payload.get("sub", "")

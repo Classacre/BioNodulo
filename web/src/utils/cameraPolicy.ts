@@ -19,3 +19,28 @@ export const DEFAULT_VIEWPORT = { x: 0, y: 0, zoom: 1 } as const;
 export function shouldFitOnOpen(nodeCount: number): boolean {
   return nodeCount > 0;
 }
+
+/**
+ * Frames a shared workflow once, when collaboration fills a tab that opened
+ * with no nodes (joining a room, following someone, opening an invite that
+ * carried no definition). The returned function is told about every remote
+ * change of the node list. A tab that opened with nodes, or has gained some by
+ * the time the room's arrive, and a remote change without nodes leave the
+ * camera alone; the user's own edits never reach it.
+ */
+export function createRemoteFillFit(
+  tabStartsEmpty: boolean,
+  requestFit: () => void,
+): (tabNodeCount: number, remoteNodeCount: number) => void {
+  let armed = tabStartsEmpty;
+  return (tabNodeCount, remoteNodeCount) => {
+    if (!armed) return;
+    if (tabNodeCount > 0) {
+      armed = false;
+      return;
+    }
+    if (remoteNodeCount === 0) return;
+    armed = false;
+    requestFit();
+  };
+}

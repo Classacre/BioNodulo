@@ -1953,6 +1953,15 @@ def _prune_cloud_directory_archives() -> None:
         Path(record["path"]).unlink(missing_ok=True)
 
 
+def _require_json_content_type(request: Request) -> None:
+    # A page on another site can POST a form-encoded or text/plain body without
+    # asking; application/json forces a CORS preflight first. These routes send
+    # workspace files to a URL named in the body, so they take nothing else.
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise HTTPException(status_code=415, detail="Content-Type must be application/json")
+
+
 def _validate_s3_url(url: str) -> None:
     from urllib.parse import urlparse
     p = urlparse(url)
@@ -2061,6 +2070,7 @@ async def cloud_upload(request: Request) -> dict[str, Any]:
     client polls via /workspace/cloud-transfer/{id}.
     """
     settings = _get_settings(request)
+    _require_json_content_type(request)
     body = await request.json()
     path = str(body.get("path", ""))
     url = str(body.get("url", ""))
@@ -2180,6 +2190,7 @@ async def discard_cloud_directory_archive(request: Request) -> dict[str, str]:
 async def cloud_upload_directory(request: Request) -> dict[str, Any]:
     """Upload one prepared directory tar and remove the temporary archive."""
     _prune_cloud_directory_archives()
+    _require_json_content_type(request)
     body = await request.json()
     archive_id = str(body.get("archive_id", ""))
     url = str(body.get("url", ""))
