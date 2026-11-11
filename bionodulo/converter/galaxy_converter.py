@@ -119,11 +119,12 @@ def import_from_galaxy(
     galaxy_json: str,
     workflow_id: str = "imported_galaxy",
 ) -> dict[str, Any]:
-    """Parse a Galaxy workflow JSON (.ga format) into a BioNodulo workflow."""
-    content = galaxy_json
-    if not galaxy_json.lstrip().startswith("{") and Path(galaxy_json).is_file():
-        content = Path(galaxy_json).read_text(encoding="utf-8")
-    galaxy_wf = json.loads(content)
+    """Parse Galaxy workflow JSON text (.ga format) into a BioNodulo workflow.
+
+    Only the given text is parsed; a string that happens to name a file is
+    never read, because the API passes request content straight through.
+    """
+    galaxy_wf = json.loads(galaxy_json)
     original = restore_workflow_document(galaxy_wf)
     if original is not None:
         return original

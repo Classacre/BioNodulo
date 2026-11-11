@@ -139,7 +139,11 @@ class ManagerGitRequest(BaseModel):
 class ManagerPackageRequest(BaseModel):
     """Request body for manager update/remove operations on a package."""
 
-    name: str = Field(..., description="Package or node name")
+    name: str = Field(
+        ...,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+        description="Installed package directory name (one path segment)",
+    )
     version: str | None = Field(None, description="Target version")
 
 
