@@ -110,14 +110,27 @@ def _parse_data_url(data_url: str) -> tuple[str, str]:
 _OPENAI_IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
 
 
+MAX_INLINE_TEXT_CHARS = 200_000
+
+
 def _decode_text_file(data_url: str) -> str | None:
-    """Decode a data URL to UTF-8 text. Returns None on failure."""
+    """Decode a data URL to UTF-8 text, capped for inlining. None on failure.
+
+    Inlined text is resent on every tool round, so an unbounded attachment
+    would multiply model traffic; longer files end with a visible notice.
+    """
     try:
         import base64
         _, b64 = _parse_data_url(data_url)
-        return base64.b64decode(b64).decode("utf-8", errors="replace")
+        text = base64.b64decode(b64).decode("utf-8", errors="replace")
     except Exception:
         return None
+    if len(text) > MAX_INLINE_TEXT_CHARS:
+        text = (
+            text[:MAX_INLINE_TEXT_CHARS]
+            + f"\n[File truncated: only the first {MAX_INLINE_TEXT_CHARS:,} characters are included]"
+        )
+    return text
 
 
 MAX_PDF_BYTES = 10 * 1024 * 1024

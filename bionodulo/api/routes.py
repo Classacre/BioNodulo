@@ -53,7 +53,7 @@ from bionodulo.api.schemas import (
 from bionodulo.core.config import Settings
 from bionodulo.core.credentials import redact_tree
 from bionodulo.core.events import EventHub
-from bionodulo.core.paths import ensure_within
+from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, safe_child, workspace_secret_files
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.export import export_workflow
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
@@ -264,18 +264,40 @@ def _safe_path(path_str: str, root: Path) -> Path:
     return ensure_within(Path(path_str), root)
 
 
+def _reject_sensitive_workspace_path(target: Path, settings: Settings) -> None:
+    """403 for dot-paths, credential files and this install's settings/config.
+
+    Checked before any existence test so the response does not reveal whether
+    such a file is present.
+    """
+    if is_sensitive_workspace_path(target, settings):
+        raise HTTPException(status_code=403, detail="This workspace file is not accessible")
+
+
+def _reject_directory_with_secret_files(target: Path, settings: Settings) -> None:
+    """403 when copying or uploading a directory would carry the settings or config file along."""
+    for secret_file in workspace_secret_files(settings):
+        if target in secret_file.parents and secret_file.is_file():
+            raise HTTPException(
+                status_code=403,
+                detail="This directory contains the BioNodulo settings or config file",
+            )
+
+
 _BUNDLED_TEMPLATE_DATA_ROOT = (REPO_ROOT / "templates" / "data").resolve()
 
 
-def _safe_cloud_input_source(path_str: str, workspace_root: Path) -> Path:
+def _safe_cloud_input_source(path_str: str, settings: Settings) -> Path:
     """Resolve a workspace input or a read-only bundled template fixture.
 
     Shared-editor Lambdas keep their writable workspace under ``/tmp`` while
     official template fixtures are packaged under ``REPO_ROOT/templates/data``.
     Only that public fixture subtree may fall back outside the workspace; all
-    other paths retain the normal workspace-containment contract.
+    other paths retain the normal workspace-containment contract, and
+    sensitive workspace files are refused with 403.
     """
-    workspace_target = _safe_path(path_str, workspace_root)
+    workspace_target = _safe_path(path_str, settings.project_root)
+    _reject_sensitive_workspace_path(workspace_target, settings)
     if workspace_target.exists():
         return workspace_target
 
@@ -1640,6 +1662,7 @@ async def read_file(request: Request, path: str) -> Any:
         target = _safe_path(path, settings.project_root)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _reject_sensitive_workspace_path(target, settings)
 
     if not target.exists():
         raise HTTPException(status_code=404, detail=f"File not found: \\\'{path}\\\'")
@@ -1682,7 +1705,7 @@ async def download_file(request: Request, path: str) -> FileResponse:
             # fixture paths. It is shared by unrelated editor callers.
             target = ensure_within(Path(path[len(prefix):]), _BUNDLED_TEMPLATE_DATA_ROOT)
         else:
-            target = _safe_cloud_input_source(path, settings.project_root)
+            target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_file():
@@ -2002,7 +2025,7 @@ async def cloud_upload(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="expected_size is required and must be within the upload limit")
     _validate_s3_url(url)
     try:
-        target = _safe_cloud_input_source(path, settings.project_root)
+        target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_file():
@@ -2043,11 +2066,12 @@ async def cloud_directory_info(request: Request) -> dict[str, Any]:
     if not path:
         raise HTTPException(status_code=400, detail="path is required")
     try:
-        target = _safe_cloud_input_source(path, settings.project_root)
+        target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: '{path}'")
+    _reject_directory_with_secret_files(target, settings)
     snapshot = _scan_cloud_directory(target)
     return {"bytes": snapshot["bytes"], "entries": snapshot["entries"]}
 
@@ -2062,11 +2086,12 @@ async def cloud_directory_archive(request: Request) -> dict[str, Any]:
     if not path:
         raise HTTPException(status_code=400, detail="path is required")
     try:
-        target = _safe_cloud_input_source(path, settings.project_root)
+        target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: '{path}'")
+    _reject_directory_with_secret_files(target, settings)
 
     snapshot = _scan_cloud_directory(target)
     descriptor, temporary_name = tempfile.mkstemp(prefix="bionodulo-cloud-input-", suffix=".tar")
@@ -2389,6 +2414,10 @@ async def file_operation(
         raise HTTPException(status_code=400, detail="Source and target must differ")
     if source.is_dir() and source in target.parents:
         raise HTTPException(status_code=400, detail="Cannot copy or move a directory into itself")
+    # A copy or move to an ordinary name would make a protected file readable.
+    _reject_sensitive_workspace_path(source, settings)
+    if source.is_dir():
+        _reject_directory_with_secret_files(source, settings)
 
     if not source.exists():
         raise HTTPException(status_code=404, detail=f"Source not found: \\\'{body.source}\\\'")
@@ -2566,13 +2595,21 @@ async def manager_install_git(
     return {"status": "installed", "directory": str(target_dir.name)}
 
 
+def _custom_node_package_dir(settings: Settings, name: str) -> Path:
+    """Resolve one installed package directory; 400 for anything but a plain name."""
+    try:
+        return safe_child(settings.custom_nodes_dir, name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid package name") from exc
+
+
 @router.post("/manager/update")
 async def manager_update(
     request: Request, body: ManagerPackageRequest
 ) -> dict[str, str]:
     """Update an installed package."""
     settings = _get_settings(request)
-    node_dir = settings.custom_nodes_dir / body.name
+    node_dir = _custom_node_package_dir(settings, body.name)
     if not node_dir.exists():
         raise HTTPException(
             status_code=404, detail=f"Package \\\'{body.name}\\\' not found"
@@ -2581,7 +2618,7 @@ async def manager_update(
     try:
         result = await asyncio.to_thread(
             subprocess.run,
-            ["git", "-C", str(node_dir), "pull"],
+            ["git", "-C", str(node_dir), "pull", "--ff-only"],
             capture_output=True,
             text=True,
             timeout=120,
@@ -2609,7 +2646,7 @@ async def manager_remove(
 ) -> dict[str, str]:
     """Remove an installed package."""
     settings = _get_settings(request)
-    node_dir = settings.custom_nodes_dir / body.name
+    node_dir = _custom_node_package_dir(settings, body.name)
     if not node_dir.exists():
         raise HTTPException(
             status_code=404, detail=f"Package \\\'{body.name}\\\' not found"
@@ -2798,13 +2835,30 @@ async def list_environments(request: Request) -> dict[str, Any]:
     return {"environments": envs, "count": len(envs)}
 
 
+# Environment ids are always 16 lowercase hex characters (a manifest hash or a
+# uuid4 prefix for duplicates); anything else cannot name an environment.
+_ENV_ID_RE = re.compile(r"[0-9a-f]{16}")
+_ENV_PACKAGE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _env_dir_or_404(settings: Settings, env_id: str) -> Path:
+    """Return an existing environment directory, or 404 for any other id."""
+    not_found = f"Environment '{env_id}' not found"
+    if not _ENV_ID_RE.fullmatch(env_id):
+        raise HTTPException(status_code=404, detail=not_found)
+    try:
+        env_dir = get_env_dir(env_id, settings.project_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=not_found) from exc
+    if not env_dir.exists():
+        raise HTTPException(status_code=404, detail=not_found)
+    return env_dir
+
+
 @router.get("/manager/environments/{env_id}")
 async def get_environment(env_id: str, request: Request) -> dict[str, Any]:
     """Get details for a specific environment including installed packages."""
-    settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
-    if not env_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Environment '{env_id}' not found")
+    env_dir = _env_dir_or_404(_get_settings(request), env_id)
     meta, packages, ready = await asyncio.to_thread(
         lambda: (get_env_meta(env_dir), get_env_packages(env_dir), is_env_ready(env_dir))
     )
@@ -2821,10 +2875,7 @@ async def get_environment(env_id: str, request: Request) -> dict[str, Any]:
 @router.post("/manager/environments/{env_id}/rename")
 async def rename_environment(env_id: str, request: Request, body: dict[str, Any]) -> dict[str, Any]:
     """Rename an environment (display name only — ID cannot change)."""
-    settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
-    if not env_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Environment '{env_id}' not found")
+    env_dir = _env_dir_or_404(_get_settings(request), env_id)
     new_name = body.get("name", "").strip()
     if not new_name:
         raise HTTPException(status_code=400, detail="Name is required")
@@ -2836,9 +2887,7 @@ async def rename_environment(env_id: str, request: Request, body: dict[str, Any]
 async def duplicate_environment(env_id: str, request: Request) -> dict[str, Any]:
     """Duplicate an environment."""
     settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
-    if not env_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Environment '{env_id}' not found")
+    env_dir = _env_dir_or_404(settings, env_id)
     success, message, new_id = await asyncio.to_thread(duplicate_env_dir, env_dir, settings.project_root)
     if not success:
         raise HTTPException(status_code=500, detail=message)
@@ -2848,10 +2897,9 @@ async def duplicate_environment(env_id: str, request: Request) -> dict[str, Any]
 @router.post("/manager/environments/{env_id}/packages/{pkg_name}/remove")
 async def remove_environment_package(env_id: str, pkg_name: str, request: Request) -> dict[str, Any]:
     """Remove a single package from an environment's manifest."""
-    settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
-    if not env_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Environment '{env_id}' not found")
+    env_dir = _env_dir_or_404(_get_settings(request), env_id)
+    if not _ENV_PACKAGE_NAME_RE.fullmatch(pkg_name):
+        raise HTTPException(status_code=400, detail="Invalid package name")
     success, message = await asyncio.to_thread(remove_package_from_env, env_dir, pkg_name)
     if not success:
         raise HTTPException(status_code=400, detail=message)
@@ -2861,8 +2909,7 @@ async def remove_environment_package(env_id: str, pkg_name: str, request: Reques
 @router.delete("/manager/environments/{env_id}")
 async def delete_environment(env_id: str, request: Request) -> dict[str, Any]:
     """Remove an environment directory."""
-    settings = _get_settings(request)
-    env_dir = get_env_dir(env_id, settings.project_root)
+    env_dir = _env_dir_or_404(_get_settings(request), env_id)
     success, message = await asyncio.to_thread(delete_env_dir, env_dir)
     if not success:
         raise HTTPException(status_code=500, detail=message)
@@ -2974,11 +3021,21 @@ async def list_workflow_templates(request: Request) -> dict[str, Any]:
     return cached[1]
 
 
+def _workflow_template_path(filename: str) -> Path:
+    """Resolve a bundled template JSON by file name; 400 for anything else."""
+    try:
+        target = safe_child(REPO_ROOT / "templates", filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid template name") from exc
+    if target.suffix.lower() != ".json":
+        raise HTTPException(status_code=400, detail="Invalid template name")
+    return target
+
+
 @router.get("/workflow_templates/{filename}")
 async def get_workflow_template(request: Request, filename: str) -> dict[str, Any]:
     """Return a specific workflow template JSON."""
-    templates_dir = REPO_ROOT / "templates"
-    target = templates_dir / filename
+    target = _workflow_template_path(filename)
 
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Template not found")
@@ -2994,8 +3051,7 @@ async def get_workflow_template(request: Request, filename: str) -> dict[str, An
 @router.get("/workflow_templates/{filename}/thumbnail.png")
 async def get_workflow_template_thumbnail(request: Request, filename: str) -> FileResponse:
     """Return the PNG thumbnail for a template (workflow JSON is embedded in tEXt)."""
-    templates_dir = REPO_ROOT / "templates"
-    json_path = templates_dir / filename
+    json_path = _workflow_template_path(filename)
     if not json_path.exists() or not json_path.is_file():
         raise HTTPException(status_code=404, detail="Template not found")
     thumbnail = json_path.with_suffix(".png")
@@ -3102,6 +3158,7 @@ async def workflow_import(request: Request, body: ImportWorkflowRequest) -> dict
         settings = _get_settings(request)
         try:
             file_path_obj = _safe_path(body.file_path, settings.project_root)
+            _reject_sensitive_workspace_path(file_path_obj, settings)
             if source == "cwl":
                 content = None
             else:
@@ -3403,18 +3460,12 @@ async def get_docs(request: Request, page: str) -> Any:
 @router.get("/examples/workflows/{filename}")
 async def get_example_workflow(request: Request, filename: str) -> Any:
     """Serve example workflow files."""
-    import re
-    if not re.match(r"^[a-zA-Z0-9_\\-\\.]+$", filename):
-        raise HTTPException(status_code=400, detail="Invalid filename")
-
     settings = _get_settings(request)
     examples_dir = settings.project_root / "examples" / "workflows"
-    file_path = examples_dir / filename
-
     try:
-        safe_path = ensure_within(file_path, settings.project_root)
+        safe_path = safe_child(examples_dir, filename)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail="Invalid filename") from exc
 
     if not safe_path.exists():
         raise HTTPException(status_code=404, detail=f"Example \\\'{filename}\\\' not found")

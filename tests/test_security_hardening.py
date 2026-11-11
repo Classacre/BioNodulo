@@ -25,7 +25,6 @@ def test_event_websocket_requires_token_in_collab_mode(
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
     monkeypatch.setenv("BIONODULO_JWT_SECRET", "test-secret-for-event-websocket-32-bytes-min")
     monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
-    monkeypatch.setattr(auth, "JWT_SECRET", "")
     with TestClient(create_app()) as client:
         # Enable collaboration so the event socket enforces auth.
         client.post("/api/settings", json={"settings": {"bionodulo.collab.enabled": True}})
@@ -66,7 +65,6 @@ def test_queue_mutations_require_auth_in_collab_mode(
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
     monkeypatch.setenv("BIONODULO_JWT_SECRET", "test-secret-for-queue-auth-32-bytes-minimum")
     monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
-    monkeypatch.setattr(auth, "JWT_SECRET", "")
 
     with TestClient(create_app()) as client:
         client.post("/api/settings", json={"settings": {"bionodulo.collab.enabled": True}})
@@ -512,3 +510,89 @@ def test_preview_endpoint_blocks_path_traversal(
             params={"path": "../../../../etc/passwd"},
         )
         assert resp2.status_code in (403, 404)
+
+
+def _fresh_jwt_secret(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> object:
+    import bionodulo.collab.auth as auth
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(workspace))
+    monkeypatch.delenv("BIONODULO_JWT_SECRET", raising=False)
+    monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
+    return auth
+
+
+def test_jwt_secret_lives_in_the_state_directory_not_the_workspace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    state = tmp_path / "state"
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(state))
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    secret = auth._jwt_secret()  # type: ignore[attr-defined]
+
+    assert len(secret) == 64
+    assert list(workspace.iterdir()) == []
+    [secret_file] = list(state.glob("jwt-*.secret"))
+    assert secret_file.read_text(encoding="utf-8").strip() == secret
+    monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
+    assert auth._jwt_secret() == secret  # type: ignore[attr-defined]
+    other = tmp_path / "other-workspace"
+    other.mkdir()
+    _fresh_jwt_secret(monkeypatch, other)
+    assert auth._jwt_secret() != secret  # type: ignore[attr-defined]
+
+
+def test_legacy_workspace_jwt_secret_is_moved_out_and_keeps_tokens_valid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".bionodulo_jwt_secret").write_text("legacy-secret-value-0123456789abcdef\n", encoding="utf-8")
+    state = tmp_path / "state"
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(state))
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    assert auth._jwt_secret() == "legacy-secret-value-0123456789abcdef"  # type: ignore[attr-defined]
+    assert not (workspace / ".bionodulo_jwt_secret").exists()
+    [secret_file] = list(state.glob("jwt-*.secret"))
+    assert secret_file.read_text(encoding="utf-8").strip() == "legacy-secret-value-0123456789abcdef"
+
+
+def test_unwritable_state_directory_falls_back_to_an_in_memory_secret(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("", encoding="utf-8")
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(blocker))
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    with caplog.at_level("WARNING", logger="bionodulo.collab.auth"):
+        secret = auth._jwt_secret()  # type: ignore[attr-defined]
+        assert auth._jwt_secret() == secret  # type: ignore[attr-defined]
+
+    assert len(secret) == 64
+    assert list(workspace.iterdir()) == []
+    assert len([r for r in caplog.records if "not writable" in r.getMessage()]) == 1
+
+
+def test_server_start_and_token_issue_leave_no_secret_in_the_workspace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from server import create_app
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".bionodulo_jwt_secret").write_text("legacy-secret-value-0123456789abcdef\n", encoding="utf-8")
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    with TestClient(create_app()) as client:
+        token = client.post("/api/auth/token", json={"name": "Owner"}).json()["token"]
+        listing = client.get("/api/workspace/file", params={"path": ".bionodulo_jwt_secret"})
+
+    assert auth.validate_token(token) is not None  # type: ignore[attr-defined]
+    assert not (workspace / ".bionodulo_jwt_secret").exists()
+    assert listing.status_code == 403

@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from bionodulo.core.config import CloudSettings
 from bionodulo.core.credentials import redact_tree
+from bionodulo.core.paths import is_sensitive_workspace_path
 
 logger = logging.getLogger(__name__)
 
@@ -1623,6 +1624,10 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
         target.relative_to(root)
     except (ValueError, OSError):
         return {"error": "Path escapes the workspace root."}
+    # File contents go to a third-party model and the model can be steered by
+    # untrusted paper text, so settings, dot-files and key files stay out.
+    if is_sensitive_workspace_path(target, ctx.settings, root=root):
+        return {"error": "This workspace file is not accessible to the assistant."}
     if not target.is_file():
         return {"error": f"File not found: {path}"}
     try:
@@ -1633,8 +1638,34 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
         data = target.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return {"error": f"Could not read file: {exc}"}
+    data = _redact_structured_text(data, target.suffix.lower())
     truncated = len(data) > cap
     return {"path": path, "content": data[:cap], "truncated": truncated}
+
+
+def _redact_structured_text(text: str, suffix: str) -> str:
+    """Mask values under secret-like keys in JSON or YAML text.
+
+    The original text is returned unchanged when nothing needed masking or the
+    document does not parse, so ordinary files keep their exact formatting.
+    """
+    try:
+        if suffix == ".json":
+            document = json.loads(text)
+        elif suffix in {".yaml", ".yml"}:
+            import yaml
+
+            document = yaml.safe_load(text)
+        else:
+            return text
+    except Exception:
+        return text
+    redacted = redact_tree(document)
+    if redacted == document:
+        return text
+    if suffix == ".json":
+        return json.dumps(redacted, indent=2)
+    return str(yaml.safe_dump(redacted, sort_keys=False))
 
 
 async def _download_dataset(
