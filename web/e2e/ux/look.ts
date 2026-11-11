@@ -54,10 +54,28 @@ export async function expectInside(inner: Locator, outer: Locator): Promise<void
   expect(inside, `${inner} ${JSON.stringify(ri)} is not inside ${outer} ${JSON.stringify(ro)}`).toBe(true);
 }
 
-/** The element shows all of its text horizontally: nothing scrolled away or cut off. */
+/**
+ * The element shows all of its text: nothing scrolled away sideways, and its
+ * content box is tall enough for one line, so descenders are not cut off.
+ * Overflow checks alone miss the vertical case: a select or input whose padding
+ * squeezes the line reports no overflow while painting a clipped glyph.
+ */
 export async function expectTextNotClipped(locator: Locator): Promise<void> {
-  const { scrollWidth, clientWidth } = await locator.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
-  expect(scrollWidth, `${locator} text is clipped (${scrollWidth} > ${clientWidth})`).toBeLessThanOrEqual(clientWidth + 1);
+  const box = await locator.evaluate(el => {
+    const style = getComputedStyle(el);
+    const fontSize = parseFloat(style.fontSize);
+    // "normal" resolves to about 1.2 em for the UI fonts; a numeric value is exact.
+    const lineHeight = style.lineHeight === 'normal' ? fontSize * 1.2 : parseFloat(style.lineHeight);
+    return {
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      contentHeight: el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+      lineHeight,
+    };
+  });
+  expect(box.scrollWidth, `${locator} text is clipped (${box.scrollWidth} > ${box.clientWidth})`).toBeLessThanOrEqual(box.clientWidth + 1);
+  expect(box.contentHeight, `${locator} line is clipped vertically (content ${box.contentHeight}px < line ${box.lineHeight}px)`)
+    .toBeGreaterThanOrEqual(box.lineHeight - 0.5);
 }
 
 /**

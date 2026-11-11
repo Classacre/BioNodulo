@@ -246,7 +246,9 @@ function ScopedGettingStartedModal({
                 value={i18n.language.startsWith('es') ? 'es' : 'en'}
                 onChange={event => void setLanguage(event.target.value as SupportedLanguage)}
                 aria-label={t('gettingStarted.languageLabel')}
-                style={{ height: 26, fontSize: 11 }}
+                // .select-input's 6px block padding would leave a 12px line in
+                // a 26px border-box and cut the descenders off "English".
+                style={{ height: 26, fontSize: 11, paddingTop: 0, paddingBottom: 0 }}
               >
                 {supportedLanguages.map(language => (
                   <option key={language.code} value={language.code}>{language.label}</option>
