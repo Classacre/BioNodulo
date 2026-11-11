@@ -332,6 +332,8 @@ def _coerce(value: Any, hint: Any) -> Any:
             raise ValueError("expected a path")
         return Path(value)
     if hint is str or get_origin(hint) is Literal:
+        if isinstance(value, bool):
+            raise ValueError("expected text; quote on/off/yes/no, which YAML reads as true or false")
         if isinstance(value, (Mapping, list)):
             raise ValueError("expected a single value")
         return str(value)

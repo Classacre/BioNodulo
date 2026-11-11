@@ -92,6 +92,28 @@ def test_values_of_the_wrong_type_are_ignored_without_quoting_them(
     assert "not-json-secret-value" not in caplog.text
 
 
+def test_a_bare_off_is_refused_and_a_quoted_off_is_kept(
+    workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write_config(workspace, "execution:\n  env_isolation: off\n  content_hashing: off\n")
+
+    with caplog.at_level(logging.WARNING, logger="bionodulo.core.config"):
+        execution = Settings.from_env().execution
+
+    assert execution.env_isolation == "auto"
+    assert execution.content_hashing == "fast"
+    assert "'execution.env_isolation'" in caplog.text
+    assert "'execution.content_hashing'" in caplog.text
+    assert "quote on/off" in caplog.text
+
+    _write_config(workspace, 'execution:\n  env_isolation: "off"\n  content_hashing: "off"\n')
+
+    execution = Settings.from_env().execution
+
+    assert execution.env_isolation == "off"
+    assert execution.content_hashing == "off"
+
+
 def test_secret_values_stay_text(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write_config(workspace, "api_secrets:\n  from_file: abc\n  pin: 1234\n")
     monkeypatch.setenv("BIONODULO_API_SECRETS__NCBI_API_KEY", "000123")
@@ -140,7 +162,7 @@ def test_relative_paths_follow_the_configured_project_root(workspace: Path, tmp_
 def test_config_file_from_the_environment(workspace: Path, monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
     config = tmp_path_factory.mktemp("conf") / "custom.yaml"
     config.write_text("execution:\n  content_hashing: strong\n", encoding="utf-8")
-    _write_config(workspace, "execution:\n  content_hashing: off\n")
+    _write_config(workspace, 'execution:\n  content_hashing: "off"\n')
     monkeypatch.setenv("BIONODULO_CONFIG", str(config))
 
     assert Settings.from_env().execution.content_hashing == "strong"

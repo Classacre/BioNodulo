@@ -27,12 +27,13 @@ execution:
   # Runs that execute at the same time, and tools that run at the same time
   # within one run.
   max_workers: 4
-  # Per-tool environments: auto, always or off.
+  # Per-tool environments: auto, always or "off". Keep the quotes: YAML reads
+  # a bare off as false, and the setting is then ignored.
   env_isolation: auto
   # Time limit in seconds for one CWL tool.
   timeout_seconds: 3600
   # How input files are fingerprinted for the result cache: fast (size and
-  # modification time), strong (sha256 of the contents) or off.
+  # modification time), strong (sha256 of the contents) or "off" (quoted).
   content_hashing: fast
   # Runs cut off by a restart: manual (marked interrupted, you retry them) or
   # auto_resume (resumed from their last checkpoint; queued runs start again).
