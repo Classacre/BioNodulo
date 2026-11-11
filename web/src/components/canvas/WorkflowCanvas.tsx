@@ -8,7 +8,7 @@
 // widgets, collab cursors/comments) was deleted — this file is intentionally
 // small so there is far less bespoke canvas code to maintain.
 import {
-  useEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle,
+  useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle,
 } from 'react';
 import {
   ReactFlow,
@@ -81,7 +81,8 @@ import CollabCursors from './CollabCursors';
 import NodeComments from './NodeComments';
 import ContextMenu, { type MenuItem } from './ContextMenu';
 import NodePropertiesDialog from './NodePropertiesDialog';
-import NodeLogsPopover from './NodeLogsPopover';
+import NodeLogsPopover, { type PopoverAnchor } from './NodeLogsPopover';
+import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { captureCanvasThumbnail } from '../../utils/canvasThumbnail';
 import { FIT_ALL, FIT_NODE, DEFAULT_VIEWPORT, shouldFitOnOpen } from '../../utils/cameraPolicy';
 import Icon from '../ui/Icon';
@@ -445,9 +446,11 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [commentOpenNodeId, setCommentOpenNodeId] = useState<string | null>(null);
   const [propsNodeId, setPropsNodeId] = useState<string | null>(null);
-  // Per-node log viewer, opened from the node context menu. Position is the
-  // click point so the panel appears next to the node you asked about.
-  const [logsNode, setLogsNode] = useState<{ id: string; x: number; y: number } | null>(null);
+  // Per-node log viewer, opened from the node context menu or a node's "View
+  // log". It opens beside the node, so it is anchored to the node's box.
+  const logsNodeId = useAtomValue(nodeLogsTargetAtom);
+  const setLogsNodeId = useSetAtom(nodeLogsTargetAtom);
+  const [logsAnchor, setLogsAnchor] = useState<PopoverAnchor | null>(null);
   const [menu, setMenu] = useState<{ kind: 'node' | 'pane' | 'edge'; x: number; y: number; nodeId?: string; edgeId?: string; flow: { x: number; y: number } } | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   // Space is React Flow's pan key, but a drag that starts on a node or an edge
@@ -1095,10 +1098,31 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     if (nodesRef.current.length === 0) return;
     rf.fitView({ ...FIT_ALL, ...options, maxZoom: Math.min(options?.maxZoom ?? FIT_ALL.maxZoom, FIT_ALL.maxZoom) });
   }, [rf]);
+  // Select the node as well as centre it, so the node a message points at is
+  // the one the toolbar and the keyboard act on.
   const focusNode = useCallback((nodeId: string) => {
     const n = rf.getNode(nodeId);
-    if (n) rf.fitView({ ...FIT_NODE, nodes: [{ id: nodeId }] });
+    if (!n) return;
+    setRfNodes(ns => ns.map(node => (node.selected ?? false) === (node.id === nodeId)
+      ? node
+      : { ...node, selected: node.id === nodeId }));
+    rf.fitView({ ...FIT_NODE, nodes: [{ id: nodeId }] });
   }, [rf]);
+  useLayoutEffect(() => {
+    if (!logsNodeId) {
+      setLogsAnchor(null);
+      return;
+    }
+    const element = Array.from(hostRef.current?.querySelectorAll<HTMLElement>('.react-flow__node[data-id]') ?? [])
+      .find(candidate => candidate.dataset.id === logsNodeId);
+    if (!element) {
+      // The node is not on this canvas level (another tab or subgraph).
+      setLogsNodeId(null);
+      return;
+    }
+    const box = element.getBoundingClientRect();
+    setLogsAnchor({ left: box.left, top: box.top, right: box.right, bottom: box.bottom });
+  }, [logsNodeId, setLogsNodeId]);
   const setViewport = useCallback((vp: { x: number; y: number; scale: number }) => {
     rf.setViewport({ x: vp.x, y: vp.y, zoom: vp.scale });
   }, [rf]);
@@ -1375,7 +1399,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           key: 'logs',
           label: t('canvas.menu.viewLogs'),
           icon: 'console',
-          onClick: () => setLogsNode({ id: m.nodeId!, x: m.x, y: m.y }),
+          onClick: () => setLogsNodeId(m.nodeId!),
         },
       ];
       if (onAddComment) items.push({ key: 'comment', label: t('canvas.menu.addComment'), icon: 'comment', onClick: () => setCommentOpenNodeId(m.nodeId!) });
@@ -1448,7 +1472,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       { key: 'sep2', separator: true },
       { key: 'thumb', label: t('canvas.menu.exportThumbnail'), icon: 'image', onClick: () => { void exportThumbnail(); } },
     ];
-  }, [t, actions, removeViewEdge, insertRerouteOnEdge, objectInfo, allParamInputs, onAddComment, onOpenNodeLibrary, addRerouteAt, fitView, selectAll, autoLayout, exportThumbnail, enterSubgraphNode, unpackSubgraphNode, convertSelection]);
+  }, [t, actions, removeViewEdge, insertRerouteOnEdge, objectInfo, allParamInputs, onAddComment, onOpenNodeLibrary, addRerouteAt, fitView, selectAll, autoLayout, exportThumbnail, enterSubgraphNode, unpackSubgraphNode, convertSelection, setLogsNodeId]);
 
   const propsNode = propsNodeId ? nodesRef.current.find(n => n.id === propsNodeId) ?? null : null;
 
@@ -1577,16 +1601,15 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={buildMenuItems(menu)} onClose={() => setMenu(null)} />
       )}
-      {logsNode && (
+      {logsNodeId && logsAnchor && (
         <NodeLogsPopover
-          nodeId={logsNode.id}
+          nodeId={logsNodeId}
           title={
-            nodesRef.current.find(n => n.id === logsNode.id)?.ui?.title
-            ?? nodesRef.current.find(n => n.id === logsNode.id)?.type
+            (rf.getNode(logsNodeId)?.data as { g?: GraphNode } | undefined)?.g?.title
+            ?? nodesRef.current.find(n => n.id === logsNodeId)?.type
           }
-          x={logsNode.x}
-          y={logsNode.y}
-          onClose={() => setLogsNode(null)}
+          anchor={logsAnchor}
+          onClose={() => setLogsNodeId(null)}
         />
       )}
       {propsNode && (

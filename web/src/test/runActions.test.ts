@@ -2,7 +2,8 @@ import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
 import type { ConsoleActionCopy } from '../utils/consoleActionCopy';
-import { toast } from '../state/notifications';
+import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../state/notifications';
+import { runFeedback } from '../features/runFeedback/runFeedback';
 import {
   createCancelRunHandler,
   createClearHistoryHandler,
@@ -44,7 +45,7 @@ const copy = {
   clearHistoryDialog: () => ({ message: 'Clear history?' }),
   loadedRunWorkflowName: () => 'Loaded run',
   retryWorkflowName: () => 'Retry',
-  toast: { runCancelled: 'Cancelled', workflowLoadedFromRun: 'Loaded', retryQueued: 'Queued', queueCleared: 'Queue cleared', historyCleared: 'History cleared' },
+  toast: { workflowLoadedFromRun: 'Loaded', retryQueued: 'Queued', queueCleared: 'Queue cleared', historyCleared: 'History cleared' },
   error: {
     noRunWorkflowSnapshot: 'No workflow', couldNotCancelRun: 'Could not cancel', couldNotLoadWorkflow: 'Could not load',
     couldNotRetryRun: 'Could not retry', couldNotReorderQueue: 'Could not reorder', couldNotClearQueue: 'Could not clear queue',
@@ -61,6 +62,8 @@ function run(patch: Partial<RunRecord> = {}): RunRecord {
 let toastSpies: Record<'success' | 'info' | 'warning' | 'error', ReturnType<typeof vi.spyOn>>;
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
+  runFeedback.reset();
+  dismissAllNotifications();
   mocks.confirmDialog.mockResolvedValue(true);
   toastSpies = {
     success: vi.spyOn(toast, 'success'),
@@ -102,7 +105,9 @@ describe('run cancellation', () => {
     expect(mocks.cancelCloudRun).toHaveBeenCalledExactlyOnceWith('run');
     expect(mocks.apiPost).not.toHaveBeenCalled();
     expect(updateRun).toHaveBeenCalledWith('run', expect.objectContaining({ status: 'cancelled' }));
-    expect(toastSpies.warning).toHaveBeenCalledOnce();
+    // The run's own toast says so; the socket's later cancel event cannot add a second one.
+    runFeedback.onRunEvent('queue_cancel', { run_id: 'run' });
+    expect(getNotificationsSnapshot().map(item => [item.id, item.title])).toEqual([['run:run', 'Run cancelled']]);
   });
 
   it('cancels local runs through the local queue', async () => {

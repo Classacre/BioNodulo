@@ -1,0 +1,110 @@
+// Run status at the right end of a node's header: a spinner and elapsed time
+// while the node runs, then a check, a "cached" or "skipped" tag, or an error
+// mark. A node that never ran, or that is muted or bypassed, shows nothing.
+
+import { memo, useSyncExternalStore } from 'react';
+import { useAtomValue } from 'jotai';
+import { useReactFlow } from '@xyflow/react';
+import { useTranslation } from 'react-i18next';
+import Icon from '../../components/ui/Icon';
+import { formatElapsed } from '../../utils/runTime';
+import { nodeResultAtomFamily, type NodeResult } from './runResults';
+
+// One shared one-second clock for every running node. It ticks only while at
+// least one running badge is mounted.
+const tickListeners = new Set<() => void>();
+let tickTimer: number | undefined;
+let tickNow = Date.now();
+
+function subscribeTick(listener: () => void): () => void {
+  tickListeners.add(listener);
+  if (tickTimer === undefined) {
+    tickNow = Date.now();
+    tickTimer = window.setInterval(() => {
+      tickNow = Date.now();
+      tickListeners.forEach(notify => notify());
+    }, 1000);
+  }
+  return () => {
+    tickListeners.delete(listener);
+    if (tickListeners.size === 0 && tickTimer !== undefined) {
+      window.clearInterval(tickTimer);
+      tickTimer = undefined;
+    }
+  };
+}
+
+function readTick(): number {
+  return tickNow;
+}
+
+function Elapsed({ since }: { since: string }) {
+  const now = useSyncExternalStore(subscribeTick, readTick, readTick);
+  const started = Date.parse(since);
+  return <span className="node-run-badge-time">{formatElapsed(Number.isFinite(started) ? Math.max(0, now - started) : 0)}</span>;
+}
+
+interface NodeRunBadgeProps {
+  nodeId: string;
+  /** Muted and bypassed nodes do not run, so they carry no run status. */
+  inactive?: boolean;
+}
+
+function useSkipTitle(result: NodeResult): string {
+  const { t } = useTranslation();
+  const rf = useReactFlow();
+  switch (result.skipReason) {
+    case 'upstream-failed': {
+      if (!result.failedNodeId) return t('runFeedback.skippedStopped');
+      const data = rf.getNode(result.failedNodeId)?.data as { g?: { title?: string } } | undefined;
+      return t('runFeedback.skippedUpstream', { node: data?.g?.title || result.failedNodeId });
+    }
+    case 'cancelled':
+      return t('runFeedback.skippedCancelled');
+    case 'inactive-branch':
+      return t('runFeedback.skippedBranch');
+    default:
+      return t('runFeedback.skippedTitle');
+  }
+}
+
+function SkippedBadge({ result }: { result: NodeResult }) {
+  const { t } = useTranslation();
+  const title = useSkipTitle(result);
+  return <span className="node-run-badge is-skipped" title={title} aria-label={title}>{t('runFeedback.skippedTag')}</span>;
+}
+
+function NodeRunBadge({ nodeId, inactive = false }: NodeRunBadgeProps) {
+  const { t } = useTranslation();
+  const result = useAtomValue(nodeResultAtomFamily(nodeId));
+  if (!result || inactive) return null;
+  switch (result.status) {
+    case 'running':
+      return (
+        <span className="node-run-badge is-running" role="status" aria-label={t('runFeedback.runningLabel')} title={t('runFeedback.runningLabel')}>
+          <Icon name="spinner" size={11} className="node-run-badge-icon" />
+          {result.startedAt && <Elapsed since={result.startedAt} />}
+        </span>
+      );
+    case 'cached':
+      return <span className="node-run-badge is-cached" title={t('runFeedback.cachedTitle')}>{t('runFeedback.cachedTag')}</span>;
+    case 'error':
+      return (
+        <span className="node-run-badge is-error" role="img" aria-label={t('runFeedback.failedLabel')} title={t('runFeedback.failedLabel')}>
+          <Icon name="warning" size={11} className="node-run-badge-icon" />
+        </span>
+      );
+    case 'skipped':
+      return <SkippedBadge result={result} />;
+    case 'completed':
+      return (
+        <span className="node-run-badge is-completed" role="img" aria-label={t('runFeedback.completedLabel')} title={t('runFeedback.completedLabel')}>
+          <Icon name="check" size={11} className="node-run-badge-icon" />
+        </span>
+      );
+    default:
+      return null;
+  }
+}
+
+export default memo(NodeRunBadge);

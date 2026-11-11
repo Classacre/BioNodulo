@@ -1,0 +1,401 @@
+// One message per run. The submit response and the event socket both report
+// on a run and can arrive in either order; this keeps one record per run that
+// only moves forward (queued, running, then finished, failed or cancelled) and
+// one toast per run, updated in place. A late "queued" can therefore never
+// replace a failure.
+//
+// Nothing is shown at submit. A run still going after 1.5 s gets a progress
+// toast; the end of the run replaces it with the outcome. A failure stays until
+// it is dismissed.
+
+import type { TFunction } from 'i18next';
+import i18n from '../../i18n';
+import {
+  dismissNotification,
+  getNotificationsSnapshot,
+  notify,
+  updateNotification,
+  type NotificationOptions,
+} from '../../state/notifications';
+import { getRuns, isActiveRun } from '../../state/runs';
+import type { RunRecord } from '../../types';
+import { formatDuration } from '../../utils/runTime';
+import { failureReason, firstLine } from './runResults';
+
+export type RunPhase = 'queued' | 'running' | 'finished' | 'failed' | 'cancelled';
+
+const PHASE_RANK: Record<RunPhase, number> = { queued: 0, running: 1, finished: 2, failed: 2, cancelled: 2 };
+
+export function isTerminalPhase(phase: RunPhase): boolean {
+  return PHASE_RANK[phase] === 2;
+}
+
+/** How long a run may take before it gets a progress toast. */
+export const PROGRESS_DELAY_MS = 1500;
+/** How long a finished run's toast stays. Failures stay until dismissed. */
+export const FINISHED_TOAST_MS = 4000;
+/** Runs remembered after they end, so their late events are recognised. */
+const REMEMBERED_RUNS = 200;
+const REASON_MAX_CHARS = 300;
+
+export function runToastId(runId: string): string {
+  return `run:${runId}`;
+}
+
+/** What the editor shell lends the run messages: node names and the two toast actions. */
+export interface RunFeedbackHost {
+  /** Display title of a node of the open workflow, if it is there. */
+  nodeTitle: (nodeId: string, nodeType?: string) => string | undefined;
+  /** Select the node and bring it into view. */
+  showNode: (nodeId: string) => void;
+  /** Bring the run's results into view. */
+  showResults: (runId: string) => void;
+}
+
+export interface RunFeedbackDeps {
+  t: () => TFunction;
+  now: () => number;
+  setTimer: (callback: () => void, ms: number) => unknown;
+  clearTimer: (handle: unknown) => void;
+  toasts: {
+    notify: (options: NotificationOptions) => string;
+    update: (id: string, patch: Partial<Omit<NotificationOptions, 'id'>>) => void;
+    dismiss: (id: string) => void;
+    isShown: (id: string) => boolean;
+  };
+  /** Run records, newest first. */
+  runs: () => RunRecord[];
+  copy: (text: string) => void;
+}
+
+interface RunState {
+  runId: string;
+  name?: string;
+  phase: RunPhase;
+  /** When the editor first heard of the run. */
+  seenAt: number;
+  startedAt?: number;
+  endedAt?: number;
+  index?: number;
+  total?: number;
+  currentNodeId?: string;
+  nodeTypes: Map<string, string>;
+  failedNodeId?: string;
+  error?: string;
+  /** The run was seen before it ended, so its outcome is news. */
+  tracked: boolean;
+  timer?: unknown;
+  /** A progress toast has been put up for this run. */
+  shown: boolean;
+}
+
+type Payload = Record<string, unknown>;
+
+export interface RunFeedback {
+  /** The submit response for a run of this editor: arms the progress toast. */
+  onSubmitted: (runId: string, name: string) => void;
+  /** One event from the socket, already unwrapped. */
+  onRunEvent: (type: string, payload: Payload) => void;
+  /** The person cancelled the run from the editor. */
+  onCancelled: (runId: string, name?: string) => void;
+  /** The stored run was reloaded; a failure may now name its node. */
+  onSnapshot: (runId: string) => void;
+  setHost: (host: RunFeedbackHost | null) => void;
+  /** Current phase of a run, for tests and diagnostics. */
+  phaseOf: (runId: string) => RunPhase | undefined;
+  /** Forget every run and stop every timer. */
+  reset: () => void;
+}
+
+const NO_HOST: RunFeedbackHost = {
+  nodeTitle: () => undefined,
+  showNode: () => {},
+  showResults: () => {},
+};
+
+function parseProgress(progress: unknown): { index: number; total: number } | null {
+  if (typeof progress !== 'string') return null;
+  const match = /^(\d+)\s*\/\s*(\d+)$/.exec(progress.trim());
+  return match ? { index: Number(match[1]), total: Number(match[2]) } : null;
+}
+
+function shorten(text: string): string {
+  return text.length > REASON_MAX_CHARS ? `${text.slice(0, REASON_MAX_CHARS - 1)}…` : text;
+}
+
+export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
+  const runs = new Map<string, RunState>();
+  let host: RunFeedbackHost = NO_HOST;
+
+  const stateOf = (runId: string, tracked: boolean): RunState => {
+    let state = runs.get(runId);
+    if (!state) {
+      state = { runId, phase: 'queued', seenAt: deps.now(), nodeTypes: new Map(), tracked, shown: false };
+      runs.set(runId, state);
+      if (runs.size > REMEMBERED_RUNS) {
+        for (const [id, old] of runs) {
+          if (runs.size <= REMEMBERED_RUNS) break;
+          if (isTerminalPhase(old.phase)) runs.delete(id);
+        }
+      }
+    }
+    return state;
+  };
+
+  const runName = (state: RunState): string => state.name
+    || deps.runs().find(run => run.run_id === state.runId)?.workflow_name
+    || deps.t()('console.actions.workflowFallback');
+
+  const nodeTitle = (state: RunState, nodeId: string): string => host.nodeTitle(nodeId, state.nodeTypes.get(nodeId))
+    ?? state.nodeTypes.get(nodeId) ?? nodeId;
+
+  const runsAhead = (runId: string): number => {
+    const list = deps.runs();
+    const index = list.findIndex(run => run.run_id === runId);
+    // Newest first: everything after this run was submitted before it.
+    return list.slice(index + 1).filter(run => run.options?.cloud !== true && isActiveRun(run)).length;
+  };
+
+  const progressToast = (state: RunState): NotificationOptions => {
+    const t = deps.t();
+    if (state.phase === 'queued') {
+      const ahead = runsAhead(state.runId);
+      return ahead > 0
+        ? { id: runToastId(state.runId), tone: 'info', title: t('runFeedback.queued', { ahead }), message: runName(state), duration: 0 }
+        : { id: runToastId(state.runId), tone: 'loading', title: t('runFeedback.starting', { name: runName(state) }), duration: 0, progress: null };
+    }
+    const parts = [t('runFeedback.running', { name: runName(state) })];
+    if (state.index !== undefined && state.total) parts.push(t('runFeedback.progress', { index: state.index, total: state.total }));
+    if (state.currentNodeId) parts.push(nodeTitle(state, state.currentNodeId));
+    return {
+      id: runToastId(state.runId),
+      tone: 'loading',
+      title: parts.join(' · '),
+      duration: 0,
+      progress: state.index !== undefined && state.total ? Math.round(((state.index - 1) / state.total) * 100) : null,
+    };
+  };
+
+  const clearTimer = (state: RunState) => {
+    if (state.timer !== undefined) deps.clearTimer(state.timer);
+    state.timer = undefined;
+  };
+
+  const armTimer = (state: RunState) => {
+    if (state.timer !== undefined || state.shown || isTerminalPhase(state.phase)) return;
+    state.timer = deps.setTimer(() => {
+      state.timer = undefined;
+      if (isTerminalPhase(state.phase)) return;
+      state.shown = true;
+      deps.toasts.notify(progressToast(state));
+    }, PROGRESS_DELAY_MS);
+  };
+
+  // A progress toast the person dismissed stays dismissed until the run ends.
+  const refreshProgress = (state: RunState) => {
+    if (!state.shown || isTerminalPhase(state.phase)) return;
+    const id = runToastId(state.runId);
+    if (!deps.toasts.isShown(id)) return;
+    const { id: _id, ...patch } = progressToast(state);
+    deps.toasts.update(id, patch);
+  };
+
+  const failureToast = (state: RunState): NotificationOptions => {
+    const t = deps.t();
+    const reason = state.error ? firstLine(failureReason(state.error)) : '';
+    const subject = state.failedNodeId ? nodeTitle(state, state.failedNodeId) : runName(state);
+    const actions: NotificationOptions['actions'] = [];
+    if (state.failedNodeId) {
+      const nodeId = state.failedNodeId;
+      actions.push({ label: t('runFeedback.showNode'), onClick: () => host.showNode(nodeId) });
+    }
+    if (state.error) {
+      const full = failureReason(state.error);
+      actions.push({ label: t('runFeedback.copyError'), onClick: () => deps.copy(full) });
+    }
+    return {
+      id: runToastId(state.runId),
+      tone: 'error',
+      title: reason
+        ? t('runFeedback.failedWithReason', { node: subject, reason: shorten(reason) })
+        : t('runFeedback.failed', { node: subject }),
+      message: state.failedNodeId ? runName(state) : undefined,
+      duration: 0,
+      progress: null,
+      actions,
+    };
+  };
+
+  const finish = (state: RunState, phase: Exclude<RunPhase, 'queued' | 'running'>) => {
+    if (isTerminalPhase(state.phase)) return;
+    state.phase = phase;
+    state.endedAt = deps.now();
+    clearTimer(state);
+    const t = deps.t();
+    const id = runToastId(state.runId);
+    if (phase === 'failed') {
+      deps.toasts.notify(failureToast(state));
+      return;
+    }
+    // A run that ended before the editor ever saw it running is not news; a
+    // failure always is.
+    if (!state.tracked) {
+      if (state.shown) deps.toasts.dismiss(id);
+      return;
+    }
+    if (phase === 'cancelled') {
+      deps.toasts.notify({ id, tone: 'info', title: t('console.actions.runCancelled'), message: runName(state), progress: null });
+      return;
+    }
+    const runId = state.runId;
+    deps.toasts.notify({
+      id,
+      tone: 'success',
+      title: t('runFeedback.finishedIn', { duration: formatDuration(state.endedAt - (state.startedAt ?? state.seenAt), i18n.language) }),
+      message: runName(state),
+      duration: FINISHED_TOAST_MS,
+      progress: null,
+      actions: [{ label: t('runFeedback.showResults'), onClick: () => host.showResults(runId), dismiss: true }],
+    });
+  };
+
+  const start = (state: RunState) => {
+    if (PHASE_RANK[state.phase] >= PHASE_RANK.running) return;
+    const wasQueued = state.phase === 'queued';
+    state.phase = 'running';
+    state.startedAt ??= deps.now();
+    // A queued toast already on screen turns into the progress toast.
+    if (wasQueued && state.shown && deps.toasts.isShown(runToastId(state.runId))) {
+      deps.toasts.notify(progressToast(state));
+    }
+  };
+
+  // The stored run names the failed node when its node_error event was missed.
+  const adoptFailedNode = (state: RunState) => {
+    if (state.failedNodeId) return;
+    const failed = deps.runs().find(run => run.run_id === state.runId)?.node_statuses.find(node => node.status === 'error');
+    if (!failed) return;
+    state.failedNodeId = failed.node_id;
+    if (failed.error) state.error = failed.error;
+  };
+
+  return {
+    onSubmitted(runId, name) {
+      const state = stateOf(runId, true);
+      state.name = name || state.name;
+      if (isTerminalPhase(state.phase)) return;
+      state.tracked = true;
+      armTimer(state);
+    },
+
+    onRunEvent(type, payload) {
+      const runId = typeof payload.run_id === 'string' && payload.run_id ? payload.run_id : null;
+      if (!runId) return;
+      const existing = runs.get(runId);
+      if (existing && isTerminalPhase(existing.phase)) return;
+      switch (type) {
+        case 'queue_submit': {
+          const state = stateOf(runId, true);
+          armTimer(state);
+          return;
+        }
+        case 'queue_start':
+        case 'start': {
+          const state = stateOf(runId, true);
+          start(state);
+          armTimer(state);
+          refreshProgress(state);
+          return;
+        }
+        case 'node_start': {
+          const state = stateOf(runId, true);
+          start(state);
+          const nodeId = typeof payload.node_id === 'string' ? payload.node_id : undefined;
+          if (nodeId && typeof payload.node_type === 'string') state.nodeTypes.set(nodeId, payload.node_type);
+          const progress = parseProgress(payload.progress);
+          if (progress) {
+            state.index = progress.index;
+            state.total = progress.total;
+          }
+          if (nodeId) state.currentNodeId = nodeId;
+          armTimer(state);
+          refreshProgress(state);
+          return;
+        }
+        case 'node_error': {
+          const state = stateOf(runId, true);
+          // The first failure is the cause; later ones follow from it.
+          if (state.failedNodeId || typeof payload.node_id !== 'string') return;
+          state.failedNodeId = payload.node_id;
+          if (typeof payload.error === 'string' && payload.error) state.error = payload.error;
+          return;
+        }
+        case 'queue_error': {
+          const state = stateOf(runId, false);
+          if (!state.error && typeof payload.error === 'string' && payload.error) state.error = payload.error;
+          adoptFailedNode(state);
+          finish(state, 'failed');
+          return;
+        }
+        case 'queue_finish': {
+          const state = stateOf(runId, false);
+          if (payload.status === 'completed') finish(state, 'finished');
+          else if (payload.status === 'failed') {
+            adoptFailedNode(state);
+            finish(state, 'failed');
+          } else finish(state, 'cancelled');
+          return;
+        }
+        case 'queue_interrupt':
+        case 'queue_cancel':
+          finish(stateOf(runId, false), 'cancelled');
+          return;
+      }
+    },
+
+    onCancelled(runId, name) {
+      const state = stateOf(runId, true);
+      if (name) state.name = state.name || name;
+      state.tracked = true;
+      finish(state, 'cancelled');
+    },
+
+    onSnapshot(runId) {
+      const state = runs.get(runId);
+      if (!state || state.phase !== 'failed' || state.failedNodeId) return;
+      adoptFailedNode(state);
+      if (state.failedNodeId && deps.toasts.isShown(runToastId(runId))) deps.toasts.notify(failureToast(state));
+    },
+
+    setHost(next) {
+      host = next ?? NO_HOST;
+    },
+
+    phaseOf(runId) {
+      return runs.get(runId)?.phase;
+    },
+
+    reset() {
+      for (const state of runs.values()) clearTimer(state);
+      runs.clear();
+    },
+  };
+}
+
+/** The editor's run messages. */
+export const runFeedback = createRunFeedback({
+  t: () => i18n.t.bind(i18n) as TFunction,
+  now: () => Date.now(),
+  setTimer: (callback, ms) => window.setTimeout(callback, ms),
+  clearTimer: handle => window.clearTimeout(handle as number),
+  toasts: {
+    notify,
+    update: updateNotification,
+    dismiss: dismissNotification,
+    isShown: id => getNotificationsSnapshot().some(item => item.id === id),
+  },
+  runs: getRuns,
+  copy: text => {
+    void navigator.clipboard?.writeText(text).catch(() => {});
+  },
+});

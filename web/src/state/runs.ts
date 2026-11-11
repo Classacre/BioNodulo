@@ -6,7 +6,7 @@ import { atom, getDefaultStore, useAtomValue, type Atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import type { SetStateAction } from 'react';
 import i18n from '../i18n';
-import type { NodeStatus, RunRecord, Workflow } from '../types';
+import type { NodeOutputValue, NodeSkipReason, NodeStatus, RunRecord, Workflow } from '../types';
 import { canProjectCloudRunOntoWorkflow } from '../utils/cloudRunStatus';
 import { shortRunId } from '../utils/runDisplay';
 
@@ -85,17 +85,123 @@ export function updateRun(runId: string, patch: Partial<RunRecord>): void {
   setRuns(previous => upsertRun(previous, { ...patch, run_id: runId }));
 }
 
-/** Record one node's status on a run the editor already knows. */
-export function setNodeRunStatus(runId: string, nodeId: string, status: NodeStatus['status'], error?: string): void {
+type NormalizedNodeStatus = Pick<NodeStatus, 'status'> & { skip_reason?: NodeSkipReason };
+
+// The engine records a node as failed, muted, bypassed or skipped_cancelled in
+// run metadata and history, while live events say error and skipped. Both are
+// read through here so a live run and a reloaded run use the same words.
+const NODE_STATUS_WORDS = new Map<string, NormalizedNodeStatus>([
+  ['pending', { status: 'pending' }],
+  ['running', { status: 'running' }],
+  ['cached', { status: 'cached' }],
+  ['completed', { status: 'completed' }],
+  ['resumed', { status: 'completed' }],
+  ['error', { status: 'error' }],
+  ['failed', { status: 'error' }],
+  ['skipped', { status: 'skipped' }],
+  ['skipped_cancelled', { status: 'skipped', skip_reason: 'upstream-failed' }],
+  ['cancelled', { status: 'skipped', skip_reason: 'cancelled' }],
+  ['muted', { status: 'skipped', skip_reason: 'muted' }],
+  ['bypassed', { status: 'skipped', skip_reason: 'bypassed' }],
+]);
+
+// node_skip events name why the node did not run.
+const SKIP_REASONS = new Map<string, NodeSkipReason>([
+  ['skipped_cancelled', 'upstream-failed'],
+  ['inactive_branch', 'inactive-branch'],
+  ['skip_downstream', 'inactive-branch'],
+  ['muted', 'muted'],
+  ['bypassed', 'bypassed'],
+]);
+
+/** A node status word from an event, the queue, history or run metadata; null when it is not a node status. */
+export function normalizeNodeStatus(raw: unknown): NormalizedNodeStatus | null {
+  return typeof raw === 'string' ? NODE_STATUS_WORDS.get(raw) ?? null : null;
+}
+
+/** The reason a node_skip event gives, in the editor's words. */
+export function skipReasonFromEvent(reason: unknown): NodeSkipReason | undefined {
+  return typeof reason === 'string' ? SKIP_REASONS.get(reason) : undefined;
+}
+
+/** Server node statuses with known words only, normalized; anything else is dropped. */
+export function normalizeNodeStatuses(raw: unknown): NodeStatus[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NodeStatus[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const node = item as Record<string, unknown>;
+    const normalized = normalizeNodeStatus(node.status);
+    if (typeof node.node_id !== 'string' || !normalized) continue;
+    const entry: NodeStatus = { ...(node as unknown as NodeStatus), ...normalized, node_id: node.node_id };
+    if (typeof entry.error !== 'string' || !entry.error) delete entry.error;
+    out.push(entry);
+  }
+  return out;
+}
+
+/** Most outputs a run keeps per node, and the longest text it keeps per output. */
+export const NODE_OUTPUT_MAX_KEYS = 12;
+export const NODE_OUTPUT_MAX_CHARS = 2000;
+
+/**
+ * A bounded copy of one node's outputs, so a run record stays small however
+ * much a tool returns: the first twelve ports, text cut at 2,000 characters,
+ * lists and objects kept as their JSON text.
+ */
+export function capNodeOutputs(outputs: unknown): Record<string, NodeOutputValue> | null {
+  if (!outputs || typeof outputs !== 'object' || Array.isArray(outputs)) return null;
+  const capped: Record<string, NodeOutputValue> = {};
+  for (const [name, value] of Object.entries(outputs).slice(0, NODE_OUTPUT_MAX_KEYS)) {
+    if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+      capped[name] = value;
+      continue;
+    }
+    let text: string;
+    if (typeof value === 'string') text = value;
+    else {
+      try {
+        text = JSON.stringify(value) ?? String(value);
+      } catch {
+        text = String(value);
+      }
+    }
+    capped[name] = text.length > NODE_OUTPUT_MAX_CHARS ? text.slice(0, NODE_OUTPUT_MAX_CHARS) : text;
+  }
+  return capped;
+}
+
+/** What a node event adds to the node's status besides the status itself. */
+export interface NodeRunDetails {
+  error?: string;
+  started_at?: string;
+  ended_at?: string;
+  skip_reason?: NodeSkipReason;
+  outputs?: Record<string, NodeOutputValue>;
+}
+
+/** Record one node's status (and its times, reason and outputs) on a run the editor already knows. */
+export function setNodeRunStatus(
+  runId: string,
+  nodeId: string,
+  status: NodeStatus['status'],
+  error?: string,
+  details: Omit<NodeRunDetails, 'error'> = {},
+): void {
+  const { outputs, ...fields } = details;
   setRuns(previous => previous.map(run => {
     if (run.run_id !== runId) return run;
     const existing = run.node_statuses.find(node => node.node_id === nodeId);
-    const nodeStatus = { ...existing, node_id: nodeId, status, ...(error ? { error } : {}) };
+    const nodeStatus: NodeStatus = { ...existing, node_id: nodeId, status, ...(error ? { error } : {}) };
+    for (const [key, value] of Object.entries(fields)) {
+      if (value !== undefined) (nodeStatus as unknown as Record<string, unknown>)[key] = value;
+    }
     return {
       ...run,
       node_statuses: existing
         ? run.node_statuses.map(node => node.node_id === nodeId ? nodeStatus : node)
         : [...run.node_statuses, nodeStatus],
+      ...(outputs ? { node_outputs: { ...run.node_outputs, [nodeId]: outputs } } : {}),
     };
   }));
 }
@@ -178,15 +284,6 @@ function canvasNodeStatus(run: RunRecord | null, nodeId: string): NodeStatus | u
 export const nodeStatusAtomFamily = nodeFamily(nodeId => selectAtom(
   canvasRunAtom,
   run => canvasNodeStatus(run, nodeId)?.status ?? null,
-));
-
-/** The failure reason of a node on the canvas run, or null. Nothing renders it yet. */
-export const nodeErrorAtomFamily = nodeFamily(nodeId => selectAtom(
-  canvasRunAtom,
-  run => {
-    const node = canvasNodeStatus(run, nodeId);
-    return node?.status === 'error' && node.error ? node.error : null;
-  },
 ));
 
 export type ConnectionStatus = 'open' | 'reconnecting' | 'closed';
