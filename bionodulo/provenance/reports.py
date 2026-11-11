@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from bionodulo import __version__
+from bionodulo.workflow.ui_nodes import is_ui_only
 
 
 def generate_execution_report(
@@ -31,12 +32,18 @@ def generate_execution_report(
     Returns:
         The HTML report as a string.
     """
-    run_id = run_metadata.get("run_id", "unknown")
-    status = run_metadata.get("status", "unknown")
-    nodes = run_metadata.get("nodes", {})
-    failed = run_metadata.get("failed_nodes", [])
-    skipped = run_metadata.get("skipped_nodes", [])
-    artifacts = run_metadata.get("artifacts", []) if include_artifacts else []
+    # Metadata written by an interrupted or older run can hold null for any
+    # of these keys; a report must still render.
+    run_id = str(run_metadata.get("run_id") or "unknown")
+    status = str(run_metadata.get("status") or "unknown")
+    nodes = {
+        str(node_id): node_meta
+        for node_id, node_meta in (run_metadata.get("nodes") or {}).items()
+        if isinstance(node_meta, dict)
+    }
+    failed = run_metadata.get("failed_nodes") or []
+    skipped = run_metadata.get("skipped_nodes") or []
+    artifacts = (run_metadata.get("artifacts") or []) if include_artifacts else []
 
     status_color = {
         "completed": "#28a745",
@@ -47,9 +54,9 @@ def generate_execution_report(
 
     node_rows = ""
     for node_id, node_meta in nodes.items():
-        node_status = node_meta.get("status", "unknown")
-        node_type = node_meta.get("type", "unknown")
-        cache_key = node_meta.get("cache_key", "")[:16]
+        node_status = str(node_meta.get("status") or "unknown")
+        node_type = str(node_meta.get("type") or "unknown")
+        cache_key = str(node_meta.get("cache_key") or "")[:16]
         status_badge = _status_badge(node_status)
         node_rows += (
             f"<tr>"
@@ -65,10 +72,10 @@ def generate_execution_report(
         if isinstance(art, dict):
             artifact_rows += (
                 f"<tr>"
-                f"<td><code>{html_mod.escape(art.get('node_id', ''))}</code></td>"
-                f"<td>{html_mod.escape(art.get('port', ''))}</td>"
-                f"<td><code>{html_mod.escape(art.get('path', ''))}</code></td>"
-                f"<td>{art.get('size', 0)}</td>"
+                f"<td><code>{html_mod.escape(str(art.get('node_id') or ''))}</code></td>"
+                f"<td>{html_mod.escape(str(art.get('port') or ''))}</td>"
+                f"<td><code>{html_mod.escape(str(art.get('path') or ''))}</code></td>"
+                f"<td>{art.get('size') or 0}</td>"
                 f"</tr>"
             )
 
@@ -211,7 +218,7 @@ def generate_execution_report(
         <div class="summary">
             <div class="summary-card">
                 <h3>Total Nodes</h3>
-                <div class="value">{sum(1 for n in nodes.values() if n.get('type') != 'note')}</div>
+                <div class="value">{sum(1 for n in nodes.values() if not is_ui_only(n.get('type')))}</div>
             </div>
             <div class="summary-card">
                 <h3>Completed</h3>
@@ -283,7 +290,7 @@ def generate_provenance_report(
             "id": workflow.get("id", "unknown"),
             "name": workflow.get("name", ""),
             "description": workflow.get("description", ""),
-            "node_count": sum(1 for n in workflow.get("nodes", []) if n.get("type") != "note"),
+            "node_count": sum(1 for n in workflow.get("nodes", []) if not is_ui_only(n.get("type"))),
             "edge_count": len(workflow.get("edges", [])),
         },
         "execution": {

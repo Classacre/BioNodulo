@@ -22,6 +22,12 @@ from bionodulo.environments.manifest import (
     is_env_ready,
     workflow_to_environment_plan,
 )
+from bionodulo.workflow.ui_nodes import is_ui_only
+from bionodulo.workflow.validation import (
+    MAX_SUBGRAPH_DEPTH,
+    SUBGRAPH_NODE_TYPE,
+    subgraph_inner_workflow,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -526,6 +532,49 @@ async def _resolve_node_type(
     return missing_nodes, required_executables, missing_packages, r_packages_to_check
 
 
+def _collect_node_type_usages(
+    workflow: dict[str, Any],
+    usages: dict[str, list[str]],
+    *,
+    id_prefix: str = "",
+    depth: int = 0,
+) -> None:
+    """Map every node type that will execute to the ids of the nodes using it.
+
+    Notes and group frames are drawn by the editor and never run, so they
+    need nothing installed. A ``subgraph`` node is a container: what it needs
+    is what its embedded workflow needs, so that workflow is walked instead.
+    Inner ids are reported as ``<subgraph_id>/<inner_id>``.
+    """
+    nodes = workflow.get("nodes", [])
+    if isinstance(nodes, dict):
+        nodes = list(nodes.values())
+    if not isinstance(nodes, (list, tuple)):
+        return
+    for node in nodes:
+        if isinstance(node, dict):
+            node_type = node.get("type", "")
+            node_id = node.get("id", "")
+        else:
+            node_type = getattr(node, "type", "")
+            node_id = getattr(node, "id", "")
+        if not node_type or is_ui_only(node_type):
+            continue
+        if node_type == SUBGRAPH_NODE_TYPE:
+            inner_workflow = subgraph_inner_workflow(node)
+            # Validation reports a missing embedded workflow or one nested
+            # beyond the depth limit; there is nothing to install for either.
+            if inner_workflow is not None and depth < MAX_SUBGRAPH_DEPTH:
+                _collect_node_type_usages(
+                    inner_workflow,
+                    usages,
+                    id_prefix=f"{id_prefix}{node_id}/",
+                    depth=depth + 1,
+                )
+            continue
+        usages.setdefault(node_type, []).append(f"{id_prefix}{node_id}")
+
+
 async def _resolve_workflow_async(
     workflow: dict[str, Any],
     registry: Any,
@@ -545,21 +594,9 @@ async def _resolve_workflow_async(
         return report
     if env_isolation not in {"auto", "always", "off"}:
         report.errors.append(f"Unsupported environment isolation mode: {env_isolation}")
-    nodes = workflow.get("nodes", [])
-    if isinstance(nodes, dict):
-        nodes = list(nodes.values())
 
-    # Collect node types and their usages
     node_type_usages: dict[str, list[str]] = {}
-    for node in nodes:
-        if isinstance(node, dict):
-            node_type = node.get("type", "")
-            node_id = node.get("id", "")
-        else:
-            node_type = getattr(node, "type", "")
-            node_id = getattr(node, "id", "")
-        if node_type:
-            node_type_usages.setdefault(node_type, []).append(node_id)
+    _collect_node_type_usages(workflow, node_type_usages)
 
     manifest = workflow.get("node_manifest", {})
     if not isinstance(manifest, dict) or not manifest:

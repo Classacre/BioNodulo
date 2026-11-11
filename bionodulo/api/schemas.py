@@ -6,13 +6,23 @@ manager operations, HPC configuration, and settings management.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 # Upper bound on nodes in a single submitted workflow — a sanity guard against
 # absurd payloads, well above any realistic pipeline.
 MAX_WORKFLOW_NODES = 10000
+
+# AI chat bounds. The editor caps each attachment at 5 MB, sent as a base64 data
+# URL (4/3 of the bytes plus a short prefix); the assistant only ever uses the
+# last few history turns.
+AI_MAX_MESSAGE_CHARS = 200_000
+AI_MAX_HISTORY_ITEMS = 200
+AI_MAX_FILES = 5
+AI_MAX_FILE_CONTENT_CHARS = 7_000_000
+
+_HistoryValue = Annotated[str, StringConstraints(max_length=AI_MAX_MESSAGE_CHARS)]
 
 
 # ---------------------------------------------------------------------------
@@ -139,7 +149,11 @@ class ManagerGitRequest(BaseModel):
 class ManagerPackageRequest(BaseModel):
     """Request body for manager update/remove operations on a package."""
 
-    name: str = Field(..., description="Package or node name")
+    name: str = Field(
+        ...,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+        description="Installed package directory name (one path segment)",
+    )
     version: str | None = Field(None, description="Target version")
 
 
@@ -150,25 +164,38 @@ class ManagerPackageRequest(BaseModel):
 class AIChatFile(BaseModel):
     """An attached file sent with an AI chat message."""
 
-    name: str = Field(..., description="Original file name")
-    mime_type: str = Field(..., description="MIME type")
-    content: str = Field(..., description="Base64-encoded file content")
+    name: str = Field(..., max_length=255, description="Original file name")
+    mime_type: str = Field(..., max_length=255, description="MIME type")
+    content: str = Field(
+        ...,
+        max_length=AI_MAX_FILE_CONTENT_CHARS,
+        description="Base64-encoded file content (data URL, at most 5 MB of file data)",
+    )
 
 
 class AIChatRequest(BaseModel):
     """Request body for POST /ai/chat."""
 
-    message: str = Field(..., description="User message text")
+    message: str = Field(..., max_length=AI_MAX_MESSAGE_CHARS, description="User message text")
     workflow: dict[str, Any] | None = Field(None, description="Current workflow context")
     workflow_id: str | None = Field(None, description="Stable ID of the active workflow")
-    history: list[dict[str, str]] = Field(
+    history: list[dict[str, _HistoryValue]] = Field(
         default_factory=list,
-        description="Previous conversation messages",
+        description=f"Previous conversation messages (only the last {AI_MAX_HISTORY_ITEMS} are kept)",
     )
     stream: bool = Field(False, description="Whether to stream the response")
     provider: str | None = Field(None, description="LLM provider override")
     model: str | None = Field(None, description="Model name override")
-    files: list[AIChatFile] = Field(default_factory=list, description="Attached files")
+    files: list[AIChatFile] = Field(default_factory=list, max_length=AI_MAX_FILES, description="Attached files")
+
+    @field_validator("history", mode="before")
+    @classmethod
+    def _keep_recent_history(cls, value: Any) -> Any:
+        # The editor sends the whole session; the assistant reads only the most
+        # recent turns, so older ones are dropped instead of failing the request.
+        if isinstance(value, list) and len(value) > AI_MAX_HISTORY_ITEMS:
+            return value[-AI_MAX_HISTORY_ITEMS:]
+        return value
 
 
 class AIReproducePaperRequest(BaseModel):

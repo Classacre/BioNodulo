@@ -16,8 +16,7 @@
     "test:dependencies": "node scripts/verify-security-overrides.mjs",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
-    "test:e2e": "playwright test",
-    "test:e2e:firefox": "playwright test --config playwright.firefox.config.ts"
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@clerk/clerk-js": "^6.39.0",

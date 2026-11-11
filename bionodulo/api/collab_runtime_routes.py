@@ -482,19 +482,22 @@ async def collab_revoke_share(
     share_id: str,
 ) -> dict[str, str]:
     """Revoke a share by its share record ID."""
+    # Authenticate first so unauthenticated callers learn nothing about which
+    # share ids exist.
+    payload = require_auth_payload(request)
     store = app_state(request).collab_store
     share = store.get_share(share_id)
     if share is None:
         raise HTTPException(status_code=404, detail="Share not found")
 
     permissions = app_state(request).permission_checker
-    payload = require_auth_payload(request)
     caller_id = payload["sub"]
     require_workflow_role(request, share.workflow_id, caller_id, "share")
 
-    success = store.delete_share(share_id)
+    # revoke() deletes the share row itself and clears the cached role; deleting
+    # the row first made it miss the share and leave the role cached.
+    success = permissions.revoke(share.workflow_id, share.user_id)
     if success:
-        permissions.revoke(share.workflow_id, share.user_id)
         await close_yjs_user_sessions(request, share.workflow_id, share.user_id)
     return {"status": "revoked" if success else "not_found"}
 
