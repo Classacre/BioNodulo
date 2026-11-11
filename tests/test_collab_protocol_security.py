@@ -78,7 +78,6 @@ def _channel(
         user_id="user-1",
         read_only=read_only,
         rate_limiter=rate_limiter or RateLimiter(),
-        store=CollabStore(":memory:"),
     )
 
 
