@@ -226,8 +226,6 @@ export interface RunComputeBody {
 /** Canonical uploaded-artifact manifest accepted by the website run API. */
 export interface CloudRunInputs {
   artifacts?: Record<string, CloudRunInputArtifact>;
-  /** Rolling-deploy compatibility for older saved/editor payloads. */
-  files?: Record<string, string>;
 }
 
 /**
@@ -243,32 +241,6 @@ export function submitCloudRun(
 ): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
   return submitRunRequest({
     method: 'POST',
-    body: JSON.stringify({
-      workflowId,
-      ...(compute ?? {}),
-      ...(inputs ? { inputs } : {}),
-      ...(parameters ? { parameters } : {}),
-    }),
-  });
-}
-
-/** Submit a run as a share-link GUEST: the editor invite is the bearer and
- *  the run bills to the owning (inviting) team. Same-origin cookie auth would
- *  be meaningless for an anonymous guest, so Authorization is explicit. */
-export function submitCloudGuestRun(
-  runToken: string,
-  guestName: string,
-  workflowId: string,
-  compute?: RunComputeBody,
-  inputs?: CloudRunInputs,
-  parameters?: Record<string, unknown>,
-): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
-  return submitRunRequest({
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${runToken}`,
-      'x-bionodulo-guest-name': guestName.slice(0, 60),
-    },
     body: JSON.stringify({
       workflowId,
       ...(compute ?? {}),

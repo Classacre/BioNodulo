@@ -50,7 +50,6 @@ export const DEFAULT_KEYBINDINGS: KeybindingDefinition[] = [
   { id: 'rail.nodes', category: 'panels', label: 'Open nodes panel', labelKey: 'shortcuts.actions.rail.nodes', defaultBinding: 'Ctrl+2' },
   { id: 'rail.templates', category: 'panels', label: 'Open templates panel', labelKey: 'shortcuts.actions.rail.templates', defaultBinding: 'Ctrl+3' },
   { id: 'rail.environment', category: 'panels', label: 'Open environment panel', labelKey: 'shortcuts.actions.rail.environment', defaultBinding: 'Ctrl+4' },
-  { id: 'rail.hpc', category: 'panels', label: 'Open HPC panel', labelKey: 'shortcuts.actions.rail.hpc', defaultBinding: 'Ctrl+5' },
   { id: 'rail.help', category: 'panels', label: 'Open help panel', labelKey: 'shortcuts.actions.rail.help', defaultBinding: 'Ctrl+6' },
   { id: 'rail.console', category: 'panels', label: 'Open console panel', labelKey: 'shortcuts.actions.rail.console', defaultBinding: 'Ctrl+7' },
   { id: 'canvas.undo', category: 'canvas', scope: 'canvas', label: 'Undo', labelKey: 'shortcuts.actions.canvas.undo', defaultBinding: 'Ctrl+Z' },

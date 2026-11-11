@@ -128,7 +128,7 @@ describe('WorkspacePanel', () => {
     expect(screen.queryByText('Private A filename')).not.toBeInTheDocument();
   });
 
-  it('renders root controls and file list labels from the active locale', async () => {
+  it('renders the root as text and the file list labels from the active locale', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
     const { setLanguage } = await import('../i18n');
 
@@ -146,11 +146,13 @@ describe('WorkspacePanel', () => {
 
     expect(screen.getByText('Espacio de trabajo')).toBeInTheDocument();
     expect(screen.getByText('Raiz del espacio de trabajo')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('/ruta/al/espacio')).toBeInTheDocument();
+    expect(screen.getByText('/analysis')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByText('2,0 KB')).toBeInTheDocument();
     expect(screen.queryByText('2.0 KB')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Definir' })).toHaveAttribute('title', 'Definir raiz del espacio de trabajo');
-    expect(screen.getByRole('button', { name: 'Predeterminado' })).toHaveAttribute('title', 'Recargar raiz actual');
+    expect(screen.getByRole('button', { name: 'Actualizar' })).toHaveAttribute('title', 'Actualizar');
+    expect(screen.queryByRole('button', { name: 'Definir' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Predeterminado' })).not.toBeInTheDocument();
     expect(screen.getByTitle('Abrir ajustes')).toBeInTheDocument();
 
     expect(screen.getByText('reads').closest('.workspace-file-row')).toHaveAttribute('title', 'Doble clic para abrir');
@@ -266,18 +268,11 @@ describe('WorkspacePanel', () => {
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   });
 
-  it('logs workspace root change and preview failures with stable scopes', async () => {
+  it('logs workspace preview failures with a stable scope', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
 
     fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/workspace/root') && init?.method === 'POST') {
-        return new Response(JSON.stringify({ detail: 'denied' }), {
-          status: 400,
-          statusText: 'Bad Request',
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
       if (url.includes('/api/workspace/root')) {
         return new Response(JSON.stringify({ root: '/analysis' }), {
           status: 200,
@@ -310,16 +305,48 @@ describe('WorkspacePanel', () => {
 
     await waitFor(() => expect(screen.getByText('sample.fastq')).toBeInTheDocument());
 
-    fireEvent.change(screen.getByPlaceholderText('/path/to/workspace'), { target: { value: '/restricted' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Set' }));
-
-    await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('workspace.root.change', expect.any(Error)));
-    expect(screen.getByText('Failed to change workspace: denied')).toBeInTheDocument();
-
     fireEvent.doubleClick(screen.getByText('sample.fastq'));
 
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('workspace.file.preview', expect.any(Error)));
     expect(screen.getByDisplayValue('Error loading file: 404')).toBeInTheDocument();
+  });
+
+  it('shows the shared network error text when a preview fails without an HTTP response', async () => {
+    const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/workspace/root')) {
+        return new Response(JSON.stringify({ root: '/analysis' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/workspace/files')) {
+        return new Response(JSON.stringify({
+          path: '.',
+          entries: [{ name: 'sample.fastq', path: 'sample.fastq', type: 'file', size: 512 }],
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/workspace/file')) {
+        throw new TypeError('Failed to fetch');
+      }
+      return new Response('{}', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    render(<WorkspacePanel onClose={() => undefined} />);
+
+    await waitFor(() => expect(screen.getByText('sample.fastq')).toBeInTheDocument());
+
+    fireEvent.doubleClick(screen.getByText('sample.fastq'));
+
+    await waitFor(() => expect(screen.getByDisplayValue('Network error')).toBeInTheDocument());
   });
 
   it('renders file previews through the shared dialog primitive', async () => {
@@ -340,48 +367,18 @@ describe('WorkspacePanel', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'sample.fastq' })).not.toBeInTheDocument());
   });
 
-  it('keeps workspace root API detail errors behind the localized change label', async () => {
+  it('shows the workspace root as read-only text and never writes it', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
-    const { setLanguage } = await import('../i18n');
-
-    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/workspace/root') && init?.method === 'POST') {
-        return new Response(JSON.stringify({ detail: 'backend root detail' }), {
-          status: 400,
-          statusText: 'Bad Request',
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/api/workspace/root')) {
-        return new Response(JSON.stringify({ root: '/analysis' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/api/workspace/files')) {
-        return new Response(JSON.stringify({ path: '.', entries: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      return new Response('{}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-
-    await setLanguage('es');
 
     render(<WorkspacePanel onClose={() => undefined} />);
 
-    await waitFor(() => expect(screen.getByPlaceholderText('/ruta/al/espacio')).toHaveValue('/analysis'));
-
-    fireEvent.change(screen.getByPlaceholderText('/ruta/al/espacio'), { target: { value: '/restricted' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Definir' }));
-
-    await waitFor(() => expect(screen.getByText('No se pudo cambiar el espacio de trabajo: backend root detail')).toBeInTheDocument());
-    expect(screen.queryByText('backend root detail')).not.toBeInTheDocument();
+    expect(await screen.findByText('/analysis')).toHaveAttribute('title', '/analysis');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Default' })).not.toBeInTheDocument();
+    expect(fetchSpy.mock.calls.some(([input, init]) => (
+      String(input).includes('/workspace/root') && init?.method === 'POST'
+    ))).toBe(false);
   });
 
   it.each([
@@ -434,20 +431,18 @@ describe('WorkspacePanel', () => {
     expect(document.querySelector('.workspace-breadcrumb-path')).toHaveTextContent('/');
   });
 
-  it('uses the relative root after setting or reloading the workspace root', async () => {
+  it('refresh reloads the root and relists the current folder with a relative path', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
     render(<WorkspacePanel onClose={() => undefined} />);
     await screen.findByText('sample.fastq');
-    const paths = () => fetchSpy.mock.calls
+    const requested = (suffix: string) => fetchSpy.mock.calls
       .map(([input]) => new URL(String(input), 'http://localhost'))
-      .filter(url => url.pathname.endsWith('/workspace/files'))
-      .map(url => url.searchParams.get('path'));
+      .filter(url => url.pathname.endsWith(suffix));
 
-    fireEvent.change(screen.getByPlaceholderText('/path/to/workspace'), { target: { value: 'D:\\workspace' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Set' }));
-    await waitFor(() => expect(paths()).toEqual(['', '']));
-    fireEvent.click(screen.getByRole('button', { name: 'Default' }));
-    await waitFor(() => expect(paths()).toEqual(['', '', '']));
+    expect(requested('/workspace/files').map(url => url.searchParams.get('path'))).toEqual(['']);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(requested('/workspace/files').map(url => url.searchParams.get('path'))).toEqual(['', '']));
+    expect(requested('/workspace/root')).toHaveLength(2);
   });
 
   it('shows API listing details and retries the failed relative directory', async () => {

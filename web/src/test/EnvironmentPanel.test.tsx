@@ -51,13 +51,6 @@ describe('EnvironmentPanel i18n', () => {
         });
       }
 
-      if (url.includes('/api/manager/environments/env-alpha-001/packages/fastqc/remove')) {
-        return new Response(JSON.stringify({}), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-
       return new Response(JSON.stringify({ detail: 'unexpected request' }), {
         status: 500,
         headers: { 'Content-Type': 'application/json' },
@@ -69,9 +62,8 @@ describe('EnvironmentPanel i18n', () => {
     fetchSpy.mockRestore();
   });
 
-  it('renders environment controls and package actions from the active locale', async () => {
+  it('renders environment controls and the package list from the active locale', async () => {
     const { default: EnvironmentPanel } = await import('../components/panels/EnvironmentPanel');
-    const { confirmDialog } = await import('../components/ui');
     const { setLanguage } = await import('../i18n');
 
     await setLanguage('es');
@@ -88,7 +80,8 @@ describe('EnvironmentPanel i18n', () => {
     expect(screen.getByText('2 paquetes')).toBeInTheDocument();
     expect(screen.getByTitle('Contraer paquetes')).toBeInTheDocument();
     expect(screen.getByTitle('Opciones')).toBeInTheDocument();
-    expect(screen.getByTitle('Eliminar fastqc')).toBeInTheDocument();
+    expect(screen.getByText(/fastqc/)).toBeInTheDocument();
+    expect(screen.queryByTitle('Eliminar fastqc')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle('Opciones'));
 
@@ -99,18 +92,6 @@ describe('EnvironmentPanel i18n', () => {
     fireEvent.click(screen.getByText('Duplicar'));
 
     await waitFor(() => expect(screen.getByText("Duplicado 'rna env'")).toBeInTheDocument());
-
-    fireEvent.click(screen.getByTitle('Eliminar fastqc'));
-
-    await waitFor(() => {
-      expect(vi.mocked(confirmDialog)).toHaveBeenCalledWith(expect.objectContaining({
-        title: 'Eliminar paquete?',
-        message: "Eliminar paquete 'fastqc' del entorno 'rna env'?",
-        confirmLabel: 'Eliminar',
-      }));
-    });
-
-    await waitFor(() => expect(screen.getByText("Eliminado 'fastqc'")).toBeInTheDocument());
   });
 
   it('renders localized empty and loading states', async () => {
@@ -201,19 +182,6 @@ describe('EnvironmentPanel i18n', () => {
     fireEvent.click(screen.getByText('Duplicate'));
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('environment.duplicate', duplicateError));
     duplicateView.unmount();
-
-    const packageError = new Error('package removal failed');
-    queueFetches({
-      method: 'POST',
-      path: '/api/manager/environments/env-alpha-001/packages/fastqc/remove',
-      error: packageError,
-    });
-    const packageView = render(<EnvironmentPanel onClose={() => undefined} />);
-    await waitFor(() => expect(screen.getByText('rna env')).toBeInTheDocument());
-    fireEvent.click(screen.getByTitle('Show packages'));
-    fireEvent.click(screen.getByTitle('Remove fastqc'));
-    await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('environment.package.remove', packageError));
-    packageView.unmount();
   });
 
   it('keeps environment API detail errors behind localized action labels', async () => {
@@ -287,18 +255,5 @@ describe('EnvironmentPanel i18n', () => {
     await waitFor(() => expect(screen.getByText('No se pudo duplicar: backend duplicate detail')).toBeInTheDocument());
     expect(screen.queryByText('backend duplicate detail')).not.toBeInTheDocument();
     duplicateView.unmount();
-
-    queueApiDetailFailure({
-      method: 'POST',
-      path: '/api/manager/environments/env-alpha-001/packages/fastqc/remove',
-      detail: 'backend package detail',
-    });
-    const packageView = render(<EnvironmentPanel onClose={() => undefined} />);
-    await waitFor(() => expect(screen.getByText('rna env')).toBeInTheDocument());
-    fireEvent.click(screen.getByTitle('Mostrar paquetes'));
-    fireEvent.click(screen.getByTitle('Eliminar fastqc'));
-    await waitFor(() => expect(screen.getByText('No se pudo eliminar: backend package detail')).toBeInTheDocument());
-    expect(screen.queryByText('backend package detail')).not.toBeInTheDocument();
-    packageView.unmount();
   });
 });

@@ -136,28 +136,6 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
     }
   };
 
-  const handleRemovePackage = async (env: EnvInfo, pkg: PackageInfo) => {
-    const ok = await confirmDialog({
-      title: t('environment.removePackageTitle'),
-      message: t('environment.removePackageMessage', { packageName: pkg.name, environmentName: env.name }),
-      confirmLabel: t('environment.removePackageConfirm'),
-      tone: 'warning',
-    });
-    if (!ok) return;
-    try {
-      const data = await apiPost<{ message?: string }>(
-        `/manager/environments/${encodeURIComponent(env.id)}/packages/${encodeURIComponent(pkg.name)}/remove`,
-      );
-      setMessage(data.message || t('environment.removedPackage', { name: pkg.name }));
-      setMessageTone('ok');
-      fetchEnvs();
-    } catch (err) {
-      logError('environment.package.remove', err);
-      setMessage(apiErrorMessage(err, t('environment.removeFailed'), t('errors.network')));
-      setMessageTone('err');
-    }
-  };
-
   const startRename = (env: EnvInfo) => {
     setRenamingId(env.id);
     setRenameValue(env.name);
@@ -302,20 +280,9 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
                         border: '1px solid var(--border)',
                         color: 'var(--text)',
                         fontFamily: 'monospace',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
                       }}
                     >
-                      <span>{pkg.name} <span style={{ color: 'var(--muted)' }}>{pkg.version}</span></span>
-                      <button
-                        className="btn btn-icon btn-sm btn-ghost"
-                        style={{ padding: 0, width: 14, height: 14, color: 'var(--danger)', lineHeight: 1 }}
-                        onClick={() => handleRemovePackage(env, pkg)}
-                        title={t('environment.removePackageTitleFor', { name: pkg.name })}
-                      >
-                        <Icon name="close" size={10} />
-                      </button>
+                      {pkg.name} <span style={{ color: 'var(--muted)' }}>{pkg.version}</span>
                     </span>
                   ))}
                 </div>
