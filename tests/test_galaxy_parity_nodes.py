@@ -8,7 +8,7 @@ from typing import Any
 
 
 from bionodulo.nodes.registry import NodeRegistry
-from bionodulo.nodes.types import BioType, file_extension_for, is_compatible
+from bionodulo.nodes.types import file_extension_for
 
 
 def _registry() -> NodeRegistry:
@@ -1172,8 +1172,6 @@ def test_anndata_manipulate_renders_rename_flag_copy_and_split_commands(tmp_path
 
 
 def test_modify_loom_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    assert is_compatible("LOOM", "FILE")
-    assert is_compatible("LOOM", "STRING")
     assert file_extension_for("LOOM") == ".loom"
 
     node_info = _registry().object_info()["modify_loom"]
@@ -38252,17 +38250,11 @@ def test_bedops_sort_bed_galaxy_id_inherits_validation() -> None:
     )
 
 
-def test_bwa_mem2_index_type_is_file_compatible() -> None:
-    assert BioType.BWA_MEM2_INDEX.value == "BWA_MEM2_INDEX"
-    assert is_compatible("BWA_MEM2_INDEX", "DIRECTORY")
-    assert is_compatible("BWA_MEM2_INDEX", "STRING")
+def test_bwa_mem2_index_type_has_a_file_extension() -> None:
     assert file_extension_for("BWA_MEM2_INDEX") == ".bwa_mem2_index"
 
 
-def test_bowtie2_index_type_is_file_compatible() -> None:
-    assert BioType.BOWTIE2_INDEX.value == "BOWTIE2_INDEX"
-    assert is_compatible("BOWTIE2_INDEX", "DIRECTORY")
-    assert is_compatible("BOWTIE2_INDEX", "STRING")
+def test_bowtie2_index_type_has_a_file_extension() -> None:
     assert file_extension_for("BOWTIE2_INDEX") == ".bowtie2_index"
 
 

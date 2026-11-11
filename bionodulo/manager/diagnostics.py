@@ -6,8 +6,10 @@ report on the overall tool installation status.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import shutil
+import threading
 import time
 from typing import Any
 
@@ -22,6 +24,14 @@ logger = logging.getLogger(__name__)
 _ENV_STATUS_CACHE: dict[str, Any] | None = None
 _ENV_STATUS_TIMESTAMP = 0.0
 _ENV_STATUS_TTL = 60.0  # seconds
+
+# Same idea for host_diagnostics(): about 300 ms of PATH probes per call, and
+# the editor asks on every boot. The lock makes concurrent cold callers share
+# one computation.
+_HOST_DIAGNOSTICS_CACHE: dict[str, Any] | None = None
+_HOST_DIAGNOSTICS_TIMESTAMP = 0.0
+_HOST_DIAGNOSTICS_TTL = 60.0  # seconds
+_HOST_DIAGNOSTICS_LOCK = threading.Lock()
 
 # Module-level cache for R package checks.
 # Key: (tuple(sorted(packages)), env_name)
@@ -357,11 +367,36 @@ def _generate_install_command(results: dict[str, dict[str, Any]]) -> str:
     )
 
 
-def host_diagnostics() -> dict[str, Any]:
-    """Return host-level prerequisite diagnostics.
+def host_diagnostics(*, refresh: bool = False) -> dict[str, Any]:
+    """Return host-level prerequisite diagnostics, cached for 60 seconds.
+
+    Args:
+        refresh: Recompute even when the cached result is still fresh.
 
     Returns data shaped for the frontend HostStatus / HostPrerequisitesBanner.
     """
+    global _HOST_DIAGNOSTICS_CACHE, _HOST_DIAGNOSTICS_TIMESTAMP
+
+    with _HOST_DIAGNOSTICS_LOCK:
+        if (
+            refresh
+            or _HOST_DIAGNOSTICS_CACHE is None
+            or (time.monotonic() - _HOST_DIAGNOSTICS_TIMESTAMP) >= _HOST_DIAGNOSTICS_TTL
+        ):
+            _HOST_DIAGNOSTICS_CACHE = _compute_host_diagnostics()
+            _HOST_DIAGNOSTICS_TIMESTAMP = time.monotonic()
+        return copy.deepcopy(_HOST_DIAGNOSTICS_CACHE)
+
+
+def invalidate_host_diagnostics() -> None:
+    """Drop the cached host diagnostics after the host's tooling changed."""
+    global _HOST_DIAGNOSTICS_CACHE
+
+    with _HOST_DIAGNOSTICS_LOCK:
+        _HOST_DIAGNOSTICS_CACHE = None
+
+
+def _compute_host_diagnostics() -> dict[str, Any]:
     import platform
 
     import psutil

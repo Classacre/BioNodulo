@@ -60,13 +60,6 @@ class BaseNode(abc.ABC):
     ENVIRONMENT: ClassVar[dict[str, Any]] = {}
     GIT_URL: ClassVar[str] = ""  # Required for custom nodes: source repository
     GIT_COMMIT: ClassVar[str] = ""  # Optional: pinned commit hash
-    _SUBCLASSES: ClassVar[list[type[BaseNode]]] = []
-
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        if abc.ABC not in cls.__bases__:
-            BaseNode._SUBCLASSES.append(cls)
-
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         """Declare input ports: required, optional, hidden."""

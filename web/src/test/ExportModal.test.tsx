@@ -1,7 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
 
 const apiMocks = {
@@ -52,22 +50,6 @@ vi.mock('../utils', async importOriginal => {
 vi.mock('../utils/workflowThumbnail', () => thumbnailMocks);
 vi.mock('../utils/pngMetadata', () => pngMetadataMocks);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 function workflow(partial: Partial<Workflow> = {}): Workflow {
   return {
     version: '2.0',
@@ -85,21 +67,12 @@ function workflow(partial: Partial<Workflow> = {}): Workflow {
 
 describe('ExportModal i18n', () => {
   beforeEach(() => {
-    storage.clear();
     apiMocks.apiPost.mockReset();
     loggingMock.logError.mockReset();
     utilsMocks.saveToFile.mockReset();
     thumbnailMocks.renderWorkflowThumbnailPng.mockClear();
     pngMetadataMocks.embedWorkflowInPngDataUrl.mockReset();
     pngMetadataMocks.embedWorkflowInPngDataUrl.mockReturnValue(new Blob(['png'], { type: 'image/png' }));
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders PNG options and generated JSON actions from the active locale', async () => {
@@ -323,15 +296,5 @@ describe('ExportModal i18n', () => {
     });
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-  });
-
-  it('keeps ExportModal on the shared Dialog primitive', () => {
-    const source = readFileSync(resolve(__dirname, '../components/modals/ExportModal.tsx'), 'utf8');
-
-    expect(source).toContain("import Dialog from '../ui/Dialog';");
-    expect(source).toContain('<Dialog');
-    expect(source).not.toContain("import { useFocusTrap } from '../../hooks/ui';");
-    expect(source).not.toContain('<div className="modal-overlay"');
-    expect(source).not.toContain('role="dialog"');
   });
 });

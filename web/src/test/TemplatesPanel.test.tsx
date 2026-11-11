@@ -12,22 +12,6 @@ const localTemplateMocks = vi.hoisted(() => ({
 vi.mock('../state/logging', () => loggingMock);
 vi.mock('../localTemplates', () => localTemplateMocks);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 let templatesPayload: { templates: Record<string, unknown>[] };
 
 const defaultTemplatesPayload = {
@@ -51,7 +35,6 @@ describe('TemplatesPanel i18n', () => {
   let originalLocalStorage: Storage;
 
   beforeEach(() => {
-    storage.clear();
     templatesPayload = {
       templates: defaultTemplatesPayload.templates.map(template => ({ ...template })),
     };
@@ -71,11 +54,6 @@ describe('TemplatesPanel i18n', () => {
       },
     ]);
     originalLocalStorage = window.localStorage;
-    vi.stubGlobal('localStorage', localStorageStub);
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: localStorageStub,
-    });
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/api/workflow_templates')) {
@@ -91,11 +69,7 @@ describe('TemplatesPanel i18n', () => {
     });
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
+  afterEach(() => {
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
       value: originalLocalStorage,

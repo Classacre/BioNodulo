@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-import bionodulo.nodes.contract as contract
 from bionodulo.nodes.contract.artifacts import ArtifactPort, Cardinality
 from bionodulo.nodes.contract.environments import (
     CondaLockedArtifact,
@@ -57,6 +56,10 @@ from bionodulo.nodes.contract.model import (
     NodeSpec,
     PortAlias,
     PortAliasScope,
+    RetainedArtifact,
+    RetainedArtifactKind,
+    RetainedEvidenceInventory,
+    RuntimeBinding,
 )
 from bionodulo.nodes.contract.outputs import (
     ConditionalCollector,
@@ -427,7 +430,7 @@ def runtime_binding(
     else:
         values["container_image"] = CONTAINER_IMAGE
     values.update(updates)
-    return contract.RuntimeBinding(**values)
+    return RuntimeBinding(**values)
 
 
 def retained_artifact(
@@ -435,7 +438,7 @@ def retained_artifact(
     artifact_id: str,
     digest: str,
 ) -> object:
-    return contract.RetainedArtifact(
+    return RetainedArtifact(
         kind=kind,
         artifact_id=artifact_id,
         sha256=digest,
@@ -462,30 +465,30 @@ def retained_inventory(
         ).contract_digest()
     artifacts = [
         retained_artifact(
-            contract.RetainedArtifactKind.CONTRACT,
+            RetainedArtifactKind.CONTRACT,
             identity.machine_id,
             contract_digest,
         ),
         retained_artifact(
-            contract.RetainedArtifactKind.ENVIRONMENT,
+            RetainedArtifactKind.ENVIRONMENT,
             environment.environment_id,
             environment.environment_digest(),
         ),
         retained_artifact(
-            contract.RetainedArtifactKind.EVIDENCE_RECORD,
+            RetainedArtifactKind.EVIDENCE_RECORD,
             evidence.tool_id,
             evidence.evidence_digest(),
         ),
     ]
     artifacts.extend(
         retained_artifact(
-            contract.RetainedArtifactKind.VERIFICATION,
+            RetainedArtifactKind.VERIFICATION,
             verification.evidence_id,
             verification.verification_digest(),
         )
         for verification in evidence.verifications
     )
-    return contract.RetainedEvidenceInventory(
+    return RetainedEvidenceInventory(
         artifacts=tuple(sorted(artifacts, key=lambda item: (item.kind.value, item.artifact_id))),
     )
 
@@ -629,7 +632,7 @@ def test_public_wire_values_are_exact() -> None:
         "secret",
         "output",
     )
-    assert tuple(kind.value for kind in contract.RetainedArtifactKind) == (
+    assert tuple(kind.value for kind in RetainedArtifactKind) == (
         "contract",
         "environment",
         "evidence_record",
@@ -1561,7 +1564,7 @@ def test_gate_assessment_resolves_only_evidence_verification_digests() -> None:
         evidence=retained_evidence,
     )
     contract_digest = next(
-        artifact.sha256 for artifact in inventory.artifacts if artifact.kind is contract.RetainedArtifactKind.CONTRACT
+        artifact.sha256 for artifact in inventory.artifacts if artifact.kind is RetainedArtifactKind.CONTRACT
     )
 
     expected_message = (
@@ -1791,7 +1794,7 @@ def test_retained_inventory_is_canonical_and_bound_to_actual_node_artifacts() ->
     inventory = retained_inventory(identity=identity, environment=environment, evidence=evidence)
 
     with pytest.raises(ValidationError, match="canonical"):
-        contract.RetainedEvidenceInventory(artifacts=tuple(reversed(inventory.artifacts)))
+        RetainedEvidenceInventory(artifacts=tuple(reversed(inventory.artifacts)))
     with pytest.raises(ValidationError, match="evidence record"):
         external_spec(
             identity=identity,
@@ -1801,7 +1804,7 @@ def test_retained_inventory_is_canonical_and_bound_to_actual_node_artifacts() ->
                 update={
                     "artifacts": tuple(
                         artifact.model_copy(update={"sha256": SHA_A})
-                        if artifact.kind is contract.RetainedArtifactKind.EVIDENCE_RECORD
+                        if artifact.kind is RetainedArtifactKind.EVIDENCE_RECORD
                         else artifact
                         for artifact in inventory.artifacts
                     )
@@ -2227,9 +2230,9 @@ def test_node_contract_models_share_the_strict_frozen_contract(model: type) -> N
 
 def test_runtime_and_retained_reference_models_share_the_strict_frozen_contract() -> None:
     for model in (
-        contract.RuntimeBinding,
-        contract.RetainedArtifact,
-        contract.RetainedEvidenceInventory,
+        RuntimeBinding,
+        RetainedArtifact,
+        RetainedEvidenceInventory,
     ):
         assert model.model_config["extra"] == "forbid"
         assert model.model_config["frozen"] is True
@@ -2240,25 +2243,25 @@ def test_runtime_and_retained_reference_models_share_the_strict_frozen_contract(
 
 def test_new_reference_models_revalidate_model_construct_and_nested_forgery() -> None:
     valid_runtime = runtime_binding()
-    invalid_runtime = contract.RuntimeBinding.model_construct(
+    invalid_runtime = RuntimeBinding.model_construct(
         **{
             **valid_runtime.model_dump(mode="python"),
             "package_name": None,
         }
     )
-    invalid_artifact = contract.RetainedArtifact.model_construct(
-        kind=contract.RetainedArtifactKind.CONTRACT,
+    invalid_artifact = RetainedArtifact.model_construct(
+        kind=RetainedArtifactKind.CONTRACT,
         artifact_id="Bad ID",
         sha256="not-a-digest",
     )
-    invalid_inventory = contract.RetainedEvidenceInventory.model_construct(
+    invalid_inventory = RetainedEvidenceInventory.model_construct(
         artifacts=(invalid_artifact,),
     )
 
     for model, forged in (
-        (contract.RuntimeBinding, invalid_runtime),
-        (contract.RetainedArtifact, invalid_artifact),
-        (contract.RetainedEvidenceInventory, invalid_inventory),
+        (RuntimeBinding, invalid_runtime),
+        (RetainedArtifact, invalid_artifact),
+        (RetainedEvidenceInventory, invalid_inventory),
     ):
         with pytest.raises(ValidationError):
             model.model_validate(forged)
@@ -2370,20 +2373,6 @@ def test_artifact_registry_membership_is_deferred_to_the_compiler() -> None:
 
     assert spec.artifact_inputs[0].artifact_type == "unregistered.custom.type"
     assert spec.outputs[0].artifact_type == "unregistered.custom.type"
-
-
-def test_contract_package_exports_only_the_deliberate_node_spec_surface() -> None:
-    assert contract.ExecutionKind is ExecutionKind
-    assert contract.NodeIdentity is NodeIdentity
-    assert contract.NodeOwnership is NodeOwnership
-    assert contract.NodePresentation is NodePresentation
-    assert contract.NodeSpec is NodeSpec
-    assert contract.PortAlias is PortAlias
-    assert contract.PortAliasScope is PortAliasScope
-    assert contract.RetainedArtifact.__module__ == "bionodulo.nodes.contract.model"
-    assert contract.RetainedArtifactKind.__module__ == "bionodulo.nodes.contract.model"
-    assert contract.RetainedEvidenceInventory.__module__ == "bionodulo.nodes.contract.model"
-    assert contract.RuntimeBinding.__module__ == "bionodulo.nodes.contract.model"
 
 
 def test_model_module_is_declarative_and_has_no_import_or_execution_side_effects() -> None:

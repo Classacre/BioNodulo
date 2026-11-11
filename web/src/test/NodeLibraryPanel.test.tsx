@@ -2,22 +2,6 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ObjectInfo } from '../types';
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 const objectInfo: ObjectInfo = {
   fastqc: {
     id: 'fastqc',
@@ -56,21 +40,11 @@ describe('NodeLibraryPanel i18n', () => {
   let originalLocalStorage: Storage;
 
   beforeEach(() => {
-    storage.clear();
     originalLocalStorage = window.localStorage;
-    vi.stubGlobal('localStorage', localStorageStub);
     Element.prototype.scrollIntoView = vi.fn();
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: localStorageStub,
-    });
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
+  afterEach(() => {
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
       value: originalLocalStorage,

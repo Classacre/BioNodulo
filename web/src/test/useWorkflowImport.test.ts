@@ -1,24 +1,8 @@
 import { renderHook, act } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiPost, apiRequest } from '../api/client';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import type { Workflow } from '../types';
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 vi.mock('../api/client', () => ({
   apiPost: vi.fn(),
@@ -37,8 +21,6 @@ beforeEach(() => {
 
 describe('useWorkflow importWorkflow', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     vi.mocked(apiPost).mockReset();
   });
 
@@ -112,18 +94,6 @@ describe('useWorkflow importWorkflow', () => {
 });
 
 describe('useWorkflow normalization', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
-  });
-
   it('uses the active locale for newly-created empty workflow names', async () => {
     const { setLanguage } = await import('../i18n');
     await setLanguage('es');
@@ -142,7 +112,7 @@ describe('useWorkflow normalization', () => {
   });
 
   it('normalizes legacy persisted workflows to an empty workflow parameter array', () => {
-    storage.set('bionodulo.local.workflows', JSON.stringify({
+    localStorage.setItem('bionodulo.local.workflows', JSON.stringify({
       workflows: [{
         id: 'legacy-wf',
         version: '2.0',
@@ -165,8 +135,6 @@ describe('useWorkflow normalization', () => {
 
 describe('useWorkflow exportWorkflow', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     vi.mocked(apiPost).mockReset();
   });
 
@@ -195,14 +163,7 @@ describe('useWorkflow exportWorkflow', () => {
 
 describe('useWorkflow resolve', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     vi.mocked(apiPost).mockReset();
-  });
-
-  afterEach(() => {
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('logs swallowed manager resolve failures with a stable scope', async () => {
@@ -235,16 +196,7 @@ describe('useWorkflow resolve', () => {
 
 describe('useWorkflow submitRun', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     vi.mocked(apiRequest).mockReset();
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('posts runtime workflow parameter overrides to the run API', async () => {

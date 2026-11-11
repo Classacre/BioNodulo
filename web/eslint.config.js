@@ -71,5 +71,28 @@ export default [
       'react-hooks/exhaustive-deps': 'warn',
     },
   },
+  {
+    // These modules were moved onto the typed API client; a raw fetch would
+    // bypass its shared headers, base URL and ApiError handling again.
+    files: [
+      'src/collab/**/*.{ts,tsx}',
+      'src/components/panels/**/*.{ts,tsx}',
+      'src/hooks/data/useObjectInfo.ts',
+      'src/hooks/workflow/useWorkflow.ts',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "CallExpression[callee.type='Identifier'][callee.name='fetch']",
+          message: 'Use the API client in src/api/client.ts instead of a raw fetch.',
+        },
+        {
+          selector: "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(window|globalThis|self)$/][callee.property.name='fetch']",
+          message: 'Use the API client in src/api/client.ts instead of a raw fetch.',
+        },
+      ],
+    },
+  },
   prettier,
 ];

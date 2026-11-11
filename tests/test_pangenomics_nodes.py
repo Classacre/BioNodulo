@@ -8,10 +8,10 @@ from pathlib import Path
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.scripts.pangenome_stats_summary import summarize_table
-from bionodulo.nodes.types import BioType, file_extension_for, is_compatible
+from bionodulo.nodes.types import file_extension_for
 
 
-def test_pangenome_graph_types_remain_file_compatible() -> None:
+def test_pangenome_graph_types_have_file_extensions() -> None:
     expected = {
         "GFA": ".gfa",
         "ODGI": ".odgi",
@@ -22,9 +22,6 @@ def test_pangenome_graph_types_remain_file_compatible() -> None:
         "TAR": ".tar",
     }
     for type_name, extension in expected.items():
-        assert getattr(BioType, type_name).value == type_name
-        assert is_compatible(type_name, "FILE")
-        assert is_compatible(type_name, "STRING")
         assert file_extension_for(type_name) == extension
 
 

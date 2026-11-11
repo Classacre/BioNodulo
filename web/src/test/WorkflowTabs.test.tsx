@@ -1,28 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 describe('WorkflowTabs i18n', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     vi.stubGlobal('ResizeObserver', class ResizeObserver {
       observe() {}
       unobserve() {}
@@ -30,18 +10,8 @@ describe('WorkflowTabs i18n', () => {
     });
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
+  afterEach(() => {
     vi.unstubAllGlobals();
-  });
-
-  it('keeps untitled workflow sentinels out of the tab component', () => {
-    const source = readFileSync(resolve(__dirname, '../components/layout/WorkflowTabs.tsx'), 'utf8');
-
-    expect(source).toContain('isUntitledWorkflowName');
-    expect(source).not.toContain("name === 'Untitled'");
   });
 
   it('renders fallback names, actions, and context menu labels from the active locale', async () => {

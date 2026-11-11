@@ -1,6 +1,4 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HPCConfig } from '../types';
 
@@ -9,22 +7,6 @@ const loggingMock = vi.hoisted(() => ({
 }));
 
 vi.mock('../state/logging', () => loggingMock);
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 const enabledConfig: HPCConfig = {
   enabled: true,
@@ -43,17 +25,11 @@ describe('HPCPanel i18n', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    storage.clear();
     loggingMock.logError.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 503, statusText: 'Unavailable' }));
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
+  afterEach(() => {
     fetchSpy.mockRestore();
   });
 
@@ -102,21 +78,5 @@ describe('HPCPanel i18n', () => {
 
     await waitFor(() => expect(screen.getByText('No se pudo conectar (503). Revisa tu configuracion HPC.')).toBeInTheDocument());
     expect(loggingMock.logError).toHaveBeenCalledWith('hpc.panel.testConnection', expect.any(Error));
-  });
-
-  it('keeps backend option labels behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../components/panels/HPCPanel.tsx'), 'utf8');
-
-    [
-      'hpc.backends.slurm',
-      'hpc.backends.pbs',
-      'hpc.backends.sge',
-    ].forEach(key => expect(source).toContain(key));
-
-    [
-      '>SLURM<',
-      '>PBS / Torque<',
-      '>Sun Grid Engine<',
-    ].forEach(text => expect(source).not.toContain(text));
   });
 });

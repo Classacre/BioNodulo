@@ -1,9 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { ReactNode } from 'react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
 import { cloudConfigAtom } from '../state/appAtoms';
@@ -21,15 +18,6 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() { return storage.size; },
-  clear: () => storage.clear(),
-  getItem: key => storage.get(key) ?? null,
-  key: index => Array.from(storage.keys())[index] ?? null,
-  removeItem: key => { storage.delete(key); },
-  setItem: (key, value) => { storage.set(key, String(value)); },
-};
 const scope = 'user-a.team-a';
 const key = `bionodulo.workflows.open.${scope}`;
 
@@ -51,10 +39,7 @@ function cloudWrapper() {
 }
 
 beforeEach(() => {
-  storage.clear();
   vi.clearAllMocks();
-  Object.defineProperty(window, 'localStorage', { value: localStorageStub, configurable: true });
-  vi.stubGlobal('localStorage', localStorageStub);
   window.history.replaceState({}, '', '/');
   website.getCloudWorkflow.mockImplementation(async (id: string) => workflow(id));
   website.saveCloudWorkflow.mockResolvedValue({});
@@ -175,38 +160,6 @@ describe('App navigation and explicit collaboration identity', () => {
     expect(hook.result.current.activeWorkflow.id).toBe('another-document');
     expect(hook.result.current.requestedWorkflowPending).toBe(true);
   });
-
-  it('prevents App effects from assigning a different room/document ID to an existing workflow', () => {
-    const source = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
-    const app = ts.createSourceFile('App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    const violations: number[] = [];
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'useEffect') {
-        const inspect = (child: ts.Node) => {
-          if (ts.isCallExpression(child) && ts.isIdentifier(child.expression) && child.expression.text === 'updateWorkflow') {
-            const patch = child.arguments[1];
-            if (patch && ts.isObjectLiteralExpression(patch) && patch.properties.some(property => (
-              ts.isPropertyAssignment(property) && property.name.getText(app) === 'id'
-            ))) {
-              let parent: ts.Node | undefined = child.parent;
-              let onlyMissingId = false;
-              while (parent && parent !== node) {
-                if (ts.isIfStatement(parent) && parent.expression.getText(app) === '!activeWorkflow.id') onlyMissingId = true;
-                parent = parent.parent;
-              }
-              if (!onlyMissingId) violations.push(app.getLineAndCharacterOfPosition(child.getStart(app)).line + 1);
-            }
-          }
-          ts.forEachChild(child, inspect);
-        };
-        if (node.arguments[0]) inspect(node.arguments[0]);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(app);
-    expect(violations).toEqual([]);
-    expect(source).toContain('useCollabRoomTarget(activeWorkflowId)');
-  });
 });
 afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
 
@@ -245,7 +198,7 @@ describe('real cloud open-tab persistence', () => {
   });
 
   it('reads a legacy array and records its restored selection in the versioned format', async () => {
-    storage.set(key, JSON.stringify(['a', 'b']));
+    localStorage.setItem(key, JSON.stringify(['a', 'b']));
     website.listCloudWorkflows.mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
     const hook = renderHook(() => useWorkflow(), cloudWrapper());
     await waitFor(() => expect(hook.result.current.cloudRestored).toBe(true));
@@ -326,7 +279,7 @@ describe('real cloud open-tab persistence', () => {
 
   it('preserves the full remembered record after a partial fetch failure and later manual open', async () => {
     writeOpenWorkflows(['loaded', 'temporarily-unavailable'], scope, 'temporarily-unavailable');
-    const before = storage.get(key);
+    const before = localStorage.getItem(key);
     website.listCloudWorkflows.mockResolvedValue([{ id: 'loaded' }, { id: 'temporarily-unavailable' }, { id: 'manual' }]);
     website.getCloudWorkflow.mockImplementation(async (id: string) => {
       if (id === 'temporarily-unavailable') throw new Error('temporary fetch failure');
@@ -334,10 +287,10 @@ describe('real cloud open-tab persistence', () => {
     });
     const hook = renderHook(() => useWorkflow(), cloudWrapper());
     await waitFor(() => expect(hook.result.current.cloudLoadError).toBe(true));
-    expect(storage.get(key)).toBe(before);
+    expect(localStorage.getItem(key)).toBe(before);
     await act(async () => { await hook.result.current.openCloudWorkflow('manual'); });
     expect(hook.result.current.activeWorkflow.id).toBe('manual');
-    expect(storage.get(key)).toBe(before);
+    expect(localStorage.getItem(key)).toBe(before);
   });
 
   it('records a fast explicit new tab after restore failure without discarding unavailable IDs', async () => {

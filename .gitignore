@@ -31,6 +31,8 @@ web/public/biotools-registry/
 
 # Runtime data
 runs/
+# Editor source module, not runtime data.
+!web/src/features/runs/
 cache/
 /ai_data_extraction/
 /alphafold_db/

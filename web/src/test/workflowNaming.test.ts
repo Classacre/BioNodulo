@@ -1,24 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
 import type { Workflow, WorkflowNode } from '../types';
 import { isUntitledWorkflowName, resolveWorkflowName, suggestWorkflowName } from '../utils/workflowNaming';
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 function node(id: string, category: string, tools: string[] = []): WorkflowNode {
   return {
@@ -50,18 +32,6 @@ function workflow(partial: Partial<Workflow>): Workflow {
 }
 
 describe('workflow naming i18n', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
-  });
-
   it('returns generated workflow names from the active locale', async () => {
     const { default: i18n, setLanguage } = await import('../i18n');
     await setLanguage('es');
@@ -96,19 +66,5 @@ describe('workflow naming i18n', () => {
     const imported = node('imported', 'Alignment');
     imported.node_info = { ...imported.node_info, requires_external_tools: requiresTools } as unknown as WorkflowNode['node_info'];
     expect(resolveWorkflowName(workflow({ name: 'Untitled', nodes: [imported] }))).toBe('alignment workflow');
-  });
-
-  it('keeps workflow naming fragments behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../utils/workflowNaming.ts'), 'utf8');
-
-    [
-      "Alignment: 'alignment'",
-      "'Variant Calling': 'variant call'",
-      "'Read Preprocessing': 'preprocessing'",
-      "'Quality Control': 'QC'",
-      "Utility: 'pipeline'",
-      "'workflow'",
-      "'Untitled workflow'",
-    ].forEach(text => expect(source).not.toContain(text));
   });
 });

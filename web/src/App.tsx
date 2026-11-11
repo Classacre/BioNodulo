@@ -16,7 +16,7 @@ import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/Work
 import type { TemplateSaveDraft } from './components/panels/TemplatesPanel';
 import { cloudLogStorageKey, useCloudLogStorage, useCloudScopeReset } from './hooks/cloud/useCloudLogStorage';
 import { cloudNodeOutputsAtom } from './state/cloudPreview';
-import { cloudExecutedGraphOutput, deriveCloudNodeOutputs, latestCloudRunForWorkflow, parseCloudPreviewGraph } from './utils/cloudPreview';
+import { deriveCloudNodeOutputs, latestCloudRunForWorkflow, parseCloudPreviewGraph } from './utils/cloudPreview';
 
 // Cloud editor live collaboration (Yjs over the Cloudflare Durable-Objects
 // Worker). When set, collab "rooms" are implicit (team + workflow) — there is no
@@ -92,13 +92,27 @@ import { redactSecrets } from './utils/redaction';
 import {
   CLOUD_CREDITS_POLL_HIDDEN_MS,
   CLOUD_CREDITS_POLL_VISIBLE_MS,
-  CLOUD_RUN_POLL_HIDDEN_MS,
-  CLOUD_RUN_POLL_VISIBLE_MS,
   startVisibilityAwarePolling,
 } from './utils/pollingPolicy';
 import { makeConsoleActionCopy } from './utils/consoleActionCopy';
 import { makeAppFileActionCopy } from './utils/appFileActionCopy';
 import { promptWorkflowRunParameters } from './utils/workflowParameters';
+import { createWorkflowId, withWorkflowId } from './utils/workflowId';
+import { createCloudRunPoller } from './features/runs/pollCloudRun';
+import {
+  createCancelRunHandler,
+  createClearHistoryHandler,
+  createClearQueueHandler,
+  createDeleteHistoryEntryHandler,
+  createLoadRunWorkflowHandler,
+  createMoveRunHandler,
+  createRetryRunHandler,
+  runRecordsFromQueueAndHistory,
+} from './features/runs/runActions';
+import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
+import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
+import { useHistoryShortcuts } from './features/history/historyShortcuts';
+import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
 import { maybeSuggestCloud } from './utils/cloudSuggestion';
@@ -127,22 +141,20 @@ import {
 import { recoverAndReprompt } from './collab/collabAuthRecovery';
 import { setCollabRemoteBase } from './collab/remoteBase';
 import { defaultsFor, valuesFromUnknownRecord } from './utils';
-import { apiGet, apiGetText, apiPost, apiDelete, ApiError } from './api/client';
-import { cancelCloudRun, getCloudRun, getCloudRunForPolling, getCloudCredits, getCloudOutputPreview, type CloudRunInputs } from './api/website';
+import { apiGet, apiPost, ApiError } from './api/client';
+import { getCloudRun, getCloudCredits, type CloudRunInputs } from './api/website';
 import { createCloudWorkflow, saveCloudWorkflow, listCloudRunSummaries, CloudRunSubmissionError, type CloudRunSummary } from './api/website';
 import {
   mapCloudRunStatus,
   isTerminalCloudStatus,
   deriveCloudNodeStatuses,
   buildCloudNodeStatuses,
-  nodeIdFromTag,
-  stripNodeTag,
   cloudRunWorkflowKey,
   canProjectCloudRunOntoWorkflow,
 } from './utils/cloudRunStatus';
 import InviteDialog from './collab/InviteDialog';
 const OpenWorkflowModal = lazy(() => import('./components/modals/OpenWorkflowModal'));
-import { safeValidateHostStatus, safeValidateRunsList } from './api/validators';
+import { safeValidateHostStatus } from './api/validators';
 import { instantiateBlueprint } from './state/subgraphLibrary';
 import { getLocalTemplateWorkflow, isCuratedTemplateInputArtifact } from './localTemplates';
 import {
@@ -179,7 +191,7 @@ import { Modals } from './components/modals/Modals';
 import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
-import { listCloudFiles, call as callWebsite } from './api/website';
+import { listCloudFiles } from './api/website';
 import type { Workflow, WorkflowNode, HPCConfig, TemplateInfo, LogEntry, ResolveReport, HostStatus, RunRecord, NodeStatus } from './types';
 import type { Comment, LivePresenceUser } from './collab';
 
@@ -223,17 +235,6 @@ function nodeTypeSignature(nodes: WorkflowNode[]): string {
 
 function nodeStatusSignature(statuses: NodeStatus[]): string {
   return JSON.stringify(statuses.map(status => [status.node_id, status.status]));
-}
-
-function createWorkflowId(): string {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  return `wf-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function withWorkflowId(workflow: Workflow, id = workflow.id || createWorkflowId()): Workflow {
-  return { ...workflow, id };
 }
 
 function emptySharedWorkflow(id: string, name: string): Workflow {
@@ -1397,40 +1398,7 @@ export default function App() {
       apiGet<unknown>('/queue').catch(() => null),
       apiGet<unknown>('/history').catch(() => null),
     ]).then(([queueData, historyData]) => {
-      const allRuns: RunRecord[] = [];
-      const seen = new Set<string>();
-      const validatedQueue = queueData ? safeValidateRunsList(queueData) : null;
-      const validatedHistory = historyData ? safeValidateRunsList(historyData) : null;
-      const queueRuns = validatedQueue?.ok ? validatedQueue.value : [];
-      const historyRuns = validatedHistory?.ok ? validatedHistory.value : [];
-      const toRunRecord = (h: typeof queueRuns[number]): RunRecord => ({
-        run_id: h.run_id,
-        status: h.status as RunRecord['status'],
-        workflow_name: h.workflow_name || t('console.untitledWorkflow'),
-        node_statuses: h.node_statuses as NodeStatus[],
-        node_outputs: {},
-        execution_plan: h.execution_plan,
-        previews: h.previews as Record<string, string>,
-        artifacts: h.artifacts as Record<string, string>,
-        start_time: h.start_time,
-        end_time: h.end_time,
-        error: h.error,
-      });
-
-      // Queue items first (active runs)
-      for (const h of queueRuns) {
-        const run = toRunRecord(h);
-        allRuns.push(run);
-        seen.add(run.run_id);
-      }
-
-      // History items (completed runs)
-      for (const h of historyRuns) {
-        if (seen.has(h.run_id)) continue;
-        const run = toRunRecord(h);
-        allRuns.push(run);
-        seen.add(run.run_id);
-      }
+      const allRuns = runRecordsFromQueueAndHistory(queueData, historyData, t('console.untitledWorkflow'));
 
       setRuns(allRuns);
 
@@ -1927,208 +1895,9 @@ export default function App() {
     };
   }, [cloudLogsKey, editorMode]);
 
-  const pollCloudRun = useCallback((runId: string, context: Partial<Pick<RunRecord, 'workflow_id' | 'workflow_name' | 'execution_plan' | 'start_time'>> = {}) => {
-    if (!runId || cloudRunPollers.current.has(runId)) return;
-    setLogs(previous => previous.filter(entry => entry.run_id !== runId));
-    const generation = cloudRunPollGeneration.current;
-    let workflowId = context.workflow_id;
-    let observedStatuses = deriveCloudNodeStatuses('');
-    const lineRe = /^\[.*?\]\s+(\w+):\s+([\s\S]*)$/;
-    let lastLen = 0;
-    let stopped = false;
-    let stopPolling: (() => void) | null = null;
-    const pollingController = new AbortController();
-    // Empty logs only establish that no worker progress was received. They
-    // cannot prove a VM is provisioning or that a stalled run has failed.
-    let submittedAt = context.start_time ? Date.parse(context.start_time) || Date.now() : Date.now();
-    let announcedProvisioning = false;
-    let lastHeartbeatAt = 0;
-    let consecutiveFailures = 0;
-    let unavailableAnnounced = false;
-    let startupDelayAnnounced = false;
-    let lastSuccessfulCheckAt: string | undefined;
-    const formatElapsed = () => {
-      const seconds = Math.max(0, Math.round((Date.now() - submittedAt) / 1000));
-      return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-    };
-    const lifecycleLog = (message: string, level: 'info' | 'warn' = 'info') => {
-      addLog({
-        run_id: runId,
-        node_id: 'cloud',
-        level,
-        message,
-        timestamp: new Date().toISOString(),
-      });
-    };
-    const tick = async () => {
-      if (stopped) return;
-      let snap: Awaited<ReturnType<typeof getCloudRunForPolling>>;
-      try {
-        snap = await getCloudRunForPolling(runId, pollingController.signal);
-      } catch {
-        if (stopped || generation !== cloudRunPollGeneration.current) return;
-        consecutiveFailures += 1;
-        if (consecutiveFailures >= 3) {
-          const message = t('console.actions.cloudStatusUnavailable', {
-            defaultValue: 'Cloud status updates are unavailable after repeated checks. The run status is unconfirmed; we will keep checking. Avoid starting a duplicate run.',
-          });
-          updateRun(runId, { cloud_monitoring_warning: {
-            kind: 'updates-unavailable', message, last_successful_check_at: lastSuccessfulCheckAt,
-          } });
-          if (!unavailableAnnounced) lifecycleLog(message, 'warn');
-          unavailableAnnounced = true;
-        }
-        return;
-      }
-      if (stopped || generation !== cloudRunPollGeneration.current) return;
-      if (snap) {
-        const recovered = unavailableAnnounced;
-        consecutiveFailures = 0;
-        unavailableAnnounced = false;
-        lastSuccessfulCheckAt = new Date().toISOString();
-        const serverCreatedAt = snap.createdAt ? Date.parse(snap.createdAt) : NaN;
-        if (Number.isFinite(serverCreatedAt)) submittedAt = serverCreatedAt;
-        workflowId = snap.workflowId || workflowId;
-        const hasLogs = typeof snap.logs === 'string' && snap.logs.trim().length > 0;
-        const delayedStartup = snap.status === 'queued' && !hasLogs && Date.now() - submittedAt >= 10 * 60_000;
-        if (recovered) lifecycleLog(t('console.actions.cloudStatusRecovered', {
-          defaultValue: 'Cloud status updates have resumed. Latest server status: {{status}}.', status: snap.status,
-        }));
-        if (delayedStartup) {
-          const message = t('console.actions.cloudStartupDelayed', {
-            defaultValue: 'Cloud startup has exceeded 10 minutes without a worker progress update. Last confirmed status: Queued. We are still checking; avoid starting a duplicate run.',
-          });
-          updateRun(runId, { cloud_monitoring_warning: {
-            kind: 'startup-delayed', message, last_successful_check_at: lastSuccessfulCheckAt,
-          } });
-          if (!startupDelayAnnounced) lifecycleLog(message, 'warn');
-          startupDelayAnnounced = true;
-        } else {
-          updateRun(runId, { cloud_monitoring_warning: undefined });
-        }
-        if (!hasLogs && !isTerminalCloudStatus(snap.status) && !delayedStartup) {
-          if (!announcedProvisioning) {
-            announcedProvisioning = true;
-            lastHeartbeatAt = Date.now();
-            lifecycleLog(t('console.actions.cloudRunAwaitingProgress', {
-              defaultValue: 'Cloud run accepted. Waiting for the first worker progress update; startup can take several minutes.',
-            }));
-          } else if (Date.now() - lastHeartbeatAt >= 30_000) {
-            lastHeartbeatAt = Date.now();
-            lifecycleLog(t('console.actions.cloudRunAwaitingProgressWait', {
-              defaultValue: 'Waiting for the first cloud worker progress update… ({{elapsed}} elapsed)',
-              elapsed: formatElapsed(),
-            }));
-          }
-        }
-        if (typeof snap.logs === 'string' && snap.logs.length > lastLen) {
-          if (lastLen === 0) {
-            lifecycleLog(t('console.actions.cloudRunStreaming', {
-              defaultValue: 'Cloud runner is up — streaming live progress.',
-            }));
-          }
-          const fresh = snap.logs.slice(lastLen);
-          lastLen = snap.logs.length;
-          for (const raw of fresh.split('\n')) {
-            const line = raw.trim();
-            if (!line) continue;
-            const m = lineRe.exec(line);
-            const lvl = (m?.[1] || 'INFO').toUpperCase();
-            const body = m ? m[2] : line;
-            const taggedNode = nodeIdFromTag(body);
-            addLog({
-              run_id: runId,
-              node_id: taggedNode || 'cloud',
-              level: lvl === 'ERROR' ? 'error' : lvl === 'WARN' || lvl === 'WARNING' ? 'warn' : 'info',
-              message: stripNodeTag(body),
-              timestamp: new Date().toISOString(),
-            });
-          }
-        }
-        // Drive the runs drawer + canvas node coloring from the accumulated log
-        // blob (the only durable per-node record the snapshot carries).
-        const mappedStatus = mapCloudRunStatus(snap.status);
-        const derived = deriveCloudNodeStatuses(typeof snap.logs === 'string' ? snap.logs : '', observedStatuses);
-        observedStatuses = derived;
-        const immutableContext = snap.workflowContext ?? null;
-        const executionPlan = immutableContext?.executionNodeIds ?? [...derived.keys()];
-        updateRun(runId, {
-          status: mappedStatus,
-          execution_plan: executionPlan,
-          cloud_workflow_context: immutableContext,
-          node_statuses: buildCloudNodeStatuses(
-            executionPlan,
-            derived,
-            mappedStatus,
-            snap.errorMessage,
-            immutableContext?.executionNodeIds !== null && immutableContext?.executionNodeIds !== undefined,
-          ),
-          error: snap.errorMessage || undefined,
-          ...(workflowId ? { workflow_id: workflowId } : {}),
-          ...(immutableContext?.workflowName || context.workflow_name
-            ? { workflow_name: immutableContext?.workflowName || context.workflow_name } : {}),
-          ...(isTerminalCloudStatus(snap.status) ? { end_time: snap.completedAt || new Date().toISOString() } : {}),
-          ...(snap.creditsUsed !== null ? { credits_used: snap.creditsUsed } : {}),
-          ...(snap.durationMs !== null ? { duration_ms: snap.durationMs } : {}),
-        });
-        if (isTerminalCloudStatus(snap.status)) {
-          stopped = true;
-          stopPolling?.();
-          cloudRunPollers.current.delete(runId);
-          if (snap.status === 'completed') {
-            try {
-              const result = await callWebsite<{ outputs: import('./types').CloudRunOutput[] }>(`/runs/${encodeURIComponent(runId)}/outputs`);
-              if (generation !== cloudRunPollGeneration.current) return;
-              updateRun(runId, { cloud_outputs: result.outputs });
-              // The executed ROCrate workflow is immutable committed evidence;
-              // today's saved workflow cannot establish historical sink edges.
-              const graphOutput = cloudConfig?.team?.id
-                ? cloudExecutedGraphOutput(result.outputs, cloudConfig.team.id, runId, executionPlan) : undefined;
-              if (graphOutput && cloudConfig?.team?.id) {
-                try {
-                  const graphBytes = await getCloudOutputPreview(runId, graphOutput.key, new AbortController().signal, cloudConfig.team.id);
-                  const graph = parseCloudPreviewGraph(JSON.parse(await graphBytes.text()));
-                  if (generation === cloudRunPollGeneration.current && graph) updateRun(runId, { cloud_preview_graph: graph });
-                } catch { /* producer outputs remain available without a sink map */ }
-              }
-            } catch (error) {
-              addLog({ run_id: runId, node_id: 'cloud', level: 'warn', message: 'Run completed, but output verification is not available yet. Refresh the cloud files view to retry.',
-                detail: error instanceof Error ? error.message : String(error), timestamp: new Date().toISOString() });
-            }
-          }
-          // Put the failure reason IN the message line. A bare "Cloud run
-          // failed." with the cause tucked into the collapsible detail read
-          // as informationless ("Cloud run Failed, theres not much info"),
-          // and a run can die before its first log line (e.g. the worker's
-          // release-attestation refusal), leaving nothing else to show.
-          const failureMessage = snap.errorMessage
-            ? t('console.actions.cloudRunEndedWithError', {
-                defaultValue: `Cloud run ${snap.status}: ${snap.errorMessage}`,
-                status: snap.status,
-                error: snap.errorMessage,
-              })
-            : t('console.actions.cloudRunEnded', { defaultValue: `Cloud run ${snap.status}.`, status: snap.status });
-          addLog({
-            run_id: runId,
-            node_id: 'cloud',
-            level: snap.status === 'completed' ? 'info' : 'error',
-            message: snap.status === 'completed'
-              ? t('console.actions.cloudRunCompleted', { defaultValue: 'Cloud run completed.' })
-              : failureMessage,
-            detail: snap.errorMessage || undefined,
-            timestamp: new Date().toISOString(),
-          });
-          return;
-        }
-      }
-    };
-    cloudRunPollers.current.set(runId, () => { stopped = true; pollingController.abort(); stopPolling?.(); });
-    stopPolling = startVisibilityAwarePolling(
-      tick,
-      CLOUD_RUN_POLL_VISIBLE_MS,
-      CLOUD_RUN_POLL_HIDDEN_MS,
-    );
-  }, [addLog, updateRun, setLogs, t, cloudConfig?.team?.id]);
+  const pollCloudRun = useMemo(() => createCloudRunPoller({
+    cloudRunPollers, cloudRunPollGeneration, setLogs, updateRun, addLog, t, teamId: cloudConfig?.team?.id,
+  }), [addLog, updateRun, setLogs, t, cloudConfig?.team?.id]);
 
   const cloudPreviewHydrations = useRef(new Set<string>());
   useEffect(() => {
@@ -2828,151 +2597,23 @@ export default function App() {
     }
   }, [activeIndex, persistViewportStore]);
 
-  const handleCancelRun = useCallback(async (run: RunRecord) => {
-    const ok = await confirmDialog(consoleActionCopy.cancelRunDialog(run));
-    if (!ok) return;
-    try {
-      if (run.options?.cloud === true) {
-        await cancelCloudRun(run.run_id);
-      } else {
-        await apiPost(`/api/queue/${encodeURIComponent(run.run_id)}/cancel`);
-      }
-      updateRun(run.run_id, { status: 'cancelled', end_time: new Date().toISOString() });
-      toast.warning(consoleActionCopy.toast.runCancelled, { message: run.workflow_name || run.run_id });
-    } catch (err) {
-      logError('app.queue.cancel', err);
-      toast.error(consoleActionCopy.error.couldNotCancelRun, { message: err instanceof Error ? err.message : String(err) });
-    }
-  }, [consoleActionCopy, updateRun]);
+  const handleCancelRun = useMemo(() => createCancelRunHandler({ consoleActionCopy, updateRun }), [consoleActionCopy, updateRun]);
 
-  const handleLoadRunWorkflow = useCallback(async (run: RunRecord) => {
-    try {
-      if (run.options?.cloud === true) {
-        if (!run.workflow_id) throw new Error(consoleActionCopy.error.noRunWorkflowSnapshot);
-        if (!await openCloudWorkflow(run.workflow_id)) throw new Error(consoleActionCopy.error.couldNotLoadWorkflow);
-        pollCloudRun(run.run_id, { workflow_id: run.workflow_id, workflow_name: run.workflow_name });
-        toast.success(consoleActionCopy.toast.workflowLoadedFromRun, { message: run.workflow_name });
-        return;
-      }
-      const data = await apiGet<{ workflow?: Workflow; workflow_name?: string }>(
-        `/api/runs/${encodeURIComponent(run.run_id)}`,
-      );
-      const workflow = data.workflow;
-      if (!workflow || !Array.isArray(workflow.nodes)) {
-        throw new Error(consoleActionCopy.error.noRunWorkflowSnapshot);
-      }
-      const named: Workflow = {
-        ...workflow,
-        name: workflow.name || run.workflow_name || consoleActionCopy.loadedRunWorkflowName(run),
-      };
-      addWorkflow(withWorkflowId(named, editorMode ? createWorkflowId() : named.id || createWorkflowId()));
-      toast.success(consoleActionCopy.toast.workflowLoadedFromRun, { message: named.name });
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => canvasRef.current?.fitView());
-      });
-    } catch (err) {
-      logError('app.run.loadWorkflow', err);
-      toast.error(consoleActionCopy.error.couldNotLoadWorkflow, { message: err instanceof Error ? err.message : String(err) });
-    }
-  }, [addWorkflow, consoleActionCopy, editorMode, openCloudWorkflow, pollCloudRun]);
+  const handleLoadRunWorkflow = useMemo(() => createLoadRunWorkflowHandler({
+    consoleActionCopy, openCloudWorkflow, pollCloudRun, addWorkflow, editorMode, canvasRef,
+  }), [addWorkflow, consoleActionCopy, editorMode, openCloudWorkflow, pollCloudRun]);
 
-  const handleRetryRun = useCallback(async (run: RunRecord) => {
-    try {
-      if (run.options?.cloud === true) {
-        if (!run.workflow_id) throw new Error(consoleActionCopy.error.noRunWorkflowSnapshot);
-        if (!await openCloudWorkflow(run.workflow_id)) throw new Error(consoleActionCopy.error.couldNotLoadWorkflow);
-        pollCloudRun(run.run_id, {
-          workflow_id: run.workflow_id, workflow_name: run.workflow_name, start_time: run.start_time,
-        });
-        toast.info(t('console.actions.currentWorkflowOpened', { defaultValue: 'Current saved workflow opened' }), {
-          message: t('console.actions.reviewCurrentWorkflow', {
-            defaultValue: 'The graph may have changed since this run. Review its inputs and compute settings before selecting Run.',
-          }),
-        });
-        return;
-      }
-      const data = await apiPost<{ run_id: string; status?: string }>(
-        `/api/runs/${encodeURIComponent(run.run_id)}/retry`,
-      );
-      addRun({
-        run_id: data.run_id,
-        status: 'pending',
-        workflow_name: consoleActionCopy.retryWorkflowName(run),
-        node_statuses: [],
-        node_outputs: {},
-        execution_plan: run.execution_plan ?? [],
-        previews: {},
-        artifacts: {},
-        start_time: new Date().toISOString(),
-      });
-      setRunsDrawerOpen(true);
-      toast.success(consoleActionCopy.toast.retryQueued, { message: data.run_id });
-    } catch (err) {
-      logError('app.run.retry', err);
-      toast.error(consoleActionCopy.error.couldNotRetryRun, { message: err instanceof Error ? err.message : String(err) });
-    }
-  }, [addRun, consoleActionCopy, openCloudWorkflow, pollCloudRun, t]);
+  const handleRetryRun = useMemo(() => createRetryRunHandler({
+    consoleActionCopy, openCloudWorkflow, pollCloudRun, t, addRun, setRunsDrawerOpen,
+  }), [addRun, consoleActionCopy, openCloudWorkflow, pollCloudRun, t]);
 
-  const handleMoveRun = useCallback(async (run: RunRecord, direction: 'up' | 'down') => {
-    const pending = queuedRuns.filter(candidate => candidate.status === 'pending');
-    const currentIndex = pending.findIndex(candidate => candidate.run_id === run.run_id);
-    if (currentIndex < 0) return;
-    const nextIndex = direction === 'up' ? Math.max(0, currentIndex - 1) : Math.min(pending.length - 1, currentIndex + 1);
-    if (nextIndex === currentIndex) return;
-    try {
-      await apiPost('/queue/reorder', { run_id: run.run_id, index: nextIndex });
-      setRuns(prev => {
-        const next = [...prev];
-        const from = next.findIndex(candidate => candidate.run_id === run.run_id);
-        const targetRunId = pending[nextIndex]?.run_id;
-        const to = next.findIndex(candidate => candidate.run_id === targetRunId);
-        if (from < 0 || to < 0) return prev;
-        const [removed] = next.splice(from, 1);
-        next.splice(to, 0, removed);
-        return next;
-      });
-    } catch (err) {
-      logError('app.queue.reorder', err);
-      toast.error(consoleActionCopy.error.couldNotReorderQueue, { message: err instanceof Error ? err.message : String(err) });
-    }
-  }, [consoleActionCopy, queuedRuns, setRuns]);
+  const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, queuedRuns, setRuns }), [consoleActionCopy, queuedRuns, setRuns]);
 
-  const handleClearQueue = useCallback(async () => {
-    const ok = await confirmDialog(consoleActionCopy.clearQueueDialog());
-    if (!ok) return;
-    try {
-      await apiPost('/queue/clear');
-      setRuns(prev => prev.filter(run => run.status !== 'pending'));
-      toast.success(consoleActionCopy.toast.queueCleared);
-    } catch (err) {
-      logError('app.queue.clear', err);
-      toast.error(consoleActionCopy.error.couldNotClearQueue, { message: err instanceof Error ? err.message : String(err) });
-    }
-  }, [consoleActionCopy, setRuns]);
+  const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
 
-  const handleClearHistory = useCallback(async () => {
-    const ok = await confirmDialog(consoleActionCopy.clearHistoryDialog());
-    if (!ok) return;
-    try {
-      await apiPost('/history/clear');
-      setRuns(prev => prev.filter(run => run.status === 'pending' || run.status === 'running'));
-      toast.success(consoleActionCopy.toast.historyCleared);
-    } catch (err) {
-      logError('app.history.clear', err);
-      toast.error(consoleActionCopy.error.couldNotClearHistory, { message: err instanceof Error ? err.message : String(err) });
-    }
-  }, [consoleActionCopy, setRuns]);
+  const handleClearHistory = useMemo(() => createClearHistoryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
 
-  const handleDeleteHistoryEntry = useCallback(async (run: RunRecord) => {
-    try {
-      await apiDelete(`/history/${encodeURIComponent(run.run_id)}`);
-      setRuns(prev => prev.filter(r => r.run_id !== run.run_id));
-    } catch (err) {
-      logError('app.history.delete', err);
-      const detail = err instanceof ApiError ? `${err.status} ${err.statusText}` : err instanceof Error ? err.message : String(err);
-      toast.error(consoleActionCopy.error.couldNotDeleteRun, { message: detail });
-    }
-  }, [consoleActionCopy, setRuns]);
+  const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
 
   const handleSaveTemplate = useCallback(async (draft: TemplateSaveDraft) => {
     const token = getToken();
@@ -3440,9 +3081,7 @@ export default function App() {
         label: t('commandPalette.commands.workflow.newTab'),
         group: 'Workflow',
         groupLabelKey: 'commandPalette.groups.workflow',
-        // Must match the "+" button. A local tab in cloud mode has no id, so it
-        // cannot be saved or restored — it looks like a tab and loses the work.
-        onSelect: editorMode ? () => void newCloudWorkflow() : addTab,
+        onSelect: createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab }),
       },
       {
         // "+" makes a blank workflow, so this is the only way to reach the
@@ -3594,22 +3233,9 @@ export default function App() {
         group: 'Add Node',
         groupLabelKey: 'nodePalette.addNode',
         keywords: [meta.id, meta.category, ...(meta.search_aliases || []), ...(meta.requires_external_tools || [])],
-        onSelect: () => {
-          if (!isCurrentHistory()) return;
-          const vp = canvasRef.current?.getViewport();
-          const world = vp
-            ? { x: (-vp.x + window.innerWidth / 2) / vp.scale, y: (-vp.y + window.innerHeight / 2) / vp.scale }
-            : { x: 100, y: 100 };
-          const newNode: WorkflowNode = {
-            id: `${meta.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            type: meta.id,
-            position: [Math.round(world.x), Math.round(world.y)],
-            params: defaultsFor(meta),
-            node_info: meta,
-            ui: { title: meta.display_name },
-          };
-          commitHistoryPatch({ nodes: [...activeWorkflowRef.current.nodes, newNode] });
-        },
+        onSelect: createAddNodeFromPalette({
+          meta, canvasRef, activeWorkflowRef, isCurrentHistory, commitHistoryPatch,
+        }),
       });
     }
     // Recent workflows: dynamic require to avoid pulling the module on first
@@ -3644,9 +3270,7 @@ export default function App() {
   useGlobalShortcut('workflow.run', () => { void handleRun(); });
   useGlobalShortcut('workflow.export', () => setShowExport(true));
   useGlobalShortcut('workflow.import', () => setShowImport(true));
-  useGlobalShortcut('canvas.undo', undo);
-  useGlobalShortcut('canvas.redo', redo);
-  useGlobalShortcut('canvas.redoAlternate', redo);
+  useHistoryShortcuts(undo, redo);
   useGlobalShortcut('settings.toggle', () => togglePanel('settings'));
   useGlobalShortcut('console.toggle', handleToggleQueue);
   useGlobalShortcut('ai.open', handleOpenAI);
@@ -4088,7 +3712,7 @@ export default function App() {
           }
           closeTab(index);
         }}
-        onAdd={editorMode ? () => void newCloudWorkflow() : addTab}
+        onAdd={createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab })}
         onRename={handleRenameTab}
         onDuplicate={handleDuplicateTab}
         onReorder={handleReorderTabs}
@@ -4128,48 +3752,9 @@ export default function App() {
             e.dataTransfer.dropEffect = 'copy';
           }
         }}
-        onDrop={async (e) => {
-          // Workflow JSON drop: import the workflow into the active tab.
-          const workflowPath = e.dataTransfer.getData('application/bionodulo-workflow-path');
-          if (workflowPath) {
-            e.preventDefault();
-            try {
-              const text = await apiGetText(`/api/workspace/file?path=${encodeURIComponent(workflowPath)}`);
-              const wf = JSON.parse(text);
-              if (wf && (wf.nodes || Array.isArray(wf))) {
-                handleImport(wf);
-              }
-            } catch { /* ignore */ }
-            return;
-          }
-          // Workspace file drop: spawn an input_file node wired to the path so
-          // the user can drop e.g. a FASTQ and have it ready to feed into the
-          // first downstream node. Lands at the drop location in world coords.
-          const filePath = e.dataTransfer.getData('application/bionodulo-workspace-file');
-          if (filePath) {
-            e.preventDefault();
-            const inputMeta = objectInfo['input_file'];
-            if (!inputMeta) {
-              toast.warning(appFileActionCopy.error.missingInputFileForDrop);
-              return;
-            }
-            // Native React Flow screen->flow projection places the node exactly
-            // under the drop point at any pan/zoom (no manual viewport math).
-            const world = canvasRef.current?.screenToFlowPosition(e.clientX, e.clientY)
-              ?? { x: e.clientX, y: e.clientY };
-            const fileName = filePath.split(/[\\/]/).pop() || appFileActionCopy.fileTypeFallback;
-            const newNode: WorkflowNode = {
-              id: `input_file_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              type: 'input_file',
-              position: [Math.round(world.x), Math.round(world.y)],
-              params: { ...defaultsFor(inputMeta), file: filePath },
-              node_info: inputMeta,
-              ui: { title: fileName },
-            };
-            if (!commitHistoryPatch({ nodes: [...activeWorkflowRef.current.nodes, newNode] })) return;
-            toast.success(appFileActionCopy.toast.fileDropped, { message: fileName });
-          }
-        }}
+        onDrop={createWorkspaceFileDrop({
+          objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
+        })}
       >
         {!cloudMode && !editorMode && hostStatus && !hostStatus.ready && hostStatus !== dismissedHostStatus && (
           <HostPrerequisitesBanner
@@ -4178,7 +3763,7 @@ export default function App() {
             onOpenConsole={() => { setConsoleVisible(true); setRailTab('console'); }}
             onRecheck={async () => {
               try {
-                const raw = await apiGet<unknown>('/api/host_status');
+                const raw = await apiGet<unknown>('/api/host_status?refresh=true');
                 const result = safeValidateHostStatus(raw);
                 if (result.ok) setHostStatus(result.value as HostStatus);
                 else logError('host_status.recheck.validate', result.error);

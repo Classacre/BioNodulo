@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from bionodulo.converter.node_adapter import node_input_ports
+from bionodulo.workflow.ui_nodes import is_ui_only
 
 
 def executable_nodes(workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Exclude canvas notes, which have no runtime ports or execution semantics."""
+    """Exclude canvas notes and group frames, which have no runtime ports or execution semantics."""
     raw_nodes = workflow.get("nodes", [])
     if not isinstance(raw_nodes, list):
         raise ValueError("Workflow nodes must be a list")
@@ -21,7 +22,7 @@ def executable_nodes(workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if node_id in ids:
             raise ValueError(f"Duplicate workflow node id: {node_id}")
         ids.add(node_id)
-        if node.get("type") != "note":
+        if not is_ui_only(node.get("type")):
             nodes[node_id] = node
     return nodes
 
@@ -29,13 +30,13 @@ def executable_nodes(workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def executable_edges(
     workflow: dict[str, Any], nodes: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Keep note decorations but reject broken executable connections.
+    """Drop edges touching canvas decorations but reject broken executable connections.
 
     Silently dropping an edge would export a different computation from the
     one the user drew, often leaving a downstream step with an unbound input.
     """
-    note_ids = {
-        node["id"] for node in workflow.get("nodes", []) if node.get("type") == "note"
+    ui_only_ids = {
+        node["id"] for node in workflow.get("nodes", []) if is_ui_only(node.get("type"))
     }
     raw_edges = workflow.get("edges", [])
     if not isinstance(raw_edges, list):
@@ -45,7 +46,7 @@ def executable_edges(
         if not isinstance(edge, dict):
             raise ValueError("Workflow edges must be objects")
         source, target = edge_source(edge), edge_target(edge)
-        if source in note_ids or target in note_ids:
+        if source in ui_only_ids or target in ui_only_ids:
             continue
         if source not in nodes or target not in nodes:
             raise ValueError(f"Cannot export edge {edge.get('id', '')!r}: unknown executable node")
