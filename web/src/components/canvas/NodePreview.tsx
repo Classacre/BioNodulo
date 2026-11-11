@@ -4,8 +4,9 @@
 // that opens the existing HTML preview modal. Only the node's LATEST run may
 // supply a preview (see deriveLatestPreviews), so a running or failed rerun
 // cannot be mistaken for evidence produced by an earlier successful run.
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
 import { nodePreviewsAtom } from '../../state/nodePreviews';
 import { cloudNodeOutputsAtom, cloudPreviewSelectionAtom } from '../../state/cloudPreview';
@@ -15,6 +16,7 @@ import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { openLightboxAtom, htmlPreviewStateAtom } from '../../state/lightboxAtoms';
 import { appPath } from '../../utils/appBase';
 import { apiGetText } from '../../api/client';
+import type { CloudPreviewOutput } from '../../utils/cloudPreview';
 import {
   parseDelimitedPreview,
   previewKindForPath,
@@ -122,9 +124,27 @@ function NodePreviewBody({ preview }: { preview: NodePreviewRef }) {
   );
 }
 
+type CloudNodeOutputs = { runId: string; outputs: CloudPreviewOutput[] };
+
+// Both maps are republished whole (every run update, every workflow edit),
+// with fresh entry objects, so a node compares its own entry by content and
+// re-renders only when that changed.
+function sameCloudOutputs(a: CloudNodeOutputs | undefined, b: CloudNodeOutputs | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.runId !== b.runId || a.outputs.length !== b.outputs.length) return false;
+  return a.outputs.every((output, index) => JSON.stringify(output) === JSON.stringify(b.outputs[index]));
+}
+
+function samePreview(a: NodePreviewRef | undefined, b: NodePreviewRef | undefined): boolean {
+  return a === b || (!!a && !!b && a.runId === b.runId && a.nodeId === b.nodeId && a.path === b.path);
+}
+
 /** Header-sized picker preserves the template node geometry after cloud runs. */
 export function CloudNodePreviewMenu({ nodeId }: { nodeId: string }) {
-  const cloud = useAtomValue(cloudNodeOutputsAtom)[nodeId];
+  const cloud = useAtomValue(useMemo(
+    () => selectAtom(cloudNodeOutputsAtom, outputs => outputs[nodeId], sameCloudOutputs),
+    [nodeId],
+  ));
   const config = useAtomValue(cloudConfigAtom);
   const invite = useAtomValue(cloudInviteSessionAtom);
   const openCloudPreview = useSetAtom(cloudPreviewSelectionAtom);
@@ -143,7 +163,10 @@ export function CloudNodePreviewMenu({ nodeId }: { nodeId: string }) {
 }
 
 function NodePreview({ nodeId }: { nodeId: string }) {
-  const preview = useAtomValue(nodePreviewsAtom)[nodeId];
+  const preview = useAtomValue(useMemo(
+    () => selectAtom(nodePreviewsAtom, previews => previews[nodeId], samePreview),
+    [nodeId],
+  ));
   if (!preview) return null;
   return <NodePreviewBody preview={preview} />;
 }

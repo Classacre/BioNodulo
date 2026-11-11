@@ -277,13 +277,12 @@ function nodeFamily<T>(create: (nodeId: string) => Atom<T>): (nodeId: string) =>
   };
 }
 
-function canvasNodeStatus(run: RunRecord | null, nodeId: string): NodeStatus | undefined {
-  return run?.node_statuses.find(node => node.node_id === nodeId);
-}
-
+// Read through the status map, which is built once per run update and only
+// republished when some status changed, so a canvas of N nodes costs one map
+// rather than N scans of the run's node list.
 export const nodeStatusAtomFamily = nodeFamily(nodeId => selectAtom(
-  canvasRunAtom,
-  run => canvasNodeStatus(run, nodeId)?.status ?? null,
+  nodeStatusMapAtom,
+  statuses => statuses.get(nodeId) ?? null,
 ));
 
 export type ConnectionStatus = 'open' | 'reconnecting' | 'closed';
