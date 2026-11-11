@@ -65,8 +65,6 @@ function CanvasHarness() {
       onNodesChange={(nodes) => setWf(prev => ({ ...prev, nodes }))}
       onEdgesChange={(edges) => setWf(prev => ({ ...prev, edges }))}
       onPushHistory={() => {}}
-      onUndo={() => {}}
-      onRedo={() => {}}
       snapToGrid={false}
       showMinimap={false}
     />

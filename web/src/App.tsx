@@ -3723,14 +3723,11 @@ export default function App() {
           nodes={activeWorkflow.nodes}
           edges={activeWorkflow.edges}
           objectInfo={objectInfo}
-          workflowParameters={activeWorkflow.parameters ?? []}
           workflowId={activeWorkflowId}
           workflowName={activeWorkflow.name}
           onNodesChange={handleNodesChange}
           onEdgesChange={handleEdgesChange}
           onPushHistory={pushHistory}
-          onUndo={undo}
-          onRedo={redo}
           snapToGrid={getBool('bionodulo.snapToGrid')}
           showMinimap={getBool('bionodulo.showMinimap')}
           nodeStatusMap={nodeStatusMap}

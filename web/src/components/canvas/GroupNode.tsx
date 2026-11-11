@@ -8,7 +8,7 @@ import { NodeResizer, NodeToolbar, Position, type NodeProps } from '@xyflow/reac
 import { useTranslation } from 'react-i18next';
 import { BioNodeActionsContext, MultiSelectContext } from './bioNodeActions';
 
-export interface GroupNodeData extends Record<string, unknown> {
+interface GroupNodeData extends Record<string, unknown> {
   title: string;
   color: string;
 }

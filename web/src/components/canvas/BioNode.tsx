@@ -18,7 +18,7 @@ import NodeWidgets from './NodeWidgets';
 import NodePreview, { CloudNodePreviewMenu } from './NodePreview';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 
-export interface BioNodeData extends Record<string, unknown> {
+interface BioNodeData extends Record<string, unknown> {
   g: GraphNode;
   categoryLabel: string;
   missingDependency: boolean;
@@ -130,7 +130,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
             type="color"
             aria-label={t('canvas.menu.color')}
             value={toHexColor(g.color)}
-            onChange={(e) => actions?.setColor?.(id, e.target.value)}
+            onChange={(e) => actions?.setColor(id, e.target.value)}
           />
         </label>
         <button type="button" className="danger" title={t('canvas.menu.delete')} aria-label={t('canvas.menu.delete')} onClick={() => actions?.remove(id)}><span aria-hidden>✕</span></button>

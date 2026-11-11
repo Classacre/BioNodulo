@@ -1835,7 +1835,6 @@ const en = {
       // Right-click context menus (node + pane).
       nodeInfo: 'Node info',
       viewLogs: 'View logs',
-      editProperties: 'Edit properties',
       addComment: 'Add comment',
       addInput: 'Add input',
       addInputAll: 'All',
@@ -1980,7 +1979,6 @@ const en = {
     nodeErrorDismissHint: "Edit the node's parameters to dismiss.",
     itemCount: '{{count}} item',
     itemCount_other: '{{count}} items',
-    unknownNodeDisplayName: 'Unknown',
     nodeFallbackTitle: 'Node',
     autoLayout: 'Auto-layout',
     flashUndo: 'Undo',

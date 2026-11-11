@@ -10,10 +10,7 @@ export const NODE_NOTE_WIDTH = 260;
 export interface GraphNode {
   id: string;
   type: string;
-  display_name: string;
   category: string;
-  x: number;
-  y: number;
   width: number;
   height: number;
   inputs: { name: string; type: string; connected: boolean }[];
@@ -28,7 +25,6 @@ export interface GraphNode {
   color: string;
   muted: boolean;
   bypassed: boolean;
-  selected: boolean;
   collapsed: boolean;
   pinned: boolean;
   shape: 'round' | 'box' | 'card';
@@ -38,11 +34,6 @@ export interface GraphNode {
   /** Engine subgraph node (wn.type === 'subgraph'): gets a distinct stacked
    *  card look + a SUBGRAPH chip in the header (see BioNode / index.css). */
   isSubgraph: boolean;
-  inlinePreview: boolean;
-  previewCollapsed: boolean;
-  // Run-reactive: true while this node is showing an inline preview band
-  // (a live preview exists for it and the inlinePreviews setting is on).
-  showingPreview: boolean;
 }
 
 export interface WorkflowCanvasRef {

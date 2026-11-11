@@ -1845,7 +1845,6 @@ const es = {
       // Menús contextuales (nodo + lienzo).
       nodeInfo: 'Información del nodo',
       viewLogs: 'Ver registros',
-      editProperties: 'Editar propiedades',
       addComment: 'Añadir comentario',
       addInput: 'Añadir entrada',
       addInputAll: 'Todas',
@@ -1991,7 +1990,6 @@ const es = {
     nodeErrorDismissHint: 'Edita los parametros del nodo para descartarlo.',
     itemCount: '{{count}} elemento',
     itemCount_other: '{{count}} elementos',
-    unknownNodeDisplayName: 'Desconocido',
     nodeFallbackTitle: 'Nodo',
     autoLayout: 'Auto-layout',
     flashUndo: 'Deshacer',

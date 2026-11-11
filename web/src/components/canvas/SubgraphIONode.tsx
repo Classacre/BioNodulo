@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { NODE_HEADER_H, NODE_PIN_H } from '../../utils/nodeLayout';
 import { ADD_PORT_HANDLE } from '../../utils/subgraphView';
 
-export interface SubgraphIONodeData extends Record<string, unknown> {
+interface SubgraphIONodeData extends Record<string, unknown> {
   kind: 'inputs' | 'outputs';
   ports: { name: string; type: string; connected: boolean }[];
 }

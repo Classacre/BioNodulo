@@ -7,13 +7,12 @@ import type { GraphNode } from './canvasModel';
 
 function note(collapsed: boolean): GraphNode {
   return {
-    id: 'paper-note', type: 'note', display_name: 'Note', category: 'Utility',
-    x: 0, y: 0, width: 320, height: collapsed ? 32 : 180,
+    id: 'paper-note', type: 'note', category: 'Utility',
+    width: 320, height: collapsed ? 32 : 180,
     inputs: [], outputs: [], params: { text: 'Long paper source text' },
     promotedInputs: [], meta: null, color: '#64748b', muted: false,
-    bypassed: false, selected: false, collapsed, pinned: false, shape: 'card',
+    bypassed: false, collapsed, pinned: false, shape: 'card',
     title: 'Paper summary', visualOnly: true, isSubgraph: false,
-    inlinePreview: false, previewCollapsed: false, showingPreview: false,
   };
 }
 

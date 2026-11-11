@@ -41,7 +41,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { toast } from '../../state/notifications';
 import { setViewportCenterReader } from '../../state/canvasViewport';
-import type { WorkflowNode, WorkflowEdge, ObjectInfo, NodeStatus, WorkflowParameter } from '../../types';
+import type { WorkflowNode, WorkflowEdge, ObjectInfo, NodeStatus } from '../../types';
 import type { AwarenessState, Comment } from '../../collab/types';
 import { edgeColorForSource } from '../../utils';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
@@ -85,9 +85,8 @@ import { captureCanvasThumbnail } from '../../utils/canvasThumbnail';
 import HelperLines from './HelperLines';
 import { getHelperLines } from './helperLineCalc';
 import { BioNodeActionsContext, MultiSelectContext, type BioNodeActions } from './bioNodeActions';
-import { BioEdgeActionsContext, type BioEdgeActions } from './bioEdgeActions';
 
-export type { GraphNode, WorkflowCanvasRef };
+export type { WorkflowCanvasRef };
 
 const NODE_TYPES = { bio: BioNode, group: GroupNode, subgraphIO: SubgraphIONode };
 const GROUP_DEFAULT_COLOR = '#6366f1';
@@ -185,7 +184,6 @@ interface WorkflowCanvasProps {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   objectInfo: ObjectInfo;
-  workflowParameters?: WorkflowParameter[];
   /** Active workflow (tab) id + display name — own the subgraph nav stack and
    *  the breadcrumb's root crumb. */
   workflowId?: string;
@@ -193,8 +191,6 @@ interface WorkflowCanvasProps {
   onNodesChange: (nodes: WorkflowNode[]) => void;
   onEdgesChange: (edges: WorkflowEdge[]) => void;
   onPushHistory: () => void;
-  onUndo: () => void;
-  onRedo: () => void;
   snapToGrid: boolean;
   showMinimap: boolean;
   nodeStatusMap?: Map<string, NodeStatus['status']>;
@@ -219,9 +215,7 @@ interface WorkflowCanvasProps {
   onDeleteComment?: (id: string) => void;
 }
 
-// WorkflowNode -> GraphNode: resolve metadata, geometry, ports, colour. The
-// GraphNode shape is shared with the inspector/editor panels, so we still fill
-// every field (unused-in-canvas ones default to false).
+// WorkflowNode -> GraphNode: resolve metadata, geometry, ports, colour.
 function toGraphNode(
   wn: WorkflowNode,
   connectedIn: Set<string>,
@@ -269,10 +263,7 @@ function toGraphNode(
   return {
     id: wn.id,
     type: wn.type,
-    display_name: meta?.display_name || wn.type || t('canvas.unknownNodeDisplayName'),
     category: meta?.category || 'Utility',
-    x: wn.position[0],
-    y: wn.position[1],
     width: nodeWidth,
     height: nodeHeight,
     // Ports are data-flow inputs only — interactive scalar params render as
@@ -303,7 +294,6 @@ function toGraphNode(
     color: wn.ui?.color || nodeColor(meta),
     muted: wn.ui?.muted ?? false,
     bypassed: wn.ui?.bypassed ?? false,
-    selected: false,
     collapsed,
     pinned: wn.ui?.pinned || false,
     shape: wn.ui?.shape || (isNote ? 'card' : (defaultShape as GraphNode['shape'])),
@@ -311,9 +301,6 @@ function toGraphNode(
     status,
     visualOnly,
     isSubgraph,
-    inlinePreview: false,
-    previewCollapsed: false,
-    showingPreview: false,
   };
 }
 
@@ -540,7 +527,6 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         }
 
         const g = toGraphNode(wn, connectedPorts.cin, connectedPorts.cout, objectInfo, nodeStatusMap?.get(wn.id), defaultNodeShape, allParamInputs, tRef.current);
-        g.selected = selected;
         // Fix the width; leave height to React Flow's DOM measurement unless the
         // node has an explicit (fixed/collapsed/reroute/resized) height (g.height > 0).
         const style: React.CSSProperties = g.height > 0
@@ -1052,14 +1038,12 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       emitView(nodesRef.current.filter(n => !childIds.has(n.id)), edgesRef.current.filter(e => !childIds.has(e.from.node) && !childIds.has(e.to.node)));
       onPushHistory();
     },
-    comment: onAddComment ? (id) => setCommentOpenNodeId(prev => prev === id ? null : id) : undefined,
     toggleFlag: (id, flag) => {
       emitNodes(nodesRef.current.map(n => n.id === id
         ? { ...n, ui: { ...n.ui, [flag]: !(n.ui?.[flag] ?? false) } }
         : n));
       onPushHistory();
     },
-    openProperties: (id) => setPropsNodeId(id),
     togglePromotedInput: (id, key) => {
       const node = nodesRef.current.find(n => n.id === id);
       const current = node?.ui?.promotedInputs ?? [];
@@ -1089,11 +1073,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       }
       onPushHistory();
     },
-  }), [onExecuteSelected, emitNodes, emitEdges, emitView, onPushHistory, onAddComment]);
-
-  const edgeActions = useMemo<BioEdgeActions>(() => ({
-    removeEdge: removeViewEdge,
-  }), [removeViewEdge]);
+  }), [onExecuteSelected, emitNodes, emitEdges, emitView, onPushHistory]);
 
   // ---- Imperative ref API used across App ----
   const fitView = useCallback((options?: FitViewOptions) => { rf.fitView({ padding: 0.2, duration: 220, ...options }); }, [rf]);
@@ -1360,7 +1340,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       return [
         { key: 'reroute', label: t('canvas.menu.insertReroute'), icon: 'reroute', onClick: () => insertRerouteOnEdge(m.edgeId!, m.flow) },
         { key: 'sep1', separator: true },
-        { key: 'delete', label: t('canvas.menu.deleteConnection'), icon: 'trash', danger: true, onClick: () => edgeActions.removeEdge(m.edgeId!) },
+        { key: 'delete', label: t('canvas.menu.deleteConnection'), icon: 'trash', danger: true, onClick: () => removeViewEdge(m.edgeId!) },
       ];
     }
     if (m.kind === 'node' && m.nodeId) {
@@ -1376,7 +1356,6 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           icon: 'console',
           onClick: () => setLogsNode({ id: m.nodeId!, x: m.x, y: m.y }),
         },
-        { key: 'edit', label: t('canvas.menu.editProperties'), icon: 'edit', onClick: () => setPropsNodeId(m.nodeId!) },
       ];
       if (onAddComment) items.push({ key: 'comment', label: t('canvas.menu.addComment'), icon: 'comment', onClick: () => setCommentOpenNodeId(m.nodeId!) });
 
@@ -1448,13 +1427,12 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       { key: 'sep2', separator: true },
       { key: 'thumb', label: t('canvas.menu.exportThumbnail'), icon: 'image', onClick: () => { void exportThumbnail(); } },
     ];
-  }, [t, actions, edgeActions, insertRerouteOnEdge, objectInfo, allParamInputs, onAddComment, onOpenNodeLibrary, addRerouteAt, fitView, selectAll, autoLayout, exportThumbnail, enterSubgraphNode, unpackSubgraphNode, convertSelection]);
+  }, [t, actions, removeViewEdge, insertRerouteOnEdge, objectInfo, allParamInputs, onAddComment, onOpenNodeLibrary, addRerouteAt, fitView, selectAll, autoLayout, exportThumbnail, enterSubgraphNode, unpackSubgraphNode, convertSelection]);
 
   const propsNode = propsNodeId ? nodesRef.current.find(n => n.id === propsNodeId) ?? null : null;
 
   return (
     <BioNodeActionsContext.Provider value={actions}>
-    <BioEdgeActionsContext.Provider value={edgeActions}>
     <MultiSelectContext.Provider value={selectedIds.length > 1}>
       <div
         ref={hostRef}
@@ -1590,7 +1568,6 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       )}
       </div>
     </MultiSelectContext.Provider>
-    </BioEdgeActionsContext.Provider>
     </BioNodeActionsContext.Provider>
   );
 });

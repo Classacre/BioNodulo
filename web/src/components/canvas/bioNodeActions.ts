@@ -22,12 +22,8 @@ export interface BioNodeActions {
   ungroup: (groupId: string) => void;
   /** Delete a group node AND its children. */
   deleteGroup: (groupId: string) => void;
-  /** Open the comment thread popover for a node. Undefined when collab is off. */
-  comment?: (id: string) => void;
   /** Toggle a boolean ui flag (muted / bypassed / pinned / output). */
   toggleFlag: (id: string, flag: 'muted' | 'bypassed' | 'pinned' | 'output') => void;
-  /** Open the node info / edit-properties dialog. */
-  openProperties: (id: string) => void;
   /** Show/hide a param's input dot ("Add input"). Hiding also drops any edge
    *  feeding it. The widget itself always stays. */
   togglePromotedInput: (id: string, key: string) => void;
