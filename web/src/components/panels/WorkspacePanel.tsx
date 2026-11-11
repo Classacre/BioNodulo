@@ -309,7 +309,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
       setPreviewContent(text);
     } catch (err) {
       logError('workspace.file.preview', err);
-      setPreviewContent(err instanceof ApiError ? t('workspace.fileLoadError', { status: err.status }) : t('workspace.networkError'));
+      setPreviewContent(err instanceof ApiError ? t('workspace.fileLoadError', { status: err.status }) : t('errors.network'));
     }
     setPreviewLoading(false);
   };

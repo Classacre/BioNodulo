@@ -311,6 +311,44 @@ describe('WorkspacePanel', () => {
     expect(screen.getByDisplayValue('Error loading file: 404')).toBeInTheDocument();
   });
 
+  it('shows the shared network error text when a preview fails without an HTTP response', async () => {
+    const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/workspace/root')) {
+        return new Response(JSON.stringify({ root: '/analysis' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/workspace/files')) {
+        return new Response(JSON.stringify({
+          path: '.',
+          entries: [{ name: 'sample.fastq', path: 'sample.fastq', type: 'file', size: 512 }],
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/workspace/file')) {
+        throw new TypeError('Failed to fetch');
+      }
+      return new Response('{}', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    render(<WorkspacePanel onClose={() => undefined} />);
+
+    await waitFor(() => expect(screen.getByText('sample.fastq')).toBeInTheDocument());
+
+    fireEvent.doubleClick(screen.getByText('sample.fastq'));
+
+    await waitFor(() => expect(screen.getByDisplayValue('Network error')).toBeInTheDocument());
+  });
+
   it('renders file previews through the shared dialog primitive', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
 
