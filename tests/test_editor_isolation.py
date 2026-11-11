@@ -36,7 +36,6 @@ def test_shared_editor_blocks_stateful_routes_and_proxy_prefixes(editor_client: 
         ("POST", "/collab/tunnel"),
         ("POST", "/collab/rooms"),
         ("POST", "/workflow_triggers/evaluate"),
-        ("POST", "/ai/reproduce-paper"),
         ("GET", "/desktop/session"),
         ("POST", "/runs"),
         ("POST", "/object_info"),

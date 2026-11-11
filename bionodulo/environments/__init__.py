@@ -5,7 +5,6 @@ using pixi for reproducible, isolated bioinformatics tool environments.
 """
 from bionodulo.environments.manifest import (
     WorkflowEnvironmentPlan,
-    ensure_workflow_env,
     get_environment_plan_id,
     get_env_dir,
     get_env_id,
@@ -13,12 +12,9 @@ from bionodulo.environments.manifest import (
     workflow_to_environment_plan,
     workflow_to_packages,
 )
-from bionodulo.environments.model import EnvironmentSpec
 
 __all__ = [
-    "EnvironmentSpec",
     "WorkflowEnvironmentPlan",
-    "ensure_workflow_env",
     "get_environment_plan_id",
     "get_env_dir",
     "get_env_id",

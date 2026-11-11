@@ -43,13 +43,9 @@ dependencies = [
     "pycrdt-websocket>=0.16.1",
     "pycrdt-store>=0.1.4",
     "sqlalchemy>=2.0.0",
-    "alembic>=1.13.0",
     "fastapi-users>=15.0.0",
-    "langgraph>=1.0.0",
     "litellm>=1.60.0",
-    "arq>=0.28.0",
     "redis>=5.0.0",
-    "mangum>=0.17.0",
     "pypdf>=6.0,<7.0",
 ]
 
@@ -65,12 +61,6 @@ dev = [
     # zoneinfo has no OS timezone database on Windows; the trigger-schedule
     # tests resolve real IANA zones.
     "tzdata>=2024.1; platform_system == 'Windows'",
-]
-# Paper -> Markdown conversion for the AI assistant. Optional because the
-# assistant degrades to plain text extraction without it, and markitdown pulls a
-# sizeable dependency tree that a headless worker never needs.
-papers = [
-    "markitdown[pdf,docx,xlsx]>=0.1.1",
 ]
 
 [project.scripts]

@@ -160,7 +160,7 @@ def test_real_biopython_translation_and_protein_stats(tmp_path):
 
 
 def test_real_api_rejects_contract_and_executes_positive_control(tmp_path, monkeypatch):
-    for key, value in {"BIONODULO_ROOT": str(tmp_path / "api"), "BIONODULO_EDITOR_MODE": "0", "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "", "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_EXECUTION__ON_INTERRUPT": "manual"}.items():
+    for key, value in {"BIONODULO_ROOT": str(tmp_path / "api"), "BIONODULO_EDITOR_MODE": "0", "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "", "BIONODULO_EXECUTION__ON_INTERRUPT": "manual"}.items():
         monkeypatch.setenv(key, value)
     from server import create_app
     table = tmp_path / "counts.tsv"

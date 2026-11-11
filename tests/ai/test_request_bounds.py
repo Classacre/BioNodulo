@@ -14,7 +14,7 @@ import yaml
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from bionodulo.ai.assistant import MAX_INLINE_TEXT_CHARS, _build_anthropic_content, _build_openai_content
+from bionodulo.ai.assistant import MAX_INLINE_TEXT_CHARS, _build_openai_content
 from bionodulo.ai.tools import ToolContext, execute_tool
 from bionodulo.api.schemas import (
     AI_MAX_FILE_CONTENT_CHARS,
@@ -76,12 +76,11 @@ def test_long_editor_sessions_keep_only_the_most_recent_history() -> None:
         AIChatRequest(message="x" * (AI_MAX_MESSAGE_CHARS + 1))
 
 
-@pytest.mark.parametrize("builder", [_build_openai_content, _build_anthropic_content])
-def test_large_text_attachments_are_truncated_with_a_visible_notice(builder: Any) -> None:
+def test_large_text_attachments_are_truncated_with_a_visible_notice() -> None:
     text = "A" * (MAX_INLINE_TEXT_CHARS + 10)
     data_url = "data:text/plain;base64," + base64.b64encode(text.encode()).decode("ascii")
 
-    blocks = builder("look", [_file(data_url, "big.txt")])
+    blocks = _build_openai_content("look", [_file(data_url, "big.txt")])
 
     inlined = blocks[-1]["text"]
     assert "A" * MAX_INLINE_TEXT_CHARS in inlined

@@ -509,8 +509,7 @@ async def collab_publish_workflow_snapshot(
     from bionodulo.collab.yjs_native_handler import publish_flat_snapshot_to_room
 
     snapshot = workflow_payload_to_flat_snapshot(workflow_id, body)
-    room_sockets = getattr(request.app.state, "yjs_room_sockets", {})
-    published = await publish_flat_snapshot_to_room(workflow_id, snapshot, room_sockets)
+    published = await publish_flat_snapshot_to_room(workflow_id, snapshot)
     return {
         "workflow_id": workflow_id,
         "snapshot": published,

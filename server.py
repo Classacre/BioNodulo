@@ -35,8 +35,6 @@ from bionodulo.api.system_stats import prime_cpu_percent
 from bionodulo.api.websocket import websocket_router
 from bionodulo.api.collab_routes import collab_api_router
 from bionodulo.collab.yjs_native_handler import stop_room_cache_cleanup, yjs_router
-from bionodulo.collab.heartbeat import HeartbeatManager
-from bionodulo.collab.redis_broadcaster import RedisBroadcaster
 from bionodulo.core.config import CloudSettings, Settings, SettingsManager
 from bionodulo.core.events import EventHub
 from bionodulo.core.workspace import ensure_examples_link, ensure_workspace_root
@@ -76,13 +74,6 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # frontend. RunQueue workers still auto-start on first submit.
     # In shared-editor mode the run/collab infrastructure is not created, so all
     # of these are guarded with None checks.
-    redis_broadcaster = getattr(app.state, "redis_broadcaster", None)
-    if redis_broadcaster is not None:
-        try:
-            await redis_broadcaster.connect()
-        except Exception as exc:
-            logger.warning("Error connecting Redis broadcaster: %s", exc)
-
     try:
         yield
     finally:
@@ -103,19 +94,6 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
                 await hpc_backend.shutdown()
             except Exception as exc:
                 logger.warning("Error shutting down HPC backend: %s", exc)
-
-        heartbeat_manager = getattr(app.state, "heartbeat_manager", None)
-        if heartbeat_manager is not None:
-            try:
-                await heartbeat_manager.shutdown()
-            except Exception as exc:
-                logger.warning("Error shutting down heartbeat manager: %s", exc)
-
-        if redis_broadcaster is not None:
-            try:
-                await redis_broadcaster.disconnect()
-            except Exception as exc:
-                logger.warning("Error disconnecting Redis broadcaster: %s", exc)
 
         tunnel_process = getattr(app.state, "collab_tunnel_process", None)
         if tunnel_process is not None and tunnel_process.returncode is None:
@@ -286,12 +264,9 @@ def create_app() -> FastAPI:
 
     if editor_mode:
         # Stateless shared editor backend: serve node schemas + the stateless
-        # editing endpoints only. No run queue / executor / run store / collab /
-        # redis / heartbeat — nothing per-user or that runs user workflows.
+        # editing endpoints only. No run queue / executor / run store / collab
+        # — nothing per-user or that runs user workflows.
         app.state.run_queue = None
-        app.state.redis_broadcaster = None
-        app.state.heartbeat_manager = None
-        app.state.yjs_room_sockets = {}
         app.state.collab_temporary_invites = {}
         app.state.collab_public_url = None
         app.state.collab_tunnel_process = None
@@ -380,11 +355,6 @@ def create_app() -> FastAPI:
 
         app.state.run_queue = run_queue
 
-        # Collaboration infrastructure
-        app.state.heartbeat_manager = HeartbeatManager()
-        app.state.redis_broadcaster = RedisBroadcaster()
-        # Native Yjs room sockets (workflow_id -> list of WebSockets)
-        app.state.yjs_room_sockets = {}
         # Temporary invite-token rooms. Process-local by design.
         app.state.collab_temporary_invites = {}
         app.state.collab_public_url = None

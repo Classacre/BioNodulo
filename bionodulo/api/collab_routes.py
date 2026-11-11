@@ -1,7 +1,6 @@
-"""Phase 3 REST API endpoints for BioNodulo collaboration features.
+"""REST API endpoints for BioNodulo collaboration features.
 
 Provides routes for:
-- Comments (CRUD + resolve)
 - Workflow versions (save, list, restore, diff, delete)
 - Audit logging (query, export CSV, summary)
 - Template gallery (list, create, fork, delete)

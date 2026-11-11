@@ -133,7 +133,6 @@ and [Windows execution](docs/desktop/windows-local-execution.md) for WSL setup.
 | `docs/` | Architecture, development and feature guides |
 | `reports/` | Dated measurements and reproducible evidence |
 | `data/` | Committed research/example datasets |
-| `alembic/` | Database migration configuration |
 
 `main.py` starts the application and `server.py` assembles the FastAPI services.
 Local runs, workspaces, environments and build output are ignored by Git.
