@@ -13,7 +13,6 @@ import RunsDrawer from './components/layout/RunsDrawer';
 import ErrorBoundary from './components/layout/ErrorBoundary';
 import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/WorkflowCanvas';
 
-import type { TemplateSaveDraft } from './components/panels/TemplatesPanel';
 import { useConfirmTemplateReplace } from './components/panels/templateReplace';
 import { cloudLogStorageKey, useCloudLogStorage, useCloudScopeReset } from './hooks/cloud/useCloudLogStorage';
 import { cloudNodeOutputsAtom } from './state/cloudPreview';
@@ -28,7 +27,6 @@ const SettingsPanel = lazy(() => import('./components/panels/SettingsPanel'));
 const TemplatesPanel = lazy(() => import('./components/panels/TemplatesPanel'));
 const EnvironmentPanel = lazy(() => import('./components/panels/EnvironmentPanel'));
 const RuntimeArtifactsPanel = lazy(() => import('./components/panels/RuntimeArtifactsPanel'));
-const HPCPanel = lazy(() => import('./components/panels/HPCPanel'));
 const NodeLibraryPanel = lazy(() => import('./components/panels/NodeLibraryPanel'));
 const WorkspacePanel = lazy(() => import('./components/panels/WorkspacePanel'));
 const UserPanel = lazy(() => import('./components/panels/UserPanel'));
@@ -67,7 +65,6 @@ import { useWebSocket } from './hooks/useWebSocket';
 import { usePanelLayout } from './hooks/usePanelLayout';
 import { useResponsiveEditorLayout } from './hooks/useResponsiveEditorLayout';
 import { activateConsolePanel, consoleChromeFits, consoleHidesRailPanel, consolePanelLayout, fitDockedPanels } from './utils/panelLayout';
-import { useHPC } from './hooks/useHPC';
 import { useAutoSave, useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
@@ -84,7 +81,7 @@ import { paletteDisplayName } from './state/palettes';
 import { getRecentWorkflows, rememberRecentWorkflow } from './state/recentWorkflows';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
 import { renderRecentThumbnail } from './utils/workflowThumbnail';
-import { resolveWorkflowName, suggestWorkflowName } from './utils/workflowNaming';
+import { suggestWorkflowName } from './utils/workflowNaming';
 import { duplicateWorkflow } from './utils/duplicateWorkflow';
 import { buildShareUrl, readWorkflowFromHash, clearShareHash } from './utils/workflowShare';
 import { nodeCategoryDisplayLabel } from './utils/nodeCategories';
@@ -191,10 +188,9 @@ import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
 import { listCloudFiles } from './api/website';
-import type { Workflow, WorkflowNode, HPCConfig, TemplateInfo, LogEntry, HostStatus, RunRecord, NodeStatus } from './types';
+import type { Workflow, WorkflowNode, TemplateInfo, LogEntry, HostStatus, RunRecord, NodeStatus } from './types';
 import type { Comment, LivePresenceUser } from './collab';
 
-const EMPTY_STRING_ARRAY: string[] = [];
 type OpenPanelTab = Exclude<RailTab, null | 'console'>;
 const CENTER_MENU_TABS = new Set<OpenPanelTab>(['settings', 'templates']);
 const isCenterMenuTab = (tab: OpenPanelTab): boolean => CENTER_MENU_TABS.has(tab);
@@ -205,7 +201,6 @@ const PANEL_LABEL_KEYS: Record<OpenPanelTab, string> = {
   environments: 'panels.environment',
   runtimeArtifacts: 'panels.runtimeArtifacts',
   settings: 'panels.settings',
-  hpc: 'panels.hpc',
   user: 'panels.account',
   compute: 'panels.compute',
 };
@@ -1631,48 +1626,6 @@ export default function App() {
 
   const autoSaveSetting = String(get('bionodulo.autoSave') || 'off');
   const cacheEnabled = getBool('bionodulo.cacheEnabled');
-  const hpcEnabled = getBool('bionodulo.hpc.enabled');
-  const hpcBackend = ((get('bionodulo.hpc.backend') as string) || 'slurm') as HPCConfig['backend'];
-  const hpcPartition = (get('bionodulo.hpc.partition') as string) || '';
-  const hpcAccount = (get('bionodulo.hpc.account') as string) || '';
-  const hpcModulesSetting = get('bionodulo.hpc.modules') as string[] | undefined;
-  const hpcModulesKey = JSON.stringify(hpcModulesSetting ?? EMPTY_STRING_ARRAY);
-  const hpcModules = useMemo(
-    () => (Array.isArray(hpcModulesSetting) ? hpcModulesSetting : EMPTY_STRING_ARRAY),
-    [hpcModulesKey],
-  );
-  const hpcContainer = (get('bionodulo.hpc.container') as string) || '';
-  const hpcWalltime = (get('bionodulo.hpc.walltime') as string) || '01:00:00';
-  const hpcCpusPerTask = (get('bionodulo.hpc.cpus_per_task') as number) || 4;
-  const hpcMemPerCpu = (get('bionodulo.hpc.mem_per_cpu') as string) || '4G';
-  const hpcConfig: HPCConfig = useMemo(() => ({
-    enabled: hpcEnabled,
-    backend: hpcBackend,
-    partition: hpcPartition,
-    account: hpcAccount,
-    modules: hpcModules,
-    container: hpcContainer,
-    walltime: hpcWalltime,
-    cpus_per_task: hpcCpusPerTask,
-    mem_per_cpu: hpcMemPerCpu,
-  }), [
-    hpcAccount,
-    hpcBackend,
-    hpcContainer,
-    hpcCpusPerTask,
-    hpcEnabled,
-    hpcMemPerCpu,
-    hpcModules,
-    hpcPartition,
-    hpcWalltime,
-  ]);
-
-  // HPC status polling — extracted to useHPC.
-  const { hpcStatus } = useHPC({
-    hpcEnabled,
-    hpcBackend,
-    hpcPartition,
-  });
 
   const updateActive = useCallback((partial: Partial<Workflow>) => {
     updateWorkflow(activeIndex, partial);
@@ -2526,29 +2479,6 @@ export default function App() {
 
   const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
 
-  const handleSaveTemplate = useCallback(async (draft: TemplateSaveDraft) => {
-    const token = getToken();
-    if (!collabSessionActive || !token || !activeWorkflowId) {
-      await alertDialog(appCollabCopy.saveTemplateUnavailableDialog());
-      return;
-    }
-    try {
-      await publishCollabWorkflowSnapshot(activeWorkflow);
-      await apiPost('/api/collab/templates', {
-        workflow_id: activeWorkflowId,
-        title: draft.name,
-        description: draft.description,
-        category: draft.category,
-        tags: draft.tags,
-        is_public: false,
-      });
-      toast.success(appCollabCopy.toast.templateSaved, { message: draft.name });
-    } catch (err) {
-      logError('app.template.save', err);
-      toast.error(appCollabCopy.error.saveTemplateFailed, { message: err instanceof Error ? err.message : String(err) });
-    }
-  }, [activeWorkflow, activeWorkflowId, appCollabCopy, collabSessionActive, publishCollabWorkflowSnapshot]);
-
   const handleToggleQueue = useCallback(() => {
     activateConsolePanel(consoleLayout.exclusive, setRunsDrawerOpen, closeConsoleForPanel, true);
   }, [consoleLayout.exclusive, closeConsoleForPanel]);
@@ -2857,14 +2787,6 @@ export default function App() {
         group: 'Panels',
         groupLabelKey: 'commandPalette.groups.panels',
         onSelect: () => togglePanel('runtimeArtifacts'),
-      },
-      {
-        id: 'rail.hpc',
-        label: t('commandPalette.commands.rail.hpc'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('rail.hpc') ?? undefined,
-        onSelect: () => togglePanel('hpc'),
       },
       {
         id: 'rail.help',
@@ -3206,7 +3128,6 @@ export default function App() {
   useGlobalShortcut('rail.nodes', () => togglePanel('nodes'));
   useGlobalShortcut('rail.templates', () => togglePanel('templates'));
   useGlobalShortcut('rail.environment', () => togglePanel('environments'));
-  useGlobalShortcut('rail.hpc', () => togglePanel('hpc'));
   useGlobalShortcut('rail.help', () => openDocs());
   useGlobalShortcut('rail.console', () => togglePanel('console'));
 
@@ -3390,10 +3311,6 @@ export default function App() {
         <TemplatesPanel
           onClose={() => closePanel(tab)}
           onLoadTemplate={handleLoadTemplate}
-          onSaveTemplate={handleSaveTemplate}
-          showSaveTemplateAction
-          saveTemplateInitialName={resolveWorkflowName(activeWorkflow)}
-          saveTemplateInitialDescription={activeWorkflow.description || ''}
         />
       ));
     }
@@ -3404,25 +3321,6 @@ export default function App() {
         onResumeCheckpointSelect={setResumeCheckpoint}
       />
     ));
-    if (tab === 'hpc') {
-      return wrap('hpc', (
-        <HPCPanel
-          config={hpcConfig}
-          onChange={(cfg) => {
-            set('bionodulo.hpc.enabled', cfg.enabled);
-            set('bionodulo.hpc.backend', cfg.backend);
-            set('bionodulo.hpc.partition', cfg.partition || '');
-            set('bionodulo.hpc.account', cfg.account || '');
-            set('bionodulo.hpc.modules', cfg.modules || []);
-            set('bionodulo.hpc.container', cfg.container || '');
-            set('bionodulo.hpc.walltime', cfg.walltime || '01:00:00');
-            set('bionodulo.hpc.cpus_per_task', cfg.cpus_per_task || 4);
-            set('bionodulo.hpc.mem_per_cpu', cfg.mem_per_cpu || '4G');
-          }}
-          onClose={() => closePanel(tab)}
-        />
-      ));
-    }
     if (tab === 'nodes') {
       return wrap('nodes', (
         <NodeLibraryPanel
@@ -3525,8 +3423,6 @@ export default function App() {
         validationValid={validation.valid}
         validationErrors={validation.errors}
         onRun={handleRun}
-        hpcStatus={hpcStatus}
-        hpcEnabled={hpcEnabled}
         queueMode={queueMode}
         onQueueModeChange={setQueueMode}
         queueCount={queueCount}

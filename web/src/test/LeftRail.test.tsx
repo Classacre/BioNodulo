@@ -25,7 +25,7 @@ describe('LeftRail i18n', () => {
     expect(screen.getByRole('button', { name: 'Plantillas (Ctrl+3)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Entorno (Ctrl+4)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Artefactos runtime' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'HPC (Ctrl+5)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^HPC/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ayuda y wiki (Ctrl+6)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Consola (Ctrl+7)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ajustes (Ctrl+,)' })).toBeInTheDocument();

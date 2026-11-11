@@ -39,7 +39,6 @@ test('shows cloud Workspace while hiding machine-local rail panels in editor mod
   expect(localWorkspaceCalls).toEqual([]);
   await expect(page.getByRole('button', { name: /^Environment/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Runtime artifacts/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^HPC/ })).toHaveCount(0);
 });
 
 test('shows User + Cloud-compute rail menus above settings when signed in', async ({ editorHost, page }) => {

@@ -1,5 +1,5 @@
 // Hand-rolled runtime validators for the editor-backend responses we depend
-// on most (run records and run lists, object_info, host and HPC status, and
+// on most (run records and run lists, object_info, host status, and
 // the runtime-artifact endpoints). The goal is not to ship a full Zod-style
 // DSL — the goal is to fail loudly with an actionable message when the
 // backend returns something the client wasn't expecting, rather than letting
@@ -188,32 +188,6 @@ export function validateHostStatus(value: unknown): ValidatedHostStatus {
 
 export const safeValidateHostStatus = (value: unknown): ValidationResult<ValidatedHostStatus> =>
   safe(() => validateHostStatus(value));
-
-// ---------------------------------------------------------------------------
-// HPC-status validator. The endpoint can return either { status: 'on'|'off' }
-// or { connected: bool } — the topbar treats both as equivalent.
-// ---------------------------------------------------------------------------
-
-export interface ValidatedHpcStatus {
-  status?: 'on' | 'off' | 'error';
-  connected?: boolean;
-}
-
-export function validateHpcStatus(value: unknown): ValidatedHpcStatus {
-  const obj = requireObject(value, 'hpc_status');
-  const rawStatus = obj.status;
-  const status = typeof rawStatus === 'string'
-    && (rawStatus === 'on' || rawStatus === 'off' || rawStatus === 'error')
-    ? rawStatus
-    : undefined;
-  return {
-    status,
-    connected: typeof obj.connected === 'boolean' ? obj.connected : undefined,
-  };
-}
-
-export const safeValidateHpcStatus = (value: unknown): ValidationResult<ValidatedHpcStatus> =>
-  safe(() => validateHpcStatus(value));
 
 // ---------------------------------------------------------------------------
 // Runs list validator. The engine's /queue returns { pending, running } and

@@ -47,8 +47,11 @@ describe('useWorkflow cloud submission', () => {
     const { result } = renderHook(() => useWorkflow());
     const parameters = { tiny_sam: '/workspace/tiny.sam' };
     const inputs = {
-      files: {
-        '/workspace/tiny.sam': 'uploads/team-id/123e4567-e89b-12d3-a456-426614174000__tiny.sam',
+      artifacts: {
+        '/workspace/tiny.sam': {
+          uploadKey: 'uploads/team-id/123e4567-e89b-12d3-a456-426614174000__tiny.sam',
+          kind: 'file' as const,
+        },
       },
     };
 

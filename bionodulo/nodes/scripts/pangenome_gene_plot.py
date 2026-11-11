@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html
 from pathlib import Path
 
 
@@ -43,7 +44,7 @@ def write_svg(matrix_path: Path, output_path: Path) -> None:
         y = top_margin + index * (bar_height + row_gap)
         bar_width = int((width - left_margin - 60) * count / max_count)
         rows.extend([
-            f'<text x="24" y="{y + 11}" font-family="sans-serif" font-size="11" fill="#2f3a45">{gene[:24]}</text>',
+            f'<text x="24" y="{y + 11}" font-family="sans-serif" font-size="11" fill="#2f3a45">{html.escape(gene[:24])}</text>',
             f'<rect x="{left_margin}" y="{y}" width="{bar_width}" height="{bar_height}" fill="#328d7a"/>',
             f'<text x="{left_margin + bar_width + 8}" y="{y + 11}" font-family="sans-serif" font-size="11" fill="#2f3a45">{count}</text>',
         ])

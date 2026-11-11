@@ -273,19 +273,6 @@ export interface LogEntry {
   detail?: string;
 }
 
-export interface HPCConfig {
-  enabled: boolean;
-  backend: 'slurm' | 'pbs' | 'sge';
-  partition?: string;
-  account?: string;
-  modules?: string[];
-  container?: string;
-  walltime?: string;
-  cpus_per_task?: number;
-  mem_per_cpu?: string;
-  extra_args?: string;
-}
-
 export interface MissingNode {
   node_type: string;
   git_url: string;

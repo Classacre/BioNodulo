@@ -1037,10 +1037,7 @@ export function useWorkflow() {
           `Cloud runs do not yet support these execution options: ${unsupportedOptions.join(', ')}`,
         );
       }
-      const stagedPaths = new Set([
-        ...Object.keys(options?.inputs?.artifacts ?? {}),
-        ...Object.keys(options?.inputs?.files ?? {}),
-      ]);
+      const stagedPaths = new Set(Object.keys(options?.inputs?.artifacts ?? {}));
       const unstagedPaths = collectLocalInputArtifacts(wf, options?.parameters ?? {}, {}, { includeCloudUploads: true })
         .filter(artifact => !isCuratedTemplateInputArtifact(artifact))
         .map(artifact => artifact.path)

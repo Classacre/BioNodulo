@@ -7,7 +7,7 @@ import { consoleVisibleAtom } from '../../state/uiAtoms';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { openDocs } from '../../utils/links';
 
-export type RailTab = 'data' | 'nodes' | 'templates' | 'environments' | 'runtimeArtifacts' | 'console' | 'settings' | 'hpc' | 'user' | 'compute' | null;
+export type RailTab = 'data' | 'nodes' | 'templates' | 'environments' | 'runtimeArtifacts' | 'console' | 'settings' | 'user' | 'compute' | null;
 
 interface LeftRailProps {
   panelsSuspended?: boolean;
@@ -73,8 +73,8 @@ export default function LeftRail({ active, onChange, panelsSuspended = false }: 
   };
   const { getBinding } = useKeybindings();
   // The cloud editor has no local host: the conda/pixi
-  // environment manager, runtime artifacts and the HPC/SLURM panel all depend
-  // on machine-local state the Lambda doesn't have. Hide them in editor mode.
+  // environment manager and runtime artifacts depend on machine-local state
+  // the Lambda doesn't have. Hide them in editor mode.
   const cloudConfig = useAtomValue(cloudConfigAtom);
   const authUser = useAtomValue(authUserAtom);
   const editorMode = cloudConfig?.editorMode ?? false;
@@ -93,7 +93,6 @@ export default function LeftRail({ active, onChange, panelsSuspended = false }: 
           <div className="rail-sep" />
           <RailButton active={active === 'environments'} icon="dna" label={t('panels.environment')} shortcut={getBinding('rail.environment') ?? undefined} onClick={() => toggle('environments')} />
           <RailButton active={active === 'runtimeArtifacts'} icon="activity" label={t('panels.runtimeArtifacts')} onClick={() => toggle('runtimeArtifacts')} />
-          <RailButton active={active === 'hpc'} icon="server" label={t('panels.hpc')} shortcut={getBinding('rail.hpc') ?? undefined} onClick={() => toggle('hpc')} />
         </>
       )}
       <div className="rail-sep" />
