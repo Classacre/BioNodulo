@@ -1,8 +1,10 @@
 import { memo, useCallback, useMemo, useState } from 'react';
 import type { TFunction } from 'i18next';
+import i18n from '../../../i18n';
 import Icon from '../../ui/Icon';
 import type { LogIndex, NodeLogGroup } from '../../../state/logs';
 import type { LogEntry, NodeStatus, RunRecord } from '../../../types';
+import { formatClock } from '../../../utils/runTime';
 
 /** Newest lines shown for an open node before "Show earlier lines". */
 const LOG_RENDER_CAP = 250;
@@ -86,7 +88,7 @@ const LogLine = memo(function LogLine({ entry, detail, nodeLabel, t }: {
   return (
     <div className={`console-log-line ${level}`}>
       <div className="console-log-main">
-        <span className="console-log-ts">[{timestamp ? timestamp.slice(11, 19) : '--:--:--'}]</span>
+        <span className="console-log-ts">[{formatClock(timestamp, i18n.language)}]</span>
         {/* The friendly title is shown; the raw id stays in the tooltip for debugging. */}
         <span className="console-log-node" title={rawNodeId !== nodeLabel ? rawNodeId : undefined}>[{nodeLabel}]</span>
         <span className="console-log-msg">{message}</span>

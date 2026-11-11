@@ -16,6 +16,7 @@ import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { cloudPreviewKind, withoutCloudDownloadUrl } from '../../utils/cloudPreview';
 import { progressForRun, runStatusLabel, shortRunId, type RunProgress } from '../../utils/runDisplay';
 import { isActiveRun, useRuns } from '../../state/runs';
+import { formatDateClock, formatDuration } from '../../utils/runTime';
 
 type RunStatusFilter = 'all' | 'active' | 'completed' | 'error' | 'cancelled';
 type HistoryBucketId = 'today' | 'yesterday' | 'pastWeek' | 'earlier' | `month:${number}` | `year:${number}`;
@@ -62,6 +63,14 @@ function historyBucketLabel(t: TFunction, id: HistoryBucketId, locale?: string):
   }
   if (id.startsWith('year:')) return id.slice('year:'.length);
   return id;
+}
+
+/** How long a finished run took: the reported duration, else its start to its end. */
+function runDuration(run: RunRecord): number | null {
+  if (typeof run.duration_ms === 'number' && Number.isFinite(run.duration_ms)) return run.duration_ms;
+  const started = Date.parse(run.start_time ?? '');
+  const ended = Date.parse(run.end_time ?? '');
+  return Number.isFinite(started) && Number.isFinite(ended) && ended >= started ? ended - started : null;
 }
 
 function runTimestamp(run: RunRecord): number {
@@ -160,6 +169,7 @@ function QueueRunCard({
   onMoveRun?: (run: RunRecord, direction: QueueMoveDirection) => void;
   t: TFunction;
 }) {
+  const { i18n } = useTranslation();
   const progress = progressForRun(run);
   const canCancel = run.status === 'pending' || run.status === 'running';
   const canRetry = run.status === 'error' || run.status === 'cancelled';
@@ -187,7 +197,7 @@ function QueueRunCard({
               <div>
                 {t('console.lastCloudStatusCheck')}{' '}
                 <time dateTime={run.cloud_monitoring_warning.last_successful_check_at}>
-                  {new Date(run.cloud_monitoring_warning.last_successful_check_at).toLocaleString()}
+                  {formatDateClock(run.cloud_monitoring_warning.last_successful_check_at, i18n.language)}
                 </time>
               </div>
             )}
@@ -223,6 +233,7 @@ const HistoryRunCard = memo(function HistoryRunCard({ run, onRetryRun, onLoadRun
   locale?: string;
 }) {
   const progress = progressForRun(run);
+  const duration = runDuration(run);
   const cloudConfig = useAtomValue(cloudConfigAtom);
   const invite = useAtomValue(cloudInviteSessionAtom);
   const openCloudPreview = useSetAtom(cloudPreviewSelectionAtom);
@@ -268,10 +279,10 @@ const HistoryRunCard = memo(function HistoryRunCard({ run, onRetryRun, onLoadRun
         </div>
         <RunProgressBar progress={progress} status={run.status} t={t} />
         <div className="queue-run-meta">
-          <span>{run.end_time ? new Date(run.end_time).toLocaleString(locale) : t('console.inProgress')}</span>
+          <span>{run.end_time ? formatDateClock(run.end_time, locale) : t('console.inProgress')}</span>
           <span>{nodeProgressLabel(run, progress, t)}</span>
           {typeof run.credits_used === 'number' && Number.isFinite(run.credits_used) && <span>{t('runsDrawer.creditsUsed', { credits: run.credits_used.toLocaleString(locale) })}</span>}
-          {typeof run.duration_ms === 'number' && Number.isFinite(run.duration_ms) && <span>{(run.duration_ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 })} s</span>}
+          {duration !== null && <span>{formatDuration(duration, locale)}</span>}
         </div>
         {run.cloud_outputs && (
           <div className="cloud-run-outputs" aria-label={t('runsDrawer.verifiedOutputsLabel')}>

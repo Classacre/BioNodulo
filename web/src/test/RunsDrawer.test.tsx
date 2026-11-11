@@ -273,7 +273,8 @@ describe('RunsDrawer', () => {
     );
 
     expect(screen.getByText('mayo')).toBeInTheDocument();
-    expect(screen.getByText(new Date(historyRun.end_time!).toLocaleString('es'))).toBeInTheDocument();
+    const { formatDateClock } = await import('../utils/runTime');
+    expect(screen.getByText(formatDateClock(historyRun.end_time, 'es'))).toBeInTheDocument();
     expect(screen.queryByText('May')).not.toBeInTheDocument();
   });
 });
