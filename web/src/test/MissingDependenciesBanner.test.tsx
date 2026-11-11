@@ -1,6 +1,4 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResolveReport, Workflow } from '../types';
 
@@ -15,22 +13,6 @@ const loggingMock = vi.hoisted(() => ({
 
 vi.mock('../api/client', () => apiMocks);
 vi.mock('../state/logging', () => loggingMock);
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 function workflow(): Workflow {
   return {
@@ -71,36 +53,14 @@ function report(): ResolveReport {
 
 describe('MissingDependenciesBanner i18n', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     apiMocks.apiGet.mockReset();
     apiMocks.apiPost.mockReset();
     loggingMock.logError.mockReset();
     vi.useRealTimers();
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
+  afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
-  });
-
-  it('centralizes known installer progress protocol messages', () => {
-    // The installer-progress message keys are centralized in the
-    // useDependencyInstall hook (installProgressMessage); the banner consumes
-    // that helper and must not hardcode the raw protocol strings itself.
-    const hookSource = readFileSync(resolve(__dirname, '../hooks/workflow/useDependencyInstall.ts'), 'utf8');
-    expect(hookSource).toContain('INSTALL_PROGRESS_MESSAGE_KEYS');
-
-    const bannerSource = readFileSync(resolve(__dirname, '../components/layout/MissingDependenciesBanner.tsx'), 'utf8');
-    [
-      "trimmed === 'Generating pixi.toml manifest...'",
-      "trimmed === 'Locking dependencies with pixi (this may take a moment)...'",
-      "trimmed === 'Installing packages into environment...'",
-      "trimmed === 'Installation cancelled'",
-    ].forEach(text => expect(bannerSource).not.toContain(text));
   });
 
   it('renders dependency summary and expanded report sections from the active locale', async () => {

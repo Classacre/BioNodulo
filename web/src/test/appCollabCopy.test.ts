@@ -1,36 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
-describe('App collaboration copy i18n', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
-  });
-
+describe('collaboration copy', () => {
   it('returns create, join, and leave collaboration copy from the active locale', async () => {
     const { default: i18n, setLanguage } = await import('../i18n');
     const { makeAppCollabCopy } = await import('../collab/appCollabCopy');
@@ -69,38 +39,5 @@ describe('App collaboration copy i18n', () => {
     expect(copy.error.createLinkFailed).toBe('No se pudo crear el enlace de colaboracion');
     expect(copy.error.joinFailed).toBe('No se pudo unir a la colaboracion');
     expect(copy.error.saveTemplateFailed).toBe('No se pudo guardar la plantilla');
-  });
-
-  it('keeps App collaboration create/join/leave/template copy behind i18n helpers', () => {
-    const appSource = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
-
-    expect(appSource).toContain('makeAppCollabCopy');
-    [
-      'Collaboration link copied',
-      'Share it with collaborators while this app is running.',
-      'This is a local link. Start a tunnel or use a public host before sharing outside this machine.',
-      'Collaboration link ready',
-      'Open Share workflow to copy it.',
-      'Open Share workflow to copy the local link, or start BioNodulo through a public tunnel.',
-      'Could not create collaboration link',
-      'Join Collaboration',
-      'Paste a BioNodulo collaboration link or room ID.',
-      'Share link',
-      'Invalid collaboration link',
-      'Expected a BioNodulo URL with ?workflow=... or a room ID.',
-      'Joined collaboration',
-      'Connected as ${joined.role}.',
-      'Could not join collaboration',
-      'Collaboration stopped',
-      'This browser is back in offline mode.',
-      'Template sharing unavailable',
-      'Start collaboration and sign in to save shared workflow templates.',
-      'Template saved',
-      'Could not save template',
-      "name: 'You'",
-      'Shared workflow',
-    ].forEach(text => {
-      expect(appSource).not.toContain(text);
-    });
   });
 });

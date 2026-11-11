@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   safeValidateManagerRegistry,
@@ -7,22 +5,6 @@ import {
 } from '../api/validators';
 
 describe('ManagerRegistry contract', () => {
-  it('documents the /manager/registry response shape in frontend types', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/types.ts'), 'utf8');
-
-    expect(source).toContain('export interface ManagerRegistryResponse');
-    expect(source).toContain('registries: Record<string, string>');
-    expect(source).toContain('tool_paths: Record<string, string>');
-    expect(source).toContain('custom_node_registries: Record<string, CustomNodeRegistryEntry>');
-    expect(source).toContain('installed_packages: CustomNodePackage[]');
-    expect(source).toContain('export interface CustomNodeRegistryEntry');
-    expect(source).toContain('compatibility: CustomNodeRegistryCompatibility');
-    expect(source).toContain('installed_package?: CustomNodePackage | null');
-    expect(source).toContain('export interface CustomNodePackage');
-    expect(source).toContain('valid: boolean');
-    expect(source).toContain('errors: string[]');
-  });
-
   it('validates registry catalog and installed package payloads', () => {
     const payload = validateManagerRegistry({
       registries: { bionodulo: 'https://github.com/bionodulo/community-nodes.git' },

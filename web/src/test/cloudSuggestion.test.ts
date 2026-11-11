@@ -1,23 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// jsdom in this project ships no working localStorage, so tests supply one --
-// the same stub pattern the other suites use.
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 const notify = vi.fn();
 vi.mock('../state/notifications', () => ({ notify: (o: unknown) => notify(o) }));
 
@@ -40,12 +22,6 @@ const RUNNING_LOCALLY = { requiresWsl: true, enabled: true, state: 'ready' };
 describe('cloud suggestion', () => {
   beforeEach(() => {
     notify.mockClear();
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-    Object.defineProperty(window, 'localStorage', {
-      value: localStorageStub,
-      configurable: true,
-    });
     resetCloudSuggestion();
     withDesktop(null);
   });

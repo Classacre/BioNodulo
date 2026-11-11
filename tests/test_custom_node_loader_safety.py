@@ -19,7 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -46,13 +45,11 @@ def _node_source(class_name: str, node_id: str, value: str = "ok") -> str:
 
 @pytest.fixture
 def custom_nodes_dir(tmp_path: Path) -> Iterator[Path]:
-    """A custom-node root whose modules and node classes are removed afterwards."""
+    """A custom-node root whose modules are removed afterwards."""
     root = tmp_path / "custom_nodes"
     root.mkdir()
     modules_before = set(sys.modules)
-    subclasses_before = list(BaseNode._SUBCLASSES)
     yield root
-    BaseNode._SUBCLASSES[:] = subclasses_before
     for name in set(sys.modules) - modules_before:
         module_file = getattr(sys.modules.get(name), "__file__", None) or ""
         if module_file.startswith(str(tmp_path)):

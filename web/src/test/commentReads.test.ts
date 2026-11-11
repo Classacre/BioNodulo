@@ -1,15 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-// jsdom here ships no working localStorage; the suites stub it.
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() { return storage.size; },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => { storage.delete(key); },
-  setItem: (key: string, value: string) => { storage.set(key, String(value)); },
-};
+import { describe, expect, it } from 'vitest';
+import { stubThrowingStorage } from './helpers/storage';
 
 import { lastSeenAt, markThreadRead, threadHasUnread } from '../collab/commentReads';
 import type { Comment } from '../collab/types';
@@ -32,12 +22,6 @@ function comment(over: Partial<Comment> & { created_at: string; user_id: string 
     ...over,
   } as Comment;
 }
-
-beforeEach(() => {
-  storage.clear();
-  vi.stubGlobal('localStorage', localStorageStub);
-  Object.defineProperty(window, 'localStorage', { value: localStorageStub, configurable: true });
-});
 
 /**
  * "Unread" is a property of the reader, not the thread. `resolved` cannot
@@ -110,9 +94,7 @@ describe('unread comments', () => {
 
   it('survives storage being unavailable', () => {
     // Private mode: everything reads as unread rather than the badge vanishing.
-    const broken = { ...localStorageStub, getItem: () => { throw new Error('denied'); },
-      setItem: () => { throw new Error('denied'); } } as Storage;
-    Object.defineProperty(window, 'localStorage', { value: broken, configurable: true });
+    stubThrowingStorage('getItem', 'setItem');
 
     expect(() => markThreadRead('node-1')).not.toThrow();
     const thread = [comment({ created_at: '2026-08-06T10:00:00Z', user_id: THEM })];

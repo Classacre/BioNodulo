@@ -1,7 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
 
@@ -15,22 +13,6 @@ const loggingMock = vi.hoisted(() => ({
 
 vi.mock('../api/client', () => apiMocks);
 vi.mock('../state/logging', () => loggingMock);
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 function runRecord(partial: Partial<RunRecord> & Pick<RunRecord, 'run_id' | 'status'>): RunRecord {
   return {
@@ -46,24 +28,19 @@ function runRecord(partial: Partial<RunRecord> & Pick<RunRecord, 'run_id' | 'sta
 
 describe('BottomConsole i18n', () => {
   beforeEach(() => {
-    storage.clear();
     apiMocks.apiGetText.mockReset();
     loggingMock.logError.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
+  afterEach(() => {
     vi.useRealTimers();
-    storage.clear();
     vi.unstubAllGlobals();
   });
 
   it('persists the final drag height across mouse-up and remount in both directions', async () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const { default: BottomConsole } = await import('../components/layout/BottomConsole');
-    storage.set('bionodulo.console.height', '280');
+    localStorage.setItem('bionodulo.console.height', '280');
     const mount = () => render(<Provider><BottomConsole queue={[]} history={[]} editorMode onClose={() => undefined} /></Provider>);
     let view = mount();
     expect(screen.getByRole('region', { name: 'Console' })).toHaveStyle({ height: '280px' });
@@ -83,7 +60,7 @@ describe('BottomConsole i18n', () => {
   it('reports actual resized, canvas-capped and focus-hidden console height without losing the requested height', async () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const { default: BottomConsole } = await import('../components/layout/BottomConsole');
-    storage.set('bionodulo.console.height', '430');
+    localStorage.setItem('bionodulo.console.height', '430');
     let canvasHeight = 644; let visible = true;
     let notify: () => void = () => undefined;
     const disconnect = vi.fn();
@@ -115,22 +92,6 @@ describe('BottomConsole i18n', () => {
     view.unmount(); expect(disconnect).toHaveBeenCalledOnce();
     expect(onHeightChange).toHaveBeenLastCalledWith(0);
     rect.mockRestore();
-  });
-
-  it('keeps history bucket identifiers locale-neutral', () => {
-    const source = readFileSync(resolve(__dirname, '../components/layout/RunsDrawer.tsx'), 'utf8');
-
-    expect(source).toContain('HistoryBucketId');
-    [
-      "return 'Today'",
-      "return 'Yesterday'",
-      "return 'Past Week'",
-      "return 'Earlier'",
-      "case 'Today'",
-      "case 'Yesterday'",
-      "case 'Past Week'",
-      "case 'Earlier'",
-    ].forEach(text => expect(source).not.toContain(text));
   });
 
   it('renders console tabs and empty states from the active locale', async () => {

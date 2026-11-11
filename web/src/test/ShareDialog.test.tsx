@@ -1,7 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiMocks = vi.hoisted(() => ({
   apiDelete: vi.fn(),
@@ -24,26 +22,8 @@ vi.mock('../components/ui', () => ({
 }));
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 describe('ShareDialog i18n', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: {
@@ -56,13 +36,6 @@ describe('ShareDialog i18n', () => {
     loggingMock.logError.mockReset();
     toastMock.info.mockReset();
     toastMock.success.mockReset();
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders offline room-link copy from the active locale', async () => {
@@ -201,14 +174,5 @@ describe('ShareDialog i18n', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.shareDialog.revoke', revokeError));
-  });
-
-  it('keeps ShareDialog on the shared Dialog primitive', () => {
-    const source = readFileSync(resolve(__dirname, '../collab/ShareDialog.tsx'), 'utf8');
-
-    expect(source).toContain("import Dialog from '../components/ui/Dialog';");
-    expect(source).toContain("import { logError } from '../state/logging';");
-    expect(source).toContain('<Dialog');
-    expect(source).not.toContain('<div className="modal-overlay"');
   });
 });

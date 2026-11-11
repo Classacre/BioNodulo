@@ -10,7 +10,6 @@ from contextlib import closing
 from pathlib import Path
 from time import perf_counter
 
-from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.generation.discovery import _verified_records
 from bionodulo.nodes.registry import NodeRegistry, _to_node_info
 from bionodulo.nodes.registry_catalog import (
@@ -49,21 +48,18 @@ async def verify(catalog: Path, snapshot: Path, manifest_path: Path) -> dict:
             seen.add(node_id)
             source_verified += 1
             node_class = bind_registry_definition(definition)
+            info = _to_node_info(node_class)
+            workflow = {"nodes": [{"id": "generated", "type": node_id, "node_info": info}], "edges": []}
+            if json.loads(json.dumps(workflow)) != workflow:
+                raise RegistryCatalogError("Node metadata does not round-trip through workflow JSON")
+            if not registry_execution_blockers(workflow, None):
+                raise RegistryCatalogError("Definition-only node passed execution admission")
             try:
-                info = _to_node_info(node_class)
-                workflow = {"nodes": [{"id": "generated", "type": node_id, "node_info": info}], "edges": []}
-                if json.loads(json.dumps(workflow)) != workflow:
-                    raise RegistryCatalogError("Node metadata does not round-trip through workflow JSON")
-                if not registry_execution_blockers(workflow, None):
-                    raise RegistryCatalogError("Definition-only node passed execution admission")
-                try:
-                    await node_class().run()
-                except RegistryExecutionUnavailable:
-                    refused += 1
-                else:
-                    raise RegistryCatalogError("Definition-only node executed")
-            finally:
-                BaseNode._SUBCLASSES.remove(node_class)
+                await node_class().run()
+            except RegistryExecutionUnavailable:
+                refused += 1
+            else:
+                raise RegistryCatalogError("Definition-only node executed")
     if source_verified != manifest["records"] or refused != source_verified:
         raise RegistryCatalogError("Coverage denominator mismatch")
     registry = NodeRegistry.create_isolated()

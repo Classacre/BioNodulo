@@ -1,37 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { act, renderHook } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import ts from 'typescript';
-import type { Workflow } from '../types';
+import type { ObjectInfo, Workflow } from '../types';
+import { createWorkspaceFileDrop } from '../features/canvasInput/workspaceFileDrop';
+import type { AppFileActionCopy } from '../utils/appFileActionCopy';
+import { toast } from '../state/notifications';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
-
-// Execute the actual production JSX callback, without booting unrelated App IO.
-function dropCallback(bindings: Record<string, unknown>): (event: unknown) => Promise<void> {
-  const source = ts.createSourceFile('App.tsx', readFileSync(resolve(__dirname, '../App.tsx'), 'utf8'),
-    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let callback: ts.Expression | undefined;
-  const visit = (node: ts.Node) => {
-    if (ts.isJsxOpeningElement(node) && node.tagName.getText(source) === 'div'
-      && node.attributes.properties.some(attribute => ts.isJsxAttribute(attribute)
-        && attribute.name.getText(source) === 'className'
-        && attribute.initializer && ts.isStringLiteral(attribute.initializer)
-        && attribute.initializer.text === 'main-canvas')) {
-      const attribute = node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute)
-        && attribute.name.getText(source) === 'onDrop');
-      if (attribute && ts.isJsxAttribute(attribute) && attribute.initializer
-        && ts.isJsxExpression(attribute.initializer)) callback = attribute.initializer.expression;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  if (!callback) throw new Error('Production canvas drop callback was not found');
-  const script = ts.transpileModule(`const callback = ${callback.getText(source)};`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  return new Function(...Object.keys(bindings), `${script}\nreturn callback;`)(...Object.values(bindings));
-}
 
 function graph(): Workflow {
   return { id: 'owned', name: 'Synthetic drop audit', app: 'bionodulo', version: '2.0',
@@ -41,8 +15,13 @@ function graph(): Workflow {
     groups: [], parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
 }
 
+const objectInfo = {
+  input_file: { id: 'input_file', display_name: 'Input file', category: 'io',
+    input_types: { required: { passthrough: { type: 'STRING', default: 'kept' } } } },
+} as unknown as ObjectInfo;
+
 function setup() {
-  const success = vi.fn();
+  const success = vi.spyOn(toast, 'success');
   const bridge = vi.fn();
   const event = { preventDefault: vi.fn(), clientX: 120, clientY: 140,
     dataTransfer: { getData: (type: string) => type === 'application/bionodulo-workspace-file' ? 'uploads/verified fixture.txt' : '' } };
@@ -51,13 +30,12 @@ function setup() {
     const history = useOwnedWorkflowHistory({ owner, documentId: workflow.id!, workflow,
       getViewport: () => ({ x: 0, y: 0, scale: 1 }),
       apply: patch => { bridge(patch); setWorkflow(current => ({ ...current, ...patch })); } });
-    const drop = dropCallback({ objectInfo: { input_file: { id: 'input_file', display_name: 'Input file' } },
+    const drop = createWorkspaceFileDrop({ objectInfo,
       canvasRef: { current: { screenToFlowPosition: () => ({ x: 10, y: 20 }) } },
-      activeWorkflow: workflow, activeWorkflowRef: { current: workflow }, activeIndex: 0,
-      updateWorkflow: (_index: number, next: Workflow) => setWorkflow(next),
-      commitHistoryPatch: history.commitPatch, defaultsFor: () => ({ passthrough: 'kept' }),
-      appFileActionCopy: { fileTypeFallback: 'file', error: {}, toast: { fileDropped: 'File added' } },
-      toast: { success, warning: vi.fn() } });
+      activeWorkflowRef: { current: workflow },
+      commitHistoryPatch: history.commitPatch,
+      appFileActionCopy: { fileTypeFallback: 'file', error: {}, toast: { fileDropped: 'File added' } } as AppFileActionCopy,
+      handleImport: vi.fn() });
     const edit = () => {
       const nodes = workflow.nodes.map((node, index) => index === 0 ? { ...node, params: { template: 'B' } } : node);
       history.queuePatch({ nodes }); setWorkflow(current => ({ ...current, nodes }));
@@ -67,9 +45,9 @@ function setup() {
   return { ...hook, success, bridge, event };
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-describe('actual Workspace file-drop history transaction', () => {
+describe('Workspace file-drop history transaction', () => {
   it.each([0, 350])('undoes only the drop after a pending/flushed edit (%i ms)', async delay => {
     vi.useFakeTimers();
     const { result, event, bridge } = setup();

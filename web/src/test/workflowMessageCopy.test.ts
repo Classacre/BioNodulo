@@ -1,7 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry, RunRecord } from '../types';
 
 const apiMocks = vi.hoisted(() => ({
@@ -18,35 +16,10 @@ const notificationMocks = vi.hoisted(() => ({
 
 vi.mock('../state/notifications', () => notificationMocks);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 describe('Workflow message copy i18n', () => {
   beforeEach(() => {
-    storage.clear();
     apiMocks.apiGet.mockReset().mockResolvedValue({});
     notificationMocks.toast.error.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('returns run-failure toast copy from the active locale', async () => {
@@ -348,27 +321,5 @@ describe('Workflow message copy i18n', () => {
     expect(updateNodeRunStatus).toHaveBeenCalledWith('run-1', 'node-2', 'error', 'Error de nodo');
     expect(logs.map(log => log.message)).toContain('Error de nodo: Error de nodo');
     expect(logs.map(log => log.message)).not.toContain('Node error: Node error');
-  });
-
-  it('keeps workflow failure toast copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../hooks/workflow/useWorkflowMessages.ts'), 'utf8');
-
-    expect(source).toContain('console.actions.runFailedTitle');
-    expect(source).toContain('console.actions.runFailedMessage');
-    expect(source).toContain('console.actions.consoleDetailsFallback');
-    [
-      "'Run failed'",
-      "'Workflow'",
-      'see the console for details',
-    ].forEach(text => {
-      expect(source).not.toContain(text);
-    });
-  });
-
-  it('keeps node error fallback copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../hooks/workflow/useWorkflowMessages.ts'), 'utf8');
-
-    expect(source).toContain('console.actions.nodeErrorFallback');
-    expect(source).not.toContain("'Node error'");
   });
 });

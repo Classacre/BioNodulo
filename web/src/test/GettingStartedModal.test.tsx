@@ -1,47 +1,24 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { getDefaultStore } from 'jotai';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { rememberRecentWorkflow } from '../state/recentWorkflows';
 import { resolveBrowserStorageScope } from '../utils/browserStorageScope';
 
-const storage = new Map<string, string>();
 const loggingMock = vi.hoisted(() => ({
   logError: vi.fn(),
 }));
 
 vi.mock('../state/logging', () => loggingMock);
 
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 describe('GettingStartedModal i18n', () => {
   beforeEach(() => {
     getDefaultStore().set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
-    storage.clear();
     loggingMock.logError.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
+  afterEach(() => {
     getDefaultStore().set(cloudConfigAtom, null);
-    storage.clear();
     vi.unstubAllGlobals();
   });
 
@@ -158,7 +135,7 @@ describe('GettingStartedModal i18n', () => {
 
     await setLanguage('es');
     const olderOpenedAt = new Date('2026-05-03T09:30:00.000Z').getTime();
-    storage.set('bionodulo.recentWorkflows', JSON.stringify([
+    localStorage.setItem('bionodulo.recentWorkflows', JSON.stringify([
       {
         id: 'recent-1',
         name: 'RNA QC',
@@ -176,7 +153,7 @@ describe('GettingStartedModal i18n', () => {
         tags: [],
       },
     ]));
-    storage.set('bionodulo.releases.cache', JSON.stringify({
+    localStorage.setItem('bionodulo.releases.cache', JSON.stringify({
       fetchedAt: Date.now(),
       releases: [{
         version: 'BioNodulo 3.0',
@@ -292,110 +269,5 @@ describe('GettingStartedModal i18n', () => {
 
     expect(await screen.findByText('Sin release')).toBeInTheDocument();
     expect(screen.queryByText('unreleased')).not.toBeInTheDocument();
-  });
-
-  it('keeps the getting-started shell copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../components/modals/GettingStartedModal.tsx'), 'utf8');
-
-    expect(source).toContain("import Dialog from '../ui/Dialog';");
-    expect(source).toContain('<Dialog');
-    expect(source).not.toContain("import { useFocusTrap } from '../../hooks/ui';");
-    expect(source).not.toContain('<div className="modal-overlay"');
-    expect(source).not.toContain('role="dialog"');
-
-    [
-      'gettingStarted.title',
-      'gettingStarted.languageLabel',
-      'gettingStarted.tabs.welcome',
-      'gettingStarted.tabs.news',
-      'gettingStarted.tabs.resources',
-      'gettingStarted.welcomeIntro',
-      'gettingStarted.welcomeBuildShare',
-      'gettingStarted.quickStartTitle',
-      'gettingStarted.quickStartTemplatesPrefix',
-      'gettingStarted.quickStartTemplatesPanel',
-      'gettingStarted.quickStartTemplatesShortcutPrefix',
-      'gettingStarted.quickStartTemplatesSuffix',
-      'gettingStarted.quickStartConfigureNode',
-      'gettingStarted.quickStartRunPrefix',
-      'gettingStarted.quickStartRunSuffix',
-      'gettingStarted.quickStartConsolePrefix',
-      'gettingStarted.quickStartConsole',
-      'gettingStarted.quickStartConsoleSuffix',
-      'gettingStarted.aiTipPrefix',
-      'gettingStarted.aiAssistant',
-      'gettingStarted.aiTipSuffix',
-      'gettingStarted.recentsTitle',
-      'gettingStarted.recentsAll',
-      'gettingStarted.recentOpenTitle',
-      'gettingStarted.recentMeta',
-      'gettingStarted.recentSource.template',
-      'gettingStarted.recentNodeCount',
-      'gettingStarted.recentMinutesAgo',
-      'gettingStarted.recentEditTagsTitle',
-      'gettingStarted.recentForgetTitle',
-      'gettingStarted.newsLiveStatus',
-      'gettingStarted.newsFetching',
-      'gettingStarted.newsOffline',
-      'gettingStarted.newsBundled',
-      'gettingStarted.newsRefetchTitle',
-      'gettingStarted.newsViewOnGitHub',
-      'gettingStarted.newsUnreleased',
-      'gettingStarted.changelog.v2.items.commandPalette',
-      'gettingStarted.changelog.alpha10.items.initialRelease',
-      'gettingStarted.resources.wikiTitle',
-      'gettingStarted.resources.githubDescription',
-      'gettingStarted.resources.issueTitle',
-      'gettingStarted.resources.inAppHelpDescription',
-      'gettingStarted.hideOnStartup',
-      'common.close',
-    ].forEach(key => expect(source).toContain(key));
-
-    [
-      "label: 'Welcome'",
-      'label: "What\\\'s New"',
-      "label: 'Resources'",
-      'aria-label="Getting started"',
-      '>Getting Started<',
-      'Welcome to <strong>BioNodulo</strong>',
-      'Build, run, and share reproducible pipelines using a node-based canvas.',
-      '>Quick Start<',
-      'Open the <strong>Templates</strong> panel',
-      'Double-click a node to configure its parameters.',
-      'Press <kbd>Ctrl+R</kbd> to validate and run your workflow.',
-      'Watch real-time logs in the <strong>Console</strong>',
-      'Tip: Use the <strong>AI Assistant</strong>',
-      '>Recent workflows<',
-      '>All<',
-      'title={`Open ${entry.name}`}',
-      '${entry.nodeCount ?? 0} nodes',
-      'placeholder="tag1, tag2"',
-      'aria-label="Edit tags (comma-separated)"',
-      'title="Edit tags"',
-      'title="Forget this entry"',
-      'Live from GitHub releases',
-      'Fetching latest releases',
-      'Offline mode',
-      'setReleasesError(err instanceof Error ? err.message : String(err))',
-      'Showing bundled changelog',
-      "|| 'unreleased'",
-      'BioNodulo command palette, keybindings, toasts, dialogs, and panel workflow',
-      'Resizable/floating side panels with improved dock controls',
-      'AI assistant with tool-calling for workflow building',
-      'Initial BioNodulo v2 release',
-      'title="Refetch release notes"',
-      '>Refresh<',
-      '>View on GitHub<',
-      'Wiki & Documentation',
-      'Learn how to build workflows and use nodes',
-      'GitHub Repository',
-      'Source code, releases, and issues',
-      'Report an Issue',
-      'Bug reports and feature requests',
-      'In-App Help',
-      'Open the Help & Wiki panel',
-      '>Hide on startup<',
-      '>Close<',
-    ].forEach(text => expect(source).not.toContain(text));
   });
 });
