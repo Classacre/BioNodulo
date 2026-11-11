@@ -67,8 +67,11 @@ COPY custom_nodes/example_node.py.example ./custom_nodes/
 # Copy built frontend from stage 1
 COPY --from=frontend-builder /build/dist ./web/dist
 
-# Create runtime directories and set permissions
-RUN mkdir -p workspace runs cache environments custom_nodes \
+# Create runtime directories and set permissions. appuser has no home
+# directory, so machine-local state (the collab JWT secret) gets its own
+# writable directory outside the workspace.
+ENV BIONODULO_STATE_DIR=/app/state
+RUN mkdir -p workspace runs cache environments custom_nodes state \
     && chown -R appuser:appuser /app
 
 USER appuser
