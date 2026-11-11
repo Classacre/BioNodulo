@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAtomValue } from 'jotai';
 import type { ObjectInfo, NodeMetadata } from '../../types';
 import { groupNodesByCategory } from '../../utils';
 import { apiGet } from '../../api/client';
@@ -15,6 +16,7 @@ import {
 import Icon from '../ui/Icon';
 import { SkeletonList } from '../ui/Skeleton';
 import { Spinner } from '../ui';
+import { nodeSearchFocusAtom } from '../../state/uiAtoms';
 
 const BiotoolsRegistryPanel = lazy(() => import('./BiotoolsRegistryPanel'));
 const ToolAtlas = lazy(() => import('../modals/ToolAtlas'));
@@ -242,8 +244,20 @@ function NodeLibraryResult({
 export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, onAddNode, onAddGeneratedNode, onClose }: NodeLibraryPanelProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  // Opening the panel, or asking for node search while it is open, puts the
+  // caret in the search box with any previous query selected, so typing
+  // replaces it.
+  const focusRequest = useAtomValue(nodeSearchFocusAtom);
   const [showAtlas, setShowAtlas] = useState(false);
   const [showRegistry, setShowRegistry] = useState(false);
+  useEffect(() => {
+    if (showRegistry) return;
+    const input = searchInputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.select();
+  }, [focusRequest, showRegistry]);
   const [registryTotal, setRegistryTotal] = useState<number | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -407,6 +421,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
         </button>
         <div className="node-search-wrap">
           <input
+            ref={searchInputRef}
             className="palette-search node-search-input"
             placeholder={t('nodeLibrary.searchPlaceholder')}
             value={query}

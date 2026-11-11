@@ -33,8 +33,7 @@ const WorkspacePanel = lazy(() => import('./components/panels/WorkspacePanel'));
 const UserPanel = lazy(() => import('./components/panels/UserPanel'));
 const ComputePanel = lazy(() => import('./components/panels/ComputePanel'));
 import type { SampleSheetRun } from './components/modals/BatchSampleSheetModal';
-import MissingDependenciesBanner from './components/layout/MissingDependenciesBanner';
-import HostPrerequisitesBanner from './components/layout/HostPrerequisitesBanner';
+import BannerStack from './components/layout/BannerStack';
 import Icon from './components/ui/Icon';
 import TransferWindow from './components/cloud/TransferWindow';
 import { collectLocalInputArtifacts, baseName } from './utils/workflowFiles';
@@ -177,6 +176,7 @@ import {
   showOpenWorkflowAtom,
   consoleVisibleAtom,
   focusModeAtom,
+  nodeSearchFocusAtom,
 } from './state/uiAtoms';
 import {
   batchCountAtom,
@@ -189,7 +189,7 @@ import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
 import { listCloudFiles } from './api/website';
-import type { Workflow, WorkflowNode, HPCConfig, TemplateInfo, LogEntry, ResolveReport, HostStatus, RunRecord, NodeStatus } from './types';
+import type { Workflow, WorkflowNode, HPCConfig, TemplateInfo, LogEntry, HostStatus, RunRecord, NodeStatus } from './types';
 import type { Comment, LivePresenceUser } from './collab';
 
 const EMPTY_STRING_ARRAY: string[] = [];
@@ -1266,7 +1266,6 @@ export default function App() {
 
   // Host prerequisite status
   const [hostStatus, setHostStatus] = useAtom(hostStatusAtom);
-  const [dismissedHostStatus, setDismissedHostStatus] = useState<HostStatus | null>(null);
 
   useEffect(() => {
     if (!hostFeaturesEnabled) return; // no host prerequisites in the cloud editor
@@ -1494,7 +1493,6 @@ export default function App() {
   const toggleFocusMode = useCallback(() => {
     setFocusMode(prev => !prev);
   }, [setFocusMode]);
-  const [dismissedReport, setDismissedReport] = useState<ResolveReport | null>(null);
   const [dirty, setDirty] = useState(false);
   const cloudUnsavedIds = useMemo(() => new Set(Object.keys(cloudSaveStates)), [cloudSaveStates]);
   const activeDirty = editorMode ? cloudUnsavedIds.has(activeWorkflow.id || '') : dirty;
@@ -2699,6 +2697,14 @@ export default function App() {
     setRailTab(prev => consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, Boolean(floatingPanels[tab])) || prev !== tab ? tab : null);
   }, [handleToggleQueue, setRailTab, consoleLayout.exclusive, consoleOpen, focusMode, floatingPanels]);
 
+  // Opens the Nodes panel, or keeps it open, with the caret in its search box,
+  // so typing right after Ctrl+F or "Add node" filters the list.
+  const requestNodeSearchFocus = useSetAtom(nodeSearchFocusAtom);
+  const openNodeSearch = useCallback(() => {
+    setRailTab('nodes');
+    requestNodeSearchFocus(request => request + 1);
+  }, [setRailTab, requestNodeSearchFocus]);
+
   const appCommands = useMemo<CommandItem[]>(() => {
     const baseCommands: CommandItem[] = [
       {
@@ -2832,7 +2838,7 @@ export default function App() {
         group: 'Panels',
         groupLabelKey: 'commandPalette.groups.panels',
         shortcut: getBinding('nodes.search') ?? undefined,
-        onSelect: () => setRailTab('nodes'),
+        onSelect: openNodeSearch,
       },
       {
         id: 'rail.workspace',
@@ -3148,6 +3154,7 @@ export default function App() {
     i18n.language,
     t,
     newCloudWorkflow,
+    openNodeSearch,
     palettes,
     redo,
     set,
@@ -3208,7 +3215,7 @@ export default function App() {
   useGlobalShortcut('commandPalette.open', () => toggleCommandPalette());
   useGlobalShortcut('shortcuts.open', () => setShowShortcuts(true));
   useGlobalShortcut('view.focusMode', toggleFocusMode);
-  useGlobalShortcut('nodes.search', () => setRailTab('nodes'));
+  useGlobalShortcut('nodes.search', openNodeSearch);
   useGlobalShortcut('workflow.run', () => { void handleRun(); });
   useGlobalShortcut('workflow.export', () => setShowExport(true));
   useGlobalShortcut('workflow.import', () => setShowImport(true));
@@ -3305,9 +3312,8 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [activeIndex, hasUnsavedWorkflows, persistViewportStore, workflows]);
 
-  // Reset banners when workflow changes
+  // A tab switch drops the previous tab's dependency report.
   useEffect(() => {
-    setDismissedReport(null);
     clearResolveReport();
   }, [activeIndex, clearResolveReport]);
 
@@ -3681,30 +3687,21 @@ export default function App() {
           objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
         })}
       >
-        {!cloudMode && !editorMode && hostStatus && !hostStatus.ready && hostStatus !== dismissedHostStatus && (
-          <HostPrerequisitesBanner
-            status={hostStatus}
-            onDismiss={() => setDismissedHostStatus(hostStatus)}
-            onOpenConsole={() => { setConsoleVisible(true); setRailTab('console'); }}
-            onRecheck={async () => {
-              try {
-                const raw = await apiGet<unknown>('/api/host_status?refresh=true');
-                const result = safeValidateHostStatus(raw);
-                if (result.ok) setHostStatus(result.value as HostStatus);
-                else logError('host_status.recheck.validate', result.error);
-              } catch { /* offline */ }
-            }}
-          />
-        )}
-        {(!editorMode || getBool('bionodulo.dependencies.promptBeforeInstall')) && resolveReport && resolveReport.has_issues && resolveReport !== dismissedReport && (
-          <MissingDependenciesBanner
-            report={resolveReport}
-            workflow={activeWorkflow}
-            onDismiss={() => setDismissedReport(resolveReport)}
-            onOpenConsole={() => { setConsoleVisible(true); setRailTab('console'); }}
-            onResolve={() => { resolve(activeWorkflow); }}
-          />
-        )}
+        <BannerStack
+          hostStatus={!cloudMode && !editorMode && hostStatus && !hostStatus.ready ? hostStatus : null}
+          resolveReport={(!editorMode || getBool('bionodulo.dependencies.promptBeforeInstall')) && resolveReport?.has_issues ? resolveReport : null}
+          workflow={activeWorkflow}
+          onOpenConsole={() => { setConsoleVisible(true); setRailTab('console'); }}
+          onRecheckHost={async () => {
+            try {
+              const raw = await apiGet<unknown>('/api/host_status?refresh=true');
+              const result = safeValidateHostStatus(raw);
+              if (result.ok) setHostStatus(result.value as HostStatus);
+              else logError('host_status.recheck.validate', result.error);
+            } catch { /* offline */ }
+          }}
+          onResolve={() => { resolve(activeWorkflow); }}
+        />
         <WorkflowCanvas
           ref={canvasRef}
           nodes={activeWorkflow.nodes}
@@ -3721,7 +3718,7 @@ export default function App() {
           nodeErrorsMap={nodeErrorsMap}
           missingDependencyNodeIds={missingDependencyNodeIds}
           onExecuteSelected={handleRunSelected}
-          onOpenNodeLibrary={() => setRailTab('nodes')}
+          onOpenNodeLibrary={openNodeSearch}
           collabSessionActive={collabSessionActive}
           collabUsers={collabActiveUsers}
           currentUserId={currentUser.id}
@@ -3883,7 +3880,6 @@ export default function App() {
         collabInviteToken: activeInviteToken,
         collabShareLink,
         onCreateCollabSession: handleCreateCollabSession,
-        getBool,
         set,
         handleImport,
         handleApplyWorkflow,

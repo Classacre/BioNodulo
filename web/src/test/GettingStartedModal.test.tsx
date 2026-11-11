@@ -31,7 +31,7 @@ describe('GettingStartedModal i18n', () => {
     rememberRecentWorkflow({ id: 'same', name: 'B private graph', source: 'import' }, resolveBrowserStorageScope(b));
     rememberRecentWorkflow({ id: 'legacy', name: 'Legacy desktop graph', source: 'import' });
     store.set(cloudConfigAtom, a);
-    render(<GettingStartedModal onClose={() => undefined} onDontShowAgain={() => undefined} onOpenRecent={() => undefined} showOnStartup />);
+    render(<GettingStartedModal onClose={() => undefined} onOpenRecent={() => undefined} />);
     expect(screen.getByText('A private graph')).toBeInTheDocument();
     act(() => store.set(cloudConfigAtom, b));
     expect(screen.queryByText('A private graph')).not.toBeInTheDocument();
@@ -51,8 +51,6 @@ describe('GettingStartedModal i18n', () => {
     render(
       <GettingStartedModal
         onClose={() => undefined}
-        onDontShowAgain={() => undefined}
-        showOnStartup
       />,
     );
 
@@ -70,8 +68,21 @@ describe('GettingStartedModal i18n', () => {
     expect(screen.getByText(/constructor visual de flujos de trabajo para bioinformatica/)).toBeInTheDocument();
     expect(screen.queryByText(/constructor visual de workflows para bioinformatica/)).not.toBeInTheDocument();
     expect(screen.getByText(/Crea, ejecuta y comparte pipelines reproducibles/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Ocultar al inicio')).toBeInTheDocument();
+    // The dialog shows once; a "hide on startup" box described nothing real.
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
+  });
+
+  it('starts keyboard focus on the primary button, not the language list', async () => {
+    const { default: GettingStartedModal } = await import('../components/modals/GettingStartedModal');
+    const { setLanguage } = await import('../i18n');
+
+    await setLanguage('en');
+
+    render(<GettingStartedModal onClose={() => undefined} />);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
   });
 
   it('renders getting-started resource links from the active locale', async () => {
@@ -83,8 +94,6 @@ describe('GettingStartedModal i18n', () => {
     render(
       <GettingStartedModal
         onClose={() => undefined}
-        onDontShowAgain={() => undefined}
-        showOnStartup
       />,
     );
 
@@ -97,8 +106,9 @@ describe('GettingStartedModal i18n', () => {
     expect(screen.getByText('Codigo fuente, releases e incidencias')).toBeInTheDocument();
     expect(screen.getByText('Reportar una incidencia')).toBeInTheDocument();
     expect(screen.getByText('Reportes de bugs y solicitudes de funciones')).toBeInTheDocument();
-    expect(screen.getByText('Ayuda en la app')).toBeInTheDocument();
-    expect(screen.getByText('Abrir el panel Ayuda y Wiki')).toBeInTheDocument();
+    expect(screen.getByText('Guia de inicio')).toBeInTheDocument();
+    expect(screen.getByText('La documentacion se abre en tu navegador')).toBeInTheDocument();
+    expect(screen.queryByText('Ayuda en la app')).not.toBeInTheDocument();
   });
 
   it('renders getting-started quick-start guidance from the active locale', async () => {
@@ -110,8 +120,6 @@ describe('GettingStartedModal i18n', () => {
     render(
       <GettingStartedModal
         onClose={() => undefined}
-        onDontShowAgain={() => undefined}
-        showOnStartup
       />,
     );
 
@@ -121,9 +129,11 @@ describe('GettingStartedModal i18n', () => {
 
     expect(screen.getByText('Inicio rapido')).toBeInTheDocument();
     expectFullText('Abre el panel Plantillas (Ctrl+3) para cargar un pipeline integrado.');
-    expect(screen.getByText('Haz doble clic en un nodo para configurar sus parametros.')).toBeInTheDocument();
+    expect(screen.getByText('Haz clic en un campo de un nodo para editarlo. Haz clic derecho en un nodo para ver mas opciones.')).toBeInTheDocument();
     expectFullText('Presiona Ctrl+R para validar y ejecutar tu flujo de trabajo.');
-    expectFullText('Mira los registros en tiempo real en la Consola (Ctrl+`).');
+    expectFullText('Sigue el progreso en los nodos. Abre la Consola desde la barra lateral para ver los registros.');
+    expect(screen.queryByText(/doble clic/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ctrl\+`/)).not.toBeInTheDocument();
     expectFullText('Consejo: usa el Asistente de IA (Ctrl+Shift+A) para generar flujos de trabajo desde descripciones en lenguaje natural.');
     expect(screen.queryByText((_, node) => node?.textContent === 'Presiona Ctrl+R para validar y ejecutar tu workflow.')).not.toBeInTheDocument();
     expect(screen.queryByText((_, node) => node?.textContent === 'Consejo: usa el Asistente de IA (Ctrl+Shift+A) para generar workflows desde descripciones en lenguaje natural.')).not.toBeInTheDocument();
@@ -166,9 +176,7 @@ describe('GettingStartedModal i18n', () => {
     render(
       <GettingStartedModal
         onClose={() => undefined}
-        onDontShowAgain={() => undefined}
         onOpenRecent={() => undefined}
-        showOnStartup
       />,
     );
 
@@ -208,8 +216,6 @@ describe('GettingStartedModal i18n', () => {
     render(
       <GettingStartedModal
         onClose={() => undefined}
-        onDontShowAgain={() => undefined}
-        showOnStartup
       />,
     );
 
@@ -260,8 +266,6 @@ describe('GettingStartedModal i18n', () => {
     render(
       <GettingStartedModal
         onClose={() => undefined}
-        onDontShowAgain={() => undefined}
-        showOnStartup
       />,
     );
 

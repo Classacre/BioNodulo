@@ -65,7 +65,6 @@ export interface ModalWorkflowContext {
   collabInviteToken: string | null;
   collabShareLink: string;
   onCreateCollabSession: () => Promise<void>;
-  getBool: (key: string) => boolean;
   set: (key: string, value: unknown) => void;
   handleImport: (wf: Workflow) => void;
   handleApplyWorkflow: (wf: Workflow) => void;
@@ -116,7 +115,6 @@ export function Modals({ ctx }: { ctx: ModalWorkflowContext }) {
     collabInviteToken,
     collabShareLink,
     onCreateCollabSession,
-    getBool,
     set,
     handleImport,
     handleApplyWorkflow,
@@ -259,10 +257,6 @@ export function Modals({ ctx }: { ctx: ModalWorkflowContext }) {
             set('bionodulo.getting_started.dismissed', true);
             setShowGettingStarted(false);
           }}
-          onDontShowAgain={(hide) => {
-            set('bionodulo.getting_started.show_on_startup', !hide);
-          }}
-          showOnStartup={getBool('bionodulo.getting_started.show_on_startup')}
           onOpenRecent={async (entry) => {
             if (entry.source === 'template' && entry.filename) {
               const template = {

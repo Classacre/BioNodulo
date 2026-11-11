@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent, KeyboardEvent } from 'react';
 import Fuse from 'fuse.js';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -39,8 +39,6 @@ interface TemplatesPanelProps {
   showSaveTemplateAction?: boolean;
   saveTemplateInitialName?: string;
   saveTemplateInitialDescription?: string;
-  sortMode?: TemplateSortMode;
-  onSortModeChange?: (sortMode: TemplateSortMode) => void;
 }
 
 interface RankedTemplate {
@@ -206,8 +204,6 @@ export default function TemplatesPanel({
   showSaveTemplateAction = false,
   saveTemplateInitialName = '',
   saveTemplateInitialDescription = '',
-  sortMode,
-  onSortModeChange,
 }: TemplatesPanelProps) {
   const { t } = useTranslation();
   const [templates, setTemplates] = useState<TemplateCardInfo[]>([]);
@@ -215,7 +211,7 @@ export default function TemplatesPanel({
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [catFilter, setCatFilter] = useState<string>(ALL_CATEGORY);
-  const [internalSortMode, setInternalSortMode] = useState<TemplateSortMode>('ranked');
+  const [sortMode, setSortMode] = useState<TemplateSortMode>('ranked');
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveDraft, setSaveDraft] = useState({
@@ -224,7 +220,12 @@ export default function TemplatesPanel({
     category: DEFAULT_CUSTOM_CATEGORY,
     tags: '',
   });
-  const activeSortMode = sortMode || internalSortMode;
+  // The gallery opens ready for typing: focus starts in the search field, not
+  // on Close, where the first Space of a query would dismiss the dialog.
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, []);
 
   // Re-render on local usage changes so the "ranked" sort picks up freshly-
   // loaded templates without a page refresh.
@@ -297,12 +298,23 @@ export default function TemplatesPanel({
       }));
 
     const categoryFiltered = base.filter(item => catFilter === ALL_CATEGORY || item.template.category === catFilter);
-    return sortRankedTemplates(categoryFiltered, activeSortMode);
-  }, [activeSortMode, catFilter, filter, fuse, templates, localUsageMap]);
+    return sortRankedTemplates(categoryFiltered, sortMode);
+  }, [sortMode, catFilter, filter, fuse, templates, localUsageMap]);
 
-  const setSort = (nextSort: TemplateSortMode) => {
-    setInternalSortMode(nextSort);
-    onSortModeChange?.(nextSort);
+  const loadTemplate = (template: TemplateCardInfo) => {
+    recordTemplateUse(template.id);
+    void Promise.resolve(onLoadTemplate(template)).then(onClose).catch((err: unknown) => {
+      logError('templates.loadTemplate', err);
+    });
+  };
+
+  // Enter loads the first card in the current order, like clicking it.
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    const first = rankedTemplates[0];
+    if (loading || !first) return;
+    event.preventDefault();
+    loadTemplate(first.template);
   };
 
   const handleSaveTemplate = async (event: FormEvent<HTMLFormElement>) => {
@@ -399,18 +411,20 @@ export default function TemplatesPanel({
         <div className="template-toolbar">
           <div className="node-search-wrap template-search-wrap">
             <input
+              ref={searchInputRef}
               className="palette-search node-search-input"
               placeholder={t('templates.searchPlaceholder')}
               value={filter}
               onChange={e => setFilter(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
               aria-label={t('templates.searchAria')}
             />
             <span className="node-search-icon"><Icon name="search" size={14} /></span>
           </div>
           <select
             className="select-input template-sort-select"
-            value={activeSortMode}
-            onChange={event => setSort(event.target.value as TemplateSortMode)}
+            value={sortMode}
+            onChange={event => setSortMode(event.target.value as TemplateSortMode)}
             title={t('templates.sortAria')}
             aria-label={t('templates.sortAria')}
           >
@@ -443,28 +457,20 @@ export default function TemplatesPanel({
         {error && <div className="template-error">{t('templates.errorPrefix', { message: t(error) })}</div>}
         {!loading && !error && (
           <div className="template-grid">
-            {rankedTemplates.map(({ template, score }, index) => {
+            {rankedTemplates.map(({ template }) => {
               const localUses = localUsageMap[template.id]?.count ?? 0;
               return (
               <button
                 key={template.id}
                 className="template-card"
                 type="button"
-                onClick={() => {
-                  recordTemplateUse(template.id);
-                  void Promise.resolve(onLoadTemplate(template)).then(onClose).catch((err: unknown) => {
-                    logError('templates.loadTemplate', err);
-                  });
-                }}
+                onClick={() => loadTemplate(template)}
                 title={t('templates.loadTemplate', { name: template.name })}
               >
                 <TemplateThumbnail template={template} />
                 <div className="template-card-content">
                   <div className="template-card-header">
                     <h4>{template.name}</h4>
-                    <span className="template-rank-badge" title={t('templates.templateMatchRank')}>
-                      {Math.round(score * 100)}
-                    </span>
                   </div>
                   <p>{templateSummary(template, t)}</p>
                   <div className="template-steps" aria-label={t('templates.workflowPreviewSteps')}>
@@ -474,7 +480,6 @@ export default function TemplatesPanel({
                   </div>
                   <div className="template-card-meta">
                     <span>{templateCategoryLabel(template.category, t)}</span>
-                    <span>#{index + 1}</span>
                   </div>
                   <div className="tags">
                     {template.tags.slice(0, 2).map(tag => <span key={tag} className="template-tag">{tag}</span>)}

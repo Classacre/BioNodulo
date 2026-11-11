@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
@@ -13,8 +13,6 @@ import Dialog from '../ui/Dialog';
 
 interface GettingStartedModalProps {
   onClose: () => void;
-  onDontShowAgain: (hide: boolean) => void;
-  showOnStartup: boolean;
   onOpenRecent?: (entry: RecentWorkflow) => void;
 }
 
@@ -161,13 +159,17 @@ export default function GettingStartedModal(props: GettingStartedModalProps) {
 
 function ScopedGettingStartedModal({
   onClose,
-  onDontShowAgain,
-  showOnStartup,
   onOpenRecent,
   storageScope,
 }: GettingStartedModalProps & { storageScope: BrowserStorageScope }) {
   const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<TabId>('welcome');
+  // Start on the primary button: a reflexive Enter closes the dialog instead of
+  // opening the language list.
+  const primaryButtonRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    primaryButtonRef.current?.focus({ preventScroll: true });
+  }, []);
   const [recents, setRecents] = useState<RecentWorkflow[]>(() => getRecentWorkflows(storageScope));
   // Tag filter. Empty string == "All". Set by clicking a tag chip.
   const [recentTagFilter, setRecentTagFilter] = useState<string>('');
@@ -267,17 +269,8 @@ function ScopedGettingStartedModal({
         </>
       )}
       footer={(
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', userSelect: 'none' }}>
-            <input
-              type="checkbox"
-              checked={!showOnStartup}
-              onChange={e => onDontShowAgain(e.target.checked)}
-              style={{ accentColor: 'var(--accent)' }}
-            />
-            {t('gettingStarted.hideOnStartup')}
-          </label>
-          <button className="btn btn-primary" onClick={onClose}>{t('common.close')}</button>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', width: '100%' }}>
+          <button ref={primaryButtonRef} className="btn btn-primary" onClick={onClose}>{t('common.close')}</button>
         </div>
       )}
     >
@@ -439,9 +432,7 @@ function ScopedGettingStartedModal({
                   </li>
                   <li>{t('gettingStarted.quickStartConfigureNode')}</li>
                   <li>{t('gettingStarted.quickStartRunPrefix')} <kbd>Ctrl+R</kbd> {t('gettingStarted.quickStartRunSuffix')}</li>
-                  <li>
-                    {t('gettingStarted.quickStartConsolePrefix')} <strong>{t('gettingStarted.quickStartConsole')}</strong> (<kbd>Ctrl+`</kbd>){t('gettingStarted.quickStartConsoleSuffix')}
-                  </li>
+                  <li>{t('gettingStarted.quickStartWatchProgress')}</li>
                 </ol>
               </div>
 
@@ -541,8 +532,8 @@ function ScopedGettingStartedModal({
                 >
                   <span>❓</span>
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 12 }}>{t('gettingStarted.resources.inAppHelpTitle')}</div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t('gettingStarted.resources.inAppHelpDescription')}</div>
+                    <div style={{ fontWeight: 600, fontSize: 12 }}>{t('gettingStarted.resources.docsTitle')}</div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t('gettingStarted.resources.docsDescription')}</div>
                   </div>
                 </button>
               </div>

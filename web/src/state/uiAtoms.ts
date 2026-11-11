@@ -25,6 +25,10 @@ export const showAuditAtom = atom(false);
 // UI selection / shell state
 export const selectedNodeIdAtom = atom<string | null>(null);
 export const consoleVisibleAtom = atom(false);
+// Bumped by everything that opens the node search (rail, Ctrl+2, Ctrl+F, the
+// canvas "Add node" item) so the Nodes panel focuses its search box even when
+// it is already open.
+export const nodeSearchFocusAtom = atom(0);
 
 const FOCUS_MODE_KEY = 'bionodulo.focus_mode';
 const LEGACY_FOCUS_MODE_KEY = 'bionodulo.focusMode';
