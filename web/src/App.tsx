@@ -157,6 +157,7 @@ import {
   computeSpecAtom,
   authUserAtom,
   cloudConfigAtom,
+  cloudAccountAtom,
 } from './state/appAtoms';
 import { specToRunBody } from './utils/computeSpec';
 import { openDocs } from './utils/links';
@@ -1255,14 +1256,21 @@ export default function App() {
   // Remaining team credits, shown in the Cloud badge. Polled in the cloud editor
   // (same-origin cookie) AND in the locally-run app when signed into a cloud
   // account (cross-origin bearer; configureWebsiteApi set the absolute base).
-  const [cloudCredits, setCloudCredits] = useState<number | null>(null);
+  // It also carries the team's plan, which the Compute panel needs for its caps.
+  const [cloudAccount, setCloudAccount] = useAtom(cloudAccountAtom);
   const creditsEligible = editorMode || (Boolean(authUser) && Boolean(cloudConfig?.accountUrl));
+  const creditsTeamId = cloudConfig?.team?.id ?? null;
   useEffect(() => {
     if (!creditsEligible) return;
     let cancelled = false;
     const refresh = async () => {
       const credits = await getCloudCredits();
-      if (!cancelled && credits) setCloudCredits(credits.remaining);
+      if (!cancelled && credits) {
+        setCloudAccount({
+          plan: credits.plan || null,
+          credits: { remaining: credits.remaining, total: credits.monthlyCredits },
+        });
+      }
     };
     const stopPolling = startVisibilityAwarePolling(
       refresh,
@@ -1272,8 +1280,10 @@ export default function App() {
     return () => {
       cancelled = true;
       stopPolling();
+      // Another team or a sign-out must not keep showing this team's plan.
+      setCloudAccount(null);
     };
-  }, [creditsEligible]);
+  }, [creditsEligible, creditsTeamId, setCloudAccount]);
 
   const updateNodeRunStatus = useCallback((runId: string, nodeId: string, status: NodeStatus['status'], error?: string) => {
     setRuns(prev => prev.map(run => {
@@ -3452,8 +3462,8 @@ export default function App() {
         cloudAccount={cloudMode && cloudConfig ? {
           userName: cloudConfig.user?.name ?? '',
           userEmail: cloudConfig.user?.email ?? '',
-          plan: cloudConfig.plan,
-          creditsRemaining: cloudConfig.credits?.remaining ?? null,
+          plan: cloudAccount?.plan ?? cloudConfig.plan,
+          creditsRemaining: cloudAccount?.credits.remaining ?? cloudConfig.credits?.remaining ?? null,
           accountUrl: cloudConfig.accountUrl,
         } : null}
         collabControls={(
@@ -3480,7 +3490,7 @@ export default function App() {
             error={collabError}
             offline={collabOffline}
             editorMode={editorMode}
-            credits={cloudCredits}
+            credits={cloudAccount?.credits.remaining ?? null}
             canInvite={Boolean(authUser) && (editorMode || Boolean(cloudConfig?.accountUrl))}
           />
         )}
@@ -3577,6 +3587,9 @@ export default function App() {
           }}
           onResolve={() => { resolve(activeWorkflow); }}
         />
+        {/* A node render bug costs the canvas, not the open tabs and their
+            unsaved edits; switching tabs retries. */}
+        <ErrorBoundary name={t('errorBoundary.canvasName')} variant="panel" resetKeys={[activeWorkflowId]}>
         <WorkflowCanvas
           ref={canvasRef}
           nodes={activeWorkflow.nodes}
@@ -3606,6 +3619,7 @@ export default function App() {
           onResolveComment={handleResolveComment}
           onDeleteComment={handleDeleteComment}
         />
+        </ErrorBoundary>
 
         {/* Restored after the native React Flow canvas rewrite dropped it. That
             rewrite replaced its custom Minimap, SelectionToolbox and
@@ -3739,6 +3753,7 @@ export default function App() {
         )}
       </div>
 
+      <ErrorBoundary name={t('errorBoundary.dialogName')} variant="overlay">
       <Modals ctx={{
         consoleExclusive: consoleLayout.exclusive,
         activeWorkflow,
@@ -3766,6 +3781,7 @@ export default function App() {
         onResolveComment: handleResolveComment,
         onDeleteComment: handleDeleteComment,
       }} />
+      </ErrorBoundary>
 
     </div>
   );

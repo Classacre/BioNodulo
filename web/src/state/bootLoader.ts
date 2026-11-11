@@ -5,6 +5,7 @@
 interface BootLoaderApi {
   setProgress: (value: number | null, label?: string) => void;
   done: () => void;
+  fail: () => void;
 }
 
 function loader(): BootLoaderApi | undefined {
@@ -25,6 +26,15 @@ export function bootProgress(value: number | null, label?: string): void {
 export function bootDone(): void {
   try {
     loader()?.done();
+  } catch {
+    /* loader gone — ignore */
+  }
+}
+
+/** Switch the boot loader to its failure state (message and Reload button). */
+export function bootFailed(): void {
+  try {
+    loader()?.fail();
   } catch {
     /* loader gone — ignore */
   }

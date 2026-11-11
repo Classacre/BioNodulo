@@ -2,7 +2,9 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './i18n';
 import './index.css';
-import { bootProgress } from './state/bootLoader';
+import { bootFailed, bootProgress } from './state/bootLoader';
+import ErrorBoundary from './components/layout/ErrorBoundary';
+import { logError } from './state/logging';
 
 // The bundle has parsed and i18n/styles are loaded; advance the boot loader so
 // the user sees motion even before the app finishes its first data fetches.
@@ -24,12 +26,23 @@ function loadWebFonts(): void {
 // Resources use an opaque host URL, so accept the server-injected marker too.
 const mcpApp = document.documentElement.dataset.mcpApp === 'true'
   || new URLSearchParams(window.location.search).get('mcp_app') === '1';
+// A chunk that fails to load (offline, or a deploy replaced the hashed files)
+// would otherwise leave the boot loader spinning forever.
+function failBoot(error: unknown): void {
+  logError('boot.chunk', error);
+  bootFailed();
+}
+
 if (mcpApp) {
   document.documentElement.dataset.mcpApp = 'true';
-  void import('./mcp').then(loadWebFonts);
+  void import('./mcp').then(loadWebFonts).catch(failBoot);
 } else {
   void import('./App').then(({ default: App }) => {
-    createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+    createRoot(document.getElementById('root')!).render(
+      <StrictMode>
+        <ErrorBoundary name="app" variant="page"><App /></ErrorBoundary>
+      </StrictMode>,
+    );
     loadWebFonts();
-  });
+  }).catch(failBoot);
 }
