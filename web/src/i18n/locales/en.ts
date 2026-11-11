@@ -66,7 +66,6 @@ const en = {
     searchLabel: 'Search commands',
     escapeKey: 'Esc',
     empty: 'No commands found',
-    defaultGroup: 'Commands',
     openRecentWorkflow: 'Open recent: {{name}}',
     recentWorkflowFallback: 'recent workflow',
     commands: {
@@ -77,12 +76,16 @@ const en = {
         toggle: 'Toggle execution cache',
         clear: 'Clear execution cache',
       },
+      commandPalette: {
+        open: 'Open command palette',
+      },
       console: {
         toggle: 'Toggle console',
       },
       edit: {
         undo: 'Undo',
         redo: 'Redo',
+        redoAlternate: 'Redo alternate',
         autoLayout: 'Auto-layout (selected nodes)',
         autoLayoutDescription: 'Arrange selected nodes (or all nodes) in topological columns',
         bulkParams: 'Bulk edit parameters (selection)...',
@@ -113,6 +116,11 @@ const en = {
         runtimeArtifacts: 'Open runtime artifacts',
         help: 'Open help',
         console: 'Open console',
+        compute: 'Open cloud compute',
+        account: 'Open account',
+      },
+      runs: {
+        toggle: 'Toggle runs drawer',
       },
       settings: {
         toggle: 'Toggle settings',
@@ -125,7 +133,7 @@ const en = {
         open: 'Keyboard shortcuts',
       },
       view: {
-        enterFocusMode: 'Enter focus mode',
+        focusMode: 'Toggle focus mode',
         exitFocusMode: 'Exit focus mode',
         focusModeDescription: 'Hide chrome and maximize the canvas',
         fitAll: 'Fit all nodes',
@@ -136,6 +144,7 @@ const en = {
         toggleLinks: 'Toggle link visibility',
         toggleSnapGrid: 'Toggle snap-to-grid',
         toggleLockViewport: 'Toggle viewport lock',
+        exitSubgraph: 'Exit subgraph',
       },
       workflow: {
         run: 'Run workflow',
@@ -156,7 +165,9 @@ const en = {
     },
     groups: {
       appearance: 'Appearance',
+      collaboration: 'Collaboration',
       edit: 'Edit',
+      help: 'Help',
       panels: 'Panels',
       tools: 'Tools',
       view: 'View',
@@ -211,57 +222,6 @@ const en = {
       global: 'Global',
       canvas: 'Canvas only',
       modal: 'Modal only',
-    },
-    actions: {
-      commandPalette: {
-        open: 'Open command palette',
-      },
-      shortcuts: {
-        open: 'Open keyboard shortcuts',
-      },
-      view: {
-        focusMode: 'Toggle focus mode (hide chrome)',
-      },
-      nodes: {
-        search: 'Open node search',
-      },
-      workflow: {
-        run: 'Run workflow',
-        export: 'Export workflow',
-        import: 'Import workflow',
-      },
-      settings: {
-        toggle: 'Toggle settings',
-      },
-      console: {
-        toggle: 'Toggle console',
-      },
-      ai: {
-        open: 'Open AI assistant',
-      },
-      rail: {
-        workspace: 'Open workspace panel',
-        nodes: 'Open nodes panel',
-        templates: 'Open templates panel',
-        environment: 'Open environment panel',
-        help: 'Open documentation',
-        console: 'Open console panel',
-      },
-      canvas: {
-        undo: 'Undo',
-        redo: 'Redo',
-        redoAlternate: 'Redo alternate',
-        group: 'Group selected nodes',
-      },
-    },
-    categories: {
-      global: 'Global',
-      workflow: 'Workflow',
-      canvas: 'Canvas',
-      panels: 'Panels',
-      navigation: 'Navigation',
-      editing: 'Editing',
-      run: 'Run',
     },
   },
   palettes: {

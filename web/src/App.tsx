@@ -47,21 +47,21 @@ import {
   ConfirmDialogHost,
   KeyboardShortcutsModal,
   Spinner,
-  alertDialog,
   confirmDialog,
   promptDialog,
   toast,
-  toggleCommandPalette,
-  type CommandItem,
 } from './components/ui';
+import { setCommandContext, type CommandDialog, type CommandPanel, type CommandServices } from './commands/context';
+import { installAppCommands } from './commands/definitions';
+import { useCommand } from './commands/useCommand';
 import { useSettings } from './hooks/settings';
 import { newNodePosition } from './state/canvasViewport';
-import { offerUpdateOnStartup } from './utils/appUpdate';
+import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
 import { usePanelLayout } from './hooks/usePanelLayout';
 import { useResponsiveEditorLayout } from './hooks/useResponsiveEditorLayout';
-import { activateConsolePanel, consoleHidesRailPanel, consolePanelLayout, fitDockedPanels } from './utils/panelLayout';
+import { activateConsolePanel, consoleHidesRailPanel, consolePanelLayout, fitDockedPanels, toggledRailPanel } from './utils/panelLayout';
 import { useAutoSave, useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
@@ -70,18 +70,14 @@ import { useAuth, useCollabPolling, useDeepLinkJoin } from './hooks/collab';
 import { useCollabRoomTarget } from './hooks/collab/useCollabRoomTarget';
 import { useCollabDocSync } from './hooks/collab/useCollabDocSync';
 import { useCloudConfig, useClerkAuth } from './hooks/cloud';
-import { useGlobalShortcut, useKeybindings, useRegisteredCommands } from './hooks/ui';
 import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { logError } from './state/logging';
 import { bootProgress, bootDone } from './state/bootLoader';
-import { paletteDisplayName } from './state/palettes';
 import { getRecentWorkflows, rememberRecentWorkflow } from './state/recentWorkflows';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
 import { renderRecentThumbnail } from './utils/workflowThumbnail';
-import { suggestWorkflowName } from './utils/workflowNaming';
 import { duplicateWorkflow } from './utils/duplicateWorkflow';
-import { buildShareUrl, readWorkflowFromHash, clearShareHash } from './utils/workflowShare';
-import { nodeCategoryDisplayLabel } from './utils/nodeCategories';
+import { readWorkflowFromHash, clearShareHash } from './utils/workflowShare';
 import { redactSecrets } from './utils/redaction';
 import {
   CLOUD_CREDITS_POLL_HIDDEN_MS,
@@ -106,7 +102,6 @@ import {
 } from './features/runs/runActions';
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
 import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
-import { useHistoryShortcuts } from './features/history/historyShortcuts';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
@@ -117,7 +112,6 @@ import { runFeedback } from './features/runFeedback/runFeedback';
 import { workflowParamsHashes } from './features/runFeedback/runResults';
 import { maybeSuggestCloud } from './utils/cloudSuggestion';
 import { logTelemetry } from './state/telemetry';
-import { installDomOverlayBridge } from './state/overlays';
 import {
   buildCollabRoomUrl,
   buildCloudLandingUrl,
@@ -162,7 +156,6 @@ import {
   cloudAccountAtom,
 } from './state/appAtoms';
 import { specToRunBody } from './utils/computeSpec';
-import { openDocs } from './utils/links';
 import {
   showExportAtom,
   showImportAtom,
@@ -285,7 +278,7 @@ async function fetchTemplateWorkflow(template: TemplateInfo): Promise<Workflow |
 }
 
 export default function App() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { get, getBool, set, ready: settingsReady } = useSettings();
   const {
     workflows, activeIndex, activeWorkflow, validation, resolveReport,
@@ -297,8 +290,7 @@ export default function App() {
   } = useWorkflow();
   // Theme is fully owned by the palette system (usePaletteTheme + state/palettes),
   // which applies the active palette and its light/dark class on load and on change.
-  const { palettes, setPalette } = usePaletteTheme();
-  const { getBinding } = useKeybindings();
+  usePaletteTheme();
   const { objectInfo, loading: objectInfoLoading, error: objectInfoError, refresh: refreshObjectInfo, registerNode } = useObjectInfo();
   const { failures: registryRestoreFailures, retry: retryRegistryRestore } = useRegistryNodeHydration(workflows, objectInfo, registerNode);
   useEffect(() => {
@@ -500,8 +492,6 @@ export default function App() {
       set('bionodulo.collab.enabled', false);
     }
   }, [getBool, set, settingsReady]);
-
-  useEffect(() => installDomOverlayBridge(), []);
 
   // Stash the hash payload at app mount so we can replay it once
   // handleImport is wired up. We strip the hash immediately so a refresh
@@ -2577,13 +2567,16 @@ export default function App() {
     closeTabs(closingWorkflows.map(wf => wf.id));
   }, [workflows, editorMode, cloudUnsavedIds, dirty, activeWorkflow.id, closeTabs, t]);
 
-  const togglePanel = useCallback((tab: Exclude<RailTab, null>) => {
-    if (tab === 'console') {
-      handleToggleQueue();
-      return;
-    }
-    setRailTab(prev => consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, Boolean(floatingPanels[tab])) || prev !== tab ? tab : null);
-  }, [handleToggleQueue, setRailTab, consoleLayout.exclusive, consoleOpen, focusMode, floatingPanels]);
+  const togglePanel = useCallback((tab: CommandPanel) => {
+    const hidden = consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, Boolean(floatingPanels[tab]));
+    setRailTab(prev => toggledRailPanel<Exclude<RailTab, null>>(prev, tab, hidden));
+  }, [setRailTab, consoleLayout.exclusive, consoleOpen, focusMode, floatingPanels]);
+
+  const toggleConsole = useCallback(() => {
+    const isVisible = consoleVisible || railTab === 'console';
+    setConsoleVisible(!isVisible);
+    setRailTab(isVisible ? null : 'console');
+  }, [consoleVisible, railTab, setConsoleVisible, setRailTab]);
 
   // Opens the Nodes panel, or keeps it open, with the caret in its search box,
   // so typing right after Ctrl+F or "Add node" filters the list.
@@ -2593,523 +2586,73 @@ export default function App() {
     requestNodeSearchFocus(request => request + 1);
   }, [setRailTab, requestNodeSearchFocus]);
 
-  const appCommands = useMemo<CommandItem[]>(() => {
-    const baseCommands: CommandItem[] = [
-      {
-        id: 'workflow.run',
-        label: t('commandPalette.commands.workflow.run'),
-        description: activeWorkflow.name || t('commandPalette.commands.workflow.currentWorkflow'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        shortcut: getBinding('workflow.run') ?? undefined,
-        onSelect: () => void handleRun(),
-      },
-      {
-        id: 'workflow.runSelected',
-        label: t('commandPalette.commands.workflow.runSelected'),
-        description: t('commandPalette.commands.workflow.runSelectedDescription'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => canvasRef.current?.executeSelected(),
-      },
-      {
-        id: 'workflow.groupSelection',
-        label: t('canvas.group.create'),
-        description: t('canvas.group.createDescription'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => canvasRef.current?.createGroupFromSelection(),
-      },
-      {
-        id: 'workflow.saveSnippet',
-        label: t('snippets.savePromptTitle'),
-        description: t('snippets.saveCommandDescription'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => handleSaveSnippet(),
-      },
-      {
-        id: 'workflow.insertSnippet',
-        label: t('snippets.insertCommandLabel'),
-        description: t('snippets.insertCommandDescription'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => handleInsertSnippet(),
-      },
-      {
-        id: 'workflow.doctor',
-        label: t('commandPalette.commands.workflow.doctor'),
-        description: t('commandPalette.commands.workflow.doctorDescription'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => setShowDoctor(true),
-      },
-      {
-        id: 'workflow.copyShareUrl',
-        label: t('commandPalette.commands.share.copyUrl'),
-        description: t('commandPalette.commands.share.copyUrlDescription'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: async () => {
-          const url = buildShareUrl(activeWorkflow);
-          if (!url) { toast.error(t('workflowShare.copyUrlBuildError')); return; }
-          if (url.length > 32_000) {
-            toast.warning(t('workflowShare.copyUrlTooLarge'), { message: t('workflowShare.copyUrlTooLargeMessage') });
-          }
-          try {
-            await navigator.clipboard.writeText(url);
-            const shareUrlSize = new Intl.NumberFormat(i18n.language, {
-              minimumFractionDigits: 1,
-              maximumFractionDigits: 1,
-            }).format(url.length / 1024);
-            toast.success(t('workflowShare.copyUrlCopied'), {
-              message: t('workflowShare.copyUrlSizeKB', { size: shareUrlSize }),
-            });
-          } catch {
-            // Some browsers block clipboard from non-user gestures — surface
-            // the URL inline as a fallback.
-            await alertDialog({ title: t('workflowShare.copyUrlDialogTitle'), message: url });
-          }
-        },
-      },
-      {
-        id: 'workflow.autoName',
-        label: t('commandPalette.commands.workflow.autoName'),
-        description: t('commandPalette.commands.workflow.autoNameDescription'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => {
-          const suggestion = suggestWorkflowName(activeWorkflow);
-          if (!suggestion) {
-            toast.info(t('workflowNaming.toast.needsNodes'));
-            return;
-          }
-          handleRenameTab(activeIndex, suggestion);
-          toast.success(t('workflowNaming.toast.renamed'), { message: suggestion });
-        },
-      },
-      {
-        id: 'edit.bulkParams',
-        label: t('commandPalette.commands.edit.bulkParams'),
-        description: t('commandPalette.commands.edit.bulkParamsDescription'),
-        group: 'Edit',
-        groupLabelKey: 'commandPalette.groups.edit',
-        onSelect: () => {
-          const selected = canvasRef.current?.getSelectedNodeIds() ?? [];
-          if (selected.length < 2) {
-            toast.info(t('paramBulk.selectAtLeastTwo'));
-            return;
-          }
-          setShowBulkParam(true);
-        },
-      },
-      {
-        id: 'workflow.export',
-        label: t('commandPalette.commands.workflow.export'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        shortcut: getBinding('workflow.export') ?? undefined,
-        onSelect: () => setShowExport(true),
-      },
-      {
-        id: 'workflow.import',
-        label: t('commandPalette.commands.workflow.import'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        shortcut: getBinding('workflow.import') ?? undefined,
-        onSelect: () => setShowImport(true),
-      },
-      {
-        id: 'nodes.search',
-        label: t('commandPalette.commands.nodes.search'),
-        description: t('commandPalette.commands.nodes.searchDescription'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('nodes.search') ?? undefined,
-        onSelect: openNodeSearch,
-      },
-      {
-        id: 'rail.workspace',
-        label: t('commandPalette.commands.rail.workspace'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('rail.workspace') ?? undefined,
-        onSelect: () => togglePanel('data'),
-      },
-      {
-        id: 'rail.nodes',
-        label: t('commandPalette.commands.rail.nodes'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('rail.nodes') ?? undefined,
-        onSelect: () => togglePanel('nodes'),
-      },
-      {
-        id: 'rail.templates',
-        label: t('commandPalette.commands.rail.templates'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('rail.templates') ?? undefined,
-        onSelect: () => togglePanel('templates'),
-      },
-      {
-        id: 'rail.environment',
-        label: t('commandPalette.commands.rail.environment'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('rail.environment') ?? undefined,
-        onSelect: () => togglePanel('environments'),
-      },
-      {
-        id: 'rail.runtimeArtifacts',
-        label: t('commandPalette.commands.rail.runtimeArtifacts'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        onSelect: () => togglePanel('runtimeArtifacts'),
-      },
-      {
-        id: 'rail.help',
-        label: t('commandPalette.commands.rail.help'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('rail.help') ?? undefined,
-        onSelect: () => openDocs(),
-      },
-      {
-        id: 'rail.console',
-        label: t('commandPalette.commands.rail.console'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('rail.console') ?? undefined,
-        onSelect: () => togglePanel('console'),
-      },
-      {
-        id: 'console.toggle',
-        label: t('commandPalette.commands.console.toggle'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('console.toggle') ?? undefined,
-        onSelect: handleToggleQueue,
-      },
-      {
-        id: 'settings.toggle',
-        label: t('commandPalette.commands.settings.toggle'),
-        group: 'Panels',
-        groupLabelKey: 'commandPalette.groups.panels',
-        shortcut: getBinding('settings.toggle') ?? undefined,
-        onSelect: () => togglePanel('settings'),
-      },
-      {
-        id: 'ai.open',
-        label: t('commandPalette.commands.ai.open'),
-        group: 'Tools',
-        groupLabelKey: 'commandPalette.groups.tools',
-        shortcut: getBinding('ai.open') ?? undefined,
-        onSelect: handleOpenAI,
-      },
-      {
-        id: 'shortcuts.open',
-        label: t('commandPalette.commands.shortcuts.open'),
-        group: 'Tools',
-        groupLabelKey: 'commandPalette.groups.tools',
-        shortcut: getBinding('shortcuts.open') ?? undefined,
-        onSelect: () => setShowShortcuts(true),
-      },
-      // --- View / canvas ----------------------------------------------------
-      {
-        id: 'view.focusMode',
-        label: focusMode
-          ? t('commandPalette.commands.view.exitFocusMode')
-          : t('commandPalette.commands.view.enterFocusMode'),
-        description: t('commandPalette.commands.view.focusModeDescription'),
-        group: 'View',
-        groupLabelKey: 'commandPalette.groups.view',
-        shortcut: getBinding('view.focusMode') ?? undefined,
-        onSelect: toggleFocusMode,
-      },
-      {
-        id: 'view.fitAll',
-        label: t('commandPalette.commands.view.fitAll'),
-        description: t('commandPalette.commands.view.fitAllDescription'),
-        group: 'View',
-        groupLabelKey: 'commandPalette.groups.view',
-        onSelect: () => canvasRef.current?.fitView(),
-      },
-      {
-        id: 'view.fitSelection',
-        label: t('commandPalette.commands.view.fitSelection'),
-        description: t('commandPalette.commands.view.fitSelectionDescription'),
-        group: 'View',
-        groupLabelKey: 'commandPalette.groups.view',
-        onSelect: () => {
-          const ids = canvasRef.current?.getSelectedNodeIds() ?? [];
-          if (ids.length === 0) {
-            toast.info(t('canvas.selectNodeFirst'));
-            return;
-          }
-          canvasRef.current?.focusNode(ids[0]);
-        },
-      },
-      {
-        id: 'view.toggleMinimap',
-        label: t('commandPalette.commands.view.toggleMinimap'),
-        group: 'View',
-        groupLabelKey: 'commandPalette.groups.view',
-        onSelect: () => set('bionodulo.showMinimap', !getBool('bionodulo.showMinimap')),
-      },
-      {
-        id: 'view.toggleLinks',
-        label: t('commandPalette.commands.view.toggleLinks'),
-        group: 'View',
-        groupLabelKey: 'commandPalette.groups.view',
-        onSelect: () => set('bionodulo.linksHidden', !getBool('bionodulo.linksHidden')),
-      },
-      {
-        id: 'view.toggleSnapGrid',
-        label: t('commandPalette.commands.view.toggleSnapGrid'),
-        group: 'View',
-        groupLabelKey: 'commandPalette.groups.view',
-        onSelect: () => set('bionodulo.snapToGrid', !getBool('bionodulo.snapToGrid')),
-      },
-      {
-        id: 'view.toggleLockViewport',
-        label: t('commandPalette.commands.view.toggleLockViewport'),
-        group: 'View',
-        groupLabelKey: 'commandPalette.groups.view',
-        onSelect: () => set('bionodulo.viewportLocked', !getBool('bionodulo.viewportLocked')),
-      },
-      // --- History ----------------------------------------------------------
-      {
-        id: 'edit.undo',
-        label: t('commandPalette.commands.edit.undo'),
-        group: 'Edit',
-        groupLabelKey: 'commandPalette.groups.edit',
-        shortcut: 'Ctrl+Z',
-        onSelect: undo,
-      },
-      {
-        id: 'edit.redo',
-        label: t('commandPalette.commands.edit.redo'),
-        group: 'Edit',
-        groupLabelKey: 'commandPalette.groups.edit',
-        shortcut: 'Ctrl+Shift+Z',
-        onSelect: redo,
-      },
-      {
-        id: 'edit.autoLayout',
-        label: t('commandPalette.commands.edit.autoLayout'),
-        description: t('commandPalette.commands.edit.autoLayoutDescription'),
-        group: 'Edit',
-        groupLabelKey: 'commandPalette.groups.edit',
-        onSelect: () => canvasRef.current?.autoLayout(),
-      },
-      // --- Workflow tabs ----------------------------------------------------
-      {
-        id: 'workflow.new',
-        label: t('commandPalette.commands.workflow.newTab'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab }),
-      },
-      {
-        // "+" makes a blank workflow, so this is the only way to reach the
-        // picker for an existing one.
-        id: 'workflow.open',
-        label: t('topbar.openWorkflow'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => setShowOpenWorkflow(true),
-      },
-      {
-        id: 'workflow.closeTab',
-        label: t('commandPalette.commands.workflow.closeTab'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => { void requestCloseTabs([activeWorkflow.id]); },
-      },
-      {
-        id: 'workflow.duplicateTab',
-        label: t('workflowTabs.duplicateCurrent'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => handleDuplicateTab(activeIndex),
-      },
-      {
-        id: 'workflow.batchSheet',
-        label: t('commandPalette.commands.workflow.batchSheet'),
-        description: t('commandPalette.commands.workflow.batchSheetDescription'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => setShowBatchSheet(true),
-      },
-      // --- Cache / runtime --------------------------------------------------
-      {
-        id: 'cache.toggle',
-        label: t('commandPalette.commands.cache.toggle'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => set('bionodulo.cacheEnabled', !getBool('bionodulo.cacheEnabled')),
-      },
-      {
-        id: 'cache.clear',
-        label: t('commandPalette.commands.cache.clear'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: async () => {
-          try {
-            const data = await apiPost<{ entries_deleted?: number }>('/api/cache/clear');
-            toast.success(t('settings.cache.clearedTitle'), {
-              message: t('settings.cache.entriesDeleted', { count: data.entries_deleted || 0 }),
-            });
-          } catch (err) {
-            logError('app.cache.clear', err);
-            toast.error(t('settings.cache.clearFailed'), { message: err instanceof Error ? err.message : String(err) });
-          }
-        },
-      },
-      {
-        id: 'queue.clear',
-        label: t('commandPalette.commands.queue.clear'),
-        group: 'Workflow',
-        groupLabelKey: 'commandPalette.groups.workflow',
-        onSelect: () => void handleClearQueue(),
-      },
-      // --- Logs / console ---------------------------------------------------
-      {
-        id: 'logs.clear',
-        label: t('commandPalette.commands.logs.clear'),
-        group: 'Tools',
-        groupLabelKey: 'commandPalette.groups.tools',
-        onSelect: clearLogs,
-      },
-      // --- Help / onboarding ------------------------------------------------
-      {
-        id: 'help.gettingStarted',
-        label: t('commandPalette.commands.help.gettingStarted'),
-        group: 'Tools',
-        groupLabelKey: 'commandPalette.groups.tools',
-        onSelect: () => setShowGettingStarted(true),
-      },
-      {
-        id: 'help.shortcuts',
-        label: t('commandPalette.commands.help.shortcutsAlias'),
-        group: 'Tools',
-        groupLabelKey: 'commandPalette.groups.tools',
-        onSelect: () => setShowShortcuts(true),
-      },
-    ];
-
-    const paletteCommands = palettes.map(palette => {
-      const name = paletteDisplayName(palette, t);
-      return {
-        id: `palette.${palette.id}`,
-        label: t('commandPalette.commands.palette.use', { name }),
-        description: palette.descriptionKey
-          ? t(palette.descriptionKey, { defaultValue: palette.description })
-          : palette.description,
-        group: 'Appearance',
-        groupLabelKey: 'commandPalette.groups.appearance',
-        onSelect: () => setPalette(palette.id),
-      };
-    });
-
-    return [...baseCommands, ...paletteCommands];
-  }, [
-    activeIndex,
-    activeWorkflow.name,
-    addTab,
+  const commandDialogs: Record<CommandDialog, (open: boolean) => void> = {
+    doctor: setShowDoctor,
+    bulkParams: setShowBulkParam,
+    export: setShowExport,
+    import: setShowImport,
+    shortcuts: setShowShortcuts,
+    openWorkflow: setShowOpenWorkflow,
+    batchSheet: setShowBatchSheet,
+    gettingStarted: setShowGettingStarted,
+  };
+  // What commands may do to the editor. Built on every render and published
+  // after every commit, so a command always runs this render's handlers.
+  const commandServices: CommandServices = {
+    runWorkflow: handleRun,
+    newWorkflow: createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab }),
+    closeActiveWorkflow: () => requestCloseTabs([activeWorkflow.id]),
+    duplicateActiveWorkflow: () => handleDuplicateTab(activeIndex),
+    renameActiveWorkflow: name => handleRenameTab(activeIndex, name),
+    getActiveWorkflow: () => activeWorkflow,
+    saveSnippet: handleSaveSnippet,
+    insertSnippet: handleInsertSnippet,
+    clearQueue: handleClearQueue,
     clearLogs,
-    requestCloseTabs,
-    activeWorkflow.id,
-    editorMode,
-    focusMode,
-    get,
-    getBinding,
-    getBool,
-    handleInsertSnippet,
-    handleOpenAI,
-    handleClearQueue,
-    handleDuplicateTab,
-    handleRun,
-    handleToggleQueue,
-    i18n.language,
-    t,
-    newCloudWorkflow,
-    openNodeSearch,
-    palettes,
-    redo,
-    set,
-    setPalette,
-    setRailTab,
-    setShowOpenWorkflow,
-    toggleFocusMode,
+    openDialog: dialog => commandDialogs[dialog](true),
     togglePanel,
+    openNodeSearch,
+    toggleConsole,
+    toggleRunsDrawer: handleToggleQueue,
+    openAI: handleOpenAI,
+    toggleFocusMode,
     undo,
-  ]);
-
-  useRegisteredCommands('app', appCommands);
-
-  // Unified search: surface "Add {Node}" entries for every registered node
-  // type plus recent-workflow entries so Ctrl+P doubles as a way to
-  // create nodes and reopen workflows without leaving the keyboard.
-  const dynamicCommands = useMemo<CommandItem[]>(() => {
-    const items: CommandItem[] = [];
-    const metas = Object.values(objectInfo);
-    for (const meta of metas) {
-      items.push({
-        id: `addNode.${meta.id}`,
-        label: t('nodePalette.addNodeTitle', { name: meta.display_name }),
-        description: meta.description || nodeCategoryDisplayLabel(meta.category, t, t('nodePalette.otherCategory')),
-        group: 'Add Node',
-        groupLabelKey: 'nodePalette.addNode',
-        keywords: [meta.id, meta.category, ...(meta.search_aliases || []), ...(meta.requires_external_tools || [])],
-        onSelect: createAddNodeFromPalette({
-          meta, canvasRef, activeWorkflowRef, isCurrentHistory, commitHistoryPatch,
-        }),
-      });
-    }
-    // Recent workflows: dynamic require to avoid pulling the module on first
-    // paint if nothing is open yet.
-    try {
-      const recents = getRecentWorkflows(browserStorageScope);
-      for (const entry of recents.slice(0, 12)) {
-        items.push({
-          id: `recent.${entry.id}`,
-          label: t('commandPalette.openRecentWorkflow', { name: entry.name }),
-          description: entry.filename || t('commandPalette.recentWorkflowFallback'),
-          group: 'Workflow',
-          groupLabelKey: 'commandPalette.groups.workflow',
-          onSelect: async () => {
-            if (browserStorageScopeRef.current !== browserStorageOwnership) return;
-            if (entry.filename) {
-              const template = { id: entry.id, name: entry.name, filename: entry.filename, category: '', tags: [], tools: [], description: '', node_count: 0 } as TemplateInfo;
-              await handleLoadTemplate(template);
-            }
-          },
-        });
+    redo,
+    toggleSetting: key => set(key, !getBool(key)),
+    addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch })(),
+    nodeCatalog: () => objectInfo,
+    recentWorkflows: () => getRecentWorkflows(browserStorageScope),
+    openRecentWorkflow: async entry => {
+      if (browserStorageScopeRef.current !== browserStorageOwnership) return;
+      if (entry.filename) {
+        const template = { id: entry.id, name: entry.name, filename: entry.filename, category: '', tags: [], tools: [], description: '', node_count: 0 } as TemplateInfo;
+        await handleLoadTemplate(template);
       }
-    } catch { /* ignore */ }
-    return items;
-  }, [objectInfo, commitHistoryPatch, isCurrentHistory, handleLoadTemplate, t, browserStorageScope, browserStorageOwnership]);
-  useRegisteredCommands('dynamic', dynamicCommands);
-
-  useGlobalShortcut('commandPalette.open', () => toggleCommandPalette());
-  useGlobalShortcut('shortcuts.open', () => setShowShortcuts(true));
-  useGlobalShortcut('view.focusMode', toggleFocusMode);
-  useGlobalShortcut('nodes.search', openNodeSearch);
-  useGlobalShortcut('workflow.run', () => { void handleRun(); });
-  useGlobalShortcut('workflow.export', () => setShowExport(true));
-  useGlobalShortcut('workflow.import', () => setShowImport(true));
-  useHistoryShortcuts(undo, redo);
-  useGlobalShortcut('settings.toggle', () => togglePanel('settings'));
-  useGlobalShortcut('console.toggle', handleToggleQueue);
-  useGlobalShortcut('ai.open', handleOpenAI);
-  useGlobalShortcut('rail.workspace', () => togglePanel('data'));
-  useGlobalShortcut('rail.nodes', () => togglePanel('nodes'));
-  useGlobalShortcut('rail.templates', () => togglePanel('templates'));
-  useGlobalShortcut('rail.environment', () => togglePanel('environments'));
-  useGlobalShortcut('rail.help', () => openDocs());
-  useGlobalShortcut('rail.console', () => togglePanel('console'));
+    },
+  };
+  const signedIn = Boolean(cloudConfig?.user) || Boolean(authUser);
+  useLayoutEffect(() => {
+    setCommandContext({
+      editorMode,
+      isDesktop: isDesktopApp(),
+      signedIn,
+      focusMode,
+      activeWorkflowId: activeWorkflow.id ?? null,
+      get hasSelection() { return (canvasRef.current?.getSelectedNodeIds().length ?? 0) > 0; },
+      get canvas() { return canvasRef.current; },
+      services: commandServices,
+    });
+  });
+  // The built-in commands, the palette providers and the one key listener
+  // live as long as the shell does.
+  useLayoutEffect(() => {
+    const uninstall = installAppCommands();
+    return () => {
+      uninstall();
+      setCommandContext(null);
+    };
+  }, []);
+  const focusModeShortcut = useCommand('view.focusMode').shortcut;
 
   const latestWorkflowRef = useRef(activeWorkflow);
   useEffect(() => {
@@ -3410,11 +2953,9 @@ export default function App() {
         runDisabled={collabViewerReadOnly}
         validationValid={validation.valid}
         validationErrors={validation.errors}
-        onRun={handleRun}
         queueMode={queueMode}
         onQueueModeChange={setQueueMode}
         queueCount={queueCount}
-        onToggleQueue={handleToggleQueue}
         onRunOnCloud={editorMode ? undefined : handleRunOnCloud}
         dryRunPreview={dryRunPreview}
         onDryRunPreviewChange={setDryRunPreview}
@@ -3501,7 +3042,7 @@ export default function App() {
         onReorder={handleReorderTabs}
       />
 
-      <LeftRail active={railTab} onChange={setRailTab} panelsSuspended={consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, Boolean(railTab && floatingPanels[railTab]))} />
+      <LeftRail active={railTab} />
 
       <ConsolePanelSlot suspended={consoleLayout.exclusive}>
       <RunsDrawer
@@ -3693,7 +3234,7 @@ export default function App() {
             onClick={toggleFocusMode}
             title={t('commandPalette.commands.view.exitFocusMode')}
           >
-            {t('commandPalette.commands.view.exitFocusMode')} <kbd>{getBinding('view.focusMode') ?? 'Ctrl+.'}</kbd>
+            {t('commandPalette.commands.view.exitFocusMode')} {focusModeShortcut && <kbd>{focusModeShortcut}</kbd>}
           </button>
         )}
         {(consoleVisible || railTab === 'console') && (

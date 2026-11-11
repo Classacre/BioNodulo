@@ -24,6 +24,11 @@ export function consoleHidesRailPanel(exclusive: boolean, open: boolean, focusMo
   return exclusive || (open && !focusMode && floating);
 }
 
+/** A rail button toggles its panel, but reveals one the console is hiding instead of closing it. */
+export function toggledRailPanel<Tab extends string>(current: Tab | null, tab: Tab, hidden: boolean): Tab | null {
+  return hidden || current !== tab ? tab : null;
+}
+
 /** Explicit selection reveals retained panels instead of toggling hidden intent off. */
 export function activateConsolePanel(exclusive: boolean, setOpen: (value: (previous: boolean) => boolean) => void,
   closeConsole: () => void, toggle = false) {

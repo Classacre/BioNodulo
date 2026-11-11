@@ -41,6 +41,40 @@ test('shows cloud Workspace while hiding machine-local rail panels in editor mod
   await expect(page.getByRole('button', { name: /^Runtime artifacts/ })).toHaveCount(0);
 });
 
+test('offers no host-only command in the palette, and their shortcuts do nothing, in editor mode', async ({ editorHost, page }) => {
+  await editorHost.open();
+  await expect(page.getByRole('button', { name: /^Run workflow/ })).toBeVisible();
+
+  // Ctrl+4 swaps the rail to the Environment panel on a local host. Here it is
+  // not a shortcut, so the Workspace panel stays where it is.
+  await page.keyboard.press('Control+1');
+  await expect(page.locator('.workspace-cloud')).toBeVisible();
+  await page.keyboard.press('Control+4');
+
+  await page.keyboard.press('Control+K');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await expect(palette).toBeVisible();
+  await expect(page.locator('.workspace-cloud')).toBeVisible();
+  const titles = palette.locator('.bn-ui-command-label');
+  await expect(titles.filter({ hasText: /^Run workflow$/ })).toHaveCount(1);
+  for (const hostOnly of [
+    'Run selected nodes',
+    'Open environments',
+    'Open runtime artifacts',
+    'Toggle execution cache',
+    'Clear execution cache',
+    'Clear pending queue',
+  ]) {
+    await expect(titles.filter({ hasText: hostOnly })).toHaveCount(0);
+  }
+
+  // Searching does not bring them back.
+  await page.getByRole('textbox', { name: 'Search commands' }).fill('environments');
+  await expect(titles.filter({ hasText: 'Open environments' })).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Search commands' }).fill('execution cache');
+  await expect(titles.filter({ hasText: /execution cache/i })).toHaveCount(0);
+});
+
 test('shows User + Cloud-compute rail menus above settings when signed in', async ({ editorHost, page }) => {
   await editorHost.open();
   const rail = page.locator('nav.left-rail');

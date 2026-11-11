@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import ConsolePanelSlot from '../components/layout/ConsolePanelSlot';
-import { activateConsolePanel, consoleChromeFits, consoleHidesRailPanel, consolePanelLayout, fitDockedPanels } from '../utils/panelLayout';
+import { activateConsolePanel, consoleChromeFits, consoleHidesRailPanel, consolePanelLayout, fitDockedPanels, toggledRailPanel } from '../utils/panelLayout';
+import { installTestCommands } from './helpers/commands';
 
 describe('console allocation and retained panel presentation', () => {
   it.each([false, true])('reveals explicit panel intent without toggling retained state off (%s)', previous => {
@@ -25,17 +26,23 @@ describe('console allocation and retained panel presentation', () => {
     const { default: LeftRail } = await import('../components/layout/LeftRail');
     const { default: CollabBadge } = await import('../collab/CollabBadge');
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
-    const onAI = vi.fn(); const onRuns = vi.fn(); const onComments = vi.fn(); const onRail = vi.fn();
+    const onAI = vi.fn(); const onComments = vi.fn();
+    const commands = installTestCommands(); onTestFinished(commands.dispose);
     render(<Provider>
-      <TopBar validationValid validationErrors={[]} onRun={() => undefined} queueCount={0}
-        onToggleQueue={onRuns} onOpenAI={onAI} />
-      <LeftRail active="data" panelsSuspended onChange={onRail} />
+      <TopBar validationValid validationErrors={[]} queueCount={0} onOpenAI={onAI} />
+      <LeftRail active="data" />
       <CollabBadge enabled connected connecting={false} activeUsers={[]} currentWorkflowId="audit" followingUserId={null} onFollow={() => undefined} onOpenSettings={() => undefined} onCreateSession={() => undefined}
         onJoinSession={() => undefined} onLeaveSession={() => undefined} onToggleComments={onComments} />
     </Provider>);
     fireEvent.click(screen.getByRole('button', { name: /Open AI assistant/ })); expect(onAI).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Queue: 0' })); expect(onRuns).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Workspace (Ctrl+1)' })); expect(onRail).toHaveBeenCalledWith('data');
+    fireEvent.click(screen.getByRole('button', { name: 'Queue: 0' })); expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
+    expect(commands.services.toggleConsole).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace (Ctrl+1)' })); expect(commands.services.togglePanel).toHaveBeenCalledExactlyOnceWith('data');
+    // The shell decides what that toggle means: an open panel the console is hiding is revealed, not closed.
+    expect(toggledRailPanel('data', 'data', true)).toBe('data');
+    expect(toggledRailPanel('data', 'data', false)).toBeNull();
+    expect(toggledRailPanel('nodes', 'data', false)).toBe('data');
+    expect(toggledRailPanel(null, 'data', true)).toBe('data');
     fireEvent.click(screen.getByTitle('Collaboration: Connected'));
     fireEvent.click(screen.getByRole('button', { name: 'Comments' })); expect(onComments).toHaveBeenCalledOnce();
   });

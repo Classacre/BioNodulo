@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeMetadata, Workflow } from '../types';
 import { createAddNodeFromPalette } from '../features/canvasInput/addNodeFromPalette';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
+import { setViewportCenterReader } from '../state/canvasViewport';
 
 function graph(): Workflow {
   return { id: 'owned', name: 'Synthetic palette audit', app: 'bionodulo', version: '2.0',
@@ -28,8 +29,7 @@ function setup() {
     const history = useOwnedWorkflowHistory({ owner, documentId, workflow,
       getViewport: () => ({ x: 0, y: 0, scale: 1 }),
       apply: patch => { applied(patch); setWorkflow(current => ({ ...current, ...patch })); } });
-    const insert = createAddNodeFromPalette({ meta: stringFormat,
-      canvasRef: { current: { getViewport: () => ({ x: 0, y: 0, scale: 1 }) } }, activeWorkflowRef,
+    const insert = createAddNodeFromPalette({ meta: stringFormat, activeWorkflowRef,
       isCurrentHistory: history.isCurrent, commitHistoryPatch: history.commitPatch });
     const edit = () => {
       const nodes = workflow.nodes.map((node, index) => index === 0 ? { ...node, params: { template: 'B' } } : node);
@@ -40,7 +40,10 @@ function setup() {
   return { ...hook, applied, initialOwner };
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  setViewportCenterReader(null);
+});
 
 describe('command palette node insertion', () => {
   it.each([0, 350])('commits only the node after the latest pending/flushed edit (%i ms)', delay => {
@@ -65,6 +68,17 @@ describe('command palette node insertion', () => {
     expect(applied).toHaveBeenCalled();
     act(() => result.current.history.undo()); act(() => result.current.history.undo());
     expect(result.current.workflow.nodes[0].params.template).toBe('A');
+  });
+
+  it('drops the node where the canvas is looking', () => {
+    setViewportCenterReader(() => [1200, -640]);
+    const { result } = setup();
+    act(() => result.current.insert());
+    const [x, y] = result.current.workflow.nodes[3].position;
+    // The visible centre, within the jitter that keeps repeated additions apart.
+    expect(Math.abs(x - 1200)).toBeLessThanOrEqual(20);
+    expect(Math.abs(y + 640)).toBeLessThanOrEqual(20);
+    expect([x, y].every(Number.isInteger)).toBe(true);
   });
 
   it.each(['owner', 'document', 'owner ABA', 'document ABA'] as const)('rejects a retained entry after %s replacement', changed => {

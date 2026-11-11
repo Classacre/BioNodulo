@@ -65,7 +65,6 @@ const es = {
     searchLabel: 'Buscar comandos',
     escapeKey: 'Esc',
     empty: 'No se encontraron comandos',
-    defaultGroup: 'Comandos',
     openRecentWorkflow: 'Abrir reciente: {{name}}',
     recentWorkflowFallback: 'flujo de trabajo reciente',
     commands: {
@@ -76,12 +75,16 @@ const es = {
         toggle: 'Alternar almacenamiento temporal de ejecución',
         clear: 'Limpiar almacenamiento temporal de ejecución',
       },
+      commandPalette: {
+        open: 'Abrir paleta de comandos',
+      },
       console: {
         toggle: 'Alternar consola',
       },
       edit: {
         undo: 'Deshacer',
         redo: 'Rehacer',
+        redoAlternate: 'Rehacer alternativo',
         autoLayout: 'Autoordenar (nodos seleccionados)',
         autoLayoutDescription: 'Organizar nodos seleccionados (o todos los nodos) en columnas topológicas',
         bulkParams: 'Editar parámetros en masa (selección)...',
@@ -112,6 +115,11 @@ const es = {
         runtimeArtifacts: 'Abrir artefactos de ejecución',
         help: 'Abrir ayuda',
         console: 'Abrir consola',
+        compute: 'Abrir cómputo en la nube',
+        account: 'Abrir cuenta',
+      },
+      runs: {
+        toggle: 'Alternar panel de ejecuciones',
       },
       settings: {
         toggle: 'Alternar ajustes',
@@ -124,7 +132,7 @@ const es = {
         open: 'Atajos de teclado',
       },
       view: {
-        enterFocusMode: 'Entrar en modo enfoque',
+        focusMode: 'Alternar modo enfoque',
         exitFocusMode: 'Salir del modo enfoque',
         focusModeDescription: 'Ocultar la interfaz y maximizar el lienzo',
         fitAll: 'Ajustar todos los nodos',
@@ -135,6 +143,7 @@ const es = {
         toggleLinks: 'Alternar visibilidad de enlaces',
         toggleSnapGrid: 'Alternar ajuste a cuadrícula',
         toggleLockViewport: 'Alternar bloqueo de vista',
+        exitSubgraph: 'Salir del subgrafo',
       },
       workflow: {
         run: 'Ejecutar flujo de trabajo',
@@ -155,7 +164,9 @@ const es = {
     },
     groups: {
       appearance: 'Apariencia',
+      collaboration: 'Colaboración',
       edit: 'Editar',
+      help: 'Ayuda',
       panels: 'Paneles',
       tools: 'Herramientas',
       view: 'Vista',
@@ -210,57 +221,6 @@ const es = {
       global: 'Global',
       canvas: 'Solo lienzo',
       modal: 'Solo modal',
-    },
-    actions: {
-      commandPalette: {
-        open: 'Abrir paleta de comandos',
-      },
-      shortcuts: {
-        open: 'Abrir atajos de teclado',
-      },
-      view: {
-        focusMode: 'Alternar modo enfoque (ocultar interfaz)',
-      },
-      nodes: {
-        search: 'Abrir búsqueda de nodos',
-      },
-      workflow: {
-        run: 'Ejecutar flujo de trabajo',
-        export: 'Exportar flujo de trabajo',
-        import: 'Importar flujo de trabajo',
-      },
-      settings: {
-        toggle: 'Alternar configuración',
-      },
-      console: {
-        toggle: 'Alternar consola',
-      },
-      ai: {
-        open: 'Abrir asistente de IA',
-      },
-      rail: {
-        workspace: 'Abrir panel de espacio de trabajo',
-        nodes: 'Abrir panel de nodos',
-        templates: 'Abrir panel de plantillas',
-        environment: 'Abrir panel de entorno',
-        help: 'Abrir documentación',
-        console: 'Abrir panel de consola',
-      },
-      canvas: {
-        undo: 'Deshacer',
-        redo: 'Rehacer',
-        redoAlternate: 'Rehacer alternativo',
-        group: 'Agrupar nodos seleccionados',
-      },
-    },
-    categories: {
-      global: 'Global',
-      workflow: 'Flujo de trabajo',
-      canvas: 'Lienzo',
-      panels: 'Paneles',
-      navigation: 'Navegación',
-      editing: 'Edición',
-      run: 'Ejecutar',
     },
   },
   palettes: {

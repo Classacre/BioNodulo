@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { apiGet, apiPost, ApiError } from '../api/client';
 import { streamAIChat } from '../api/aiChat';
 import { Provider, createStore, getDefaultStore } from 'jotai';
@@ -94,14 +94,14 @@ describe('AIWorkflowModal i18n', () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     const { default: ConsolePanelSlot } = await import('../components/layout/ConsolePanelSlot');
-    const { installDomOverlayBridge, hasOpenOverlay } = await import('../state/overlays');
-    const { useGlobalShortcut } = await import('../hooks/ui/useKeybindings');
-    const onGraphUndo = vi.fn();
-    function KeyboardProbe() { useGlobalShortcut('canvas.undo', onGraphUndo); return null; }
-    const stopOverlayBridge = installDomOverlayBridge();
+    const { hasOpenOverlay } = await import('../state/overlays');
+    const { installTestCommands } = await import('./helpers/commands');
+    // Ctrl+Z reaches the graph only when no overlay is in the way.
+    const commands = installTestCommands(); onTestFinished(commands.dispose);
+    const onGraphUndo = commands.services.undo;
     const store = createStore(); store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
     const wf = workflow();
-    const content = (hidden: boolean) => <Provider store={store}><KeyboardProbe /><ConsolePanelSlot suspended={hidden}>
+    const content = (hidden: boolean) => <Provider store={store}><ConsolePanelSlot suspended={hidden}>
       <AIWorkflowModal workflow={wf} presentationHidden={hidden} onClose={() => undefined} onApplyWorkflow={() => undefined} />
     </ConsolePanelSlot></Provider>;
     const view = render(content(false));
@@ -127,7 +127,7 @@ describe('AIWorkflowModal i18n', () => {
     expect(view.container.querySelector('.ai-popout')).toBeNull();
     expect(view.container.querySelector('.ai-drawer')).not.toBeNull();
     expect(hasOpenOverlay()).toBe(false);
-    view.unmount(); stopOverlayBridge();
+    view.unmount();
   });
 
   it('never restores unowned legacy or other account/team chats into cloud guest or unknown contexts', async () => {

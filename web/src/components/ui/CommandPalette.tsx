@@ -1,107 +1,181 @@
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import Icon from './Icon';
 import { useFoundationStyles } from './FoundationStyles';
+import { useCommandContext, type CommandContext } from '../../commands/context';
 import {
-  compareCommandGroups,
-  setCommandPaletteOpen,
-  useCommandPaletteStore,
-  type CommandItem,
+  runPaletteRow,
+  searchPaletteProvider,
+  usePaletteProviders,
+  type PaletteProvider,
+} from '../../commands/paletteProviders';
+import {
+  commandDescription,
+  commandTitle,
+  executeCommand,
+  isCommandChecked,
+  isCommandEnabled,
+  isCommandVisible,
+  useCommands,
+  type Command,
+} from '../../commands/registry';
+import {
+  COMMAND_GROUP_LABELS,
+  COMMAND_GROUP_ORDER,
+  closeCommandPalette,
+  useCommandPaletteOpen,
 } from '../../state/commandPalette';
+import {
+  formatKeybinding,
+  getKeybindingsSnapshot,
+  keybindingParts,
+  subscribeKeybindings,
+  type KeybindingRecord,
+} from '../../state/keybindings';
 
-export interface CommandPaletteProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  items: CommandItem[];
-  title?: string;
-  placeholder?: string;
-  emptyLabel?: string;
-  footer?: ReactNode;
+interface PaletteItem {
+  key: string;
+  label: string;
+  description?: string;
+  icon: string;
+  /** The first binding in effect, in its stored form. */
+  binding?: string;
+  disabled: boolean;
+  run(): void;
 }
 
-function commandGroupLabel(item: CommandItem, t: TFunction) {
-  if (item.groupLabelKey) return t(item.groupLabelKey, { defaultValue: item.groupLabel ?? item.group ?? '' });
-  return item.groupLabel ?? item.group;
+interface CommandRow {
+  /** Translation key of the group heading; also what identifies the group. */
+  groupKey: string;
+  /** Everything the query is matched against, lower-cased. */
+  search: string;
+  item: PaletteItem;
 }
 
-function itemSearchText(item: CommandItem, t: TFunction) {
-  return [
-    item.label,
-    item.description,
-    item.group,
-    commandGroupLabel(item, t),
-    ...(item.keywords ?? []),
-  ].filter(Boolean).join(' ').toLowerCase();
+interface PaletteGroup {
+  key: string;
+  label: string;
+  items: PaletteItem[];
 }
 
-function Shortcut({ value }: { value: string }) {
+const GROUP_KEY_ORDER = COMMAND_GROUP_ORDER.map(group => COMMAND_GROUP_LABELS[group]);
+
+function groupRank(groupKey: string): number {
+  const index = GROUP_KEY_ORDER.indexOf(groupKey);
+  return index === -1 ? GROUP_KEY_ORDER.length : index;
+}
+
+function buildCommandRows(
+  commands: readonly Command[], ctx: CommandContext | null, bindings: KeybindingRecord[], t: TFunction,
+): CommandRow[] {
+  const bindingById = new Map(bindings.map(record => [record.id, record.binding]));
+  const rows: CommandRow[] = [];
+  for (const command of commands) {
+    if (command.palette === false || !isCommandVisible(command, ctx)) continue;
+    const label = commandTitle(command, t);
+    const description = commandDescription(command, t, ctx);
+    const groupKey = COMMAND_GROUP_LABELS[command.group];
+    rows.push({
+      groupKey,
+      search: [label, description, command.group, t(groupKey), ...(command.keywords ?? [])]
+        .filter(Boolean).join(' ').toLowerCase(),
+      item: {
+        key: command.id,
+        label,
+        description,
+        icon: command.icon ?? (isCommandChecked(command, ctx) ? 'check' : 'chevronRight'),
+        binding: bindingById.get(command.id) || undefined,
+        disabled: !isCommandEnabled(command, ctx),
+        run: () => { void executeCommand(command.id); },
+      },
+    });
+  }
+  return rows;
+}
+
+function buildGroups(
+  rows: CommandRow[], providers: readonly PaletteProvider[], query: string, ctx: CommandContext | null, t: TFunction,
+): PaletteGroup[] {
+  const needle = query.toLowerCase();
+  const groups = new Map<string, PaletteGroup>();
+  const add = (groupKey: string, item: PaletteItem) => {
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = { key: groupKey, label: t(groupKey), items: [] };
+      groups.set(groupKey, group);
+    }
+    group.items.push(item);
+  };
+
+  for (const row of rows) {
+    if (!needle || row.search.includes(needle)) add(row.groupKey, row.item);
+  }
+  if (ctx) {
+    for (const provider of providers) {
+      for (const row of searchPaletteProvider(provider, query, ctx, t)) {
+        add(provider.groupKey, {
+          key: `${provider.id}:${row.id}`,
+          label: row.label,
+          description: row.description,
+          icon: 'chevronRight',
+          disabled: false,
+          run: () => { void runPaletteRow(provider, row); },
+        });
+      }
+    }
+  }
+  // Command groups in their fixed order, then groups only providers fill, in
+  // the order the providers registered (the sort is stable).
+  return Array.from(groups.values()).sort((a, b) => groupRank(a.key) - groupRank(b.key));
+}
+
+function Shortcut({ binding }: { binding: string }) {
   return (
-    <span className="bn-ui-kbd-list" aria-label={value}>
-      {value.split('+').map(part => <kbd key={part}>{part}</kbd>)}
+    <span className="bn-ui-kbd-list" aria-label={formatKeybinding(binding)}>
+      {keybindingParts(binding).map(part => <kbd key={part}>{part}</kbd>)}
     </span>
   );
 }
 
-export function CommandPalette({
-  open,
-  onOpenChange,
-  items,
-  title,
-  placeholder,
-  emptyLabel,
-  footer,
-}: CommandPaletteProps) {
+function CommandPaletteBody() {
   useFoundationStyles();
   const { t } = useTranslation();
+  const commands = useCommands();
+  const ctx = useCommandContext();
+  const bindings = useSyncExternalStore(subscribeKeybindings, getKeybindingsSnapshot, getKeybindingsSnapshot);
+  const providers = usePaletteProviders();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
-  const deferredQuery = useDeferredValue(query.trim().toLowerCase());
+  const deferredQuery = useDeferredValue(query.trim());
   const [activeIndex, setActiveIndex] = useState(0);
 
-  const filteredItems = useMemo(() => {
-    const normalized = deferredQuery;
-    if (!normalized) return items;
-    return items.filter(item => itemSearchText(item, t).includes(normalized));
-  }, [deferredQuery, items, t]);
-
-  const groupedItems = useMemo(() => {
-    const groups = new Map<string, { label: string; items: CommandItem[] }>();
-    filteredItems.forEach(item => {
-      const group = item.group || t('commandPalette.defaultGroup');
-      const label = commandGroupLabel(item, t) || group;
-      const existing = groups.get(group);
-      groups.set(group, {
-        label: existing?.label ?? label,
-        items: [...(existing?.items ?? []), item],
-      });
-    });
-    return Array.from(groups.entries()).sort(([a], [b]) => compareCommandGroups(a, b));
-  }, [filteredItems, t]);
-  const visibleItems = useMemo(() => groupedItems.flatMap(([, group]) => group.items), [groupedItems]);
+  // Titles and search text depend on the commands and the language, not on the
+  // query, so typing only filters.
+  const commandRows = useMemo(() => buildCommandRows(commands, ctx, bindings, t), [commands, ctx, bindings, t]);
+  const groups = useMemo(
+    () => buildGroups(commandRows, providers, deferredQuery, ctx, t),
+    [commandRows, providers, deferredQuery, ctx, t],
+  );
+  const visibleItems = useMemo(() => groups.flatMap(group => group.items), [groups]);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery('');
-    setActiveIndex(0);
-    window.setTimeout(() => inputRef.current?.focus(), 0);
-  }, [open]);
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     setActiveIndex(index => Math.min(index, Math.max(0, visibleItems.length - 1)));
   }, [visibleItems.length]);
 
   useEffect(() => {
-    if (!open) return;
     const active = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
     active?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex, open]);
-
-  if (typeof document === 'undefined' || !open) return null;
+  }, [activeIndex]);
 
   const moveActive = (direction: 1 | -1) => {
     if (!visibleItems.length) return;
@@ -113,16 +187,16 @@ export function CommandPalette({
     setActiveIndex(next);
   };
 
-  const selectItem = (item: CommandItem | undefined) => {
+  const selectItem = (item: PaletteItem | undefined) => {
     if (!item || item.disabled) return;
-    item.onSelect?.();
-    if (item.closeOnSelect !== false) onOpenChange(false);
+    item.run();
+    closeCommandPalette();
   };
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      onOpenChange(false);
+      closeCommandPalette();
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       moveActive(1);
@@ -138,9 +212,9 @@ export function CommandPalette({
   let itemIndex = 0;
 
   return createPortal(
-    <div className="bn-ui-overlay" role="presentation" onMouseDown={() => onOpenChange(false)}>
+    <div className="bn-ui-overlay" role="presentation" onMouseDown={closeCommandPalette}>
       <section
-        aria-label={title ?? t('commandPalette.title')}
+        aria-label={t('commandPalette.title')}
         aria-modal="true"
         className="bn-ui-command"
         onKeyDown={onKeyDown}
@@ -153,17 +227,17 @@ export function CommandPalette({
             aria-label={t('commandPalette.searchLabel')}
             className="bn-ui-command-input"
             onChange={event => setQuery(event.target.value)}
-            placeholder={placeholder ?? t('commandPalette.placeholder')}
+            placeholder={t('commandPalette.placeholder')}
             ref={inputRef}
             value={query}
           />
           <kbd>{t('commandPalette.escapeKey')}</kbd>
         </div>
         <div className="bn-ui-command-list" ref={listRef} role="listbox">
-          {filteredItems.length ? groupedItems.map(([group, groupData]) => (
-            <div key={group}>
-              <div className="bn-ui-command-group">{groupData.label}</div>
-              {groupData.items.map(item => {
+          {groups.length ? groups.map(group => (
+            <div key={group.key}>
+              <div className="bn-ui-command-group">{group.label}</div>
+              {group.items.map(item => {
                 const currentIndex = itemIndex;
                 itemIndex += 1;
                 return (
@@ -172,49 +246,38 @@ export function CommandPalette({
                     className="bn-ui-command-item"
                     data-active={activeIndex === currentIndex}
                     disabled={item.disabled}
-                    key={`${group}-${item.id}`}
+                    key={item.key}
                     onClick={() => selectItem(item)}
                     onMouseEnter={() => setActiveIndex(currentIndex)}
                     role="option"
                     type="button"
                   >
-                    <span aria-hidden="true">{item.icon ?? <Icon name="chevronRight" size={15} />}</span>
+                    <span aria-hidden="true"><Icon name={item.icon} size={15} /></span>
                     <span>
                       <span className="bn-ui-command-label">{item.label}</span>
                       {item.description ? <span className="bn-ui-command-description">{item.description}</span> : null}
                     </span>
-                    {item.shortcut ? <Shortcut value={item.shortcut} /> : null}
+                    {item.binding ? <Shortcut binding={item.binding} /> : null}
                   </button>
                 );
               })}
             </div>
           )) : (
-            <div className="bn-ui-empty">{emptyLabel ?? t('commandPalette.empty')}</div>
+            <div className="bn-ui-empty">{t('commandPalette.empty')}</div>
           )}
         </div>
-        {footer ? <footer className="bn-ui-dialog-footer">{footer}</footer> : null}
       </section>
     </div>,
     document.body,
   );
 }
 
-export interface CommandPaletteHostProps extends Omit<CommandPaletteProps, 'open' | 'onOpenChange' | 'items'> {
-  items?: CommandItem[];
+/**
+ * The command palette. Nothing is computed while it is closed: the body, with
+ * its subscriptions and its command list, exists only while the palette is open.
+ */
+export function CommandPaletteHost() {
+  const open = useCommandPaletteOpen();
+  if (!open || typeof document === 'undefined') return null;
+  return <CommandPaletteBody />;
 }
-
-export function CommandPaletteHost({ items = [], ...props }: CommandPaletteHostProps) {
-  const state = useCommandPaletteStore();
-  const allItems = useMemo(() => [...items, ...state.items], [items, state.items]);
-
-  return (
-    <CommandPalette
-      {...props}
-      items={allItems}
-      onOpenChange={setCommandPaletteOpen}
-      open={state.open}
-    />
-  );
-}
-
-export default CommandPalette;

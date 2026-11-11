@@ -122,7 +122,9 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
       {/* Native React Flow toolbar — the "menu when clicking / hovering a node".
           Portalled + viewport-synced by React Flow, so no custom overlay math. */}
       <NodeToolbar isVisible={showToolbar} position={Position.Top} className="bio-node-toolbar">
-        <button type="button" title={referenceOnly ? t('registry.definitionOnly') : t('canvas.menu.run')} aria-label={referenceOnly ? t('registry.definitionOnly') : t('canvas.menu.run')} disabled={referenceOnly} onClick={() => actions?.run(id)}><span aria-hidden>▶</span></button>
+        {actions?.run && (
+          <button type="button" title={referenceOnly ? t('registry.definitionOnly') : t('canvas.menu.run')} aria-label={referenceOnly ? t('registry.definitionOnly') : t('canvas.menu.run')} disabled={referenceOnly} onClick={() => actions.run?.(id)}><span aria-hidden>▶</span></button>
+        )}
         <button type="button" title={t('canvas.menu.rename')} aria-label={t('canvas.menu.rename')} onClick={() => actions?.rename(id)}><span aria-hidden>A</span></button>
         <button type="button" title={t('canvas.menu.duplicate')} aria-label={t('canvas.menu.duplicate')} onClick={() => actions?.duplicate(id)}><span aria-hidden>⧉</span></button>
         <button type="button" title={t('canvas.menu.collapse')} aria-label={t('canvas.menu.collapse')} onClick={() => actions?.toggleCollapse(id)}><span aria-hidden>{g.collapsed ? '▸' : '▾'}</span></button>

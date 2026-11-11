@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
+import { useCommandContext } from '../../commands/context';
+import { commandDescription, commandTitle, isCommandVisible, useCommands } from '../../commands/registry';
 import { useFocusTrap, useKeybindings } from '../../hooks/ui';
-import { eventToKeybinding, type KeybindingCategory, type KeybindingRecord, type KeybindingScope } from '../../state/keybindings';
+import { COMMAND_GROUP_LABELS, COMMAND_GROUP_ORDER, type CommandGroup } from '../../state/commandPalette';
+import {
+  eventToKeybinding,
+  findKeybindingConflicts,
+  formatKeybinding,
+  keybindingParts,
+  type KeybindingRecord,
+} from '../../state/keybindings';
 import Icon from './Icon';
 import { useFoundationStyles } from './FoundationStyles';
 
@@ -14,69 +22,101 @@ export interface KeyboardShortcutsModalProps {
   title?: string;
 }
 
-const CATEGORY_ORDER: KeybindingCategory[] = ['global', 'workflow', 'canvas', 'panels'];
+interface ShortcutRow {
+  record: KeybindingRecord;
+  group: CommandGroup;
+  label: string;
+  description?: string;
+  /** Everything the query is matched against, lower-cased. */
+  search: string;
+}
 
-function ShortcutKeys({ binding, unassignedLabel }: { binding: string; unassignedLabel: string }) {
-  if (!binding) return <span>{unassignedLabel}</span>;
+function ShortcutKeys({ binding }: { binding: string }) {
   return (
-    <span className="bn-ui-kbd-list" aria-label={binding}>
-      {binding.split('+').map(part => <kbd key={part}>{part}</kbd>)}
+    <span className="bn-ui-kbd-list" aria-label={formatKeybinding(binding)}>
+      {keybindingParts(binding).map(part => <kbd key={part}>{part}</kbd>)}
     </span>
   );
 }
 
-function categoryLabel(category: KeybindingCategory, t: TFunction) {
-  return t(`shortcuts.categories.${category}`);
+function ShortcutBindings({ bindings, unassignedLabel }: { bindings: string[]; unassignedLabel: string }) {
+  if (bindings.length === 0) return <span>{unassignedLabel}</span>;
+  if (bindings.length === 1) return <ShortcutKeys binding={bindings[0]} />;
+  return (
+    <span style={{ display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
+      {bindings.map(binding => <ShortcutKeys binding={binding} key={binding} />)}
+    </span>
+  );
 }
 
-function shortcutLabel(binding: KeybindingRecord, t: TFunction) {
-  return binding.labelKey ? t(binding.labelKey, { defaultValue: binding.label }) : binding.label;
-}
-
-function shortcutDescription(binding: KeybindingRecord, t: TFunction) {
-  if (binding.descriptionKey) return t(binding.descriptionKey, { defaultValue: binding.description ?? '' });
-  return binding.description;
-}
-
-function shortcutScopeLabel(scope: KeybindingScope | undefined, t: TFunction) {
-  return t(`shortcuts.scopes.${scope ?? 'global'}`);
-}
-
+/**
+ * The shortcuts editor: every command that exists in this editor, with the
+ * keys bound to it. Commands hidden here (host-only ones in the cloud editor)
+ * are left out, and so do not count as conflicts either.
+ */
 export function KeyboardShortcutsModal({ open, onOpenChange, title }: KeyboardShortcutsModalProps) {
   useFoundationStyles();
   const { t } = useTranslation();
-  const {
-    bindings,
-    conflicts,
-    getConflictsForAction,
-    hasConflict,
-    resetAll,
-    resetBinding,
-    setBinding,
-  } = useKeybindings();
+  const commands = useCommands();
+  const ctx = useCommandContext();
+  const { bindings, resetAll, resetBinding, setBinding } = useKeybindings();
   const [query, setQuery] = useState('');
   const [recordingId, setRecordingId] = useState<string | null>(null);
 
-  const filteredBindings = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return bindings;
-    return bindings.filter(binding => [
-      shortcutLabel(binding, t),
-      shortcutDescription(binding, t),
-      categoryLabel(binding.category, t),
-      binding.binding,
-    ].filter(Boolean).join(' ').toLowerCase().includes(normalized));
-  }, [bindings, query, t]);
+  const rows = useMemo(() => {
+    if (!open) return [];
+    const recordById = new Map(bindings.map(record => [record.id, record]));
+    const result: ShortcutRow[] = [];
+    for (const command of commands) {
+      const record = recordById.get(command.id);
+      if (!record || !isCommandVisible(command, ctx)) continue;
+      const label = commandTitle(command, t);
+      // The fixed description only: one computed from the open workflow says
+      // what the command would act on now, not what the shortcut is for.
+      const description = commandDescription(command, t, null);
+      result.push({
+        record,
+        group: command.group,
+        label,
+        description,
+        search: [
+          label,
+          description,
+          t(COMMAND_GROUP_LABELS[command.group]),
+          ...record.bindings,
+          ...record.bindings.map(formatKeybinding),
+        ].filter(Boolean).join(' ').toLowerCase(),
+      });
+    }
+    return result;
+  }, [bindings, commands, ctx, open, t]);
 
-  const groupedBindings = useMemo(() => {
-    const byCategory = new Map<KeybindingCategory, KeybindingRecord[]>();
-    filteredBindings.forEach(binding => {
-      byCategory.set(binding.category, [...(byCategory.get(binding.category) ?? []), binding]);
-    });
-    return CATEGORY_ORDER
-      .map(category => [category, byCategory.get(category) ?? []] as const)
+  const conflicts = useMemo(() => findKeybindingConflicts(rows.map(row => row.record)), [rows]);
+  const conflictsById = useMemo(() => {
+    const byId = new Map<string, string[]>();
+    for (const conflict of conflicts) {
+      for (const id of conflict.actionIds) {
+        const keys = byId.get(id);
+        if (keys) keys.push(conflict.binding);
+        else byId.set(id, [conflict.binding]);
+      }
+    }
+    return byId;
+  }, [conflicts]);
+
+  const groupedRows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const byGroup = new Map<CommandGroup, ShortcutRow[]>();
+    for (const row of rows) {
+      if (needle && !row.search.includes(needle)) continue;
+      const items = byGroup.get(row.group);
+      if (items) items.push(row);
+      else byGroup.set(row.group, [row]);
+    }
+    return COMMAND_GROUP_ORDER
+      .map(group => [group, byGroup.get(group) ?? []] as const)
       .filter(([, items]) => items.length > 0);
-  }, [filteredBindings]);
+  }, [query, rows]);
 
   useEffect(() => {
     if (!open) {
@@ -166,38 +206,35 @@ export function KeyboardShortcutsModal({ open, onOpenChange, title }: KeyboardSh
               {t('shortcuts.conflictSummary', { count: conflicts.length })}
             </div>
           ) : null}
-          {groupedBindings.length ? groupedBindings.map(([category, items]) => (
-            <section className="bn-ui-shortcut-section" key={category}>
-              <div className="bn-ui-shortcut-section-title">{categoryLabel(category, t)}</div>
-              {items.map(binding => {
-                const bindingConflicts = getConflictsForAction(binding.id);
-                const label = shortcutLabel(binding, t);
-                const description = shortcutDescription(binding, t);
+          {groupedRows.length ? groupedRows.map(([group, items]) => (
+            <section className="bn-ui-shortcut-section" key={group}>
+              <div className="bn-ui-shortcut-section-title">{t(COMMAND_GROUP_LABELS[group])}</div>
+              {items.map(({ record, label, description }) => {
+                const conflictKeys = conflictsById.get(record.id);
                 return (
-                  <div className="bn-ui-shortcut-row" key={binding.id}>
+                  <div className="bn-ui-shortcut-row" key={record.id}>
                     <div>
                       <div className="bn-ui-shortcut-label">{label}</div>
-                      <div className="bn-ui-shortcut-scope">{shortcutScopeLabel(binding.scope, t)}</div>
+                      <div className="bn-ui-shortcut-scope">{t(`shortcuts.scopes.${record.scope}`)}</div>
                       {description ? <div className="bn-ui-shortcut-desc">{description}</div> : null}
                     </div>
                     <button
                       className="bn-ui-shortcut-input"
-                      data-recording={recordingId === binding.id}
-                      disabled={binding.editable === false}
-                      onClick={() => setRecordingId(binding.id)}
+                      data-recording={recordingId === record.id}
+                      onClick={() => setRecordingId(record.id)}
                       type="button"
                     >
-                      {recordingId === binding.id
+                      {recordingId === record.id
                         ? t('shortcuts.recording')
-                        : <ShortcutKeys binding={binding.binding} unassignedLabel={t('shortcuts.unassigned')} />}
+                        : <ShortcutBindings bindings={record.bindings} unassignedLabel={t('shortcuts.unassigned')} />}
                     </button>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-                      {hasConflict(binding.id) ? (
-                        <span className="bn-ui-shortcut-conflict" title={bindingConflicts.map(conflict => conflict.binding).join(', ')}>
+                      {conflictKeys ? (
+                        <span className="bn-ui-shortcut-conflict" title={conflictKeys.map(formatKeybinding).join(', ')}>
                           {t('shortcuts.conflict')}
                         </span>
                       ) : null}
-                      <button className="bn-ui-button bn-ui-button-ghost" onClick={() => resetBinding(binding.id)} type="button">
+                      <button className="bn-ui-button bn-ui-button-ghost" onClick={() => resetBinding(record.id)} type="button">
                         {t('shortcuts.reset')}
                       </button>
                     </div>

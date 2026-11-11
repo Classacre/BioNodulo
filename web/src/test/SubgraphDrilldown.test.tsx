@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState, type RefObject } from 'react';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { WorkflowEdge, WorkflowNode } from '../types';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
+import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
+import { installTestCommands } from './helpers/commands';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
 import { getDefaultStore } from 'jotai';
 
@@ -53,10 +55,11 @@ function makeWorkflow() {
   return { nodes, edges };
 }
 
-function CanvasHarness() {
+function CanvasHarness({ canvasRef }: { canvasRef: RefObject<WorkflowCanvasRef | null> }) {
   const [wf, setWf] = useState(makeWorkflow);
   return (
     <WorkflowCanvas
+      ref={canvasRef}
       nodes={wf.nodes}
       edges={wf.edges}
       objectInfo={{}}
@@ -77,7 +80,11 @@ describe('subgraph drill-down (canvas)', () => {
   });
 
   it('renders subgraph ports from params, enters on double-click, shows inner graph + IO panels, exits on Esc', async () => {
-    render(<CanvasHarness />);
+    // Escape is a command acting on the canvas the shell publishes.
+    const canvasRef: RefObject<WorkflowCanvasRef | null> = { current: null };
+    const commands = installTestCommands({ get canvas() { return canvasRef.current; } });
+    onTestFinished(commands.dispose);
+    render(<CanvasHarness canvasRef={canvasRef} />);
 
     // Parent view: the subgraph node's handles come from its port entries.
     const subNode = await screen.findByText('My Sub');

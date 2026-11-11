@@ -1,0 +1,136 @@
+import i18n from '../../i18n';
+import { COMMAND_GROUPS } from '../../state/commandPalette';
+import { alertDialog } from '../../state/dialogs';
+import { toast } from '../../state/notifications';
+import { suggestWorkflowName } from '../../utils/workflowNaming';
+import { buildShareUrl } from '../../utils/workflowShare';
+import type { Command } from '../registry';
+
+export const WORKFLOW_COMMANDS: Command[] = [
+  {
+    id: 'canvas.group',
+    titleKey: 'canvas.group.create',
+    descriptionKey: 'canvas.group.createDescription',
+    group: COMMAND_GROUPS.Workflow,
+    defaultBinding: 'Mod+G',
+    scope: 'canvas',
+    // Holding the key must not wrap the fresh group in another group.
+    allowRepeat: false,
+    run: ctx => { ctx.canvas?.createGroupFromSelection(); },
+  },
+  {
+    id: 'canvas.ungroup',
+    titleKey: 'canvas.group.ungroup',
+    group: COMMAND_GROUPS.Workflow,
+    defaultBinding: 'Mod+Shift+G',
+    scope: 'canvas',
+    allowRepeat: false,
+    run: ctx => { ctx.canvas?.ungroupSelection(); },
+  },
+  {
+    id: 'workflow.saveSnippet',
+    titleKey: 'snippets.savePromptTitle',
+    descriptionKey: 'snippets.saveCommandDescription',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => ctx.services.saveSnippet(),
+  },
+  {
+    id: 'workflow.insertSnippet',
+    titleKey: 'snippets.insertCommandLabel',
+    descriptionKey: 'snippets.insertCommandDescription',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => ctx.services.insertSnippet(),
+  },
+  {
+    id: 'workflow.doctor',
+    titleKey: 'commandPalette.commands.workflow.doctor',
+    descriptionKey: 'commandPalette.commands.workflow.doctorDescription',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => ctx.services.openDialog('doctor'),
+  },
+  {
+    id: 'workflow.copyShareUrl',
+    titleKey: 'commandPalette.commands.share.copyUrl',
+    descriptionKey: 'commandPalette.commands.share.copyUrlDescription',
+    group: COMMAND_GROUPS.Workflow,
+    run: async ctx => {
+      const url = buildShareUrl(ctx.services.getActiveWorkflow());
+      if (!url) {
+        toast.error(i18n.t('workflowShare.copyUrlBuildError'));
+        return;
+      }
+      if (url.length > 32_000) {
+        toast.warning(i18n.t('workflowShare.copyUrlTooLarge'), { message: i18n.t('workflowShare.copyUrlTooLargeMessage') });
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        const size = new Intl.NumberFormat(i18n.language, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        }).format(url.length / 1024);
+        toast.success(i18n.t('workflowShare.copyUrlCopied'), {
+          message: i18n.t('workflowShare.copyUrlSizeKB', { size }),
+        });
+      } catch {
+        // Some browsers block clipboard writes that do not come from a user
+        // gesture; show the URL so it can still be copied by hand.
+        await alertDialog({ title: i18n.t('workflowShare.copyUrlDialogTitle'), message: url });
+      }
+    },
+  },
+  {
+    id: 'workflow.autoName',
+    titleKey: 'commandPalette.commands.workflow.autoName',
+    descriptionKey: 'commandPalette.commands.workflow.autoNameDescription',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => {
+      const suggestion = suggestWorkflowName(ctx.services.getActiveWorkflow());
+      if (!suggestion) {
+        toast.info(i18n.t('workflowNaming.toast.needsNodes'));
+        return;
+      }
+      ctx.services.renameActiveWorkflow(suggestion);
+      toast.success(i18n.t('workflowNaming.toast.renamed'), { message: suggestion });
+    },
+  },
+  {
+    id: 'workflow.export',
+    titleKey: 'commandPalette.commands.workflow.export',
+    group: COMMAND_GROUPS.Workflow,
+    defaultBinding: 'Mod+E',
+    run: ctx => ctx.services.openDialog('export'),
+  },
+  {
+    id: 'workflow.import',
+    titleKey: 'commandPalette.commands.workflow.import',
+    group: COMMAND_GROUPS.Workflow,
+    defaultBinding: 'Mod+I',
+    run: ctx => ctx.services.openDialog('import'),
+  },
+  {
+    id: 'workflow.new',
+    titleKey: 'commandPalette.commands.workflow.newTab',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => ctx.services.newWorkflow(),
+  },
+  {
+    // The tab bar's "+" makes a blank workflow, so this is the only way to
+    // reach the picker for an existing one.
+    id: 'workflow.open',
+    titleKey: 'topbar.openWorkflow',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => ctx.services.openDialog('openWorkflow'),
+  },
+  {
+    id: 'workflow.closeTab',
+    titleKey: 'commandPalette.commands.workflow.closeTab',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => ctx.services.closeActiveWorkflow(),
+  },
+  {
+    id: 'workflow.duplicateTab',
+    titleKey: 'workflowTabs.duplicateCurrent',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => ctx.services.duplicateActiveWorkflow(),
+  },
+];

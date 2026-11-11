@@ -1,11 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useHistoryShortcuts } from '../features/history/historyShortcuts';
+import { setCommandContext } from '../commands/context';
+import { installAppCommands } from '../commands/definitions';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
-import { installDomOverlayBridge } from '../state/overlays';
 import { resetAllKeybindings, setKeybinding } from '../state/keybindings';
 import type { Workflow } from '../types';
+import { stubCommandServices } from './helpers/commands';
 
 function graph(id = 'doc-a'): Workflow {
   return { id, name: 'Synthetic shortcut audit', app: 'bionodulo', version: '2.0',
@@ -30,8 +31,22 @@ function setup() {
     const history = useOwnedWorkflowHistory({ owner, documentId, workflow: current,
       getViewport: () => undefined,
       apply: patch => { applied(patch); setWorkflow(previous => ({ ...previous, ...patch })); } });
-    useHistoryShortcuts(history.undo, history.redo);
+    // Declared first, so it runs while the published handlers are still the
+    // previous render's: a key press that lands in the middle of a commit.
     useLayoutEffect(() => { duringLayout?.(); }, [duringLayout]);
+    // What the shell does: this render's undo and redo after every commit, the
+    // commands and the key listener for as long as it is mounted.
+    useLayoutEffect(() => {
+      setCommandContext({
+        editorMode: false, isDesktop: false, signedIn: false, focusMode: false, activeWorkflowId: documentId,
+        hasSelection: false, canvas: null,
+        services: stubCommandServices({ undo: history.undo, redo: history.redo }),
+      });
+    });
+    useLayoutEffect(() => {
+      const uninstall = installAppCommands();
+      return () => { uninstall(); setCommandContext(null); };
+    }, []);
     const insert = () => history.commitPatch({
       nodes: [...current.nodes, ...current.nodes.map(node => ({ ...node, id: `${node.id}-copy` }))],
       edges: [...current.edges, { id: 'copy-edge', from: { node: 'n0-copy', output: 'text' }, to: { node: 'n1-copy', input: 'template' } }],
@@ -42,18 +57,13 @@ function setup() {
   } });
   return { ...hook, applied, initialOwner };
 }
-let stopOverlayBridge: (() => void) | undefined;
 beforeEach(() => {
   resetAllKeybindings();
   document.body.replaceChildren();
-  stopOverlayBridge = installDomOverlayBridge();
 });
 afterEach(() => {
   resetAllKeybindings();
   document.body.replaceChildren();
-  // Refresh the shared overlay count before disconnecting its observer.
-  installDomOverlayBridge()();
-  stopOverlayBridge?.();
 });
 
 describe('keyboard history shortcuts', () => {
@@ -93,15 +103,15 @@ describe('keyboard history shortcuts', () => {
     unmount();
   });
 
-  it('defers to overlays then resumes immediately after the overlay closes', async () => {
+  it('defers to overlays then resumes immediately after the overlay closes', () => {
     const { result, applied, unmount } = setup();
     act(() => { result.current.insert(); });
     applied.mockClear();
     const modal = document.createElement('div'); modal.className = 'modal-overlay';
-    await act(async () => { document.body.append(modal); await Promise.resolve(); });
+    document.body.append(modal);
     act(() => { expect(key(document.body).defaultPrevented).toBe(false); });
     expect(applied).not.toHaveBeenCalled();
-    await act(async () => { modal.remove(); await Promise.resolve(); });
+    modal.remove();
     act(() => { key(document.body); });
     expect(result.current.workflow.nodes).toHaveLength(3);
     expect(applied).toHaveBeenCalledOnce();
@@ -125,7 +135,7 @@ describe('keyboard history shortcuts', () => {
     unmount();
   });
 
-  it.each(['owner', 'document'] as const)('rejects the old %s history before passive listener refresh and after unmount', changed => {
+  it.each(['owner', 'document'] as const)('rejects the old %s history before the handlers are refreshed and after unmount', changed => {
     const { result, rerender, applied, initialOwner, unmount } = setup();
     act(() => { result.current.insert(); });
     applied.mockClear();
