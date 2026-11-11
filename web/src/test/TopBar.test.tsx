@@ -1,7 +1,18 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installTestCommands, type TestCommands } from './helpers/commands';
 
 describe('TopBar i18n', () => {
+  let commands: TestCommands;
+
+  beforeEach(() => {
+    commands = installTestCommands();
+  });
+
+  afterEach(() => {
+    commands.dispose();
+  });
+
   it('renders run controls and validation labels from the active locale', async () => {
     const { default: TopBar } = await import('../components/layout/TopBar');
     const { setLanguage } = await import('../i18n');
@@ -12,11 +23,9 @@ describe('TopBar i18n', () => {
       <TopBar
         validationValid={false}
         validationErrors={['missing input', 'missing output']}
-        onRun={() => undefined}
         queueCount={3}
         queueMode="change"
         onQueueModeChange={() => undefined}
-        onToggleQueue={() => undefined}
       />,
     );
 
@@ -48,6 +57,25 @@ describe('TopBar i18n', () => {
     expect(screen.getByRole('menuitem', { name: /Lote desde hoja/ })).toBeInTheDocument();
   });
 
+  it('runs the workflow and toggles the runs drawer through their commands', async () => {
+    const { default: TopBar } = await import('../components/layout/TopBar');
+    const { setKeybinding } = await import('../state/keybindings');
+
+    render(<TopBar validationValid validationErrors={[]} queueCount={2} />);
+
+    const run = screen.getByRole('button', { name: 'Run workflow (Ctrl+R)' });
+    fireEvent.click(run);
+    expect(commands.services.runWorkflow).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Queue: 2' }));
+    expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
+    expect(commands.services.toggleConsole).not.toHaveBeenCalled();
+
+    // The label follows the binding table, not a constant.
+    act(() => setKeybinding('workflow.run', 'Ctrl+Enter'));
+    expect(run).toHaveAccessibleName('Run workflow (Ctrl+Enter)');
+  });
+
   it('exposes dry-run preview and resume checkpoint controls from the run menu', async () => {
     const { default: TopBar } = await import('../components/layout/TopBar');
     const { setLanguage } = await import('../i18n');
@@ -61,11 +89,9 @@ describe('TopBar i18n', () => {
       <TopBar
         validationValid
         validationErrors={[]}
-        onRun={() => undefined}
         queueCount={0}
         queueMode="manual"
         onQueueModeChange={() => undefined}
-        onToggleQueue={() => undefined}
         dryRunPreview={false}
         onDryRunPreviewChange={onDryRunPreviewChange}
         resumeCheckpointLabel="run-42 / align_reads"
@@ -103,11 +129,9 @@ describe('TopBar i18n', () => {
       <TopBar
         validationValid
         validationErrors={[]}
-        onRun={() => undefined}
         queueCount={0}
         queueMode="manual"
         onQueueModeChange={() => undefined}
-        onToggleQueue={() => undefined}
       />,
     );
 
@@ -130,11 +154,9 @@ describe('TopBar i18n', () => {
       <TopBar
         validationValid
         validationErrors={[]}
-        onRun={() => undefined}
         queueCount={0}
         queueMode="manual"
         onQueueModeChange={() => undefined}
-        onToggleQueue={() => undefined}
         onDryRunPreviewChange={() => undefined}
         onOpenRuntimeArtifacts={() => undefined}
       />,
@@ -173,11 +195,9 @@ describe('TopBar i18n', () => {
       <TopBar
         validationValid
         validationErrors={[]}
-        onRun={() => undefined}
         queueCount={0}
         queueMode="manual"
         onQueueModeChange={() => undefined}
-        onToggleQueue={() => undefined}
         onDryRunPreviewChange={() => undefined}
       />,
     );

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Provider } from 'jotai';
 
 // The editor must not offer controls whose backend routes are gone: the HPC
@@ -43,13 +43,19 @@ describe('controls removed with their backend routes', () => {
 
   it('the rail has no HPC button and the Ctrl+5 binding is gone', async () => {
     const { default: LeftRail } = await import('../components/layout/LeftRail');
-    const { DEFAULT_KEYBINDINGS } = await import('../state/keybindings');
+    const { getKeybindingsSnapshot } = await import('../state/keybindings');
+    const { installTestCommands } = await import('./helpers/commands');
+    const commands = installTestCommands();
+    onTestFinished(commands.dispose);
 
-    render(<Provider><LeftRail active={null} onChange={() => undefined} /></Provider>);
+    render(<Provider><LeftRail active={null} /></Provider>);
 
     expect(screen.getByRole('button', { name: /^Workspace/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /HPC/i })).not.toBeInTheDocument();
-    expect(DEFAULT_KEYBINDINGS.some(binding => binding.id === 'rail.hpc')).toBe(false);
+    const bindings = getKeybindingsSnapshot();
+    expect(bindings.length).toBeGreaterThan(0);
+    expect(bindings.some(binding => binding.id === 'rail.hpc')).toBe(false);
+    expect(bindings.some(binding => binding.bindings.includes('Ctrl+5'))).toBe(false);
   });
 
   it('a stored shortcut override for the removed HPC command is ignored', async () => {
@@ -57,9 +63,16 @@ describe('controls removed with their backend routes', () => {
     try {
       vi.resetModules();
       const { getKeybindingsSnapshot } = await import('../state/keybindings');
-      const snapshot = getKeybindingsSnapshot();
-      expect(snapshot.some(binding => binding.id === 'rail.hpc')).toBe(false);
-      expect(snapshot.find(binding => binding.id === 'rail.nodes')?.binding).toBe('Ctrl+8');
+      const { installAppCommands } = await import('../commands/definitions');
+      const uninstall = installAppCommands();
+      try {
+        const snapshot = getKeybindingsSnapshot();
+        expect(snapshot.some(binding => binding.id === 'rail.hpc')).toBe(false);
+        expect(snapshot.some(binding => binding.bindings.includes('Ctrl+9'))).toBe(false);
+        expect(snapshot.find(binding => binding.id === 'rail.nodes')?.binding).toBe('Ctrl+8');
+      } finally {
+        uninstall();
+      }
     } finally {
       localStorage.removeItem('bionodulo.keybindings.v1');
       vi.resetModules();

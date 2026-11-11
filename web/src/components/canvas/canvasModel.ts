@@ -49,6 +49,10 @@ export interface WorkflowCanvasRef {
   screenToFlowPosition: (clientX: number, clientY: number) => { x: number; y: number };
   /** Wrap the current selection in a native group node. */
   createGroupFromSelection: () => void;
+  /** Dissolve every selected group, keeping its children. */
+  ungroupSelection: () => void;
+  /** Step out of the subgraph being viewed, one level. */
+  exitSubgraph: () => void;
   /** Topological auto-layout: lays out all nodes in horizontal columns based
    *  on dependency depth. */
   autoLayout: () => void;

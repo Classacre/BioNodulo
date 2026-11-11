@@ -5,6 +5,4 @@ export { Spinner } from './Spinner';
 export { Tooltip } from './Tooltip';
 
 export { alertDialog, confirmDialog, promptDialog } from '../../state/dialogs';
-export { toggleCommandPalette } from '../../state/commandPalette';
-export type { CommandItem } from '../../state/commandPalette';
 export { toast } from '../../state/notifications';
