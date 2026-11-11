@@ -1,6 +1,5 @@
-// Spanish locale. Mirrors en.ts structure 1:1 — missing translations fall
-// back to en at runtime via i18next's fallbackLng. To extend coverage, add
-// entries to web/scripts/es-overlay.ts and re-run the generator.
+// Spanish locale, edited by hand. It has the same keys as en.ts (npm run
+// lint:i18n checks that); i18next falls back to en for anything missing.
 const es = {
   boot: {
     loadingSettings: 'Cargando tus ajustes…',
