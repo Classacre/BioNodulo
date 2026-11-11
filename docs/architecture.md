@@ -8,8 +8,8 @@ separate `bionodulo-website` repository.
 
 | Path | Responsibility |
 | --- | --- |
-| `main.py` | Command-line options and Uvicorn startup |
-| `server.py` | FastAPI application, service lifecycle, routes and static frontend |
+| `main.py`, `bionodulo/cli.py` | `python main.py` runs the `bionodulo` command: options and Uvicorn startup |
+| `server.py` | `create_app()`: FastAPI application, service lifecycle, routes and static frontend |
 | `web/src/` | React/TypeScript editor, state and API clients |
 | `desktop/` | Tauri application and backend packaging |
 | `mcp/` | Separately packaged MCP server |

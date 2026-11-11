@@ -24,10 +24,7 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form, Q
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 from bionodulo.api.app_state import app_state, setting_literal
-from bionodulo.api.auth_dependencies import require_auth_payload as _require_auth_payload
-from bionodulo.api.collab_dependencies import require_workflow_role
 from bionodulo.api.gates import is_tunnel_request
-from bionodulo.collab.auth import COLLAB_GUEST_SCOPE
 from bionodulo.api.system_stats import router as system_stats_router
 from bionodulo.api.previews import router as previews_router
 from bionodulo.api.rate_limits import limiter
@@ -265,7 +262,13 @@ def _require_execute_permission(request: Request, workflow_id: str | None) -> di
     """
     if not _setting_bool(request, "bionodulo.collab.enabled", False):
         return None
-    payload = _require_auth_payload(request)
+    # Collaboration is off unless the user turns it on, and never on in the
+    # shared editor, so its auth stack loads only here.
+    from bionodulo.api.auth_dependencies import require_auth_payload
+    from bionodulo.api.collab_dependencies import require_workflow_role
+    from bionodulo.collab.auth import COLLAB_GUEST_SCOPE
+
+    payload = require_auth_payload(request)
     if payload.get("scope") == COLLAB_GUEST_SCOPE:
         raise HTTPException(status_code=403, detail="Collaboration guests cannot run workflows on this host")
     if workflow_id:
@@ -1543,9 +1546,9 @@ async def clear_cache(request: Request) -> dict[str, Any]:
 
 @router.get("/config/effective")
 async def get_effective_config(request: Request) -> dict[str, Any]:
-    """Get the effective configuration (settings merged with defaults)."""
+    """Get the effective configuration (settings merged with defaults), secrets masked."""
     settings = _get_settings(request)
-    return settings.as_effective_config()
+    return settings.effective_dump()
 
 
 # ---------------------------------------------------------------------------

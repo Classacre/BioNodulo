@@ -15,7 +15,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from bionodulo.core.paths import is_sensitive_workspace_path, safe_child, safe_segment
+from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, safe_child, safe_segment
 from bionodulo.environments.manifest import get_env_dir
 
 ENV_ID = "0123456789abcdef"
@@ -61,6 +61,29 @@ def test_safe_child_resolves_inside_root_and_rejects_symlink_escape(tmp_path: Pa
         pytest.skip("symlinks are not available to this user")
     with pytest.raises(ValueError):
         safe_child(root, "link")
+
+
+@pytest.mark.parametrize("raw", ["data/x.txt", "/data/x.txt", "//data/x.txt", "./data/../data/x.txt"])
+def test_ensure_within_reads_every_path_relative_to_the_root(tmp_path: Path, raw: str) -> None:
+    assert ensure_within(Path(raw), tmp_path) == (tmp_path / "data" / "x.txt").resolve()
+
+
+def test_ensure_within_reroots_an_absolute_posix_path(tmp_path: Path) -> None:
+    # Documented behaviour: an absolute POSIX path is not taken as is.
+    assert ensure_within(Path("/home/user/x"), tmp_path) == (tmp_path / "home" / "user" / "x").resolve()
+
+
+@pytest.mark.parametrize("raw", ["..", "../outside.txt", "data/../../outside.txt"])
+def test_ensure_within_refuses_traversal(tmp_path: Path, raw: str) -> None:
+    with pytest.raises(ValueError):
+        ensure_within(Path(raw), tmp_path / "root")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters exist only on Windows")
+def test_ensure_within_refuses_a_windows_drive_path(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        ensure_within(Path(tmp_path.drive + r"\Windows\win.ini"), tmp_path)
+    assert ensure_within(Path(r"\data\x.txt"), tmp_path) == (tmp_path / "data" / "x.txt").resolve()
 
 
 def test_get_env_dir_validates_the_id_but_keeps_a_linked_envs_root_unresolved(tmp_path: Path) -> None:

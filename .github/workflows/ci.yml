@@ -97,7 +97,7 @@ jobs:
           python -m pip install 'ruff==0.15.13' 'mypy==2.1.0'
 
       - name: Ruff lint
-        run: python -m ruff check bionodulo tests
+        run: python -m ruff check bionodulo tests server.py main.py
 
       # Fail if the error count grows; lower the baseline when it improves.
       - name: Mypy ratchet

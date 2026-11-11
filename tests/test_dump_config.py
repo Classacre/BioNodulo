@@ -51,7 +51,7 @@ def test_main_dump_effective_config_prints_json_without_server(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import main
+    from bionodulo import cli
 
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
     monkeypatch.setenv(
@@ -59,7 +59,7 @@ def test_main_dump_effective_config_prints_json_without_server(
         json.dumps({"provider": "super-secret-value"}),
     )
 
-    main.dump_effective_config()
+    cli.dump_effective_config()
 
     printed = json.loads(capsys.readouterr().out)
     assert printed["execution"]["on_interrupt"] == "manual"
@@ -68,19 +68,39 @@ def test_main_dump_effective_config_prints_json_without_server(
 
 
 def test_main_parses_dump_config_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    import main
+    from bionodulo import cli
 
     calls: list[str] = []
+    for name in ("BIONODULO_ROOT", "BIONODULO_HOST", "BIONODULO_PORT"):
+        monkeypatch.setenv(name, "")  # restored after the CLI exports its own
 
     def _fake_dump() -> None:
         calls.append("dumped")
 
-    monkeypatch.setattr(main, "dump_effective_config", _fake_dump)
+    monkeypatch.setattr(cli, "dump_effective_config", _fake_dump)
     monkeypatch.setattr(
         "sys.argv",
         ["main.py", "--dump-config", "--host", "0.0.0.0"],
     )
 
-    main.main()
+    cli.main()
 
     assert calls == ["dumped"]
+
+
+def test_effective_config_route_masks_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import server
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    monkeypatch.setenv("BIONODULO_API_SECRETS__PROVIDER", "super-secret-value")
+    monkeypatch.setenv("BIONODULO_EXECUTION__MAX_WORKERS", "2")
+
+    with TestClient(server.create_app()) as client:
+        body = client.get("/api/config/effective").json()
+
+    assert body["api_secrets"] == {"provider": "***"}
+    assert "super-secret-value" not in json.dumps(body)
+    assert body["execution"]["max_workers"] == 2
+    assert body["runs_dir"] == str(tmp_path.resolve() / "runs")

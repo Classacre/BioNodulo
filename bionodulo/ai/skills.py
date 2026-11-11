@@ -34,10 +34,14 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from bionodulo.ai.tools import ToolContext, ToolDefinition, ToolParameter, _workspace_root
+from bionodulo.ai.tool_types import ToolDefinition, ToolParameter
+from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
+
+if TYPE_CHECKING:
+    from bionodulo.ai.tools import ToolContext
 
 logger = logging.getLogger(__name__)
 

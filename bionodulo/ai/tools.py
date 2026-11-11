@@ -9,44 +9,20 @@ import logging
 import os
 import re
 import uuid
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
+from bionodulo.ai.research_tools import RESEARCH_TOOLS
+from bionodulo.ai.skills import SKILL_TOOLS
+from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
+from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
 from bionodulo.core.credentials import REDACTED, is_secret_key, redact_tree
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, safe_run_dir
 
 logger = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES_DIR = REPO_ROOT / "templates"
-
-
-@dataclass
-class ToolParameter:
-    """Schema for a single tool parameter."""
-
-    name: str
-    type: str
-    description: str
-    required: bool = True
-    default: Any = None
-
-
-@dataclass
-class ToolDefinition:
-    """Definition of a tool available to the AI."""
-
-    name: str
-    description: str
-    parameters: list[ToolParameter]
-    execute: Callable[..., Any] = field(repr=False)
-    mutates: bool = False
-    # An ``action`` tool has real side effects (runs a workflow, installs a
-    # dependency, writes a file) but does not produce a draft graph edit for
-    # confirmation. The autonomous agent loop may invoke these directly.
-    action: bool = False
 
 
 class ToolContext:
@@ -208,12 +184,6 @@ def _settings_dict(ctx: ToolContext) -> dict[str, Any]:
         except Exception:
             pass
     return {}
-
-
-def _workspace_root(ctx: ToolContext) -> Path:
-    settings = ctx.settings
-    project_root = getattr(settings, "project_root", None)
-    return Path(project_root) if project_root else REPO_ROOT
 
 
 def _template_files() -> list[Path]:
@@ -2114,18 +2084,10 @@ ALL_TOOLS: list[ToolDefinition] = [
 ]
 
 
-# Research tools (OpenAlex / PubMed / arXiv) live in their own module to keep
-# this file focused on workflow editing; they share the ToolDefinition schema
-# defined above, so the import sits at the bottom to avoid a circular import.
-from bionodulo.ai.research_tools import RESEARCH_TOOLS as _RESEARCH_TOOLS  # noqa: E402
-
-ALL_TOOLS = ALL_TOOLS + _RESEARCH_TOOLS
-
-# Skill packs (list/load/import + the optional feynman CLI bridge) live in
-# their own module for the same reason; same bottom-of-file import pattern.
-from bionodulo.ai.skills import SKILL_TOOLS as _SKILL_TOOLS  # noqa: E402
-
-ALL_TOOLS = ALL_TOOLS + _SKILL_TOOLS
+# Research tools (OpenAlex / PubMed / arXiv) and skill packs (list/load/import
+# plus the optional feynman CLI bridge) live in their own modules to keep this
+# file focused on workflow editing.
+ALL_TOOLS = ALL_TOOLS + RESEARCH_TOOLS + SKILL_TOOLS
 
 
 # These tools only inspect the request's graph, draft graph changes, read

@@ -1,4 +1,10 @@
-"""FastAPI app factory for BioNodulo v2."""
+"""FastAPI app factory for BioNodulo.
+
+``create_app()`` builds the app. Importing this module builds nothing: the
+module attribute ``app`` (``uvicorn server:app``) creates one app on first
+access, so ``uvicorn server:create_app --factory`` no longer pays for, or
+recovers runs into, a second app it then throws away.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from slowapi.extension import _rate_limit_exceeded_handler
+from starlette.types import Scope
 
 from bionodulo import __version__
 from bionodulo.api.rate_limits import RateLimitExceeded, SlowAPIMiddleware, limiter
@@ -28,16 +35,11 @@ from bionodulo.api.gates import (
     TunnelExposureGuard,
     configured_hosts,
 )
-from bionodulo.api.auth_routes import auth_router
-from bionodulo.api.collab_runtime_routes import collab_runtime_router
 from bionodulo.api.settings_routes import settings_router
 from bionodulo.api.system_stats import prime_cpu_percent
-from bionodulo.api.websocket import websocket_router
-from bionodulo.api.collab_routes import collab_api_router
-from bionodulo.collab.yjs_native_handler import stop_room_cache_cleanup, yjs_router
-from bionodulo.core.config import CloudSettings, Settings, SettingsManager
+from bionodulo.core.config import CloudSettings, Settings, SettingsManager, env_flag
 from bionodulo.core.events import EventHub
-from bionodulo.core.workspace import ensure_examples_link, ensure_workspace_root
+from bionodulo.core.workspace import ensure_examples_link, resolve_workspace_root
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
@@ -45,11 +47,6 @@ from bionodulo.nodes.registry import NodeRegistry
 
 logger = logging.getLogger(__name__)
 
-_SPA_API_PREFIXES = frozenset({
-    "object_info", "api", "workspace", "manager", "workflow",
-    "runs", "queue", "history", "config", "ai", "settings",
-    "hpc", "docs", "workflow_templates", "i18n",
-})
 _IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
@@ -103,23 +100,18 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
             except Exception:
                 tunnel_process.kill()
 
-        try:
-            await stop_room_cache_cleanup()
-        except Exception as exc:
-            logger.warning("Error stopping Yjs room cleanup: %s", exc)
+        if not app.state.cloud_settings.editor_mode:
+            from bionodulo.collab.yjs_native_handler import stop_room_cache_cleanup
+
+            try:
+                await stop_room_cache_cleanup()
+            except Exception as exc:
+                logger.warning("Error stopping Yjs room cleanup: %s", exc)
 
 
 def create_app() -> FastAPI:
-    # In shared-editor mode the process is stateless and may run on a read-only
-    # filesystem (AWS Lambda): skip workspace/examples setup entirely. Writable
-    # scratch (cache/runs) lives under BIONODULO_ROOT (point it at /tmp).
-    editor_mode = os.environ.get("BIONODULO_EDITOR_MODE", "").strip().lower() in (
-        "1", "true", "yes", "on",
-    )
-    project_dir = Path(__file__).resolve().parent
-    if not editor_mode:
-        workspace_root = ensure_workspace_root(project_dir)
-        ensure_examples_link(workspace_root, project_dir)
+    cloud_settings = CloudSettings.from_env()
+    editor_mode = cloud_settings.editor_mode
 
     app = FastAPI(
         title="BioNodulo",
@@ -129,10 +121,7 @@ def create_app() -> FastAPI:
     )
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-
-    cloud_settings = CloudSettings.from_env()
     app.state.cloud_settings = cloud_settings
-    editor_mode = cloud_settings.editor_mode
 
     # Request gates. Starlette runs the last-added middleware first, so a request
     # passes, outermost to innermost: HostGuard, OriginGuard, CORS,
@@ -152,10 +141,7 @@ def create_app() -> FastAPI:
             # FAIL-CLOSED: a shared, multi-tenant editor backend must never run
             # without its request gate. Refuse to boot rather than silently
             # serving the editing API ungated. Local dev can opt out explicitly.
-            allow_insecure = os.environ.get(
-                "BIONODULO_ALLOW_INSECURE_EDITOR", ""
-            ).strip().lower() in ("1", "true", "yes", "on")
-            if not allow_insecure:
+            if not env_flag("BIONODULO_ALLOW_INSECURE_EDITOR"):
                 raise RuntimeError(
                     "BIONODULO_EDITOR_MODE is set but BIONODULO_PROXY_SECRET is empty. "
                     "The shared editor backend refuses to run ungated. Set "
@@ -196,10 +182,9 @@ def create_app() -> FastAPI:
             "http://127.0.0.1:5173",
         ]
         cors_allow_credentials = True
-    loopback_env = os.environ.get("BIONODULO_CORS_ALLOW_LOOPBACK", "").strip().lower() in (
-        "1", "true", "yes", "on",
+    cors_allow_origin_regex = (
+        r"^http://(127\.0\.0\.1|localhost)(:\d+)?$" if env_flag("BIONODULO_CORS_ALLOW_LOOPBACK") else None
     )
-    cors_allow_origin_regex = r"^http://(127\.0\.0\.1|localhost)(:\d+)?$" if loopback_env else None
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -236,9 +221,15 @@ def create_app() -> FastAPI:
     if allowed_hosts is not None:
         app.add_middleware(HostGuard, static_hosts=allowed_hosts)
 
-    # Load settings
-    settings = Settings.from_env()
+    # In shared-editor mode the process is stateless and may run on a read-only
+    # filesystem (AWS Lambda): its workspace is writable scratch under
+    # BIONODULO_ROOT (point it at /tmp), and the examples are not linked in.
+    project_dir = Path(__file__).resolve().parent
+    workspace_root = resolve_workspace_root(project_dir)
+    settings = Settings.from_env(workspace_root)
     settings.ensure_directories()
+    if not editor_mode:
+        ensure_examples_link(workspace_root, project_dir)
 
     # Node registry. In shared-editor mode we load BUILTINS ONLY — never load
     # arbitrary custom node code into the shared multi-tenant process.
@@ -329,7 +320,7 @@ def create_app() -> FastAPI:
 
         # Durable run store so the queue survives restarts.
         try:
-            run_store: RunStore | None = RunStore(settings.project_root / "runs" / "runs.db")
+            run_store: RunStore | None = RunStore(settings.runs_dir / "runs.db")
         except Exception:
             logger.exception("Failed to open run store; running without persistence")
             run_store = None
@@ -362,15 +353,24 @@ def create_app() -> FastAPI:
         app.state.collab_tunnel_provider = None
         app.state.collab_tunnel_url = None
 
-    # Include routers
     app.include_router(router, prefix="/api")
     app.include_router(settings_router, prefix="/api")
     app.include_router(ai_router, prefix="/api")
-    app.include_router(auth_router, prefix="/api")
-    app.include_router(collab_runtime_router, prefix="/api")
-    app.include_router(collab_api_router, prefix="/api")
-    app.include_router(websocket_router)
-    app.include_router(yjs_router)
+    if not editor_mode:
+        # EditorLockdownMiddleware refuses every one of these routes and every
+        # WebSocket in editor mode, so the shared editor never loads the
+        # collaboration stack (sqlalchemy, pycrdt, casbin) at all.
+        from bionodulo.api.auth_routes import auth_router
+        from bionodulo.api.collab_routes import collab_api_router
+        from bionodulo.api.collab_runtime_routes import collab_runtime_router
+        from bionodulo.api.websocket import websocket_router
+        from bionodulo.collab.yjs_native_handler import yjs_router
+
+        app.include_router(auth_router, prefix="/api")
+        app.include_router(collab_runtime_router, prefix="/api")
+        app.include_router(collab_api_router, prefix="/api")
+        app.include_router(websocket_router)
+        app.include_router(yjs_router)
 
     # Static files (frontend)
     web_dist = Path(__file__).parent / "web" / "dist"
@@ -381,11 +381,13 @@ def create_app() -> FastAPI:
         if web_assets.exists():
             app.mount("/assets", ImmutableStaticFiles(directory=web_assets), name="assets")
 
+        dist_root = web_dist.resolve()
+
         @app.get("/{path:path}")
         async def serve_spa(request: Request, path: str) -> Response:
-            # API paths should be handled by routers above
-            if any(path.startswith(p) or path.startswith(p + "/") for p in _SPA_API_PREFIXES):
-                # Let the router handle it
+            # Every router is mounted under /api or /ws, so a path there that
+            # reached this catch-all matched no route.
+            if path in ("api", "ws") or path.startswith(("api/", "ws/")):
                 raise HTTPException(status_code=404, detail="Not found")
             if path == "assets" or path.startswith("assets/"):
                 raise HTTPException(
@@ -398,6 +400,13 @@ def create_app() -> FastAPI:
                     "Run 'cd web && npm run build' before starting BioNodulo.",
                     status_code=503,
                 )
+            if "/" not in path and path != "index.html":
+                # Files Vite copies to the top of web/dist, such as
+                # favicon.svg. The parent check also refuses a name like
+                # "..\\server.py", which Windows reads as a path.
+                candidate = web_dist / path
+                if candidate.is_file() and candidate.resolve().parent == dist_root:
+                    return FileResponse(candidate)
             if frontend_build_complete:
                 # The shell names the current hashed asset files, so it must
                 # always be revalidated while those assets are cached forever.
@@ -407,5 +416,11 @@ def create_app() -> FastAPI:
     return app
 
 
-# For uvicorn factory pattern
-app = create_app()
+def __getattr__(name: str) -> Any:
+    # ``uvicorn server:app`` (the website's editor image) reads this attribute.
+    # Build that one app on first access and keep it, instead of at import.
+    if name == "app":
+        application = create_app()
+        globals()["app"] = application
+        return application
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

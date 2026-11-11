@@ -14,6 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.workspace import resolve_workspace_root
+
 # One path segment chosen by a request: a package, environment or template
 # name. No separators, no leading dot (so never "." or ".."), bounded length.
 _SAFE_SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -33,8 +35,14 @@ def ensure_within(path: Path, root: Path) -> Path:
     Resolves both paths absolutely and raises ValueError if the
     target path attempts to escape the root directory (path traversal).
 
+    *path* is always taken relative to *root*. Leading separators are
+    dropped, so the workspace path ``/data/x`` names ``<root>/data/x`` on
+    every platform, and an absolute POSIX path such as ``/home/u/ws/x`` is
+    NOT taken as is: it becomes ``<root>/home/u/ws/x``. Pass paths relative to
+    *root*. A Windows path with a drive letter leaves *root* and is refused.
+
     Args:
-        path: The path to validate and resolve.
+        path: The path to validate and resolve, relative to root.
         root: The root directory that must contain path.
 
     Returns:
@@ -44,10 +52,7 @@ def ensure_within(path: Path, root: Path) -> Path:
         ValueError: If the path is outside the root directory.
     """
     resolved_root = root.resolve()
-    # Strip leading slash so absolute-looking paths are treated as relative to root
-    path_str = str(path)
-    if path_str.startswith('/'):
-        path_str = path_str[1:]
+    path_str = str(path).lstrip("/" + os.sep)
     resolved_path = (resolved_root / path_str).resolve()
 
     # Check path containment
@@ -96,9 +101,9 @@ def workspace_secret_files(settings: Any, root: Path | None = None) -> set[Path]
     configured = os.environ.get("BIONODULO_CONFIG", "").strip()
     if configured:
         candidates.append(Path(configured))
-    # Settings.from_env looks for the config file in BIONODULO_ROOT (or the
-    # working directory) before a config may move project_root elsewhere.
-    config_roots = {workspace, Path(os.environ.get("BIONODULO_ROOT") or Path.cwd())}
+    # Settings.from_env looks for the config file in the workspace root before
+    # a config may move project_root elsewhere.
+    config_roots = {workspace, resolve_workspace_root()}
     for config_root in config_roots:
         candidates.extend(config_root / name for name in _CONFIG_FILE_NAMES)
     resolved: set[Path] = set()
