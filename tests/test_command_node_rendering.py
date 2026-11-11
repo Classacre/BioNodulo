@@ -77,6 +77,15 @@ def test_unsupported_namespaced_placeholder_fails_loudly() -> None:
         node.render_command({"reads": ["a.fq"]})
 
 
+def test_bare_indexed_placeholder_of_a_set_input_fails_loudly() -> None:
+    node = _template("tool", "--first={reads[0]}")
+
+    with pytest.raises(NodeConfigError, match=r"unsupported command placeholder '\{reads\[0\]\}'"):
+        node.render_command({"reads": ["a.fq", "b.fq"]})
+    # Without such an input the braces are command text, e.g. a regex.
+    assert node.render_command({}) == ["tool", "--first={reads[0]}"]
+
+
 def test_braces_that_name_no_input_stay_literal_command_text() -> None:
     node = _template("awk", "{print}", "{print $1}", "${HOME}/x", "{inputs.name}")
 

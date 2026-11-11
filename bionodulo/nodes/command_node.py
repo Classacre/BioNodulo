@@ -67,6 +67,7 @@ class NodeConfigError(ValueError):
 
 # ``{output}``, ``{inputs.NAME}``, ``{params.NAME}`` or a bare ``{NAME}``.
 _PLACEHOLDER_RE = re.compile(r"\{(?:(inputs|params)\.)?([^{}\s]+)\}")
+_INDEXED_RE = re.compile(r"(\w+)\[\d+\]")
 
 
 def _placeholder_value(match: re.Match[str], inputs: dict[str, Any]) -> tuple[bool, Any]:
@@ -78,6 +79,11 @@ def _placeholder_value(match: re.Match[str], inputs: dict[str, Any]) -> tuple[bo
         # Bare braces that name no set input belong to the command itself,
         # e.g. awk '{print}' or a shell ${VAR}.
         value = inputs.get(name)
+        # Indexing (``{reads[0]}``) is not template syntax; left literal it would
+        # reach the tool as a bogus argument instead of failing here.
+        indexed = _INDEXED_RE.fullmatch(name)
+        if value is None and indexed is not None and inputs.get(indexed.group(1)) is not None:
+            raise NodeConfigError(f"unsupported command placeholder {match.group(0)!r}")
         return value is not None, value
     if not name.isidentifier():
         raise NodeConfigError(f"unsupported command placeholder {match.group(0)!r}")
