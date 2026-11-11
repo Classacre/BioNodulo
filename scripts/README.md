@@ -24,7 +24,7 @@ output directory before running it.
 | Curate registry links and inferred contracts | `link_biotools.py`, `infer_contracts.py`, `acquire_typed_cwl_links.py` | Research and curation tools; inspect their inputs before writing evidence. |
 | Generate and verify registry toolbox | `generate_registry_toolbox.py`, `verify_registry_toolbox.py`, `probe_registry_toolbox_api.py` | See [generated toolbox guide](../docs/GENERATED_REGISTRY_TOOLBOX.md). |
 | Build or check the typed catalog | `build_catalog_ledger.py`, `compile_catalog.py`, `audit_generated_catalog.py` | Catalog generation and validation. |
-| Refresh node discovery files | `gen_node_index.py`, `export_capabilities.py` | Called by `make catalog`. |
+| Refresh node discovery files | `gen_node_index.py` | Called by `make catalog`. |
 | Check node and environment conformance | `node_linter.py`, `smoke_harness.py`, `audit_template_environment_locks.py`, `solve_env_lock.py`, `solve_macos_locks.py` | The smoke harness and lock solvers may invoke external tools. |
 | Refresh template layout and thumbnails | `python scripts/relayout_templates.py --dry-run` then `python scripts/relayout_templates.py <template.json>` | The second command writes the template JSON and its PNG thumbnail. |
 | Check source and migration evidence | `node_migration_ledger_validation.py`, `audit_oci_reference_coverage.py`, `run_oci_ucsc_oracle.py` | `node_source_identity.py` and `oci_twobit_oracle.py` are support modules for these checks. |
