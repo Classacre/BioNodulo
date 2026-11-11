@@ -339,7 +339,10 @@ def test_directory_inputs_cannot_carry_the_settings_file(workspace_client: tuple
     for route in ("/api/workspace/cloud-directory-info", "/api/workspace/cloud-directory-archive"):
         assert client.post(route, json={"path": "."}).status_code == 403
     assert client.post("/api/workspace/cloud-directory-info", json={"path": ".git"}).status_code == 403
-    assert client.post("/api/workspace/cloud-directory-info", json={"path": "data"}).status_code == 200
+    hidden = client.post("/api/workspace/cloud-directory-info", json={"path": "data"})
+    assert hidden.status_code == 403
+    assert hidden.json()["detail"] == "Directory contains a protected file: .cache"
+    assert client.post("/api/workspace/cloud-directory-info", json={"path": "envs"}).status_code == 200
 
 
 def test_ordinary_workspace_files_are_still_served(workspace_client: tuple[TestClient, Path]) -> None:
