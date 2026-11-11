@@ -72,4 +72,22 @@ describe('frontend redaction helpers', () => {
       expect(redacted[name], name).toBe('***');
     }
   });
+
+  it('masks plural secret names too, still keeping words that merely end like one', () => {
+    const plurals = [
+      'credentials', 'aws_credentials', 'api_keys', 'apiKeys', 'access_tokens', 'refreshTokens',
+      'GITHUB_TOKENS', 'tokens', 'passwords', 'secrets', 'ssh_keys', 'openaiApiKeys', 'clientSecrets',
+    ];
+    const visible = { keyword: 'BRCA1', keywords: ['tumour'], monkey: 'macaque', monkeys: 3, oauth_flow: 'device' };
+    const redacted = redactSecrets({
+      ...Object.fromEntries(plurals.map(name => [name, `hidden-${name}`])),
+      ...visible,
+    }) as Record<string, unknown>;
+
+    for (const name of plurals) {
+      expect(redacted[name], name).toBe('***');
+    }
+    expect(redacted).toMatchObject(visible);
+    expect(JSON.stringify(redacted)).not.toContain('hidden-');
+  });
 });

@@ -1,7 +1,8 @@
 const REDACTED = '***';
 
-// The same rule as the backend's is_secret_key (bionodulo/core/credentials.py):
-// whole name parts, not substrings, so "keyword" or "monkey" stay visible.
+// The backend's is_secret_key rule (bionodulo/core/credentials.py) plus plurals:
+// whole name parts, not substrings, so "keyword" or "monkey" stay visible,
+// while "api_keys", "credentials" or "refreshTokens" are still masked.
 const SECRET_KEY_PARTS = new Set([
   'apikey',
   'api_key',
@@ -28,8 +29,12 @@ function isSecretKey(key: unknown): boolean {
   const normalized = text.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   const compact = normalized.replace(/_/g, '');
   if (SECRET_KEY_PARTS.has(normalized) || SECRET_KEY_PARTS.has(compact)) return true;
-  if (SECRET_KEY_SUFFIXES.some(suffix => compact.endsWith(suffix))) return true;
-  return normalized.split('_').some(part => SECRET_KEY_PARTS.has(part));
+  if (SECRET_KEY_SUFFIXES.some(suffix => compact.endsWith(suffix) || compact.endsWith(`${suffix}s`))) return true;
+  return normalized.split('_').some(part => isSecretPart(part));
+}
+
+function isSecretPart(part: string): boolean {
+  return SECRET_KEY_PARTS.has(part) || (part.endsWith('s') && SECRET_KEY_PARTS.has(part.slice(0, -1)));
 }
 
 export function redactSecrets(value: unknown, parentKey: unknown = ''): unknown {

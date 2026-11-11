@@ -163,8 +163,10 @@
             }
             if (label && status) status.textContent = label;
           },
+          // Also clears the failure state: an interface that arrives after the
+          // safety-net timeout gave up must not stay hidden behind it.
           done: function () {
-            if (!el || failed || el.classList.contains('bn-boot-hide')) return;
+            if (!el || el.classList.contains('bn-boot-hide')) return;
             this.setProgress(100);
             el.classList.add('bn-boot-hide');
             window.setTimeout(function () {
