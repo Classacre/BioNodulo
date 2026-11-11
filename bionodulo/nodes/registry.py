@@ -5,6 +5,7 @@ Supports built-in nodes and custom nodes from external directories.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.util
 import inspect
@@ -14,7 +15,10 @@ import os
 import pkgutil
 import re
 import sys
+import threading
+import weakref
 from pathlib import Path
+from types import ModuleType
 from typing import Any, ClassVar, Iterator, Optional, Type
 
 from bionodulo.nodes.base import BaseNode
@@ -58,6 +62,81 @@ def _load_builtin_metadata() -> dict[str, Any]:
     return _BUILTIN_METADATA_CACHE
 
 
+# Every module the custom-node loader has executed, in any registry. A
+# directory package keeps its bare name in sys.modules, so on reload it may
+# replace an earlier custom copy of itself, but never a module that Python or
+# an installed distribution provides.
+_CUSTOM_LOADED_MODULES: weakref.WeakSet[ModuleType] = weakref.WeakSet()
+
+
+def _is_within(path: str | Path, root: str | Path) -> bool:
+    try:
+        resolved = os.path.normcase(str(Path(path).resolve()))
+    except (OSError, RuntimeError):
+        return False
+    base = os.path.normcase(str(Path(root).resolve()))
+    return resolved == base or resolved.startswith(base.rstrip(os.sep) + os.sep)
+
+
+def _drop_modules(name: str, module: ModuleType | None, owner_dir: str | Path) -> None:
+    """Remove ``module`` from sys.modules, with the submodules it imported.
+
+    The entry under ``name`` is removed only while it is still ``module``: a
+    later load may already have put a different module under the same name.
+    Submodules are matched by location, so nothing outside ``owner_dir`` goes.
+    """
+    if module is not None and sys.modules.get(name) is module:
+        sys.modules.pop(name, None)
+    prefix = f"{name}."
+    # list() copies the keys in one step, so a concurrent import elsewhere
+    # cannot change the dict while it is being scanned.
+    for key in list(sys.modules):
+        if not key.startswith(prefix):
+            continue
+        sub_file = getattr(sys.modules.get(key), "__file__", None)
+        if sub_file and _is_within(sub_file, owner_dir):
+            sys.modules.pop(key, None)
+
+
+def _package_name_conflict(name: str, custom_root: str) -> str | None:
+    """Explain why a bare-named custom package would shadow another module.
+
+    Returns None when ``name`` is free to use. Directory packages keep their
+    own top-level name because they absolute-import themselves, so the name
+    must not belong to the standard library or to anything importable from
+    outside the custom-node root.
+    """
+    top = name.partition(".")[0]
+    if top in sys.stdlib_module_names or top in sys.builtin_module_names:
+        return f"its name shadows the standard-library module '{top}'"
+    for candidate in dict.fromkeys((top, name)):
+        if candidate not in sys.modules:
+            continue
+        existing = sys.modules.get(candidate)
+        if existing is not None and existing in _CUSTOM_LOADED_MODULES:
+            continue
+        origin = getattr(existing, "__file__", None) or "the running application"
+        return f"its name shadows the already imported module '{candidate}' ({origin})"
+    if top in sys.modules:
+        return None
+    try:
+        spec = importlib.util.find_spec(top)
+    except Exception as exc:  # noqa: BLE001 - an import hook may raise anything
+        return f"its name could not be checked against installed modules ({type(exc).__name__}: {exc})"
+    if spec is None:
+        return None
+    if spec.origin is None:
+        # A namespace portion is just a directory on sys.path (often the
+        # working directory). Treating it as a module would make the result
+        # depend on where the app was started.
+        return None
+    if not spec.has_location:
+        return f"its name shadows the built-in module '{top}'"
+    if _is_within(spec.origin, custom_root):
+        return None
+    return f"its name shadows the installed module '{top}' ({spec.origin})"
+
+
 class NodeRegistry:
     """Central registry for all node classes in BioNodulo.
 
@@ -80,6 +159,9 @@ class NodeRegistry:
         str,
         list[tuple[Type[BaseNode], dict[str, Any] | None, str | None]],
     ]
+    _custom_node_modules: dict[str, dict[str, ModuleType]]
+    _lock: threading.RLock
+    _custom_load_lock: threading.Lock
 
     def __new__(cls) -> NodeRegistry:
         if cls._instance is None:
@@ -113,6 +195,13 @@ class NodeRegistry:
         registry._custom_node_sources = {}
         registry._custom_node_roots = {}
         registry._custom_node_shadows = {}
+        # Modules executed per custom root, so a reload can release them.
+        registry._custom_node_modules = {}
+        # Custom nodes are reloaded in a worker thread while the event loop
+        # serves object_info(); _lock guards the node tables, and the load
+        # lock keeps two reloads from interleaving their sys.modules updates.
+        registry._lock = threading.RLock()
+        registry._custom_load_lock = threading.Lock()
         # Lazy-load index (§44). Loaded once; empty dict disables the lazy path.
         registry._node_index = _load_node_index()
         registry._index_exhausted = False
@@ -172,13 +261,14 @@ class NodeRegistry:
         # Validate every entry against a temporary registry before mutating the
         # live registry, so one invalid/colliding candidate cannot partly load.
         staging = self.create_isolated()
-        staging._nodes = dict(self._nodes)
+        staging._nodes = self.all()
         for spec in specs:
             parsed = NodeSpec.model_validate_json(json.dumps(spec))
             staging.register_cwl_spec(parsed, allow_unverified=allow_unverified)
-        added = {key: value for key, value in staging._nodes.items() if key not in self._nodes}
-        self._nodes.update(added)
-        self._object_info_cache = None
+        with self._lock:
+            added = {key: value for key, value in staging._nodes.items() if key not in self._nodes}
+            self._nodes.update(added)
+            self._object_info_cache = None
         logger.info("Loaded %d declarative CWL nodes from %s", len(added), source)
         return len(added)
 
@@ -198,6 +288,12 @@ class NodeRegistry:
         Raises:
             ValueError: If NODE_ID is missing or already registered.
         """
+        self._check_registrable(node_class)
+        with self._lock:
+            self._register_unlocked(node_class, custom_node_package, custom_node_source)
+
+    @staticmethod
+    def _check_registrable(node_class: Type[BaseNode]) -> None:
         node_id = node_class.NODE_ID
         if not node_id:
             raise ValueError(f"Node class {node_class.__name__} missing NODE_ID")
@@ -206,6 +302,15 @@ class NodeRegistry:
         validate_metadata_contract = getattr(node_class, "validate_metadata_contract", None)
         if callable(validate_metadata_contract):
             validate_metadata_contract()
+
+    def _register_unlocked(
+        self,
+        node_class: Type[BaseNode],
+        custom_node_package: dict[str, Any] | None,
+        custom_node_source: str | None,
+    ) -> None:
+        """Record an already validated class; the caller holds ``_lock``."""
+        node_id = node_class.NODE_ID
         if node_id in self._nodes:
             logger.warning("Overwriting registered node: %s", node_id)
         previous_node = self._nodes.get(node_id)
@@ -252,11 +357,13 @@ class NodeRegistry:
         Returns:
             The node class or None if not found (even after a lazy attempt).
         """
-        node = self._nodes.get(node_id)
+        with self._lock:
+            node = self._nodes.get(node_id)
         if node is not None:
             return node
         if self._lazy_import(node_id):
-            return self._nodes.get(node_id)
+            with self._lock:
+                return self._nodes.get(node_id)
         if node_id.startswith("biotools_"):
             from bionodulo.nodes.registry_catalog import RegistryCatalog, bind_registry_definition
 
@@ -264,9 +371,11 @@ class NodeRegistry:
             if definition is not None:
                 # Reserved definitions come only from the verified packaged catalog.
                 # Public registration must never let a custom adapter shadow them.
-                self._nodes[node_id] = bind_registry_definition(definition)
-                self._object_info_cache = None
-                return self._nodes[node_id]
+                bound = bind_registry_definition(definition)
+                with self._lock:
+                    self._nodes[node_id] = bound
+                    self._object_info_cache = None
+                return bound
         return None
 
     def _lazy_import(self, node_id: str) -> bool:
@@ -299,11 +408,13 @@ class NodeRegistry:
         Returns:
             True if the node is registered or resolvable via the lazy index.
         """
-        if node_id in self._nodes:
-            return True
+        with self._lock:
+            if node_id in self._nodes:
+                return True
         if node_id in self._node_index:
             self._lazy_import(node_id)
-            return node_id in self._nodes
+            with self._lock:
+                return node_id in self._nodes
         return self.get(node_id) is not None if node_id.startswith("biotools_") else False
 
     def all(self) -> dict[str, Type[BaseNode]]:
@@ -312,7 +423,8 @@ class NodeRegistry:
         Returns:
             Dictionary mapping node IDs to node classes.
         """
-        return dict(self._nodes)
+        with self._lock:
+            return dict(self._nodes)
 
     def object_info(self, node_id: str | None = None) -> dict[str, Any]:
         """Return node metadata for the frontend registry.
@@ -327,23 +439,28 @@ class NodeRegistry:
             node_class = self.get(node_id)
             if node_class is None:
                 return {}
-            return _to_node_info(
-                node_class,
-                self._custom_node_packages.get(node_id),
-            )
+            with self._lock:
+                package = self._custom_node_packages.get(node_id)
+            return _to_node_info(node_class, package)
 
-        if self._object_info_cache is None:
-            # §44: serve builtin metadata from the prebuilt manifest (no need to
-            # import 943→10k node CLASSES just to render the palette). Overlay
-            # metadata for anything actually loaded (custom nodes, or builtins a
-            # worker lazily imported), so live state always wins over the static
-            # snapshot. When the manifest is absent (dev tree without it), fall
-            # back to computing from whatever's registered.
-            merged: dict[str, Any] = dict(_load_builtin_metadata())
-            for nid, nc in self._nodes.items():
-                merged[nid] = _to_node_info(nc, self._custom_node_packages.get(nid))
-            self._object_info_cache = {k: merged[k] for k in sorted(merged)}
-        return self._object_info_cache
+        # The cached dict is never mutated, only replaced, and every change to
+        # the node tables resets it under the lock, so a hit needs no lock.
+        cached = self._object_info_cache
+        if cached is not None:
+            return cached
+        with self._lock:
+            if self._object_info_cache is None:
+                # §44: serve builtin metadata from the prebuilt manifest (no need to
+                # import 943→10k node CLASSES just to render the palette). Overlay
+                # metadata for anything actually loaded (custom nodes, or builtins a
+                # worker lazily imported), so live state always wins over the static
+                # snapshot. When the manifest is absent (dev tree without it), fall
+                # back to computing from whatever's registered.
+                merged: dict[str, Any] = dict(_load_builtin_metadata())
+                for nid, nc in self._nodes.items():
+                    merged[nid] = _to_node_info(nc, self._custom_node_packages.get(nid))
+                self._object_info_cache = {k: merged[k] for k in sorted(merged)}
+            return self._object_info_cache
 
     # ── Discovery ────────────────────────────────────────────────────
 
@@ -388,12 +505,17 @@ class NodeRegistry:
                 self.import_errors[full_name] = f"{type(exc).__name__}: {exc}"
                 logger.warning("Failed to load builtin module %s: %s", full_name, exc)
 
-        if strict and self.import_errors:
+        builtin_errors = {
+            module: reason
+            for module, reason in self.import_errors.items()
+            if module.startswith("bionodulo.nodes.builtin.")
+        }
+        if strict and builtin_errors:
             details = "\n  ".join(
-                f"{module}: {reason}" for module, reason in sorted(self.import_errors.items())
+                f"{module}: {reason}" for module, reason in sorted(builtin_errors.items())
             )
             raise RuntimeError(
-                f"Failed to import {len(self.import_errors)} builtin node module(s):\n  {details}"
+                f"Failed to import {len(builtin_errors)} builtin node module(s):\n  {details}"
             )
 
         logger.info("Loaded %d nodes from builtin modules", count)
@@ -403,7 +525,15 @@ class NodeRegistry:
         """Dynamically load custom nodes from a directory.
 
         Scans the directory for Python files and packages that define
-        BaseNode subclasses and registers them.
+        BaseNode subclasses and registers them. The new node set is built
+        without touching the registered one and swapped in under the lock,
+        so readers on other threads see either the old set or the new one.
+
+        Single files load under a namespaced module name and can never
+        replace another module. Directory packages keep their own name,
+        because they import themselves absolutely, and are refused when that
+        name already belongs to the standard library or an installed module;
+        the refusal is recorded in ``import_errors`` under the package path.
 
         Args:
             custom_nodes_dir: Path to the custom_nodes directory.
@@ -413,47 +543,98 @@ class NodeRegistry:
         """
         custom_path = Path(custom_nodes_dir)
         custom_root = str(custom_path.resolve())
-        self._clear_custom_node_root(custom_root)
-        if not custom_path.exists():
-            logger.info("Custom nodes directory does not exist: %s", custom_path)
-            return 0
+        staged: list[tuple[Type[BaseNode], dict[str, Any] | None]] = []
+        refusals: dict[str, str] = {}
 
-        count = 0
-        before_custom = set(self._nodes.keys())
-        sys.path.insert(0, str(custom_path.parent))
+        with self._custom_load_lock:
+            # The previous modules leave sys.modules before anything is
+            # executed again, so a reloaded package re-imports its submodules
+            # instead of picking up the stale copies.
+            self._release_custom_modules(custom_root)
+            if custom_path.exists():
+                for entry in sorted(custom_path.iterdir()):
+                    if entry.name.startswith("_") or entry.name.endswith(".pyc"):
+                        continue
+                    try:
+                        self._stage_custom_entry(entry, custom_root, staged, refusals)
+                    except Exception as exc:
+                        logger.warning("Failed to load custom node %s: %s", entry.name, exc)
+            else:
+                logger.info("Custom nodes directory does not exist: %s", custom_path)
 
-        for entry in sorted(custom_path.iterdir()):
-            if entry.name.startswith("_") or entry.name.endswith(".pyc"):
-                continue
+            with self._lock:
+                self._clear_custom_node_root(custom_root)
+                for node_class, package in staged:
+                    self._register_unlocked(node_class, package, custom_root)
+                root_prefix = custom_root.rstrip(os.sep) + os.sep
+                # load_builtin_nodes() may update import_errors from another
+                # thread, so scan a copy of the keys.
+                for key in [key for key in list(self.import_errors) if key.startswith(root_prefix)]:
+                    self.import_errors.pop(key, None)
+                self.import_errors.update(refusals)
 
-            try:
-                if entry.is_file() and entry.suffix == ".py":
-                    module = self._load_module_from_path(entry.stem, entry)
-                    if module:
-                        count += self.register_from_module(module, custom_node_source=custom_root)
-                elif entry.is_dir() and (entry / "bionodulo.toml").exists():
-                    count += self._load_manifest_package(entry, custom_node_source=custom_root)
-                elif entry.is_dir() and (entry / "__init__.py").exists():
-                    module = self._load_module_from_path(entry.name, entry / "__init__.py")
-                    if module:
-                        count += self.register_from_module(module, custom_node_source=custom_root)
-            except Exception as exc:
-                logger.warning("Failed to load custom node %s: %s", entry.name, exc)
-
-        # Validate custom nodes have GIT_URL
-        for node_id, node_class in self._nodes.items():
-            if node_id in before_custom:
-                continue
+        for node_class, _package in staged:
             if not node_class.GIT_URL:
                 logger.warning(
                     "Custom node '%s' (%s) is missing GIT_URL. "
                     "All custom nodes should declare a git repository for dependency resolution.",
-                    node_id,
+                    node_class.NODE_ID,
                     node_class.__name__,
                 )
 
-        logger.info("Loaded %d nodes from custom_nodes", count)
-        return count
+        logger.info("Loaded %d nodes from custom_nodes", len(staged))
+        return len(staged)
+
+    def _stage_custom_entry(
+        self,
+        entry: Path,
+        custom_root: str,
+        staged: list[tuple[Type[BaseNode], dict[str, Any] | None]],
+        refusals: dict[str, str],
+    ) -> None:
+        """Import one custom-node file or package and append its node classes."""
+        if entry.is_file() and entry.suffix == ".py":
+            module_name = self._module_name_for_entrypoint(custom_root, entry.stem)
+            module = self._load_custom_module(module_name, entry, custom_root)
+            if module:
+                self._stage_node_classes(module, None, staged)
+        elif entry.is_dir() and (entry / "bionodulo.toml").exists():
+            self._stage_manifest_package(entry, custom_root, staged)
+        elif entry.is_dir() and (entry / "__init__.py").exists():
+            conflict = _package_name_conflict(entry.name, custom_root)
+            if conflict is not None:
+                message = (
+                    f"Custom node package '{entry.name}' was not loaded: {conflict}. "
+                    "Rename the package directory to load it."
+                )
+                refusals[str(Path(custom_root) / entry.name)] = message
+                logger.warning(message)
+                return
+            module = self._load_custom_module(entry.name, entry / "__init__.py", custom_root)
+            if module:
+                self._stage_node_classes(module, None, staged)
+
+    def _stage_node_classes(
+        self,
+        module: ModuleType,
+        package: dict[str, Any] | None,
+        staged: list[tuple[Type[BaseNode], dict[str, Any] | None]],
+    ) -> None:
+        for node_class in _node_classes_in(module):
+            self._check_registrable(node_class)
+            staged.append((node_class, package))
+
+    def _load_custom_module(self, name: str, path: Path, custom_root: str) -> ModuleType | None:
+        module = self._load_module_from_path(name, path)
+        if module is not None:
+            self._custom_node_modules.setdefault(custom_root, {})[name] = module
+            _CUSTOM_LOADED_MODULES.add(module)
+        return module
+
+    def _release_custom_modules(self, custom_root: str) -> None:
+        """Drop every module previously executed from one custom-node root."""
+        for name, module in self._custom_node_modules.pop(custom_root, {}).items():
+            _drop_modules(name, module, custom_root)
 
     def _clear_custom_node_root(self, custom_root: str) -> None:
         """Remove nodes previously loaded from one custom node root."""
@@ -484,7 +665,12 @@ class NodeRegistry:
                 self._custom_node_sources.pop(node_id, None)
         self._object_info_cache = None
 
-    def _load_manifest_package(self, package_dir: Path, custom_node_source: str) -> int:
+    def _stage_manifest_package(
+        self,
+        package_dir: Path,
+        custom_root: str,
+        staged: list[tuple[Type[BaseNode], dict[str, Any] | None]],
+    ) -> None:
         """Load modules declared by a custom node package manifest."""
         try:
             from bionodulo.manager.custom_nodes import load_package_manifest
@@ -492,9 +678,8 @@ class NodeRegistry:
             manifest = load_package_manifest(package_dir)
         except Exception as exc:
             logger.warning("Failed to load custom node package manifest %s: %s", package_dir, exc)
-            return 0
+            return
 
-        count = 0
         entrypoints = manifest.entrypoints or ["__init__"]
         for entrypoint in entrypoints:
             module_path = self._entrypoint_path(package_dir, entrypoint)
@@ -505,8 +690,8 @@ class NodeRegistry:
                     entrypoint,
                 )
                 continue
-            module_name = self._module_name_for_entrypoint(package_dir.name, entrypoint)
-            module = self._load_module_from_path(module_name, module_path)
+            module_name = self._module_name_for_entrypoint(custom_root, package_dir.name, entrypoint)
+            module = self._load_custom_module(module_name, module_path, custom_root)
             if module:
                 package_info = {
                     "name": manifest.name,
@@ -517,12 +702,7 @@ class NodeRegistry:
                     "requirements": list(manifest.requirements),
                     "manifest_present": manifest.manifest_present,
                 }
-                count += self.register_from_module(
-                    module,
-                    custom_node_package=package_info,
-                    custom_node_source=custom_node_source,
-                )
-        return count
+                self._stage_node_classes(module, package_info, staged)
 
     @staticmethod
     def _entrypoint_path(package_dir: Path, entrypoint: str) -> Path | None:
@@ -550,8 +730,17 @@ class NodeRegistry:
         return None
 
     @staticmethod
-    def _module_name_for_entrypoint(package_name: str, entrypoint: str) -> str:
-        raw = f"bionodulo_custom_{package_name}_{entrypoint}"
+    def _module_name_for_entrypoint(custom_root: str, package_name: str, entrypoint: str = "") -> str:
+        """Return the sys.modules name for a custom-node file or package entrypoint.
+
+        The digest covers the root and both name parts, so two custom roots, or
+        a file ``a_b.py`` beside a package ``a`` with entrypoint ``b``, never
+        share a module name. The readable suffix keeps tracebacks legible.
+        """
+        key = "\0".join((custom_root, package_name, entrypoint))
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:10]
+        readable = f"{package_name}_{entrypoint}" if entrypoint else package_name
+        raw = f"bionodulo_custom_{digest}_{readable}"
         return "".join(char if char.isalnum() or char == "_" else "_" for char in raw)
 
     def register_from_module(
@@ -572,20 +761,13 @@ class NodeRegistry:
             Number of node classes registered.
         """
         count = 0
-        for _name, obj in inspect.getmembers(module, inspect.isclass):
-            if (
-                issubclass(obj, BaseNode)
-                and obj is not BaseNode
-                and obj is not CommandNode
-                and obj.NODE_ID
-                and (not own_module_only or obj.__module__ == module.__name__)
-            ):
-                self.register(
-                    obj,
-                    custom_node_package=custom_node_package,
-                    custom_node_source=custom_node_source,
-                )
-                count += 1
+        for node_class in _node_classes_in(module, own_module_only=own_module_only):
+            self.register(
+                node_class,
+                custom_node_package=custom_node_package,
+                custom_node_source=custom_node_source,
+            )
+            count += 1
         return count
 
     def iter_node_classes(self) -> Iterator[Type[BaseNode]]:
@@ -594,8 +776,7 @@ class NodeRegistry:
         Yields:
             BaseNode subclasses.
         """
-        for node_class in self._nodes.values():
-            yield node_class
+        yield from self.all().values()
 
     def _load_module_from_path(self, name: str, path: Path) -> Any:
         """Dynamically load a module from a file path.
@@ -613,7 +794,13 @@ class NodeRegistry:
                 return None
             module = importlib.util.module_from_spec(spec)
             sys.modules[name] = module
-            spec.loader.exec_module(module)
+            try:
+                spec.loader.exec_module(module)
+            except BaseException:
+                # A half-initialised module must not stay importable under
+                # this name, nor keep the submodules it got as far as importing.
+                _drop_modules(name, module, path.parent)
+                raise
             return module
         except Exception as exc:
             logger.warning("Failed to load module %s from %s: %s", name, path, exc)
@@ -621,14 +808,28 @@ class NodeRegistry:
 
     def clear(self) -> None:
         """Clear all registrations (primarily for testing)."""
-        self._nodes.clear()
-        self._loaded.clear()
-        self._custom_node_packages.clear()
-        self._custom_node_sources.clear()
-        self._custom_node_roots.clear()
-        self._custom_node_shadows.clear()
-        self._object_info_cache = None
-        self._index_exhausted = False
+        with self._lock:
+            self._nodes.clear()
+            self._loaded.clear()
+            self._custom_node_packages.clear()
+            self._custom_node_sources.clear()
+            self._custom_node_roots.clear()
+            self._custom_node_shadows.clear()
+            self._object_info_cache = None
+            self._index_exhausted = False
+
+
+def _node_classes_in(module: Any, *, own_module_only: bool = False) -> list[Type[BaseNode]]:
+    """Return the registrable BaseNode subclasses a module exposes."""
+    return [
+        obj
+        for _name, obj in inspect.getmembers(module, inspect.isclass)
+        if issubclass(obj, BaseNode)
+        and obj is not BaseNode
+        and obj is not CommandNode
+        and obj.NODE_ID
+        and (not own_module_only or obj.__module__ == module.__name__)
+    ]
 
 
 # Node types whose primary artifact is a figure/report and so should render
