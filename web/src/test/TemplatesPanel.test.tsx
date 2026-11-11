@@ -111,7 +111,7 @@ describe('TemplatesPanel i18n', () => {
     expect(screen.getByRole('combobox', { name: 'Ordenar plantillas' })).toHaveDisplayValue('Mejor coincidencia');
     expect(screen.getByText('1 de 1 plantillas')).toBeInTheDocument();
     expect(screen.getByTitle('Cargar RNA QC')).toBeInTheDocument();
-    expect(screen.getByTitle('Ranking de coincidencia de plantilla')).toBeInTheDocument();
+    expect(document.querySelector('.template-rank-badge')).toBeNull();
     expect(screen.getByLabelText('Pasos de vista previa del flujo de trabajo')).toBeInTheDocument();
     expect(screen.queryByLabelText('Pasos de vista previa del workflow')).not.toBeInTheDocument();
     expect(screen.getByText('4 nodos')).toBeInTheDocument();

@@ -7,6 +7,7 @@ import { renderWorkflowThumbnailPng } from '../../utils/workflowThumbnail';
 import { apiPost, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
+import { Spinner } from '../ui/Spinner';
 
 interface ExportModalProps {
   workflow: Workflow;
@@ -62,6 +63,7 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
   const [content, setContent] = useState('');
   const [generating, setGenerating] = useState(false);
   const [pngPreview, setPngPreview] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const generationRef = useRef(0);
 
@@ -80,6 +82,11 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
     setGenerating(false);
   };
 
+  const renderPng = () => renderWorkflowThumbnailPng(workflow, {
+    transparent: transparentBg,
+    quality: pngQuality,
+  });
+
   const generate = async () => {
     const generation = ++generationRef.current;
     setGenerating(true);
@@ -91,10 +98,7 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
           setPngPreview(null);
         }
       } else if (format === 'png') {
-        const dataUrl = await renderWorkflowThumbnailPng(workflow, {
-          transparent: transparentBg,
-          quality: pngQuality,
-        });
+        const dataUrl = await renderPng();
         if (generation === generationRef.current) {
           setPngPreview(dataUrl);
           setContent('');
@@ -120,25 +124,16 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
     if (generation === generationRef.current) setGenerating(false);
   };
 
-  // Auto-regenerate the PNG preview when its options change AND a preview is
+  // Re-render the PNG preview when its options change AND a preview is
   // already on screen. We don't auto-trigger the very first render — the user
   // still clicks "Render thumbnail" once so we don't waste cycles on someone
   // who only opened the modal to grab JSON.
   useEffect(() => {
-    if (format !== 'png') return;
-    if (!pngPreview && !pngJsonOnly) return;
-    if (pngJsonOnly) {
-      setContent(JSON.stringify(workflow, null, 2));
-      setPngPreview(null);
-      return;
-    }
+    if (format !== 'png' || pngJsonOnly || !pngPreview) return;
     let cancelled = false;
     (async () => {
       try {
-        const dataUrl = await renderWorkflowThumbnailPng(workflow, {
-          transparent: transparentBg,
-          quality: pngQuality,
-        });
+        const dataUrl = await renderPng();
         if (!cancelled) setPngPreview(dataUrl);
       } catch {
         if (!cancelled) setError(thumbnailRenderError());
@@ -146,7 +141,36 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transparentBg, pngQuality, pngJsonOnly, format]);
+  }, [transparentBg, pngQuality]);
+
+  const generatePngPreview = async () => {
+    const generation = ++generationRef.current;
+    setGenerating(true);
+    try {
+      const dataUrl = await renderPng();
+      if (generation === generationRef.current) setPngPreview(dataUrl);
+    } catch (err) {
+      if (generation === generationRef.current) {
+        logError('exportModal.generate', err);
+        setError(thumbnailRenderError());
+      }
+    }
+    if (generation === generationRef.current) setGenerating(false);
+  };
+
+  // The output pane always shows what Download would save in the new mode:
+  // the JSON when "JSON only" is ticked, otherwise the rendered PNG (when
+  // output was already on screen), never the other mode's leftovers.
+  const changeJsonOnly = (jsonOnly: boolean) => {
+    const hadOutput = Boolean(content || pngPreview);
+    setPngJsonOnly(jsonOnly);
+    resetState();
+    if (jsonOnly) {
+      setContent(JSON.stringify(workflow, null, 2));
+    } else if (hadOutput) {
+      void generatePngPreview();
+    }
+  };
 
   // References generate as soon as the tab opens or the sub-format changes —
   // the payload is tiny and users expect a ready-to-copy bibliography.
@@ -180,21 +204,43 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [format, referenceFormat]);
 
-  const download = () => {
-    const fmt = FORMATS.find(f => f.id === format);
-    const baseName = workflow.name?.trim() || t('exportModal.defaultFilename');
-    if (format === 'png' && !pngJsonOnly && pngPreview) {
+  const downloadPng = async (baseName: string) => {
+    setDownloading(true);
+    setError(null);
+    try {
+      // Without a preview on screen, Download renders one first, so this tab
+      // can only ever save an image.
+      let preview = pngPreview;
+      if (!preview) {
+        try {
+          preview = await renderPng();
+          setPngPreview(preview);
+          setContent('');
+        } catch (err) {
+          logError('exportModal.renderPng', err);
+          setError(t('exportModal.pngRenderFailed'));
+          return;
+        }
+      }
       try {
-        const blob = embedWorkflowInPngDataUrl(pngPreview, workflow);
-        triggerDownload(blob, `${baseName}.png`);
+        triggerDownload(embedWorkflowInPngDataUrl(preview, workflow), `${baseName}.png`);
       } catch (err) {
         logError('exportModal.downloadPng', err);
         setError(t('exportModal.pngMetadataEmbedFailed'));
       }
-      return;
+    } finally {
+      setDownloading(false);
     }
-    if (format === 'png' && pngJsonOnly) {
-      saveToFile(JSON.stringify(workflow, null, 2), `${baseName}.json`, 'application/json');
+  };
+
+  const download = () => {
+    const baseName = workflow.name?.trim() || t('exportModal.defaultFilename');
+    if (format === 'png') {
+      if (pngJsonOnly) {
+        saveToFile(JSON.stringify(workflow, null, 2), `${baseName}.json`, 'application/json');
+      } else {
+        void downloadPng(baseName);
+      }
       return;
     }
     if (format === 'references') {
@@ -202,8 +248,15 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
       saveToFile(content, `${baseName}${refFmt?.ext || '.txt'}`, refFmt?.mime || 'text/plain');
       return;
     }
-    saveToFile(content, `${baseName}${fmt?.ext || '.txt'}`, format === 'cwl' ? 'application/json' : 'text/plain');
+    const ext = FORMATS.find(f => f.id === format)?.ext || '.txt';
+    // Text never goes out under an image name.
+    if (ext === '.png') return;
+    saveToFile(content, `${baseName}${ext}`, format === 'cwl' ? 'application/json' : 'text/plain');
   };
+
+  const downloadLabel = (label: string) => (downloading
+    ? <><Spinner size="sm" label={t('exportModal.generating')} /> {t('exportModal.generating')}</>
+    : label);
 
   const referencesEmpty = format === 'references' && !content && !generating && !error;
 
@@ -280,7 +333,7 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
             <input
               type="checkbox"
               checked={pngJsonOnly}
-              onChange={event => setPngJsonOnly(event.target.checked)}
+              onChange={event => changeJsonOnly(event.target.checked)}
             />
             {t('exportModal.jsonOnly')}
           </label>
@@ -322,9 +375,16 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
       )}
 
       {!content && !pngPreview && !referencesEmpty && (
-        <button className="btn btn-primary" onClick={generate} disabled={generating}>
-          {generating ? t('exportModal.generating') : format === 'png' && !pngJsonOnly ? t('exportModal.renderThumbnail') : t('exportModal.generate')}
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn btn-primary" onClick={generate} disabled={generating || downloading}>
+            {generating ? t('exportModal.generating') : format === 'png' && !pngJsonOnly ? t('exportModal.renderThumbnail') : t('exportModal.generate')}
+          </button>
+          {format === 'png' && !pngJsonOnly && !generating && (
+            <button className="btn" onClick={download} disabled={downloading}>
+              {downloadLabel(t('exportModal.downloadPng'))}
+            </button>
+          )}
+        </div>
       )}
 
       {error && (
@@ -365,8 +425,10 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
             }}
           />
           <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn btn-primary" onClick={download}>{t('exportModal.downloadPng')}</button>
-            <button className="btn" onClick={generate}>{t('exportModal.regenerate')}</button>
+            <button className="btn btn-primary" onClick={download} disabled={downloading || generating}>
+              {downloadLabel(t('exportModal.downloadPng'))}
+            </button>
+            <button className="btn" onClick={generate} disabled={downloading}>{t('exportModal.regenerate')}</button>
           </div>
         </div>
       )}
@@ -379,7 +441,9 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
             style={{ width: '100%', minHeight: 300, fontFamily: 'JetBrains Mono, monospace', fontSize: 11, padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)', color: 'var(--text)', resize: 'vertical' }}
           />
           <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-            <button className="btn btn-primary" onClick={download}>{t('common.download')}</button>
+            <button className="btn btn-primary" onClick={download} disabled={downloading || generating}>
+              {downloadLabel(t('common.download'))}
+            </button>
             <button className="btn" onClick={() => navigator.clipboard.writeText(content)}>{t('exportModal.copyToClipboard')}</button>
             <button className="btn" onClick={generate}>{t('exportModal.regenerate')}</button>
           </div>

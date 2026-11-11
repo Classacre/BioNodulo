@@ -18,7 +18,8 @@ function getFocusable(container: HTMLElement): HTMLElement[] {
 /**
  * Trap keyboard focus inside `containerRef` while `active` is true. On
  * activation, focus moves into the container (first focusable element, or the
- * container itself). When the user reaches the end with Tab — or the start
+ * container itself) unless the dialog already placed it inside, e.g. on its
+ * search field or primary button. When the user reaches the end with Tab — or the start
  * with Shift+Tab — focus wraps to the other end. When the trap is released
  * (active flips to false or the component unmounts), focus is restored to
  * whichever element had it before.
@@ -45,6 +46,7 @@ export function useFocusTrap(
 
     // Defer focus assignment so the modal has had a chance to mount fully.
     const initialTimer = window.setTimeout(() => {
+      if (container.contains(document.activeElement)) return;
       const focusable = getFocusable(container);
       const target = focusable[0] ?? container;
       if (target instanceof HTMLElement) {

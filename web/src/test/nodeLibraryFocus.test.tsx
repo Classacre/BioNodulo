@@ -1,0 +1,64 @@
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { getDefaultStore } from 'jotai';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ObjectInfo } from '../types';
+import { nodeSearchFocusAtom } from '../state/uiAtoms';
+
+vi.mock('../api/client', () => ({
+  apiGet: vi.fn(() => new Promise(() => undefined)),
+}));
+
+const objectInfo: ObjectInfo = {
+  string_primitive: {
+    id: 'string_primitive', display_name: 'String', category: 'Primitives', description: 'A text value',
+    input_types: { required: {} }, return_types: ['STRING'], return_names: ['value'],
+  },
+  fastqc: {
+    id: 'fastqc', display_name: 'FastQC', category: 'Quality Control', description: 'Read quality report',
+    input_types: { required: { reads: { type: 'FASTQ' } } }, return_types: ['HTML'], return_names: ['report'],
+  },
+};
+
+async function renderPanel() {
+  const { default: NodeLibraryPanel } = await import('../components/panels/NodeLibraryPanel');
+  render(
+    <div>
+      <button type="button">elsewhere</button>
+      <NodeLibraryPanel objectInfo={objectInfo} onAddNode={vi.fn()} onAddGeneratedNode={vi.fn()} onClose={vi.fn()} />
+    </div>,
+  );
+  return screen.getByRole('combobox', { name: 'Search nodes' });
+}
+
+describe('Node search focus', () => {
+  beforeEach(async () => {
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it('takes typing straight away when the panel opens', async () => {
+    const search = await renderPanel();
+
+    expect(search).toHaveFocus();
+    await userEvent.keyboard('fastq');
+
+    expect(search).toHaveValue('fastq');
+    expect(screen.getByText('FastQC')).toBeInTheDocument();
+    expect(screen.queryByText('String')).not.toBeInTheDocument();
+  });
+
+  it('refocuses and selects the query when node search is requested while open', async () => {
+    const search = await renderPanel();
+    await userEvent.keyboard('fastq');
+    screen.getByRole('button', { name: 'elsewhere' }).focus();
+    expect(search).not.toHaveFocus();
+
+    act(() => getDefaultStore().set(nodeSearchFocusAtom, request => request + 1));
+
+    expect(search).toHaveFocus();
+    await userEvent.keyboard('string');
+    expect(search).toHaveValue('string');
+  });
+});

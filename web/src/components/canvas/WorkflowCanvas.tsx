@@ -82,6 +82,8 @@ import ContextMenu, { type MenuItem } from './ContextMenu';
 import NodePropertiesDialog from './NodePropertiesDialog';
 import NodeLogsPopover from './NodeLogsPopover';
 import { captureCanvasThumbnail } from '../../utils/canvasThumbnail';
+import { FIT_ALL, FIT_NODE, DEFAULT_VIEWPORT, shouldFitOnOpen } from '../../utils/cameraPolicy';
+import Icon from '../ui/Icon';
 import HelperLines from './HelperLines';
 import { getHelperLines } from './helperLineCalc';
 import { BioNodeActionsContext, MultiSelectContext, type BioNodeActions } from './bioNodeActions';
@@ -98,7 +100,9 @@ const EDGE_TYPES = { bio: BioEdge };
 const DELETE_KEYS = ['Backspace', 'Delete'];
 const MULTISELECT_KEYS = ['Shift', 'Meta', 'Control'];
 const PAN_ON_DRAG = [1, 2];
-const FIT_VIEW_OPTIONS = { padding: 0.2, maxZoom: 1.5 };
+// The fit a populated workflow gets when the canvas mounts: no animation, so
+// the first paint already shows the whole graph.
+const MOUNT_FIT_OPTIONS = { padding: FIT_ALL.padding, maxZoom: FIT_ALL.maxZoom };
 const PRO_OPTIONS = { hideAttribution: true };
 const DEFAULT_EDGE_OPTIONS = { type: 'bio' };
 const EMPTY_COMMENTS: Comment[] = [];
@@ -406,6 +410,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }, [workflowId, derived.path.length, navPath.length, jumpToDepth]);
 
   const nodesRef = useRef(viewNodes); nodesRef.current = viewNodes;
+  // Decided once: React Flow re-queues its mount fit whenever this prop changes.
+  const [fitOnMount] = useState(() => shouldFitOnOpen(viewNodes.length));
   const edgesRef = useRef(viewEdges); edgesRef.current = viewEdges;
   const pathRef = useRef(derived.path); pathRef.current = derived.path;
   const isDraggingRef = useRef(false);
@@ -444,6 +450,12 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const [logsNode, setLogsNode] = useState<{ id: string; x: number; y: number } | null>(null);
   const [menu, setMenu] = useState<{ kind: 'node' | 'pane' | 'edge'; x: number; y: number; nodeId?: string; edgeId?: string; flow: { x: number; y: number } } | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  // Space is React Flow's pan key, but a drag that starts on a node or an edge
+  // still moves or selects it. While Space is held the graph ignores the
+  // pointer (see .is-space-panning), so the drag reaches the pane and pans from
+  // anywhere. React Flow's own listener already keeps Space out of text fields
+  // and stops it from scrolling the page.
+  const spaceHeld = useKeyPress('Space', { preventDefault: false });
   // Publish where "the middle of what I'm looking at" is, so nodes added from
   // the library land in view instead of near the flow origin.
   useEffect(() => {
@@ -1076,10 +1088,16 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }), [onExecuteSelected, emitNodes, emitEdges, emitView, onPushHistory]);
 
   // ---- Imperative ref API used across App ----
-  const fitView = useCallback((options?: FitViewOptions) => { rf.fitView({ padding: 0.2, duration: 220, ...options }); }, [rf]);
+  // React Flow queues a fit requested while no node is measured and runs it
+  // when the first node appears, so a fit on an empty level is dropped here
+  // instead of turning into a zoom jump on the next "add node".
+  const fitView = useCallback((options?: FitViewOptions) => {
+    if (nodesRef.current.length === 0) return;
+    rf.fitView({ ...FIT_ALL, ...options, maxZoom: Math.min(options?.maxZoom ?? FIT_ALL.maxZoom, FIT_ALL.maxZoom) });
+  }, [rf]);
   const focusNode = useCallback((nodeId: string) => {
     const n = rf.getNode(nodeId);
-    if (n) rf.fitView({ nodes: [{ id: nodeId }], padding: 0.6, duration: 240, maxZoom: 1.4 });
+    if (n) rf.fitView({ ...FIT_NODE, nodes: [{ id: nodeId }] });
   }, [rf]);
   const setViewport = useCallback((vp: { x: number; y: number; scale: number }) => {
     rf.setViewport({ x: vp.x, y: vp.y, zoom: vp.scale });
@@ -1121,8 +1139,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       return p ? { ...wn, position: [p.x, p.y] as [number, number] } : wn;
     }));
     onPushHistory();
-    requestAnimationFrame(() => rf.fitView({ padding: 0.2, duration: 240 }));
-  }, [rf, emitNodes, onPushHistory]);
+    requestAnimationFrame(() => fitView());
+  }, [rf, emitNodes, onPushHistory, fitView]);
 
   // --- Right-click context menus (node + pane) ---
   const openNodeMenu = useCallback((e: React.MouseEvent, node: RFNode) => {
@@ -1271,8 +1289,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     jumpToNavDepth(pathRef.current.length - 1);
   });
 
-  // Restore the per-level viewport after the path changes (cached position
-  // when returning, fit-view on first entry).
+  // Restore the per-level viewport after the path or the workflow changes
+  // (cached position when returning, a fit on first entry, 100 % at the origin
+  // for an empty workflow such as a new tab).
   const lastNavKeyRef = useRef<string | null>(null);
   useEffect(() => {
     const key = `${workflowId ?? ''}::${derived.path.join('.')}`;
@@ -1285,8 +1304,10 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     const cached = readCachedViewport(workflowId ?? null, derived.path);
     if (cached) {
       rf.setViewport({ x: cached.x, y: cached.y, zoom: cached.zoom });
+    } else if (shouldFitOnOpen(nodesRef.current.length)) {
+      rf.fitView(FIT_ALL);
     } else {
-      rf.fitView({ padding: 0.2, duration: 200 });
+      rf.setViewport(DEFAULT_VIEWPORT);
     }
   }, [derived.path, workflowId, rf]);
 
@@ -1421,7 +1442,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       ...(onOpenNodeLibrary ? [{ key: 'add', label: t('canvas.menu.addNode'), icon: 'plus', onClick: onOpenNodeLibrary }] : []),
       { key: 'reroute', label: t('canvas.menu.addReroute'), icon: 'reroute', onClick: () => addRerouteAt(m.flow) },
       { key: 'sep1', separator: true },
-      { key: 'fit', label: t('canvas.menu.fitView'), icon: 'fit', onClick: fitView },
+      { key: 'fit', label: t('canvas.menu.fitView'), icon: 'fit', onClick: () => fitView() },
       { key: 'selectAll', label: t('canvas.menu.selectAll'), icon: 'grid', onClick: selectAll },
       { key: 'arrange', label: t('canvas.menu.arrangeNodes'), icon: 'layout', onClick: autoLayout },
       { key: 'sep2', separator: true },
@@ -1436,7 +1457,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     <MultiSelectContext.Provider value={selectedIds.length > 1}>
       <div
         ref={hostRef}
-        className={`workflow-canvas-host ${nodeShadow ? '' : 'bio-no-node-shadow'}`}
+        className={`workflow-canvas-host ${nodeShadow ? '' : 'bio-no-node-shadow'}${spaceHeld ? ' is-space-panning' : ''}`}
         style={hostStyle}
         onMouseMove={collabSessionActive ? onPaneMouseMove : undefined}
         onMouseLeave={collabSessionActive ? onPaneMouseLeave : undefined}
@@ -1480,8 +1501,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         panOnScroll={panOnScroll}
         zoomOnScroll={!panOnScroll}
         zoomOnDoubleClick={zoomOnDoubleClick}
-        fitView
-        fitViewOptions={FIT_VIEW_OPTIONS}
+        fitView={fitOnMount}
+        fitViewOptions={MOUNT_FIT_OPTIONS}
+        defaultViewport={DEFAULT_VIEWPORT}
         minZoom={0.1}
         maxZoom={4}
         colorMode={colorMode}
@@ -1489,7 +1511,17 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       >
         {showBackground && <Background variant={bgVariant} gap={bgVariant === BackgroundVariant.Dots ? gridSize : gridSize * 2} size={1} />}
         {showControls && (
-          <Controls>
+          // The built-in fit button would queue a fit on an empty canvas (see
+          // fitView above), so the canvas renders its own.
+          <Controls showFitView={false}>
+            <ControlButton
+              className="react-flow__controls-fitview"
+              onClick={() => fitView()}
+              title={t('canvas.menu.fitView')}
+              aria-label={t('canvas.menu.fitView')}
+            >
+              <Icon name="fit" size={12} />
+            </ControlButton>
             <ControlButton onClick={autoLayout} title={t('canvas.autoArrangeNodes')} aria-label={t('canvas.autoArrangeNodes')}>
               <span aria-hidden style={{ fontSize: 14, lineHeight: 1 }}>⤨</span>
             </ControlButton>

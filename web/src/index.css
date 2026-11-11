@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -2461,19 +2459,14 @@ kbd {
   .template-grid { grid-template-columns: 1fr; }
 }
 
-/* Missing Dependencies Banner */
+/* Missing Dependencies Banner (placed by .banner-stack) */
 .dep-banner {
-  position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 200;
   background: var(--surface);
   border: 1px solid var(--warning);
   border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
   max-width: 720px;
-  width: calc(100% - 16px);
+  width: 100%;
   font-size: 12px;
 }
 .dep-banner-row {
@@ -4177,18 +4170,6 @@ kbd {
   font-weight: 700;
 }
 
-.template-rank-badge {
-  flex: 0 0 auto;
-  min-width: 28px;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: var(--accent-light);
-  color: var(--accent-dark);
-  text-align: center;
-  font-size: 10px;
-  font-weight: 700;
-}
-
 .template-card p {
   margin: 0;
   color: var(--muted);
@@ -5196,4 +5177,30 @@ kbd {
   border-radius: 3px;
   background: rgba(0, 0, 0, 0.28);
   color: #fff;
+}
+
+/* Space held on the canvas: a hand tool. The graph ignores the pointer so a
+   drag that starts on a node or an edge pans instead of moving it. */
+.workflow-canvas-host.is-space-panning .react-flow__viewport,
+.workflow-canvas-host.is-space-panning .react-flow__viewport *,
+.workflow-canvas-host.is-space-panning .react-flow__nodesselection-rect {
+  pointer-events: none !important;
+}
+
+/* Canvas banner slot: a column at the top of the visible canvas, between the
+   docked side panels. Below panels, menus, dialogs and tooltips. */
+.banner-stack {
+  position: absolute;
+  top: 8px;
+  left: calc(var(--left-panel-inset, 0px) + 8px);
+  right: calc(var(--right-panel-inset, 0px) + 8px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.banner-stack > * {
+  pointer-events: auto;
 }
