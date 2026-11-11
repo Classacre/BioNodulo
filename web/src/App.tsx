@@ -138,7 +138,7 @@ import {
   CollabBadge,
   getUserColor, getToken, clearToken, AuthDialog,
 } from './collab';
-import { recoverAndReprompt } from './collab/collabAuthRecovery';
+import { collabErrorMessage, recoverAndReprompt } from './collab/collabAuthRecovery';
 import { setCollabRemoteBase } from './collab/remoteBase';
 import { defaultsFor, valuesFromUnknownRecord } from './utils';
 import { apiGet, apiPost, ApiError } from './api/client';
@@ -1054,7 +1054,7 @@ export default function App() {
       }
       set('bionodulo.collab.enabled', false);
       setCollabRoomActive(false);
-      toast.error(appCollabCopy.error.joinFailed, { message: err instanceof Error ? err.message : String(err) });
+      toast.error(appCollabCopy.error.joinFailed, { message: collabErrorMessage(err) });
       logError('collab.room.join', err);
     }
   }, [

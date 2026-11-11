@@ -24,10 +24,12 @@ from pycrdt.websocket import YRoom, exception_logger
 from pycrdt.websocket.yroom import read_message
 
 from bionodulo.api.app_state import app_state_from_app
+from bionodulo.api.collab_dependencies import open_collab_rooms_enabled
 from bionodulo.collab.auth import generate_user_id, get_auth_ws
 from bionodulo.collab.doc_store import (
     CRDT_TOP_LEVEL_MAPS,
     load_doc_from_db_async,
+    load_doc_from_ystore,
     persist_doc_update_async,
     ystore_for_workflow,
 )
@@ -65,16 +67,6 @@ def _read_length_prefixed_payload(payload: bytes) -> bytes | None:
         return None
 
 
-def _open_room_join_enabled() -> bool:
-    """Allow authenticated link visitors into trusted local/open rooms."""
-    return os.environ.get("BIONODULO_COLLAB_OPEN_ROOMS", "").lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-
-
 def _store_for_websocket(websocket: WebSocket) -> CollabStore:
     return app_state_from_app(websocket.app).collab_store
 
@@ -102,8 +94,11 @@ _room_tasks: dict[str, asyncio.Task[None]] = {}
 _room_accessed_at: dict[str, float] = {}
 _room_redis_subscribed: set[str] = set()
 _room_broadcasters: dict[str, RedisBroadcaster] = {}
+# Rooms still saving their last edits; loading a document waits for them.
+_room_teardowns: dict[str, asyncio.Task[None]] = {}
 _room_cleanup_task: asyncio.Task[None] | None = None
 _SERVER_INSTANCE_ID = uuid.uuid4().hex
+_ROOM_STOP_TIMEOUT_SECONDS = 10.0
 
 
 def _env_int(name: str, default: int, minimum: int) -> int:
@@ -362,6 +357,10 @@ async def stop_room_cache_cleanup() -> None:
         except asyncio.CancelledError:
             pass
     _room_cleanup_task = None
+    loop = asyncio.get_running_loop()
+    saving = {teardown for teardown in _room_teardowns.values() if teardown.get_loop() is loop}
+    if saving:
+        await asyncio.wait(saving, timeout=_ROOM_STOP_TIMEOUT_SECONDS)
 
 
 async def _subscribe_room_to_redis(
@@ -401,6 +400,7 @@ async def _get_room(workflow_id: str, broadcaster: RedisBroadcaster | None = Non
             await _subscribe_room_to_redis(workflow_id, broadcaster)
             return room
 
+        await _wait_for_room_teardown(workflow_id)
         room = YRoom(
             ready=True,
             ystore=ystore_for_workflow(workflow_id),
@@ -416,34 +416,110 @@ async def _get_room(workflow_id: str, broadcaster: RedisBroadcaster | None = Non
         return room
 
 
+async def _wait_for_room_teardown(workflow_id: str) -> None:
+    """Let a stopping room finish saving before its document is read from the store."""
+    teardown = _room_teardowns.get(workflow_id)
+    if teardown is not None and teardown.get_loop() is asyncio.get_running_loop():
+        await asyncio.wait({teardown})
+
+
+async def _active_room(workflow_id: str) -> YRoom | None:
+    """The running room, or None once any stopping room has saved its document."""
+    room = _room_cache.get(workflow_id)
+    if room is None:
+        await _wait_for_room_teardown(workflow_id)
+        room = _room_cache.get(workflow_id)
+    return room
+
+
+async def _persist_unsaved_edits(workflow_id: str, doc: pycrdt.Doc) -> None:
+    """Write whatever part of ``doc`` pycrdt-store does not hold yet."""
+    stored = await load_doc_from_ystore(workflow_id)
+    missing = doc.get_update(stored.get_state()) if stored is not None else doc.get_update()
+    if missing != _EMPTY_UPDATE:
+        await persist_doc_update_async(workflow_id, missing)
+
+
+async def _stop_room(workflow_id: str, room: YRoom, task: asyncio.Task[None] | None) -> None:
+    # YRoom writes every update to its store in a separate background task,
+    # one SQLite transaction each, and stopping the room cancels the writes
+    # still waiting. A room left right after a burst of edits used to keep
+    # only the first few. So: stop the room, let it unwind, close its store
+    # connection (an interrupted write rolls back), then save what the store
+    # still lacks in one update. Updates are idempotent, so overlap is harmless.
+    try:
+        await room.stop()
+    except RuntimeError:
+        pass
+    except Exception as exc:
+        logger.debug("Failed to stop YRoom %s: %s", workflow_id, exc)
+    if task is not None:
+        done, pending = await asyncio.wait({task}, timeout=_ROOM_STOP_TIMEOUT_SECONDS)
+        for unfinished in pending:
+            unfinished.cancel()
+        for finished in done:
+            if not finished.cancelled() and finished.exception() is not None:
+                logger.debug("YRoom %s ended with %r", workflow_id, finished.exception())
+    if room.ystore is not None:
+        try:
+            await room.ystore.stop()
+        except Exception as exc:
+            logger.debug("YStore for %s was not running: %s", workflow_id, exc)
+    try:
+        await _persist_unsaved_edits(workflow_id, room.ydoc)
+    except Exception as exc:
+        logger.warning("Could not save the last edits of collaboration room %s: %s", workflow_id, exc)
+
+
+async def _release_room(
+    workflow_id: str,
+    room: YRoom | None,
+    task: asyncio.Task[None] | None,
+    broadcaster: RedisBroadcaster | None,
+) -> None:
+    if workflow_id in _room_redis_subscribed:
+        if broadcaster is not None:
+            try:
+                await broadcaster.unsubscribe(workflow_id)
+            except Exception as exc:
+                logger.debug("Redis unsubscribe failed during YRoom cleanup for %s: %s", workflow_id, exc)
+        _room_redis_subscribed.discard(workflow_id)
+    if room is not None:
+        await _stop_room(workflow_id, room, task)
+    elif task is not None:
+        task.cancel()
+
+
+def _forget_teardown(workflow_id: str, teardown: asyncio.Task[None]) -> None:
+    if _room_teardowns.get(workflow_id) is teardown:
+        del _room_teardowns[workflow_id]
+
+
 async def _cleanup_doc_cache(workflow_id: str, broadcaster: RedisBroadcaster | None = None) -> None:
-    """Stop and drop an empty pycrdt room."""
+    """Stop and drop an empty pycrdt room, keeping every edit it applied.
+
+    The teardown runs as its own task: the socket handler that ends a room can
+    itself be cancelled (a dropped connection, server shutdown), and the
+    room's last edits must reach the store all the same.
+    """
     room = _room_cache.pop(workflow_id, None)
     task = _room_tasks.pop(workflow_id, None)
     _room_locks.pop(workflow_id, None)
     _room_accessed_at.pop(workflow_id, None)
     cleanup_broadcaster = broadcaster or _room_broadcasters.pop(workflow_id, None)
-    if workflow_id in _room_redis_subscribed:
-        if cleanup_broadcaster is not None:
-            try:
-                await cleanup_broadcaster.unsubscribe(workflow_id)
-            except Exception as exc:
-                logger.debug("Redis unsubscribe failed during YRoom cleanup for %s: %s", workflow_id, exc)
-        _room_redis_subscribed.discard(workflow_id)
+    teardown = asyncio.create_task(
+        _release_room(workflow_id, room, task, cleanup_broadcaster),
+        name=f"bionodulo-yroom-stop-{workflow_id}",
+    )
     if room is not None:
-        try:
-            await room.stop()
-        except RuntimeError:
-            pass
-        except Exception as exc:
-            logger.debug("Failed to stop YRoom %s: %s", workflow_id, exc)
-    if task is not None:
-        task.cancel()
+        _room_teardowns[workflow_id] = teardown
+        teardown.add_done_callback(lambda done: _forget_teardown(workflow_id, done))
+    await asyncio.shield(teardown)
 
 
 async def _get_doc(workflow_id: str) -> pycrdt.Doc:
     """Return the active room document or load one from pycrdt-store."""
-    room = _room_cache.get(workflow_id)
+    room = await _active_room(workflow_id)
     if room is not None:
         return room.ydoc
     return await _new_doc(workflow_id)
@@ -528,7 +604,7 @@ async def publish_flat_snapshot_to_room(
     meta["lastModified"] = datetime.now(timezone.utc).isoformat()
     snapshot["meta"] = meta
 
-    active_room = _room_cache.get(workflow_id)
+    active_room = await _active_room(workflow_id)
     doc = active_room.ydoc if active_room is not None else await _new_doc(workflow_id)
     _replace_flat_snapshot(doc, snapshot)
     if active_room is None:
@@ -556,7 +632,7 @@ async def yjs_websocket(
 
     effective_user_id = auth_payload.get("sub", "") or generate_user_id()
     permissions = _permissions_for_websocket(websocket)
-    if _open_room_join_enabled() and not permissions.can_read(workflow_id, effective_user_id):
+    if open_collab_rooms_enabled(websocket) and not permissions.can_read(workflow_id, effective_user_id):
         permissions.grant(
             workflow_id,
             effective_user_id,

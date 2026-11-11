@@ -6,23 +6,32 @@ import os
 from typing import Any
 
 from fastapi import HTTPException, Request
+from starlette.requests import HTTPConnection
 
 from bionodulo.api.app_state import app_state
+from bionodulo.api.gates import is_tunnel_request
 
 
-def open_collab_rooms_enabled() -> bool:
-    """Return whether trusted local/open collaboration rooms are enabled."""
-    return os.environ.get("BIONODULO_COLLAB_OPEN_ROOMS", "").lower() in {
+def open_collab_rooms_enabled(connection: HTTPConnection) -> bool:
+    """Whether this caller is let into any room without an invite.
+
+    BIONODULO_COLLAB_OPEN_ROOMS trusts everyone who reaches the app directly.
+    It never extends to a guest arriving through the app's collaboration
+    tunnel: that would make whoever holds the tunnel address owner of every
+    workflow id nobody owns yet, and an editor of every room.
+    """
+    enabled = os.environ.get("BIONODULO_COLLAB_OPEN_ROOMS", "").lower() in {
         "1",
         "true",
         "yes",
         "on",
     }
+    return enabled and not is_tunnel_request(connection)
 
 
 def ensure_open_room_access(request: Request, workflow_id: str, user_id: str, role: str = "editor") -> None:
     """Grant trusted local/open-room visitors access before permission checks."""
-    if not open_collab_rooms_enabled():
+    if not open_collab_rooms_enabled(request):
         return
     permissions = app_state(request).permission_checker
     permissions.ensure_owner(workflow_id, user_id)

@@ -461,7 +461,7 @@ async def collab_presence(
     presence_manager = app_state(request).presence_manager
     users: list[dict[str, Any]] = []
 
-    open_rooms = open_collab_rooms_enabled()
+    open_rooms = open_collab_rooms_enabled(request)
     workflow_ids = {user["workflow_id"] for user in presence_manager.users()}
     for workflow_id in workflow_ids:
         if open_rooms:
