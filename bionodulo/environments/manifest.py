@@ -865,66 +865,6 @@ async def run_pixi_install(
         return False, "pixi executable not found"
 
 
-async def ensure_workflow_env(
-    env_dir: str | Path,
-    packages: list[str],
-    name: str = "",
-    emit: Callable[[str, dict[str, Any]], Any] | None = None,
-    job_id: str | None = None,
-) -> dict[str, Any]:
-    """Ensure a workflow environment exists and is installed.
-
-    This is the high-level entry point. It:
-    1. Generates/updates the manifest if needed
-    2. Runs `pixi lock` if the lockfile is missing or stale
-    3. Runs `pixi install` if the environment is not installed
-
-    When *emit* is provided, subprocess output is streamed in real time.
-
-    Returns a status dict with keys: ready, env_dir, packages, message.
-    """
-    env_dir = Path(env_dir)
-    committed_lock_digest = materialize_committed_lock(env_dir, packages)
-
-    # Write default display name if provided and not already set
-    if name and not get_env_name(env_dir):
-        set_env_meta(env_dir, name=name)
-
-    # Step 1: manifest
-    if committed_lock_digest is None and not is_manifest_current(env_dir, packages):
-        generate_manifest(env_dir, packages)
-        # Lockfile is now stale
-        lockfile = env_dir / "pixi.lock"
-        if lockfile.exists():
-            lockfile.unlink()
-
-    # Step 2: lockfile
-    lockfile = env_dir / "pixi.lock"
-    if committed_lock_digest is None and not lockfile.exists():
-        ok, msg = await run_pixi_lock(env_dir, emit=emit, job_id=job_id)
-        if not ok:
-            return {"ready": False, "env_dir": str(env_dir), "packages": packages, "message": msg}
-
-    # Step 3: install
-    if not is_env_ready_for_lock(env_dir, committed_lock_digest):
-        ok, msg = await run_pixi_install(
-            env_dir,
-            emit=emit,
-            job_id=job_id,
-            locked=committed_lock_digest is not None,
-        )
-        if not ok:
-            return {"ready": False, "env_dir": str(env_dir), "packages": packages, "message": msg}
-        mark_env_lock_installed(env_dir, committed_lock_digest)
-
-    return {
-        "ready": True,
-        "env_dir": str(env_dir),
-        "packages": packages,
-        "message": "Environment ready",
-    }
-
-
 # ---------------------------------------------------------------------------
 # Environment metadata (display names, listing, deletion)
 # ---------------------------------------------------------------------------

@@ -28,7 +28,7 @@ WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH"
 
 # Files hatchling needs to build the wheel metadata (readme + license) plus the
-# package source. Root entrypoints (main.py/server.py/lambda_handler.py) are not
+# package source. Root entrypoints (main.py/server.py) are not
 # installed — they run from the working dir at runtime.
 COPY pyproject.toml README.md LICENSE ./
 COPY bionodulo ./bionodulo
@@ -55,7 +55,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 # Copy runtime inputs explicitly; local runs, credentials and reports must not
 # become image contents merely because they are present in the checkout.
-COPY main.py server.py lambda_handler.py pyproject.toml bionodulo.yaml.example ./
+COPY main.py server.py pyproject.toml bionodulo.yaml.example ./
 COPY README.md LICENSE THIRD_PARTY_NOTICES.md ./
 COPY bionodulo/ ./bionodulo/
 COPY templates/ ./templates/

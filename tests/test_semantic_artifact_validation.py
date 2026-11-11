@@ -257,7 +257,6 @@ def test_real_api_accepts_and_runs_registered_full_scan_validator(
         "BIONODULO_EDITOR_MODE": "0",
         "BIONODULO_PROXY_SECRET": "",
         "BIONODULO_REDIS_URL": "",
-        "BIONODULO_EXECUTION_BACKEND": "local",
         "BIONODULO_EXECUTION__ON_INTERRUPT": "manual",
     }.items():
         monkeypatch.setenv(key, value)

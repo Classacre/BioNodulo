@@ -1,7 +1,7 @@
 """Token-bucket rate limiter per WebSocket connection.
 
-Different message types (CRDT updates, awareness, cursor) have their own
-buckets with independent rates.  The limiter is designed to be called from
+Different message types (CRDT updates, sync requests, awareness) have their
+own buckets with independent rates.  The limiter is designed to be called from
 the single asyncio event-loop thread — no explicit locking is required.
 
 Usage::
@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_RATES: dict[str, tuple[float, float]] = {
     "update": (30.0, 60.0),      # 30 msg/s, burst 60
     "awareness": (20.0, 40.0),   # 20 msg/s, burst 40
-    "cursor": (50.0, 100.0),     # 50 msg/s, burst 100
     "sync": (10.0, 20.0),        # 10 msg/s, burst 20
 }
 
@@ -71,14 +70,6 @@ class TokenBucket:
             return True
         return False
 
-    def refill(self) -> None:
-        """Explicitly refill the bucket based on elapsed time.
-
-n        This is called automatically by :meth:`consume`, but can be invoked
-        manually for bookkeeping.
-        """
-        self._refill()
-
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
@@ -121,7 +112,7 @@ class RateLimiter:
 
         Args:
             websocket: The FastAPI WebSocket connection.
-            msg_type: One of ``update``, ``awareness``, ``cursor``, ``sync``.
+            msg_type: One of ``update``, ``awareness``, ``sync``.
 
         Returns:
             ``True`` if the message is within rate limits.
@@ -151,25 +142,6 @@ class RateLimiter:
         removed = self._buckets.pop(websocket, None)
         if removed is not None:
             logger.debug("Rate limiter reset for websocket %s", id(websocket))
-
-    def get_status(self, websocket: WebSocket) -> dict[str, dict[str, float]]:
-        """Return current token counts for debugging.
-
-        Args:
-            websocket: The FastAPI WebSocket connection.
-
-        Returns:
-            A dict mapping message type -> ``{"tokens": float, "rate": float}``.
-        """
-        buckets = self._buckets.get(websocket, {})
-        result: dict[str, dict[str, float]] = {}
-        for msg_type, bucket in buckets.items():
-            bucket.refill()
-            result[msg_type] = {
-                "tokens": bucket._tokens,
-                "rate": bucket._rate,
-            }
-        return result
 
     # ------------------------------------------------------------------
     # Internals

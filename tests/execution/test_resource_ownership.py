@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-import bionodulo.execution.arq_executor as arq_executor
 import bionodulo.execution.hpc_job_runner as hpc_job_runner
-from bionodulo.execution.executor import WorkflowExecutor
 
 
 class _Cache:
@@ -21,85 +18,6 @@ class _Cache:
     def close(self) -> None:
         self.events.append("cache-close")
         self.closed = True
-
-
-def test_arq_replacement_closes_local_cache_after_adapter_initializes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    events: list[str] = []
-    cache = _Cache(tmp_path / "cache", events)
-    executor = SimpleNamespace(workspace_dir=tmp_path / "workspace", cache=cache)
-    wrapped = object()
-
-    def create_adapter(**kwargs: Any) -> object:
-        events.append("adapter-init")
-        assert kwargs == {
-            "workspace_dir": tmp_path / "workspace",
-            "cache_dir": tmp_path / "cache",
-        }
-        assert not cache.closed
-        return wrapped
-
-    monkeypatch.setenv(arq_executor.ARQ_BACKEND_ENV, "arq")
-    monkeypatch.setattr(arq_executor, "ArqWorkflowExecutor", create_adapter)
-
-    result = arq_executor.maybe_wrap_with_arq(executor)
-
-    assert result is wrapped
-    assert cache.closed
-    assert events == ["adapter-init", "cache-close"]
-
-
-def test_arq_initialization_failure_retains_local_cache_ownership(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    events: list[str] = []
-    cache = _Cache(tmp_path / "cache", events)
-    executor = SimpleNamespace(workspace_dir=tmp_path / "workspace", cache=cache)
-
-    def fail_adapter(**_kwargs: Any) -> object:
-        events.append("adapter-init")
-        raise RuntimeError("adapter failed")
-
-    monkeypatch.setenv(arq_executor.ARQ_BACKEND_ENV, "arq")
-    monkeypatch.setattr(arq_executor, "ArqWorkflowExecutor", fail_adapter)
-
-    with pytest.raises(RuntimeError, match="adapter failed"):
-        arq_executor.maybe_wrap_with_arq(executor)
-
-    assert not cache.closed
-    assert events == ["adapter-init"]
-
-
-def test_arq_replacement_closes_actual_local_sqlite_connection(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The ownership transfer closes the real diskcache SQLite handle.
-
-    This covers adapter construction and cache ownership only; the lazy ARQ
-    adapter does not connect to Redis until execution begins.
-    """
-    executor = WorkflowExecutor(
-        workspace_dir=tmp_path / "workspace",
-        cache_dir=tmp_path / "cache",
-    )
-    connection = executor.cache._metadata._local.con
-    assert connection.execute("SELECT 1").fetchone() == (1,)
-    monkeypatch.setenv(arq_executor.ARQ_BACKEND_ENV, "arq")
-
-    try:
-        wrapped = arq_executor.maybe_wrap_with_arq(executor)
-
-        assert isinstance(wrapped, arq_executor.ArqWorkflowExecutor)
-        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-            connection.execute("SELECT 1")
-    finally:
-        # Safe if the ownership transfer already closed it, and guarantees
-        # cleanup if construction or an assertion above fails.
-        executor.cache.close()
 
 
 @pytest.mark.asyncio

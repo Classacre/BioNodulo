@@ -60,52 +60,6 @@ class WorkflowShare:
 
 
 @dataclass
-class CollabRoom:
-    """Represents an active collaboration room session."""
-
-    id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    workflow_id: str = ""
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    last_activity_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    active_users: int = 0
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "workflow_id": self.workflow_id,
-            "created_at": self.created_at,
-            "last_activity_at": self.last_activity_at,
-            "active_users": self.active_users,
-        }
-
-
-@dataclass
-class CollabAuditLogEntry:
-    """Represents a single audit log entry for compliance tracking."""
-
-    id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    workflow_id: str = ""
-    user_id: str = ""
-    action: str = ""
-    target_type: str | None = None
-    target_id: str | None = None
-    payload: dict[str, Any] = field(default_factory=dict)
-    performed_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "workflow_id": self.workflow_id,
-            "user_id": self.user_id,
-            "action": self.action,
-            "target_type": self.target_type,
-            "target_id": self.target_id,
-            "payload": self.payload,
-            "performed_at": self.performed_at,
-        }
-
-
-@dataclass
 class WorkflowVersion:
     """Represents a saved snapshot of a workflow document state."""
 
@@ -189,30 +143,6 @@ class WorkflowShareRow(Base):
     accepted_at: Mapped[str | None] = mapped_column(String)
 
 
-class CollabRoomRow(Base):
-    __tablename__ = "collab_rooms"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    workflow_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
-    created_at: Mapped[str] = mapped_column(String, nullable=False)
-    last_activity_at: Mapped[str] = mapped_column(String, nullable=False)
-    active_users: Mapped[int] = mapped_column(Integer, default=0)
-
-
-class CollabAuditLogRow(Base):
-    __tablename__ = "collab_audit_log"
-    __table_args__ = (Index("idx_audit_workflow", "workflow_id"),)
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    workflow_id: Mapped[str] = mapped_column(String, nullable=False)
-    user_id: Mapped[str] = mapped_column(String, nullable=False)
-    action: Mapped[str] = mapped_column(String, nullable=False)
-    target_type: Mapped[str | None] = mapped_column(String)
-    target_id: Mapped[str | None] = mapped_column(String)
-    payload: Mapped[str | None] = mapped_column(Text)
-    performed_at: Mapped[str] = mapped_column(String, nullable=False)
-
-
 class WorkflowVersionRow(Base):
     __tablename__ = "workflow_versions"
     __table_args__ = (
@@ -256,9 +186,9 @@ class WorkflowTemplateRow(Base):
 class CollabStore:
     """Store collaboration metadata through SQLAlchemy.
 
-    SQLite remains the default deployment backend, but raw SQL has been
-    replaced with a proper ORM/session boundary so the schema can be managed by
-    Alembic and evolved without duplicating query strings around the codebase.
+    SQLite is the deployment backend. The schema is created with
+    ``Base.metadata.create_all`` on open; there are no migrations, so new
+    columns on existing tables need an explicit upgrade step.
     """
 
     def __init__(self, db_path: Path | str = ":memory:") -> None:
@@ -324,13 +254,6 @@ class CollabStore:
             ).all()
             return [self._row_to_share(row) for row in rows]
 
-    def list_workflow_ids_for_user(self, user_id: str) -> list[str]:
-        with self._session() as session:
-            rows = session.scalars(
-                select(WorkflowShareRow.workflow_id).where(WorkflowShareRow.user_id == user_id)
-            ).all()
-            return [str(workflow_id) for workflow_id in rows]
-
     def get_share(self, share_id: str) -> WorkflowShare | None:
         with self._session() as session:
             row = session.get(WorkflowShareRow, share_id)
@@ -353,73 +276,6 @@ class CollabStore:
                     WorkflowShareRow.user_id == user_id,
                 )
             )
-
-    # ------------------------------------------------------------------
-    # Collab rooms
-    # ------------------------------------------------------------------
-
-    def upsert_room(self, room: CollabRoom) -> CollabRoom:
-        with self._session() as session:
-            row = session.scalar(
-                select(CollabRoomRow).where(CollabRoomRow.workflow_id == room.workflow_id)
-            )
-            if row is None:
-                row = CollabRoomRow(
-                    id=room.id,
-                    workflow_id=room.workflow_id,
-                    created_at=room.created_at,
-                )
-                session.add(row)
-            row.last_activity_at = room.last_activity_at
-            row.active_users = room.active_users
-            session.commit()
-        return room
-
-    def get_room(self, workflow_id: str) -> CollabRoom | None:
-        with self._session() as session:
-            row = session.scalar(
-                select(CollabRoomRow).where(CollabRoomRow.workflow_id == workflow_id)
-            )
-            return self._row_to_room(row) if row else None
-
-    def delete_room(self, workflow_id: str) -> bool:
-        with self._session() as session:
-            result = session.execute(
-                delete(CollabRoomRow).where(CollabRoomRow.workflow_id == workflow_id)
-            )
-            session.commit()
-            return (result.rowcount or 0) > 0
-
-    # ------------------------------------------------------------------
-    # Audit log
-    # ------------------------------------------------------------------
-
-    def add_audit_entry(self, entry: CollabAuditLogEntry) -> CollabAuditLogEntry:
-        with self._session() as session:
-            session.add(
-                CollabAuditLogRow(
-                    id=entry.id,
-                    workflow_id=entry.workflow_id,
-                    user_id=entry.user_id,
-                    action=entry.action,
-                    target_type=entry.target_type,
-                    target_id=entry.target_id,
-                    payload=json.dumps(entry.payload),
-                    performed_at=entry.performed_at,
-                )
-            )
-            session.commit()
-        return entry
-
-    def list_audit_entries(self, workflow_id: str, limit: int = 100) -> list[CollabAuditLogEntry]:
-        with self._session() as session:
-            rows = session.scalars(
-                select(CollabAuditLogRow)
-                .where(CollabAuditLogRow.workflow_id == workflow_id)
-                .order_by(CollabAuditLogRow.performed_at.desc())
-                .limit(limit)
-            ).all()
-            return [self._row_to_audit(row) for row in rows]
 
     # ---- Versions ----
 
@@ -555,33 +411,6 @@ class CollabStore:
             invited_by=row.invited_by or "",
             invited_at=row.invited_at,
             accepted_at=row.accepted_at,
-        )
-
-    @staticmethod
-    def _row_to_room(row: CollabRoomRow) -> CollabRoom:
-        return CollabRoom(
-            id=row.id,
-            workflow_id=row.workflow_id,
-            created_at=row.created_at,
-            last_activity_at=row.last_activity_at,
-            active_users=row.active_users or 0,
-        )
-
-    @staticmethod
-    def _row_to_audit(row: CollabAuditLogRow) -> CollabAuditLogEntry:
-        try:
-            payload = json.loads(row.payload or "{}")
-        except json.JSONDecodeError:
-            payload = {}
-        return CollabAuditLogEntry(
-            id=row.id,
-            workflow_id=row.workflow_id,
-            user_id=row.user_id,
-            action=row.action,
-            target_type=row.target_type,
-            target_id=row.target_id,
-            payload=payload,
-            performed_at=row.performed_at,
         )
 
     @staticmethod

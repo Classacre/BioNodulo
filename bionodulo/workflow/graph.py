@@ -70,8 +70,7 @@ def incoming_edges(workflow: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     for edge in workflow.get("edges", []):
         target = edge_target(edge)
         if target:
-            d = edge if isinstance(edge, dict) else edge.model_dump()
-            result[target].append(d)
+            result[target].append(edge)
     return dict(result)
 
 
@@ -81,8 +80,7 @@ def outgoing_edges(workflow: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     for edge in workflow.get("edges", []):
         source = edge_source(edge)
         if source:
-            d = edge if isinstance(edge, dict) else edge.model_dump()
-            result[source].append(d)
+            result[source].append(edge)
     return dict(result)
 
 
@@ -92,7 +90,7 @@ def _get_all_node_ids(workflow: dict[str, Any]) -> set[str]:
     if isinstance(nodes, dict):
         return set(nodes.keys())
     if isinstance(nodes, list):
-        return {n["id"] if isinstance(n, dict) else getattr(n, "id", "") for n in nodes}
+        return {n["id"] for n in nodes}
     return set()
 
 
