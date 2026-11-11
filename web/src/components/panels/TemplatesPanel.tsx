@@ -33,7 +33,8 @@ type TemplateCardInfo = TemplateInfo & {
 
 interface TemplatesPanelProps {
   onClose: () => void;
-  onLoadTemplate: (template: TemplateInfo) => void;
+  /** Loads the template. Returning (or resolving) false means the user kept the open workflow. */
+  onLoadTemplate: (template: TemplateInfo) => void | boolean | Promise<void | boolean>;
   onSaveTemplate?: (draft: TemplateSaveDraft) => void | Promise<void>;
   isSavingTemplate?: boolean;
   showSaveTemplateAction?: boolean;
@@ -302,8 +303,12 @@ export default function TemplatesPanel({
   }, [sortMode, catFilter, filter, fuse, templates, localUsageMap]);
 
   const loadTemplate = (template: TemplateCardInfo) => {
-    recordTemplateUse(template.id);
-    void Promise.resolve(onLoadTemplate(template)).then(onClose).catch((err: unknown) => {
+    void Promise.resolve(onLoadTemplate(template)).then(loaded => {
+      // Declined: nothing was loaded, so the gallery stays open as it was.
+      if (loaded === false) return;
+      recordTemplateUse(template.id);
+      onClose();
+    }).catch((err: unknown) => {
       logError('templates.loadTemplate', err);
     });
   };

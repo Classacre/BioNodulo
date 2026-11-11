@@ -69,7 +69,7 @@ export interface ModalWorkflowContext {
   handleImport: (wf: Workflow) => void;
   handleApplyWorkflow: (wf: Workflow) => void;
   handleBatchSheetSubmit: (runs: SampleSheetRun[]) => void;
-  handleLoadTemplate: (template: TemplateInfo) => Promise<void>;
+  handleLoadTemplate: (template: TemplateInfo) => Promise<boolean>;
   publishCollabWorkflowSnapshot: (wf: Workflow) => Promise<void>;
   comments: Comment[];
   onAddComment: (content: string, nodeId: string | null, parentId: string | null) => void;

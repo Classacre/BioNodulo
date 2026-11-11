@@ -1134,6 +1134,10 @@ const es = {
     noSearchMatches: 'Ninguna plantilla coincide con tu busqueda.',
     workflowStepsSummary: 'Flujo de trabajo de {{category}}: {{steps}}',
     workflowTemplateSummary: 'Plantilla de flujo de trabajo de {{category}}',
+    replaceTitle: '¿Reemplazar el flujo de trabajo abierto?',
+    replaceSessionMessage: 'Cargar "{{template}}" reemplaza "{{workflow}}" para todos en esta sesión compartida.',
+    replaceCloudMessage: 'Cargar "{{template}}" reemplaza "{{workflow}}" y lo sobrescribe en tu espacio de trabajo en la nube.',
+    replaceConfirm: 'Reemplazar flujo',
   },
   environment: {
     title: 'Entorno',

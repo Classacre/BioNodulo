@@ -13,7 +13,13 @@ export function ConfirmDialogHost() {
   const dialog = queue[0];
   const [promptValue, setPromptValue] = useState('');
   const alertDialogRef = useRef<HTMLElement>(null);
-  useFocusTrap(alertDialogRef, dialog?.kind === 'alert');
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  useFocusTrap(alertDialogRef, dialog?.kind === 'alert' || dialog?.kind === 'confirm');
+  // A confirmation starts on Cancel, so the Enter or click that opened it
+  // cannot also accept it, and focus returns to where it was when it closes.
+  useEffect(() => {
+    if (dialog?.kind === 'confirm') cancelButtonRef.current?.focus({ preventScroll: true });
+  }, [dialog?.id, dialog?.kind]);
   const title = useMemo(() => {
     if (!dialog) return '';
     if (dialog.title) return dialog.title;
@@ -100,7 +106,7 @@ export function ConfirmDialogHost() {
         </div>
         <footer className="bn-ui-dialog-footer">
           {dialog.kind !== 'alert' ? (
-            <button className="bn-ui-button" onClick={() => resolveDialog(dialog.id, dialog.kind === 'prompt' ? null : false)} type="button">
+            <button className="bn-ui-button" onClick={() => resolveDialog(dialog.id, dialog.kind === 'prompt' ? null : false)} ref={cancelButtonRef} type="button">
               {cancelLabel}
             </button>
           ) : null}
