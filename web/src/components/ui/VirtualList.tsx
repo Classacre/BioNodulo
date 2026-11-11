@@ -18,12 +18,16 @@ export interface VirtualListProps<T> extends Omit<HTMLAttributes<HTMLDivElement>
   rowClassName?: (item: T, index: number) => string | undefined;
   /** Pixels rendered beyond each edge of the viewport. */
   overscan?: number;
-  /** A row to keep in view, scrolling as little as possible (keyboard focus). */
-  scrollToIndex?: number;
+  /**
+   * Key of a row to bring into view, scrolling as little as possible, each
+   * time the key changes (keyboard focus). A list that changes around an
+   * unchanged key keeps its scroll position.
+   */
+  scrollToKey?: string;
 }
 
 export default function VirtualList<T>({
-  items, rowHeight, rowKey, renderRow, rowClassName, overscan = 400, scrollToIndex, style, onScroll, ...rest
+  items, rowHeight, rowKey, renderRow, rowClassName, overscan = 400, scrollToKey, style, onScroll, ...rest
 }: VirtualListProps<T>) {
   const ref = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -34,8 +38,8 @@ export default function VirtualList<T>({
     items.forEach((item, index) => next.push(next[index] + rowHeight(item, index)));
     return next;
   }, [items, rowHeight]);
-  const offsetsRef = useRef(offsets);
-  offsetsRef.current = offsets;
+  const latest = useRef({ items, rowKey, offsets });
+  latest.current = { items, rowKey, offsets };
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -49,13 +53,15 @@ export default function VirtualList<T>({
 
   useLayoutEffect(() => {
     const element = ref.current;
-    const at = offsetsRef.current;
-    if (!element || scrollToIndex === undefined || scrollToIndex < 0 || scrollToIndex >= at.length - 1) return;
-    if (at[scrollToIndex] < element.scrollTop) element.scrollTop = at[scrollToIndex];
-    else if (element.clientHeight > 0 && at[scrollToIndex + 1] > element.scrollTop + element.clientHeight) {
-      element.scrollTop = at[scrollToIndex + 1] - element.clientHeight;
+    if (!element || scrollToKey === undefined) return;
+    const { items: rows, rowKey: keyOf, offsets: at } = latest.current;
+    const index = rows.findIndex((item, i) => keyOf(item, i) === scrollToKey);
+    if (index < 0) return;
+    if (at[index] < element.scrollTop) element.scrollTop = at[index];
+    else if (element.clientHeight > 0 && at[index + 1] > element.scrollTop + element.clientHeight) {
+      element.scrollTop = at[index + 1] - element.clientHeight;
     }
-  }, [scrollToIndex]);
+  }, [scrollToKey]);
 
   const total = offsets[items.length];
   const height = viewportHeight || UNMEASURED_HEIGHT;

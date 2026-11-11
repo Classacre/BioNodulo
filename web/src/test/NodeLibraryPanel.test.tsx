@@ -161,4 +161,31 @@ describe('NodeLibraryPanel i18n', () => {
     expect(screen.getByTitle('Add Coverage QC')).toBeInTheDocument();
     expect(screen.getByTitle('Add FastQC')).toBeInTheDocument();
   });
+
+  it('adds the typed query\'s node when Enter arrives before the list caught up', async () => {
+    const { default: NodeLibraryPanel } = await import('../components/panels/NodeLibraryPanel');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const onAddNode = vi.fn();
+    render(<NodeLibraryPanel objectInfo={objectInfo} onAddNode={onAddNode} onAddGeneratedNode={vi.fn()} onClose={vi.fn()} />);
+    const input = screen.getByRole('combobox', { name: 'Search nodes' }) as HTMLInputElement;
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const wasActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+    // Outside act, React commits the keystroke at once and renders the
+    // deferred list later, the way a browser does while a user types fast.
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'multi');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(input.value).toBe('multi');
+      // The list still shows the previous query (FastQC first).
+      expect(screen.getByText('2 nodes available')).toBeInTheDocument();
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    } finally {
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = wasActEnvironment;
+    }
+
+    expect(onAddNode).toHaveBeenCalledTimes(1);
+    expect(onAddNode.mock.calls[0][0].id).toBe('multiqc');
+  });
 });

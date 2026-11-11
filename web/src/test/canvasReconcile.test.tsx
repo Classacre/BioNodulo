@@ -3,7 +3,7 @@ import { getDefaultStore } from 'jotai';
 import { createRef, forwardRef, type ComponentProps } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Edge as RFEdge, Node as RFNode } from '@xyflow/react';
-import '../i18n';
+import { setLanguage } from '../i18n';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { getHelperLines } from '../components/canvas/helperLineCalc';
 import { nodeDownloadProgressAtom } from '../state/runAtoms';
@@ -223,6 +223,20 @@ describe('canvas reconcile', () => {
     await waitFor(() => expect(onNodesChange).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(onNodesChange.mock.calls[0][0][0].position).toEqual([10, 0]);
     expect(onPushHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it('relabels node categories on a language switch', async () => {
+    const view = render(canvas({ nodes: [node('a', 0, 0)] }));
+    await screen.findByText('Trim');
+    const element = () => view.container.querySelector('.bio-node[data-node-id="a"]');
+    expect(element()).toHaveAttribute('data-category', 'Read Preprocessing');
+
+    try {
+      await act(() => setLanguage('es'));
+      await waitFor(() => expect(element()).toHaveAttribute('data-category', 'Preprocesamiento de lecturas'));
+    } finally {
+      await act(() => setLanguage('en'));
+    }
   });
 
   it('cannot delete a pinned node from its toolbar', async () => {

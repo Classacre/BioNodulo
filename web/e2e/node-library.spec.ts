@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { catalog, expect, test } from './fixtures';
+import { libraryResult } from './libraryResult';
 
 const ids = Object.keys(catalog).sort();
 const SAMPLE_SIZE = 25;
@@ -14,7 +15,6 @@ function queryFor(id: string): string {
   return aliases.find(alias => alias !== 'BioNodulo builtin' && alias.length >= 2) ?? catalog[id].display_name;
 }
 
-const libraryResult = (id: string) => `[id="node-library-result-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}"]`;
 const openLibrary = (page: Page) => page.locator('nav.left-rail').getByRole('button', { name: /^Nodes/ }).click();
 
 test.beforeEach(async ({ editorHost }) => {
@@ -29,7 +29,7 @@ test('lists the whole catalogue and adds a sample of it found by alias', async (
   for (const [index, id] of sample.entries()) {
     await test.step(`${id} via "${queryFor(id)}"`, async () => {
       await search.fill(queryFor(id));
-      const result = page.locator(libraryResult(id));
+      const result = await libraryResult(page, id);
       await expect(result.locator('.node-search-result-title')).toHaveText(catalog[id].display_name);
       await result.click();
       await expect(page.locator('.bio-node')).toHaveCount(index + 1);
@@ -46,7 +46,7 @@ test('lists the whole catalogue and adds a sample of it found by alias', async (
 test('an added node is counted by category in the workflow island', async ({ page }) => {
   await openLibrary(page);
   await page.getByRole('combobox', { name: 'Search nodes' }).fill('language model');
-  await page.locator(libraryResult('llm_prompt')).click();
+  await (await libraryResult(page, 'llm_prompt')).click();
   // #bn-boot also carries role="status", so open the pill by class.
   await page.locator('.island-pill').click();
   await expect(page.locator('.island-full')).toContainText('1');

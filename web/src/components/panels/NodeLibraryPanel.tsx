@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
@@ -265,8 +266,12 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   // The input follows every keystroke; the search and the list follow when
-  // the browser has time, so typing never waits for a re-rank.
+  // the browser has time, so typing never waits for a re-rank. Enter pressed
+  // before they caught up renders the results of what was typed first, so it
+  // never adds a node from the previous query's list.
   const deferredQuery = useDeferredValue(query);
+  const [enterQuery, setEnterQuery] = useState<string | null>(null);
+  const shownQuery = enterQuery === query ? query : deferredQuery;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   // Opening the panel, or asking for node search while it is open, puts the
   // caret in the search box with any previous query selected, so typing
@@ -306,7 +311,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   };
   const clearCategoryFilters = () => setCategoryFilters(new Set());
 
-  const searchResults = useNodeSearch(objectInfo, deferredQuery);
+  const searchResults = useNodeSearch(objectInfo, shownQuery);
   const { recentNodes, rememberNode, clearRecentNodes } = useRecentNodes(objectInfo);
   const { frequentNodes, recordNodeUsage, getNodeUsageCount, clearUsageStats } = useNodeUsageStats(objectInfo);
   const frequentMetas = useMemo(() => frequentNodes.map(entry => entry.meta), [frequentNodes]);
@@ -326,7 +331,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     return all.filter(meta => categoryFilters.has(canonicalNodeCategory(meta.category)));
   }, [searchResults, categoryFilters]);
   const categoryDisplayLabel = (label: string) => nodeCategoryDisplayLabel(label, t, t('nodeLibrary.otherCategory'));
-  const hasQuery = deferredQuery.trim().length > 0;
+  const hasQuery = shownQuery.trim().length > 0;
   const groups = useMemo(
     () => buildGroups(
       searchedNodes,
@@ -368,8 +373,10 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     }
     return flat;
   }, [groups, hasQuery, expanded]);
-  const activeRowIndex = useMemo(
-    () => rows.findIndex(row => row.kind === 'node' && row.meta.id === activeNodeId),
+  // The first row of the active node; the list scrolls to it when the active
+  // node changes, as scrollIntoView did before the list was windowed.
+  const activeRowKey = useMemo(
+    () => rows.find(row => row.kind === 'node' && row.meta.id === activeNodeId)?.key,
     [rows, activeNodeId],
   );
 
@@ -397,10 +404,27 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     setActiveNodeId(keyboardNodes[nextIndex].id);
   };
 
+  // What Enter chooses from, as of the last commit: after the flushSync below
+  // that is the list for the typed query.
+  const committedKeyboard = useRef({ nodes: keyboardNodes, activeId: activeNodeId });
+  useLayoutEffect(() => {
+    committedKeyboard.current = { nodes: keyboardNodes, activeId: activeNodeId };
+  });
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
+      return;
+    }
+    if (event.key === 'Enter') {
+      if (shownQuery !== query) flushSync(() => setEnterQuery(query));
+      const { nodes, activeId } = committedKeyboard.current;
+      if (nodes.length === 0) return;
+      event.preventDefault();
+      // A stale active node that is not in the new list falls back to the
+      // first, as the active-node reset after a list change does.
+      chooseNode(nodes.find(node => node.id === activeId) || nodes[0]);
       return;
     }
     if (keyboardNodes.length === 0) return;
@@ -417,10 +441,6 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     } else if (event.key === 'End') {
       event.preventDefault();
       setActiveNodeId(keyboardNodes[keyboardNodes.length - 1].id);
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      const active = keyboardNodes.find(node => node.id === activeNodeId) || keyboardNodes[0];
-      chooseNode(active);
     }
   };
 
@@ -526,7 +546,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
           items={rows}
           rowHeight={rowHeight}
           rowKey={rowKey}
-          scrollToIndex={activeRowIndex}
+          scrollToKey={activeRowKey}
           rowClassName={row => row.kind === 'header'
             ? 'node-library-row-header'
             : `node-library-row${row.groupEnd && row.group.recent ? ' is-recent-end' : ''}`}
@@ -597,7 +617,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
         />
         ) : (
           <div className="node-search-empty">
-            {t('nodeLibrary.emptyQuery', { query: deferredQuery })}
+            {t('nodeLibrary.emptyQuery', { query: shownQuery })}
           </div>
         )}
       </div>
