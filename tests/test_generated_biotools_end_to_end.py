@@ -231,8 +231,8 @@ def test_generated_descriptor_through_product_queue(case, tmp_path, monkeypatch)
         "env_isolation": "auto", "max_workers": 1, "content_hashing": "strong",
     }}))
     for key, value in {
-        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0", "BIONODULO_CLOUD_MODE": "0",
-        "BIONODULO_SESSION_TOKEN": "", "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
+        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0",
+        "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
         "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_DECLARATIVE_CATALOG": str(bundle),
         "BIONODULO_CWL_ENVIRONMENTS": (Path(GENERATED) / "prefixes.json").read_text(),
         "BIONODULO_ALLOW_UNVERIFIED_CWL": "1", "LC_ALL": "C",

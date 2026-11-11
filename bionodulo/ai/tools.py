@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from bionodulo.core.config import CloudSettings
+from bionodulo.core.config import editor_mode_from_env
 from bionodulo.core.credentials import redact_tree
 from bionodulo.core.paths import is_sensitive_workspace_path
 
@@ -2051,7 +2051,7 @@ _EDITOR_TOOLS = frozenset({
 
 def tool_available(name: str) -> bool:
     """Apply the same boundary when advertising and dispatching a tool."""
-    return not CloudSettings.from_env().editor_mode or name in _EDITOR_TOOLS
+    return not editor_mode_from_env() or name in _EDITOR_TOOLS
 
 
 def get_tool(name: str) -> ToolDefinition | None:

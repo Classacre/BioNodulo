@@ -475,6 +475,10 @@ class AuthTokenRequest(BaseModel):
     """Request body for POST /api/auth/token."""
 
     name: str = Field(..., description="Human-readable display name")
+    invite_token: str | None = Field(
+        None,
+        description="Room invite from the link the guest opened; required through the collaboration tunnel",
+    )
 
 
 class AuthTokenResponse(BaseModel):

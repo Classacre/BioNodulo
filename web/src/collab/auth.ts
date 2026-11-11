@@ -10,6 +10,7 @@ import {
   tokenExpired,
   type AuthSession,
 } from './authStorage';
+import { readCollabLinkTarget } from './shareLinks';
 import { getUserColor } from './utils';
 
 export { clearToken, getAuthUser, getToken, setAuthSession, setAuthUser, setToken };
@@ -35,11 +36,17 @@ export function isAuthTokenError(err: unknown): err is AuthTokenError {
   return code === 'api_failed' || code === 'missing_token';
 }
 
+// Read once at load: the app strips the invite from the address bar after
+// joining. A host only issues a token through its collaboration link to a guest
+// who presents a live invite.
+const landingInviteToken = readCollabLinkTarget()?.inviteToken ?? null;
+
 /** Fetch a new JWT token from the auth endpoint */
 export async function fetchToken(name: string): Promise<AuthSession> {
   let data: AuthTokenResponse;
   try {
-    data = await apiPost<AuthTokenResponse>('/auth/token', { name }, { anonymous: true });
+    const body = landingInviteToken ? { name, invite_token: landingInviteToken } : { name };
+    data = await apiPost<AuthTokenResponse>('/auth/token', body, { anonymous: true });
   } catch (err) {
     if (err instanceof ApiError) {
       const body = typeof err.body === 'string' ? err.body : JSON.stringify(err.body ?? null);
