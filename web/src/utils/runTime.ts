@@ -44,16 +44,19 @@ export function formatDateClock(timestamp: string | number | Date | undefined | 
 }
 
 /**
- * A run or step duration: "0.4 s" and "9.8 s" below ten seconds, then "12 s",
- * "3 min 05 s" and "1 h 12 min". Negative or unknown durations read as 0 s.
+ * A run or step duration: "< 0.1 s", "0.4 s" and "9.8 s" below ten seconds,
+ * then "12 s", "3 min 05 s" and "1 h 12 min". Negative or unknown durations
+ * read as the shortest.
  */
 export function formatDuration(ms: number, locale?: string): string {
   const safe = Number.isFinite(ms) && ms > 0 ? ms : 0;
   if (safe < 10_000) {
-    const seconds = cached(numberFormats, locale, () => new Intl.NumberFormat(locale, {
+    const tenths = cached(numberFormats, locale, () => new Intl.NumberFormat(locale, {
       minimumFractionDigits: 1, maximumFractionDigits: 1,
-    })).format(Math.floor(safe / 100) / 10);
-    return `${seconds} s`;
+    }));
+    // In-process steps finish in milliseconds; "0.0 s" would read as nothing ran.
+    if (safe < 100) return `< ${tenths.format(0.1)} s`;
+    return `${tenths.format(Math.floor(safe / 100) / 10)} s`;
   }
   const totalSeconds = Math.floor(safe / 1000);
   if (totalSeconds < 60) return `${totalSeconds} s`;

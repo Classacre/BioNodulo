@@ -3,15 +3,16 @@ import { CLOCK_PLACEHOLDER, formatClock, formatDateClock, formatDuration, format
 
 describe('formatDuration', () => {
   it.each([
-    [0, '0.0 s'],
+    [0, '< 0.1 s'],
+    [99, '< 0.1 s'],
     [400, '0.4 s'],
     [9_960, '9.9 s'],
     [12_000, '12 s'],
     [59_999, '59 s'],
     [185_000, '3 min 05 s'],
     [4_320_000, '1 h 12 min'],
-    [-5, '0.0 s'],
-    [Number.NaN, '0.0 s'],
+    [-5, '< 0.1 s'],
+    [Number.NaN, '< 0.1 s'],
   ])('%d ms reads %s', (ms, text) => {
     expect(formatDuration(ms, 'en')).toBe(text);
   });

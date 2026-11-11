@@ -190,7 +190,7 @@ test.describe('run feedback on the node', () => {
     await expect(node(page, ids.up).locator('.node-run-output')).toHaveCount(3);
     await expect(node(page, ids.idle).locator('.node-run-badge, .node-run-result')).toHaveCount(0);
 
-    await expect(toastTitle(page)).toContainText(/Finished in \d/);
+    await expect(toastTitle(page)).toContainText(/Finished in (< )?\d/);
     await expect(page.locator('.island-badge')).toHaveText('1');
     await expect(page.getByText('Run queued')).toHaveCount(0);
     await look(page, PKG, 'finished-run');
