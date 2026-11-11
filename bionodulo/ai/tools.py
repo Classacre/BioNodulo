@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import inspect
 import json
 import logging
@@ -13,8 +14,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from bionodulo.core.config import editor_mode_from_env
-from bionodulo.core.credentials import redact_tree
-from bionodulo.core.paths import is_sensitive_workspace_path
+from bionodulo.core.credentials import REDACTED, is_secret_key, redact_tree
+from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, safe_run_dir
 
 logger = logging.getLogger(__name__)
 
@@ -1434,7 +1435,14 @@ def _read_run_logs(
     Returns the last ``tail`` non-empty lines so the assistant can diagnose a
     failure without flooding its context.
     """
-    run_dir = ctx.runs_dir / run_id
+    # Both ids come from the model, which untrusted paper text can steer.
+    try:
+        run_dir = safe_run_dir(ctx.runs_dir, str(run_id))
+        node_dir = ensure_within(Path(str(node_id)), run_dir) if node_id else None
+    except ValueError:
+        return {"error": "Invalid run or node id."}
+    if node_dir == run_dir:
+        return {"error": "Invalid run or node id."}
     if not run_dir.is_dir():
         return {"error": f"Run directory not found for '{run_id}'."}
     try:
@@ -1444,7 +1452,7 @@ def _read_run_logs(
     line_cap = max(1, min(line_cap, 2000))
 
     lines: list[str] = []
-    node_dirs = [run_dir / node_id] if node_id else sorted(p for p in run_dir.iterdir() if p.is_dir())
+    node_dirs = [node_dir] if node_dir else sorted(p for p in run_dir.iterdir() if p.is_dir())
     for node_dir in node_dirs:
         if not node_dir.is_dir():
             continue
@@ -1646,26 +1654,133 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
 def _redact_structured_text(text: str, suffix: str) -> str:
     """Mask values under secret-like keys in JSON or YAML text.
 
-    The original text is returned unchanged when nothing needed masking or the
-    document does not parse, so ordinary files keep their exact formatting.
+    The original text is returned unchanged when nothing needed masking, so
+    ordinary files keep their exact formatting. A file that does not parse
+    (JSON with comments, YAML a plain loader cannot read) is masked line by
+    line instead of being passed through.
     """
+    if suffix not in {".json", ".yaml", ".yml"}:
+        return text
+    import yaml
+
+    # Any parse failure (syntax, an impossible date, nesting depth) falls back.
     try:
         if suffix == ".json":
-            document = json.loads(text)
-        elif suffix in {".yaml", ".yml"}:
-            import yaml
-
-            document = yaml.safe_load(text)
+            documents = [json.loads(text.lstrip("\ufeff"))]
         else:
-            return text
+            documents = list(yaml.load_all(text.lstrip("\ufeff"), Loader=_tagged_safe_loader()))
     except Exception:
-        return text
-    redacted = redact_tree(document)
-    if redacted == document:
+        return _redact_secret_lines(text)
+    redacted = [redact_tree(document) for document in documents]
+    # A YAML alias (or a pasted copy) can repeat a secret under a neutral key.
+    secrets: set[str] = set()
+    for document, masked in zip(documents, redacted):
+        _collect_masked_strings(document, masked, secrets)
+    if secrets:
+        redacted = [_mask_strings(document, secrets) for document in redacted]
+    if redacted == documents:
         return text
     if suffix == ".json":
-        return json.dumps(redacted, indent=2)
-    return str(yaml.safe_dump(redacted, sort_keys=False))
+        return json.dumps(redacted[0], indent=2)
+    try:
+        return str(yaml.safe_dump_all(redacted, sort_keys=False))
+    except yaml.YAMLError:
+        return _redact_secret_lines(text)
+
+
+@functools.lru_cache(maxsize=1)
+def _tagged_safe_loader() -> type:
+    """A SafeLoader that reads application tags (``!vault``, ``!Ref``) as plain data."""
+    import yaml
+
+    class TaggedSafeLoader(yaml.SafeLoader):
+        pass
+
+    def construct_plain(loader: yaml.SafeLoader, _tag_suffix: str, node: yaml.Node) -> Any:
+        if isinstance(node, yaml.MappingNode):
+            return loader.construct_mapping(node, deep=True)
+        if isinstance(node, yaml.SequenceNode):
+            return loader.construct_sequence(node, deep=True)
+        return loader.construct_scalar(node)
+
+    TaggedSafeLoader.add_multi_constructor("", construct_plain)
+    return TaggedSafeLoader
+
+
+def _collect_masked_strings(original: Any, redacted: Any, found: set[str]) -> None:
+    """Gather the non-empty strings that sat directly under a masked key."""
+    if redacted == REDACTED and original != REDACTED:
+        items = original if isinstance(original, list) else [original]
+        found.update(item for item in items if isinstance(item, str) and item)
+    elif isinstance(original, dict) and isinstance(redacted, dict):
+        for key, item in original.items():
+            _collect_masked_strings(item, redacted.get(key), found)
+    elif isinstance(original, list) and isinstance(redacted, list):
+        for item, masked in zip(original, redacted):
+            _collect_masked_strings(item, masked, found)
+
+
+def _mask_strings(value: Any, secrets: set[str]) -> Any:
+    if isinstance(value, str):
+        return REDACTED if value in secrets else value
+    if isinstance(value, dict):
+        return {key: _mask_strings(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_strings(item, secrets) for item in value]
+    return value
+
+
+# A key, optionally quoted, followed by ':' or '='. The value is found after it
+# so that a key whose value is left alone does not hide a later key on the line.
+_KEY_LEAD_RE = re.compile(r"""(?P<quote>["']?)(?P<key>[A-Za-z_][\w.\-]*)(?P=quote)[ \t]*[:=][ \t]*""")
+_QUOTED_VALUE_RE = re.compile(r""""(?:[^"\\r\n]|\.)*"|'(?:[^'\\r\n]|\.)*'""")
+# A YAML block scalar header ('|', '>-', '!vault |'): the secret is on the
+# more-indented lines that follow.
+_BLOCK_SCALAR_RE = re.compile(r"(?:!\S*[ \t]+)?[|>][+-]?[0-9]?[ \t]*(?:#.*)?")
+
+
+def _redact_secret_lines(text: str) -> str:
+    """Mask the values after secret-looking keys in text that did not parse."""
+    output: list[str] = []
+    block_indent: int | None = None
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        ending = line[len(body):]
+        indent = len(body) - len(body.lstrip(" \t"))
+        if block_indent is not None:
+            if body.strip() and indent <= block_indent:
+                block_indent = None
+            else:
+                output.append(body[:indent] + (REDACTED if body.strip() else "") + ending)
+                continue
+        masked, opens_block = _redact_secret_line(body)
+        if opens_block:
+            block_indent = indent
+        output.append(masked + ending)
+    return "".join(output)
+
+
+def _redact_secret_line(body: str) -> tuple[str, bool]:
+    """Mask one line; also report whether a secret block scalar starts here."""
+    parts: list[str] = []
+    position = 0
+    while (lead := _KEY_LEAD_RE.search(body, position)) is not None:
+        parts.append(body[position:lead.end()])
+        position = lead.end()
+        if not is_secret_key(lead.group("key")):
+            continue
+        rest = body[position:]
+        quoted = _QUOTED_VALUE_RE.match(rest)
+        if quoted:
+            parts.append(f"{quoted.group(0)[0]}{REDACTED}{quoted.group(0)[0]}")
+            position += quoted.end()
+            continue
+        if not rest.strip():
+            continue
+        parts.append(rest if _BLOCK_SCALAR_RE.fullmatch(rest) else REDACTED)
+        return "".join(parts), bool(_BLOCK_SCALAR_RE.fullmatch(rest))
+    parts.append(body[position:])
+    return "".join(parts), False
 
 
 async def _download_dataset(
