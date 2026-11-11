@@ -22,6 +22,7 @@ from bionodulo.api.ai_routes import ai_router
 from bionodulo.api.gates import (
     EditorLockdownMiddleware,
     HostGuard,
+    OriginGuard,
     ProxyPrefixMiddleware,
     SharedSecretGate,
     TunnelExposureGuard,
@@ -156,11 +157,11 @@ def create_app() -> FastAPI:
     editor_mode = cloud_settings.editor_mode
 
     # Request gates. Starlette runs the last-added middleware first, so a request
-    # passes, outermost to innermost: HostGuard, CORS, ProxyPrefixMiddleware,
-    # then TunnelExposureGuard (local mode) or EditorLockdownMiddleware and
-    # SharedSecretGate (editor mode), then SlowAPI. Every path gate sits inside
-    # ProxyPrefixMiddleware so it judges the normalised path, which a proxy
-    # prefix cannot disguise.
+    # passes, outermost to innermost: HostGuard, OriginGuard, CORS,
+    # ProxyPrefixMiddleware, then TunnelExposureGuard (local mode) or
+    # EditorLockdownMiddleware and SharedSecretGate (editor mode), then SlowAPI.
+    # Every path gate sits inside ProxyPrefixMiddleware so it judges the
+    # normalised path, which a proxy prefix cannot disguise.
     app.add_middleware(SlowAPIMiddleware)
     if editor_mode:
         if cloud_settings.proxy_secret:
@@ -229,6 +230,20 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         allow_origin_regex=cors_allow_origin_regex,
     )
+
+    # CORS only decides who may read a response: a foreign page can still open
+    # a WebSocket and fire simple POSTs at this unauthenticated API. OriginGuard
+    # refuses those, using the origins CORS was just given. It sits outside
+    # CORS so a refused request reaches nothing, and inside HostGuard because
+    # it trusts the Host header to name the app's own origin. The shared editor
+    # is called server to server by the website proxy, and there the shared
+    # secret already authenticates every request that can change anything.
+    if not (editor_mode and cloud_settings.proxy_secret):
+        app.add_middleware(
+            OriginGuard,
+            allowed_origins=cors_origins,
+            allowed_origin_regex=cors_allow_origin_regex,
+        )
 
     # Host-header allowlist against DNS rebinding: without it a web page can
     # rebind a hostname it controls to the loopback backend and drive this

@@ -1,13 +1,15 @@
 """ASGI request gates applied by ``create_app`` before any route runs.
 
 Each gate reads the request path after :class:`ProxyPrefixMiddleware` has
-normalised it, except :class:`HostGuard`, which only looks at the Host header.
+normalised it, except :class:`HostGuard` and :class:`OriginGuard`, which only
+look at request headers.
 The route allowlists the gates enforce live in :mod:`bionodulo.api.editor_policy`.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import secrets
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -22,6 +24,8 @@ from bionodulo.api.editor_policy import TUNNEL_ALLOWED, is_editor_allowed
 _PREFIX_ROUTE_MARKERS = ("/api/", "/assets/", "/ws/")
 _PREFIX_EXACT_ROUTES = frozenset({"/api", "/assets", "/ws"})
 _POLICY_VIOLATION = 1008
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_DEFAULT_PORTS = {"http": ":80", "https": ":443"}
 
 
 async def _close_websocket(send: Send) -> None:
@@ -59,6 +63,17 @@ def _url_hosts(url: str | None) -> tuple[str, ...]:
     if not netloc:
         return ()
     return tuple(dict.fromkeys(_split_host(netloc)))
+
+
+def _url_origin(url: str | None) -> str | None:
+    """``scheme://host[:port]`` of a URL, lower-cased; ``None`` when it names no host."""
+    if not url:
+        return None
+    parts = urlsplit(str(url).strip())
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    if not parts.scheme or not netloc:
+        return None
+    return f"{parts.scheme}://{netloc}".lower()
 
 
 def _app_state(scope: Scope) -> Any:
@@ -209,9 +224,19 @@ def _tunnel_url(scope: Scope) -> str | None:
     return getattr(state, "collab_tunnel_url", None)
 
 
+def _public_urls(scope: Scope) -> tuple[str | None, str | None]:
+    """URLs the app is published under right now: its own tunnel and ``BIONODULO_PUBLIC_URL``."""
+    return _tunnel_url(scope), os.environ.get("BIONODULO_PUBLIC_URL")
+
+
 def public_hosts(scope: Scope) -> tuple[str, ...]:
-    """Hosts the app is published under right now: its own tunnel and ``BIONODULO_PUBLIC_URL``."""
-    return _url_hosts(_tunnel_url(scope)) + _url_hosts(os.environ.get("BIONODULO_PUBLIC_URL"))
+    """Hosts the app is published under right now."""
+    return tuple(host for url in _public_urls(scope) for host in _url_hosts(url))
+
+
+def public_origins(scope: Scope) -> tuple[str, ...]:
+    """Browser origins of the URLs the app is published under right now."""
+    return tuple(origin for origin in map(_url_origin, _public_urls(scope)) if origin)
 
 
 class HostGuard:
@@ -251,6 +276,101 @@ class HostGuard:
             await PlainTextResponse("Invalid host header", status_code=400)(scope, receive, send)
             return
         await self.app(scope, receive, send)
+
+
+def _names_request_host(origin: str, scope: Scope) -> bool:
+    """Whether ``origin`` is the address this very request was sent to.
+
+    Only host and port are compared. A TLS-terminating proxy or tunnel hands
+    the request over as plain http, so the scheme the browser used is not
+    known here, and a page on the other scheme of the same host and port is
+    not a different site in any way that matters. X-Forwarded-Host counts for
+    reverse proxies that rewrite Host: a page cannot set that header on a
+    cross-site request without a preflight, which CORS refuses, and cannot set
+    it on a WebSocket handshake at all.
+    """
+    scheme, separator, authority = origin.strip().lower().partition("://")
+    default_port = _DEFAULT_PORTS.get(scheme)
+    if not separator or default_port is None or not authority:
+        return False
+    authority = authority.removesuffix(default_port)
+    for name in (b"host", b"x-forwarded-host"):
+        value = _header(scope, name)
+        if value and _split_host(value)[0].removesuffix(default_port) == authority:
+            return True
+    return False
+
+
+class OriginGuard:
+    """Refuse sockets and state-changing requests that another site's page sends.
+
+    The local API has no login, so the browser is the only thing standing
+    between it and every page the user visits, and the browser does not stand
+    in the way of two things: a WebSocket handshake (CORS does not apply) and
+    a "simple" POST (CORS hides the response but the handler still runs).
+    Such a page could read the run event stream and clear the queue, the
+    history and the cache. The Host allowlist does not help, because the
+    browser sends the right Host.
+
+    Browsers name the calling page in the Origin header of every WebSocket
+    handshake and every request that is not GET or HEAD, and a page cannot
+    forge it. An Origin is accepted when it is the address the request was
+    sent to (the editor this backend serves), an origin CORS is configured to
+    allow (``allowed_origins`` and ``allowed_origin_regex`` are the values the
+    CORS middleware gets, so the two never disagree), or a URL the app is
+    published under (``dynamic_origins``, asked on every request so a tunnel
+    started later counts). ``Origin: null`` (sandboxed frames, local files) is
+    foreign. Requests without an Origin come from programs, not pages (the
+    command line, MCP tools, the desktop shell), and pass unless the browser
+    marked them ``Sec-Fetch-Site: cross-site``. GET, HEAD and OPTIONS are left
+    alone: they must not change state, and CORS preflights have to reach the
+    CORS middleware.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        allowed_origins: Iterable[str],
+        allowed_origin_regex: str | None = None,
+        dynamic_origins: Callable[[Scope], Iterable[str]] = public_origins,
+    ) -> None:
+        self.app = app
+        self.allowed_origins = frozenset(allowed_origins)
+        # "*" is the operator's explicit choice of an API open to every site.
+        self.allow_any_origin = "*" in self.allowed_origins
+        self.allowed_origin_regex = re.compile(allowed_origin_regex) if allowed_origin_regex else None
+        self.dynamic_origins = dynamic_origins
+
+    def _guards(self, scope: Scope) -> bool:
+        if scope["type"] == "websocket":
+            return True
+        return scope["type"] == "http" and str(scope.get("method", "")).upper() not in _SAFE_METHODS
+
+    def _allowed(self, scope: Scope) -> bool:
+        origin = _header(scope, b"origin")
+        if origin is None:
+            return (_header(scope, b"sec-fetch-site") or "").strip().lower() != "cross-site"
+        if origin in self.allowed_origins:
+            return True
+        if self.allowed_origin_regex is not None and self.allowed_origin_regex.fullmatch(origin):
+            return True
+        if origin.strip().lower() in self.dynamic_origins(scope):
+            return True
+        return _names_request_host(origin, scope)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self.allow_any_origin or not self._guards(scope) or self._allowed(scope):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            await _close_websocket(send)
+            return
+        response = PlainTextResponse(
+            "Cross-origin request refused. If this app is served from another address, "
+            "set BIONODULO_PUBLIC_URL to it or add it to BIONODULO_CORS_ORIGINS.",
+            status_code=403,
+        )
+        await response(scope, receive, send)
 
 
 def _is_tunnel_scope(scope: Scope) -> bool:
