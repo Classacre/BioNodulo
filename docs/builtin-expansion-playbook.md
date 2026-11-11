@@ -237,8 +237,8 @@ Implement and verify in this order:
 
 `python scripts/gen_node_index.py` refreshes both the builtin index and editor
 metadata; `python scripts/gen_node_index.py --check` detects drift. Run
-`python scripts/node_linter.py <node_id>` for focused node checks. Inspect
-`scripts/compile_catalog.py --help` and the script map before catalog writes.
+`python scripts/node_linter.py <node_id>` for focused node checks. Then
+`python scripts/compile_catalog.py` refreshes the catalog lock (`--check` detects drift).
 Use focused `pytest` for the family and `tests/test_node_index.py`, then only
 the broader gates relevant to changed shared code. Record skipped platform
 tests honestly. On a memory-limited host use the repository's small worker

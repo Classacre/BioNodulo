@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Generate the builtin-node index (§44).
 
-Walks ``bionodulo.nodes.builtin`` once and writes ``node_index.json`` mapping
-every builtin node_id → the module that defines it. The registry uses this to
-LAZILY import only the module holding a requested node (worker path), instead of
-eagerly importing all ~1k (soon 10k+) modules on every run.
+Loads ``bionodulo.nodes.builtin`` once into an isolated registry and writes
+``node_index.json`` mapping every builtin node_id → the module that defines it,
+plus ``node_metadata.json`` (the editor palette payload). The registry uses the
+index to LAZILY import only the module holding a requested node (worker path),
+instead of eagerly importing all ~1k (soon 10k+) modules on every run.
 
-This is a BUILD-TIME step: run it whenever builtin nodes change. A test
-(``tests/test_node_index.py``) asserts the committed index matches a live walk,
+This is a BUILD-TIME step: run it whenever builtin nodes change, then
+``scripts/compile_catalog.py`` to refresh the catalog lock. A test
+(``tests/test_node_index.py``) asserts the committed index matches a live load,
 so it cannot silently drift.
 
-Usage:  python scripts/gen_node_index.py         # writes bionodulo/nodes/node_index.json
+Usage:  python scripts/gen_node_index.py         # writes node_index.json + node_metadata.json
         python scripts/gen_node_index.py --check  # exit 1 if stale (CI)
 """
 
@@ -18,11 +20,10 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import inspect
 import json
-import pkgutil
 import sys
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Iterable
 
@@ -32,7 +33,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from bionodulo.nodes.base import BaseNode  # noqa: E402
-from bionodulo.nodes.command_node import CommandNode  # noqa: E402
+from bionodulo.nodes.registry import NodeRegistry, _node_classes_in  # noqa: E402
 
 INDEX_PATH = _REPO_ROOT / "bionodulo" / "nodes" / "node_index.json"
 METADATA_PATH = _REPO_ROOT / "bionodulo" / "nodes" / "node_metadata.json"
@@ -51,61 +52,45 @@ class NodeOwner:
         return f"{self.module}.{self.class_name}"
 
 
+@cache
+def _builtin_registry() -> NodeRegistry:
+    """Import every builtin module once, into a registry nothing else shares.
+
+    The index, the ownership records and the metadata all come from this one
+    load, so a build pays for a single walk of the builtin tree.
+    """
+    registry = NodeRegistry.create_isolated()
+    try:
+        # strict: a module failing to import would silently drop its nodes from
+        # the generated manifests, and the palette would advertise a catalog
+        # nobody proved. A partial catalog is a build failure, not a warning.
+        registry.load_builtin_nodes(strict=True)
+    except RuntimeError as error:
+        raise SystemExit(f"{error}\n(index not generated)") from error
+    return registry
+
+
 def discover_node_owners() -> tuple[NodeOwner, ...]:
     """Return every unique own-module builtin ``BaseNode`` subclass.
 
     Owners are kept as individual records instead of being collapsed into an
-    ID-keyed dictionary.  That distinction lets callers detect two classes
-    claiming the same ``NODE_ID`` even when both classes live in one module.
+    ID-keyed dictionary.  The registry keeps one class per ``NODE_ID`` (a later
+    registration replaces an earlier one), so owners are read from the loaded
+    modules themselves: that is what lets ``build_index`` detect two classes
+    claiming the same ``NODE_ID``, even when both live in one module.
     """
-    import bionodulo.nodes.builtin as builtin_pkg
-
-    pkg_path = Path(builtin_pkg.__file__).parent
+    registry = _builtin_registry()
     owners: list[NodeOwner] = []
     seen_classes: set[type[BaseNode]] = set()
-    import_errors: list[str] = []
-
-    for _, full_name, ispkg in pkgutil.walk_packages([str(pkg_path)], prefix="bionodulo.nodes.builtin."):
-        modname = full_name.rsplit(".", 1)[-1]
-        if ispkg or modname.startswith("_"):
-            continue
-        try:
-            module = importlib.import_module(full_name)
-        except Exception as exc:  # noqa: BLE001
-            import_errors.append(f"{full_name}: {exc}")
-            continue
-        for _name, obj in inspect.getmembers(module, inspect.isclass):
-            if (
-                issubclass(obj, BaseNode)
-                and obj is not BaseNode
-                and obj is not CommandNode
-                and getattr(obj, "NODE_ID", "")
-                and obj.__module__ == module.__name__  # own-module only
-            ):
-                # A module may expose the same class under two names.  That is
-                # one owner, unlike two distinct classes sharing a NODE_ID.
-                if obj in seen_classes:
-                    continue
-                seen_classes.add(obj)
-                owners.append(
-                    NodeOwner(
-                        node_id=obj.NODE_ID,
-                        module=full_name,
-                        class_name=obj.__qualname__,
-                    )
-                )
-
-    if import_errors:
-        raise SystemExit(
-            "Failed to import builtin node modules (index not generated):\n  " + "\n  ".join(import_errors)
-        )
-
-    return tuple(
-        sorted(
-            owners,
-            key=lambda owner: (owner.node_id, owner.module, owner.class_name),
-        )
-    )
+    for module_name in sorted(registry._loaded):
+        for node_class in _node_classes_in(importlib.import_module(module_name), own_module_only=True):
+            # A module may expose the same class under two names.  That is
+            # one owner, unlike two distinct classes sharing a NODE_ID.
+            if node_class in seen_classes:
+                continue
+            seen_classes.add(node_class)
+            owners.append(NodeOwner(node_class.NODE_ID, node_class.__module__, node_class.__qualname__))
+    return tuple(sorted(owners, key=lambda owner: (owner.node_id, owner.module, owner.class_name)))
 
 
 def build_index(owners: Iterable[NodeOwner] | None = None) -> dict[str, str]:
@@ -135,15 +120,7 @@ def build_metadata() -> dict[str, object]:
     The app serves it statically so the editor doesn't import every node class
     just to render the node list (§44).
     """
-    # Fresh isolated registry, eagerly loaded ONCE at build time.
-    from bionodulo.nodes.registry import NodeRegistry
-
-    reg = NodeRegistry.create_isolated()
-    # strict: a module failing to import here would silently drop its nodes from
-    # the generated manifest, and the palette would advertise a catalog nobody
-    # proved. A partial catalog is a build failure, not a warning.
-    reg.load_builtin_nodes(strict=True)
-    return reg.object_info()
+    return _builtin_registry().object_info()
 
 
 def main() -> int:
@@ -184,8 +161,7 @@ def main() -> int:
         return 0
 
     INDEX_PATH.write_text(index_payload)
-    # This file participates in catalog digests: preserve the same bytes on
-    # Windows and POSIX rather than translating its final newline to CRLF.
+    # Write LF on every host so a regeneration on Windows leaves no diff.
     METADATA_PATH.write_text(metadata_payload, encoding="utf-8", newline="\n")
     print(f"Wrote {INDEX_PATH.name} ({len(index)} nodes) + {METADATA_PATH.name} ({len(metadata_payload) // 1024} KB).")
     return 0

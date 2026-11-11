@@ -62,7 +62,7 @@ underlying tools, runtime contracts, and scientific admission gates are unchange
 
 Keep the normal builtin class, family, `NODE_ID`, `CATEGORY`, ports, aliases,
 and citation fields. Run `python scripts/gen_node_index.py` and
-`python scripts/compile_catalog.py --write`; check both outputs before committing.
+`python scripts/compile_catalog.py`; check the index, metadata and catalog lock before committing.
 Do not edit the generated JSON by hand. Once the editor reloads its catalog,
 the new builtin appears without an atlas code change.
 
