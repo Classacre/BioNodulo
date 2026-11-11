@@ -9,8 +9,10 @@ object_info() serves from the manifest without importing node classes.
 
 from __future__ import annotations
 
+import importlib
 import json
 import sys
+import textwrap
 from collections import defaultdict
 from pathlib import Path
 
@@ -25,13 +27,11 @@ from bionodulo.nodes.registry import NodeRegistry, _to_frontend_input_spec  # no
 sys.path.insert(0, str(_REPO_ROOT / "scripts"))
 import gen_node_index  # noqa: E402
 
-
-# The LIVE catalog: the sealed 943-node forensic ledger plus every node added
-# since, declared in compile_catalog.POST_BASELINE_NODE_IDS. Derived rather than
-# hardcoded so the ledger and this count can never disagree silently.
-import compile_catalog  # noqa: E402
-
-EXPECTED_NODE_COUNT = compile_catalog.EXPECTED_NODE_COUNT
+NODE_INDEX_PATH = _REPO_ROOT / "bionodulo/nodes/node_index.json"
+NODE_METADATA_PATH = _REPO_ROOT / "bionodulo/nodes/node_metadata.json"
+NODE_ID_BASELINE_PATH = _REPO_ROOT / "tests/fixtures/node_id_baseline.json"
+EXPECTED_NODE_COUNT = len(json.loads(NODE_INDEX_PATH.read_text(encoding="utf-8")))
+EXPECTED_BASELINE_ID_COUNT = 943
 EXPECTED_HISTORICAL_ALIAS_COUNT = 22
 BUILTIN_MODULE_PREFIX = "bionodulo.nodes.builtin."
 
@@ -42,7 +42,7 @@ def live_owners() -> tuple[gen_node_index.NodeOwner, ...]:
 
 
 def test_catalog_identity_and_generated_manifests_are_consistent(live_owners):
-    """Pin node ownership, historical IDs, and both generated manifests."""
+    """Pin node ownership and both generated manifests."""
     owners_by_id: dict[str, list[gen_node_index.NodeOwner]] = defaultdict(list)
     for owner in live_owners:
         owners_by_id[owner.node_id].append(owner)
@@ -57,27 +57,86 @@ def test_catalog_identity_and_generated_manifests_are_consistent(live_owners):
     assert duplicate_owners == {}
 
     live_index = gen_node_index.build_index(live_owners)
-    committed_index = json.loads((_REPO_ROOT / "bionodulo/nodes/node_index.json").read_text())
+    committed_index = json.loads(NODE_INDEX_PATH.read_text())
     assert committed_index == live_index, "node_index.json is stale — run `python scripts/gen_node_index.py`"
 
-    baseline = json.loads((_REPO_ROOT / "bionodulo/nodes/generated/baseline-ledger.json").read_text())
-    baseline_ids = {entry["node_id"] for entry in baseline["entries"]}
-    live_ids = set(owners_by_id)
-    # The ledger is sealed forensic history and stays at its original size; the
-    # live catalog is that plus every declared post-baseline node.
-    assert len(baseline["entries"]) == compile_catalog.BASELINE_NODE_COUNT
-    assert live_ids - baseline_ids == set(compile_catalog.POST_BASELINE_NODE_IDS)
-    assert baseline_ids - live_ids == set(), "a ledger node disappeared from the live catalog"
+    committed_metadata = json.loads(NODE_METADATA_PATH.read_text())
+    assert set(committed_metadata) == set(owners_by_id)
 
-    committed_metadata = json.loads((_REPO_ROOT / "bionodulo/nodes/node_metadata.json").read_text())
-    assert set(committed_metadata) == live_ids
 
-    historical_aliases = {
-        entry["node_id"]: entry["alias_of"] for entry in baseline["entries"] if entry.get("alias_of") is not None
-    }
-    assert len(historical_aliases) == EXPECTED_HISTORICAL_ALIAS_COUNT
-    assert set(historical_aliases) <= live_ids
-    assert set(historical_aliases.values()) <= live_ids
+def baseline_violations(baseline_path: Path, index_path: Path) -> tuple[list[str], list[list[str]]]:
+    """Return (baseline ids missing from the index, aliases that no longer resolve).
+
+    Saved workflows and templates name nodes by id, so an id that ever shipped
+    must stay loadable, and both sides of a historical alias must keep existing.
+    """
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    live_ids = set(json.loads(index_path.read_text(encoding="utf-8")))
+    vanished = sorted(set(baseline["ids"]) - live_ids)
+    broken = [pair for pair in baseline["aliases"] if not set(pair) <= live_ids]
+    return vanished, broken
+
+
+def test_no_historical_node_id_vanishes():
+    """Every id in the historical baseline still resolves in the live catalog.
+
+    tests/fixtures/node_id_baseline.json holds the 943 node ids and 22 historical
+    alias pairs of the sealed migration ledger. It was extracted once with::
+
+        ledger = json.loads(Path("bionodulo/nodes/generated/baseline-ledger.json").read_text(encoding="utf-8"))
+        entries = ledger["entries"]
+        fixture = {
+            "ids": sorted(entry["node_id"] for entry in entries),
+            "aliases": sorted(
+                [entry["node_id"], entry["alias_of"]] for entry in entries if entry.get("alias_of") is not None
+            ),
+        }
+        Path("tests/fixtures/node_id_baseline.json").write_text(json.dumps(fixture, indent=2) + "\\n")
+    """
+    baseline = json.loads(NODE_ID_BASELINE_PATH.read_text(encoding="utf-8"))
+    assert len(baseline["ids"]) == len(set(baseline["ids"])) == EXPECTED_BASELINE_ID_COUNT
+    assert len(baseline["aliases"]) == EXPECTED_HISTORICAL_ALIAS_COUNT
+    assert all(len(pair) == 2 for pair in baseline["aliases"])
+
+    vanished, broken = baseline_violations(NODE_ID_BASELINE_PATH, NODE_INDEX_PATH)
+    assert vanished == [], "a historical node id disappeared from the live catalog"
+    assert broken == [], "a historical alias no longer resolves"
+
+
+def test_baseline_guard_reports_a_removed_node(tmp_path):
+    """The guard above fails when a historical id or an alias target leaves the catalog."""
+    baseline = json.loads(NODE_ID_BASELINE_PATH.read_text(encoding="utf-8"))
+    index = json.loads(NODE_INDEX_PATH.read_text(encoding="utf-8"))
+    old_id, alias_target = baseline["aliases"][0]
+    removed_id = next(node_id for node_id in baseline["ids"] if node_id not in {old_id, alias_target})
+    for node_id in (removed_id, alias_target):
+        del index[node_id]
+    index_copy = tmp_path / "node_index.json"
+    index_copy.write_text(json.dumps(index), encoding="utf-8")
+
+    vanished, broken = baseline_violations(NODE_ID_BASELINE_PATH, index_copy)
+
+    assert vanished == sorted({removed_id, alias_target} & set(baseline["ids"]))
+    assert removed_id in vanished
+    assert [old_id, alias_target] in broken
+
+
+def test_index_and_metadata_name_the_same_importable_class():
+    """Every indexed id resolves to the class its metadata names, with that NODE_ID."""
+    index = json.loads(NODE_INDEX_PATH.read_text(encoding="utf-8"))
+    metadata = json.loads(NODE_METADATA_PATH.read_text(encoding="utf-8"))
+    assert set(index) == set(metadata)
+
+    factories: set[str] = set()
+    for node_id, module_name in index.items():
+        assert metadata[node_id]["name"] == node_id
+        class_module, _, symbol = metadata[node_id]["python_class"].rpartition(".")
+        assert class_module == module_name, node_id
+        node_class = getattr(importlib.import_module(module_name), symbol, None)
+        assert node_class is not None, f"{module_name} does not define {symbol}"
+        assert node_class.NODE_ID == node_id
+        factories.add(f"{module_name}:{symbol}")
+    assert len(factories) == len(index)
 
 
 def test_build_index_rejects_duplicate_ids_within_one_module():
@@ -87,6 +146,46 @@ def test_build_index_rejects_duplicate_ids_within_one_module():
     )
     with pytest.raises(SystemExit, match="example.nodes.FirstNode.*SecondNode"):
         gen_node_index.build_index(owners)
+
+
+def test_discovery_reports_two_modules_claiming_one_node_id(monkeypatch, tmp_path):
+    """The registry keeps one class per id, so discovery must read the modules themselves."""
+    import bionodulo.nodes.builtin as builtin_pkg
+
+    package_root = tmp_path / "builtin"
+    package_root.mkdir()
+    (package_root / "__init__.py").write_text("", encoding="utf-8")
+    module_names = ("nb_duplicate_first", "nb_duplicate_second")
+    for module_name in module_names:
+        (package_root / f"{module_name}.py").write_text(
+            textwrap.dedent(
+                """
+                from bionodulo.nodes.base import BaseNode
+
+
+                class DuplicateNode(BaseNode):
+                    NODE_ID = "nb_duplicate_node"
+                    DISPLAY_NAME = "Duplicate"
+                    CATEGORY = "utility"
+
+                    async def run(self, **kwargs):
+                        return {}
+                """
+            ),
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(builtin_pkg, "__file__", str(package_root / "__init__.py"))
+    monkeypatch.setattr(builtin_pkg, "__path__", [str(package_root)], raising=False)
+    gen_node_index._builtin_registry.cache_clear()
+    try:
+        owners = gen_node_index.discover_node_owners()
+        with pytest.raises(SystemExit, match="nb_duplicate_first.DuplicateNode vs .*nb_duplicate_second"):
+            gen_node_index.build_index(owners)
+    finally:
+        gen_node_index._builtin_registry.cache_clear()
+        for module_name in module_names:
+            sys.modules.pop(f"bionodulo.nodes.builtin.{module_name}", None)
+    assert [owner.module for owner in owners] == [f"bionodulo.nodes.builtin.{name}" for name in module_names]
 
 
 def owner_module_root(module: str) -> str:
