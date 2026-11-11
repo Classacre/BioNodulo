@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.semantic_contracts import UNKNOWN
+from bionodulo.workflow.ui_nodes import is_ui_only
 
 RO_CRATE_CONTEXT = "https://w3id.org/ro/crate/1.1/context"
 WORKFLOW_RUN_TERMS_CONTEXT = "https://w3id.org/ro/terms/workflow-run/context"
@@ -223,7 +224,7 @@ def build_run_crate(
     for node in node_list:
         node_id = node["id"]
         node_type = node.get("type", node_id)
-        if node_type == "note":
+        if is_ui_only(node_type):
             continue
         meta = node_metadata.get(node_type, {})
         tool_ref = _ref(f"#tool-{node_type}")

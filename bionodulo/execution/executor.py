@@ -49,6 +49,7 @@ from bionodulo.execution.errors import (
 )
 from bionodulo.execution.subprocess_runner import CommandCancelledError, run_subprocess
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
+from bionodulo.workflow.ui_nodes import is_ui_only
 
 logger = logging.getLogger(__name__)
 
@@ -492,7 +493,6 @@ class WorkflowExecutor:
             emit("error", {"run_id": run_id, "message": msg})
             return {"status": "failed", "run_id": run_id, "error": msg}
 
-        _VISUAL_ONLY_TYPES = frozenset({"note"})
         raw_nodes_data = workflow.get("nodes", [])
         if isinstance(raw_nodes_data, dict):
             raw_nodes = []
@@ -510,7 +510,7 @@ class WorkflowExecutor:
         nodes: dict[str, dict[str, Any]] = {
             str(n["id"]): n
             for n in raw_nodes
-            if isinstance(n, dict) and n.get("id") is not None and n.get("type") not in _VISUAL_ONLY_TYPES
+            if isinstance(n, dict) and n.get("id") is not None and not is_ui_only(n.get("type"))
         }
         edges: list[dict[str, Any]] = workflow.get("edges", [])
         target_nodes = self._coerce_node_id_set(options.get("target_nodes"))
@@ -723,6 +723,16 @@ class WorkflowExecutor:
                         "progress": f"{idx + 1}/{len(execution_order)}",
                     },
                 )
+                # Durable start time: the run log reports when each step
+                # actually ran, after a reload as much as live.
+                self._record_run_event(
+                    run_id,
+                    "node_start",
+                    self._tag_subgraph_path(
+                        run_metadata,
+                        {"node_id": node_id, "node_type": node_type},
+                    ),
+                )
 
                 # ---- Muted node: skip execution entirely ----
                 if node_meta.get("muted"):
@@ -796,6 +806,14 @@ class WorkflowExecutor:
                     # per-node status.
                     emit("node_error", {"run_id": run_id, "node_id": node_id, "error": msg})
                     node_results[node_id] = {"status": "failed", "error": msg}
+                    # Stored like any other failure so the run log and run
+                    # history can still say why after the live stream is gone.
+                    run_metadata["nodes"][node_id] = {
+                        "type": node_type,
+                        "status": "failed",
+                        "cache_key": None,
+                        "error": msg,
+                    }
                     failed_nodes.add(node_id)
                     if stop_on_error:
                         should_stop = True
@@ -1800,7 +1818,6 @@ class WorkflowExecutor:
         except ValueError as exc:
             return {"status": "failed", "error": str(exc)}
 
-        visual_only_types = frozenset({"note"})
         raw_nodes_data = workflow.get("nodes", [])
         if isinstance(raw_nodes_data, dict):
             raw_nodes = []
@@ -1819,7 +1836,7 @@ class WorkflowExecutor:
         nodes: dict[str, dict[str, Any]] = {
             str(n["id"]): n
             for n in raw_nodes
-            if isinstance(n, dict) and n.get("id") is not None and n.get("type") not in visual_only_types
+            if isinstance(n, dict) and n.get("id") is not None and not is_ui_only(n.get("type"))
         }
         edges: list[dict[str, Any]] = list(workflow.get("edges", []) or [])
         target_nodes = self._coerce_node_id_set(options.get("target_nodes"))

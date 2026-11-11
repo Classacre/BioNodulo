@@ -24,8 +24,24 @@ from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.arq_executor import maybe_wrap_with_arq
 from bionodulo.execution.run_store import RunStore
 from bionodulo.workflow.graph import edge_source, edge_target, topological_sort
+from bionodulo.workflow.ui_nodes import is_ui_only
 
 logger = logging.getLogger(__name__)
+
+# A failed tool can put a whole traceback in its error; history lists every
+# run, so keep each node's reason to a size the run list can carry.
+NODE_ERROR_MAX_CHARS = 4000
+
+
+def _node_status_entry(node_id: str, node_info: Any) -> dict[str, Any]:
+    """One ``node_statuses`` item: id and status, plus type and reason when recorded."""
+    info = node_info if isinstance(node_info, dict) else {}
+    entry: dict[str, Any] = {"node_id": node_id, "status": info.get("status", "unknown")}
+    if info.get("type"):
+        entry["type"] = str(info["type"])
+    if info.get("error"):
+        entry["error"] = str(info["error"])[:NODE_ERROR_MAX_CHARS]
+    return entry
 
 
 class RunStatus(str, Enum):
@@ -579,8 +595,7 @@ class RunQueue:
             meta = r.result.get("metadata", {})
             if meta.get("nodes"):
                 entry["node_statuses"] = [
-                    {"node_id": nid, "status": ninfo.get("status", "unknown")}
-                    for nid, ninfo in meta["nodes"].items()
+                    _node_status_entry(nid, ninfo) for nid, ninfo in meta["nodes"].items()
                 ]
         return entry
 
@@ -618,7 +633,7 @@ class RunQueue:
         executable_ids = {
             str(node["id"])
             for node in nodes
-            if node.get("id") is not None and node.get("type") != "note"
+            if node.get("id") is not None and not is_ui_only(node.get("type"))
         }
         plan_workflow = {
             "nodes": [node for node in nodes if str(node.get("id")) in executable_ids],
