@@ -1732,8 +1732,15 @@ def _mask_strings(value: Any, secrets: set[str]) -> Any:
 
 # A key, optionally quoted, followed by ':' or '='. The value is found after it
 # so that a key whose value is left alone does not hide a later key on the line.
-_KEY_LEAD_RE = re.compile(r"""(?P<quote>["']?)(?P<key>[A-Za-z_][\w.\-]*)(?P=quote)[ \t]*[:=][ \t]*""")
-_QUOTED_VALUE_RE = re.compile(r""""(?:[^"\\r\n]|\.)*"|'(?:[^'\\r\n]|\.)*'""")
+# A key only starts where a word does (the lookbehind) and its name is taken
+# possessively, so a long run of word characters with no ':' or '=' after it is
+# rejected in linear time instead of being retried from every position in it.
+# Up to two leading dashes are allowed so that '--password=...' is still found.
+_KEY_LEAD_RE = re.compile(
+    r"""(?<![\w.\-])(?P<quote>["']?)-{0,2}(?P<key>[A-Za-z_][\w.\-]*+)(?P=quote)[ \t]*[:=][ \t]*"""
+)
+# A quoted value whose body may hold backslash escapes such as \" or \\.
+_QUOTED_VALUE_RE = re.compile(r""""(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'""")
 # A YAML block scalar header ('|', '>-', '!vault |'): the secret is on the
 # more-indented lines that follow.
 _BLOCK_SCALAR_RE = re.compile(r"(?:!\S*[ \t]+)?[|>][+-]?[0-9]?[ \t]*(?:#.*)?")

@@ -4,6 +4,7 @@ the content reaches the model."""
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -148,6 +149,37 @@ def test_unparsable_text_keeps_its_ordinary_lines() -> None:
     assert _redact_structured_text(text, ".yaml") == (
         "a: [unclosed\npassword: ***\nsecret: |\n  ***\nhost: h\nthreads: 4\n"
     )
+
+
+def test_unparsable_text_masks_only_the_quoted_secret_value() -> None:
+    # Trailing comma: not JSON, so the line-based fallback runs. The value holds
+    # an 'r' and the next key must survive.
+    text = '"password": "supersecret", "user": "bob",'
+
+    assert _redact_structured_text(text, ".json") == '"password": "***", "user": "bob",'
+
+
+def test_unparsable_text_masks_a_quoted_value_with_escaped_quotes() -> None:
+    text = '"token": "S-1\\"S-2\\\\", "threads": 4,'
+
+    assert _redact_structured_text(text, ".json") == '"token": "***", "threads": 4,'
+
+
+def test_unparsable_text_masks_a_dashed_option() -> None:
+    text = "a: [unclosed\nargs: --password=S-1\n"
+
+    assert _redact_structured_text(text, ".yaml") == "a: [unclosed\nargs: --password=***\n"
+
+
+def test_unparsable_text_with_a_long_unbroken_run_is_linear() -> None:
+    text = '{"seq": "' + "A" * 1_000_000
+
+    started = time.perf_counter()
+    redacted = _redact_structured_text(text, ".json")
+    elapsed = time.perf_counter() - started
+
+    assert redacted == text
+    assert elapsed < 2.0, elapsed
 
 
 ORDINARY_FILES = {

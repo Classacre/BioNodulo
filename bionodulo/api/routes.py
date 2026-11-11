@@ -1842,7 +1842,12 @@ def _scan_cloud_directory(target: Path, settings: Settings) -> dict[str, Any]:
                     status_code=400,
                     detail=f"Could not inspect directory entry: {relative_name}",
                 ) from exc
-            if stat_module.S_ISLNK(info.st_mode):
+            # os.lstat reports a Windows directory junction as a plain
+            # directory; only its reparse tag tells it apart. Other reparse
+            # tags (OneDrive placeholders, for one) are ordinary files.
+            if stat_module.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == getattr(
+                stat_module, "IO_REPARSE_TAG_MOUNT_POINT", -1
+            ):
                 raise HTTPException(
                     status_code=400,
                     detail=f"Directory inputs cannot contain symbolic links: {relative_name}",

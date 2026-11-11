@@ -76,6 +76,24 @@ def test_cloud_directory_snapshot_rejects_symbolic_links(tmp_path: Path) -> None
         _scan_cloud_directory(source, _workspace_settings(tmp_path))
 
 
+@pytest.mark.skipif(os.name != "nt", reason="directory junctions exist only on Windows")
+def test_cloud_directory_snapshot_rejects_directory_junctions(tmp_path: Path) -> None:
+    import _winapi
+
+    source = tmp_path / "inputs"
+    source.mkdir()
+    (source / "a.txt").write_text("inside", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "notes.txt").write_text("outside the input", encoding="utf-8")
+    # A junction needs no privilege, and os.lstat reports it as a directory.
+    _winapi.CreateJunction(str(outside), str(source / "j"))
+
+    with pytest.raises(HTTPException, match="symbolic links: j") as raised:
+        _scan_cloud_directory(source, _workspace_settings(tmp_path))
+    assert raised.value.status_code == 400
+
+
 class _ZeroIdentityEntry:
     """A directory entry whose stat() reports st_ino = st_dev = 0, as on Windows."""
 
