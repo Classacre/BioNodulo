@@ -5,23 +5,28 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.types import ASGIApp, Receive, Scope, Send
 from slowapi.extension import _rate_limit_exceeded_handler
 
 from bionodulo import __version__
 from bionodulo.api.rate_limits import RateLimitExceeded, SlowAPIMiddleware, limiter
 from bionodulo.api.routes import router
 from bionodulo.api.ai_routes import ai_router
+from bionodulo.api.gates import (
+    EditorLockdownMiddleware,
+    HostGuard,
+    ProxyPrefixMiddleware,
+    SharedSecretGate,
+    TunnelExposureGuard,
+    configured_hosts,
+)
 from bionodulo.api.auth_routes import auth_router
 from bionodulo.api.collab_runtime_routes import collab_runtime_router
 from bionodulo.api.settings_routes import settings_router
@@ -41,8 +46,6 @@ from bionodulo.nodes.registry import NodeRegistry
 
 logger = logging.getLogger(__name__)
 
-_PREFIX_ROUTE_MARKERS = ("/api/", "/assets/", "/ws/")
-_PREFIX_EXACT_ROUTES = frozenset({"/api", "/assets", "/ws"})
 _SPA_API_PREFIXES = frozenset({
     "object_info", "api", "workspace", "manager", "workflow",
     "runs", "queue", "history", "config", "ai", "settings",
@@ -63,181 +66,6 @@ class ImmutableStaticFiles(StaticFiles):
         if response.status_code in (200, 304):
             response.headers["Cache-Control"] = _IMMUTABLE_CACHE_CONTROL
         return response
-
-
-class ProxyPrefixMiddleware:
-    """Strip notebook/proxy path prefixes before FastAPI routing.
-
-    Colab-like hosted URLs can expose the app below a path such as
-    /proxy/8000/. The browser must request assets, API calls, and WebSockets
-    under that visible prefix, but BioNodulo's routers are mounted at /assets,
-    /api, and /ws. Normalising the ASGI scope here keeps the public URL stable
-    without duplicating every backend route.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] in {"http", "websocket"}:
-            path = str(scope.get("path", ""))
-            normalised = self._normalise_path(path)
-            if normalised != path:
-                scope = dict(scope)
-                scope["path"] = normalised
-        await self.app(scope, receive, send)
-
-    @staticmethod
-    def _normalise_path(path: str) -> str:
-        if path in _PREFIX_EXACT_ROUTES:
-            return path
-        for route in _PREFIX_EXACT_ROUTES:
-            if path.endswith(route):
-                prefix = path[: -len(route)]
-                if prefix:
-                    return route
-        for marker in _PREFIX_ROUTE_MARKERS:
-            index = path.find(marker)
-            if index > 0:
-                return path[index:]
-        return path
-
-
-class SessionTokenMiddleware:
-    """Reject requests that don't carry the per-session cloud token.
-
-    When the app is cloud-launched (``BIONODULO_SESSION_TOKEN`` is set), the
-    only legitimate traffic arrives through the cloud reverse proxy, which
-    injects ``X-Bionodulo-Session: <token>`` on every forwarded request
-    (including static assets). Direct hits to the task's public IP carry no such
-    header, so we 401 them. This sits inside ProxyPrefixMiddleware so it reads
-    the normalised path.
-
-    Exemptions:
-      - ``/api/health`` — the ECS container health check calls it locally with
-        no header and MUST stay open.
-
-    When the env var is unset (local / self-host), the gate is a no-op.
-    """
-
-    def __init__(self, app: ASGIApp, token: str) -> None:
-        self.app = app
-        self.token = token
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        # M8 (audit): gate HTTP *and* WebSocket. Collab sockets carry the same
-        # X-Bionodulo-Session header on the upgrade request, so an ungated WS
-        # scope would let a direct connection bypass the proxy gate.
-        if scope["type"] not in ("http", "websocket"):
-            await self.app(scope, receive, send)
-            return
-
-        path = str(scope.get("path", ""))
-        if scope["type"] == "http" and path == "/api/health":
-            await self.app(scope, receive, send)
-            return
-
-        headers = dict(scope.get("headers") or [])
-        provided = headers.get(b"x-bionodulo-session", b"").decode("latin-1")
-        if not secrets.compare_digest(provided, self.token):
-            if scope["type"] == "websocket":
-                await send({"type": "websocket.close", "code": 1008})
-                return
-            response = PlainTextResponse("Unauthorized", status_code=401)
-            await response(scope, receive, send)
-            return
-
-        await self.app(scope, receive, send)
-
-
-# The editor is shared between tenants. Only stateless editing endpoints belong
-# here; a denylist left newly added workspace, settings and collaboration routes
-# able to expose or mutate another caller's state. Keep methods explicit too.
-_EDITOR_GET_PATHS = frozenset({
-    "/", "/api/health", "/api/config", "/api/i18n", "/api/host_status", "/api/ai/skills",
-    "/api/registry/nodes",  # Read-only generated definitions from the packaged snapshot.
-    "/api/workspace/download",  # Route enforces packaged fixtures only in editor mode.
-})
-_EDITOR_GET_PREFIXES = (
-    "/assets", "/api/object_info", "/api/workflow_templates", "/api/docs", "/api/examples/workflows",
-)
-_EDITOR_POST_PATHS = frozenset({
-    "/api/workflow/validate", "/api/workflow/import", "/api/workflow/export", "/api/workflow/extract",
-    "/api/manager/diagnose", "/api/manager/resolve", "/api/ai/chat", "/api/ai/chat/stream",
-})
-
-
-def _is_editor_allowed(path: str, method: str) -> bool:
-    path = path.rstrip("/") or "/"
-    if method in {"GET", "HEAD"}:
-        return path in _EDITOR_GET_PATHS or any(
-            path == prefix or path.startswith(prefix + "/") for prefix in _EDITOR_GET_PREFIXES
-        )
-    return method == "POST" and path in _EDITOR_POST_PATHS
-
-
-class EditorLockdownMiddleware:
-    """Allow only stateless HTTP editing routes in shared-editor mode.
-
-    Sits inside ProxyPrefixMiddleware (added before it) so it reads the
-    normalised path and can't be bypassed with a proxy prefix.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] in {"http", "websocket"} and (
-            scope["type"] == "websocket"
-            or not _is_editor_allowed(str(scope.get("path", "")), str(scope.get("method", "")))
-        ):
-            if scope["type"] == "websocket":
-                # Reject the handshake outright.
-                await send({"type": "websocket.close", "code": 1008})
-                return
-            response = PlainTextResponse(
-                "This endpoint is disabled in editor mode", status_code=403
-            )
-            await response(scope, receive, send)
-            return
-        await self.app(scope, receive, send)
-
-
-class ProxySecretMiddleware:
-    """Gate the shared editor backend behind a single shared proxy secret.
-
-    In shared-editor mode the app is stateless and multi-tenant: legitimate
-    traffic only arrives through the website's reverse proxy, which injects
-    ``X-Bionodulo-Session: <proxy_secret>``. Direct public hits are 401'd.
-    ``/api/health`` (load-balancer health check) and ``/api/config`` (the SPA
-    reads it before anything else) are exempt.
-    """
-
-    def __init__(self, app: ASGIApp, secret: str) -> None:
-        self.app = app
-        self.secret = secret
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        # M8 (audit): gate HTTP *and* WebSocket. Collab/Yjs sockets present the
-        # proxy secret on the upgrade request; an ungated WS scope would let a
-        # direct connection to the task bypass the shared-editor gate.
-        if scope["type"] not in ("http", "websocket"):
-            await self.app(scope, receive, send)
-            return
-        path = str(scope.get("path", ""))
-        if scope["type"] == "http" and path in ("/api/health", "/api/config"):
-            await self.app(scope, receive, send)
-            return
-        headers = dict(scope.get("headers") or [])
-        provided = headers.get(b"x-bionodulo-session", b"").decode("latin-1")
-        if not secrets.compare_digest(provided, self.secret):
-            if scope["type"] == "websocket":
-                await send({"type": "websocket.close", "code": 1008})
-                return
-            response = PlainTextResponse("Unauthorized", status_code=401)
-            await response(scope, receive, send)
-            return
-        await self.app(scope, receive, send)
 
 
 @asynccontextmanager
@@ -322,49 +150,48 @@ def create_app() -> FastAPI:
     )
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-    app.add_middleware(SlowAPIMiddleware)
 
-    # Cloud-launch identity + per-session token (read from BIONODULO_* env).
     cloud_settings = CloudSettings.from_env()
     app.state.cloud_settings = cloud_settings
     editor_mode = cloud_settings.editor_mode
-    # Request gate (added before ProxyPrefixMiddleware so it runs AFTER path
-    # normalisation — last-added middleware is outermost — and matches the
-    # canonical exempt paths regardless of any proxy prefix):
-    #   - shared-editor mode -> ProxySecretMiddleware (one shared secret)
-    #   - per-session cloud   -> SessionTokenMiddleware (per-user token)
-    if editor_mode and cloud_settings.proxy_secret:
-        app.add_middleware(
-            ProxySecretMiddleware, secret=cloud_settings.proxy_secret
-        )
-    elif editor_mode and not cloud_settings.proxy_secret:
-        # FAIL-CLOSED: a shared, multi-tenant editor backend must never run
-        # without its request gate. Refuse to boot rather than silently serving
-        # the editing API ungated. Local dev can opt out explicitly.
-        allow_insecure = os.environ.get(
-            "BIONODULO_ALLOW_INSECURE_EDITOR", ""
-        ).strip().lower() in ("1", "true", "yes", "on")
-        if not allow_insecure:
-            raise RuntimeError(
-                "BIONODULO_EDITOR_MODE is set but BIONODULO_PROXY_SECRET is empty. "
-                "The shared editor backend refuses to run ungated. Set "
-                "BIONODULO_PROXY_SECRET, or BIONODULO_ALLOW_INSECURE_EDITOR=1 for "
-                "local development only."
-            )
-        logger.warning(
-            "Editor mode running WITHOUT a proxy secret "
-            "(BIONODULO_ALLOW_INSECURE_EDITOR set) — do NOT use in production."
-        )
-    elif cloud_settings.session_token:
-        app.add_middleware(
-            SessionTokenMiddleware, token=cloud_settings.session_token
-        )
-    # C2 (audit): hard-block code-loading / mutating routes in editor mode. Added
-    # after the request gate (so it runs before it) and before
-    # ProxyPrefixMiddleware (so it runs on the normalised path). Forbidden paths
-    # are 403'd whether or not the proxy secret is present — fail-closed.
+
+    # Request gates. Starlette runs the last-added middleware first, so a request
+    # passes, outermost to innermost: HostGuard, CORS, ProxyPrefixMiddleware,
+    # then TunnelExposureGuard (local mode) or EditorLockdownMiddleware and
+    # SharedSecretGate (editor mode), then SlowAPI. Every path gate sits inside
+    # ProxyPrefixMiddleware so it judges the normalised path, which a proxy
+    # prefix cannot disguise.
+    app.add_middleware(SlowAPIMiddleware)
     if editor_mode:
+        if cloud_settings.proxy_secret:
+            app.add_middleware(
+                SharedSecretGate,
+                secret=cloud_settings.proxy_secret,
+                exempt_http_paths=("/api/health", "/api/config"),
+            )
+        else:
+            # FAIL-CLOSED: a shared, multi-tenant editor backend must never run
+            # without its request gate. Refuse to boot rather than silently
+            # serving the editing API ungated. Local dev can opt out explicitly.
+            allow_insecure = os.environ.get(
+                "BIONODULO_ALLOW_INSECURE_EDITOR", ""
+            ).strip().lower() in ("1", "true", "yes", "on")
+            if not allow_insecure:
+                raise RuntimeError(
+                    "BIONODULO_EDITOR_MODE is set but BIONODULO_PROXY_SECRET is empty. "
+                    "The shared editor backend refuses to run ungated. Set "
+                    "BIONODULO_PROXY_SECRET, or BIONODULO_ALLOW_INSECURE_EDITOR=1 for "
+                    "local development only."
+                )
+            logger.warning(
+                "Editor mode running WITHOUT a proxy secret "
+                "(BIONODULO_ALLOW_INSECURE_EDITOR set) — do NOT use in production."
+            )
+        # Code-loading and stateful routes are refused before the secret is
+        # even checked, so they stay closed when the secret is absent.
         app.add_middleware(EditorLockdownMiddleware)
+    else:
+        app.add_middleware(TunnelExposureGuard)
     app.add_middleware(ProxyPrefixMiddleware)
 
     # CORS. A wildcard origin with credentials lets any website drive the API
@@ -403,45 +230,18 @@ def create_app() -> FastAPI:
         allow_origin_regex=cors_allow_origin_regex,
     )
 
-    # H7 (audit): OPT-IN Host-header allowlist to defeat DNS-rebinding. The local
-    # desktop backend binds 127.0.0.1 but, without a Host check, a malicious web
-    # page can rebind a hostname it controls to 127.0.0.1:<port> and drive this
-    # unauthenticated API from the victim's browser (submitting a workflow ==
-    # local code execution).
-    #
-    # This is OPT-IN (default: no check) because the collab-tunnel feature
-    # deliberately serves the app on an ARBITRARY public hostname assigned by the
-    # tunnel provider (Cloudflare/ngrok), which a static allowlist cannot know in
-    # advance. Enforcing by default would break that feature.
-    #
-    # Set BIONODULO_ALLOWED_HOSTS to enable:
-    #   - a comma-separated host list  -> enforce that allowlist
-    #   - the literal "localhost"      -> shorthand for the loopback set below
-    #     (recommended for a local desktop install that does NOT use tunnels;
-    #     the Electron shell can export this when it spawns the backend)
-    # Leave unset (or "*") to allow any Host (current behaviour; required for
-    # tunnels / reverse-proxied deployments that terminate Host upstream).
-    allowed_hosts_env = os.environ.get("BIONODULO_ALLOWED_HOSTS", "").strip()
-    if allowed_hosts_env and allowed_hosts_env != "*":
-        if allowed_hosts_env.lower() == "localhost":
-            _host = os.environ.get("BIONODULO_HOST", "127.0.0.1")
-            _port = os.environ.get("BIONODULO_PORT", "8000")
-            allowed_hosts = [
-                "localhost",
-                "127.0.0.1",
-                "[::1]",
-                f"localhost:{_port}",
-                f"127.0.0.1:{_port}",
-                f"{_host}:{_port}",
-                _host,
-                "testserver",  # Starlette TestClient default Host
-            ]
-        else:
-            allowed_hosts = [
-                h.strip() for h in allowed_hosts_env.split(",") if h.strip()
-            ]
-        allowed_hosts = list(dict.fromkeys(allowed_hosts))  # de-dup, keep order
-        app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    # Host-header allowlist against DNS rebinding: without it a web page can
+    # rebind a hostname it controls to the loopback backend and drive this
+    # unauthenticated API from the victim's browser (submitting a workflow is
+    # local code execution). It is opt-in through BIONODULO_ALLOWED_HOSTS
+    # ("localhost" for the loopback names, or a comma-separated list) because
+    # reverse-proxied and Colab deployments see Host names the app cannot
+    # predict; whoever launches the backend (the desktop shell) should set it.
+    # The host of the app's own collaboration tunnel and of BIONODULO_PUBLIC_URL
+    # are accepted on top, so a tunnel started later keeps working.
+    allowed_hosts = configured_hosts()
+    if allowed_hosts is not None:
+        app.add_middleware(HostGuard, static_hosts=allowed_hosts)
 
     # Load settings
     settings = Settings.from_env()
@@ -481,6 +281,7 @@ def create_app() -> FastAPI:
         app.state.collab_public_url = None
         app.state.collab_tunnel_process = None
         app.state.collab_tunnel_provider = None
+        app.state.collab_tunnel_url = None
     else:
         # Run queue
         executor = WorkflowExecutor(
@@ -574,6 +375,7 @@ def create_app() -> FastAPI:
         app.state.collab_public_url = None
         app.state.collab_tunnel_process = None
         app.state.collab_tunnel_provider = None
+        app.state.collab_tunnel_url = None
 
     # Include routers
     app.include_router(router, prefix="/api")

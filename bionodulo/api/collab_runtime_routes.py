@@ -161,6 +161,9 @@ async def _start_cloudflare_tunnel(request: Request) -> str | None:
         return None
 
     request.app.state.collab_public_url = public_url
+    # Routes may later replace collab_public_url with a URL derived from request
+    # headers; the request gates trust only the address cloudflared reported.
+    request.app.state.collab_tunnel_url = public_url
     return public_url
 
 

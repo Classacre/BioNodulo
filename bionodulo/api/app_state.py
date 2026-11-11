@@ -44,7 +44,7 @@ class AppState:
 
     @property
     def cloud_settings(self) -> Any:
-        """Cloud-launch identity/account snapshot (CloudSettings).
+        """Deployment mode and public sign-in configuration (CloudSettings).
 
         Created in ``create_app``; falls back to an empty CloudSettings for
         contexts (tests) that build app state without it.

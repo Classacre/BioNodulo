@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.ai.tools import ToolContext, ToolDefinition, ToolParameter, _workspace_root
-from bionodulo.core.config import CloudSettings
+from bionodulo.core.config import editor_mode_from_env
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ SKILL_ERRORS: dict[str, list[dict[str, str]]] = {}
 
 
 def _cache_key(workspace_dir: Path | None) -> str:
-    if CloudSettings.from_env().editor_mode:
+    if editor_mode_from_env():
         return "shared-editor-bundled-only"
     return str(workspace_dir.resolve()) if workspace_dir is not None else ""
 
@@ -161,7 +161,7 @@ def discover_skills(workspace_dir: Path | None = None) -> dict[str, Skill]:
     skills: dict[str, Skill] = {}
     errors: list[dict[str, str]] = []
     _scan_root(BUNDLED_SKILLS_DIR, "bundled", skills, errors)
-    if not CloudSettings.from_env().editor_mode:
+    if not editor_mode_from_env():
         _scan_root(USER_SKILLS_DIR, "user", skills, errors)
         if workspace_dir is not None:
             _scan_root(Path(workspace_dir) / "skills", "workspace", skills, errors)

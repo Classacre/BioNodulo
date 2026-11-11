@@ -45,33 +45,27 @@ class ExecutionSettings:
             self.on_interrupt = "manual"
 
 
+_TRUE_FLAGS = ("1", "true", "yes", "on")
+
+
+def editor_mode_from_env() -> bool:
+    """Whether this process is the shared editor backend (``BIONODULO_EDITOR_MODE``)."""
+    return os.environ.get("BIONODULO_EDITOR_MODE", "").strip().lower() in _TRUE_FLAGS
+
+
 @dataclass
 class CloudSettings:
-    """Cloud-launch identity + account snapshot, read from BIONODULO_* env.
+    """Deployment mode and public sign-in configuration, read from BIONODULO_* env.
 
-    Populated by the cloud orchestrator (AWS Fargate RunTask) when an editor
-    session is launched. ``session_token`` is the per-session shared secret used
-    to gate requests; everything else is non-secret display data surfaced to the
-    frontend via ``/api/config``. When ``session_token`` is empty the request
-    gate is disabled (local / self-host behaviour).
+    Everything except ``proxy_secret`` is non-secret and reaches the frontend
+    through ``/api/config``.
     """
 
-    session_token: str = ""
-    cloud_mode: bool = False
     # Shared-editor mode: the app runs as a STATELESS, multi-tenant editing
     # backend (builtins-only registry; no run queue / executor / HPC / collab).
-    # Requests are gated by `proxy_secret` instead of a per-session token.
+    # Requests must carry `proxy_secret`, injected by the website's proxy.
     editor_mode: bool = False
     proxy_secret: str = ""
-    user_id: str = ""
-    user_name: str = ""
-    user_email: str = ""
-    team_id: str = ""
-    team_name: str = ""
-    account_url: str = ""
-    plan: str = ""
-    credits_remaining: int | None = None
-    credits_total: int | None = None
     clerk_publishable_key: str = ""
     # Clerk OAuth application (public client) for the desktop Authorization Code
     # + PKCE sign-in. client_id is non-secret; authorize/token URLs are the Clerk
@@ -82,75 +76,40 @@ class CloudSettings:
 
     @classmethod
     def from_env(cls) -> CloudSettings:
-        def _int(name: str) -> int | None:
-            raw = os.environ.get(name, "").strip()
-            if not raw:
-                return None
-            try:
-                return int(raw)
-            except ValueError:
-                return None
-
-        def _flag(name: str) -> bool:
-            return os.environ.get(name, "").strip().lower() in (
-                "1", "true", "yes", "on",
-            )
-
-        cloud_mode = _flag("BIONODULO_CLOUD_MODE")
-        editor_mode = _flag("BIONODULO_EDITOR_MODE")
         return cls(
-            session_token=os.environ.get("BIONODULO_SESSION_TOKEN", "").strip(),
-            cloud_mode=cloud_mode or editor_mode,
-            editor_mode=editor_mode,
+            editor_mode=editor_mode_from_env(),
             proxy_secret=os.environ.get("BIONODULO_PROXY_SECRET", "").strip(),
-            user_id=os.environ.get("BIONODULO_USER_ID", "").strip(),
-            user_name=os.environ.get("BIONODULO_USER_NAME", "").strip(),
-            user_email=os.environ.get("BIONODULO_USER_EMAIL", "").strip(),
-            team_id=os.environ.get("BIONODULO_TEAM_ID", "").strip(),
-            team_name=os.environ.get("BIONODULO_TEAM_NAME", "").strip(),
-            account_url=os.environ.get("BIONODULO_ACCOUNT_URL", "").strip().rstrip("/"),
-            plan=os.environ.get("BIONODULO_PLAN", "").strip(),
-            credits_remaining=_int("BIONODULO_CREDITS_REMAINING"),
-            credits_total=_int("BIONODULO_CREDITS_TOTAL"),
             clerk_publishable_key=os.environ.get(
                 "BIONODULO_CLERK_PUBLISHABLE_KEY", ""
             ).strip(),
             # OAuth 2.0 + PKCE for the desktop app. client_id and the Clerk
             # endpoint URLs are non-secret public values -- they belong in the
             # distributed binary -- so fall back to the BioNodulo Clerk app
-            # when the env vars are absent. Cloud deployments override them.
+            # when the env vars are absent. Deployments can override them.
             oauth_client_id=os.environ.get("BIONODULO_OAUTH_CLIENT_ID", "").strip()
-            or ("" if cloud_mode else "FCecssIqa03P8Yar"),
+            or "FCecssIqa03P8Yar",
             oauth_authorize_url=os.environ.get("BIONODULO_OAUTH_AUTHORIZE_URL", "").strip()
-            or ("" if cloud_mode else "https://clerk.bionodulo.com/oauth/authorize"),
+            or "https://clerk.bionodulo.com/oauth/authorize",
             oauth_token_url=os.environ.get("BIONODULO_OAUTH_TOKEN_URL", "").strip()
-            or ("" if cloud_mode else "https://clerk.bionodulo.com/oauth/token"),
+            or "https://clerk.bionodulo.com/oauth/token",
         )
 
     def public_config(self) -> dict[str, Any]:
-        """Frontend-facing config — everything EXCEPT the secret token."""
-        user = (
-            {"id": self.user_id, "name": self.user_name, "email": self.user_email}
-            if self.user_id
-            else None
-        )
-        team = (
-            {"id": self.team_id, "name": self.team_name} if self.team_id else None
-        )
-        credits = None
-        if self.credits_remaining is not None or self.credits_total is not None:
-            credits = {
-                "remaining": self.credits_remaining,
-                "total": self.credits_total,
-            }
+        """Frontend boot config. Everything except the proxy secret.
+
+        The key set is a contract with the web client and the website's editor
+        proxy. ``cloudMode`` and the identity, plan and credit keys belong to
+        the website-hosted editor, which fills them itself; this backend never
+        has them.
+        """
         return {
-            "cloudMode": self.cloud_mode,
+            "cloudMode": False,
             "editorMode": self.editor_mode,
-            "user": user,
-            "team": team,
-            "plan": self.plan or None,
-            "credits": credits,
-            "accountUrl": self.account_url or None,
+            "user": None,
+            "team": None,
+            "plan": None,
+            "credits": None,
+            "accountUrl": None,
             "clerkPublishableKey": self.clerk_publishable_key or None,
             "oauth": (
                 {

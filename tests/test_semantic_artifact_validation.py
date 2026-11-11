@@ -255,8 +255,6 @@ def test_real_api_accepts_and_runs_registered_full_scan_validator(
     for key, value in {
         "BIONODULO_ROOT": str(tmp_path / "api"),
         "BIONODULO_EDITOR_MODE": "0",
-        "BIONODULO_CLOUD_MODE": "0",
-        "BIONODULO_SESSION_TOKEN": "",
         "BIONODULO_PROXY_SECRET": "",
         "BIONODULO_REDIS_URL": "",
         "BIONODULO_EXECUTION_BACKEND": "local",

@@ -43,8 +43,8 @@ def test_oci_app_discovery_readiness_queue_publication_and_crate(tmp_path: Path,
         "env_isolation": "auto", "max_workers": 1, "content_hashing": "strong",
     }}), encoding="utf-8")
     for key, value in {
-        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0", "BIONODULO_CLOUD_MODE": "0",
-        "BIONODULO_SESSION_TOKEN": "", "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
+        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0",
+        "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
         "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_DECLARATIVE_CATALOG": str(catalog),
         "BIONODULO_ALLOW_UNVERIFIED_CWL": "1", "LC_ALL": "C",
     }.items():
