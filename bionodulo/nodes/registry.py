@@ -62,11 +62,14 @@ def _load_builtin_metadata() -> dict[str, Any]:
     return _BUILTIN_METADATA_CACHE
 
 
-# Every module the custom-node loader has executed, in any registry. A
-# directory package keeps its bare name in sys.modules, so on reload it may
-# replace an earlier custom copy of itself, but never a module that Python or
-# an installed distribution provides.
-_CUSTOM_LOADED_MODULES: weakref.WeakSet[ModuleType] = weakref.WeakSet()
+# Every module the custom-node loader has executed, in any registry, mapped to
+# the custom-node root it came from. A directory package keeps its bare name in
+# sys.modules, so on reload it may replace an earlier copy of itself from the
+# same root, but never a package from another root, nor a module that Python
+# or an installed distribution provides.
+_CUSTOM_LOADED_MODULES: weakref.WeakKeyDictionary[ModuleType, str] = weakref.WeakKeyDictionary()
+
+_INSTALL_DIR_NAMES = frozenset({"site-packages", "dist-packages"})
 
 
 def _is_within(path: str | Path, root: str | Path) -> bool:
@@ -98,23 +101,71 @@ def _drop_modules(name: str, module: ModuleType | None, owner_dir: str | Path) -
             sys.modules.pop(key, None)
 
 
+def _custom_module_root(module: object) -> str | None:
+    """The custom-node root ``module`` was loaded from, or None."""
+    # sys.modules may hold objects other than modules, which cannot be keys.
+    if not isinstance(module, ModuleType):
+        return None
+    return _CUSTOM_LOADED_MODULES.get(module)
+
+
+def _is_installed_location(path: str | Path) -> bool:
+    """Whether ``path`` lies where Python or pip put installed code."""
+    try:
+        resolved = Path(path).resolve()
+    except (OSError, RuntimeError):
+        return False
+    if any(part.lower() in _INSTALL_DIR_NAMES for part in resolved.parts):
+        return True
+    prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
+    return any(prefix and _is_within(resolved, prefix) for prefix in prefixes)
+
+
+def _installed_namespace_portion(locations: Any, custom_root: str) -> str | None:
+    """Return the first installed portion of a namespace package, if any.
+
+    Portions inside the custom-node root or directly in the working directory
+    are ignored: they are plain folders, and counting them would make the
+    outcome depend on where the app was started.
+    """
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        cwd = None
+    for location in list(locations or ()):
+        if _is_within(location, custom_root):
+            continue
+        try:
+            if cwd is not None and Path(location).resolve().parent == cwd:
+                continue
+        except (OSError, RuntimeError):
+            pass
+        if _is_installed_location(location):
+            return str(location)
+    return None
+
+
 def _package_name_conflict(name: str, custom_root: str) -> str | None:
     """Explain why a bare-named custom package would shadow another module.
 
     Returns None when ``name`` is free to use. Directory packages keep their
     own top-level name because they absolute-import themselves, so the name
-    must not belong to the standard library or to anything importable from
-    outside the custom-node root.
+    must not belong to the standard library, to a package loaded from another
+    custom-node root, or to anything installed outside the custom-node root.
     """
     top = name.partition(".")[0]
     if top in sys.stdlib_module_names or top in sys.builtin_module_names:
         return f"its name shadows the standard-library module '{top}'"
+    root_key = os.path.normcase(custom_root)
     for candidate in dict.fromkeys((top, name)):
         if candidate not in sys.modules:
             continue
         existing = sys.modules.get(candidate)
-        if existing is not None and existing in _CUSTOM_LOADED_MODULES:
-            continue
+        owner = _custom_module_root(existing)
+        if owner is not None:
+            if os.path.normcase(owner) == root_key:
+                continue
+            return f"its name is already used by the custom node package '{candidate}' loaded from {owner}"
         origin = getattr(existing, "__file__", None) or "the running application"
         return f"its name shadows the already imported module '{candidate}' ({origin})"
     if top in sys.modules:
@@ -126,10 +177,14 @@ def _package_name_conflict(name: str, custom_root: str) -> str | None:
     if spec is None:
         return None
     if spec.origin is None:
-        # A namespace portion is just a directory on sys.path (often the
-        # working directory). Treating it as a module would make the result
-        # depend on where the app was started.
-        return None
+        # A namespace package has no file of its own. It is still taken when
+        # an installed distribution contributes a portion to it: loading the
+        # custom package under that name would break the distribution's
+        # later imports of its subpackages.
+        portion = _installed_namespace_portion(spec.submodule_search_locations, custom_root)
+        if portion is None:
+            return None
+        return f"its name shadows the installed namespace package '{top}' ({portion})"
     if not spec.has_location:
         return f"its name shadows the built-in module '{top}'"
     if _is_within(spec.origin, custom_root):
@@ -532,8 +587,8 @@ class NodeRegistry:
         Single files load under a namespaced module name and can never
         replace another module. Directory packages keep their own name,
         because they import themselves absolutely, and are refused when that
-        name already belongs to the standard library or an installed module;
-        the refusal is recorded in ``import_errors`` under the package path.
+        name already belongs to the standard library, an installed module or
+        a package loaded from another custom-node root; the refusal is recorded in ``import_errors`` under the package path.
 
         Args:
             custom_nodes_dir: Path to the custom_nodes directory.
@@ -628,7 +683,7 @@ class NodeRegistry:
         module = self._load_module_from_path(name, path)
         if module is not None:
             self._custom_node_modules.setdefault(custom_root, {})[name] = module
-            _CUSTOM_LOADED_MODULES.add(module)
+            _CUSTOM_LOADED_MODULES[module] = custom_root
         return module
 
     def _release_custom_modules(self, custom_root: str) -> None:
@@ -793,13 +848,22 @@ class NodeRegistry:
             if spec is None or spec.loader is None:
                 return None
             module = importlib.util.module_from_spec(spec)
+            prefix = f"{name}."
+            previous = {
+                key: value
+                for key, value in list(sys.modules.items())
+                if key == name or key.startswith(prefix)
+            }
             sys.modules[name] = module
             try:
                 spec.loader.exec_module(module)
             except BaseException:
                 # A half-initialised module must not stay importable under
                 # this name, nor keep the submodules it got as far as importing.
+                # Whatever was loaded under these names before (another
+                # registry's copy of the same package) is put back as it was.
                 _drop_modules(name, module, path.parent)
+                sys.modules.update(previous)
                 raise
             return module
         except Exception as exc:
