@@ -100,10 +100,12 @@ def _jwt_secret() -> str:
     """Resolve the local JWT secret lazily and keep it stable per workspace.
 
     Order: ``BIONODULO_JWT_SECRET``; else the workspace's file in the state
-    directory. A secret left by older versions at
-    ``<workspace>/.bionodulo_jwt_secret`` is moved there so existing tokens stay
-    valid. If the state directory is not writable the secret lives in memory
-    only and tokens do not survive a restart.
+    directory. Older versions kept the secret at
+    ``<workspace>/.bionodulo_jwt_secret``, where the workspace file API could
+    read it, so that value is never adopted: the file is deleted and a fresh
+    secret replaces it, which signs everyone out once. If the state directory
+    is not writable the secret lives in memory only and tokens do not survive
+    a restart.
     """
     global _JWT_SECRET_CACHE
     if _JWT_SECRET_CACHE:
@@ -121,9 +123,10 @@ def _jwt_secret() -> str:
     legacy_path = workspace_root / _LEGACY_WORKSPACE_SECRET_NAME
     secret = _read_secret(secret_path)
     if not secret:
-        candidate = _read_secret(legacy_path) or secrets.token_hex(32)
+        secret = secrets.token_hex(32)
         try:
-            secret = _write_secret(secret_path, candidate)
+            secret = _write_secret(secret_path, secret)
+            logger.info("Stored the workspace JWT secret at %s", secret_path)
         except OSError as exc:
             logger.warning(
                 "BIONODULO_JWT_SECRET is not set and %s is not writable (%s). "
@@ -131,13 +134,14 @@ def _jwt_secret() -> str:
                 secret_path.parent,
                 exc,
             )
-            _JWT_SECRET_CACHE = candidate
-            return candidate
-        logger.info("Stored the workspace JWT secret at %s", secret_path)
     try:
-        legacy_path.unlink(missing_ok=True)
+        legacy_path.unlink()
+    except FileNotFoundError:
+        pass
     except OSError as exc:
         logger.warning("Could not remove the old workspace JWT secret %s: %s", legacy_path, exc)
+    else:
+        logger.info("Removed the old workspace JWT secret; collaboration sign-ins from before need repeating")
 
     _JWT_SECRET_CACHE = secret
     return secret
