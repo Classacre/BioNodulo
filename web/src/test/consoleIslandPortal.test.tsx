@@ -6,6 +6,7 @@ import DynamicIsland, { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from '../compon
 import BottomConsole from '../components/layout/BottomConsole';
 import { dismissAllNotifications, notify } from '../state/notifications';
 import type { Workflow } from '../types';
+import '../i18n';
 
 vi.mock('../api/client', () => ({ apiGet: vi.fn(), apiGetText: vi.fn() }));
 
