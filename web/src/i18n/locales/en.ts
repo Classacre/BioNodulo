@@ -724,6 +724,8 @@ const en = {
     failed: 'Failed',
     clear: 'Clear finished',
     minimize: 'Minimize',
+    hiddenNotUploaded_one: '{{count}} hidden item is not uploaded: {{names}}',
+    hiddenNotUploaded: '{{count}} hidden items are not uploaded: {{names}}',
   },
   account: {
     title: 'Account',

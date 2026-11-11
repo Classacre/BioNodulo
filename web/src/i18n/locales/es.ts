@@ -728,6 +728,8 @@ const es = {
     failed: 'Falló',
     clear: 'Limpiar finalizados',
     minimize: 'Minimizar',
+    hiddenNotUploaded_one: '{{count}} elemento oculto no se sube: {{names}}',
+    hiddenNotUploaded: '{{count}} elementos ocultos no se suben: {{names}}',
   },
   account: {
     title: 'Cuenta',
