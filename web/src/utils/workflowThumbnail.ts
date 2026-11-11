@@ -245,7 +245,7 @@ function svgDataUrl(width: number, height: number, inner: string): string {
  * as an image encoder (it draws a fully-formed SVG image), not as a graph
  * renderer. Needed by the paths that embed the workflow JSON into PNG metadata.
  */
-export function rasterizeSvgToPng(
+function rasterizeSvgToPng(
   svgDataUrl: string,
   options: { width?: number; height?: number; background?: string; timeoutMs?: number } = {},
 ): Promise<string> {

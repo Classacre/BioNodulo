@@ -7,6 +7,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { getRecentWorkflows, subscribeRecentWorkflows, forgetRecentWorkflow, setRecentTags, type RecentWorkflow } from '../../state/recentWorkflows';
 import { logError } from '../../state/logging';
+import { openDocs } from '../../utils/links';
 import { setLanguage, supportedLanguages, type SupportedLanguage } from '../../i18n';
 import Dialog from '../ui/Dialog';
 
@@ -534,9 +535,7 @@ function ScopedGettingStartedModal({
                   className="resource-link"
                   onClick={() => {
                     onClose();
-                    setTimeout(() => {
-                      window.dispatchEvent(new CustomEvent('bionodulo:open-help', { detail: 'getting-started' }));
-                    }, 100);
+                    openDocs('/getting-started/introduction');
                   }}
                   style={{ textAlign: 'left' }}
                 >

@@ -1645,17 +1645,6 @@ export default function App() {
     }
   }, [getBool]);
 
-  // Listen for custom event from Getting Started modal to open help.
-  // Help is now the docs site — deep-link the old page id into it.
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      openDocs(typeof detail === 'string' ? detail : null);
-    };
-    window.addEventListener('bionodulo:open-help', handler);
-    return () => window.removeEventListener('bionodulo:open-help', handler);
-  }, []);
-
   const queuedRuns = useMemo(
     () => runs.filter(r => r.status === 'pending' || r.status === 'running'),
     [runs],
