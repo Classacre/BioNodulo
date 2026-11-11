@@ -230,7 +230,10 @@ function ReportPanel({ history, t }: { history: RunRecord[]; t: TFunction }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (selectedRunId === null && completed.length > 0) {
+    // A run deleted from history leaves a selection whose report no longer exists.
+    if (selectedRunId !== null && !completed.some(run => run.run_id === selectedRunId)) {
+      setSelectedRunId(completed[0]?.run_id ?? null);
+    } else if (selectedRunId === null && completed.length > 0) {
       setSelectedRunId(completed[0].run_id);
     }
   }, [completed, selectedRunId]);
@@ -506,14 +509,17 @@ export default function BottomConsole({
     });
   }, [hasPixiInstallLogs]);
 
-  // Auto-scroll when logs change (only if user is near bottom)
+  // Auto-scroll when a line arrives (only if user is near bottom). Keyed on the
+  // newest entry, not the count: the buffer is capped, so once full its length
+  // stops changing while lines keep arriving.
+  const newestLog = safeLogs[safeLogs.length - 1];
   useEffect(() => {
     const container = logsBodyRef.current;
     if (!container) return;
     if (!userScrolledUpRef.current) {
       container.scrollTop = container.scrollHeight;
     }
-  }, [safeLogs.length]);
+  }, [newestLog]);
 
   // Auto-scroll to bottom when logs tab becomes active
   useEffect(() => {
