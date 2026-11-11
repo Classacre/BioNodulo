@@ -1254,7 +1254,8 @@ async def get_run_logs(
                 meta = loaded
         except (json.JSONDecodeError, OSError):
             pass
-    nodes_meta = meta.get("nodes") if isinstance(meta.get("nodes"), dict) else {}
+    raw_nodes_meta = meta.get("nodes")
+    nodes_meta: dict[str, Any] = raw_nodes_meta if isinstance(raw_nodes_meta, dict) else {}
     meta_mtime = _mtime(meta_path)
 
     record, events = await _run_record_and_events(request, run_id)
