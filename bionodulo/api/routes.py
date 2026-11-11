@@ -26,6 +26,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from bionodulo.api.app_state import app_state, setting_literal
 from bionodulo.api.auth_dependencies import require_auth_payload as _require_auth_payload
 from bionodulo.api.collab_dependencies import require_workflow_role
+from bionodulo.api.gates import is_tunnel_request
+from bionodulo.collab.auth import COLLAB_GUEST_SCOPE
 from bionodulo.api.system_stats import router as system_stats_router
 from bionodulo.api.previews import router as previews_router
 from bionodulo.api.rate_limits import limiter
@@ -247,14 +249,20 @@ def _require_execute_permission(request: Request, workflow_id: str | None) -> di
     unauthenticated by design, so this is a no-op. When collaboration is on,
     a valid token is *always* required — a missing ``workflow_id`` no longer
     silently bypasses the check — and an execute role is additionally required
-    on the specific workflow when one is identified.
+    on the specific workflow when one is identified. Guest tokens issued for a
+    collaboration invite never run anything, and a request through the
+    collaboration tunnel cannot skip the role check by omitting the workflow id.
     """
     if not _setting_bool(request, "bionodulo.collab.enabled", False):
         return None
     payload = _require_auth_payload(request)
+    if payload.get("scope") == COLLAB_GUEST_SCOPE:
+        raise HTTPException(status_code=403, detail="Collaboration guests cannot run workflows on this host")
     if workflow_id:
         user_id = payload.get("sub", "")
         require_workflow_role(request, workflow_id, user_id, "execute")
+    elif is_tunnel_request(request):
+        raise HTTPException(status_code=403, detail="A workflow id is required to run through a collaboration link")
     return payload
 
 

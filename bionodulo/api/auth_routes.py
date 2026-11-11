@@ -8,9 +8,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from bionodulo.api.auth_dependencies import get_current_user
+from bionodulo.api.collab_runtime_routes import _temporary_invites
+from bionodulo.api.gates import is_tunnel_request
 from bionodulo.api.rate_limits import limiter
 from bionodulo.api.schemas import AuthMeResponse, AuthTokenRequest, AuthTokenResponse
-from bionodulo.collab.auth import create_token, generate_user_id
+from bionodulo.collab.auth import COLLAB_GUEST_SCOPE, create_token, generate_user_id
 
 auth_router = APIRouter()
 
@@ -48,12 +50,20 @@ async def auth_create_token(request: Request, body: AuthTokenRequest) -> dict[st
                 "self-host deployment."
             ),
         )
+    scope: str | None = None
+    if is_tunnel_request(request):
+        # Through the collaboration tunnel only a guest holding a live room
+        # invite gets a token, and that token can never start a run.
+        if not body.invite_token or body.invite_token not in _temporary_invites(request):
+            raise HTTPException(status_code=403, detail="A valid collaboration invite is required")
+        scope = COLLAB_GUEST_SCOPE
     user_id = generate_user_id()
     token = create_token(
         user_id=user_id,
         name=body.name,
         role="editor",
         expiry_hours=24,
+        scope=scope,
     )
     return {
         "token": token,

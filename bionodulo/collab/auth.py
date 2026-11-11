@@ -13,6 +13,7 @@ Token payload
 - ``role``: one of ``owner``, ``editor``, ``viewer``, ``commenter``
 - ``iat``: issued-at Unix timestamp
 - ``exp``: expiration Unix timestamp
+- ``scope``: optional; ``collab`` marks a guest token issued for an invite
 
 Usage
 -----
@@ -42,6 +43,8 @@ logger = logging.getLogger(__name__)
 JWT_ALGORITHM = "HS256"
 JWT_AUDIENCE = "bionodulo:auth"
 DEFAULT_EXPIRY_HOURS = 24
+#: ``scope`` claim of a token minted for a guest who joined through an invite.
+COLLAB_GUEST_SCOPE = "collab"
 OIDC_ISSUER = os.environ.get("BIONODULO_OIDC_ISSUER", "").rstrip("/")
 OIDC_AUDIENCE = os.environ.get("BIONODULO_OIDC_AUDIENCE", JWT_AUDIENCE)
 OIDC_JWKS_URL = os.environ.get("BIONODULO_OIDC_JWKS_URL", "")
@@ -215,6 +218,7 @@ def create_token(
     name: str,
     role: str = "editor",
     expiry_hours: int = DEFAULT_EXPIRY_HOURS,
+    scope: str | None = None,
 ) -> str:
     """Create a signed JWT for a user.
 
@@ -223,6 +227,7 @@ def create_token(
         name: Human-readable display name.
         role: Permission role — ``owner`` | ``editor`` | ``viewer`` | ``commenter``.
         expiry_hours: Token lifetime in hours.
+        scope: Optional ``scope`` claim that narrows what the token may do.
 
     Returns:
         A compact-serialised JWT string.
@@ -235,6 +240,8 @@ def create_token(
         "iat": now,
         "aud": JWT_AUDIENCE,
     }
+    if scope:
+        payload["scope"] = scope
     return generate_jwt(
         payload,
         _jwt_secret(),
