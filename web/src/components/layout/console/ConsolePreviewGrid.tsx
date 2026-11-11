@@ -1,0 +1,121 @@
+import { useSetAtom } from 'jotai';
+import type { TFunction } from 'i18next';
+import Icon from '../../ui/Icon';
+import { htmlPreviewStateAtom, openLightboxAtom } from '../../../state/lightboxAtoms';
+import { appPath } from '../../../utils/appBase';
+import type { RunRecord } from '../../../types';
+import { openInWindow } from './openInWindow';
+
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp'];
+const HTML_EXTS = ['.html', '.htm'];
+
+interface ImagePreview { src: string; alt: string; filename: string; runId: string; nodeId: string }
+interface HtmlPreview { src: string; filename: string; runId: string; nodeId: string }
+
+export interface ConsolePreviews {
+  images: ImagePreview[];
+  html: HtmlPreview[];
+}
+
+function hasExtension(path: string, extensions: string[]): boolean {
+  const lower = path.toLowerCase();
+  return extensions.some(ext => lower.endsWith(ext));
+}
+
+/** Image and HTML outputs of local runs, served by the host from the run directory. */
+export function derivePreviews(history: RunRecord[], t: TFunction): ConsolePreviews {
+  const images: ImagePreview[] = [];
+  const html: HtmlPreview[] = [];
+  for (const run of history) {
+    for (const [nodeId, path] of Object.entries(run.previews || {})) {
+      const src = appPath(`/api/previews/${run.run_id}/${nodeId}?path=${encodeURIComponent(path)}`);
+      if (hasExtension(path, IMAGE_EXTS)) {
+        images.push({
+          src,
+          alt: t('console.previewImageAlt', { node: nodeId }),
+          filename: path.split('/').pop() || `${nodeId}.png`,
+          runId: run.run_id,
+          nodeId,
+        });
+      } else if (hasExtension(path, HTML_EXTS)) {
+        html.push({ src, filename: path.split('/').pop() || `${nodeId}.html`, runId: run.run_id, nodeId });
+      }
+    }
+  }
+  return { images, html };
+}
+
+export default function ConsolePreviewGrid({ previews, t }: { previews: ConsolePreviews; t: TFunction }) {
+  const openLightbox = useSetAtom(openLightboxAtom);
+  const setHtmlPreviewState = useSetAtom(htmlPreviewStateAtom);
+  const { images, html } = previews;
+
+  if (images.length === 0 && html.length === 0) {
+    return <div className="console-empty">{t('console.emptyPreviews')}</div>;
+  }
+
+  return (
+    <div className="console-preview-grid">
+      {images.map((img, idx) => (
+        <div
+          key={`img-${img.runId}-${img.nodeId}`}
+          className="console-preview-image"
+          onDoubleClick={() => openLightbox({
+            images: images.map(image => ({ src: image.src, alt: image.alt, filename: image.filename })),
+            index: idx,
+          })}
+          title={t('console.previewImageTitle')}
+        >
+          <img
+            src={img.src}
+            alt={img.alt}
+            onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
+          />
+          <div className="console-preview-caption">
+            <span>{img.nodeId}</span>
+            <button
+              className="btn btn-xs btn-ghost console-preview-open"
+              onClick={e => { e.stopPropagation(); openInWindow(img.src, img.filename); }}
+              title={t('console.openPreviewTitle')}
+            >
+              <Icon name="link" size={10} />
+            </button>
+          </div>
+        </div>
+      ))}
+      {html.map(item => (
+        <div
+          key={`html-${item.runId}-${item.nodeId}`}
+          className="console-preview-card"
+          onClick={() => setHtmlPreviewState({ src: item.src, filename: item.filename })}
+          title={t('console.previewHtmlTitle')}
+        >
+          <div className="console-preview-card-frame">
+            <iframe
+              src={item.src}
+              title={t('console.previewFrameTitle', { node: item.nodeId })}
+              sandbox="allow-scripts"
+              referrerPolicy="no-referrer"
+              loading="lazy"
+            />
+          </div>
+          <div className="console-preview-card-footer">
+            <span className="console-preview-card-name">
+              <Icon name="file" size={10} /> {item.filename}
+            </span>
+            <div className="console-preview-card-actions">
+              <span className="console-preview-badge">{t('console.previewHtmlBadge')}</span>
+              <button
+                className="btn btn-xs btn-ghost console-preview-open"
+                onClick={e => { e.stopPropagation(); openInWindow(item.src, item.filename); }}
+                title={t('console.openPreviewTitle')}
+              >
+                <Icon name="link" size={10} />
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

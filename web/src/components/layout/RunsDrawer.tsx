@@ -1,8 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { RunRecord, NodeStatus, CloudRunOutput } from '../../types';
+import type { RunRecord, CloudRunOutput } from '../../types';
 import { batchCountAtom } from '../../state/runAtoms';
 import { showOutputDiffAtom } from '../../state/uiAtoms';
 import Icon from '../ui/Icon';
@@ -14,6 +14,8 @@ import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
 import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { cloudPreviewKind, withoutCloudDownloadUrl } from '../../utils/cloudPreview';
+import { progressForRun, runStatusLabel, shortRunId, type RunProgress } from '../../utils/runDisplay';
+import { isActiveRun, useRuns } from '../../state/runs';
 
 type RunStatusFilter = 'all' | 'active' | 'completed' | 'error' | 'cancelled';
 type HistoryBucketId = 'today' | 'yesterday' | 'pastWeek' | 'earlier' | `month:${number}` | `year:${number}`;
@@ -26,8 +28,6 @@ interface HistoryBucket {
 
 interface RunsDrawerProps {
   open: boolean;
-  queue: RunRecord[];
-  history: RunRecord[];
   onClose: () => void;
   onCancelRun?: (run: RunRecord) => void;
   onRetryRun?: (run: RunRecord) => void;
@@ -37,10 +37,6 @@ interface RunsDrawerProps {
   onClearQueue?: () => void;
   onClearHistory?: () => void;
   allowCompare?: boolean;
-}
-
-function runStatusLabel(t: TFunction, status: RunRecord['status'] | 'failed'): string {
-  return t(`console.status.${status}`, { defaultValue: status });
 }
 
 function filterLabel(t: TFunction, filter: RunStatusFilter): string {
@@ -102,38 +98,6 @@ function bucketHistory(history: RunRecord[]): HistoryBucket[] {
     groups.get(id)!.push(run);
   }
   return order.map(id => ({ id, runs: groups.get(id)! }));
-}
-
-const COMPLETE_NODE_STATUSES = new Set<NodeStatus['status']>(['completed', 'cached', 'skipped']);
-
-interface RunProgress {
-  total: number;
-  completed: number;
-  running: number;
-  pending: number;
-  failed: number;
-  percent: number;
-}
-
-function progressForRun(run: RunRecord): RunProgress {
-  const statuses = Array.isArray(run.node_statuses) ? run.node_statuses : [];
-  const total = Math.max(run.execution_plan?.length || 0, statuses.length);
-  const completed = statuses.filter(node => COMPLETE_NODE_STATUSES.has(node.status)).length;
-  const running = statuses.filter(node => node.status === 'running').length;
-  const failed = statuses.filter(node => node.status === 'error').length;
-  const pending = Math.max(0, total - completed - running - failed);
-
-  let percent = total > 0 ? Math.round(((completed + running * 0.5) / total) * 100) : 0;
-  if (run.status === 'completed') percent = 100;
-  if (run.status === 'running' && total === 0) percent = 8;
-  if (run.status === 'error' && total === 0) percent = 100;
-  if (run.status === 'cancelled') percent = Math.max(percent, 5);
-
-  return { total, completed, running, pending, failed, percent: Math.min(100, Math.max(0, percent)) };
-}
-
-function shortRunId(runId: string): string {
-  return runId.length > 12 ? `${runId.slice(0, 8)}...${runId.slice(-4)}` : runId;
 }
 
 function nodeProgressLabel(run: RunRecord, progress: RunProgress, t: TFunction): string {
@@ -248,7 +212,9 @@ function QueueRunCard({
   );
 }
 
-function HistoryRunCard({ run, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEntry, t, locale }: {
+// A run update replaces only that run's record, so memoised cards of the
+// other runs skip rendering (each card also holds three atom subscriptions).
+const HistoryRunCard = memo(function HistoryRunCard({ run, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEntry, t, locale }: {
   run: RunRecord;
   onRetryRun?: (run: RunRecord) => void;
   onLoadRunWorkflow?: (run: RunRecord) => void;
@@ -348,16 +314,15 @@ function HistoryRunCard({ run, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEnt
       </div>
     </div>
   );
+});
+
+/** Renders nothing while closed, so the filtering and bucketing below do not run. */
+export default function RunsDrawer({ open, ...props }: RunsDrawerProps) {
+  if (!open) return null;
+  return <RunsDrawerBody {...props} />;
 }
 
-function isActiveRun(run: RunRecord): boolean {
-  return run.status === 'pending' || run.status === 'running';
-}
-
-export default function RunsDrawer({
-  open,
-  queue,
-  history,
+function RunsDrawerBody({
   onClose,
   onCancelRun,
   onRetryRun,
@@ -367,8 +332,10 @@ export default function RunsDrawer({
   onClearQueue,
   onClearHistory,
   allowCompare = true,
-}: RunsDrawerProps) {
+}: Omit<RunsDrawerProps, 'open'>) {
   const { t, i18n } = useTranslation();
+  const history = useRuns();
+  const queue = useMemo(() => history.filter(isActiveRun), [history]);
   const batchCount = useAtomValue(batchCountAtom);
   const setShowOutputDiff = useSetAtom(showOutputDiffAtom);
   const [query, setQuery] = useState('');
@@ -416,8 +383,6 @@ export default function RunsDrawer({
     else if (run.status === 'error') stats.failed += 1;
     return stats;
   }, { running: 0, pending: 0, failed: 0, totalNodes: 0 });
-
-  if (!open) return null;
 
   const toggleHistoryBucket = (id: HistoryBucketId) => {
     setCollapsedHistoryBuckets(prev => {

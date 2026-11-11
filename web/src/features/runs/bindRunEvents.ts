@@ -1,0 +1,359 @@
+// Backend events -> runs and logs stores.
+//
+// install logs, run lifecycle, node lifecycle, previews and queue events each
+// write the run records (state/runs) and the console buffer (state/logs)
+// directly. Runs are read from the store when an event needs them, so nothing
+// re-subscribes when a run changes.
+
+import { getDefaultStore } from 'jotai';
+import type { TFunction } from 'i18next';
+import { apiGet } from '../../api/client';
+import { onEvent, onStatus } from '../../api/events';
+import { toast } from '../../state/notifications';
+import { appendLog } from '../../state/logs';
+import { getRuns, isActiveRun, setNodeRunStatus, setRuns, updateRun } from '../../state/runs';
+import { nodeDownloadProgressAtom } from '../../state/runAtoms';
+import type { LogEntry, NodeStatus, RunRecord } from '../../types';
+
+type Payload = Record<string, unknown>;
+
+const store = getDefaultStore();
+type TerminalStatus = 'completed' | 'error' | 'cancelled';
+
+export interface RunEventDeps {
+  t: TFunction;
+}
+
+function workflowStatusLabel(t: TFunction, status: unknown): string {
+  switch (status) {
+    case 'completed':
+      return t('console.actions.workflowStatusCompleted');
+    case 'failed':
+      return t('console.actions.workflowStatusFailed');
+    case 'cancelled':
+      return t('console.actions.workflowStatusCancelled');
+    case 'error':
+      return t('console.actions.workflowStatusError');
+    default:
+      return String(status || '');
+  }
+}
+
+const NODE_STATUS_VALUES = new Set(['pending', 'running', 'cached', 'completed', 'error', 'skipped']);
+
+function applyRunSnapshot(runId: string, runData: Record<string, unknown>, status: RunRecord['status'], endTime?: string): void {
+  const result = runData.result as Record<string, unknown> | undefined;
+  const progress: Partial<RunRecord> = { status, ...(endTime ? { end_time: endTime } : {}) };
+  const nodeStatuses = new Map<string, NodeStatus>();
+  if (Array.isArray(runData.node_statuses)) {
+    for (const node of runData.node_statuses as NodeStatus[]) nodeStatuses.set(node.node_id, node);
+  }
+  // Older servers omitted failures and cache hits from the top-level
+  // summary. Detailed results override it when both sources name a node.
+  if (result?.node_results && typeof result.node_results === 'object') {
+    for (const [nodeId, raw] of Object.entries(result.node_results)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const node = raw as Record<string, unknown>;
+      const nodeStatus = node.status === 'failed' ? 'error' : node.status;
+      if (typeof nodeStatus !== 'string' || !NODE_STATUS_VALUES.has(nodeStatus)) continue;
+      nodeStatuses.set(nodeId, {
+        ...nodeStatuses.get(nodeId), node_id: nodeId, status: nodeStatus as NodeStatus['status'],
+        ...(typeof node.error === 'string' ? { error: node.error } : {}),
+      });
+    }
+  }
+  if (Array.isArray(runData.node_statuses) || nodeStatuses.size > 0) progress.node_statuses = [...nodeStatuses.values()];
+  if (Array.isArray(runData.execution_plan)) {
+    progress.execution_plan = [...new Set([...runData.execution_plan as string[], ...nodeStatuses.keys()])];
+  } else if (nodeStatuses.size > 0) {
+    progress.execution_plan = [...nodeStatuses.keys()];
+  }
+  updateRun(runId, progress);
+  if (!result) return;
+  const previews: Record<string, string> = {};
+  for (const preview of (result.previews as Array<{ node_id?: string; path?: string }> | undefined) ?? []) {
+    if (preview.node_id && preview.path) previews[preview.node_id] = preview.path;
+  }
+  const artifacts: Record<string, string> = {};
+  for (const artifact of (result.artifacts as Array<{ node_id?: string; path?: string }> | undefined) ?? []) {
+    if (artifact.node_id && artifact.path) artifacts[artifact.node_id] = artifact.path;
+  }
+  updateRun(runId, { previews, artifacts });
+}
+
+/**
+ * Terminal queue events can overtake individual node events. The persisted
+ * run is authoritative, including detailed node_results on servers whose
+ * top-level progress snapshot is incomplete.
+ */
+export function reconcileRunSnapshot(runId: string, finalStatus: RunRecord['status'], timestamp: string): void {
+  apiGet<Record<string, unknown>>(`/api/runs/${runId}`)
+    .then(runData => {
+      if (runData) applyRunSnapshot(runId, runData, finalStatus, timestamp);
+    })
+    .catch(() => {
+      /* Run details are best-effort; immediate terminal state remains valid. */
+    });
+}
+
+/** No node stays `running` once its run has ended; NodeStatus has no cancelled state. */
+function sweepRunning(runId: string, status: 'completed' | 'error'): void {
+  setRuns(previous => previous.map(run => {
+    if (run.run_id !== runId) return run;
+    return {
+      ...run,
+      node_statuses: run.node_statuses.map(node => node.status === 'running' ? { ...node, status } : node),
+    };
+  }));
+}
+
+function terminalStatus(serverStatus: unknown): TerminalStatus | null {
+  switch (serverStatus) {
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'error';
+    case 'cancelled':
+    case 'interrupted':
+      return 'cancelled';
+    default:
+      return null;
+  }
+}
+
+function serverTime(seconds: unknown): string | undefined {
+  return typeof seconds === 'number' && Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString() : undefined;
+}
+
+/**
+ * After the socket comes back, ask the server about every run the editor
+ * still shows as pending or running: their finish events may have been
+ * sent while the socket was down.
+ */
+export function reconcileActiveRuns(): void {
+  for (const run of getRuns()) {
+    if (!isActiveRun(run) || run.options?.cloud === true) continue;
+    const runId = run.run_id;
+    apiGet<Record<string, unknown>>(`/api/runs/${runId}`)
+      .then(runData => {
+        if (!runData) return;
+        const finished = terminalStatus(runData.status);
+        if (finished) {
+          sweepRunning(runId, finished === 'completed' ? 'completed' : 'error');
+          applyRunSnapshot(runId, runData, finished, serverTime(runData.finished_at) ?? new Date().toISOString());
+        } else if (runData.status === 'running' || runData.status === 'pending') {
+          applyRunSnapshot(runId, runData, runData.status);
+        }
+      })
+      .catch(() => {
+        /* The next event or a reload brings the run up to date. */
+      });
+  }
+}
+
+interface NodeEvent {
+  status: NodeStatus['status'];
+  level: LogEntry['level'];
+  key: string;
+  params?: (payload: Payload) => Record<string, unknown>;
+}
+
+const NODE_EVENTS = new Map<unknown, NodeEvent>(Object.entries({
+  node_start: {
+    status: 'running', level: 'info', key: 'console.actions.nodeStartedLog',
+    params: payload => ({ progress: payload.progress, type: payload.node_type }),
+  },
+  node_complete: { status: 'completed', level: 'success', key: 'console.actions.nodeCompletedLog' },
+  node_error: { status: 'error', level: 'error', key: 'console.actions.nodeErrorLog' },
+  node_skip: {
+    status: 'skipped', level: 'warn', key: 'console.actions.nodeSkippedLog',
+    params: payload => ({ reason: payload.reason }),
+  },
+  node_bypass: { status: 'skipped', level: 'warn', key: 'console.actions.nodeBypassedLog' },
+  node_cache_hit: { status: 'cached', level: 'info', key: 'console.actions.nodeCacheHitLog' },
+} satisfies Record<string, NodeEvent>));
+
+function toastRunFailure(t: TFunction, runId: string, detail: string): void {
+  const name = getRuns().find(run => run.run_id === runId)?.workflow_name || t('console.actions.workflowFallback');
+  toast.error(t('console.actions.runFailedTitle'), {
+    message: t('console.actions.runFailedMessage', { name, detail }),
+  });
+}
+
+function setDownloadProgress(payload: Payload): void {
+  // Rendered as a bar on the node itself. Cleared on completion so a
+  // finished node does not keep a stale bar.
+  const nodeId = String(payload.node_id);
+  store.set(nodeDownloadProgressAtom, previous => {
+    if (payload.done) {
+      if (!(nodeId in previous)) return previous;
+      const next = { ...previous };
+      delete next[nodeId];
+      return next;
+    }
+    return {
+      ...previous,
+      [nodeId]: {
+        downloaded: Number(payload.downloaded_bytes) || 0,
+        total: Number(payload.total_bytes) || 0,
+        url: payload.url ? String(payload.url) : undefined,
+      },
+    };
+  });
+}
+
+export function handleRunEvent(message: unknown, { t }: RunEventDeps): void {
+  if (!message || typeof message !== 'object') return;
+  const data = message as Payload;
+  const payload = typeof data.data === 'object' && data.data !== null ? data.data as Payload : {};
+  const timestamp = String(payload.timestamp || new Date().toISOString());
+  const type = data.type;
+  const log = (entry: Omit<LogEntry, 'timestamp'>) => appendLog({ ...entry, timestamp });
+
+  switch (type) {
+    // Install events (pixi installer and dependency installer)
+    case 'install.log':
+      log({
+        run_id: String(payload.job_id || 'install-pixi'),
+        node_id: 'host',
+        level: (payload.level as LogEntry['level']) || 'info',
+        message: String(payload.message || ''),
+      });
+      return;
+    case 'install.progress':
+      log({
+        run_id: String(payload.job_id || 'dependency-install'),
+        node_id: 'host',
+        level: (payload.level as LogEntry['level']) || 'info',
+        message: String(payload.message || ''),
+      });
+      return;
+    case 'log':
+      if (!payload.message) return;
+      log({
+        run_id: String(payload.run_id || data.source || 'workflow'),
+        node_id: String(payload.node_id || 'engine'),
+        level: (payload.level as LogEntry['level']) || 'info',
+        message: String(payload.message),
+      });
+      return;
+    case 'node_download_progress':
+      setDownloadProgress(payload);
+      return;
+    case 'preview': {
+      const runId = String(payload.run_id || data.source || '');
+      const nodeId = String(payload.node_id || '');
+      const path = String(payload.path || '');
+      if (runId && nodeId && path) updateRun(runId, { previews: { [nodeId]: path } });
+      return;
+    }
+  }
+
+  const nodeEvent = NODE_EVENTS.get(type);
+  const runId = String(payload.run_id || data.source || 'workflow');
+  if (nodeEvent) {
+    const nodeId = String(payload.node_id);
+    const error = type === 'node_error' ? String(payload.error || t('console.actions.nodeErrorFallback')) : undefined;
+    setNodeRunStatus(runId, nodeId, nodeEvent.status, error);
+    log({
+      run_id: runId,
+      node_id: nodeId,
+      level: nodeEvent.level,
+      message: t(nodeEvent.key, error === undefined ? nodeEvent.params?.(payload) : { message: error }),
+    });
+    return;
+  }
+
+  switch (type) {
+    case 'start': {
+      const count = Number(payload.total_nodes || 0);
+      log({
+        run_id: runId, node_id: 'engine', level: 'info',
+        message: t('console.actions.workflowStartedLog', { count, nodeWord: t('console.nodesCount', { count }) }),
+      });
+      return;
+    }
+    case 'complete':
+      log({
+        run_id: runId, node_id: 'engine', level: payload.status === 'completed' ? 'success' : 'error',
+        message: t('console.actions.workflowCompletedLog', { status: workflowStatusLabel(t, payload.status) }),
+      });
+      return;
+    case 'error':
+      log({
+        run_id: runId, node_id: 'engine', level: 'error',
+        message: t('console.actions.workflowErrorLog', { message: payload.message }),
+      });
+      return;
+    case 'cancelled':
+      log({
+        run_id: runId, node_id: String(payload.node_id || 'engine'), level: 'warn',
+        message: t('console.actions.workflowCancelledLog'),
+      });
+      return;
+  }
+
+  const queuedRunId = String(payload.run_id);
+  switch (type) {
+    case 'queue_submit':
+      log({ run_id: queuedRunId, node_id: 'queue', level: 'info', message: t('console.actions.queueRunSubmittedLog') });
+      return;
+    case 'queue_start':
+      log({ run_id: queuedRunId, node_id: 'queue', level: 'info', message: t('console.actions.queueRunStartedLog') });
+      updateRun(queuedRunId, { status: 'running', start_time: timestamp });
+      return;
+    case 'queue_finish': {
+      log({
+        run_id: queuedRunId, node_id: 'queue', level: 'success',
+        message: t('console.actions.queueRunFinishedLog', { status: workflowStatusLabel(t, payload.status) }),
+      });
+      const finalStatus: TerminalStatus = payload.status === 'completed' ? 'completed'
+        : payload.status === 'failed' ? 'error' : 'cancelled';
+      updateRun(queuedRunId, { status: finalStatus, end_time: timestamp });
+      // A dropped or late node_complete must not leave the "active" highlight
+      // on a node of a finished run.
+      sweepRunning(queuedRunId, finalStatus === 'completed' ? 'completed' : 'error');
+      // A failed run leaves the queue view but stays in history; the toast
+      // makes the failure noticeable without scanning the console.
+      if (finalStatus === 'error') toastRunFailure(t, queuedRunId, t('console.actions.consoleDetailsFallback'));
+      reconcileRunSnapshot(queuedRunId, finalStatus, timestamp);
+      return;
+    }
+    case 'queue_error': {
+      log({
+        run_id: queuedRunId, node_id: 'queue', level: 'error',
+        message: t('console.actions.runErrorLog', { message: payload.error }),
+      });
+      updateRun(queuedRunId, { status: 'error', end_time: timestamp });
+      // queue_error covers failures that never reach queue_finish (early
+      // validation failures, executor crashes), so it always toasts.
+      toastRunFailure(t, queuedRunId, typeof payload.error === 'string' && payload.error
+        ? payload.error.split('\n')[0].slice(0, 160)
+        : t('console.actions.consoleDetailsFallback'));
+      sweepRunning(queuedRunId, 'error');
+      // The sweep is a fallback until the persisted run restores completed
+      // upstream nodes and the exact failed node.
+      reconcileRunSnapshot(queuedRunId, 'error', timestamp);
+      return;
+    }
+    case 'queue_interrupt':
+      log({ run_id: queuedRunId, node_id: 'queue', level: 'warn', message: t('console.actions.runInterruptedLog') });
+      updateRun(queuedRunId, { status: 'cancelled', end_time: timestamp });
+      return;
+  }
+}
+
+/** Feed backend events into the stores until the returned function is called. */
+export function bindRunEvents(
+  t: TFunction,
+  subscribe: (handler: (message: unknown) => void) => () => void = onEvent,
+): () => void {
+  const offEvents = subscribe(message => handleRunEvent(message, { t }));
+  const offStatus = onStatus(({ status, reconnected }) => {
+    if (status === 'open' && reconnected) reconcileActiveRuns();
+  });
+  return () => {
+    offEvents();
+    offStatus();
+  };
+}

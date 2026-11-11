@@ -8,10 +8,20 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
-import { logsAtom } from '../../state/runAtoms';
+import { logIndexAtom } from '../../state/logs';
 import Icon from '../ui/Icon';
 import type { LogEntry } from '../../types';
+
+const NO_LINES: LogEntry[] = [];
+
+// The index rebuilds every list on each buffer write; a list counts as
+// unchanged when its length and both ends are the same entries, so lines of
+// other nodes do not re-render the popover.
+function sameLines(a: LogEntry[], b: LogEntry[]): boolean {
+  return a.length === b.length && a[0] === b[0] && a[a.length - 1] === b[b.length - 1];
+}
 
 export interface NodeLogsPopoverProps {
   nodeId: string;
@@ -36,21 +46,21 @@ export default function NodeLogsPopover({
   onClose,
 }: NodeLogsPopoverProps) {
   const { t } = useTranslation();
-  const logs = useAtomValue(logsAtom);
-  const bodyRef = useRef<HTMLDivElement>(null);
-
-  const nodeLogs = useMemo(
-    () => (logs as LogEntry[]).filter(entry => entry.node_id === nodeId),
-    [logs, nodeId]
+  const nodeLinesAtom = useMemo(
+    () => selectAtom(logIndexAtom, index => index.byNode.get(nodeId) ?? NO_LINES, sameLines),
+    [nodeId],
   );
+  const nodeLogs = useAtomValue(nodeLinesAtom);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   // Follow the tail: a running node appends, and the interesting line is the
   // newest one. Scrolling up to read history still works -- this only fires
-  // when the set of lines changes.
+  // when a new line arrives.
+  const newestLine = nodeLogs[nodeLogs.length - 1];
   useEffect(() => {
     const body = bodyRef.current;
     if (body) body.scrollTop = body.scrollHeight;
-  }, [nodeLogs.length]);
+  }, [newestLine]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

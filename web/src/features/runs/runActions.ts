@@ -162,13 +162,13 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
   };
 }
 
-export function createMoveRunHandler({ consoleActionCopy, queuedRuns, setRuns }: {
+export function createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }: {
   consoleActionCopy: ConsoleActionCopy;
-  queuedRuns: RunRecord[];
+  getRuns: () => RunRecord[];
   setRuns: SetRuns;
 }) {
   return async (run: RunRecord, direction: 'up' | 'down') => {
-    const pending = queuedRuns.filter(candidate => candidate.status === 'pending');
+    const pending = getRuns().filter(candidate => candidate.status === 'pending');
     const currentIndex = pending.findIndex(candidate => candidate.run_id === run.run_id);
     if (currentIndex < 0) return;
     const nextIndex = direction === 'up' ? Math.max(0, currentIndex - 1) : Math.min(pending.length - 1, currentIndex + 1);

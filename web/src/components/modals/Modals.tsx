@@ -41,11 +41,18 @@ import {
   lightboxIndexAtom,
   lightboxOpenAtom,
 } from '../../state/lightboxAtoms';
-import type { Workflow, WorkflowNode, TemplateInfo, RunRecord, ObjectInfo } from '../../types';
+import type { Workflow, WorkflowNode, TemplateInfo, ObjectInfo } from '../../types';
 import type { Comment } from '../../collab';
 import { valuesFromUnknownRecord } from '../../utils';
+import { useRuns } from '../../state/runs';
 
 const OutputDiffModal = lazy(() => import('./OutputDiffModal'));
+
+/** Subscribes to the run list only while the comparison is open. */
+function OutputDiffHost({ onClose }: { onClose: () => void }) {
+  const runs = useRuns();
+  return <OutputDiffModal runs={runs} onClose={onClose} />;
+}
 const BulkParamModal = lazy(() => import('./BulkParamModal'));
 const WorkflowDoctorModal = lazy(() => import('./WorkflowDoctorModal'));
 
@@ -58,7 +65,6 @@ export interface ModalWorkflowContext {
   activeWorkflowRef: React.RefObject<Workflow>;
   bridgeRef: React.RefObject<import('../../collab').WorkflowYjsBridge | null>;
   canvasRef: React.RefObject<import('../canvas/WorkflowCanvas').WorkflowCanvasRef | null>;
-  runs: RunRecord[];
   objectInfo: ObjectInfo;
   currentUser: { id: string; name: string; color: string };
   collabEnabled: boolean;
@@ -108,7 +114,6 @@ export function Modals({ ctx }: { ctx: ModalWorkflowContext }) {
     activeWorkflowRef,
     bridgeRef,
     canvasRef,
-    runs,
     objectInfo,
     currentUser,
     collabEnabled,
@@ -189,7 +194,7 @@ export function Modals({ ctx }: { ctx: ModalWorkflowContext }) {
       {showImport && <ImportModal onImport={handleImport} onClose={() => setShowImport(false)} />}
       {showOutputDiff && (
         <Suspense fallback={<div className="modal-overlay"><Spinner size="lg" label={t('outputDiff.loading')} /></div>}>
-          <OutputDiffModal runs={runs} onClose={() => setShowOutputDiff(false)} />
+          <OutputDiffHost onClose={() => setShowOutputDiff(false)} />
         </Suspense>
       )}
       {showDoctor && (
