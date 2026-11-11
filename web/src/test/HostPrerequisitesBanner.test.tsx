@@ -65,15 +65,15 @@ describe('HostPrerequisitesBanner i18n', () => {
 
     expect(screen.getByText('Falta un prerrequisito del host:')).toBeInTheDocument();
     expect(screen.getByText('2 herramientas requeridas faltantes')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Instalar Pixi automaticamente/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Instalar Pixi automáticamente/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Detalles' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Descartar' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Detalles' }));
 
     expect(screen.getByRole('heading', { name: 'Comprobaciones del host' })).toBeInTheDocument();
-    expect(screen.getByText('Instala manualmente y asegurate de que este en PATH')).toBeInTheDocument();
-    expect(screen.getByText('Se puede instalar automaticamente')).toBeInTheDocument();
+    expect(screen.getByText('Instala manualmente y asegúrate de que esté en PATH')).toBeInTheDocument();
+    expect(screen.getByText('Se puede instalar automáticamente')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ocultar' })).toBeInTheDocument();
   });
 
@@ -96,10 +96,10 @@ describe('HostPrerequisitesBanner i18n', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Instalar Pixi automaticamente/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Instalar Pixi automáticamente/ }));
 
     expect(screen.getByText('Instalando...')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Instalado correctamente - recarga la pagina para activar.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Instalado correctamente - recarga la página para activar.')).toBeInTheDocument());
     expect(onOpenConsole).toHaveBeenCalledTimes(1);
     expect(onRecheck).toHaveBeenCalledTimes(1);
   });
@@ -123,10 +123,10 @@ describe('HostPrerequisitesBanner i18n', () => {
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Instalar Pixi automaticamente/ }));
+      fireEvent.click(screen.getByRole('button', { name: /Instalar Pixi automáticamente/ }));
     });
 
-    await waitFor(() => expect(screen.getByText('La instalacion fallo - revisa los registros del servidor.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('La instalación falló - revisa los registros del servidor.')).toBeInTheDocument());
     expect(container).not.toHaveTextContent(rawBackendMessage);
     expect(container).not.toHaveTextContent(`Instalacion fallida: ${rawBackendMessage}`);
   });
@@ -150,9 +150,9 @@ describe('HostPrerequisitesBanner i18n', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Instalar Pixi automaticamente/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Instalar Pixi automáticamente/ }));
 
-    await waitFor(() => expect(screen.getByText('La solicitud de instalacion fallo - revisa los registros del servidor.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('La solicitud de instalación falló - revisa los registros del servidor.')).toBeInTheDocument());
     expect(loggingMock.logError).toHaveBeenCalledWith('hostStatus.installPixi', installError);
     expect(onRecheck).toHaveBeenCalledTimes(1);
   });

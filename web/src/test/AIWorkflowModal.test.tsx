@@ -276,9 +276,9 @@ describe('AIWorkflowModal i18n', () => {
     );
 
     expect(screen.getByText('Asistente de flujos de trabajo con IA')).toBeInTheDocument();
-    expect(screen.getByText('Hola! Puedo ayudarte a crear flujos de trabajo de bioinformatica. En que tipo de analisis estas trabajando?')).toBeInTheDocument();
+    expect(screen.getByText('¡Hola! Puedo ayudarte a crear flujos de trabajo de bioinformática. ¿En qué tipo de análisis estás trabajando?')).toBeInTheDocument();
     expect(screen.queryByText('Asistente de workflows con IA')).not.toBeInTheDocument();
-    expect(screen.queryByText(/crear workflows de bioinformatica/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/crear workflows de bioinformática/i)).not.toBeInTheDocument();
     expect(screen.getByTitle('Sesiones')).toBeInTheDocument();
     expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
 
@@ -353,20 +353,20 @@ describe('AIWorkflowModal i18n', () => {
       'title',
       'Usa get_workflow_summary y dime que hace mi flujo de trabajo actual en 3-4 frases.',
     );
-    expect(screen.getByRole('button', { name: 'Que fallo?' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: '¿Qué falló?' })).toHaveAttribute(
       'title',
-      'Usa explain_last_failure y dime por que fallo la ejecucion mas reciente y como solucionarlo.',
+      'Usa explain_last_failure y dime por qué falló la ejecución más reciente y cómo solucionarlo.',
     );
     expect(screen.getByRole('button', { name: 'Buscar QC faltante' })).toHaveAttribute(
       'title',
-      'Revisa mi flujo de trabajo y sugiere pasos de control de calidad que podrian faltar.',
+      'Revisa mi flujo de trabajo y sugiere pasos de control de calidad que podrían faltar.',
     );
     expect(screen.getByRole('button', { name: 'Sugerir siguiente paso' })).toHaveAttribute(
       'title',
-      'Segun el flujo de trabajo actual, que siguiente paso de analisis deberia agregar?',
+      'Según el flujo de trabajo actual, ¿qué siguiente paso de análisis debería agregar?',
     );
     expect(screen.getByTitle('Adjuntar archivo')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imagenes directamente)')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resumir mi workflow' })).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Pregunta sobre workflows... (pega imagenes directamente)')).not.toBeInTheDocument();
@@ -422,7 +422,7 @@ describe('AIWorkflowModal i18n', () => {
     fireEvent.click(applyButton);
 
     expect(onApplyWorkflow).toHaveBeenCalledWith(expect.objectContaining({ name: 'Suggested' }));
-    expect(await screen.findByText('Flujo de trabajo aplicado correctamente. Dime si necesitas algun ajuste.')).toBeInTheDocument();
+    expect(await screen.findByText('Flujo de trabajo aplicado correctamente. Dime si necesitas algún ajuste.')).toBeInTheDocument();
     expect(screen.queryByText('Workflow aplicado correctamente. Dime si necesitas algun ajuste.')).not.toBeInTheDocument();
   });
 
@@ -503,13 +503,13 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imagenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
       target: { value: 'Crear workflow sin nombre' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Aplicar cambios' }));
 
-    expect(onApplyWorkflow).toHaveBeenCalledWith(expect.objectContaining({ name: 'Sin titulo' }));
+    expect(onApplyWorkflow).toHaveBeenCalledWith(expect.objectContaining({ name: 'Sin título' }));
     expect(onApplyWorkflow).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'Untitled' }));
   });
 
@@ -571,13 +571,13 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imagenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
       target: { value: 'Ayudame con QC' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
 
     expect(await screen.findByText('Solicitud en cola')).toBeInTheDocument();
-    expect(screen.getAllByTitle('Detener generacion')).toHaveLength(2);
+    expect(screen.getAllByTitle('Detener generación')).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: /Detener/ })).toHaveLength(2);
   });
 
@@ -709,7 +709,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imagenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
       target: { value: 'Ayudame con QC' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
@@ -717,7 +717,7 @@ describe('AIWorkflowModal i18n', () => {
     const stopButtons = await screen.findAllByRole('button', { name: /Detener/ });
     fireEvent.click(stopButtons[0]);
 
-    expect(await screen.findByText('Generacion detenida por el usuario.')).toBeInTheDocument();
+    expect(await screen.findByText('Generación detenida por el usuario.')).toBeInTheDocument();
   });
 
   it('renders regenerate controls from the active locale', async () => {
@@ -763,7 +763,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.paste(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imagenes directamente)'), {
+    fireEvent.paste(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
       clipboardData: {
         getData: (type: string) =>
           type === 'text'
@@ -773,7 +773,7 @@ describe('AIWorkflowModal i18n', () => {
       },
     });
 
-    expect(await screen.findByDisplayValue('Aqui estan mis nodos seleccionados (2 nodos, 1 arista): fastqc, multiqc')).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('Aquí están mis nodos seleccionados (2 nodos, 1 arista): fastqc, multiqc')).toBeInTheDocument();
   });
 
   it('renders an honest error turn (never canned text) when the backend fails', async () => {
@@ -792,13 +792,13 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imagenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
       target: { value: 'rna workflow' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
 
-    expect(await screen.findByText('La solicitud al asistente fallo: offline')).toBeInTheDocument();
-    expect(screen.getByText('Revisa tu conexion o inicia sesion, luego intentalo de nuevo.')).toBeInTheDocument();
+    expect(await screen.findByText('La solicitud al asistente falló: offline')).toBeInTheDocument();
+    expect(screen.getByText('Revisa tu conexión o inicia sesión, luego inténtalo de nuevo.')).toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('aiWorkflow.chat', chatError);
     // The canned local responses must never mask a backend failure.
     expect(screen.queryByText(/Para RNA-Seq, recomiendo/)).not.toBeInTheDocument();
@@ -915,7 +915,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imagenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
       target: { value: 'Ayudame con QC' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));

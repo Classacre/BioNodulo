@@ -26,7 +26,7 @@ describe('ErrorBoundary i18n', () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.getByRole('alert')).toHaveTextContent('El panel Inspector fallo');
+    expect(screen.getByRole('alert')).toHaveTextContent('El panel Inspector falló');
     expect(screen.getByText('boom')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Intentar de nuevo' })).toBeInTheDocument();
   });
@@ -49,7 +49,7 @@ describe('ErrorBoundary i18n', () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Consola fallo');
+    expect(screen.getByRole('alert')).toHaveTextContent('Consola falló');
     expect(screen.getByRole('button', { name: 'reintentar' })).toBeInTheDocument();
 
     shouldThrow = false;

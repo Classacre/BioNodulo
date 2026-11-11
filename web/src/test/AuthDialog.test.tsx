@@ -38,14 +38,14 @@ describe('AuthDialog i18n', () => {
       />,
     );
 
-    expect(screen.getByRole('heading', { name: 'Unirse a colaboracion' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Unirse a colaboración' })).toBeInTheDocument();
     expect(screen.getByText('Ingresa tu nombre visible para colaborar en flujos de trabajo en tiempo real.')).toBeInTheDocument();
     expect(screen.queryByText('Ingresa tu nombre visible para colaborar en workflows en tiempo real.')).not.toBeInTheDocument();
     expect(screen.getByText('Nombre visible')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Tu nombre')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Unirse' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continuar como invitado' })).toBeInTheDocument();
-    expect(screen.getByText('Tu sesion esta autenticada con un token seguro.')).toBeInTheDocument();
+    expect(screen.getByText('Tu sesión está autenticada con un token seguro.')).toBeInTheDocument();
   });
 
   it('renders known auth token failures from the active locale', async () => {
@@ -87,7 +87,7 @@ describe('AuthDialog i18n', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Unirse' }));
 
-    expect(await screen.findByText('La respuesta de autenticacion no incluyo token')).toBeInTheDocument();
+    expect(await screen.findByText('La respuesta de autenticación no incluyó token')).toBeInTheDocument();
   });
 
   it('logs swallowed auth join failures with stable scopes', async () => {

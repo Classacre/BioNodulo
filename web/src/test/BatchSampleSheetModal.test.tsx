@@ -71,9 +71,9 @@ describe('BatchSampleSheetModal i18n', () => {
     );
 
     expect(screen.getByRole('dialog', { name: 'Lote desde hoja de muestras' })).toBeInTheDocument();
-    expect(screen.getByText('Una ejecucion por fila. Asigna columnas a parametros de nodos; el resto se omite. CSV y TSV funcionan.')).toBeInTheDocument();
+    expect(screen.getByText('Una ejecución por fila. Asigna columnas a parámetros de nodos; el resto se omite. CSV y TSV funcionan.')).toBeInTheDocument();
     expect(screen.getByText('Subir hoja de muestras')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Prefijo del nombre de ejecucion')).toHaveValue('Muestra');
+    expect(screen.getByPlaceholderText('Prefijo del nombre de ejecución')).toHaveValue('Muestra');
 
     fireEvent.change(screen.getByPlaceholderText(/muestra,fastq_in,threads/), {
       target: {
@@ -87,9 +87,9 @@ describe('BatchSampleSheetModal i18n', () => {
     expect(screen.getByText('ctrl_01')).toBeInTheDocument();
     expect(screen.getByText('ctrl_02')).toBeInTheDocument();
     expect(screen.getAllByText('Omitir').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Usar como nombre de ejecucion').length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('option', { name: 'Parametro de flujo de trabajo -> genome' })).toHaveLength(3);
-    expect(screen.queryAllByRole('option', { name: 'Parametro de workflow -> genome' })).toHaveLength(0);
+    expect(screen.getAllByText('Usar como nombre de ejecución').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('option', { name: 'Parámetro de flujo de trabajo -> genome' })).toHaveLength(3);
+    expect(screen.queryAllByRole('option', { name: 'Parámetro de workflow -> genome' })).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: /Encolar 2 ejecuciones/ }));
 
@@ -132,7 +132,7 @@ describe('BatchSampleSheetModal i18n', () => {
         value: 'sample,fastq_in,threads\nctrl_01,/data/c1.fastq.gz,8',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Encolar 1 ejecucion/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Encolar 1 ejecución/ }));
 
     await waitFor(() => expect(screen.getByText('Lote de hoja de muestras fallido')).toBeInTheDocument());
     expect(screen.queryByText('queue unavailable')).not.toBeInTheDocument();

@@ -78,7 +78,7 @@ describe('RunsDrawer', () => {
     expect(within(drawer).getByText((_, element) => element?.textContent === '1 Pendiente')).toBeInTheDocument();
     expect(within(drawer).getByText((_, element) => element?.textContent === '1 Completada')).toBeInTheDocument();
 
-    fireEvent.click(within(drawer).getByTitle('Cancelar ejecucion'));
+    fireEvent.click(within(drawer).getByTitle('Cancelar ejecución'));
     expect(onCancelRun).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'pending-run-1' }));
 
     fireEvent.change(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' }), {
@@ -210,16 +210,16 @@ describe('RunsDrawer', () => {
     );
 
     const drawer = screen.getByRole('complementary', { name: 'Ejecuciones' });
-    expect(within(drawer).getByText('Flujo de trabajo sin titulo')).toBeInTheDocument();
+    expect(within(drawer).getByText('Flujo de trabajo sin título')).toBeInTheDocument();
     expect(within(drawer).queryByText('Workflow sin titulo')).not.toBeInTheDocument();
     expect(within(drawer).getByText('0/2 nodos')).toBeInTheDocument();
     expect(within(drawer).getByText('1 ejecutando')).toBeInTheDocument();
     expect(within(drawer).getByText('1 pendiente')).toBeInTheDocument();
     expect(within(drawer).getByTitle('Mover antes')).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Mover despues')).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Cancelar ejecucion')).toBeInTheDocument();
+    expect(within(drawer).getByTitle('Mover después')).toBeInTheDocument();
+    expect(within(drawer).getByTitle('Cancelar ejecución')).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Limpiar cola' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' })).toHaveAttribute('placeholder', 'Filtrar por nombre o ID de ejecucion');
+    expect(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' })).toHaveAttribute('placeholder', 'Filtrar por nombre o ID de ejecución');
     expect(within(drawer).getByRole('group', { name: 'Filtrar ejecuciones por estado' })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: /Todas/ })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: /Activas/ })).toBeInTheDocument();
@@ -228,21 +228,21 @@ describe('RunsDrawer', () => {
     expect(within(drawer).getByRole('button', { name: /Canceladas/ })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Comparar ejecuciones' })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Limpiar historial' })).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Cargar este flujo de trabajo en una pestana nueva')).toBeInTheDocument();
+    expect(within(drawer).getByTitle('Cargar este flujo de trabajo en una pestaña nueva')).toBeInTheDocument();
     expect(within(drawer).queryByTitle('Cargar este workflow en una pestana nueva')).not.toBeInTheDocument();
-    expect(within(drawer).getByTitle('Reintentar ejecucion')).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Eliminar esta ejecucion del historial')).toBeInTheDocument();
+    expect(within(drawer).getByTitle('Reintentar ejecución')).toBeInTheDocument();
+    expect(within(drawer).getByTitle('Eliminar esta ejecución del historial')).toBeInTheDocument();
     expect(within(drawer).getByText('Hoy')).toBeInTheDocument();
 
     fireEvent.change(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' }), {
       target: { value: 'missing' },
     });
 
-    expect(within(drawer).getByText('Ninguna ejecucion coincide con el filtro actual.')).toBeInTheDocument();
+    expect(within(drawer).getByText('Ninguna ejecución coincide con el filtro actual.')).toBeInTheDocument();
 
     const filters = within(drawer).getByRole('group', { name: 'Filtrar ejecuciones por estado' });
     fireEvent.click(within(filters).getByRole('button', { name: /Canceladas/ }));
-    expect(within(drawer).getByText('Ninguna ejecucion coincide con el filtro actual.')).toBeInTheDocument();
+    expect(within(drawer).getByText('Ninguna ejecución coincide con el filtro actual.')).toBeInTheDocument();
   });
 
   it('uses the active locale for older same-year history month buckets', async () => {

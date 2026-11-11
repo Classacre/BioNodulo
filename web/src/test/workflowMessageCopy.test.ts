@@ -27,14 +27,14 @@ describe('Workflow message copy i18n', () => {
 
     await setLanguage('es');
 
-    expect(i18n.t('console.actions.runFailedTitle')).toBe('Ejecucion fallida');
+    expect(i18n.t('console.actions.runFailedTitle')).toBe('Ejecución fallida');
     expect(i18n.t('console.actions.workflowFallback')).toBe('Flujo de trabajo');
     expect(i18n.t('console.actions.workflowFallback')).not.toBe('Workflow');
-    expect(i18n.t('console.actions.consoleDetailsFallback')).toBe('consulta la consola para mas detalles');
+    expect(i18n.t('console.actions.consoleDetailsFallback')).toBe('consulta la consola para más detalles');
     expect(i18n.t('console.actions.runFailedMessage', {
       name: 'RNA-seq',
-      detail: 'consulta la consola para mas detalles',
-    })).toBe('RNA-seq - consulta la consola para mas detalles');
+      detail: 'consulta la consola para más detalles',
+    })).toBe('RNA-seq - consulta la consola para más detalles');
   });
 
   it('logs queue errors and interruptions from the active locale', async () => {
@@ -89,8 +89,8 @@ describe('Workflow message copy i18n', () => {
       });
     });
 
-    expect(logs.map(log => log.message)).toContain('Error de ejecucion: boom');
-    expect(logs.map(log => log.message)).toContain('Ejecucion interrumpida');
+    expect(logs.map(log => log.message)).toContain('Error de ejecución: boom');
+    expect(logs.map(log => log.message)).toContain('Ejecución interrumpida');
     expect(logs.map(log => log.message)).not.toContain('Run error: boom');
     expect(logs.map(log => log.message)).not.toContain('Run interrupted');
     expect(setRuns).toHaveBeenCalled();
@@ -245,13 +245,13 @@ describe('Workflow message copy i18n', () => {
       'Error de nodo: boom',
       'Nodo omitido (upstream failed)',
       'Nodo omitido por bypass',
-      'Resultado en cache - omitiendo ejecucion',
+      'Resultado en caché - omitiendo ejecución',
       'Flujo de trabajo completado',
       'Error de flujo de trabajo: engine stopped',
       'Flujo de trabajo cancelado',
-      'Ejecucion enviada',
-      'Ejecucion iniciada',
-      'Ejecucion terminada (completado)',
+      'Ejecución enviada',
+      'Ejecución iniciada',
+      'Ejecución terminada (completado)',
     ]));
     [
       'Workflow started (3 nodes)',

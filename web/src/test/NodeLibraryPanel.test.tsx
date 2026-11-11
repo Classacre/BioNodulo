@@ -98,7 +98,7 @@ describe('NodeLibraryPanel i18n', () => {
     });
 
     expect(screen.getByText('0 coincidencias')).toBeInTheDocument();
-    expect(screen.getByText('Ningun nodo coincide con "zz"')).toBeInTheDocument();
+    expect(screen.getByText('Ningún nodo coincide con "zz"')).toBeInTheDocument();
   });
 
   it('localizes the fallback category label for uncategorized nodes', async () => {

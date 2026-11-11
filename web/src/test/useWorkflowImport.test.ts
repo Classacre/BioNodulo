@@ -26,15 +26,15 @@ describe('useWorkflow normalization', () => {
 
     const { result } = renderHook(() => useWorkflow());
 
-    expect(result.current.activeWorkflow.name).toBe('Sin titulo');
+    expect(result.current.activeWorkflow.name).toBe('Sin título');
     expect(result.current.activeWorkflow.name).not.toBe('Untitled');
 
     act(() => {
       result.current.addTab();
     });
 
-    expect(result.current.activeWorkflow.name).toBe('Sin titulo');
-    expect(result.current.workflows.map(workflow => workflow.name)).toEqual(['Sin titulo', 'Sin titulo']);
+    expect(result.current.activeWorkflow.name).toBe('Sin título');
+    expect(result.current.workflows.map(workflow => workflow.name)).toEqual(['Sin título', 'Sin título']);
   });
 
   it('normalizes legacy persisted workflows to an empty workflow parameter array', () => {
@@ -223,7 +223,7 @@ describe('useWorkflow submitRun', () => {
     vi.mocked(apiRequest).mockResolvedValueOnce(new Response(JSON.stringify({
       run_id: 'run-empty-name',
       status: 'pending',
-      workflow_name: 'Sin titulo',
+      workflow_name: 'Sin título',
       node_statuses: [],
       node_outputs: {},
       execution_plan: [],
@@ -241,7 +241,7 @@ describe('useWorkflow submitRun', () => {
       json: expect.objectContaining({
         workflow,
         workflow_id: 'wf-empty-name',
-        name: 'Sin titulo',
+        name: 'Sin título',
       }),
     });
   });

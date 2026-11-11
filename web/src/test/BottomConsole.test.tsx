@@ -116,13 +116,13 @@ describe('BottomConsole i18n', () => {
     expect(screen.getByRole('button', { name: 'Previsualizaciones' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Informe' })).toBeInTheDocument();
     expect(screen.getByTitle('Cerrar consola')).toBeInTheDocument();
-    expect(screen.getByText('Todavia no hay registros. Ejecuta un flujo de trabajo para verlos.')).toBeInTheDocument();
+    expect(screen.getByText('Todavía no hay registros. Ejecuta un flujo de trabajo para verlos.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Previsualizaciones' }));
-    expect(screen.getByText('Todavia no hay previsualizaciones. Ejecuta un flujo de trabajo que genere graficos o informes HTML.')).toBeInTheDocument();
+    expect(screen.getByText('Todavía no hay previsualizaciones. Ejecuta un flujo de trabajo que genere gráficos o informes HTML.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Informe' }));
-    expect(screen.getByText('Los informes de procedencia estaran disponibles cuando una ejecucion termine o falle.')).toBeInTheDocument();
+    expect(screen.getByText('Los informes de procedencia estarán disponibles cuando una ejecución termine o falle.')).toBeInTheDocument();
   });
 
   it('localizes report fetch failures while logging the raw error', async () => {
@@ -189,7 +189,7 @@ describe('BottomConsole i18n', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Previsualizaciones/ }));
 
-    expect(screen.getByRole('img', { name: 'Previsualizacion plot_node' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Previsualización plot_node' })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Preview plot_node' })).not.toBeInTheDocument();
     expect(screen.getByText('Informe HTML')).toBeInTheDocument();
     expect(screen.queryByText('HTML')).not.toBeInTheDocument();

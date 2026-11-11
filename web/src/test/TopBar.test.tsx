@@ -26,12 +26,12 @@ describe('TopBar i18n', () => {
     expect(screen.queryByRole('button', { name: /Ejecutar workflow/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Exportar flujo de trabajo/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Exportar workflow/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Opciones de ejecucion' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Opciones de ejecución' })).toHaveAttribute(
       'title',
-      'Opciones de ejecucion - lote 1, Al cambiar',
+      'Opciones de ejecución - lote 1, Al cambiar',
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Opciones de ejecucion' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Opciones de ejecución' }));
 
     expect(screen.getByText('Cantidad de lotes')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Disminuir cantidad de lotes' })).toBeInTheDocument();
@@ -39,8 +39,8 @@ describe('TopBar i18n', () => {
     expect(screen.getByText(/Modo de cola/)).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: /Manual/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: /Al cambiar/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: /Instantaneo/ })).toBeInTheDocument();
-    expect(screen.getByText('Punto de control de reanudacion')).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: /Instantáneo/ })).toBeInTheDocument();
+    expect(screen.getByText('Punto de control de reanudación')).toBeInTheDocument();
     expect(screen.getByText('Sin punto de control seleccionado')).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /Elegir punto de control/ })).toBeInTheDocument();
     expect(screen.queryByText(/Checkpoint/)).not.toBeInTheDocument();

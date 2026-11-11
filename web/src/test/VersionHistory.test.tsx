@@ -61,13 +61,13 @@ describe('VersionHistory i18n', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('Guardado automatico #1')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Guardado automático #1')).toBeInTheDocument());
 
     expect(screen.getByText('Historial de versiones')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '+ Guardar' })).toBeInTheDocument();
     expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
-    expect(screen.getByTitle('Guardado automatico')).toBeInTheDocument();
-    expect(screen.getByText('Guardado automatico #1')).toBeInTheDocument();
+    expect(screen.getByTitle('Guardado automático')).toBeInTheDocument();
+    expect(screen.getByText('Guardado automático #1')).toBeInTheDocument();
     expect(screen.getByText(/ahora/)).toBeInTheDocument();
     expect(screen.getByText(/2 nodos, 3 enlaces/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restaurar' })).toBeInTheDocument();
@@ -93,19 +93,19 @@ describe('VersionHistory i18n', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('No hay versiones guardadas todavia.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No hay versiones guardadas todavía.')).toBeInTheDocument());
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '+ Guardar' }));
     });
 
     await waitFor(() => expect(dialogMocks.promptDialog).toHaveBeenCalledWith({
-      title: 'Guardar version',
-      message: 'Nombra esta version del flujo de trabajo.',
-      inputLabel: 'Nombre de version',
+      title: 'Guardar versión',
+      message: 'Nombra esta versión del flujo de trabajo.',
+      inputLabel: 'Nombre de versión',
       placeholder: 'Opcional',
-      confirmLabel: 'Guardar version',
+      confirmLabel: 'Guardar versión',
     }));
-    await waitFor(() => expect(screen.getByText('No se pudo guardar la version')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No se pudo guardar la versión')).toBeInTheDocument());
     expect(screen.queryByText('version save failed')).not.toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('collab.versionHistory.save', saveError);
   });
@@ -152,12 +152,12 @@ describe('VersionHistory i18n', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Restaurar' }));
     });
     await waitFor(() => expect(dialogMocks.confirmDialog).toHaveBeenCalledWith({
-      title: 'Restaurar version?',
-      message: 'Restaurar esta version? Esto creara una nueva rama del flujo de trabajo actual.',
+      title: '¿Restaurar versión?',
+      message: '¿Restaurar esta versión? Esto creará una nueva rama del flujo de trabajo actual.',
       confirmLabel: 'Restaurar',
       tone: 'warning',
     }));
-    await waitFor(() => expect(screen.getByText('No se pudo restaurar la version')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No se pudo restaurar la versión')).toBeInTheDocument());
     expect(screen.queryByText('version restore failed')).not.toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('collab.versionHistory.restore', restoreError);
 
@@ -165,12 +165,12 @@ describe('VersionHistory i18n', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Eliminar' }));
     });
     await waitFor(() => expect(dialogMocks.confirmDialog).toHaveBeenCalledWith({
-      title: 'Eliminar version?',
-      message: 'Eliminar esta version?',
+      title: '¿Eliminar versión?',
+      message: '¿Eliminar esta versión?',
       confirmLabel: 'Eliminar',
       tone: 'danger',
     }));
-    await waitFor(() => expect(screen.getByText('No se pudo eliminar la version')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No se pudo eliminar la versión')).toBeInTheDocument());
     expect(screen.queryByText('version delete failed')).not.toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('collab.versionHistory.delete', deleteError);
   });
@@ -296,13 +296,13 @@ describe('VersionHistory i18n', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('Guardado automatico #2')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Guardado automático #2')).toBeInTheDocument());
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Diferencias' }));
     });
 
     await waitFor(() => expect(screen.getByText('Diferencias de versiones')).toBeInTheDocument());
-    expect(screen.getAllByText(/Guardado automatico/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/Guardado automático/).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByRole('button', { name: 'Diff' })).not.toBeInTheDocument();
     expect(screen.queryByText('Diff de versiones')).not.toBeInTheDocument();
     expect(screen.queryAllByText(/Auto-save/)).toHaveLength(0);

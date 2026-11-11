@@ -111,7 +111,7 @@ describe('TemplatesPanel i18n', () => {
     });
 
     expect(screen.getByText('Clasificado por coincidencia difusa')).toBeInTheDocument();
-    expect(screen.getByText('Ninguna plantilla coincide con tu busqueda.')).toBeInTheDocument();
+    expect(screen.getByText('Ninguna plantilla coincide con tu búsqueda.')).toBeInTheDocument();
   });
 
   it('localizes the uncategorized template fallback without changing category filtering', async () => {

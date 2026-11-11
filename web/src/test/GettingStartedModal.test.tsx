@@ -61,12 +61,12 @@ describe('GettingStartedModal i18n', () => {
     expect(__APP_VERSION__).toMatch(/^\d+\.\d+\.\d+/);
     expect(screen.getByRole('combobox', { name: 'Idioma' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'English' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Espanol' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Español' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Bienvenida' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Novedades' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Recursos' })).toBeInTheDocument();
-    expect(screen.getByText(/constructor visual de flujos de trabajo para bioinformatica/)).toBeInTheDocument();
-    expect(screen.queryByText(/constructor visual de workflows para bioinformatica/)).not.toBeInTheDocument();
+    expect(screen.getByText(/constructor visual de flujos de trabajo para bioinformática/)).toBeInTheDocument();
+    expect(screen.queryByText(/constructor visual de workflows para bioinformática/)).not.toBeInTheDocument();
     expect(screen.getByText(/Crea, ejecuta y comparte pipelines reproducibles/)).toBeInTheDocument();
     // The dialog shows once; a "hide on startup" box described nothing real.
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
@@ -99,15 +99,15 @@ describe('GettingStartedModal i18n', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Recursos' }));
 
-    expect(screen.getByText('Wiki y documentacion')).toBeInTheDocument();
+    expect(screen.getByText('Wiki y documentación')).toBeInTheDocument();
     expect(screen.getByText('Aprende a crear flujos de trabajo y usar nodos')).toBeInTheDocument();
     expect(screen.queryByText('Aprende a crear workflows y usar nodos')).not.toBeInTheDocument();
     expect(screen.getByText('Repositorio de GitHub')).toBeInTheDocument();
-    expect(screen.getByText('Codigo fuente, releases e incidencias')).toBeInTheDocument();
+    expect(screen.getByText('Código fuente, releases e incidencias')).toBeInTheDocument();
     expect(screen.getByText('Reportar una incidencia')).toBeInTheDocument();
     expect(screen.getByText('Reportes de bugs y solicitudes de funciones')).toBeInTheDocument();
-    expect(screen.getByText('Guia de inicio')).toBeInTheDocument();
-    expect(screen.getByText('La documentacion se abre en tu navegador')).toBeInTheDocument();
+    expect(screen.getByText('Guía de inicio')).toBeInTheDocument();
+    expect(screen.getByText('La documentación se abre en tu navegador')).toBeInTheDocument();
     expect(screen.queryByText('Ayuda en la app')).not.toBeInTheDocument();
   });
 
@@ -127,9 +127,9 @@ describe('GettingStartedModal i18n', () => {
       expect(screen.getByText((_, node) => node?.textContent === text)).toBeInTheDocument();
     };
 
-    expect(screen.getByText('Inicio rapido')).toBeInTheDocument();
+    expect(screen.getByText('Inicio rápido')).toBeInTheDocument();
     expectFullText('Abre el panel Plantillas (Ctrl+3) para cargar un pipeline integrado.');
-    expect(screen.getByText('Haz clic en un campo de un nodo para editarlo. Haz clic derecho en un nodo para ver mas opciones.')).toBeInTheDocument();
+    expect(screen.getByText('Haz clic en un campo de un nodo para editarlo. Haz clic derecho en un nodo para ver más opciones.')).toBeInTheDocument();
     expectFullText('Presiona Ctrl+R para validar y ejecutar tu flujo de trabajo.');
     expectFullText('Sigue el progreso en los nodos. Abre la Consola desde la barra lateral para ver los registros.');
     expect(screen.queryByText(/doble clic/)).not.toBeInTheDocument();
@@ -199,7 +199,7 @@ describe('GettingStartedModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Novedades' }));
 
     expect(screen.getByText('Desde releases de GitHub - 1 entrada')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Actualizar' })).toHaveAttribute('title', 'Volver a cargar notas de version');
+    expect(screen.getByRole('button', { name: 'Actualizar' })).toHaveAttribute('title', 'Volver a cargar notas de versión');
     expect(screen.getByRole('link', { name: 'Ver en GitHub' })).toHaveAttribute('href', 'https://example.com/release');
     expect(screen.getByText('Cached release item')).toBeInTheDocument();
     expect(screen.queryByTitle('Volver a cargar release notes')).not.toBeInTheDocument();
@@ -221,27 +221,27 @@ describe('GettingStartedModal i18n', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Novedades' }));
 
-    expect(await screen.findByText('Modo sin conexion - mostrando changelog incluido')).toBeInTheDocument();
+    expect(await screen.findByText('Modo sin conexión - mostrando changelog incluido')).toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('gettingStarted.releases.fetch', releaseError);
-    expect(i18n.t('gettingStarted.changelog.v2.items.commandPalette')).toBe('Paleta de comandos, atajos, notificaciones, dialogos y flujo de paneles de BioNodulo');
-    expect(i18n.t('gettingStarted.changelog.v2.items.templates')).toBe('Redisenio de galeria de plantillas con previsualizaciones, ranking de busqueda, etiquetas y resumenes de pasos del flujo de trabajo');
+    expect(i18n.t('gettingStarted.changelog.v2.items.commandPalette')).toBe('Paleta de comandos, atajos, notificaciones, diálogos y flujo de paneles de BioNodulo');
+    expect(i18n.t('gettingStarted.changelog.v2.items.templates')).toBe('Rediseño de galería de plantillas con previsualizaciones, ranking de búsqueda, etiquetas y resúmenes de pasos del flujo de trabajo');
     expect(i18n.t('gettingStarted.changelog.alpha15.items.isolatedEnvironments')).toBe('Entornos aislados por flujo de trabajo con entornos direccionados por contenido');
-    expect(i18n.t('gettingStarted.changelog.alpha11.items.workflowExport')).toBe('Exportacion de flujos de trabajo a Snakemake, Nextflow, CWL y Galaxy');
-    expect(i18n.t('gettingStarted.changelog.alpha10.items.workflowCanvas')).toBe('Lienzo de flujos de trabajo con nodos bioinformaticos personalizados');
-    expect(screen.getByText('Paleta de comandos, atajos, notificaciones, dialogos y flujo de paneles de BioNodulo')).toBeInTheDocument();
-    expect(screen.getByText('Redisenio de galeria de plantillas con previsualizaciones, ranking de busqueda, etiquetas y resumenes de pasos del flujo de trabajo')).toBeInTheDocument();
-    expect(screen.getByText('Redisenio completo del panel de entornos con migracion a pixi')).toBeInTheDocument();
+    expect(i18n.t('gettingStarted.changelog.alpha11.items.workflowExport')).toBe('Exportación de flujos de trabajo a Snakemake, Nextflow, CWL y Galaxy');
+    expect(i18n.t('gettingStarted.changelog.alpha10.items.workflowCanvas')).toBe('Lienzo de flujos de trabajo con nodos bioinformáticos personalizados');
+    expect(screen.getByText('Paleta de comandos, atajos, notificaciones, diálogos y flujo de paneles de BioNodulo')).toBeInTheDocument();
+    expect(screen.getByText('Rediseño de galería de plantillas con previsualizaciones, ranking de búsqueda, etiquetas y resúmenes de pasos del flujo de trabajo')).toBeInTheDocument();
+    expect(screen.getByText('Rediseño completo del panel de entornos con migración a pixi')).toBeInTheDocument();
     expect(screen.getByText('Entornos aislados por flujo de trabajo con entornos direccionados por contenido')).toBeInTheDocument();
     expect(screen.getByText('Asistente de IA con llamadas a herramientas para construir flujos de trabajo')).toBeInTheDocument();
-    expect(screen.getByText('Exportacion de flujos de trabajo a Snakemake, Nextflow, CWL y Galaxy')).toBeInTheDocument();
+    expect(screen.getByText('Exportación de flujos de trabajo a Snakemake, Nextflow, CWL y Galaxy')).toBeInTheDocument();
     expect(screen.queryByText('Asistente de IA con llamadas a herramientas para construir workflows')).not.toBeInTheDocument();
     expect(screen.getByText('Panel superpuesto de monitor de hardware')).toBeInTheDocument();
-    expect(screen.getByText('Version inicial de BioNodulo v2')).toBeInTheDocument();
-    expect(screen.getByText('Lienzo de flujos de trabajo con nodos bioinformaticos personalizados')).toBeInTheDocument();
-    expect(screen.queryByText('Redisenio de galeria de plantillas con previsualizaciones, ranking de busqueda, etiquetas y resumenes de pasos del workflow')).not.toBeInTheDocument();
+    expect(screen.getByText('Versión inicial de BioNodulo v2')).toBeInTheDocument();
+    expect(screen.getByText('Lienzo de flujos de trabajo con nodos bioinformáticos personalizados')).toBeInTheDocument();
+    expect(screen.queryByText('Rediseño de galería de plantillas con previsualizaciones, ranking de búsqueda, etiquetas y resúmenes de pasos del workflow')).not.toBeInTheDocument();
     expect(screen.queryByText('Entornos aislados por workflow con entornos direccionados por contenido')).not.toBeInTheDocument();
-    expect(screen.queryByText('Exportacion de workflows a Snakemake, Nextflow, CWL y Galaxy')).not.toBeInTheDocument();
-    expect(screen.queryByText('Lienzo de workflows con nodos bioinformaticos personalizados')).not.toBeInTheDocument();
+    expect(screen.queryByText('Exportación de workflows a Snakemake, Nextflow, CWL y Galaxy')).not.toBeInTheDocument();
+    expect(screen.queryByText('Lienzo de workflows con nodos bioinformáticos personalizados')).not.toBeInTheDocument();
     expect(screen.queryByText('BioNodulo command palette, keybindings, toasts, dialogs, and panel workflow')).not.toBeInTheDocument();
     expect(screen.queryByText(/toasts/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Rework/)).not.toBeInTheDocument();
