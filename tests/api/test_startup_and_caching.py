@@ -25,7 +25,7 @@ def test_object_info_serves_inputs_in_declared_order(monkeypatch: pytest.MonkeyP
     # live classes would reorder every node.
     import server
 
-    monkeypatch.setattr(server, "_WEB_DIST", tmp_path / "no-dist")
+    monkeypatch.setattr(server, "__file__", str(tmp_path / "server.py"))
     app = server.create_app()
     registry = app.state.node_registry
     node_ids = json.loads((_REPO_ROOT / "bionodulo/nodes/node_index.json").read_text(encoding="utf-8"))
@@ -80,7 +80,7 @@ def test_app_startup_primes_the_cpu_usage_window(monkeypatch: pytest.MonkeyPatch
         return 0.0
 
     monkeypatch.setattr(stats.psutil, "cpu_percent", fake_cpu_percent)
-    monkeypatch.setattr(server, "_WEB_DIST", tmp_path / "no-dist")
+    monkeypatch.setattr(server, "__file__", str(tmp_path / "server.py"))
 
     with TestClient(server.create_app()):
         assert intervals == [None]
@@ -195,11 +195,11 @@ def test_failed_pixi_install_keeps_the_cached_host_status(
 def built_frontend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     import server
 
-    dist = tmp_path / "dist"
+    dist = tmp_path / "web" / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text("<!doctype html><script src=\"./assets/index-abc123.js\"></script>")
     (dist / "assets" / "index-abc123.js").write_text("console.log('app');")
-    monkeypatch.setattr(server, "_WEB_DIST", dist)
+    monkeypatch.setattr(server, "__file__", str(tmp_path / "server.py"))
     return dist
 
 

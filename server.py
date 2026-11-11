@@ -48,7 +48,6 @@ _SPA_API_PREFIXES = frozenset({
     "runs", "queue", "history", "config", "ai", "settings",
     "hpc", "docs", "workflow_templates", "i18n",
 })
-_WEB_DIST = Path(__file__).parent / "web" / "dist"
 _IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
@@ -587,7 +586,7 @@ def create_app() -> FastAPI:
     app.include_router(yjs_router)
 
     # Static files (frontend)
-    web_dist = _WEB_DIST
+    web_dist = Path(__file__).parent / "web" / "dist"
     web_assets = web_dist / "assets"
     if web_dist.exists():
         index_file = web_dist / "index.html"
