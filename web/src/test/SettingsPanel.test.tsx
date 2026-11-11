@@ -284,8 +284,8 @@ describe('SettingsPanel shell i18n', () => {
     });
     expect(es.settings.workspaceRoot).toBe('Raiz del espacio de trabajo');
     expect(es.settings.cacheLocation).toBe('Ubicacion de cache');
-    expect(es.settings.clearCacheBody).toBe('{{count}} entrada de cache borrada');
-    expect(es.settings.clearCacheBody_plural).toBe('{{count}} entradas de cache borradas');
+    expect(es.settings.clearCacheBody_one).toBe('{{count}} entrada de cache borrada');
+    expect(es.settings.clearCacheBody_other).toBe('{{count}} entradas de cache borradas');
     expect(es.settings.telemetry).toBe('Telemetria anonima');
     expect(es.settings.crashReports).toBe('Informes de fallos');
     expect(es.settings.debugLogging).toBe('Registro de depuracion');

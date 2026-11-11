@@ -2065,9 +2065,7 @@ export default function App() {
             level: 'info',
             message: t('console.actions.dryRunPreviewLog', {
               count: executionOrder.length,
-              nodeWord: t(executionOrder.length === 1 ? 'console.nodesCount' : 'console.nodesCount_plural', {
-                count: executionOrder.length,
-              }),
+              nodeWord: t('console.nodesCount', { count: executionOrder.length }),
               plannedWord: t(executionOrder.length === 1
                 ? 'console.actions.dryRunPreviewPlannedOne'
                 : 'console.actions.dryRunPreviewPlannedMany'),

@@ -163,7 +163,7 @@ export function useWorkflowMessages({
           level: 'info',
           message: t('console.actions.workflowStartedLog', {
             count: totalNodes,
-            nodeWord: t(totalNodes === 1 ? 'console.nodesCount' : 'console.nodesCount_plural'),
+            nodeWord: t('console.nodesCount', { count: totalNodes }),
           }),
           timestamp: ts,
         });
