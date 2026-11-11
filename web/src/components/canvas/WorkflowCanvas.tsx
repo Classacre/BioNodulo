@@ -996,7 +996,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       const wn = nodesRef.current.find(n => n.id === id);
       if (!wn) return;
       const current = wn.ui?.title || wn.type || '';
-      const next = await promptDialog({ title: tRef.current('canvas.menu.rename'), message: tRef.current('canvas.menu.renamePrompt', 'New node name'), defaultValue: current });
+      const next = await promptDialog({ title: tRef.current('canvas.menu.rename'), message: tRef.current('canvas.menu.renamePrompt'), defaultValue: current });
       if (typeof next !== 'string') return;
       emitNodes(nodesRef.current.map(n => n.id === id ? { ...n, ui: { ...n.ui, title: next } } : n));
       onPushHistory();

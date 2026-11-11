@@ -7,7 +7,7 @@
 // (a) a key present in only one locale
 // (b) a key ending in _plural (i18next 21+ ignores that suffix; use _one / _other)
 // (c) a static key used in source (t('a.b'), i18nKey / *Key: 'a.b') that en does not define
-// (d) a t() call that carries its own English, as a defaultValue option or a string second argument
+// (d) a t() call (also i18n.t, tRef.current, translate) that carries its own English, as a defaultValue option or a string second argument
 //     (a defaultValue computed from data, such as a custom palette's name, is allowed)
 // (e) en keys that no source file names and that sit under no dynamic prefix
 //
@@ -27,7 +27,8 @@ const localeDir = join(srcRoot, 'i18n', 'locales');
 
 const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
 const KEY_SHAPE = /^[A-Za-z][\w-]*(\.[\w-]+)+$/;
-const TRANSLATE_CALLEES = new Set(['t', 'tr']);
+// translate is the name helpers give a t they receive as a parameter (timeAgo in the collab panels).
+const TRANSLATE_CALLEES = new Set(['t', 'tr', 'translate']);
 
 export function loadLocale(file) {
   const source = readFileSync(file, 'utf8');
@@ -94,7 +95,10 @@ function carriesText(node) {
 function isTranslateCall(node) {
   const callee = node.expression;
   if (ts.isIdentifier(callee)) return TRANSLATE_CALLEES.has(callee.text);
-  return ts.isPropertyAccessExpression(callee) && callee.name.text === 't';
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  // i18n.t(...) and the ref that keeps the latest t for callbacks: tRef.current(...).
+  if (callee.name.text === 't') return true;
+  return callee.name.text === 'current' && ts.isIdentifier(callee.expression) && callee.expression.text === 'tRef';
 }
 
 function propertyName(node) {

@@ -39,6 +39,20 @@ describe('i18n lint', () => {
     ]);
   });
 
+  it('checks tRef.current() and translate() like t()', () => {
+    const result = scan(`
+      tRef.current('a.b', 'Hello');
+      translate('a.b', 'Hello');
+      tRef.current('c.d');
+      translate('e.f', { count: 2 });
+      other.current('g.h', 'Hello');
+    `);
+    expect(result.inlineDefaults.map(entry => entry.why)).toEqual([
+      'string second argument', 'string second argument',
+    ]);
+    expect(result.staticKeys.map(entry => entry.key)).toEqual(['a.b', 'a.b', 'c.d', 'e.f']);
+  });
+
   it('treats the heads of template-literal keys as dynamic prefixes', () => {
     const result = scan("t(`console.status.${status}`); const head = 'collab.role.';");
     expect([...result.prefixes].sort()).toEqual(['collab.role.', 'console.status.']);
