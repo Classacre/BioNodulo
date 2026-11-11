@@ -1104,22 +1104,6 @@ export function useWorkflow() {
     return data as RunRecord;
   }, [editorMode, cloudGeneration, cloudDraftKey, isCurrentCloudGeneration]);
 
-  const exportWorkflow = useCallback(async (wf: Workflow, format: string) => {
-    return await apiPost('/workflow/export', { workflow: wf, format });
-  }, []);
-
-  const importWorkflow = useCallback(async (source: string, format: string) => {
-    try {
-      const data = await apiPost<{ workflow?: Workflow }>('/workflow/import', { source: format, content: source });
-      return data.workflow ? normalizeWorkflowPortAliases(data.workflow) : null;
-    } catch (err) {
-      logError('workflow.import', err);
-      // Try parsing as JSON directly
-      try { return normalizeWorkflowPortAliases(JSON.parse(source) as Workflow); } catch { /* not JSON */ }
-    }
-    return null;
-  }, []);
-
   return {
     workflows: editorMode && cloudScopeChanging ? [hiddenWorkflow.current] : workflows,
     activeIndex: editorMode && cloudScopeChanging ? 0 : activeIndex,
@@ -1128,7 +1112,7 @@ export function useWorkflow() {
     setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTab, reorderWorkflows, setActiveIndex,
     openCloudWorkflow, newCloudWorkflow,
     cloudSaveStates: editorMode && cloudScopeChanging ? {} : cloudSaveStates, retryCloudSave,
-    validate, resolve, resolveReport: editorMode && cloudScopeChanging ? null : resolveReport, clearResolveReport, submitRun, exportWorkflow, importWorkflow,
+    validate, resolve, resolveReport: editorMode && cloudScopeChanging ? null : resolveReport, clearResolveReport, submitRun,
     addRun, updateRun, setRuns,
     cloudRestored: !cloudScopeChanging && cloudRestored,
     cloudLoadError: !cloudScopeChanging && cloudLoadError,

@@ -79,7 +79,6 @@ import { useGlobalShortcut, useKeybindings, useRegisteredCommands } from './hook
 import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { logError } from './state/logging';
 import { bootProgress, bootDone } from './state/bootLoader';
-import { usePanelRegistry } from './state/panels';
 import { paletteDisplayName } from './state/palettes';
 import { getRecentWorkflows, rememberRecentWorkflow } from './state/recentWorkflows';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
@@ -185,7 +184,6 @@ import {
   hostStatusAtom,
   isRunningAtom,
   logsAtom,
-  nodeRunProgressAtom,
 } from './state/runAtoms';
 import { Modals } from './components/modals/Modals';
 import { getMcpRuntime } from './mcp/runtime';
@@ -199,13 +197,12 @@ const EMPTY_STRING_ARRAY: string[] = [];
 type OpenPanelTab = Exclude<RailTab, null | 'console'>;
 const CENTER_MENU_TABS = new Set<OpenPanelTab>(['settings', 'templates']);
 const isCenterMenuTab = (tab: OpenPanelTab): boolean => CENTER_MENU_TABS.has(tab);
-const PANEL_LABEL_KEYS: Partial<Record<OpenPanelTab, string>> = {
+const PANEL_LABEL_KEYS: Record<OpenPanelTab, string> = {
   data: 'panels.workspace',
   nodes: 'panels.nodes',
   templates: 'panels.templates',
   environments: 'panels.environment',
   runtimeArtifacts: 'panels.runtimeArtifacts',
-  help: 'panels.helpWiki',
   settings: 'panels.settings',
   hpc: 'panels.hpc',
   user: 'panels.account',
@@ -214,10 +211,6 @@ const PANEL_LABEL_KEYS: Partial<Record<OpenPanelTab, string>> = {
 
 function workflowNameSignature(workflows: Workflow[]): string {
   return JSON.stringify(workflows.map(workflow => [workflow.id ?? '', workflow.name || 'Untitled']));
-}
-
-function recordSignature(record: Record<string, string>): string {
-  return JSON.stringify(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)));
 }
 
 function workflowExecutionPlan(workflow: Workflow, targetNodes?: string[]): string[] {
@@ -330,7 +323,6 @@ export default function App() {
       actions: [{ label: t('registry.retry', 'Retry'), onClick: retryRegistryRestore, dismiss: true }],
     });
   }, [registryRestoreFailures, retryRegistryRestore, t]);
-  const registeredPanels = usePanelRegistry();
 
   // Surface node-registry load failures. An empty/failed registry silently
   // strips node ports and drops every edge (nodes render but nothing connects),
@@ -846,10 +838,6 @@ export default function App() {
   const setShowComments = useSetAtom(showCommentsAtom);
   const [followingUserId, setFollowingUserId] = useState<string | null>(null);
   const [livePresenceUsers, setLivePresenceUsers] = useState<LivePresenceUser[]>([]);
-  // Cross-workflow display names came from the (removed) comments REST feed; in
-  // single-doc collab there is one workflow, so this stays empty and lookups
-  // fall back to the active tab names.
-  const workflowNames = useMemo<Record<string, string>>(() => ({}), []);
 
   // Comments are part of the workflow (persisted with it) and sync in real time
   // through the collab Yjs doc when a session is active (bridge wiring below).
@@ -1241,7 +1229,7 @@ export default function App() {
     const presence = livePresenceUsers.find(user => user.session_id === sessionId)
       ?? livePresenceUsers.find(user => user.user_id === sessionId);
     if (presence?.workflow_id) {
-      const workflowName = workflowNames[presence.workflow_id] || appCollabCopy.workflowFallback(presence.workflow_id);
+      const workflowName = appCollabCopy.workflowFallback(presence.workflow_id);
       let snapshotWorkflow: Workflow | null = null;
       try {
         snapshotWorkflow = await fetchCollabSnapshot(presence.workflow_id, workflowName);
@@ -1280,7 +1268,7 @@ export default function App() {
       }
     }
     setFollowingUserId(presence?.session_id ?? sessionId);
-  }, [activeIndex, activeWorkflowId, addWorkflow, appCollabCopy, collabActiveUsers, fetchCollabSnapshot, livePresenceUsers, setActiveIndex, setWorkflow, workflows, workflowNames]);
+  }, [activeIndex, activeWorkflowId, addWorkflow, appCollabCopy, collabActiveUsers, fetchCollabSnapshot, livePresenceUsers, setActiveIndex, setWorkflow, workflows]);
 
   // Host prerequisite status
   const [hostStatus, setHostStatus] = useAtom(hostStatusAtom);
@@ -1347,33 +1335,6 @@ export default function App() {
       stopPolling();
     };
   }, [creditsEligible]);
-
-  // Per-node run progress for inline canvas captions. Populated on node_start
-  // events ({ current, total } parsed from the payload's "i/N" progress hint)
-  // and cleared once the node finishes/errors so the caption only sits on
-  // actively-running nodes.
-  const setNodeRunProgress = useSetAtom(nodeRunProgressAtom);
-  const recordNodeStart = useCallback((nodeId: string, progress: string | undefined) => {
-    const [currentStr, totalStr] = String(progress || '').split('/');
-    const current = Number.parseInt(currentStr, 10);
-    const total = Number.parseInt(totalStr, 10);
-    setNodeRunProgress(prev => ({
-      ...prev,
-      [nodeId]: {
-        current: Number.isFinite(current) ? current : 0,
-        total: Number.isFinite(total) ? total : 0,
-        startedAt: Date.now(),
-      },
-    }));
-  }, [setNodeRunProgress]);
-  const clearNodeRunProgress = useCallback((nodeId: string) => {
-    setNodeRunProgress(prev => {
-      if (!Object.prototype.hasOwnProperty.call(prev, nodeId)) return prev;
-      const next = { ...prev };
-      delete next[nodeId];
-      return next;
-    });
-  }, [setNodeRunProgress]);
 
   const updateNodeRunStatus = useCallback((runId: string, nodeId: string, status: NodeStatus['status'], error?: string) => {
     setRuns(prev => prev.map(run => {
@@ -1671,8 +1632,6 @@ export default function App() {
     updateRun,
     setRuns,
     updateNodeRunStatus,
-    recordNodeStart,
-    clearNodeRunProgress,
   });
 
   // Getting Started modal visibility
@@ -3416,11 +3375,9 @@ export default function App() {
   // analysis node that self-registers a summary), branching by file extension.
   // For the wired image_preview/html_preview nodes we also fall back to the
   // upstream producer's auto-registered output for backward compatibility.
-  const liveWorkflowNamesKey = useMemo(() => recordSignature(workflowNames), [workflowNames]);
-  const knownWorkflowNames = useMemo(() => ({
-    ...Object.fromEntries(workflows.filter(workflow => workflow.id).map(workflow => [workflow.id!, workflow.name || t('common.untitled')])),
-    ...workflowNames,
-  }), [liveWorkflowNamesKey, t, workflowNamesKey]);
+  const knownWorkflowNames = useMemo(() => Object.fromEntries(
+    workflows.filter(workflow => workflow.id).map(workflow => [workflow.id!, workflow.name || t('common.untitled')]),
+  ), [t, workflowNamesKey]);
   const appShellClassName = useMemo(() => ([
     'app-shell',
     showAI ? 'ai-open' : '',
@@ -3439,11 +3396,7 @@ export default function App() {
     setRailTabState(prev => (prev === tab ? null : prev));
   }, []);
 
-  const getPanelLabel = useCallback((tab: OpenPanelTab) => {
-    const key = PANEL_LABEL_KEYS[tab];
-    if (key) return t(key);
-    return registeredPanels.find(panel => panel.id === tab)?.title || String(tab);
-  }, [registeredPanels, t]);
+  const getPanelLabel = useCallback((tab: OpenPanelTab) => t(PANEL_LABEL_KEYS[tab]), [t]);
 
   const renderPanelContent = (tab: OpenPanelTab) => {
     const wrap = (name: string, node: ReactNode): ReactNode => (
@@ -3568,10 +3521,6 @@ export default function App() {
           objectInfo={objectInfo}
         />
       ));
-    }
-    const registered = registeredPanels.find(panel => panel.id === tab);
-    if (registered) {
-      return wrap(`plugin.${tab}`, registered.render());
     }
     return null;
   };

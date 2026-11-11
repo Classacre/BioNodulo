@@ -2,13 +2,12 @@ import Icon from '../ui/Icon';
 import { Tooltip } from '../ui';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { usePanelRegistry } from '../../state/panels';
 import { useKeybindings } from '../../hooks/ui';
 import { consoleVisibleAtom } from '../../state/uiAtoms';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { openDocs } from '../../utils/links';
 
-export type RailTab = 'data' | 'nodes' | 'templates' | 'environments' | 'runtimeArtifacts' | 'help' | 'console' | 'settings' | 'hpc' | 'user' | 'compute' | string | null;
+export type RailTab = 'data' | 'nodes' | 'templates' | 'environments' | 'runtimeArtifacts' | 'console' | 'settings' | 'hpc' | 'user' | 'compute' | null;
 
 interface LeftRailProps {
   panelsSuspended?: boolean;
@@ -72,7 +71,6 @@ export default function LeftRail({ active, onChange, panelsSuspended = false }: 
     setConsoleVisible(!isVisible);
     onChange(isVisible ? null : 'console');
   };
-  const registered = usePanelRegistry();
   const { getBinding } = useKeybindings();
   // The cloud editor has no local host: the conda/pixi
   // environment manager, runtime artifacts and the HPC/SLURM panel all depend
@@ -98,17 +96,6 @@ export default function LeftRail({ active, onChange, panelsSuspended = false }: 
           <RailButton active={active === 'hpc'} icon="server" label={t('panels.hpc')} shortcut={getBinding('rail.hpc') ?? undefined} onClick={() => toggle('hpc')} />
         </>
       )}
-      {registered.length > 0 && <div className="rail-sep" />}
-      {registered.map(panel => (
-        <RailButton
-          key={panel.id}
-          active={active === panel.id}
-          icon={panel.icon}
-          label={panel.title}
-          shortcut={panel.shortcutTitle}
-          onClick={() => toggle(panel.id)}
-        />
-      ))}
       <div className="rail-sep" />
       {/* Help is the docs site, not an in-app panel — open in a new tab. */}
       <RailButton active={false} icon="help" label={t('panels.helpWiki')} shortcut={getBinding('rail.help') ?? undefined} onClick={() => openDocs()} />

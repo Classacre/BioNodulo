@@ -67,8 +67,6 @@ describe('Workflow message copy i18n', () => {
       updateRun: vi.fn(),
       setRuns,
       updateNodeRunStatus: vi.fn(),
-      recordNodeStart: vi.fn(),
-      clearNodeRunProgress: vi.fn(),
     }));
 
     expect(handler).toBeDefined();
@@ -128,8 +126,6 @@ describe('Workflow message copy i18n', () => {
       updateRun: vi.fn(),
       setRuns: vi.fn(),
       updateNodeRunStatus: vi.fn(),
-      recordNodeStart: vi.fn(),
-      clearNodeRunProgress: vi.fn(),
     }));
 
     expect(handler).toBeDefined();
@@ -301,8 +297,6 @@ describe('Workflow message copy i18n', () => {
       updateRun: vi.fn(),
       setRuns: vi.fn(),
       updateNodeRunStatus,
-      recordNodeStart: vi.fn(),
-      clearNodeRunProgress: vi.fn(),
     }));
 
     expect(handler).toBeDefined();
