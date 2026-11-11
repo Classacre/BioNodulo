@@ -161,18 +161,23 @@ def test_step2_flood_through_the_room_socket_closes_with_4429(
             "/api/collab/rooms", headers=headers, json={"workflow_id": WORKFLOW_ID, "role": "editor"},
         ).status_code == 200
 
-        with pytest.raises(WebSocketDisconnect) as closed:
-            with client.websocket_connect(f"/ws/collab/{WORKFLOW_ID}?token={host['token']}&client=y-websocket") as ws:
-                ws.receive_bytes()
-                for i in range(400):
-                    ws.send_bytes(_sync_frame(1, _update_bytes(f"s{i}")))
-                for _ in range(1000):
-                    ws.receive_bytes()
+        close_code: int | None = None
+        with client.websocket_connect(f"/ws/collab/{WORKFLOW_ID}?token={host['token']}&client=y-websocket") as ws:
+            ws.receive_bytes()
+            for i in range(400):
+                ws.send_bytes(_sync_frame(1, _update_bytes(f"s{i}")))
+            # A socket that is still open answers this state request with step 2.
+            ws.send_bytes(_step1())
+            try:
+                while ws.receive_bytes()[:2] != bytes([0, 1]):
+                    pass
+            except WebSocketDisconnect as exc:
+                close_code = exc.code
 
         store = app.state.collab_store
         audited = [
             entry for entry in store.list_audit_entries(WORKFLOW_ID, limit=10_000) if entry.action == "crdt_update"
         ]
 
-    assert closed.value.code == RATE_LIMIT_CLOSE_CODE
+    assert close_code == RATE_LIMIT_CLOSE_CODE
     assert 0 < len(audited) < 400
