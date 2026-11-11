@@ -3,6 +3,7 @@
 // colour / layout logic as a single source of truth.
 import type { NodeMetadata, NodeStatus } from '../../types';
 import type { FitViewOptions } from '@xyflow/react';
+import { findNodeCategory } from '../../utils/nodeCategories';
 
 export const NODE_WIDTH = 220;
 export const NODE_NOTE_WIDTH = 260;
@@ -58,18 +59,10 @@ export interface WorkflowCanvasRef {
   autoLayout: () => void;
 }
 
-const COLORS: Record<string, string> = {
-  Input: '#0d9488', 'Quality Control': '#ec4899', 'Read Preprocessing': '#f59e0b',
-  Alignment: '#3b82f6', 'SAM/BAM Processing': '#60a5fa', 'Variant Calling': '#ef4444',
-  Assembly: '#22c55e', Annotation: '#a855f7', Phylogenetics: '#14b8a6',
-  'RNA-Seq': '#f97316', Metagenomics: '#8b5cf6', 'ChIP-Seq': '#06b6d4',
-  'Single Cell': '#d946ef', HPC: '#6366f1', Utility: '#64748b',
-};
-
-// The Python registry emits lowercase categories like 'trimming', 'samtools',
-// 'metagenomics' — these don't match the COLORS keys above, so before falling
-// back to slate gray we run a substring search on category + id + display name.
-// Order matters: first match wins, so put more specific keywords earlier.
+// Categories the node table does not know (registry-generated nodes, nodes
+// saved by older versions) get a colour from a substring search on category +
+// id + display name before falling back to slate gray. Order matters: first
+// match wins, so put more specific keywords earlier.
 const COLOR_KEYWORD_RULES: Array<[string, string]> = [
   ['input', '#0d9488'],
   ['qc', '#ec4899'],
@@ -144,7 +137,8 @@ const COLOR_KEYWORD_RULES: Array<[string, string]> = [
 export function nodeColor(meta: NodeMetadata | null): string {
   if (!meta) return '#64748b';
   const category = meta.category || '';
-  if (COLORS[category]) return COLORS[category];
+  const known = findNodeCategory(category);
+  if (known) return known.color;
   const haystack = `${category} ${meta.id || ''} ${meta.display_name || ''}`.toLowerCase();
   for (const [keyword, color] of COLOR_KEYWORD_RULES) {
     if (haystack.includes(keyword)) return color;

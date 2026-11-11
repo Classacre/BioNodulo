@@ -3618,8 +3618,26 @@ kbd {
   border-radius: 6px;
 }
 
-.node-search-group.is-recent {
+/* The library list is windowed: each row fills a slot of fixed height
+   (HEADER_ROW_HEIGHT and NODE_ROW_HEIGHT in NodeLibraryPanel), so a row never
+   sizes to its content. Headers sit at the bottom of their slot, leaving the
+   gap that used to separate the groups above them. */
+.node-library-row-header {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
   padding-bottom: 2px;
+}
+
+.node-library-row {
+  padding-bottom: 2px;
+}
+
+.node-library-row > .node-search-result {
+  height: 100%;
+}
+
+.node-library-row.is-recent-end {
   border-bottom: 1px solid var(--border);
 }
 
@@ -3720,13 +3738,6 @@ kbd {
   background: var(--surface-2);
   color: var(--muted);
   font-weight: 600;
-}
-
-.node-result-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 0 0 2px;
 }
 
 .node-search-result {
@@ -3860,7 +3871,7 @@ kbd {
     right: calc(100% + 6px);
   }
 }
-.node-search-group.is-frequent .node-search-group-label {
+.node-search-group-label.is-frequent {
   color: var(--accent);
 }
 

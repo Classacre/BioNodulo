@@ -118,4 +118,47 @@ describe('NodeLibraryPanel i18n', () => {
     expect(screen.getAllByText('Otro').length).toBeGreaterThan(0);
     expect(screen.queryByText('Other')).not.toBeInTheDocument();
   });
+
+  it('mounts a screenful of rows and reads bookmarks once for a large catalogue', async () => {
+    const { default: NodeLibraryPanel } = await import('../components/panels/NodeLibraryPanel');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const large: ObjectInfo = {};
+    for (let index = 0; index < 2_000; index += 1) {
+      const id = `reader_${String(index).padStart(4, '0')}`;
+      large[id] = { id, display_name: `Reader ${index}`, category: 'input', description: 'Reads a file' };
+    }
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
+    try {
+      render(<NodeLibraryPanel objectInfo={large} onAddNode={vi.fn()} onAddGeneratedNode={vi.fn()} onClose={vi.fn()} />);
+
+      // The input group opens by default, so all 2000 nodes are listed.
+      expect(screen.getByRole('button', { name: /Input\s*2000/ })).toBeInTheDocument();
+      const mountedRows = document.querySelectorAll('.node-library-result').length;
+      expect(mountedRows).toBeGreaterThan(5);
+      expect(mountedRows).toBeLessThan(40);
+      expect(getItem.mock.calls.filter(([key]) => key === 'bionodulo.nodeBookmarks').length).toBeLessThanOrEqual(1);
+    } finally {
+      getItem.mockRestore();
+    }
+  });
+
+  it('groups older spellings of a category with its id, in table order', async () => {
+    const { default: NodeLibraryPanel } = await import('../components/panels/NodeLibraryPanel');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const mixed: ObjectInfo = {
+      ...objectInfo,
+      trim: { id: 'trim', display_name: 'Trim', category: 'trimming' },
+      qc_new: { id: 'qc_new', display_name: 'Coverage QC', category: 'qc' },
+      reader: { id: 'reader', display_name: 'Reader', category: 'input' },
+    };
+
+    render(<NodeLibraryPanel objectInfo={mixed} onAddNode={vi.fn()} onAddGeneratedNode={vi.fn()} onClose={vi.fn()} />);
+
+    const headers = [...document.querySelectorAll('.node-category-toggle')].map(header => header.textContent);
+    expect(headers).toEqual(['Input1', 'Quality Control3', 'Read Preprocessing1']);
+    expect(screen.getByTitle('Add Coverage QC')).toBeInTheDocument();
+    expect(screen.getByTitle('Add FastQC')).toBeInTheDocument();
+  });
 });
