@@ -2198,17 +2198,6 @@ const en = {
     deleteSnapshot: 'Delete snapshot',
     snapshotMeta: '{{nodes}} nodes • {{edges}} edges',
   },
-  templates2: {
-    saveTitle: 'Save as template',
-    titleLabel: 'Title',
-    titlePlaceholder: 'My workflow',
-    descriptionPlaceholder: 'What does this workflow do?',
-    categoryPlaceholder: 'Choose a category',
-    tagsPlaceholder: 'Comma-separated tags',
-    publicLabel: 'Make public',
-    saveButton: 'Save template',
-    publishedToast: 'Template published',
-  },
   hostStatus: {
     bannerTitle: 'Some host prerequisites are missing',
     bannerBody: '{{count}} required tool not detected. Some nodes may fail to run.',
