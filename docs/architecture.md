@@ -21,7 +21,7 @@ separate `bionodulo-website` repository.
 | `bionodulo/api/` | HTTP routes, authentication and WebSocket endpoints |
 | `bionodulo/core/` | Settings, workspace paths, events and shared services |
 | `bionodulo/nodes/` | Node discovery, contracts, catalogs and implementations |
-| `bionodulo/workflow/` | Workflow models, validation and serialization |
+| `bionodulo/workflow/` | Workflow validation, graph helpers, export and triggers |
 | `bionodulo/execution/` | Queue, execution, cancellation, caching and run records |
 | `bionodulo/environments/` | Runtime requirements, environment creation and committed locks |
 | `bionodulo/manager/` | Custom node installation and dependency diagnostics |

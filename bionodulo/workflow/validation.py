@@ -84,19 +84,9 @@ def validate_workflow(
 
     nodes_raw = workflow.get("nodes", {})
     if isinstance(nodes_raw, dict):
-        nodes = {
-            nid: (n if isinstance(n, dict) else n.model_dump())
-            for nid, n in nodes_raw.items()
-        }
+        nodes = dict(nodes_raw)
     elif isinstance(nodes_raw, list):
-        nodes = {
-            (
-                n["id"] if isinstance(n, dict) else getattr(n, "id", "")
-            ): (
-                n if isinstance(n, dict) else n.model_dump()
-            )
-            for n in nodes_raw
-        }
+        nodes = {n["id"]: n for n in nodes_raw}
     else:
         errors.append("Invalid workflow: 'nodes' must be a dict or list")
         return ValidationResult(valid=False, errors=errors, warnings=warnings)

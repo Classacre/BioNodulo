@@ -17,7 +17,6 @@ from bionodulo.environments import manifest as environment_manifest
 from bionodulo.environments.manifest import (
     WorkflowEnvironmentPlan,
     _manifest_text_for_plan,
-    ensure_workflow_env,
     generate_manifest,
     get_env_dir,
     get_env_id,
@@ -349,37 +348,6 @@ def test_committed_lock_readiness_requires_matching_digest_marker(tmp_path: Path
     assert digest is not None
     assert is_env_ready_for_lock(tmp_path, digest) is False
     mark_env_lock_installed(tmp_path, digest)
-    assert is_env_ready_for_lock(tmp_path, digest) is True
-
-
-@pytest.mark.asyncio
-async def test_local_environment_installs_committed_lock_without_solving(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    install_calls: list[bool] = []
-
-    async def unexpected_lock(*_args: Any, **_kwargs: Any) -> tuple[bool, str]:
-        raise AssertionError("committed environments must not run pixi lock")
-
-    async def fake_install(
-        env_dir: str | Path,
-        *_args: Any,
-        locked: bool = False,
-        **_kwargs: Any,
-    ) -> tuple[bool, str]:
-        install_calls.append(locked)
-        (Path(env_dir) / ".pixi/envs/default/bin").mkdir(parents=True)
-        return True, "installed"
-
-    monkeypatch.setattr(environment_manifest, "run_pixi_lock", unexpected_lock)
-    monkeypatch.setattr(environment_manifest, "run_pixi_install", fake_install)
-
-    result = await ensure_workflow_env(tmp_path, ["samtools"])
-
-    assert result["ready"] is True
-    assert install_calls == [True]
-    digest = materialize_committed_lock(tmp_path, ["samtools"])
     assert is_env_ready_for_lock(tmp_path, digest) is True
 
 

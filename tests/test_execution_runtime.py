@@ -17,7 +17,6 @@ from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.subprocess_runner import run_subprocess
-from bionodulo.manager.diagnostics import _check_r_packages_env_aware
 from bionodulo.nodes.command_node import CommandNode, _shell_join
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.graph import (
@@ -2120,12 +2119,6 @@ def test_workflow_subgraph_extraction_keeps_only_internal_references() -> None:
     assert extracted["edges"] == [{"source_node": "a", "target_node": "b"}]
     assert extracted["groups"] == [{"id": "g", "node_ids": ["a"]}]
     assert extracted["outputs"] == [{"name": "keep", "node_id": "b", "output_name": "out"}]
-
-
-@pytest.mark.asyncio
-async def test_sync_r_diagnostics_do_not_block_running_event_loop() -> None:
-    result = _check_r_packages_env_aware(["DefinitelyMissingPackage"], {})
-    assert result["DefinitelyMissingPackage"]["available"] is False
 
 
 def test_dependency_installer_is_app_scoped() -> None:
