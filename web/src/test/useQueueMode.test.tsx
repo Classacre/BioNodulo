@@ -25,3 +25,33 @@ describe('cloud editor queue mode', () => {
     expect(triggerRun).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('instant queue mode', () => {
+  it('re-runs once when the completed run is updated again before the delay ends', () => {
+    vi.useFakeTimers();
+    localStorage.setItem('bionodulo.queueMode', 'instant');
+    const triggerRun = vi.fn();
+    const running = { run_id: 'run-one', status: 'running' } as RunRecord;
+    const { rerender } = renderHook(({ runs }) => useQueueMode({
+      dirty: false, isRunning: false, activeNodes: [node], runs, triggerRun,
+    }), { initialProps: { runs: [running] } });
+    rerender({ runs: [completed] });
+    act(() => { vi.advanceTimersByTime(10); });
+    // The snapshot reconcile replaces the record with an equal, newer copy.
+    rerender({ runs: [{ ...completed, end_time: '2026-11-11T00:00:00Z' } as RunRecord] });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(triggerRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the pending re-run when the mode changes', () => {
+    vi.useFakeTimers();
+    localStorage.setItem('bionodulo.queueMode', 'instant');
+    const triggerRun = vi.fn();
+    const { result } = renderHook(() => useQueueMode({
+      dirty: false, isRunning: false, activeNodes: [node], runs: [completed], triggerRun,
+    }));
+    act(() => { result.current.setQueueMode('manual'); });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(triggerRun).not.toHaveBeenCalled();
+  });
+});
