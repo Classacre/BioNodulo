@@ -20,7 +20,7 @@ describe('CommandPalette', () => {
           {
             id: 'palette.clinical',
             label: 'Usar paleta Clinical',
-            description: 'Tema clinico de alto contraste para estacion de trabajo.',
+            description: 'Tema clínico de alto contraste para estación de trabajo.',
             group: 'Appearance',
             groupLabelKey: 'commandPalette.groups.appearance',
             onSelect: () => undefined,

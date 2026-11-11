@@ -36,20 +36,20 @@ describe('workflow naming i18n', () => {
     const { default: i18n, setLanguage } = await import('../i18n');
     await setLanguage('es');
 
-    expect(i18n.t('workflowNaming.categories.Alignment')).toBe('alineacion');
+    expect(i18n.t('workflowNaming.categories.Alignment')).toBe('alineación');
     expect(suggestWorkflowName(workflow({
       nodes: [
         node('bwa', 'Alignment', ['BWA']),
         node('samtools', 'Alignment', ['samtools']),
       ],
-    }))).toBe('BWA + samtools alineacion');
+    }))).toBe('BWA + samtools alineación');
     expect(suggestWorkflowName(workflow({
       nodes: [
         node('custom', 'Custom', []),
       ],
     }))).toBe('flujo de trabajo de custom');
-    expect(resolveWorkflowName(workflow({ name: '', nodes: [] }))).toBe('Flujo de trabajo sin titulo');
-    expect(resolveWorkflowName(workflow({ name: '', nodes: [] }))).not.toBe('Workflow sin titulo');
+    expect(resolveWorkflowName(workflow({ name: '', nodes: [] }))).toBe('Flujo de trabajo sin título');
+    expect(resolveWorkflowName(workflow({ name: '', nodes: [] }))).not.toBe('Workflow sin título');
     expect(i18n.t('workflowNaming.fallbackCategory')).toBe('flujo de trabajo');
     expect(i18n.t('workflowNaming.categoryWorkflow', { category: 'custom' })).toBe('flujo de trabajo de custom');
   });

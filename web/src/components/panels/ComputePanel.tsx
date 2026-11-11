@@ -143,7 +143,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
   return (
     <div className="rail-panel">
       <div className="rail-panel-header">
-        <span>{t('compute.title', { defaultValue: 'Cloud compute' })}</span>
+        <span>{t('compute.title')}</span>
         <button className="btn btn-icon" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}>
           <Icon name="close" size={14} />
         </button>
@@ -157,20 +157,20 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
         }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12, fontWeight: 600 }}>
-              {t('compute.autoSize', { defaultValue: 'Auto-size for this workflow' })}
+              {t('compute.autoSize')}
             </div>
             <div style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={recommendation.basis}>
               {auto
                 ? computeAutoNote(recommendation)
-                : t('compute.autoOff', { defaultValue: 'Off — manual sliders in use' })}
+                : t('compute.autoOff')}
             </div>
           </div>
           <button
             className={`btn btn-sm ${auto ? 'btn-primary' : ''}`}
             onClick={() => setAuto(!auto)}
-            title={t('compute.autoTitle', { defaultValue: 'Match CPU/RAM/GPU to the workflow\u2019s thread and GPU demand' })}
+            title={t('compute.autoTitle')}
           >
-            {auto ? t('compute.autoOn', { defaultValue: 'Auto' }) : t('compute.autoEnable', { defaultValue: 'Use auto' })}
+            {auto ? t('compute.autoOn') : t('compute.autoEnable')}
           </button>
         </div>
 
@@ -180,31 +180,31 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
           padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         }}>
           <div>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.selected', { defaultValue: 'Selected' })}</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.selected')}</div>
             <div style={{ fontWeight: 600 }}>{specLabel(spec)}</div>
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontWeight: 600 }}>{creditsPerHour.toLocaleString()}</div>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.creditsPerHour', { defaultValue: 'credits / hr' })}</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.creditsPerHour')}</div>
           </div>
         </div>
 
         {/* Sliders — GPU count first: 0 = CPU-only, 1-4 = A10 workers. */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {sliderRow(
-            t('compute.gpuCount', { defaultValue: 'GPUs (A10)' }),
+            t('compute.gpuCount'),
             gpuCount,
             0,
             isFree ? 1 : GPU_MAX_COUNT,
             1,
             setGpuCount,
-            v => (v === 0 ? t('compute.none', { defaultValue: 'None' }) : `×${v}`),
+            v => (v === 0 ? t('compute.none') : `×${v}`),
           )}
 
           {isGpu ? (
             <>
               {sliderRow(
-                t('compute.vcpu', { defaultValue: 'vCPU' }),
+                t('compute.vcpu'),
                 current.vcpu,
                 4,
                 Math.min(64, caps.maxVcpu),
@@ -212,7 +212,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
                 v => setGpu(v, current.ramGb, gpuCount),
               )}
               {sliderRow(
-                t('compute.ram', { defaultValue: 'RAM (GB)' }),
+                t('compute.ram'),
                 current.ramGb,
                 Math.max(16, current.vcpu * MIN_GB_PER_VCPU),
                 Math.min(256, caps.maxRamGb),
@@ -220,15 +220,15 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
                 v => setGpu(current.vcpu, v, gpuCount),
               )}
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                ≈ {Math.round(gpuComputeRate(current.vcpu, current.ramGb, gpuCount) * 3600).toLocaleString()} {t('compute.creditsPerHour', { defaultValue: 'credits / hr' })}
+                ≈ {Math.round(gpuComputeRate(current.vcpu, current.ramGb, gpuCount) * 3600).toLocaleString()} {t('compute.creditsPerHour')}
                 {' · '}
-                {t('compute.gpuAutoMatch', { defaultValue: 'cheapest matching GPU instance picked for you' })}
+                {t('compute.gpuAutoMatch')}
               </div>
             </>
           ) : (
             <>
               {sliderRow(
-                t('compute.vcpu', { defaultValue: 'vCPU' }),
+                t('compute.vcpu'),
                 current.vcpu,
                 1,
                 caps.maxVcpu,
@@ -236,7 +236,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
                 v => setCustom(v, current.ramGb),
               )}
               {sliderRow(
-                t('compute.ram', { defaultValue: 'RAM (GB)' }),
+                t('compute.ram'),
                 current.ramGb,
                 current.vcpu * MIN_GB_PER_VCPU,
                 caps.maxRamGb,
@@ -244,7 +244,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
                 v => setCustom(current.vcpu, v),
               )}
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                ≈ {Math.round(customComputeRate(current.vcpu, current.ramGb) * 3600).toLocaleString()} {t('compute.creditsPerHour', { defaultValue: 'credits / hr' })}
+                ≈ {Math.round(customComputeRate(current.vcpu, current.ramGb) * 3600).toLocaleString()} {t('compute.creditsPerHour')}
               </div>
             </>
           )}
@@ -255,11 +255,11 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
               border: '1px dashed var(--border, rgba(127,127,127,0.3))', borderRadius: 8, padding: 12,
               fontSize: 13, color: 'var(--muted)',
             }}>
-              {t('compute.freeCap', { defaultValue: 'Free plan is capped at 4 vCPU / 16 GB. Upgrade to choose any size.' })}
+              {t('compute.freeCap')}
               {upgradeUrl && (
                 <div style={{ marginTop: 8 }}>
                   <a className="btn btn-sm btn-primary" href={upgradeUrl} target="_blank" rel="noopener noreferrer">
-                    {t('compute.upgrade', { defaultValue: 'Upgrade plan' })}
+                    {t('compute.upgrade')}
                   </a>
                 </div>
               )}

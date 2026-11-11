@@ -207,7 +207,7 @@ export default function TopBar({
       </div>
 
       <div className="topbar-spacer" />
-      {onHostFullscreen && <button className="btn btn-icon" title="Open full screen" aria-label="Open full screen" onClick={onHostFullscreen}><Icon name="maximize" size={16} /></button>}
+      {onHostFullscreen && <button className="btn btn-icon" title={t('topbar.openFullScreen')} aria-label={t('topbar.openFullScreen')} onClick={onHostFullscreen}><Icon name="maximize" size={16} /></button>}
 
       {cloudAccount && (
         <div className="cloud-account" title={cloudAccount.userEmail || cloudAccount.userName}>
@@ -221,13 +221,13 @@ export default function TopBar({
                 href={`${cloudAccount.accountUrl}/dashboard/billing`}
                 target="_blank"
                 rel="noopener noreferrer"
-                title={t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining, defaultValue: '{{count}} credits' })}
+                title={t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining })}
               >
-                <Icon name="star" size={12} /> {t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining, defaultValue: '{{count}} credits' })}
+                <Icon name="star" size={12} /> {t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining })}
               </a>
             ) : (
               <span className="cloud-account-credits">
-                <Icon name="star" size={12} /> {t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining, defaultValue: '{{count}} credits' })}
+                <Icon name="star" size={12} /> {t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining })}
               </span>
             )
           )}
@@ -292,7 +292,7 @@ export default function TopBar({
                     onClick={() => { onRunOnCloud(); setRunMenuOpen(false); }}
                     disabled={isRunning}
                   >
-                    <Icon name="server" size={12} /> {t('topbar.runOnCloud', { defaultValue: 'Run on Cloud' })}
+                    <Icon name="server" size={12} /> {t('topbar.runOnCloud')}
                   </button>
                   <div className="run-split-menu-divider" />
                 </>

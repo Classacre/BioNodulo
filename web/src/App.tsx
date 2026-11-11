@@ -312,12 +312,11 @@ export default function App() {
     }
     toast.show({
       id: 'registry-node-restore-error', tone: 'error', dismissible: true, duration: 0,
-      title: t('registry.restoreErrorTitle', 'Could not load bio.tools node details'),
+      title: t('registry.restoreErrorTitle'),
       message: t('registry.restoreErrorMessage', {
-        defaultValue: 'Details for {{count}} reference node(s) could not be loaded. Execution remains unavailable.',
         count: failedIds.length,
       }),
-      actions: [{ label: t('registry.retry', 'Retry'), onClick: retryRegistryRestore, dismiss: true }],
+      actions: [{ label: t('registry.retry'), onClick: retryRegistryRestore, dismiss: true }],
     });
   }, [registryRestoreFailures, retryRegistryRestore, t]);
 
@@ -586,8 +585,8 @@ export default function App() {
           addCloudWorkflow(created);
         } catch (error) {
           toast.info(
-            t('doiFlow.localDraftTitle', { defaultValue: 'Cloud save unavailable; this draft is local' }),
-            { id: 'doi-local-draft', message: t('doiFlow.localDraftHint', { defaultValue: 'Keep this tab open. Sign in or retry cloud saving when available.' }) },
+            t('doiFlow.localDraftTitle'),
+            { id: 'doi-local-draft', message: t('doiFlow.localDraftHint') },
           );
           throw error;
         }
@@ -671,8 +670,8 @@ export default function App() {
           id: 'doi-guest-banner',
           tone: 'info',
           dismissible: true,
-          title: t('doiFlow.guestBannerTitle', { defaultValue: 'You are building as a guest' }),
-          message: t('doiFlow.guestBannerMessage', { defaultValue: 'Sign in to save the workflow to your workspace.' }),
+          title: t('doiFlow.guestBannerTitle'),
+          message: t('doiFlow.guestBannerMessage'),
         }),
       },
       t,
@@ -684,8 +683,8 @@ export default function App() {
       setDoiUploadRequest(null);
       setDoiTelemetry(prev => ({ ...prev, active: false, result: 'failed' }));
       toast.error(
-        t('doiFlow.interruptedTitle', { defaultValue: 'Paper workflow build stopped' }),
-        { id: 'doi-flow', message: t('doiFlow.interruptedHint', { defaultValue: 'The workflow tab was closed or became unavailable. Open the DOI link again to retry.' }) },
+        t('doiFlow.interruptedTitle'),
+        { id: 'doi-flow', message: t('doiFlow.interruptedHint') },
       );
     });
   }, [editorMode, configResolved, objectInfoLoading, authUser, cloudConfig, cloudRestored, objectInfo, addWorkflow, addCloudWorkflow, openCloudWorkflow, setWorkflow, updateWorkflow, t]);
@@ -1009,9 +1008,7 @@ export default function App() {
       }
       set('bionodulo.collab.enabled', true);
       setCollabRoomActive(true);
-      toast.success(appCollabCopy.toast.joined, {
-        message: t('collab.cloudCollabOn', { defaultValue: 'Live collaboration is on. Invite teammates to edit together.' }),
-      });
+      toast.success(appCollabCopy.toast.joined, { message: appCollabCopy.cloudCollabOn() });
       return;
     }
     set('bionodulo.collab.enabled', true);
@@ -1044,7 +1041,6 @@ export default function App() {
     setAuthUser,
     setCollabRoomActive,
     setRequestedWorkflowId,
-    t,
     updateWorkflow,
   ]);
 
@@ -1094,7 +1090,7 @@ export default function App() {
         }
         set('bionodulo.collab.enabled', true);
         setCollabRoomActive(true);
-        toast.success(appCollabCopy.toast.joined, { message: t('collab.cloudCollabOn', { defaultValue: 'Live collaboration is on.' }) });
+        toast.success(appCollabCopy.toast.joined, { message: appCollabCopy.cloudCollabOn() });
         return;
       }
       // Guest: adopt the shared definition + the pre-minted room session.
@@ -1116,7 +1112,7 @@ export default function App() {
       toast.error(appCollabCopy.error.joinFailed, { message: err instanceof Error ? err.message : String(err) });
       logError('collab.invite.join', err);
     }
-  }, [initialCollabTarget, activeIndex, appCollabCopy, openCloudWorkflow, set, setCloudInviteSessionAtom, setCollabRoomActive, setRequestedWorkflowId, t, updateWorkflow]);
+  }, [initialCollabTarget, activeIndex, appCollabCopy, openCloudWorkflow, set, setCloudInviteSessionAtom, setCollabRoomActive, setRequestedWorkflowId, updateWorkflow]);
 
   const cloudInviteLoginPendingRef = useRef(false);
   const cloudInviteUser = useAtomValue(authUserAtom);
@@ -1843,19 +1839,19 @@ export default function App() {
       handledHostOpen.current = context;
       void (async () => {
         if (context.team_id && context.team_id !== mcp.teamId) {
-          if (Object.keys(hostSaveStates.current).length) throw new Error('Save your pending cloud edits before switching teams. Your draft was preserved.');
+          if (Object.keys(hostSaveStates.current).length) throw new Error(t('mcpHost.saveBeforeSwitchingTeams'));
           setCloudRuntimeConfig(await mcp.selectTeam(context.team_id));
           setRequestedWorkflowId(context.workflow_id || null);
           if (context.run_id) setHostRun({ id: context.run_id, workflowId: context.workflow_id });
           return;
         }
         if (context.workflow_id && !await openCloudWorkflow(context.workflow_id)) {
-          throw new Error('The requested workflow could not be opened.');
+          throw new Error(t('mcpHost.workflowOpenFailed'));
         }
         if (context.run_id) setHostRun({ id: context.run_id, workflowId: context.workflow_id });
-      })().catch(error => toast.error('Could not open the host request', { message: error instanceof Error ? error.message : String(error) }));
+      })().catch(error => toast.error(t('mcpHost.openRequestFailed'), { message: error instanceof Error ? error.message : String(error) }));
     });
-  }, [mcp, cloudRestored, openCloudWorkflow, setCloudRuntimeConfig, setRequestedWorkflowId]);
+  }, [mcp, cloudRestored, openCloudWorkflow, setCloudRuntimeConfig, setRequestedWorkflowId, t]);
   useEffect(() => {
     if (!mcp) return;
     const timer = window.setTimeout(() => {
@@ -1870,14 +1866,14 @@ export default function App() {
     if (!hostRun || (hostRun.workflowId && activeWorkflow.id !== hostRun.workflowId) || monitoredHostRuns.current.has(hostRun.id)) return;
     monitoredHostRuns.current.add(hostRun.id);
     void getCloudRun(hostRun.id).then(snapshot => {
-      if (!snapshot) { monitoredHostRuns.current.delete(hostRun.id); toast.error('Could not load cloud run'); return; }
+      if (!snapshot) { monitoredHostRuns.current.delete(hostRun.id); toast.error(t('mcpHost.cloudRunLoadFailed')); return; }
       if (snapshot.workflowId && snapshot.workflowId !== activeWorkflow.id) {
         monitoredHostRuns.current.delete(hostRun.id);
         void openCloudWorkflow(snapshot.workflowId).then(opened => {
-          if (!opened) throw new Error('The requested workflow could not be opened.');
+          if (!opened) throw new Error(t('mcpHost.workflowOpenFailed'));
           setHostRun({ id: hostRun.id, workflowId: snapshot.workflowId! });
         })
-          .catch(error => toast.error('Could not open the run workflow', { message: String(error) }));
+          .catch(error => toast.error(t('mcpHost.runWorkflowOpenFailed'), { message: String(error) }));
         return;
       }
       const immutableContext = snapshot.workflowContext ?? null;
@@ -1896,7 +1892,7 @@ export default function App() {
       setRunsDrawerOpen(true);
       pollCloudRun(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
     });
-  }, [hostRun, activeWorkflow, addRun, pollCloudRun, setConsoleVisible, openCloudWorkflow]);
+  }, [hostRun, activeWorkflow, addRun, pollCloudRun, setConsoleVisible, openCloudWorkflow, t]);
 
   const stageCloudRunInputs = useCallback(async (
     workflow: Workflow,
@@ -1918,7 +1914,7 @@ export default function App() {
         && file.key.startsWith('uploads/')).map(file => file.key));
       const artifacts: NonNullable<CloudRunInputs['artifacts']> = {};
       for (const artifact of uploadArtifacts) {
-        if (!available.has(artifact.path)) throw new Error(`Cloud input ${baseName(artifact.path)} is not a verified upload. Upload it in Workspace and drag it onto the canvas before running.`);
+        if (!available.has(artifact.path)) throw new Error(t('console.actions.cloudInputNotVerified', { name: baseName(artifact.path) }));
         artifacts[artifact.path] = { uploadKey: artifact.path, kind: artifact.kind };
       }
       return { artifacts };
@@ -1932,10 +1928,8 @@ export default function App() {
     })));
     const big = sizes.filter(artifact => artifact.size >= 50 * 1024 * 1024);
     if (big.length > 0) {
-      const ok = await confirmDialog(t('console.actions.cloudLargeFilesConfirm', {
-        defaultValue: 'Files over 50 MB will be uploaded to the cloud before running the workflow. Continue?',
-      }));
-      if (!ok) throw new Error('Cloud input upload was cancelled.');
+      const ok = await confirmDialog(t('console.actions.cloudLargeFilesConfirm'));
+      if (!ok) throw new Error(t('console.actions.cloudInputUploadCancelled'));
     }
 
     const artifactKeys: NonNullable<CloudRunInputs['artifacts']> = {};
@@ -1945,7 +1939,7 @@ export default function App() {
           ? uploadWorkspaceDirectoryToCloud(path, baseName(path))
           : uploadWorkspaceFileToCloud(path, baseName(path))
       ).catch(() => null);
-      if (!key) throw new Error(`Cloud upload failed for ${baseName(path)}`);
+      if (!key) throw new Error(t('console.actions.cloudUploadFailed', { name: baseName(path) }));
       artifactKeys[path] = { uploadKey: key, kind };
     }
     return { artifacts: artifactKeys };
@@ -2065,9 +2059,7 @@ export default function App() {
             level: 'info',
             message: t('console.actions.dryRunPreviewLog', {
               count: executionOrder.length,
-              nodeWord: t(executionOrder.length === 1 ? 'console.nodesCount' : 'console.nodesCount_plural', {
-                count: executionOrder.length,
-              }),
+              nodeWord: t('console.nodesCount', { count: executionOrder.length }),
               plannedWord: t(executionOrder.length === 1
                 ? 'console.actions.dryRunPreviewPlannedOne'
                 : 'console.actions.dryRunPreviewPlannedMany'),
@@ -2092,9 +2084,7 @@ export default function App() {
             run_id: result.run_id || 'cloud',
             node_id: 'engine',
             level: 'info',
-            message: t('console.actions.cloudRunSubmitted', {
-              defaultValue: 'Run submitted to the cloud — streaming progress below.',
-            }),
+            message: t('console.actions.cloudRunSubmitted'),
             detail: cloudResult.dashboard_url || '',
             timestamp: new Date().toISOString(),
           });
@@ -2155,8 +2145,8 @@ export default function App() {
           message: t('console.actions.runSubmittedButFollowUpFailed', { message: msg }),
         });
       } else if (unknownSubmission) {
-        toast.warning('Run submission outcome unknown', {
-          message: `Check run history before submitting again. ${msg}`,
+        toast.warning(t('console.actions.submissionUnknownTitle'), {
+          message: t('console.actions.submissionUnknownMessage', { message: msg }),
         });
       } else {
         toast.error(t('console.actions.runFailedTitle'), { message: msg });
@@ -2232,12 +2222,12 @@ export default function App() {
     const signedIn = Boolean(authUser) || Boolean(cloudConfig?.user);
     if (!signedIn) {
       if (clerk.clerkEnabled) clerk.openSignIn();
-      else toast.info(t('console.actions.cloudSignInRequired', { defaultValue: 'Sign in to BioNodulo Cloud first.' }));
+      else toast.info(t('console.actions.cloudSignInRequired'));
       setRailTab('user');
       return;
     }
     if (!editorMode && !cloudConfig?.accountUrl) {
-      toast.error(t('console.actions.cloudNotConfigured', { defaultValue: 'BioNodulo Cloud is not configured.' }));
+      toast.error(t('console.actions.cloudNotConfigured'));
       return;
     }
     setIsRunning(true);
@@ -2266,7 +2256,7 @@ export default function App() {
       }) as RunRecord & { cloud?: boolean; dashboard_url?: string };
       addLog({
         run_id: result.run_id || 'cloud', node_id: 'engine', level: 'info',
-        message: t('console.actions.cloudRunSubmitted', { defaultValue: 'Run submitted to the cloud — streaming progress below.' }),
+        message: t('console.actions.cloudRunSubmitted'),
         detail: result.dashboard_url || '', timestamp: new Date().toISOString(),
       });
       setConsoleVisible(true);
@@ -2290,13 +2280,15 @@ export default function App() {
       const msg = err instanceof Error ? err.message : String(err);
       if (err instanceof CloudRunSubmissionError) reconcileCloudRunSubmission();
       if (err instanceof CloudRunSubmissionError && err.outcomeUnknown) {
-        toast.warning('Run submission outcome unknown', { message: `Check run history before submitting again. ${msg}` });
+        toast.warning(t('console.actions.submissionUnknownTitle'), { message: t('console.actions.submissionUnknownMessage', { message: msg }) });
       } else {
-        toast.error(t('console.actions.cloudRunFailed', { defaultValue: 'Cloud run failed' }), { message: msg });
+        toast.error(t('console.actions.cloudRunFailed'), { message: msg });
       }
       const unknownSubmission = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
       addLog({ run_id: 'cloud', node_id: 'engine', level: unknownSubmission ? 'warn' : 'error',
-        message: unknownSubmission ? `Run submission outcome unknown. Check run history before submitting again. ${msg}` : msg,
+        message: unknownSubmission
+          ? `${t('console.actions.submissionUnknownTitle')}. ${t('console.actions.submissionUnknownMessage', { message: msg })}`
+          : msg,
         timestamp: new Date().toISOString() });
       setConsoleVisible(true);
       setRailTab('console');
@@ -3455,7 +3447,7 @@ export default function App() {
         dryRunPreview={dryRunPreview}
         onDryRunPreviewChange={setDryRunPreview}
         editorMode={editorMode}
-        onHostFullscreen={mcp?.host.canFullscreen?.() ? () => { void mcp.host.fullscreen?.().catch(error => toast.error('Could not open full screen', { message: String(error) })); } : undefined}
+        onHostFullscreen={mcp?.host.canFullscreen?.() ? () => { void mcp.host.fullscreen?.().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); } : undefined}
         resumeCheckpointLabel={resumeCheckpoint?.label ?? null}
         onOpenRuntimeArtifacts={() => setRailTab('runtimeArtifacts')}
         onResumeCheckpointClear={() => setResumeCheckpoint(null)}

@@ -39,18 +39,18 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByRole('navigation', { name: 'Secciones de ajustes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apariencia' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Lienzo' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Colaboracion' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ejecucion' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Colaboración' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ejecución' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Archivos' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Asistente de IA' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Telemetria' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Telemetría' })).toBeInTheDocument();
 
     const search = screen.getByRole('searchbox', { name: 'Buscar ajustes' });
     expect(search).toHaveAttribute('placeholder', 'Buscar ajustes... (p. ej. tema, almacenamiento)');
 
     fireEvent.change(search, { target: { value: 'zzzz-no-match' } });
 
-    expect(screen.getByText('Ningun ajuste coincide con "zzzz-no-match"')).toBeInTheDocument();
+    expect(screen.getByText('Ningún ajuste coincide con "zzzz-no-match"')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Limpiar' })).toBeInTheDocument();
   });
 
@@ -78,12 +78,12 @@ describe('SettingsPanel shell i18n', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Lienzo' }));
 
-    expect(screen.getByText('Ajustar a la cuadricula')).toBeInTheDocument();
-    expect(screen.getByText('Alinear nodos a la cuadricula')).toBeInTheDocument();
+    expect(screen.getByText('Ajustar a la cuadrícula')).toBeInTheDocument();
+    expect(screen.getByText('Alinear nodos a la cuadrícula')).toBeInTheDocument();
     expect(screen.getByText('Bloquear vista')).toBeInTheDocument();
     expect(screen.getByText('Impedir desplazamiento/zoom del lienzo')).toBeInTheDocument();
-    expect(screen.getByText('Guardado automatico')).toBeInTheDocument();
-    expect(screen.getByText('Guardar flujos de trabajo automaticamente')).toBeInTheDocument();
+    expect(screen.getByText('Guardado automático')).toBeInTheDocument();
+    expect(screen.getByText('Guardar flujos de trabajo automáticamente')).toBeInTheDocument();
     expect(screen.queryByText('Guardar workflows automaticamente')).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Desactivado' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Cada 30 s' })).toBeInTheDocument();
@@ -105,21 +105,21 @@ describe('SettingsPanel shell i18n', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Colaboracion' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Colaboración' }));
 
     expect(screen.getByText('Modo')).toBeInTheDocument();
-    expect(screen.getByText('BioNodulo inicia sin conexion. Crea o unite a una sala temporal cuando quieras edicion compartida.')).toBeInTheDocument();
+    expect(screen.getByText('BioNodulo inicia sin conexión. Crea o únete a una sala temporal cuando quieras edición compartida.')).toBeInTheDocument();
     expect(screen.getByText('Activado')).toBeInTheDocument();
     expect(screen.getByText('Crear enlace')).toBeInTheDocument();
     expect(screen.getByText('Iniciar una sala temporal y copiar un enlace para otros usuarios.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Crear' })).toBeInTheDocument();
     expect(screen.getByText('Unirse con enlace')).toBeInTheDocument();
-    expect(screen.getByText('Pega un enlace de colaboracion de BioNodulo o ID de sala.')).toBeInTheDocument();
+    expect(screen.getByText('Pega un enlace de colaboración de BioNodulo o ID de sala.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Unirse' })).toBeInTheDocument();
     expect(screen.getByText('Enlace actual')).toBeInTheDocument();
-    expect(screen.getByText('Enlace temporal para este servidor BioNodulo en ejecucion.')).toBeInTheDocument();
-    expect(screen.getByText('Detener colaboracion')).toBeInTheDocument();
-    expect(screen.getByText('Devolver este navegador al modo sin conexion.')).toBeInTheDocument();
+    expect(screen.getByText('Enlace temporal para este servidor BioNodulo en ejecución.')).toBeInTheDocument();
+    expect(screen.getByText('Detener colaboración')).toBeInTheDocument();
+    expect(screen.getByText('Devolver este navegador al modo sin conexión.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Detener' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Almacenamiento' }));
@@ -127,15 +127,15 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByText('Activar almacenamiento temporal')).toBeInTheDocument();
     expect(screen.getByText('Guardar resultados de nodos de flujo de trabajo entre ejecuciones')).toBeInTheDocument();
     expect(screen.getByText('Limpiar almacenamiento temporal')).toBeInTheDocument();
-    expect(screen.getByText('Eliminar todos los resultados de ejecucion guardados temporalmente')).toBeInTheDocument();
+    expect(screen.getByText('Eliminar todos los resultados de ejecución guardados temporalmente')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Limpiar' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ejecucion' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ejecución' }));
 
-    expect(screen.getByText('Tamano de historial de cola')).toBeInTheDocument();
-    expect(screen.getByText('Entradas maximas del historial')).toBeInTheDocument();
+    expect(screen.getByText('Tamaño de historial de cola')).toBeInTheDocument();
+    expect(screen.getByText('Entradas máximas del historial')).toBeInTheDocument();
     expect(screen.getByText('Nodos en paralelo')).toBeInTheDocument();
-    expect(screen.getByText('Huella de cache')).toBeInTheDocument();
+    expect(screen.getByText('Huella de caché')).toBeInTheDocument();
     expect(screen.getByText('Aislamiento de entorno')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Archivos' }));
@@ -166,17 +166,17 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByText('Tu clave API')).toBeInTheDocument();
     expect(screen.getByText('Temperatura')).toBeInTheDocument();
     expect(screen.getByText('Temperatura de muestreo')).toBeInTheDocument();
-    expect(screen.getByText('Tokens maximos')).toBeInTheDocument();
-    expect(screen.getByText('Tokens maximos de respuesta')).toBeInTheDocument();
+    expect(screen.getByText('Tokens máximos')).toBeInTheDocument();
+    expect(screen.getByText('Tokens máximos de respuesta')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('http://localhost:4000/v1')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('sk-...')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Telemetria' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Telemetría' }));
 
-    expect(screen.getByText('Registrar eventos de diagnostico')).toBeInTheDocument();
-    expect(screen.getByText('Captura un registro circular local de eventos de interfaz para depuracion. Nunca sale de tu maquina.')).toBeInTheDocument();
+    expect(screen.getByText('Registrar eventos de diagnóstico')).toBeInTheDocument();
+    expect(screen.getByText('Captura un registro circular local de eventos de interfaz para depuración. Nunca sale de tu máquina.')).toBeInTheDocument();
     expect(screen.getByText('Registro')).toBeInTheDocument();
-    expect(screen.getByText('0 eventos almacenados (limite 200)')).toBeInTheDocument();
+    expect(screen.getByText('0 eventos almacenados (límite 200)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Exportar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Limpiar' })).toBeInTheDocument();
   });
@@ -237,15 +237,15 @@ describe('SettingsPanel shell i18n', () => {
 
     render(<SettingsPanel onClose={() => undefined} />);
 
-    expect(screen.getByRole('button', { name: 'Estacion de campo' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Estación de campo' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Field Station' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Alto contraste' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'High Contrast' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Clinica' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Clínica' })).toHaveAttribute(
       'title',
-      'Tema clinico de alto contraste para estacion de trabajo.',
+      'Tema clínico de alto contraste para estación de trabajo.',
     );
-    expect(screen.getByRole('button', { name: 'Clinica' })).not.toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Clínica' })).not.toHaveAttribute(
       'title',
       'High-contrast clinical workstation theme.',
     );
@@ -274,7 +274,7 @@ describe('SettingsPanel shell i18n', () => {
   it('keeps residual settings labels in the Spanish locale dictionary', async () => {
     const { default: es } = await import('../i18n/locales/es');
 
-    expect(es.settings.gridSize).toBe('Tamano de cuadricula');
+    expect(es.settings.gridSize).toBe('Tamaño de cuadrícula');
     expect(es.settings.edgeStyle).toBe('Estilo de enlace');
     expect(es.settings.edgeStyles).toEqual({
       bezier: 'Bezier',
@@ -282,13 +282,13 @@ describe('SettingsPanel shell i18n', () => {
       orthogonal: 'Ortogonal',
       straight: 'Recto',
     });
-    expect(es.settings.workspaceRoot).toBe('Raiz del espacio de trabajo');
-    expect(es.settings.cacheLocation).toBe('Ubicacion de cache');
-    expect(es.settings.clearCacheBody).toBe('{{count}} entrada de cache borrada');
-    expect(es.settings.clearCacheBody_plural).toBe('{{count}} entradas de cache borradas');
-    expect(es.settings.telemetry).toBe('Telemetria anonima');
+    expect(es.settings.workspaceRoot).toBe('Raíz del espacio de trabajo');
+    expect(es.settings.cacheLocation).toBe('Ubicación de caché');
+    expect(es.settings.clearCacheBody_one).toBe('{{count}} entrada de caché borrada');
+    expect(es.settings.clearCacheBody_other).toBe('{{count}} entradas de caché borradas');
+    expect(es.settings.telemetry).toBe('Telemetría anónima');
     expect(es.settings.crashReports).toBe('Informes de fallos');
-    expect(es.settings.debugLogging).toBe('Registro de depuracion');
+    expect(es.settings.debugLogging).toBe('Registro de depuración');
     expect(es.settings.experimentalLabel).toBe('Funciones experimentales');
     expect(es.settings.experimentalHint).toBe('Desactivadas por defecto; pueden ser inestables');
   });

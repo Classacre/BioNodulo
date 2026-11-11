@@ -40,18 +40,10 @@ function roleLabel(t: TFunction, role: string): string {
 
 export function makeAppCollabCopy(t: TFunction): AppCollabCopy {
   return {
-    cloudShareLinkCopied: () => t('collab.cloudShareLinkReady', {
-      defaultValue: 'Share link copied — anyone who opens it joins this workflow (edit + run).',
-    }),
-    cloudCollabOn: () => t('collab.cloudCollabOn', {
-      defaultValue: 'Live collaboration is on. Invite teammates to edit together.',
-    }),
-    joinedAsViewer: () => t('collab.joinedAsViewer', {
-      defaultValue: 'Joined as viewer (read-only).',
-    }),
-    joinedAsEditor: () => t('collab.joinedAsEditor', {
-      defaultValue: 'Joined — you can edit and run this workflow.',
-    }),
+    cloudShareLinkCopied: () => t('collab.cloudShareLinkReady'),
+    cloudCollabOn: () => t('collab.cloudCollabOn'),
+    joinedAsViewer: () => t('collab.joinedAsViewer'),
+    joinedAsEditor: () => t('collab.joinedAsEditor'),
     createLinkCopiedMessage: hasPublicBaseUrl => hasPublicBaseUrl
       ? t('collab.appCreateLinkCopiedPublic')
       : t('collab.appCreateLinkCopiedLocal'),

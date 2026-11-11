@@ -155,9 +155,9 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
           {results.length === 0 && <p>{t('toolAtlas.noResults')}</p>}
         </div>
         <div className="atlas-pagination">
-          <button className="btn btn-sm" disabled={!page} onClick={() => setPage(p => p - 1)}>{t('common.previous', 'Previous')}</button>
+          <button className="btn btn-sm" disabled={!page} onClick={() => setPage(p => p - 1)}>{t('common.previous')}</button>
           <span>{page + 1} / {Math.max(1, Math.ceil(results.length / 40))}</span>
-          <button className="btn btn-sm" disabled={(page + 1) * 40 >= results.length} onClick={() => setPage(p => p + 1)}>{t('common.next', 'Next')}</button>
+          <button className="btn btn-sm" disabled={(page + 1) * 40 >= results.length} onClick={() => setPage(p => p + 1)}>{t('common.next')}</button>
         </div>
       </aside>
       <main className="atlas-main">
@@ -199,9 +199,9 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
           </div>
           <div className="atlas-pagination">
             <span>{t('toolAtlas.neighbors', { shown: visibleIds.length, total: neighborIds.length })}</span>
-            <button className="btn btn-sm" disabled={actualNeighborsPage === 0} onClick={() => { setNeighborsPage(actualNeighborsPage - 1); setSelectedRelation(null); }}>{t('common.previous', 'Previous')}</button>
+            <button className="btn btn-sm" disabled={actualNeighborsPage === 0} onClick={() => { setNeighborsPage(actualNeighborsPage - 1); setSelectedRelation(null); }}>{t('common.previous')}</button>
             <span>{actualNeighborsPage + 1} / {neighborPageCount}</span>
-            <button className="btn btn-sm" disabled={actualNeighborsPage + 1 >= neighborPageCount} onClick={() => { setNeighborsPage(actualNeighborsPage + 1); setSelectedRelation(null); }}>{t('common.next', 'Next')}</button>
+            <button className="btn btn-sm" disabled={actualNeighborsPage + 1 >= neighborPageCount} onClick={() => { setNeighborsPage(actualNeighborsPage + 1); setSelectedRelation(null); }}>{t('common.next')}</button>
           </div>
           {selectedRelation && <section className="atlas-evidence" aria-label={t('toolAtlas.connectionEvidence')}>
             <h3>{relationName(selectedRelation.kind)}</h3>

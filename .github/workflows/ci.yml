@@ -127,6 +127,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Lint locale keys
+        run: npm run lint:i18n
+
       - name: Verify bounded dependency updates
         run: npm run test:dependencies
 

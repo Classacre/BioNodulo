@@ -66,7 +66,7 @@ describe('collaboration workflow document serialization', () => {
     await setLanguage('es');
 
     const emptyDoc = createWorkflowDoc('wf-localized');
-    expect(docToWorkflow(emptyDoc).name).toBe('Sin titulo');
+    expect(docToWorkflow(emptyDoc).name).toBe('Sin título');
 
     const unnamedWorkflow: Workflow = {
       id: 'wf-empty-name',
@@ -81,6 +81,6 @@ describe('collaboration workflow document serialization', () => {
       parameters: [],
     };
 
-    expect(docToWorkflow(workflowToDoc(unnamedWorkflow)).name).toBe('Sin titulo');
+    expect(docToWorkflow(workflowToDoc(unnamedWorkflow)).name).toBe('Sin título');
   });
 });

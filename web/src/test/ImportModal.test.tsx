@@ -75,8 +75,8 @@ describe('ImportModal i18n', () => {
     expect(screen.getByText('Importar flujo de trabajo')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Importar workflow' })).not.toBeInTheDocument();
     expect(screen.queryByText('Importar workflow')).not.toBeInTheDocument();
-    expect(screen.getByText(/Pega codigo de flujo de trabajo arriba/)).toBeInTheDocument();
-    expect(screen.queryByText(/Pega codigo de workflow arriba/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Pega código de flujo de trabajo arriba/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pega código de workflow arriba/)).not.toBeInTheDocument();
     expect(screen.queryByText(/metadatos de workflow incrustados/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Importar' })).toBeDisabled();
@@ -273,11 +273,11 @@ describe('ImportModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Importar' }));
 
     await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith(
-      'No se pudo analizar el flujo de trabajo. Asegurate de que el formato sea correcto.',
+      'No se pudo analizar el flujo de trabajo. Asegúrate de que el formato sea correcto.',
     ));
     expect(loggingMock.logError).toHaveBeenCalledWith('importModal.backendImport', converterError);
     expect(dialogMocks.alertDialog).not.toHaveBeenCalledWith(
-      'No se pudo analizar el workflow. Asegurate de que el formato sea correcto.',
+      'No se pudo analizar el workflow. Asegúrate de que el formato sea correcto.',
     );
   });
 
@@ -294,11 +294,11 @@ describe('ImportModal i18n', () => {
     fireEvent.change(fileInput, { target: { files: [file] } });
 
     await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith({
-      title: 'No se encontro ningun flujo de trabajo',
-      message: 'Este PNG no contiene un fragmento tEXt de flujo de trabajo de BioNodulo. Exporta con la opcion "PNG / JSON" para generar uno.',
+      title: 'No se encontró ningún flujo de trabajo',
+      message: 'Este PNG no contiene un fragmento tEXt de flujo de trabajo de BioNodulo. Exporta con la opción "PNG / JSON" para generar uno.',
     }));
     expect(dialogMocks.alertDialog).not.toHaveBeenCalledWith(expect.objectContaining({
-      title: 'No se encontro ningun workflow',
+      title: 'No se encontró ningún workflow',
     }));
     expect(loggingMock.logError).not.toHaveBeenCalled();
   });

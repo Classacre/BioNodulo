@@ -51,10 +51,10 @@ describe('AuditLog i18n', () => {
 
     await waitFor(() => expect(screen.getAllByText('Crear nodo')).toHaveLength(2));
 
-    expect(screen.getByText('Registro de auditoria')).toBeInTheDocument();
+    expect(screen.getByText('Registro de auditoría')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Exportar CSV' })).toBeInTheDocument();
     expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
-    expect(screen.getByText('1 accion')).toBeInTheDocument();
+    expect(screen.getByText('1 acción')).toBeInTheDocument();
     expect(screen.getByText('1 usuario')).toBeInTheDocument();
     expect(screen.getByText('Principal: Crear nodo (1)')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Todos los usuarios' })).toBeInTheDocument();
@@ -63,7 +63,7 @@ describe('AuditLog i18n', () => {
     expect(screen.getByRole('button', { name: 'Aplicar filtros' })).toBeInTheDocument();
     expect(screen.getByText('Hora')).toBeInTheDocument();
     expect(screen.getByText('Usuario')).toBeInTheDocument();
-    expect(screen.getByText('Accion')).toBeInTheDocument();
+    expect(screen.getByText('Acción')).toBeInTheDocument();
     expect(screen.getByText('Destino')).toBeInTheDocument();
     expect(screen.getByText('Flujo de trabajo:workflow-123')).toBeInTheDocument();
     expect(screen.queryByText('Workflow:workflow-123')).not.toBeInTheDocument();
@@ -86,7 +86,7 @@ describe('AuditLog i18n', () => {
     );
 
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.audit.load', loadError));
-    expect(screen.getByText('No se pudo cargar el registro de auditoria')).toBeInTheDocument();
+    expect(screen.getByText('No se pudo cargar el registro de auditoría')).toBeInTheDocument();
     expect(screen.queryByText('audit load failed')).not.toBeInTheDocument();
     loadView.unmount();
 
@@ -101,7 +101,7 @@ describe('AuditLog i18n', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('No se encontraron entradas de auditoria.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No se encontraron entradas de auditoría.')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Exportar CSV' }));
 
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.audit.export', exportError));

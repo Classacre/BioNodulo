@@ -31,14 +31,14 @@ const InviteDialog: React.FC = () => {
     setSubmitting(true);
     try {
       await inviteCollaborator(value, role);
-      toast.success(t('collab.inviteSent', { defaultValue: 'Invitation sent', email: value }), {
-        message: t('collab.inviteSentMessage', { defaultValue: `${value} will get an email to join your team.`, email: value }),
+      toast.success(t('collab.inviteSent', { email: value }), {
+        message: t('collab.inviteSentMessage', { email: value }),
       });
       close();
     } catch (err) {
       logError('collab.invite', err);
       const msg = err instanceof Error ? err.message : String(err);
-      toast.error(t('collab.inviteFailed', { defaultValue: 'Could not send invitation' }), { message: msg });
+      toast.error(t('collab.inviteFailed'), { message: msg });
     } finally {
       setSubmitting(false);
     }
@@ -46,26 +46,26 @@ const InviteDialog: React.FC = () => {
 
   return (
     <Dialog
-      title={t('collab.inviteTitle', { defaultValue: 'Invite collaborator' })}
+      title={t('collab.inviteTitle')}
       width={420}
       onClose={close}
       footer={
         <>
           <button className="btn" onClick={close} disabled={submitting}>
-            {t('common.cancel', { defaultValue: 'Cancel' })}
+            {t('common.cancel')}
           </button>
           <button className="btn btn-primary" onClick={() => void submit()} disabled={submitting || !email.trim()}>
-            {submitting ? t('collab.inviteSending', { defaultValue: 'Sending…' }) : t('collab.inviteSend', { defaultValue: 'Send invite' })}
+            {submitting ? t('collab.inviteSending') : t('collab.inviteSend')}
           </button>
         </>
       }
     >
       <div style={{ display: 'grid', gap: 12 }}>
         <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0 }}>
-          {t('collab.inviteDescription', { defaultValue: 'They get an email to join your team and collaborate on workflows.' })}
+          {t('collab.inviteDescription')}
         </p>
         <label style={{ display: 'grid', gap: 4, fontSize: 12, fontWeight: 600 }}>
-          {t('collab.inviteEmailLabel', { defaultValue: 'Email address' })}
+          {t('collab.inviteEmailLabel')}
           <input
             type="email"
             value={email}
@@ -77,14 +77,14 @@ const InviteDialog: React.FC = () => {
           />
         </label>
         <label style={{ display: 'grid', gap: 4, fontSize: 12, fontWeight: 600 }}>
-          {t('collab.inviteRoleLabel', { defaultValue: 'Role' })}
+          {t('collab.inviteRoleLabel')}
           <select
             value={role}
             onChange={e => setRole(e.target.value as 'member' | 'admin')}
             style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)' }}
           >
-            <option value="member">{t('collab.inviteRoleMember', { defaultValue: 'Member' })}</option>
-            <option value="admin">{t('collab.inviteRoleAdmin', { defaultValue: 'Admin' })}</option>
+            <option value="member">{t('collab.inviteRoleMember')}</option>
+            <option value="admin">{t('collab.inviteRoleAdmin')}</option>
           </select>
         </label>
       </div>

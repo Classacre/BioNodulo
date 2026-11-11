@@ -9,13 +9,13 @@ describe('collaboration copy', () => {
 
     const copy = makeAppCollabCopy(i18n.t);
 
-    expect(copy.createLinkCopiedMessage(true)).toBe('Compartelo con colaboradores mientras esta app se ejecuta.');
-    expect(copy.createLinkCopiedMessage(false)).toBe('Este es un enlace local. Inicia un tunel o usa un host publico antes de compartir fuera de esta maquina.');
+    expect(copy.createLinkCopiedMessage(true)).toBe('Compártelo con colaboradores mientras esta app se ejecuta.');
+    expect(copy.createLinkCopiedMessage(false)).toBe('Este es un enlace local. Inicia un túnel o usa un host público antes de compartir fuera de esta máquina.');
     expect(copy.createLinkReadyMessage(true)).toBe('Abre Compartir flujo de trabajo para copiarlo.');
-    expect(copy.createLinkReadyMessage(false)).toBe('Abre Compartir flujo de trabajo para copiar el enlace local, o inicia BioNodulo mediante un tunel publico.');
+    expect(copy.createLinkReadyMessage(false)).toBe('Abre Compartir flujo de trabajo para copiar el enlace local, o inicia BioNodulo mediante un túnel público.');
     expect(copy.joinPrompt()).toMatchObject({
-      title: 'Unirse a colaboracion',
-      message: 'Pega un enlace de colaboracion de BioNodulo o ID de sala.',
+      title: 'Unirse a colaboración',
+      message: 'Pega un enlace de colaboración de BioNodulo o ID de sala.',
       inputLabel: 'Enlace compartido',
       placeholder: 'https://bionodulo.example/?workflow=...&invite=...',
       confirmLabel: 'Unirse',
@@ -24,14 +24,14 @@ describe('collaboration copy', () => {
     expect(copy.connectedAsRole('viewer')).toBe('Conectado como Lector.');
     expect(copy.workflowFallback('workflow-1234567890abcdef')).toBe('Flujo de trabajo workflow-123');
     expect(copy.anonymousUserName).toBe('Tu');
-    expect(copy.toast.linkCopied).toBe('Enlace de colaboracion copiado');
-    expect(copy.toast.linkReady).toBe('Enlace de colaboracion listo');
-    expect(copy.toast.joined).toBe('Colaboracion unida');
-    expect(copy.toast.stopped).toBe('Colaboracion detenida');
-    expect(copy.toast.offlineModeRestored).toBe('Este navegador vuelve al modo sin conexion.');
-    expect(copy.error.invalidLinkTitle).toBe('Enlace de colaboracion invalido');
+    expect(copy.toast.linkCopied).toBe('Enlace de colaboración copiado');
+    expect(copy.toast.linkReady).toBe('Enlace de colaboración listo');
+    expect(copy.toast.joined).toBe('Colaboración unida');
+    expect(copy.toast.stopped).toBe('Colaboración detenida');
+    expect(copy.toast.offlineModeRestored).toBe('Este navegador vuelve al modo sin conexión.');
+    expect(copy.error.invalidLinkTitle).toBe('Enlace de colaboración inválido');
     expect(copy.error.invalidLinkMessage).toBe('Se esperaba una URL de BioNodulo con ?workflow=... o un ID de sala.');
-    expect(copy.error.createLinkFailed).toBe('No se pudo crear el enlace de colaboracion');
-    expect(copy.error.joinFailed).toBe('No se pudo unir a la colaboracion');
+    expect(copy.error.createLinkFailed).toBe('No se pudo crear el enlace de colaboración');
+    expect(copy.error.joinFailed).toBe('No se pudo unir a la colaboración');
   });
 });

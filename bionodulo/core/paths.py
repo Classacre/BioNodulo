@@ -9,6 +9,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -203,6 +204,17 @@ def is_sensitive_workspace_path(path: Path, settings: Any, *, root: Path | None 
 # Run identifiers come from requests and from the assistant's tool calls and
 # must always be one safe segment, never a traversal walking out of runs/.
 _RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+
+
+def run_id_stem(name: str, limit: int = 30) -> str:
+    """The readable head of a run id, made from a workflow name.
+
+    Accents are folded and anything else outside ASCII becomes ``_``, so a
+    name such as "Sin título" still yields an id ``safe_run_dir`` accepts.
+    """
+    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    stem = "".join(c if c.isalnum() or c in "_-" else "_" for c in folded)[:limit]
+    return stem.lstrip("_-") or "run"
 
 
 def safe_run_dir(runs_root: Path, run_id: str) -> Path:

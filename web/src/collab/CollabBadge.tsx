@@ -118,7 +118,7 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
     // cloud (DB persistence + Batch runs), so "Offline" is misleading. Show a
     // cyan "Cloud" badge instead.
     if (editorMode) {
-      return { color: '#06b6d4', text: t('collab.badgeCloud', { defaultValue: 'Cloud' }), label: t('collab.badgeCloudConnected', { defaultValue: 'Connected to BioNodulo Cloud' }) };
+      return { color: '#06b6d4', text: t('collab.badgeCloud'), label: t('collab.badgeCloudConnected') };
     }
     if (!enabled) {
       if (hasJoinLink) {
@@ -200,7 +200,7 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
         <span style={{ fontSize: 11, fontWeight: 600 }}>{status.text}</span>
         {typeof credits === 'number' && (
           <span
-            title={t('collab.badgeCreditsTitle', { defaultValue: 'Remaining cloud credits', count: credits })}
+            title={t('collab.badgeCreditsTitle', { count: credits })}
             style={{
               fontSize: 10,
               fontWeight: 700,
@@ -209,7 +209,7 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
               borderRadius: 8,
             }}
           >
-            {t('collab.badgeCredits', { defaultValue: '{{count}} credits', count: credits })}
+            {t('collab.badgeCredits', { count: credits })}
           </span>
         )}
         {enabled && userCount > 0 && (
@@ -255,7 +255,7 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
           <div style={{ padding: '8px 0', display: 'grid', gap: 2 }}>
             {canInvite && (
               <button style={menuButtonStyle} onClick={() => closeThen(() => setShowInviteDialog(true))}>
-                <Icon name="users" size={14} /> {t('collab.inviteTitle', { defaultValue: 'Invite collaborator' })}
+                <Icon name="users" size={14} /> {t('collab.inviteTitle')}
               </button>
             )}
             {!enabled && (

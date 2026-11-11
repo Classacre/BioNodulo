@@ -39,28 +39,28 @@ export default function OpenWorkflowModal({ onOpen, onNew }: OpenWorkflowModalPr
 
   return (
     <Dialog
-      title={t('openWorkflow.title', { defaultValue: 'Open workflow' })}
+      title={t('openWorkflow.title')}
       width={460}
       onClose={close}
       footer={
         <>
-          <button className="btn" onClick={close}>{t('common.close', { defaultValue: 'Close' })}</button>
+          <button className="btn" onClick={close}>{t('common.close')}</button>
           <button
             className="btn btn-primary"
             onClick={() => { onNew(); close(); }}
           >
-            <Icon name="plus" size={14} /> {t('openWorkflow.new', { defaultValue: 'New workflow' })}
+            <Icon name="plus" size={14} /> {t('openWorkflow.new')}
           </button>
         </>
       }
     >
       <div style={{ maxHeight: 360, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
         {items === null && (
-          <div style={{ padding: 16, color: 'var(--muted)' }}>{t('common.loading', { defaultValue: 'Loading…' })}</div>
+          <div style={{ padding: 16, color: 'var(--muted)' }}>{t('common.loading')}</div>
         )}
         {items !== null && items.length === 0 && (
           <div style={{ padding: 16, color: 'var(--muted)' }}>
-            {t('openWorkflow.empty', { defaultValue: 'No saved workflows yet. Create your first one.' })}
+            {t('openWorkflow.empty')}
           </div>
         )}
         {items?.map(wf => (
@@ -72,7 +72,7 @@ export default function OpenWorkflowModal({ onOpen, onNew }: OpenWorkflowModalPr
           >
             <Icon name="template" size={14} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {wf.name || t('common.untitled', { defaultValue: 'Untitled' })}
+              {wf.name || t('common.untitled')}
             </span>
           </button>
         ))}

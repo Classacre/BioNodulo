@@ -140,8 +140,8 @@ function nodeProgressLabel(run: RunRecord, progress: RunProgress, t: TFunction):
   const observedOnly = run.cloud_workflow_context !== undefined
     && run.cloud_workflow_context?.executionNodeIds == null;
   if (observedOnly) return progress.total > 0
-    ? t('console.observedNodeProgress', { defaultValue: '{{completed}}/{{total}} observed nodes', completed: progress.completed, total: progress.total })
-    : t('console.noObservedNodes', { defaultValue: 'No node events observed' });
+    ? t('console.observedNodeProgress', { completed: progress.completed, total: progress.total })
+    : t('console.noObservedNodes');
   return progress.total > 0
     ? t('console.nodeProgress', { completed: progress.completed, total: progress.total }) : t('console.noNodePlan');
 }
@@ -221,7 +221,7 @@ function QueueRunCard({
             <div role="status">{run.cloud_monitoring_warning.message}</div>
             {run.cloud_monitoring_warning.last_successful_check_at && (
               <div>
-                {t('console.lastCloudStatusCheck', { defaultValue: 'Last successful status check:' })}{' '}
+                {t('console.lastCloudStatusCheck')}{' '}
                 <time dateTime={run.cloud_monitoring_warning.last_successful_check_at}>
                   {new Date(run.cloud_monitoring_warning.last_successful_check_at).toLocaleString()}
                 </time>
@@ -238,7 +238,7 @@ function QueueRunCard({
           </>
         )}
         {onRetryRun && canRetry && (
-          <RunActionButton title={run.options?.cloud === true ? t('console.openSavedWorkflow', { defaultValue: 'Open workflow' }) : t('console.retryRun')} icon={run.options?.cloud === true ? 'folder' : 'play'} onClick={() => onRetryRun(run)} />
+          <RunActionButton title={run.options?.cloud === true ? t('console.openSavedWorkflow') : t('console.retryRun')} icon={run.options?.cloud === true ? 'folder' : 'play'} onClick={() => onRetryRun(run)} />
         )}
         {onCancelRun && canCancel && (
           <RunActionButton title={t('console.cancelRun')} icon="stop" onClick={() => onCancelRun(run)} />
@@ -283,11 +283,11 @@ function HistoryRunCard({ run, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEnt
       const { outputs } = await call<{ outputs: CloudRunOutput[] }>(`/runs/${encodeURIComponent(run.run_id)}/outputs`);
       if (downloadOwner.current !== downloadEpoch) return;
       const current = outputs.find(item => item.key === output.key);
-      if (!current?.url) throw new Error('This verified output is no longer available for download.');
-      if (current.size !== output.size || current.sha256 !== output.sha256) throw new Error('This output changed. Refresh the run before downloading.');
+      if (!current?.url) throw new Error(t('runsDrawer.outputUnavailable'));
+      if (current.size !== output.size || current.sha256 !== output.sha256) throw new Error(t('runsDrawer.outputChanged'));
       await openVerifiedCloudDownload(current);
     } catch (error) {
-      if (downloadOwner.current === downloadEpoch) setDownloadError(error instanceof Error ? error.message : 'Could not download this output.');
+      if (downloadOwner.current === downloadEpoch) setDownloadError(error instanceof Error ? error.message : t('runsDrawer.downloadFailed'));
     } finally {
       if (downloadOwner.current === downloadEpoch) setDownloadingKey(null);
     }
@@ -304,22 +304,22 @@ function HistoryRunCard({ run, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEnt
         <div className="queue-run-meta">
           <span>{run.end_time ? new Date(run.end_time).toLocaleString(locale) : t('console.inProgress')}</span>
           <span>{nodeProgressLabel(run, progress, t)}</span>
-          {typeof run.credits_used === 'number' && Number.isFinite(run.credits_used) && <span>{run.credits_used.toLocaleString(locale)} credits used</span>}
+          {typeof run.credits_used === 'number' && Number.isFinite(run.credits_used) && <span>{t('runsDrawer.creditsUsed', { credits: run.credits_used.toLocaleString(locale) })}</span>}
           {typeof run.duration_ms === 'number' && Number.isFinite(run.duration_ms) && <span>{(run.duration_ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 })} s</span>}
         </div>
         {run.cloud_outputs && (
-          <div className="cloud-run-outputs" aria-label="Verified cloud outputs">
-            <strong>Verified outputs ({run.cloud_outputs.length})</strong>
-            {run.cloud_outputs.length === 0 && <span>No committed output files.</span>}
+          <div className="cloud-run-outputs" aria-label={t('runsDrawer.verifiedOutputsLabel')}>
+            <strong>{t('runsDrawer.verifiedOutputs', { count: run.cloud_outputs.length })}</strong>
+            {run.cloud_outputs.length === 0 && <span>{t('runsDrawer.noCommittedOutputs')}</span>}
             {run.cloud_outputs.map(output => (
               <div className="cloud-run-output" key={output.key}>
                 <span title={output.key}>{output.name}</span>
                 <span>{new Intl.NumberFormat(locale).format(output.size)} B</span>
                 {previewScope && cloudPreviewKind(output) && <button type="button" className="btn btn-sm"
-                  aria-label={`Preview ${output.name}`} onClick={() => openCloudPreview({ runId: run.run_id, output: withoutCloudDownloadUrl(output), scope: previewScope })}>Preview</button>}
+                  aria-label={t('runsDrawer.previewOutput', { name: output.name })} onClick={() => openCloudPreview({ runId: run.run_id, output: withoutCloudDownloadUrl(output), scope: previewScope })}>{t('runsDrawer.preview')}</button>}
                 <button type="button" className="btn btn-sm" disabled={downloadingKey !== null}
-                  aria-label={`Download ${output.name}`} onClick={() => { void downloadOutput(output); }}>
-                  {downloadingKey === output.key ? 'Opening…' : 'Download'}
+                  aria-label={t('runsDrawer.downloadOutput', { name: output.name })} onClick={() => { void downloadOutput(output); }}>
+                  {downloadingKey === output.key ? t('runsDrawer.opening') : t('runsDrawer.download')}
                 </button>
               </div>
             ))}
@@ -336,7 +336,7 @@ function HistoryRunCard({ run, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEnt
           />
         )}
         {onRetryRun && canRetry && (
-          <RunActionButton title={run.options?.cloud === true ? t('console.openSavedWorkflow', { defaultValue: 'Open workflow' }) : t('console.retryRun')} icon={run.options?.cloud === true ? 'folder' : 'play'} onClick={() => onRetryRun(run)} />
+          <RunActionButton title={run.options?.cloud === true ? t('console.openSavedWorkflow') : t('console.retryRun')} icon={run.options?.cloud === true ? 'folder' : 'play'} onClick={() => onRetryRun(run)} />
         )}
         {onDeleteHistoryEntry && run.options?.cloud !== true && (
           <RunActionButton

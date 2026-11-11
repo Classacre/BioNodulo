@@ -57,16 +57,13 @@ export function DoiUploadOverlay({
         }}
       >
         <h2 style={{ margin: '0 0 8px', fontSize: 20, fontWeight: 700 }}>
-          {t('doiFlow.uploadTitle', { defaultValue: 'We need the PDF for this one' })}
+          {t('doiFlow.uploadTitle')}
         </h2>
         <p style={{ margin: '0 0 4px', fontSize: 14, color: 'var(--muted, #64748b)' }}>
           {request.paperTitle}
         </p>
         <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--muted, #64748b)' }}>
-          {t('doiFlow.uploadBody', {
-            defaultValue:
-              "This paper's full text isn't openly accessible. Drop the PDF here and the AI will build the workflow from it.",
-          })}
+          {t('doiFlow.uploadBody')}
         </p>
         <button
           type="button"
@@ -83,7 +80,7 @@ export function DoiUploadOverlay({
             cursor: 'pointer',
           }}
         >
-          {t('doiFlow.uploadDropzone', { defaultValue: 'Drop the PDF here, or click to browse' })}
+          {t('doiFlow.uploadDropzone')}
         </button>
         <input
           ref={inputRef}
@@ -105,7 +102,7 @@ export function DoiUploadOverlay({
             textDecoration: 'underline',
           }}
         >
-          {t('doiFlow.uploadCancel', { defaultValue: 'Cancel' })}
+          {t('doiFlow.uploadCancel')}
         </button>
       </div>
     </div>

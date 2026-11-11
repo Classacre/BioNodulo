@@ -60,7 +60,7 @@ describe('VersionDiff i18n', () => {
     expect(screen.getByText('- Grupo eliminado')).toBeInTheDocument();
     expect(screen.getAllByText('~ Grupo modificado')).toHaveLength(2);
     expect(screen.getByText('~ Metadatos: name (antes)')).toBeInTheDocument();
-    expect(screen.getByText('~ Metadatos: name (despues)')).toBeInTheDocument();
+    expect(screen.getByText('~ Metadatos: name (después)')).toBeInTheDocument();
     expect(screen.getByText('3 agregados')).toBeInTheDocument();
     expect(screen.getByText('3 eliminados')).toBeInTheDocument();
     expect(screen.getByText('4 modificados')).toBeInTheDocument();

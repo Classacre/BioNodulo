@@ -56,6 +56,7 @@ from bionodulo.core.paths import (
     ensure_within,
     holds_workspace_secret_file,
     is_sensitive_workspace_path,
+    run_id_stem,
     safe_child,
     safe_run_dir,
     sensitive_path_check,
@@ -728,10 +729,9 @@ def _generate_run_id(workflow_name: str) -> str:
 
     Format: {sanitized_workflow_name}_{YYYYMMDD}_{HHMMSS}_{short_uuid}
     """
-    safe_name = "".join(c if c.isalnum() or c in "_-" else "_" for c in workflow_name)[:30]
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     short_uuid = uuid.uuid4().hex[:6]
-    return f"{safe_name}_{ts}_{short_uuid}"
+    return f"{run_id_stem(workflow_name)}_{ts}_{short_uuid}"
 
 
 @router.post("/runs")

@@ -386,7 +386,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   };
 
   if (showRegistry) return (
-    <Suspense fallback={<Spinner label={t('registry.loading', 'Loading registry metadata…')} />}>
+    <Suspense fallback={<Spinner label={t('registry.loadingMetadata')} />}>
       <BiotoolsRegistryPanel objectInfo={objectInfo} onAddNode={chooseNode} onAddGeneratedNode={async nodeId => {
         await onAddGeneratedNode(nodeId);
       }} onBack={() => setShowRegistry(false)} onClose={onClose} />
@@ -417,7 +417,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
           {t('toolAtlas.open')}
         </button>
         <button type="button" className="btn btn-sm" style={{ marginBottom: 8 }} onClick={() => setShowRegistry(true)}>
-          {t('registry.browse', 'Browse bio.tools registry')}{registryTotal !== null ? ` · ${registryTotal.toLocaleString()} ${t('registry.referenceDefinitions', 'reference definitions')}` : ''}
+          {t('registry.browse')}{registryTotal !== null ? ` · ${registryTotal.toLocaleString()} ${t('registry.referenceDefinitions')}` : ''}
         </button>
         <div className="node-search-wrap">
           <input
@@ -442,7 +442,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
               </span>
             ) : hasQuery
               ? `${t('nodeLibrary.matchCount', { count: searchedNodes.length })}${categoryFilters.size ? ` ${t('nodeLibrary.filteredSuffix')}` : ''}`
-              : <>{t('nodeLibrary.nodesAvailable', { count: totalNodes })}{registryTotal !== null && ` · ${registryTotal.toLocaleString()} ${t('registry.referenceDefinitions', 'bio.tools reference definitions')}`}</>}
+              : <>{t('nodeLibrary.nodesAvailable', { count: totalNodes })}{registryTotal !== null && ` · ${registryTotal.toLocaleString()} ${t('registry.biotoolsReferenceDefinitions')}`}</>}
           </span>
           {!hasQuery && recentNodes.length > 0 && (
             <button className="node-search-clear" type="button" onClick={clearRecentNodes} title={t('nodeLibrary.clearRecentNodes')}>

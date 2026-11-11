@@ -55,15 +55,15 @@ describe('ShareDialog i18n', () => {
 
     expect(screen.getByRole('dialog', { name: 'Compartir flujo de trabajo' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Compartir workflow' })).not.toBeInTheDocument();
-    expect(screen.getByText('La colaboracion esta sin conexion. Crea una sala temporal antes de compartir este flujo de trabajo.')).toBeInTheDocument();
+    expect(screen.getByText('La colaboración está sin conexión. Crea una sala temporal antes de compartir este flujo de trabajo.')).toBeInTheDocument();
     expect(screen.queryByText('La colaboracion esta sin conexion. Crea una sala temporal antes de compartir este workflow.')).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText('Usuario o email')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Invitar' })).toBeDisabled();
-    expect(screen.getByText('Enlace de sala de colaboracion')).toBeInTheDocument();
+    expect(screen.getByText('Enlace de sala de colaboración')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Crear enlace' })).toBeDisabled();
-    expect(screen.getByText('Crea una sala temporal de colaboracion para generar un enlace compartible.')).toBeInTheDocument();
-    expect(screen.getByText('Este enlace local solo funciona en esta maquina o LAN. Usa un tunel Cloudflare/ngrok o una URL alojada para colaboradores externos.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Sin compartidos todavia')).toBeInTheDocument());
+    expect(screen.getByText('Crea una sala temporal de colaboración para generar un enlace compartible.')).toBeInTheDocument();
+    expect(screen.getByText('Este enlace local solo funciona en esta máquina o LAN. Usa un túnel Cloudflare/ngrok o una URL alojada para colaboradores externos.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Sin compartidos todavía')).toBeInTheDocument());
   });
 
   it('uses the shared dialog primitive dismissal behavior', async () => {
@@ -125,11 +125,11 @@ describe('ShareDialog i18n', () => {
     expect(screen.getByText('Compartido con')).toBeInTheDocument();
     expect(screen.getAllByText('Lector')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Revocar' })).toBeInTheDocument();
-    expect(screen.getByText('Los enlaces funcionan mientras este servidor BioNodulo este ejecutandose. Deten la app para invalidar enlaces temporales.')).toBeInTheDocument();
+    expect(screen.getByText('Los enlaces funcionan mientras este servidor BioNodulo esté ejecutándose. Detén la app para invalidar enlaces temporales.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Copiar' }));
 
-    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Enlace de colaboracion copiado'));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Enlace de colaboración copiado'));
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://bionodulo.example/invite');
   });
 

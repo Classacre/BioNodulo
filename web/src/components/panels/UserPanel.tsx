@@ -78,11 +78,11 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
   const email = configUser?.email || me?.email || null;
   const teamName = me?.team?.name || cloudConfig?.team?.name || null;
   const plan = cloudAccount?.plan ?? cloudConfig?.plan ?? null;
-  const planLabel = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : t('account.planFree', { defaultValue: 'Free' });
+  const planLabel = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : t('account.planFree');
 
   const header = (
     <div className="rail-panel-header">
-      <span>{t('account.title', { defaultValue: 'Account' })}</span>
+      <span>{t('account.title')}</span>
       <button className="btn btn-icon" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}>
         <Icon name="close" size={14} />
       </button>
@@ -98,40 +98,40 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div className="account-avatar account-avatar-empty"><Icon name="user" size={20} /></div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600 }}>{t('account.signedOutTitle', { defaultValue: 'Not signed in' })}</div>
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('account.signedOutHint', { defaultValue: 'Sign in to run on the cloud and sync files.' })}</div>
+              <div style={{ fontWeight: 600 }}>{t('account.signedOutTitle')}</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('account.signedOutHint')}</div>
             </div>
           </div>
           <button className="btn btn-primary" onClick={() => setShowAuthDialog(true)}>
-            <Icon name="user" size={14} /> {t('account.setNameAction', { defaultValue: 'Set a display name' })}
+            <Icon name="user" size={14} /> {t('account.setNameAction')}
           </button>
           {clerkEnabled ? (
             <button className="btn btn-primary" onClick={openSignIn}>
-              <Icon name="user" size={14} /> {t('account.signIn', { defaultValue: 'Sign in to BioNodulo Cloud' })}
+              <Icon name="user" size={14} /> {t('account.signIn')}
             </button>
           ) : oauthAvailable ? (
             desktopPending ? (
               <>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  {t('account.waitingBrowser', { defaultValue: 'Waiting for sign-in in your browser…' })}
+                  {t('account.waitingBrowser')}
                 </div>
                 <button className="btn" onClick={cancelDesktopSignIn}>
-                  <Icon name="close" size={14} /> {t('common.cancel', { defaultValue: 'Cancel' })}
+                  <Icon name="close" size={14} /> {t('common.cancel')}
                 </button>
               </>
             ) : (
               <>
                 <button className="btn btn-primary" onClick={signInViaBrowser}>
-                  <Icon name="link" size={14} /> {t('account.signInBrowser', { defaultValue: 'Sign in with browser' })}
+                  <Icon name="link" size={14} /> {t('account.signInBrowser')}
                 </button>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  {t('account.signInBrowserHint', { defaultValue: 'Opens BioNodulo Cloud to sign in, then returns here.' })}
+                  {t('account.signInBrowserHint')}
                 </div>
               </>
             )
           ) : (
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-              {t('account.cloudUnavailable', { defaultValue: 'BioNodulo Cloud is not available in this build.' })}
+              {t('account.cloudUnavailable')}
             </div>
           )}
         </div>
@@ -148,24 +148,24 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div className="account-avatar">{(authUser?.name || '?').charAt(0).toUpperCase()}</div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600 }}>{t('account.guestTitle', { defaultValue: 'Signed in as guest' })}</div>
+              <div style={{ fontWeight: 600 }}>{t('account.guestTitle')}</div>
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>{authUser?.name}</div>
             </div>
           </div>
           {clerkEnabled ? (
             <button className="btn btn-primary" onClick={openSignIn}>
-              <Icon name="user" size={14} /> {t('account.signIn', { defaultValue: 'Sign in to BioNodulo Cloud' })}
+              <Icon name="user" size={14} /> {t('account.signIn')}
             </button>
           ) : oauthAvailable ? (
             <button className="btn btn-primary" onClick={signInViaBrowser}>
-              <Icon name="link" size={14} /> {t('account.signInBrowser', { defaultValue: 'Sign in with browser' })}
+              <Icon name="link" size={14} /> {t('account.signInBrowser')}
             </button>
           ) : null}
           <button className="btn" onClick={() => setShowAuthDialog(true)}>
-            <Icon name="edit" size={14} /> {t('account.changeName', { defaultValue: 'Change name' })}
+            <Icon name="edit" size={14} /> {t('account.changeName')}
           </button>
           <button className="btn account-signout" onClick={() => signOutOAuth()}>
-            <Icon name="export" size={14} /> {t('account.signOut', { defaultValue: 'Sign out' })}
+            <Icon name="export" size={14} /> {t('account.signOut')}
           </button>
         </div>
       </div>
@@ -183,56 +183,56 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
           <div className="account-identity">
             <div className="account-avatar">{initial}</div>
             <div style={{ minWidth: 0 }}>
-              <div className="account-name">{name || t('account.signedIn', { defaultValue: 'Signed in' })}</div>
+              <div className="account-name">{name || t('account.signedIn')}</div>
               {email && <div className="account-sub">{email}</div>}
-              {teamName && <div className="account-sub">{t('account.team', { defaultValue: 'Team' })}: {teamName}</div>}
+              {teamName && <div className="account-sub">{t('account.team')}: {teamName}</div>}
             </div>
           </div>
         </section>
 
         {/* Cloud info + plan/credits */}
         <section className="account-section">
-          <h4 className="account-heading">{t('account.cloud', { defaultValue: 'Cloud' })}</h4>
-          <div className="account-row"><span>{t('account.plan', { defaultValue: 'Plan' })}</span><span className="account-strong">{planLabel}</span></div>
-          <div className="account-row"><span>{t('account.credits', { defaultValue: 'Credits' })}</span><span className="account-strong">{credits ? `${credits.remaining.toLocaleString()} / ${credits.total.toLocaleString()}` : '—'}</span></div>
+          <h4 className="account-heading">{t('account.cloud')}</h4>
+          <div className="account-row"><span>{t('account.plan')}</span><span className="account-strong">{planLabel}</span></div>
+          <div className="account-row"><span>{t('account.credits')}</span><span className="account-strong">{credits ? `${credits.remaining.toLocaleString()} / ${credits.total.toLocaleString()}` : '—'}</span></div>
           {hasCloudAccount && (
             <a className="btn btn-sm account-action" href={accountLinks.account} target="_blank" rel="noopener noreferrer">
-              <Icon name="lock" size={13} /> {t('account.sessions', { defaultValue: 'Sessions & security' })} <Icon name="link" size={11} />
+              <Icon name="lock" size={13} /> {t('account.sessions')} <Icon name="link" size={11} />
             </a>
           )}
         </section>
 
         {/* Team */}
         <section className="account-section">
-          <h4 className="account-heading">{t('account.teamHeading', { defaultValue: 'Team' })}</h4>
+          <h4 className="account-heading">{t('account.teamHeading')}</h4>
           {hasCloudAccount && (
             <a className="btn btn-sm account-action" href={accountLinks.team} target="_blank" rel="noopener noreferrer">
-              <Icon name="users" size={13} /> {t('account.manageTeam', { defaultValue: 'Manage team' })} <Icon name="link" size={11} />
+              <Icon name="users" size={13} /> {t('account.manageTeam')} <Icon name="link" size={11} />
             </a>
           )}
           <button className="btn btn-sm account-action" onClick={() => openInvite(true)}>
-            <Icon name="users" size={13} /> {t('account.invite', { defaultValue: 'Invite collaborator' })}
+            <Icon name="users" size={13} /> {t('account.invite')}
           </button>
         </section>
 
         {/* Billing + API keys + files (managed in the dashboard) */}
         <section className="account-section">
-          <h4 className="account-heading">{t('account.manageHeading', { defaultValue: 'Manage' })}</h4>
+          <h4 className="account-heading">{t('account.manageHeading')}</h4>
           {/* Was gated on the same null accountUrl, so this whole section was
               empty in production. */}
           {hasCloudAccount && (
             <>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/billing`} target="_blank" rel="noopener noreferrer">
-                <Icon name="activity" size={13} /> {t('account.billing', { defaultValue: 'Billing & usage' })} <Icon name="link" size={11} />
+                <Icon name="activity" size={13} /> {t('account.billing')} <Icon name="link" size={11} />
               </a>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/settings`} target="_blank" rel="noopener noreferrer">
-                <Icon name="lock" size={13} /> {t('account.apiKeys', { defaultValue: 'API keys' })} <Icon name="link" size={11} />
+                <Icon name="lock" size={13} /> {t('account.apiKeys')} <Icon name="link" size={11} />
               </a>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/settings?tab=integrations`} target="_blank" rel="noopener noreferrer">
-                <Icon name="link" size={13} /> {t('account.aiIntegrations', { defaultValue: 'AI integrations' })} <Icon name="link" size={11} />
+                <Icon name="link" size={13} /> {t('account.aiIntegrations')} <Icon name="link" size={11} />
               </a>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/files`} target="_blank" rel="noopener noreferrer">
-                <Icon name="folder" size={13} /> {t('account.cloudFiles', { defaultValue: 'Cloud files' })} <Icon name="link" size={11} />
+                <Icon name="folder" size={13} /> {t('account.cloudFiles')} <Icon name="link" size={11} />
               </a>
             </>
           )}
@@ -242,14 +242,14 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
         <section className="account-section">
           {hasCloudAccount && (
             <a className="btn btn-sm account-action" href={accountLinks.account} target="_blank" rel="noopener noreferrer">
-              <Icon name="user" size={13} /> {t('account.editProfile', { defaultValue: 'Edit profile' })} <Icon name="link" size={11} />
+              <Icon name="user" size={13} /> {t('account.editProfile')} <Icon name="link" size={11} />
             </a>
           )}
           <button
             className="btn btn-sm account-action account-signout"
             onClick={() => { if (clerkEnabled) signOut(); else signOutOAuth(); }}
           >
-            <Icon name="export" size={13} /> {t('account.signOut', { defaultValue: 'Sign out' })}
+            <Icon name="export" size={13} /> {t('account.signOut')}
           </button>
         </section>
       </div>

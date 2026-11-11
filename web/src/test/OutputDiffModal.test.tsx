@@ -81,8 +81,8 @@ describe('OutputDiffModal i18n', () => {
     );
 
     expect(screen.getByRole('dialog', { name: 'Comparar ejecuciones' })).toBeInTheDocument();
-    expect(screen.getByText(/Ejecucion A \(cargando...\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Ejecucion B \(cargando...\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Ejecución A \(cargando...\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Ejecución B \(cargando...\)/)).toBeInTheDocument();
     expect(screen.getAllByRole('option', { name: /completada - left-run/ })).toHaveLength(2);
     expect(screen.getAllByRole('option', { name: /error - right-ru/ })).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: 'Cerrar' }).length).toBeGreaterThan(0);
@@ -91,7 +91,7 @@ describe('OutputDiffModal i18n', () => {
       releaseFetches();
     });
 
-    await waitFor(() => expect(screen.getByText('Sin titulo')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Sin título')).toBeInTheDocument());
 
     expect(screen.getByText('Variant workflow')).toBeInTheDocument();
     expect(screen.getAllByText('completada').length).toBeGreaterThan(0);
@@ -133,7 +133,7 @@ describe('OutputDiffModal i18n', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('No se pudo cargar la ejecucion izquierda')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No se pudo cargar la ejecución izquierda')).toBeInTheDocument());
     expect(screen.queryByText('Error: left fetch failed')).not.toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('outputDiff.leftRun.fetch', leftError);
   });
@@ -163,7 +163,7 @@ describe('OutputDiffModal i18n', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('No se pudo cargar la ejecucion derecha')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No se pudo cargar la ejecución derecha')).toBeInTheDocument());
     expect(screen.queryByText('Error: right fetch failed')).not.toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('outputDiff.rightRun.fetch', rightError);
   });
@@ -181,11 +181,11 @@ describe('OutputDiffModal i18n', () => {
       />,
     );
 
-    expect(screen.getAllByText('Ninguna ejecucion seleccionada')).toHaveLength(2);
+    expect(screen.getAllByText('Ninguna ejecución seleccionada')).toHaveLength(2);
     expect(screen.getByText('Estado por nodo (0)')).toBeInTheDocument();
-    expect(screen.getByText('No hay nodos en ninguna ejecucion.')).toBeInTheDocument();
+    expect(screen.getByText('No hay nodos en ninguna ejecución.')).toBeInTheDocument();
     expect(screen.getByText('Artefactos (0)')).toBeInTheDocument();
-    expect(screen.getByText('Ninguna ejecucion produjo artefactos todavia.')).toBeInTheDocument();
-    expect(screen.getAllByText('- elige una ejecucion -')).toHaveLength(2);
+    expect(screen.getByText('Ninguna ejecución produjo artefactos todavía.')).toBeInTheDocument();
+    expect(screen.getAllByText('- elige una ejecución -')).toHaveLength(2);
   });
 });

@@ -6,14 +6,14 @@ describe('Modals shell copy i18n', () => {
 
     await setLanguage('es');
 
-    expect(i18n.t('outputDiff.loading')).toBe('Cargando comparacion de ejecuciones');
+    expect(i18n.t('outputDiff.loading')).toBe('Cargando comparación de ejecuciones');
     expect(i18n.t('doctor.loading')).toBe('Cargando doctor');
     expect(i18n.t('paramBulk.loading')).toBe('Cargando editor masivo');
-    expect(i18n.t('paramBulk.appliedTitle')).toBe('Edicion masiva aplicada');
-    expect(i18n.t('paramBulk.appliedParamCount', { count: 1 })).toBe('1 parametro');
-    expect(i18n.t('paramBulk.appliedParamCount', { count: 2 })).toBe('2 parametros');
+    expect(i18n.t('paramBulk.appliedTitle')).toBe('Edición masiva aplicada');
+    expect(i18n.t('paramBulk.appliedParamCount', { count: 1 })).toBe('1 parámetro');
+    expect(i18n.t('paramBulk.appliedParamCount', { count: 2 })).toBe('2 parámetros');
     expect(i18n.t('paramBulk.appliedNodeCount', { count: 1 })).toBe('1 nodo');
     expect(i18n.t('paramBulk.appliedNodeCount', { count: 3 })).toBe('3 nodos');
-    expect(i18n.t('paramBulk.appliedMessage', { params: '2 parametros', nodes: '3 nodos' })).toBe('2 parametros -> 3 nodos');
+    expect(i18n.t('paramBulk.appliedMessage', { params: '2 parámetros', nodes: '3 nodos' })).toBe('2 parámetros -> 3 nodos');
   });
 });

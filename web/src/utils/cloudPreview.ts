@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import type { CloudRunOutput, RunRecord, Workflow } from '../types';
 
 export const CLOUD_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
@@ -117,7 +118,7 @@ export function sandboxedCloudHtml(html: string): string {
  * This is a presentation fallback, not a sanitizer or permission to run scripts.
  */
 export function cloudHtmlPreviewFallback(html: string): string | null {
-  if (html.length > CLOUD_PREVIEW_MAX_BYTES) return 'This report exceeds the preview limit. Download the complete file to view it.';
+  if (html.length > CLOUD_PREVIEW_MAX_BYTES) return i18n.t('cloudPreview.reportTooLarge');
   const template = document.createElement('template');
   template.innerHTML = html;
   const content = template.content;
@@ -129,7 +130,7 @@ export function cloudHtmlPreviewFallback(html: string): string | null {
     || scripts.some(script => /plotly/i.test(script.getAttribute('src') || '') || /\bPlotly\.(?:newPlot|react|plot)\s*\(/.test(script.textContent || ''));
   content.querySelectorAll('script,style,link,meta,title,template,[hidden],[aria-hidden="true"]').forEach(element => element.remove());
   const staticGraphic = Boolean(content.querySelector('svg > :not(title):not(desc):not(metadata), img[src^="data:"], img[src^="blob:"]'));
-  if (plotly && !staticGraphic) return 'This interactive report needs JavaScript and cannot be displayed in the protected preview. Download the complete report to view its charts.';
-  if (scripts.length && !content.textContent?.trim() && !staticGraphic) return 'This report has no static content to preview. Download the complete report to view its interactive features.';
+  if (plotly && !staticGraphic) return i18n.t('cloudPreview.reportNeedsScripts');
+  if (scripts.length && !content.textContent?.trim() && !staticGraphic) return i18n.t('cloudPreview.reportNoStaticContent');
   return null;
 }

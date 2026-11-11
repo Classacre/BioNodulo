@@ -36,9 +36,9 @@ describe('WorkflowTabs i18n', () => {
       />,
     );
 
-    expect(screen.getByText('Sin titulo')).toBeInTheDocument();
+    expect(screen.getByText('Sin título')).toBeInTheDocument();
     expect(screen.getByTitle('Cambios sin guardar')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Nueva pestana de flujo de trabajo' })).toHaveAttribute('title', 'Nuevo flujo de trabajo');
+    expect(screen.getByRole('button', { name: 'Nueva pestaña de flujo de trabajo' })).toHaveAttribute('title', 'Nuevo flujo de trabajo');
     expect(screen.queryByRole('button', { name: 'Nueva pestana de workflow' })).not.toBeInTheDocument();
     expect(screen.queryByTitle('Nuevo workflow')).not.toBeInTheDocument();
 
@@ -46,9 +46,9 @@ describe('WorkflowTabs i18n', () => {
 
     expect(screen.getByText('Renombrar')).toBeInTheDocument();
     expect(screen.getByText('Duplicar')).toBeInTheDocument();
-    expect(screen.getByText('Cerrar pestana')).toBeInTheDocument();
-    expect(screen.getByText('Cerrar pestanas a la izquierda')).toBeInTheDocument();
-    expect(screen.getByText('Cerrar pestanas a la derecha')).toBeInTheDocument();
-    expect(screen.getByText('Cerrar otras pestanas')).toBeInTheDocument();
+    expect(screen.getByText('Cerrar pestaña')).toBeInTheDocument();
+    expect(screen.getByText('Cerrar pestañas a la izquierda')).toBeInTheDocument();
+    expect(screen.getByText('Cerrar pestañas a la derecha')).toBeInTheDocument();
+    expect(screen.getByText('Cerrar otras pestañas')).toBeInTheDocument();
   });
 });

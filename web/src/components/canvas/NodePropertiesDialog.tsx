@@ -132,7 +132,7 @@ export default function NodePropertiesDialog({ node, objectInfo, onRename, onPar
       <div className="bn-ui-dialog bio-props-dialog" role="dialog" aria-modal onMouseDown={e => e.stopPropagation()}>
         <header className="bn-ui-dialog-header">
           <div className="bn-ui-dialog-title">{t('canvas.props.title')}</div>
-          <button type="button" className="bio-props-close" aria-label={t('common.close', 'Close')} onClick={onClose}><span aria-hidden>✕</span></button>
+          <button type="button" className="bio-props-close" aria-label={t('common.close')} onClick={onClose}><span aria-hidden>✕</span></button>
         </header>
         <div className="bn-ui-dialog-body bio-props-body">
           <label className="bio-props-field">
@@ -143,7 +143,7 @@ export default function NodePropertiesDialog({ node, objectInfo, onRename, onPar
             <div><b>{t('canvas.props.type')}:</b> {node.type}</div>
             {meta?.category && <div><b>{t('canvas.props.category')}:</b> {meta.category}</div>}
             {meta?.description && <p className="bio-props-desc">{meta.description}</p>}
-            {(isGeneratedRegistryNodeId(node.type) || meta?.registry_origin?.execution_status === 'definition_only') && <p className="bio-props-desc" role="status">{t('registry.definitionOnly', 'Execution unavailable for this generated definition')}{meta?.registry_origin?.blockers?.length ? `: ${meta.registry_origin.blockers.join('; ')}` : ''}</p>}
+            {(isGeneratedRegistryNodeId(node.type) || meta?.registry_origin?.execution_status === 'definition_only') && <p className="bio-props-desc" role="status">{t('registry.definitionOnly')}{meta?.registry_origin?.blockers?.length ? `: ${meta.registry_origin.blockers.join('; ')}` : ''}</p>}
           </div>
 
           {editable.length > 0 && (
@@ -200,7 +200,7 @@ export default function NodePropertiesDialog({ node, objectInfo, onRename, onPar
           )}
         </div>
         <footer className="bn-ui-dialog-footer">
-          <button type="button" className="bn-ui-button" onClick={onClose}>{t('common.done', 'Done')}</button>
+          <button type="button" className="bn-ui-button" onClick={onClose}>{t('common.done')}</button>
         </footer>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
+import i18n from '../i18n';
 import { runDoiFlow, type DoiFlowDeps, type DoiUploadRequest } from './doiFlow';
 import type { ObjectInfo } from '../types';
 
@@ -125,7 +126,7 @@ function makeHarness(fetchImpl: typeof fetch, signedIn = false): Harness {
       dismiss: () => {},
       guestBanner,
     },
-    t: ((key: string, opts?: Record<string, unknown>) => (opts?.defaultValue as string) || key) as DoiFlowDeps['t'],
+    t: i18n.getFixedT('en') as DoiFlowDeps['t'],
     fetchImpl,
     stageDelayMs: 0,
   };

@@ -117,8 +117,8 @@ describe('EnvironmentPanel i18n', () => {
     });
 
     await waitFor(() => {
-      const emptyState = screen.getByText(/No hay entornos todavia/);
-      expect(emptyState).toHaveTextContent('No hay entornos todavia.Ejecuta un flujo de trabajo para crear uno.');
+      const emptyState = screen.getByText(/No hay entornos todavía/);
+      expect(emptyState).toHaveTextContent('No hay entornos todavía.Ejecuta un flujo de trabajo para crear uno.');
       expect(emptyState).not.toHaveTextContent('Ejecuta un workflow para crear uno.');
     });
   });

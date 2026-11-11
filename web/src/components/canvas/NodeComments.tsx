@@ -105,10 +105,10 @@ export default function NodeComments({
               type="button"
               className={`collab-comment-pin nodrag nopan ${entry.unresolved ? 'open' : 'resolved'}${entry.unread ? ' unread' : ''}`}
               title={entry.unread
-                ? t('canvas.comments.pinTitleUnread', { count: entry.count, defaultValue: '{{count}} comments, unread' })
+                ? t('canvas.comments.pinTitleUnread', { count: entry.count })
                 : t('canvas.comments.pinTitle', { count: entry.count })}
               aria-label={entry.unread
-                ? t('canvas.comments.pinTitleUnread', { count: entry.count, defaultValue: '{{count}} comments, unread' })
+                ? t('canvas.comments.pinTitleUnread', { count: entry.count })
                 : t('canvas.comments.pinTitle', { count: entry.count })}
               onClick={(e) => { e.stopPropagation(); openThread(openNodeId === entry.nodeId ? null : entry.nodeId); setDraft(''); }}
             >
@@ -141,21 +141,21 @@ export default function NodeComments({
                   <button type="button" title={t('canvas.comments.closeAll')} aria-label={t('canvas.comments.closeAll')} onClick={() => thread.forEach(c => { if (!c.resolved) onResolveComment(c.id); })}>{t('canvas.comments.closeAll')}</button>
                 )}
                 <button type="button" title={t('canvas.comments.hide')} aria-label={t('canvas.comments.hide')} onClick={() => { onHideComments(); onOpenChange(null); }}>{t('canvas.comments.hide')}</button>
-                <button type="button" aria-label={t('common.close', 'Close')} onClick={() => onOpenChange(null)}><span aria-hidden>✕</span></button>
+                <button type="button" aria-label={t('common.close')} onClick={() => onOpenChange(null)}><span aria-hidden>✕</span></button>
               </span>
             </div>
             <div className="collab-comment-thread">
-              {thread.length === 0 && <p className="collab-comment-empty">{t('canvas.comments.empty', 'No comments yet')}</p>}
+              {thread.length === 0 && <p className="collab-comment-empty">{t('canvas.comments.empty')}</p>}
               {thread.map(c => (
                 <div key={c.id} className={`collab-comment ${c.resolved ? 'resolved' : ''}`}>
                   <div className="collab-comment-meta">
                     <span className="collab-comment-author" style={{ color: c.user_color }}>{c.user_name}</span>
                     <span className="collab-comment-actions">
                       {!c.resolved && (
-                        <button type="button" title={t('canvas.comments.resolve', 'Resolve')} aria-label={t('canvas.comments.resolve', 'Resolve')} onClick={() => onResolveComment(c.id)}><span aria-hidden>✓</span></button>
+                        <button type="button" title={t('canvas.comments.resolve')} aria-label={t('canvas.comments.resolve')} onClick={() => onResolveComment(c.id)}><span aria-hidden>✓</span></button>
                       )}
                       {c.user_id === currentUserId && (
-                        <button type="button" className="danger" title={t('canvas.comments.delete', 'Delete')} aria-label={t('canvas.comments.delete', 'Delete')} onClick={() => onDeleteComment(c.id)}><span aria-hidden>🗑</span></button>
+                        <button type="button" className="danger" title={t('canvas.comments.delete')} aria-label={t('canvas.comments.delete')} onClick={() => onDeleteComment(c.id)}><span aria-hidden>🗑</span></button>
                       )}
                     </span>
                   </div>
@@ -173,13 +173,13 @@ export default function NodeComments({
               <input
                 className="nodrag nopan"
                 value={draft}
-                placeholder={t('canvas.comments.placeholder', 'Add a comment…')}
-                aria-label={t('canvas.comments.placeholder', 'Add a comment…')}
+                placeholder={t('canvas.comments.placeholder')}
+                aria-label={t('canvas.comments.placeholder')}
                 style={{ ['--collab-user-color' as string]: currentUserColor }}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(openNodeId); } }}
               />
-              <button type="button" onClick={() => submit(openNodeId)} title={`${currentUserName}`}>{t('canvas.comments.send', 'Send')}</button>
+              <button type="button" onClick={() => submit(openNodeId)} title={`${currentUserName}`}>{t('canvas.comments.send')}</button>
             </div>
           </div>
         );

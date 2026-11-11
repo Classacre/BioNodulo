@@ -31,7 +31,7 @@ describe('workflow thumbnail copy i18n', () => {
     await setLanguage('es');
     const svg = decodeSvg(renderWorkflowThumbnail(emptyWorkflow));
 
-    expect(svg).toContain('(flujo de trabajo vacio)');
+    expect(svg).toContain('(flujo de trabajo vacío)');
     expect(svg).not.toContain('(workflow vacio)');
     expect(svg).not.toContain('(empty workflow)');
   });

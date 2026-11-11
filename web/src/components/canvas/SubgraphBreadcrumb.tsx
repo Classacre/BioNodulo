@@ -22,7 +22,7 @@ function SubgraphBreadcrumb({ rootTitle, stack, onJump }: SubgraphBreadcrumbProp
         className="subgraph-breadcrumb-back"
         onClick={() => onJump(stack.length - 1)}
         title={t('canvas.subgraphBackToTopLevel')}
-        aria-label={t('common.back', { defaultValue: 'Back' })}
+        aria-label={t('common.back')}
       >
         ‹
       </button>

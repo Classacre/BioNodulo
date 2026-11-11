@@ -145,7 +145,7 @@ describe('WorkspacePanel', () => {
     await waitFor(() => expect(screen.getByText('workflow.json')).toBeInTheDocument());
 
     expect(screen.getByText('Espacio de trabajo')).toBeInTheDocument();
-    expect(screen.getByText('Raiz del espacio de trabajo')).toBeInTheDocument();
+    expect(screen.getByText('Raíz del espacio de trabajo')).toBeInTheDocument();
     expect(screen.getByText('/analysis')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByText('2,0 KB')).toBeInTheDocument();
@@ -176,7 +176,7 @@ describe('WorkspacePanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cargar como flujo de trabajo' }));
 
-    await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith('JSON de flujo de trabajo no valido'));
+    await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith('JSON de flujo de trabajo no válido'));
     expect(dialogMocks.alertDialog).not.toHaveBeenCalledWith('JSON de workflow no valido');
   });
 

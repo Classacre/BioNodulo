@@ -263,42 +263,41 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   const { notify, t } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const stageDelay = deps.stageDelayMs ?? 400;
-  const progress = (key: string, defaultValue: string) =>
-    deps.onProgress(t(key, { defaultValue }));
+  const progress = (key: string) => deps.onProgress(t(key));
 
-  notify.loading(t('doiFlow.analyzing', { defaultValue: 'Analysing paper…' }), TOAST_ID);
-  progress('doiFlow.stepStart', 'Opening the paper link…');
+  notify.loading(t('doiFlow.analyzing'), TOAST_ID);
+  progress('doiFlow.stepStart');
 
   // --- Tab: DB-backed when signed in (auto-save persists the build), local
   // otherwise, with a persistent sign-in-to-save hint.
   let cloudTab = false;
   if (deps.signedIn) {
     try {
-      await deps.createCloudTab(t('doiFlow.tabAnalysing', { defaultValue: 'Analysing paper…' }));
+      await deps.createCloudTab(t('doiFlow.tabAnalysing'));
       cloudTab = true;
     } catch {
       cloudTab = false;
     }
   }
   if (!cloudTab) {
-    deps.addLocalTab(t('doiFlow.tabAnalysing', { defaultValue: 'Analysing paper…' }));
+    deps.addLocalTab(t('doiFlow.tabAnalysing'));
     if (!deps.signedIn) notify.guestBanner();
   }
 
   // --- Analysis, with the closed-access detour through PDF upload.
-  progress('doiFlow.stepAnalyze', 'Analysing the paper with AI…');
+  progress('doiFlow.stepAnalyze');
   let outcome = await callAnalyze(fetchImpl, doi, event => {
     if (event.type === 'stage') {
-      const stages: Record<string, [string, string]> = {
-        resolve: ['doiFlow.stepResolve', 'Resolving the DOI…'],
-        fetch_text: ['doiFlow.stepRead', 'Reading the paper text…'],
-        analyze: ['doiFlow.stepAnalyze', 'Analysing the paper with AI…'],
+      const stages: Record<string, string> = {
+        resolve: 'doiFlow.stepResolve',
+        fetch_text: 'doiFlow.stepRead',
+        analyze: 'doiFlow.stepAnalyze',
       };
       const stage = stages[String(event.stage)];
-      if (stage) progress(stage[0], stage[1]);
+      if (stage) progress(stage);
     } else if (event.type === 'model' && typeof event.model === 'string') {
       deps.onAnalysisMetrics?.({ model: event.model.slice(0, 100) });
-      deps.onProgress(`${t('doiFlow.stepModel', { defaultValue: 'Model analysing methods' })}: ${event.model.slice(0, 100)}`);
+      deps.onProgress(`${t('doiFlow.stepModel')}: ${event.model.slice(0, 100)}`);
     } else if (event.type === 'tokens') {
       deps.onAnalysisMetrics?.({
         inputTokens: typeof event.inputTokens === 'number' ? event.inputTokens : undefined,
@@ -308,14 +307,14 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
     // Reasoning deltas are provider-internal and never displayed.
   });
   if (outcome.kind === 'needsUpload') {
-    progress('doiFlow.stepNeedPdf', 'Full text is closed-access — waiting for the PDF…');
+    progress('doiFlow.stepNeedPdf');
     const uploaded = await new Promise<AnalyzeOutcome>((resolve) => {
       deps.setUploadRequest({
         doi,
         paperTitle: outcome.kind === 'needsUpload' ? outcome.paper.title ?? doi : doi,
         onFile: (file) => {
           deps.setUploadRequest(null);
-          progress('doiFlow.stepAnalyzeUpload', 'Analysing the uploaded PDF…');
+          progress('doiFlow.stepAnalyzeUpload');
           void callUpload(fetchImpl, doi, file).then(resolve);
         },
         onCancel: () => {
@@ -330,19 +329,17 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   if (outcome.kind === 'fail') {
     deps.onProgress(''); // clear the overlay
     deps.renameActive(outcome.message === 'upload-cancelled'
-      ? t('doiFlow.tabCancelled', { defaultValue: 'Paper analysis cancelled' })
-      : t('doiFlow.errorNoteTitle', { defaultValue: 'Analysis failed' }));
+      ? t('doiFlow.tabCancelled')
+      : t('doiFlow.errorNoteTitle'));
     if (outcome.message === 'upload-cancelled') {
       notify.dismiss(TOAST_ID);
       return;
     }
     const failureHint = outcome.detail || (outcome.message === 'upload-timeout'
-      ? t('doiFlow.uploadTimeoutHint', { defaultValue: 'The PDF analysis timed out. Please try uploading it again.' })
-      : t('doiFlow.errorHint', { defaultValue: 'You can try another DOI, or upload the PDF if you have it.' }));
+      ? t('doiFlow.uploadTimeoutHint')
+      : t('doiFlow.errorHint'));
     notify.error(
-      t(failureMessageKey(outcome.message), {
-        defaultValue: 'We could not build a workflow from this paper.',
-      }),
+      t(failureMessageKey(outcome.message)),
       TOAST_ID,
       failureHint,
     );
@@ -351,13 +348,10 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
       nodes: [
         ...wf.nodes,
         makeNoteNode(
-          `${t('doiFlow.errorNote', {
-            defaultValue:
-              'This DOI could not be turned into a workflow automatically.\n\nTry another paper, or open the DOI link again and upload the PDF when asked.',
-          })}\n\n${failureHint}`,
+          `${t('doiFlow.errorNote')}\n\n${failureHint}`,
           [100, 100],
           'error',
-          t('doiFlow.errorNoteTitle', { defaultValue: 'Analysis failed' }),
+          t('doiFlow.errorNoteTitle'),
         ),
       ],
     }));
@@ -377,8 +371,8 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
     const notBio = analysis.bioinformaticsRelevant === false;
     notify.info(
       notBio
-        ? t('doiFlow.notBioTitle', { defaultValue: 'This paper does not look bioinformatics-related' })
-        : t('doiFlow.noWorkflowTitle', { defaultValue: 'No workflow could be derived from this paper' }),
+        ? t('doiFlow.notBioTitle')
+        : t('doiFlow.noWorkflowTitle'),
       TOAST_ID,
       paperTitle,
     );
@@ -389,14 +383,8 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
         ...wf.nodes,
         makeNoteNode(
           notBio
-            ? t('doiFlow.notBioNote', {
-                defaultValue:
-                  'The AI read this paper and concluded it is not about computational biology or bioinformatics methods, so no workflow was built.',
-              })
-            : t('doiFlow.noWorkflowNote', {
-                defaultValue:
-                  'The AI could not derive a reproducible pipeline from this paper, so no workflow was built.',
-              }),
+            ? t('doiFlow.notBioNote')
+            : t('doiFlow.noWorkflowNote'),
           [100, 100],
           'inform',
           paperTitle,
@@ -411,8 +399,8 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   // staged edges. Only explicit, valid suggested connections become edges;
   // matching port types alone do not establish a valid scientific workflow.
   deps.renameActive(paperTitle);
-  notify.loading(t('doiFlow.building', { defaultValue: 'Building workflow…' }), TOAST_ID);
-  progress('doiFlow.stepPlan', 'Planning the pipeline…');
+  notify.loading(t('doiFlow.building'), TOAST_ID);
+  progress('doiFlow.stepPlan');
 
   const planned = recommended.map((rec, i) => {
     const match = matchToolToNodeType(rec.name, deps.objectInfo, rec.nodeType);
@@ -477,7 +465,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
           summaryText,
           [minX, minY - (NOTE_SIZE.height + 60)],
           'summary',
-          t('doiFlow.summaryNoteTitle', { defaultValue: 'Paper summary' }),
+          t('doiFlow.summaryNoteTitle'),
           NOTE_SIZE,
         ),
       ],
@@ -487,14 +475,14 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
 
   for (const p of planned) {
     // Progress text carries the node name: build it directly, not via t().
-    deps.onProgress(`${t('doiFlow.stepAdding', { defaultValue: 'Adding' })} ${p.label}…`);
+    deps.onProgress(`${t('doiFlow.stepAdding')} ${p.label}…`);
     deps.setWorkflow((wf) => ({ ...wf, nodes: [...wf.nodes, p.node] }));
     await sleep(stageDelay);
   }
   deps.fitView();
 
   if (allEdges.length) {
-    progress('doiFlow.stepWiring', 'Connecting the nodes…');
+    progress('doiFlow.stepWiring');
   }
   for (const edge of allEdges) {
     deps.setWorkflow((wf) => ({ ...wf, edges: [...wf.edges, edge] }));
@@ -503,29 +491,29 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
 
   deps.fitView();
   deps.getWorkflow(); // The DOI tab may have been closed during the staged build.
-  if (cloudTab) progress('doiFlow.stepSaving', 'Saving workflow…');
+  if (cloudTab) progress('doiFlow.stepSaving');
   try {
     await deps.persistWorkflow?.();
   } catch {
     notify.error(
-      t('doiFlow.saveFailedTitle', { defaultValue: 'Workflow built, but saving failed' }),
+      t('doiFlow.saveFailedTitle'),
       TOAST_ID,
-      t('doiFlow.saveFailedHint', { defaultValue: 'Keep this tab open and retry saving before you leave.' }),
+      t('doiFlow.saveFailedHint'),
     );
     return;
   }
   deps.onProgress('');
   if (matchedCount === 0) {
     notify.info(
-      t('doiFlow.noMatchedToolsTitle', { defaultValue: 'Paper analysed; no registered tools matched' }),
+      t('doiFlow.noMatchedToolsTitle'),
       TOAST_ID,
-      t('doiFlow.noMatchedToolsMessage', { defaultValue: 'The suggested steps are notes. Map them to installed tools before running.' }),
+      t('doiFlow.noMatchedToolsMessage'),
     );
   } else {
     notify.success(
-      t('doiFlow.doneTitle', { defaultValue: 'Workflow draft built' }),
+      t('doiFlow.doneTitle'),
       TOAST_ID,
-      t('doiFlow.doneMessage', { defaultValue: 'Review unmatched steps, inputs, and parameters before running.' }),
+      t('doiFlow.doneMessage'),
     );
   }
 }

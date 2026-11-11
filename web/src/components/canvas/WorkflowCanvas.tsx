@@ -793,11 +793,11 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       target: connection.targetHandle,
     });
     if (warning) {
-      toast.warning(t('canvas.connection.typeMismatch', { defaultValue: 'Unusual connection' }), {
+      toast.warning(t('canvas.connection.typeMismatch'), {
         message: warning,
         actions: [
           {
-            label: t('common.undo', { defaultValue: 'Undo' }),
+            label: t('common.undo'),
             onClick: () => {
               emitEdges(edgesRef.current.filter(e => e.id !== newEdge.id));
               onPushHistory();
@@ -996,7 +996,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       const wn = nodesRef.current.find(n => n.id === id);
       if (!wn) return;
       const current = wn.ui?.title || wn.type || '';
-      const next = await promptDialog({ title: tRef.current('canvas.menu.rename'), message: tRef.current('canvas.menu.renamePrompt', 'New node name'), defaultValue: current });
+      const next = await promptDialog({ title: tRef.current('canvas.menu.rename'), message: tRef.current('canvas.menu.renamePrompt'), defaultValue: current });
       if (typeof next !== 'string') return;
       emitNodes(nodesRef.current.map(n => n.id === id ? { ...n, ui: { ...n.ui, title: next } } : n));
       onPushHistory();
@@ -1373,7 +1373,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         { key: 'info', label: t('canvas.menu.nodeInfo'), icon: 'info', onClick: () => setPropsNodeId(m.nodeId!) },
         {
           key: 'logs',
-          label: t('canvas.menu.viewLogs', { defaultValue: 'View logs' }),
+          label: t('canvas.menu.viewLogs'),
           icon: 'console',
           onClick: () => setLogsNode({ id: m.nodeId!, x: m.x, y: m.y }),
         },

@@ -258,7 +258,7 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onLogin, onClose, cloud
                 marginTop: 8,
               }}
             >
-              {t('collab.authLoginInstead', { defaultValue: 'Log in instead' })}
+              {t('collab.authLoginInstead')}
             </button>
           )}
         </div>

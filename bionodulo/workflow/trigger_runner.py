@@ -11,6 +11,7 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from bionodulo.core.credentials import redact_tree
+from bionodulo.core.paths import run_id_stem
 from bionodulo.nodes.builtin.workflow_enhancement import WorkflowTriggerNode
 
 
@@ -276,10 +277,9 @@ class WorkflowTriggerRunner:
     @staticmethod
     def _default_run_id(workflow: dict[str, Any], trigger: dict[str, Any]) -> str:
         workflow_name = str(workflow.get("name") or trigger.get("target_workflow") or "triggered_workflow")
-        safe_name = "".join(c if c.isalnum() or c in "_-" else "_" for c in workflow_name)[:30]
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         short_uuid = uuid.uuid4().hex[:6]
-        return f"{safe_name}_{ts}_{short_uuid}"
+        return f"{run_id_stem(workflow_name)}_{ts}_{short_uuid}"
 
 
 def _read_workflow_trigger_file(path: Path) -> dict[str, Any]:

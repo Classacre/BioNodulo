@@ -134,10 +134,8 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
         pollCloudRun(run.run_id, {
           workflow_id: run.workflow_id, workflow_name: run.workflow_name, start_time: run.start_time,
         });
-        toast.info(t('console.actions.currentWorkflowOpened', { defaultValue: 'Current saved workflow opened' }), {
-          message: t('console.actions.reviewCurrentWorkflow', {
-            defaultValue: 'The graph may have changed since this run. Review its inputs and compute settings before selecting Run.',
-          }),
+        toast.info(t('console.actions.currentWorkflowOpened'), {
+          message: t('console.actions.reviewCurrentWorkflow'),
         });
         return;
       }

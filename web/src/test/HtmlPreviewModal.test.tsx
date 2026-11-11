@@ -26,7 +26,7 @@ describe('HtmlPreviewModal i18n', () => {
 
     expect(screen.getByText('multiqc.html')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guardar' })).toHaveAttribute('title', 'Descargar HTML');
-    expect(screen.getByRole('button', { name: 'Abrir' })).toHaveAttribute('title', 'Abrir en una pestana nueva');
+    expect(screen.getByRole('button', { name: 'Abrir' })).toHaveAttribute('title', 'Abrir en una pestaña nueva');
     expect(screen.getByRole('button', { name: 'Cerrar (Esc)' })).toBeInTheDocument();
     expect(screen.getByTitle('multiqc.html')).toHaveAttribute('sandbox', 'allow-scripts');
 

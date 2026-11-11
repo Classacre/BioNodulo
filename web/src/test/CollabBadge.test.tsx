@@ -28,19 +28,19 @@ describe('CollabBadge i18n', () => {
       </Provider>,
     );
 
-    const badge = screen.getByTitle('Colaboracion: Enlace de colaboracion listo');
+    const badge = screen.getByTitle('Colaboración: Enlace de colaboración listo');
     expect(screen.getByText('Unirse')).toBeInTheDocument();
 
     fireEvent.click(badge);
 
-    expect(screen.getByText('Enlace de colaboracion listo')).toBeInTheDocument();
-    expect(screen.getByText('Modo sin conexion activo. Inicia una sala temporal o unete desde un enlace compartido de BioNodulo.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Crear enlace de colaboracion' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Unirse a colaboracion' })).toBeInTheDocument();
+    expect(screen.getByText('Enlace de colaboración listo')).toBeInTheDocument();
+    expect(screen.getByText('Modo sin conexión activo. Inicia una sala temporal o únete desde un enlace compartido de BioNodulo.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Crear enlace de colaboración' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unirse a colaboración' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Comentarios' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Historial de versiones' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Registro de auditoria' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Ajustes de colaboracion' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Registro de auditoría' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Ajustes de colaboración' })).toBeInTheDocument();
   });
 
   it('renders missing follow-user workflow labels from the active locale', async () => {
@@ -87,7 +87,7 @@ describe('CollabBadge i18n', () => {
       </Provider>,
     );
 
-    fireEvent.click(screen.getByTitle('Colaboracion: Conectado'));
+    fireEvent.click(screen.getByTitle('Colaboración: Conectado'));
 
     expect(screen.getByText('Flujo de trabajo workflow-1')).toBeInTheDocument();
     expect(screen.queryByText('Workflow workflow-1')).not.toBeInTheDocument();

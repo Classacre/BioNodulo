@@ -92,8 +92,8 @@ describe('collab/auth', () => {
 
     await expect(initAuth()).resolves.toBe(true);
 
-    expect(i18n.t('collab.authAnonymousName')).toBe('Anonimo');
-    expect(getAuthUser()).toEqual(expect.objectContaining({ id: 'user-2', name: 'Anonimo' }));
+    expect(i18n.t('collab.authAnonymousName')).toBe('Anónimo');
+    expect(getAuthUser()).toEqual(expect.objectContaining({ id: 'user-2', name: 'Anónimo' }));
   });
 
   it('generates guest names from the active locale', async () => {
@@ -105,8 +105,8 @@ describe('collab/auth', () => {
       adjective: i18n.t('collab.guestAdjectives.azure'),
       noun: i18n.t('collab.guestNouns.phoenix'),
       number: 1000,
-    })).toBe('Invitado AzulFenix1000');
-    expect(generateGuestName()).toBe('Invitado AzulFenix1000');
+    })).toBe('Invitado AzulFénix1000');
+    expect(generateGuestName()).toBe('Invitado AzulFénix1000');
   });
 
   it('clears invalid stored tokens when auth validation returns an API error', async () => {

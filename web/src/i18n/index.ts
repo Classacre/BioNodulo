@@ -7,7 +7,7 @@ const STORAGE_KEY = 'bionodulo.language';
 
 export const supportedLanguages = [
   { code: 'en', label: 'English' },
-  { code: 'es', label: 'Espanol' },
+  { code: 'es', label: 'Español' },
 ] as const;
 
 export type SupportedLanguage = typeof supportedLanguages[number]['code'];

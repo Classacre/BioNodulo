@@ -103,7 +103,7 @@ describe('RuntimeArtifactsPanel', () => {
 
     render(<RuntimeArtifactsPanel onClose={onClose} />);
 
-    expect(screen.getByText('Artefactos de ejecucion')).toBeInTheDocument();
+    expect(screen.getByText('Artefactos de ejecución')).toBeInTheDocument();
     expect(screen.getByText('2 puntos de control')).toBeInTheDocument();
     expect(screen.getByText('after_qc')).toBeInTheDocument();
     expect(screen.getByText('Review sample QC')).toBeInTheDocument();
@@ -395,7 +395,7 @@ describe('RuntimeArtifactsPanel', () => {
     render(<RuntimeArtifactsPanel onClose={onClose} />);
 
     expect(screen.getByText('Solo manifiesto')).toBeInTheDocument();
-    expect(screen.getAllByText('Reanudacion por ejecutor no disponible')).toHaveLength(2);
+    expect(screen.getAllByText('Reanudación por ejecutor no disponible')).toHaveLength(2);
   });
 
   it('labels pause requests when blocking pause is available', async () => {
@@ -471,8 +471,8 @@ describe('RuntimeArtifactsPanel', () => {
     render(<RuntimeArtifactsPanel onClose={onClose} />);
 
     expect(screen.getByText('Solo metadatos consultables')).toBeInTheDocument();
-    expect(screen.getByText('Envio de ejecuciones no disponible')).toBeInTheDocument();
-    expect(screen.getByText('No envia ejecuciones de flujo de trabajo')).toBeInTheDocument();
+    expect(screen.getByText('Envío de ejecuciones no disponible')).toBeInTheDocument();
+    expect(screen.getByText('No envía ejecuciones de flujo de trabajo')).toBeInTheDocument();
   });
 
   it('submits due workflow triggers and renders submission results', async () => {
@@ -520,7 +520,7 @@ describe('RuntimeArtifactsPanel', () => {
 
     render(<RuntimeArtifactsPanel onClose={onClose} />);
 
-    expect(screen.getByText('1 ejecucion de flujo de trabajo enviada')).toBeInTheDocument();
+    expect(screen.getByText('1 ejecución de flujo de trabajo enviada')).toBeInTheDocument();
     expect(screen.getByText('weekly-qc-run')).toBeInTheDocument();
     expect(screen.getByText('already_submitted')).toBeInTheDocument();
 
@@ -568,15 +568,15 @@ describe('RuntimeArtifactsPanel', () => {
 
     render(<RuntimeArtifactsPanel onClose={onClose} />);
 
-    expect(screen.getByText('Artefactos de ejecucion')).toBeInTheDocument();
+    expect(screen.getByText('Artefactos de ejecución')).toBeInTheDocument();
     expect(screen.getByText('Puntos de control')).toBeInTheDocument();
     expect(screen.getByText('0 puntos de control')).toBeInTheDocument();
-    expect(screen.getByText('Todavia no hay manifiesto de puntos de control.')).toBeInTheDocument();
+    expect(screen.getByText('Todavía no hay manifiesto de puntos de control.')).toBeInTheDocument();
     expect(screen.getByText('Solicitud de pausa')).toBeInTheDocument();
     expect(screen.getByText('1 · rechazado')).toBeInTheDocument();
     expect(screen.getByText('Activador de flujo de trabajo')).toBeInTheDocument();
     expect(screen.getByText('1 activador de flujo de trabajo')).toBeInTheDocument();
-    expect(screen.getByText('Ejecucion de activador de flujo de trabajo')).toBeInTheDocument();
+    expect(screen.getByText('Ejecución de activador de flujo de trabajo')).toBeInTheDocument();
     expect(screen.queryByText('pause request')).not.toBeInTheDocument();
     expect(screen.queryByText('workflow trigger run')).not.toBeInTheDocument();
     expect(screen.queryByText(/workflow/)).not.toBeInTheDocument();

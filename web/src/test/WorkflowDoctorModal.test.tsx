@@ -49,7 +49,7 @@ describe('WorkflowDoctorModal i18n', () => {
     expect(screen.getByRole('dialog', { name: 'Doctor de flujo de trabajo' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Doctor de workflow' })).not.toBeInTheDocument();
     expect(screen.getByText('1 info')).toBeInTheDocument();
-    expect(screen.getByText('El flujo de trabajo esta vacio')).toBeInTheDocument();
+    expect(screen.getByText('El flujo de trabajo está vacío')).toBeInTheDocument();
     expect(screen.queryByText('El workflow esta vacio')).not.toBeInTheDocument();
     expect(screen.getByText('Suelta una plantilla, arrastra un archivo desde el espacio de trabajo o abre la biblioteca de nodos para empezar.')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Cerrar' }).length).toBeGreaterThan(0);
@@ -81,7 +81,7 @@ describe('WorkflowDoctorModal i18n', () => {
 
     expect(screen.getByText('El flujo de trabajo se ve correcto')).toBeInTheDocument();
     expect(screen.queryByText('El workflow se ve correcto')).not.toBeInTheDocument();
-    expect(screen.getByText('No se encontraron incidencias. Todo esta conectado.')).toBeInTheDocument();
+    expect(screen.getByText('No se encontraron incidencias. Todo está conectado.')).toBeInTheDocument();
   });
 
   it('renders node diagnostics and jump action from the active locale', async () => {
@@ -125,7 +125,7 @@ describe('WorkflowDoctorModal i18n', () => {
     expect(screen.getByText('1 error')).toBeInTheDocument();
     expect(screen.getByText('2 advertencias')).toBeInTheDocument();
     expect(screen.getByText('1 info')).toBeInTheDocument();
-    expect(screen.getByText('Alinear reads: la entrada obligatoria "reads" no esta definida')).toBeInTheDocument();
+    expect(screen.getByText('Alinear reads: la entrada obligatoria "reads" no está definida')).toBeInTheDocument();
     expect(screen.getByText('Conecta una salida anterior o define un valor predeterminado en el editor del nodo.')).toBeInTheDocument();
     expect(screen.getByText('Alinear reads tiene salidas sin usar')).toBeInTheDocument();
     expect(screen.getByText('Conecta a un nodo posterior o elimina si es intencional.')).toBeInTheDocument();

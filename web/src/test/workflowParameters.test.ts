@@ -99,21 +99,21 @@ describe('workflow parameter run prompts', () => {
 
     await promptWorkflowRunParameters([{ name: 'threads', type: 'INT' }], prompt);
 
-    expect(prompt.mock.calls[0][0].title).toBe('Parametro del flujo de trabajo');
-    expect(prompt.mock.calls[0][0].title).not.toBe('Parametro del workflow');
+    expect(prompt.mock.calls[0][0].title).toBe('Parámetro del flujo de trabajo');
+    expect(prompt.mock.calls[0][0].title).not.toBe('Parámetro del workflow');
     expect(prompt.mock.calls[0][0].confirmLabel).toBe('Usar valor');
-    expect(prompt.mock.calls[0][0].cancelLabel).toBe('Cancelar ejecucion');
-    expect(i18n.t('parameters.integerRequired', { name: 'threads' })).toBe("El parametro 'threads' requiere un entero");
+    expect(prompt.mock.calls[0][0].cancelLabel).toBe('Cancelar ejecución');
+    expect(i18n.t('parameters.integerRequired', { name: 'threads' })).toBe("El parámetro 'threads' requiere un entero");
     expect(() => coerceWorkflowParameterInput(
       { name: 'threads', type: 'INT', required: true },
       '',
-    )).toThrow("El parametro 'threads' requiere un entero");
-    expect(i18n.t('parameters.booleanRequired', { name: 'dry_run' })).toBe("El parametro 'dry_run' requiere verdadero o falso");
+    )).toThrow("El parámetro 'threads' requiere un entero");
+    expect(i18n.t('parameters.booleanRequired', { name: 'dry_run' })).toBe("El parámetro 'dry_run' requiere verdadero o falso");
     expect(coerceWorkflowParameterInput({ name: 'dry_run', type: 'BOOLEAN' }, 'verdadero')).toBe(true);
     expect(coerceWorkflowParameterInput({ name: 'dry_run', type: 'BOOLEAN' }, 'falso')).toBe(false);
     expect(() => coerceWorkflowParameterInput(
       { name: 'dry_run', type: 'BOOLEAN', required: true },
       'maybe',
-    )).toThrow("El parametro 'dry_run' requiere verdadero o falso");
+    )).toThrow("El parámetro 'dry_run' requiere verdadero o falso");
   });
 });

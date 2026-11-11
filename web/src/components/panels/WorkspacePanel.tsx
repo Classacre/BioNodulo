@@ -113,7 +113,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
       logError('workspace.cloud.list', err);
       setCloudError(runtime
         ? 'Could not list cloud files. Reconnect the MCP host and retry.'
-        : t('workspace.cloudListError', { defaultValue: 'Could not list cloud files.' }));
+        : t('workspace.cloudListError'));
       setCloudFiles([]);
     }
     if (alive.current && generation === listGeneration.current) setCloudLoading(false);
@@ -197,7 +197,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     } catch (err) {
       if (!alive.current) return;
       logError('workspace.sendToCloud', err);
-      await alertDialog(t('workspace.sendToCloudError', { defaultValue: 'Could not send this file to the cloud.' }));
+      await alertDialog(t('workspace.sendToCloudError'));
     }
   }, [t, tab, loadCloudFiles, cloudAllowed]);
 
@@ -205,7 +205,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     if (file.type !== 'file' || !cloudAvailable || !cloudAllowed || !alive.current) return;
     e.preventDefault();
     setMenu({ x: e.clientX, y: e.clientY, items: [
-      { key: 'send', label: t('workspace.sendToCloud', { defaultValue: 'Send to cloud' }), icon: 'export', onClick: () => sendToCloud(file) },
+      { key: 'send', label: t('workspace.sendToCloud'), icon: 'export', onClick: () => sendToCloud(file) },
     ] });
   }, [cloudAvailable, cloudAllowed, t, sendToCloud]);
 
@@ -215,7 +215,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     setMenu({ x: e.clientX, y: e.clientY, items: file.verificationPending ? [
       { key: 'verify', label: 'Verify upload', icon: 'activity', onClick: () => { void verifyPendingUpload(file); } },
     ] : [
-      { key: 'download', label: t('workspace.download', { defaultValue: 'Download' }), icon: 'download', onClick: () => { void downloadCloudFile(file); } },
+      { key: 'download', label: t('workspace.download'), icon: 'download', onClick: () => { void downloadCloudFile(file); } },
     ] });
   }, [t, downloadCloudFile, verifyPendingUpload, cloudAllowed]);
 
@@ -242,7 +242,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     } catch (err) {
       logError('workspace.files.load', err);
       setFiles([]);
-      const message = t('workspace.listError', { defaultValue: 'Could not list workspace files.' });
+      const message = t('workspace.listError');
       const detail = err instanceof ApiError ? (err.body as { detail?: unknown } | null)?.detail : undefined;
       setFilesError(typeof detail === 'string' && detail.trim() ? `${message} ${detail.trim()}` : message);
     }
@@ -355,10 +355,10 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
         {cloudAvailable && !cloudOnly && (
           <div className="workspace-tabs" role="tablist">
             <button role="tab" aria-selected={tab === 'local'} className={`workspace-tab ${tab === 'local' ? 'active' : ''}`} onClick={() => setTab('local')}>
-              <Icon name="folder" size={13} /> {t('workspace.tabLocal', { defaultValue: 'Local' })}
+              <Icon name="folder" size={13} /> {t('workspace.tabLocal')}
             </button>
             <button role="tab" aria-selected={tab === 'cloud'} className={`workspace-tab ${tab === 'cloud' ? 'active' : ''}`} onClick={() => setTab('cloud')}>
-              <Icon name="server" size={13} /> {t('workspace.tabCloud', { defaultValue: 'Cloud' })}
+              <Icon name="server" size={13} /> {t('workspace.tabCloud')}
             </button>
           </div>
         )}
@@ -366,16 +366,16 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
         {tab === 'cloud' && cloudAvailable ? (
           <div className="workspace-cloud">
             <div className="workspace-cloud-toolbar">
-              <span className="workspace-cloud-hint">{t('workspace.cloudHint', { defaultValue: 'Right-click a file to download.' })}</span>
+              <span className="workspace-cloud-hint">{t('workspace.cloudHint')}</span>
               <input ref={uploadInputRef} type="file" multiple style={{ display: 'none' }} aria-label="Choose cloud files" onChange={e => { void uploadSelectedFiles(e.target.files); }} />
               <button className="btn btn-sm" disabled={uploading || !cloudAllowed} onClick={() => uploadInputRef.current?.click()}>{uploading ? 'Uploading…' : 'Upload'}</button>
-              <button className="btn btn-icon btn-sm" onClick={loadCloudFiles} title={t('common.refresh', { defaultValue: 'Refresh' })}><Icon name="activity" size={13} /></button>
+              <button className="btn btn-icon btn-sm" onClick={loadCloudFiles} title={t('common.refresh')}><Icon name="activity" size={13} /></button>
             </div>
             {cloudError && <div className="workspace-root-error">{cloudError}</div>}
             {cloudLoading ? (
               <div className="workspace-loading">{t('common.loading')}</div>
             ) : cloudFiles.length === 0 ? (
-              <div className="workspace-empty">{t('workspace.cloudEmpty', { defaultValue: 'No cloud files yet.' })}</div>
+              <div className="workspace-empty">{t('workspace.cloudEmpty')}</div>
             ) : (
               <div className="workspace-file-list">
                 {cloudFiles.map(f => (
@@ -391,7 +391,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                       e.dataTransfer.setData('text/plain', f.key);
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
-                    title={f.verificationPending ? 'Upload needs verification; double-click to retry' : f.key.startsWith('uploads/') ? 'Drag onto the canvas to use as an input file; double-click to download' : t('workspace.download', { defaultValue: 'Download' })}
+                    title={f.verificationPending ? 'Upload needs verification; double-click to retry' : f.key.startsWith('uploads/') ? 'Drag onto the canvas to use as an input file; double-click to download' : t('workspace.download')}
                   >
                     <span className="workspace-file-icon">☁️</span>
                     <span className="workspace-file-name">{f.name}</span>
@@ -409,7 +409,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
           <div className="workspace-root-label">{t('workspace.rootLabel')}</div>
           <div className="workspace-root-row">
             <span className="workspace-root-path" title={rootPath}>{rootPath}</span>
-            <button className="btn btn-icon btn-sm" onClick={handleRefresh} title={t('common.refresh', { defaultValue: 'Refresh' })} aria-label={t('common.refresh', { defaultValue: 'Refresh' })}>
+            <button className="btn btn-icon btn-sm" onClick={handleRefresh} title={t('common.refresh')} aria-label={t('common.refresh')}>
               <Icon name="activity" size={13} />
             </button>
             {onOpenSettings && (
@@ -448,7 +448,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
           <div className="workspace-root-error" role="alert">
             {filesError}
             <button className="btn btn-sm" onClick={() => loadFiles(path)}>
-              {t('common.retry', { defaultValue: 'Retry' })}
+              {t('common.retry')}
             </button>
           </div>
         ) : (

@@ -1,0 +1,8 @@
+{
+  "description": "Keys, or key prefixes ending in a dot, that npm run lint:i18n:unused must treat as used although no source file names them. Prefixes of template-literal keys such as `console.status.${status}` are found automatically and do not belong here.",
+  "prefixes": [
+    "canvas.nodeErrorAria",
+    "canvas.nodeErrorDismissHint",
+    "canvas.nodeErrorTitle"
+  ]
+}
