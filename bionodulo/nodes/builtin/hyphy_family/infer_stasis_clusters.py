@@ -5,6 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
+from bionodulo.nodes.scripts import script_path
 
 class HyPhyInferStasisClustersNode(ToolsIUCCommandContract):
     """Identify regional footprints of extreme purifying selection from B-STILL results."""
@@ -38,7 +39,7 @@ class HyPhyInferStasisClustersNode(ToolsIUCCommandContract):
 
     @staticmethod
     def _default_script_path() -> str:
-        return str(Path(__file__).resolve().parents[1] / "scripts" / "infer_stasis_clusters.py")
+        return str(script_path("infer_stasis_clusters.py"))
 
     @classmethod
     def _script_path(cls, inputs: dict[str, Any]) -> str:

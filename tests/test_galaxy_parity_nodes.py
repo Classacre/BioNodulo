@@ -29969,6 +29969,7 @@ def test_hyphy_infer_stasis_clusters_renders_default_command_and_outputs(tmp_pat
     tokens = shlex.split(command)
     assert tokens[0] == "python3"
     assert tokens[1].endswith("infer_stasis_clusters.py")
+    assert Path(tokens[1]).is_file()
     assert tokens[2] == "bstill-in1.json"
     assert command.endswith(
         "--ebf 10.0 --permutations 10000 --alpha 0.05 --max-cluster 30 --merge 15 "
