@@ -10,7 +10,6 @@ separate `bionodulo-website` repository.
 | --- | --- |
 | `main.py` | Command-line options and Uvicorn startup |
 | `server.py` | FastAPI application, service lifecycle, routes and static frontend |
-| `lambda_handler.py` | AWS Lambda adapter |
 | `web/src/` | React/TypeScript editor, state and API clients |
 | `desktop/` | Tauri application and backend packaging |
 | `mcp/` | Separately packaged MCP server |

@@ -128,7 +128,7 @@ def test_two_upstream_descriptors_compile_discover_and_execute_through_api_queue
     for key, value in {
         "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0",
         "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
-        "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_DECLARATIVE_CATALOG": str(bundle),
+        "BIONODULO_DECLARATIVE_CATALOG": str(bundle),
         "BIONODULO_ALLOW_UNVERIFIED_CWL": "1", "LC_ALL": "C",
     }.items():
         monkeypatch.setenv(key, value)

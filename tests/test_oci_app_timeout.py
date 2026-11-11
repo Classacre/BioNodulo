@@ -55,7 +55,7 @@ def test_queue_timeout_removes_real_container(tmp_path: Path, monkeypatch) -> No
     for key, value in {
         "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0",
         "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
-        "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_DECLARATIVE_CATALOG": str(catalog),
+        "BIONODULO_DECLARATIVE_CATALOG": str(catalog),
         "BIONODULO_ALLOW_UNVERIFIED_CWL": "1", "BIONODULO_OCI_RUNTIME_CONFIG": str(runtime),
     }.items():
         monkeypatch.setenv(key, value)

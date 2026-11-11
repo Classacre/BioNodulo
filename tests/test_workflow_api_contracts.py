@@ -409,7 +409,6 @@ def test_hpc_configure_wires_normalized_backend_into_run_queue_executor(
     from server import create_app
 
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
-    monkeypatch.setenv("BIONODULO_EXECUTION_BACKEND", "local")
 
     with TestClient(create_app()) as client:
         executor = client.app.state.run_queue.executor

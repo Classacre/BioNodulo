@@ -41,7 +41,7 @@ matplotlib = ">=3.8"
 
 # -----------------------------------------------------------------------------
 # Server-only stack: the editor/API server, live collaboration, LLM
-# orchestration, auth, DB, and the ARQ queue. The cloud worker does NOT import
+# orchestration, auth and DB. The cloud worker does NOT import
 # any of these (verified §38) — it drives WorkflowExecutor directly.
 # -----------------------------------------------------------------------------
 [feature.server.pypi-dependencies]
@@ -60,11 +60,8 @@ casbin = ">=1.36.0"
 pycrdt-websocket = ">=0.16.1"
 pycrdt-store = ">=0.1.4"
 sqlalchemy = ">=2.0.0"
-alembic = ">=1.13.0"
 fastapi-users = ">=15.0.0"
-langgraph = ">=1.0.0"
 litellm = ">=1.60.0"
-arq = ">=0.28.0"
 redis = ">=5.0.0"
 
 # Development dependencies
