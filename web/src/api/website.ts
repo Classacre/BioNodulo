@@ -9,6 +9,7 @@ import type { CloudRunContext, Workflow } from '../types';
 import { parseCloudRunContext } from '../utils/cloudRunStatus';
 import { getToken } from '../collab/authStorage';
 import { getMcpRuntime } from '../mcp/runtime';
+import { sendWithAuthRetry } from './client';
 
 const WEBSITE_API_BASE = (import.meta.env.VITE_WEBSITE_API_BASE || '/api').replace(/\/+$/, '');
 
@@ -97,11 +98,19 @@ export interface WorkflowRow {
   updatedAt?: string;
 }
 
+/** A website API failure that keeps the HTTP status (for example 404 for a deleted row). */
+export class WebsiteApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'WebsiteApiError';
+  }
+}
+
 export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await websiteRequest(path, init);
   const body = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
   if (!res.ok || !body?.success) {
-    throw new Error(body?.error || `Website API ${path} failed (${res.status})`);
+    throw new WebsiteApiError(body?.error || `Website API ${path} failed (${res.status})`, res.status);
   }
   return body.data as T;
 }
@@ -109,7 +118,12 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<T> 
 /** The same cloud APIs, through the host bridge when embedded. */
 async function websiteRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const mcp = getMcpRuntime();
-  return mcp ? mcp.request('website', path, init) : fetch(`${apiBase()}${path}`, websiteInit(init));
+  if (mcp) return mcp.request('website', path, init);
+  const url = `${apiBase()}${path}`;
+  // The desktop app authenticates with a short-lived bearer token that can
+  // lapse between refreshes; the cloud editor uses its session cookie.
+  if (isCrossOrigin()) return sendWithAuthRetry(() => fetch(url, websiteInit(init)));
+  return fetch(url, websiteInit(init));
 }
 
 /** Raw bytes from the authenticated, bounded, checksum-verifying preview proxy. */
