@@ -3,11 +3,8 @@ import type { HostStatus, ResolveReport, Workflow } from '../../types';
 import HostPrerequisitesBanner from './HostPrerequisitesBanner';
 import MissingDependenciesBanner from './MissingDependenciesBanner';
 
-/** Which banner content the user dismissed, by content key, across reloads. */
+/** Which host banner content the user dismissed, by content key, across reloads. */
 export const BANNER_DISMISSED_KEY = 'bionodulo.banner.dismissed.v1';
-
-type BannerKind = 'host' | 'deps';
-type DismissedBanners = Partial<Record<BannerKind, string>>;
 
 function sortedNames(names: Iterable<string>): string {
   return Array.from(new Set(names)).sort().join(',');
@@ -29,33 +26,39 @@ export function depsBannerKey(report: ResolveReport): string {
   ].join('|');
 }
 
-function readDismissed(): DismissedBanners {
+function readHostDismissed(): string | null {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(BANNER_DISMISSED_KEY) ?? '{}');
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: DismissedBanners = {};
-    for (const kind of ['host', 'deps'] as const) {
-      const value = (parsed as Record<string, unknown>)[kind];
-      if (typeof value === 'string') out[kind] = value;
-    }
-    return out;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const value = (parsed as Record<string, unknown>).host;
+    return typeof value === 'string' ? value : null;
   } catch {
-    return {};
+    return null;
   }
 }
 
-function writeDismissed(next: DismissedBanners): void {
+function writeHostDismissed(key: string): void {
   try {
-    localStorage.setItem(BANNER_DISMISSED_KEY, JSON.stringify(next));
+    localStorage.setItem(BANNER_DISMISSED_KEY, JSON.stringify({ host: key }));
   } catch {
     /* storage unavailable: the dismissal lasts for this session only */
   }
 }
 
+function withoutKey(map: Record<string, string>, key: string): Record<string, string> {
+  if (!(key in map)) return map;
+  const next = { ...map };
+  delete next[key];
+  return next;
+}
+
 interface BannerStackProps {
   /** Host status to report, or null when the host banner does not apply. */
   hostStatus: HostStatus | null;
-  /** Dependency report to report, or null when the dependency banner does not apply. */
+  /**
+   * The open workflow's latest dependency report, with or without issues, or
+   * null when there is none or the dependency banner does not apply.
+   */
   resolveReport: ResolveReport | null;
   workflow: Workflow;
   onOpenConsole: () => void;
@@ -66,25 +69,42 @@ interface BannerStackProps {
 /**
  * The one slot for canvas banners: a column at the top of the visible canvas,
  * between the docked side panels, so two banners never share pixels and none
- * covers a panel. A dismissed banner stays hidden until what it reports
- * changes.
+ * covers a panel. A dismissed host banner stays hidden, across reloads, until
+ * the missing tools change. A dismissed dependency banner stays hidden only
+ * for that workflow and that problem, and only until the page reloads: it
+ * comes back in another workflow, when the problem changes, and when the
+ * problem clears and returns.
  */
 export default function BannerStack({
   hostStatus, resolveReport, workflow, onOpenConsole, onRecheckHost, onResolve,
 }: BannerStackProps) {
-  const [dismissed, setDismissed] = useState<DismissedBanners>(readDismissed);
-  const dismiss = useCallback((kind: BannerKind, key: string) => {
-    setDismissed(prev => {
-      const next = { ...prev, [kind]: key };
-      writeDismissed(next);
-      return next;
-    });
+  const [hostDismissed, setHostDismissed] = useState<string | null>(readHostDismissed);
+  const dismissHost = useCallback((key: string) => {
+    setHostDismissed(key);
+    writeHostDismissed(key);
   }, []);
 
+  // Dependency dismissals: workflow id -> the content key that was dismissed.
+  const [depsDismissed, setDepsDismissed] = useState<Record<string, string>>({});
+  const workflowKey = workflow.id ?? '';
+  // A new report without issues, or a workflow with no nodes left, means the
+  // problem is gone for this workflow, so its next occurrence shows again. Only
+  // a new report counts: right after a tab switch the previous tab's report is
+  // still here for one render.
+  const [seenReport, setSeenReport] = useState(resolveReport);
+  if (resolveReport !== seenReport) {
+    setSeenReport(resolveReport);
+    if (resolveReport && !resolveReport.has_issues) setDepsDismissed(prev => withoutKey(prev, workflowKey));
+  }
+  if (workflow.nodes.length === 0 && workflowKey in depsDismissed) {
+    setDepsDismissed(prev => withoutKey(prev, workflowKey));
+  }
+
   const hostKey = hostStatus ? hostBannerKey(hostStatus) : null;
-  const depsKey = resolveReport ? depsBannerKey(resolveReport) : null;
-  const showHost = hostStatus && hostKey !== null && dismissed.host !== hostKey;
-  const showDeps = resolveReport && depsKey !== null && dismissed.deps !== depsKey;
+  const depsReport = resolveReport?.has_issues ? resolveReport : null;
+  const depsKey = depsReport ? depsBannerKey(depsReport) : null;
+  const showHost = hostStatus && hostKey !== null && hostDismissed !== hostKey;
+  const showDeps = depsReport && depsKey !== null && depsDismissed[workflowKey] !== depsKey;
   if (!showHost && !showDeps) return null;
 
   return (
@@ -92,16 +112,16 @@ export default function BannerStack({
       {showHost && (
         <HostPrerequisitesBanner
           status={hostStatus}
-          onDismiss={() => dismiss('host', hostKey)}
+          onDismiss={() => dismissHost(hostKey)}
           onOpenConsole={onOpenConsole}
           onRecheck={onRecheckHost}
         />
       )}
       {showDeps && (
         <MissingDependenciesBanner
-          report={resolveReport}
+          report={depsReport}
           workflow={workflow}
-          onDismiss={() => dismiss('deps', depsKey)}
+          onDismiss={() => setDepsDismissed(prev => ({ ...prev, [workflowKey]: depsKey }))}
           onOpenConsole={onOpenConsole}
           onResolve={onResolve}
         />

@@ -1,9 +1,15 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import * as decoding from 'lib0/decoding';
+import * as encoding from 'lib0/encoding';
+import * as syncProtocol from 'y-protocols/sync';
+import * as Y from 'yjs';
 import { catalog, expect, test } from '../fixtures';
 import { expectInside, expectNoOverlap, expectTextNotClipped, look } from './look';
 
 const PKG = 'UX-02';
+// Later fixes to the same behaviour, shot into their own folder.
+const FOLLOW_UP = 'CP-06';
 
 // A few real node types, so a search for "string" or "sleep" has one obvious
 // top hit whatever the ranking of the full catalogue does.
@@ -70,6 +76,41 @@ async function addFromLibrary(page: Page, query: string) {
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
   await expect(searchNodes(page)).toHaveCount(0);
+}
+
+const hostedEditorConfig = {
+  cloudMode: false,
+  editorMode: true,
+  user: { id: 'u1', name: 'Cloud User', email: 'cloud@example.com' },
+  team: { id: 't1', name: 'Team' },
+  plan: 'free',
+  credits: { remaining: 100, total: 500 },
+  accountUrl: null,
+  clerkPublishableKey: null,
+};
+
+const replaceDialog = (page: Page) => page.getByRole('dialog', { name: 'Replace the open workflow?' });
+
+/**
+ * A collaboration server for one room that already holds `nodes`: it answers
+ * the editor's y-websocket sync request with the whole document, the way the
+ * room hands a shared workflow to a peer who joins.
+ */
+async function serveCollabRoom(page: Page, nodes: Array<{ id: string; type: string; position: [number, number] }>) {
+  const room = new Y.Doc();
+  room.getMap('meta').set('name', 'Shared QC');
+  for (const node of nodes) room.getMap('nodes').set(node.id, { ...node, params: {} });
+  await page.routeWebSocket(url => url.pathname.startsWith('/ws/collab'), ws => {
+    ws.onMessage(message => {
+      if (typeof message === 'string') return;
+      const decoder = decoding.createDecoder(new Uint8Array(message));
+      if (decoding.readVarUint(decoder) !== 0) return; // awareness: nobody else is here
+      const reply = encoding.createEncoder();
+      encoding.writeVarUint(reply, 0);
+      syncProtocol.readSyncMessage(decoder, reply, room, null);
+      if (encoding.length(reply) > 1) ws.send(Buffer.from(encoding.toUint8Array(reply)));
+    });
+  });
 }
 
 test.describe('the editor does not lie or jump', () => {
@@ -292,6 +333,140 @@ test.describe('the editor does not lie or jump', () => {
     await expect(page.locator('.banner-stack')).toHaveCount(1, { timeout: 15_000 });
     await expect(banners).toHaveCount(1);
     await expect(banners.first()).toContainText('Missing dependencies');
+  });
+
+  test('joining a room from an empty tab frames the shared workflow once it arrives', async ({ context, editorHost, page }) => {
+    // Far from the origin on both sides: at 100 % with the origin top left, neither is on screen.
+    await serveCollabRoom(page, [
+      { id: 'left', type: 'string_primitive', position: [-1600, -900] },
+      { id: 'right', type: 'sleep', position: [2600, 1500] },
+    ]);
+    await context.addInitScript(() => {
+      localStorage.setItem('bionodulo.settings', JSON.stringify({
+        'bionodulo.getting_started.dismissed': true,
+        'bionodulo.getting_started.show_on_startup': false,
+        'bionodulo.collab.enabled': true,
+      }));
+      // A local session token: a JWT payload without expiry, checked against /auth/me below.
+      localStorage.setItem('bionodulo_auth_token', `e30.${btoa(JSON.stringify({ sub: 'guest-1' }))}.sig`);
+    });
+    editorHost.api({
+      '/object_info': smallCatalog,
+      '/auth/me': { user_id: 'guest-1', name: 'Guest' },
+      '/collab/rooms/join': { workflow_id: 'room-qc-1', role: 'editor' },
+    });
+    await editorHost.open('/?workflow=room-qc-1&invite=invite-1');
+
+    const nodes = page.locator('.react-flow__node');
+    await expect(nodes).toHaveCount(2, { timeout: 15_000 });
+    const pane = page.locator('.react-flow__pane');
+    await expect(async () => {
+      for (const id of ['left', 'right']) await expectInside(page.locator(`.react-flow__node[data-id="${id}"]`), pane);
+    }).toPass({ timeout: 5_000 });
+    expect(await zoomOf(page)).toBeLessThanOrEqual(1);
+    await look(page, FOLLOW_UP, 'collab-join-framed');
+  });
+
+  test('in the hosted editor a template asks before it replaces a workflow with nodes', async ({ editorHost, page }) => {
+    editorHost.api({
+      '/config': hostedEditorConfig,
+      '/me': { id: 'u1', name: 'Cloud User', email: 'cloud@example.com', team: { id: 't1', name: 'Team' } },
+      '/object_info': smallCatalog,
+      '/workflow_templates': templateList,
+      '/workflow_templates/fastq_qc_pipeline.json': fastqTemplate,
+    });
+    await editorHost.open();
+    await addFromLibrary(page, 'string');
+    const nodes = page.locator('.react-flow__node');
+    await expect(nodes).toHaveCount(1);
+
+    await page.keyboard.press('Control+3');
+    const gallery = page.getByRole('dialog', { name: 'Templates' });
+    const search = gallery.getByRole('textbox', { name: 'Search templates' });
+    await expect(search).toBeFocused();
+    await page.keyboard.type('fastq qc');
+    await page.keyboard.press('Enter');
+
+    const confirm = replaceDialog(page);
+    await expect(confirm).toBeVisible();
+    await expect(confirm).toContainText('Loading "FASTQ QC Pipeline" replaces');
+    await expect(confirm).toContainText('saves over it in your cloud workspace');
+    const cancel = confirm.getByRole('button', { name: 'Cancel' });
+    const replace = confirm.getByRole('button', { name: 'Replace workflow' });
+    await expect(cancel).toBeFocused();
+    for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 700 }]) {
+      await page.setViewportSize(size);
+      await expectInside(cancel, confirm);
+      await expectInside(replace, confirm);
+      await expectNoOverlap(cancel, replace);
+      await expectTextNotClipped(replace);
+      const [a, b] = [(await cancel.boundingBox())!, (await replace.boundingBox())!];
+      expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(1);
+    }
+    await look(page, FOLLOW_UP, 'template-replace-confirm');
+
+    // Enter again lands on Cancel: nothing is replaced and the gallery stays open.
+    await page.keyboard.press('Enter');
+    await expect(confirm).toHaveCount(0);
+    await expect(gallery).toBeVisible();
+    await expect(search).toBeFocused();
+    await expect(nodes).toHaveCount(1);
+
+    await gallery.locator('.template-card').first().click();
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: 'Replace workflow' }).click();
+    await expect(gallery).toHaveCount(0);
+    await expect(nodes).toHaveCount(fastqTemplate.nodes.length);
+  });
+
+  test('in the hosted editor a template loads at once into an empty workflow', async ({ editorHost, page }) => {
+    editorHost.api({
+      '/config': hostedEditorConfig,
+      '/me': { id: 'u1', name: 'Cloud User', email: 'cloud@example.com', team: { id: 't1', name: 'Team' } },
+      '/workflow_templates': templateList,
+      '/workflow_templates/fastq_qc_pipeline.json': fastqTemplate,
+    });
+    await editorHost.open();
+    await page.keyboard.press('Control+3');
+    const gallery = page.getByRole('dialog', { name: 'Templates' });
+    await expect(gallery.getByText('Variant Calling')).toBeVisible();
+    await page.keyboard.type('fastq qc');
+    await page.keyboard.press('Enter');
+    await expect(gallery).toHaveCount(0);
+    await expect(replaceDialog(page)).toHaveCount(0);
+    await expect(page.locator('.react-flow__node')).toHaveCount(fastqTemplate.nodes.length);
+  });
+
+  test('a dismissed dependency banner comes back in the next workflow', async ({ editorHost, page }) => {
+    editorHost.api({
+      '/object_info': smallCatalog,
+      '/manager/resolve': resolveWithIssues,
+      '/workflow_templates': templateList,
+      '/workflow_templates/fastq_qc_pipeline.json': fastqTemplate,
+    });
+    await editorHost.open();
+    await page.keyboard.press('Control+3');
+    await page.getByRole('dialog', { name: 'Templates' }).locator('.template-card').first().click();
+    const banner = page.locator('.banner-stack .dep-banner');
+    await expect(banner).toHaveCount(1, { timeout: 15_000 });
+    await banner.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(banner).toHaveCount(0);
+
+    // Workflow B reports the same missing tool in the same environment.
+    await page.getByRole('button', { name: 'New workflow tab' }).click();
+    await addFromLibrary(page, 'string');
+    await expect(banner).toHaveCount(1, { timeout: 15_000 });
+    await expect(banner).toContainText('Missing dependencies');
+    await expectInside(banner, page.locator('.main-canvas'));
+    await look(page, FOLLOW_UP, 'banner-after-switching-workflow');
+
+    // Back in A the dismissal still holds once A has been checked again, and none of it was stored.
+    await page.locator('.workflow-tabs .wf-tab', { hasText: 'FASTQ QC Pipeline' }).click();
+    await expect(page.locator('.react-flow__node')).toHaveCount(fastqTemplate.nodes.length);
+    await page.waitForTimeout(2_600);
+    await expect(banner).toHaveCount(0);
+    const stored = await page.evaluate(() => localStorage.getItem('bionodulo.banner.dismissed.v1'));
+    expect(stored ?? '').not.toContain('deps');
   });
 
   test('the PNG export downloads a real PNG after "JSON only" is ticked and unticked', async ({ editorHost, page }) => {
