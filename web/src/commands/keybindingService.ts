@@ -1,0 +1,101 @@
+import { eventKeybindingForms, getKeybindingsSnapshot, type KeybindingRecord } from '../state/keybindings';
+import { hasOpenOverlay } from '../state/overlays';
+import { getCommandContext } from './context';
+import { executeCommand, getCommand, isCommandVisible } from './registry';
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  return tag === 'input'
+    || tag === 'textarea'
+    || tag === 'select'
+    || target.isContentEditable
+    || target.closest('[contenteditable="true"]') !== null;
+}
+
+let indexedSnapshot: KeybindingRecord[] | null = null;
+let index = new Map<string, string[]>();
+
+// binding -> command ids. When two commands share a binding, the one the user
+// bound by hand comes first: they asked for that key to do that.
+function bindingIndex(): Map<string, string[]> {
+  const records = getKeybindingsSnapshot();
+  if (records === indexedSnapshot) return index;
+  const chosen = new Map<string, string[]>();
+  const defaults = new Map<string, string[]>();
+  for (const record of records) {
+    const target = record.binding && record.binding !== record.defaultBinding ? chosen : defaults;
+    for (const binding of record.bindings) {
+      const ids = target.get(binding);
+      if (ids) ids.push(record.id);
+      else target.set(binding, [record.id]);
+    }
+  }
+  for (const [binding, ids] of defaults) {
+    const first = chosen.get(binding);
+    if (first) first.push(...ids);
+    else chosen.set(binding, ids);
+  }
+  indexedSnapshot = records;
+  index = chosen;
+  return index;
+}
+
+/**
+ * The command a key press should run, or null. A binding is skipped, and the
+ * key left to the browser, when its command is hidden in this context, when a
+ * text field has focus (unless the command opted in), or when its scope does
+ * not match: modal bindings need an open overlay, everything else needs none,
+ * so a shortcut never acts on the editor underneath a dialog.
+ */
+function resolveCommand(event: KeyboardEvent): string | null {
+  const ctx = getCommandContext();
+  if (!ctx) return null;
+  const bindings = bindingIndex();
+  let editable: boolean | undefined;
+  let overlayOpen: boolean | undefined;
+  for (const form of eventKeybindingForms(event)) {
+    for (const id of bindings.get(form) ?? []) {
+      const command = getCommand(id);
+      if (!command || !isCommandVisible(command, ctx)) continue;
+      if (!command.allowInInputs) {
+        editable ??= isEditableTarget(event.target);
+        if (editable) continue;
+      }
+      overlayOpen ??= hasOpenOverlay();
+      if ((command.scope === 'modal') !== overlayOpen) continue;
+      return id;
+    }
+  }
+  return null;
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  const id = resolveCommand(event);
+  if (!id) return;
+  // The key belongs to the command from here on, also when it is disabled or
+  // ignoring auto-repeat: Ctrl+R must not reload the page mid-run.
+  event.preventDefault();
+  if (event.repeat && getCommand(id)?.allowRepeat === false) return;
+  void executeCommand(id);
+}
+
+let users = 0;
+
+/**
+ * Start dispatching key presses to commands. There is one listener on the
+ * window no matter how many callers start the service; it is removed when the
+ * last one stops.
+ */
+export function startKeybindingService(): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  if (users === 0) window.addEventListener('keydown', onKeyDown);
+  users += 1;
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    users -= 1;
+    if (users === 0) window.removeEventListener('keydown', onKeyDown);
+  };
+}

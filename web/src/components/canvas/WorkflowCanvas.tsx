@@ -55,6 +55,7 @@ import {
 import { NODE_HEADER_H, isInteractiveWidgetSpec, isInlineFileValueSpec, getPromotableParamKeys } from '../../utils/nodeLayout';
 import { dagreLayout } from '../../utils/dagreLayout';
 import { useSettings } from '../../hooks/settings';
+import { useCommand } from '../../commands/useCommand';
 import { promptDialog } from '../ui';
 import { logError } from '../../state/logging';
 import { getResolvedPaletteMode } from '../../state/palettes';
@@ -113,20 +114,6 @@ const MINIMAP_NODE_COLOR = (n: RFNode) => {
   const d = n.data as { g?: { color?: string }; color?: string } | undefined;
   return d?.g?.color ?? d?.color ?? '#64748b';
 };
-
-// Fire an action once on the RISING edge of a React Flow useKeyPress combo (i.e.
-// on the initial press, not repeatedly while the key is held). Keeps the latest
-// action in a ref so the effect only re-runs when the key state flips.
-function useKeyPressAction(keyCode: string[], action: () => void) {
-  const pressed = useKeyPress(keyCode, { preventDefault: true });
-  const actionRef = useRef(action);
-  actionRef.current = action;
-  const wasPressed = useRef(false);
-  useEffect(() => {
-    if (pressed && !wasPressed.current) actionRef.current();
-    wasPressed.current = pressed;
-  }, [pressed]);
-}
 
 // React Flow's colorMode + the Background pattern, both driven off the app's
 // active palette (the .dark class / data-canvas-pattern attribute it writes on
@@ -331,6 +318,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const { t } = useTranslation();
   const tRef = useRef(t); tRef.current = t;
   const rf = useReactFlow();
+  // Running part of a workflow needs a local host, so the node toolbars offer
+  // it exactly where the command for it exists.
+  const canRunNodes = useCommand('workflow.runSelected').visible;
 
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
   const { getBool, getNumber, getString, set } = useSettings();
@@ -991,7 +981,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   // ---- On-node toolbar actions (native <NodeToolbar> in BioNode) ----
   const actions = useMemo<BioNodeActions>(() => ({
-    run: (id) => onExecuteSelected?.([pathRef.current.length > 0 ? pathRef.current[0] : id]),
+    run: canRunNodes
+      ? (id) => onExecuteSelected?.([pathRef.current.length > 0 ? pathRef.current[0] : id])
+      : undefined,
     rename: async (id) => {
       const wn = nodesRef.current.find(n => n.id === id);
       if (!wn) return;
@@ -1085,7 +1077,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       }
       onPushHistory();
     },
-  }), [onExecuteSelected, emitNodes, emitEdges, emitView, onPushHistory]);
+  }), [canRunNodes, onExecuteSelected, emitNodes, emitEdges, emitView, onPushHistory]);
 
   // ---- Imperative ref API used across App ----
   // React Flow queues a fit requested while no node is measured and runs it
@@ -1249,12 +1241,6 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     onPushHistory();
   }, [emitNodes, onPushHistory]);
 
-  // Native keyboard shortcuts via React Flow's useKeyPress; the rising-edge fire
-  // (once per press, not held) is handled by useKeyPressAction below.
-  // Cmd/Ctrl+G groups the selection; Cmd/Ctrl+Shift+G ungroups selected groups.
-  useKeyPressAction(['Meta+g', 'Control+g'], createGroupFromSelection);
-  useKeyPressAction(['Meta+Shift+g', 'Control+Shift+g'], ungroupSelection);
-
   // ---- Subgraph drill-down actions ----------------------------------------
   // Enter a subgraph node (double-click body, or node context menu). The nav
   // stack stores RAW inner ids; the canvas derives the namespaced view.
@@ -1283,11 +1269,11 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     jumpToDepth({ owner: workflowId, depth });
   }, [workflowId, rf, jumpToDepth]);
 
-  // Esc exits one level (unless a context menu is open — the menu owns Esc).
-  useKeyPressAction(['Escape'], () => {
+  // Exits one level (unless a context menu is open — the menu owns Esc).
+  const exitSubgraph = useCallback(() => {
     if (menu) return;
     jumpToNavDepth(pathRef.current.length - 1);
-  });
+  }, [menu, jumpToNavDepth]);
 
   // Restore the per-level viewport after the path or the workflow changes
   // (cached position when returning, a fit on first entry, 100 % at the origin
@@ -1351,8 +1337,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }, [emitRoot, onPushHistory]);
 
   useImperativeHandle(ref, () => ({
-    fitView, focusNode, setViewport, getViewport, getSelectedNodeIds, executeSelected, screenToFlowPosition, createGroupFromSelection, autoLayout,
-  }), [fitView, focusNode, setViewport, getViewport, getSelectedNodeIds, executeSelected, screenToFlowPosition, createGroupFromSelection, autoLayout]);
+    fitView, focusNode, setViewport, getViewport, getSelectedNodeIds, executeSelected, screenToFlowPosition, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout,
+  }), [fitView, focusNode, setViewport, getViewport, getSelectedNodeIds, executeSelected, screenToFlowPosition, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout]);
 
   // Build the right-click menu items lazily from the current target. Node items
   // toggle ui flags / collapse / comments; pane items act on the whole canvas.
@@ -1541,7 +1527,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         <NodeToolbar nodeId={selectedIds} isVisible={selectedIds.length > 1} position={Position.Top} className="bio-node-toolbar">
           <button type="button" title={t('canvas.group.create')} aria-label={t('canvas.group.create')} onClick={createGroupFromSelection}><span aria-hidden>▣</span></button>
           <button type="button" title={t('canvas.subgraphConvertSelection')} aria-label={t('canvas.subgraphConvertSelection')} onClick={convertSelection}><span aria-hidden>⧠</span></button>
-          <button type="button" title={t('canvas.menu.run')} aria-label={t('canvas.menu.run')} onClick={() => onExecuteSelected?.(pathRef.current.length > 0 ? [pathRef.current[0]] : selectedIds)}><span aria-hidden>▶</span></button>
+          {canRunNodes && (
+            <button type="button" title={t('canvas.menu.run')} aria-label={t('canvas.menu.run')} onClick={() => onExecuteSelected?.(pathRef.current.length > 0 ? [pathRef.current[0]] : selectedIds)}><span aria-hidden>▶</span></button>
+          )}
           <button type="button" className="danger" title={t('canvas.menu.delete')} aria-label={t('canvas.menu.delete')} onClick={deleteSelected}><span aria-hidden>✕</span></button>
         </NodeToolbar>
         {(helperLines.horizontal !== undefined || helperLines.vertical !== undefined) && (

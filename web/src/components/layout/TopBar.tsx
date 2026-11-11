@@ -3,7 +3,8 @@ import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
-import { useKeybindings } from '../../hooks/ui';
+import { CommandButton } from '../../commands/CommandButton';
+import { useCommand } from '../../commands/useCommand';
 import { batchCountAtom, isRunningAtom } from '../../state/runAtoms';
 import { showAIAtom, showBatchSheetAtom, showExportAtom } from '../../state/uiAtoms';
 
@@ -17,7 +18,6 @@ interface TopBarProps {
   onOpenAI?: () => void;
   validationValid: boolean;
   validationErrors: string[];
-  onRun: () => void;
   /** Disable Run (e.g. a read-only collaboration viewer). */
   runDisabled?: boolean;
   queueCount: number;
@@ -28,7 +28,6 @@ interface TopBarProps {
   resumeCheckpointLabel?: string | null;
   onOpenRuntimeArtifacts?: () => void;
   onResumeCheckpointClear?: () => void;
-  onToggleQueue: () => void;
   /**
    * Local mode only: submit the current workflow to BioNodulo Cloud instead of
    * running it on this machine. When the user isn't signed in the handler opens
@@ -80,12 +79,12 @@ const QUEUE_MODE_KEYS: Record<QueueMode, string> = {
 };
 
 export default function TopBar({
-  validationValid, validationErrors, onRun, runDisabled = false,
+  validationValid, validationErrors, runDisabled = false,
   queueCount,
   queueMode = 'manual', onQueueModeChange,
   dryRunPreview = false, onDryRunPreviewChange,
   resumeCheckpointLabel = null, onOpenRuntimeArtifacts, onResumeCheckpointClear,
-  onToggleQueue, onRunOnCloud, collabControls, cloudAccount = null,
+  onRunOnCloud, collabControls, cloudAccount = null,
   editorMode = false, onHostFullscreen, onOpenAI,
 }: TopBarProps) {
   const isRunning = useAtomValue(isRunningAtom);
@@ -94,10 +93,10 @@ export default function TopBar({
   const setShowAI = useSetAtom(showAIAtom);
   const setShowBatchSheet = useSetAtom(showBatchSheetAtom);
   const { t } = useTranslation();
-  const { getBinding } = useKeybindings();
-  const runShortcut = getBinding('workflow.run');
-  const exportShortcut = getBinding('workflow.export');
-  const aiShortcut = getBinding('ai.open');
+  const runCommand = useCommand('workflow.run');
+  const runShortcut = runCommand.shortcut;
+  const exportShortcut = useCommand('workflow.export').shortcut;
+  const aiShortcut = useCommand('ai.open').shortcut;
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
 
   // Split-button menu next to Run: queue mode radios + sheet action.
@@ -241,10 +240,10 @@ export default function TopBar({
       {collabControls}
 
       <div className="run-cluster">
-        <button className="btn btn-sm" onClick={onToggleQueue} title={t('topbar.showQueue')}>
+        <CommandButton commandId="runs.toggle" className="btn btn-sm" label={t('topbar.showQueue')}>
           {queueCount > 0 && <span className="pulse-dot" />}
           {t('topbar.queueCount', { count: queueCount })}
-        </button>
+        </CommandButton>
 
         {/* Split-button: primary Run on the left, chevron dropdown on the
             right (batch stepper + queue mode + sheet). The two halves share
@@ -254,7 +253,7 @@ export default function TopBar({
         <div className="run-split-button" ref={runMenuRef}>
           <button
             className="btn btn-primary btn-sm run-split-main"
-            onClick={onRun}
+            onClick={() => { void runCommand.run(); }}
             disabled={isRunning || runDisabled}
             title={withShortcut(isRunning ? t('topbar.running') : t('topbar.runWorkflow'), runShortcut)}
             aria-label={withShortcut(isRunning ? t('topbar.running') : t('topbar.runWorkflow'), runShortcut)}

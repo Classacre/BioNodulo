@@ -44,12 +44,68 @@ function persistRecentNodeIds(storageKey: string, ids: string[]): void {
   }
 }
 
+export interface NodeSearchIndex {
+  nodes: NodeMetadata[];
+  fuse: Fuse<NodeMetadata>;
+}
+
+/** The fuzzy index over a node catalogue, shared by every surface that searches nodes. */
+export function createNodeSearchIndex(objectInfo: ObjectInfo): NodeSearchIndex {
+  const nodes = Object.values(objectInfo).sort(nodeSort);
+  const fuse = new Fuse(nodes, {
+    includeScore: true,
+    ignoreLocation: true,
+    minMatchCharLength: 2,
+    threshold: 0.36,
+    keys: [
+      { name: 'display_name', weight: 0.34 },
+      { name: 'id', weight: 0.24 },
+      { name: 'search_aliases', weight: 0.18 },
+      { name: 'category', weight: 0.14 },
+      { name: 'description', weight: 0.08 },
+      { name: 'requires_external_tools', weight: 0.02 },
+    ],
+  });
+  return { nodes, fuse };
+}
+
+/**
+ * Ranked matches for a non-empty query, best first. `compatibleNodeIds` boosts
+ * nodes that accept a dangling link's type.
+ */
+export function searchNodes(
+  { fuse }: NodeSearchIndex,
+  query: string,
+  compatibleNodeIds: Set<string> | null = null,
+): NodeSearchResult[] {
+  const q = query.toLowerCase();
+  return fuse.search(query)
+    .map((result, rank) => {
+      const meta = result.item;
+      const name = meta.display_name.toLowerCase();
+      const id = meta.id.toLowerCase();
+      const exactBoost = name.startsWith(q) || id.startsWith(q) ? -0.08 : 0;
+      const containsBoost = name.includes(q) || id.includes(q) ? -0.03 : 0;
+      // Type-compat boost: Fuse uses lower-is-better, so we subtract.
+      // Tuned to 0.18 so a strong typed match outranks a weak string match
+      // (Fuse threshold is 0.36) without overpowering an exact-name hit.
+      const typeBoost = compatibleNodeIds?.has(meta.id) ? -0.18 : 0;
+      return {
+        meta,
+        rank,
+        score: Math.max(0, (result.score ?? 0) + exactBoost + containsBoost + typeBoost),
+      };
+    })
+    .sort((a, b) => a.score - b.score || a.meta.display_name.localeCompare(b.meta.display_name));
+}
+
 export function useNodeSearch(
   objectInfo: ObjectInfo,
   query: string,
   compatibleInputType?: string,
 ): NodeSearchResult[] {
-  const nodes = useMemo(() => Object.values(objectInfo).sort(nodeSort), [objectInfo]);
+  const index = useMemo(() => createNodeSearchIndex(objectInfo), [objectInfo]);
+  const { nodes } = index;
   const normalizedQuery = query.trim();
   const targetType = compatibleInputType?.toUpperCase();
 
@@ -71,21 +127,6 @@ export function useNodeSearch(
     return ids;
   }, [nodes, targetType]);
 
-  const fuse = useMemo(() => new Fuse(nodes, {
-    includeScore: true,
-    ignoreLocation: true,
-    minMatchCharLength: 2,
-    threshold: 0.36,
-    keys: [
-      { name: 'display_name', weight: 0.34 },
-      { name: 'id', weight: 0.24 },
-      { name: 'search_aliases', weight: 0.18 },
-      { name: 'category', weight: 0.14 },
-      { name: 'description', weight: 0.08 },
-      { name: 'requires_external_tools', weight: 0.02 },
-    ],
-  }), [nodes]);
-
   return useMemo(() => {
     // Empty-query path: when a compatible type is known, surface compatible
     // nodes first so the palette opens straight onto useful options.
@@ -106,26 +147,8 @@ export function useNodeSearch(
       return nodes.map((meta, rank) => ({ meta, rank, score: 0 }));
     }
 
-    const q = normalizedQuery.toLowerCase();
-    return fuse.search(normalizedQuery)
-      .map((result, rank) => {
-        const meta = result.item;
-        const name = meta.display_name.toLowerCase();
-        const id = meta.id.toLowerCase();
-        const exactBoost = name.startsWith(q) || id.startsWith(q) ? -0.08 : 0;
-        const containsBoost = name.includes(q) || id.includes(q) ? -0.03 : 0;
-        // Type-compat boost: Fuse uses lower-is-better, so we subtract.
-        // Tuned to 0.18 so a strong typed match outranks a weak string match
-        // (Fuse threshold is 0.36) without overpowering an exact-name hit.
-        const typeBoost = compatibleNodeIds?.has(meta.id) ? -0.18 : 0;
-        return {
-          meta,
-          rank,
-          score: Math.max(0, (result.score ?? 0) + exactBoost + containsBoost + typeBoost),
-        };
-      })
-      .sort((a, b) => a.score - b.score || a.meta.display_name.localeCompare(b.meta.display_name));
-  }, [fuse, nodes, normalizedQuery, compatibleNodeIds]);
+    return searchNodes(index, normalizedQuery, compatibleNodeIds);
+  }, [index, nodes, normalizedQuery, compatibleNodeIds]);
 }
 
 export function useRecentNodes(

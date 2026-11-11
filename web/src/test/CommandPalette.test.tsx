@@ -1,43 +1,247 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { registerPaletteProvider, type PaletteProvider } from '../commands/paletteProviders';
+import { registerCommands, type Command } from '../commands/registry';
+import { CommandPaletteHost } from '../components/ui/CommandPalette';
+import Icon from '../components/ui/Icon';
+import { setLanguage } from '../i18n';
+import {
+  COMMAND_GROUPS,
+  closeCommandPalette,
+  isCommandPaletteOpen,
+  openCommandPalette,
+} from '../state/commandPalette';
+import { setKeybinding } from '../state/keybindings';
+import type { RecentWorkflow } from '../state/recentWorkflows';
+import type { NodeMetadata, ObjectInfo } from '../types';
+import { installTestCommands, type TestCommands, type TestContext } from './helpers/commands';
+
+function catalog(count: number): ObjectInfo {
+  const nodes: ObjectInfo = {};
+  for (let index = 0; index < count; index += 1) {
+    const id = `sample_node_${index}`;
+    nodes[id] = { id, display_name: `Sample Node ${index}`, category: 'utility', description: '' } as NodeMetadata;
+  }
+  return nodes;
+}
+
+function search(query: string) {
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: query } });
+}
+
+function labelOf(option: HTMLElement): string {
+  return option.querySelector('.bn-ui-command-label')?.textContent ?? '';
+}
+
+function optionNames(): string[] {
+  return screen.getAllByRole('option').map(labelOf);
+}
+
+function option(label: string): HTMLElement {
+  const match = screen.getAllByRole('option').find(candidate => labelOf(candidate) === label);
+  if (!match) throw new Error(`no palette option "${label}"`);
+  return match;
+}
+
+function iconMarkup(name: string): string {
+  const { container, unmount } = render(<Icon name={name} size={15} />);
+  const markup = container.innerHTML;
+  unmount();
+  return markup;
+}
 
 describe('CommandPalette', () => {
+  let commands: TestCommands;
+  const disposers: Array<() => void> = [];
+
+  function open(context: TestContext = {}) {
+    commands = installTestCommands(context);
+    render(<CommandPaletteHost />);
+    act(() => openCommandPalette());
+  }
+
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
+  afterEach(() => {
+    closeCommandPalette();
+    disposers.splice(0).forEach(dispose => dispose());
+    commands?.dispose();
+  });
+
   it('renders command palette group headings from locale keys while keeping canonical groups searchable', async () => {
-    const { CommandPalette } = await import('../components/ui/CommandPalette');
-    const { setLanguage } = await import('../i18n');
-
     await setLanguage('es');
-
-    render(
-      <CommandPalette
-        open
-        onOpenChange={() => undefined}
-        items={[
-          {
-            id: 'palette.clinical',
-            label: 'Usar paleta Clinical',
-            description: 'Tema clínico de alto contraste para estación de trabajo.',
-            group: 'Appearance',
-            groupLabelKey: 'commandPalette.groups.appearance',
-            onSelect: () => undefined,
-          },
-        ]}
-      />,
-    );
+    open();
 
     expect(screen.getByRole('textbox', { name: 'Buscar comandos' })).toHaveAttribute(
       'placeholder',
       'Buscar comandos...',
     );
-    expect(screen.getByText('Apariencia')).toBeInTheDocument();
+    expect(screen.getByText('Apariencia')).toHaveClass('bn-ui-command-group');
     expect(screen.queryByText('Appearance')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Apariencia' } });
+    search('Apariencia');
+    const localized = optionNames();
+    expect(localized.length).toBeGreaterThan(0);
+    expect(localized.every(name => name.startsWith('Usar paleta '))).toBe(true);
 
-    expect(screen.getByRole('option', { name: /Usar paleta Clinical/ })).toBeInTheDocument();
+    search('Appearance');
+    expect(optionNames()).toEqual(localized);
+  });
+
+  it('does no command work while it is closed', () => {
+    commands = installTestCommands();
+    const when = vi.fn(() => true);
+    const provider: PaletteProvider = { id: 'test.rows', groupKey: 'commandPalette.groups.tools', search: vi.fn(() => []) };
+    const probe: Command = { id: 'test.probe', titleKey: 'common.close', group: COMMAND_GROUPS.Tools, when, run: () => undefined };
+
+    render(<CommandPaletteHost />);
+    disposers.push(registerCommands([probe]), registerPaletteProvider(provider));
+    act(() => commands.setContext({ focusMode: true }));
+    act(() => setKeybinding('workflow.run', 'Alt+R'));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(when).not.toHaveBeenCalled();
+    expect(provider.search).not.toHaveBeenCalled();
+    expect(commands.services.nodeCatalog).not.toHaveBeenCalled();
+    expect(commands.services.recentWorkflows).not.toHaveBeenCalled();
+
+    act(() => openCommandPalette());
+
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
+    expect(when).toHaveBeenCalled();
+    expect(provider.search).toHaveBeenCalled();
+  });
+
+  it('lists commands only until the user types, then at most 100 nodes', () => {
+    open({ services: { nodeCatalog: () => catalog(150) } });
+
+    expect(optionNames().some(name => name.startsWith('Add '))).toBe(false);
+    expect(screen.queryByText('Add Node')).not.toBeInTheDocument();
+    expect(optionNames()).toContain('Run workflow');
+
+    search('sample node');
+
+    expect(screen.getByText('Add Node')).toHaveClass('bn-ui-command-group');
+    expect(optionNames().filter(name => name.startsWith('Add Sample Node '))).toHaveLength(100);
+  });
+
+  it('adds the chosen node and closes', () => {
+    const nodes = catalog(150);
+    open({ services: { nodeCatalog: () => nodes } });
+
+    search('Sample Node 42');
+    fireEvent.click(option('Add Sample Node 42'));
+
+    expect(commands.services.addNode).toHaveBeenCalledExactlyOnceWith(nodes.sample_node_42);
+    expect(isCommandPaletteOpen()).toBe(false);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('finds a node by a search alias', () => {
+    const nodes = catalog(60);
+    nodes.llm_prompt = {
+      id: 'llm_prompt', display_name: 'LLM Prompt', category: 'ai', description: 'Run a prompt.',
+      search_aliases: ['language model'],
+    } as NodeMetadata;
+    open({ services: { nodeCatalog: () => nodes } });
+
+    search('language model');
+
+    expect(optionNames()).toContain('Add LLM Prompt');
+  });
+
+  it('shows the binding in effect next to a command', () => {
+    open();
+    const shortcut = () => option('Run workflow').querySelector('.bn-ui-kbd-list');
+
+    expect(shortcut()).toHaveAccessibleName('Ctrl+R');
+
+    act(() => setKeybinding('workflow.run', 'Alt+Shift+R'));
+    expect(shortcut()).toHaveAccessibleName('Alt+Shift+R');
+
+    act(() => setKeybinding('workflow.run', ''));
+    expect(shortcut()).toBeNull();
+  });
+
+  it('runs the selected command and closes', () => {
+    open();
+
+    search('toggle console');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+
+    expect(commands.services.toggleConsole).toHaveBeenCalledOnce();
+    expect(commands.services.toggleRunsDrawer).not.toHaveBeenCalled();
+    expect(isCommandPaletteOpen()).toBe(false);
+  });
+
+  it('keeps the console and the runs drawer apart', () => {
+    open();
+
+    search('runs drawer');
+    expect(optionNames()).toEqual(['Toggle runs drawer']);
+    fireEvent.click(option('Toggle runs drawer'));
+
+    expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
+    expect(commands.services.toggleConsole).not.toHaveBeenCalled();
+  });
+
+  it('matches a command by its keywords and marks a checked one', () => {
+    const check = iconMarkup('check');
+    open();
+    const icon = () => option('Toggle focus mode').querySelector('[aria-hidden="true"]')?.innerHTML;
+
+    search('exit focus mode');
+    expect(optionNames()).toEqual(['Toggle focus mode']);
+    expect(icon()).not.toBe(check);
+
+    act(() => commands.setContext({ focusMode: true }));
+    expect(icon()).toBe(check);
+  });
+
+  it('leaves commands that are not palette entries out', () => {
+    open();
+
+    expect(optionNames()).not.toContain('Open command palette');
+    expect(optionNames()).not.toContain('Exit subgraph');
+    expect(optionNames()).not.toContain('Redo alternate');
+  });
+
+  it('has no host-only command in the cloud editor', () => {
+    open();
+    const hostOnly = [
+      'Run selected nodes',
+      'Open environments',
+      'Open runtime artifacts',
+      'Toggle execution cache',
+      'Clear execution cache',
+      'Clear pending queue',
+    ];
+    expect(optionNames()).toEqual(expect.arrayContaining(hostOnly));
+
+    act(() => commands.setContext({ editorMode: true }));
+
+    const names = optionNames();
+    for (const title of hostOnly) expect(names).not.toContain(title);
+    expect(names).toContain('Run workflow');
+  });
+
+  it('lists recent workflows with the workflow commands and opens the chosen one', () => {
+    const recent: RecentWorkflow[] = [
+      { id: 'r1', name: 'Variant calling', source: 'template', openedAt: 2, filename: 'variant_calling.json' },
+      { id: 'r2', name: 'RNA-seq', source: 'template', openedAt: 1, filename: 'rnaseq.json' },
+    ];
+    open({ services: { recentWorkflows: () => recent } });
+
+    const group = option('Open recent: Variant calling').parentElement!;
+    expect(group.querySelector('.bn-ui-command-group')).toHaveTextContent('Workflow');
+    expect(group).toContainElement(option('Run workflow'));
+
+    search('rnaseq.json');
+    expect(optionNames()).toEqual(['Open recent: RNA-seq']);
+    fireEvent.click(screen.getByRole('option'));
+
+    expect(commands.services.openRecentWorkflow).toHaveBeenCalledExactlyOnceWith(recent[1]);
   });
 });

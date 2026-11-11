@@ -5,7 +5,8 @@ import { createContext } from 'react';
 // stays value-stable and the memoized <BioNode> does not re-render every frame
 // of a drag just because a fresh callback identity landed in its props.
 export interface BioNodeActions {
-  run: (id: string) => void;
+  /** Absent where single nodes cannot be run (the cloud editor). */
+  run?: (id: string) => void;
   rename: (id: string) => void;
   duplicate: (id: string) => void;
   toggleCollapse: (id: string) => void;

@@ -1,28 +1,12 @@
-// Tracks mounted modal/dropdown/popover overlays so global shortcut handlers
-// can skip while the user is interacting with one. The bridge installed in
-// App.tsx watches the DOM and updates the count.
+// Modal, dropdown and popover surfaces mark themselves with one of these, so
+// key bindings can stay quiet while the user is interacting with one.
+const OVERLAY_SELECTORS = ['.modal-overlay', '.bn-ui-overlay', '[data-overlay="true"]'].join(',');
 
-let overlayCount = 0;
-
-function setOverlayCount(next: number): void {
-  overlayCount = Math.max(0, next);
-}
-
+/**
+ * Whether an overlay is mounted right now. Asked on a key press, which is rare
+ * next to DOM mutations, so the document is queried then instead of being
+ * watched.
+ */
 export function hasOpenOverlay(): boolean {
-  return overlayCount > 0;
-}
-
-const DOM_OVERLAY_SELECTORS = ['.modal-overlay', '.bn-ui-overlay', '[data-overlay="true"]'].join(',');
-
-export function installDomOverlayBridge(): () => void {
-  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
-    return () => undefined;
-  }
-  const refresh = () => {
-    setOverlayCount(document.querySelectorAll(DOM_OVERLAY_SELECTORS).length);
-  };
-  refresh();
-  const observer = new MutationObserver(refresh);
-  observer.observe(document.body, { childList: true, subtree: true });
-  return () => observer.disconnect();
+  return typeof document !== 'undefined' && document.querySelector(OVERLAY_SELECTORS) !== null;
 }
