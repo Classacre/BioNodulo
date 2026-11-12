@@ -64,24 +64,27 @@ def test_catalog_identity_and_generated_manifests_are_consistent(live_owners):
     assert set(committed_metadata) == set(owners_by_id)
 
 
-def baseline_violations(baseline_path: Path, index_path: Path) -> tuple[list[str], list[list[str]]]:
-    """Return (baseline ids missing from the index, aliases that no longer resolve).
+def baseline_violations(baseline_path: Path, index_path: Path) -> tuple[list[str], list[list[str]], list[str]]:
+    """Return (shipped ids missing from the index, aliases that no longer resolve, ids not recorded yet).
 
     Saved workflows and templates name nodes by id, so an id that ever shipped
     must stay loadable, and both sides of a historical alias must keep existing.
     """
     baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     live_ids = set(json.loads(index_path.read_text(encoding="utf-8")))
-    vanished = sorted(set(baseline["ids"]) - live_ids)
+    shipped_ids = set(baseline["ids"]) | set(baseline["later_ids"])
+    vanished = sorted(shipped_ids - live_ids)
     broken = [pair for pair in baseline["aliases"] if not set(pair) <= live_ids]
-    return vanished, broken
+    unrecorded = sorted(live_ids - shipped_ids)
+    return vanished, broken, unrecorded
 
 
 def test_no_historical_node_id_vanishes():
-    """Every id in the historical baseline still resolves in the live catalog.
+    """Every node id that ever shipped still resolves in the live catalog.
 
-    tests/fixtures/node_id_baseline.json holds the 943 node ids and 22 historical
-    alias pairs of the sealed migration ledger. It was extracted once with::
+    tests/fixtures/node_id_baseline.json holds, under "ids" and "aliases", the
+    943 node ids and 22 historical alias pairs of the sealed migration ledger.
+    They were extracted once with::
 
         ledger = json.loads(Path("bionodulo/nodes/generated/baseline-ledger.json").read_text(encoding="utf-8"))
         entries = ledger["entries"]
@@ -91,34 +94,42 @@ def test_no_historical_node_id_vanishes():
                 [entry["node_id"], entry["alias_of"]] for entry in entries if entry.get("alias_of") is not None
             ),
         }
-        Path("tests/fixtures/node_id_baseline.json").write_text(json.dumps(fixture, indent=2) + "\\n")
+
+    "later_ids" lists, sorted, every id shipped since the ledger was sealed. A
+    new node adds its id there; no id is ever taken out of either list.
     """
     baseline = json.loads(NODE_ID_BASELINE_PATH.read_text(encoding="utf-8"))
     assert len(baseline["ids"]) == len(set(baseline["ids"])) == EXPECTED_BASELINE_ID_COUNT
     assert len(baseline["aliases"]) == EXPECTED_HISTORICAL_ALIAS_COUNT
     assert all(len(pair) == 2 for pair in baseline["aliases"])
+    assert baseline["later_ids"] == sorted(set(baseline["later_ids"]))
+    assert not set(baseline["later_ids"]) & set(baseline["ids"])
 
-    vanished, broken = baseline_violations(NODE_ID_BASELINE_PATH, NODE_INDEX_PATH)
-    assert vanished == [], "a historical node id disappeared from the live catalog"
-    assert broken == [], "a historical alias no longer resolves"
+    vanished, broken, unrecorded = baseline_violations(NODE_ID_BASELINE_PATH, NODE_INDEX_PATH)
+    assert vanished == [], f"shipped node ids disappeared from the live catalog: {vanished}"
+    assert broken == [], f"historical aliases no longer resolve: {broken}"
+    assert unrecorded == [], f"add these new node ids to later_ids in {NODE_ID_BASELINE_PATH.name}: {unrecorded}"
 
 
 def test_baseline_guard_reports_a_removed_node(tmp_path):
-    """The guard above fails when a historical id or an alias target leaves the catalog."""
+    """The guard above names a removed ledger id, a removed later id and an alias target that left."""
     baseline = json.loads(NODE_ID_BASELINE_PATH.read_text(encoding="utf-8"))
     index = json.loads(NODE_INDEX_PATH.read_text(encoding="utf-8"))
     old_id, alias_target = baseline["aliases"][0]
     removed_id = next(node_id for node_id in baseline["ids"] if node_id not in {old_id, alias_target})
-    for node_id in (removed_id, alias_target):
+    removed_later_id = "starsolo_count"
+    assert removed_later_id in baseline["later_ids"]
+    for node_id in (removed_id, alias_target, removed_later_id):
         del index[node_id]
+    index["renamed_probe_node"] = BUILTIN_MODULE_PREFIX + "renamed_probe_node"
     index_copy = tmp_path / "node_index.json"
     index_copy.write_text(json.dumps(index), encoding="utf-8")
 
-    vanished, broken = baseline_violations(NODE_ID_BASELINE_PATH, index_copy)
+    vanished, broken, unrecorded = baseline_violations(NODE_ID_BASELINE_PATH, index_copy)
 
-    assert vanished == sorted({removed_id, alias_target} & set(baseline["ids"]))
-    assert removed_id in vanished
+    assert vanished == sorted({removed_id, alias_target, removed_later_id})
     assert [old_id, alias_target] in broken
+    assert unrecorded == ["renamed_probe_node"]
 
 
 def test_index_and_metadata_name_the_same_importable_class():
