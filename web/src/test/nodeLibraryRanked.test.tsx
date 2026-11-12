@@ -238,4 +238,42 @@ describe('typing while the Nodes panel opens', () => {
       window.removeEventListener('keydown', elsewhere);
     }
   });
+
+  it('stops capturing after its time limit but keeps what was typed for a panel that opens late', async () => {
+    const { captureNodeSearchTyping } = await import('../features/nodeSearch/typeahead');
+    const elsewhere = vi.fn();
+    window.addEventListener('keydown', elsewhere);
+    vi.useFakeTimers();
+    try {
+      captureNodeSearchTyping();
+      for (const key of ['f', 'a', 's']) fireEvent.keyDown(window, { key });
+      expect(elsewhere).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(4100);
+      fireEvent.keyDown(window, { key: 'x' });
+      expect(elsewhere).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      window.removeEventListener('keydown', elsewhere);
+    }
+
+    const { search } = await renderPanel();
+    expect(search).toHaveValue('fas');
+  });
+
+  it('leaves a key aimed at a text field to that field', async () => {
+    const { captureNodeSearchTyping, takeNodeSearchTyping } = await import('../features/nodeSearch/typeahead');
+    const field = document.createElement('input');
+    document.body.append(field);
+    const typedIntoField = vi.fn();
+    field.addEventListener('keydown', typedIntoField);
+    try {
+      captureNodeSearchTyping();
+      fireEvent.keyDown(field, { key: 'a' });
+      fireEvent.keyDown(window, { key: 'b' });
+      expect(typedIntoField).toHaveBeenCalledOnce();
+      expect(takeNodeSearchTyping()).toBe('b');
+    } finally {
+      field.remove();
+    }
+  });
 });
