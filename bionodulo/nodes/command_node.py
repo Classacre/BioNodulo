@@ -96,8 +96,8 @@ def _format_scalar(value: Any) -> str:
     return str(value)
 
 
-# Serialises blocking calls that share on-disk state (a staged reference, a
-# provisioned binary) now that they run in worker threads instead of on the loop.
+# Serialises blocking calls that share a staged reference on disk now that they
+# run in worker threads instead of on the loop.
 _IO_LOCKS: dict[str, threading.Lock] = {}
 _IO_LOCKS_GUARD = threading.Lock()
 
@@ -143,16 +143,6 @@ def _remove_paths(paths: list[Path]) -> None:
                 path.unlink(missing_ok=True)
         except OSError:
             pass
-
-
-def _node_env(node_class: type[CommandNode]) -> dict[str, str] | None:
-    from bionodulo.execution.external_binary import env_with_binary
-
-    # Two nodes needing the same vendor binary would otherwise race on its
-    # download and unpack directory; the binary is the first executable.
-    executables = node_class.REQUIRED_EXECUTABLES or [""]
-    with _io_lock(f"external-binary:{executables[0]}"):
-        return env_with_binary(node_class, node_class.ENV_VARS or None)
 
 
 class CommandNode(BaseNode):
@@ -418,8 +408,16 @@ class CommandNode(BaseNode):
             # A node declaring ENVIRONMENT["provisioning"] == "external_worker_binary"
             # needs its tarball fetched and put on PATH; without this the tool is
             # simply absent and the run dies as exit 127, naming nothing. Raises on
-            # failure rather than letting that happen.
-            node_env = await asyncio.to_thread(_node_env, self.__class__)
+            # failure rather than letting that happen. Only such a node can block
+            # here, so every other node resolves its env without waiting for a
+            # pool thread that may be busy with other nodes' bodies.
+            from bionodulo.execution import external_binary
+
+            env_vars = self.__class__.ENV_VARS or None
+            if external_binary.spec_for(self.__class__) is None:
+                node_env = external_binary.env_with_binary(self.__class__, env_vars)
+            else:
+                node_env = await asyncio.to_thread(external_binary.env_with_binary, self.__class__, env_vars)
 
             self.__class__.PREPARE_EXECUTION(kwargs, prepare_outputs)
 
