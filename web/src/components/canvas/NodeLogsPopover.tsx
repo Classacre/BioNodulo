@@ -185,16 +185,15 @@ export default function NodeLogsPopover({
   const placement = popoverPosition(anchor, area ?? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
   const outputs = result?.outputs ? Object.entries(result.outputs) : [];
 
-  // Marked as an overlay, so the editor's key bindings treat it as the layer
-  // on top: Escape closes it (canvas.closeNodeLog) and does nothing else, such
-  // as leaving the subgraph being edited.
+  // Not marked as an overlay: it is not modal, so the editor's shortcuts keep
+  // working while it is open. Escape closes it through canvas.exitSubgraph,
+  // which closes an open log before it leaves a subgraph.
   return (
     <div
       className="node-logs-popover"
       style={placement}
       role="dialog"
       aria-label={t('canvas.nodeLogs.title')}
-      data-overlay="true"
       onMouseDown={event => event.stopPropagation()}
     >
       <header className="node-logs-popover-header">

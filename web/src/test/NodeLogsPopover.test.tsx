@@ -123,8 +123,8 @@ describe('NodeLogsPopover', () => {
       getDefaultStore().set(nodeLogsTargetAtom, null);
     });
 
-    function press(target: EventTarget = document.body): KeyboardEvent {
-      const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+    function press(target: EventTarget = document.body, init: KeyboardEventInit = { key: 'Escape', code: 'Escape' }): KeyboardEvent {
+      const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
       act(() => { target.dispatchEvent(event); });
       return event;
     }
@@ -152,6 +152,20 @@ describe('NodeLogsPopover', () => {
       getDefaultStore().set(nodeLogsTargetAtom, 'node-a');
       render(<><input aria-label="Param" /><NodeLogsPopover nodeId="node-a" anchor={anchor} onClose={vi.fn()} /></>);
       expect(press(screen.getByLabelText('Param')).defaultPrevented).toBe(false);
+      expect(getDefaultStore().get(nodeLogsTargetAtom)).toBe('node-a');
+    });
+
+    it('leaves the editor shortcuts working while a log is open', () => {
+      // The log is not modal: Ctrl+R must still run the workflow, not reload
+      // the page, and canvas shortcuts such as undo must still reach the canvas.
+      commands = installTestCommands({ canvas: { exitSubgraph: vi.fn() } as unknown as WorkflowCanvasRef });
+      getDefaultStore().set(nodeLogsTargetAtom, 'node-a');
+      render(<NodeLogsPopover nodeId="node-a" anchor={anchor} onClose={vi.fn()} />);
+
+      expect(press(document.body, { key: 'r', code: 'KeyR', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(commands.services.runWorkflow).toHaveBeenCalledOnce();
+      expect(press(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(commands.services.undo).toHaveBeenCalledOnce();
       expect(getDefaultStore().get(nodeLogsTargetAtom)).toBe('node-a');
     });
   });

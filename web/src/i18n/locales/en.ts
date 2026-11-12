@@ -145,7 +145,6 @@ const en = {
         toggleSnapGrid: 'Toggle snap-to-grid',
         toggleLockViewport: 'Toggle viewport lock',
         exitSubgraph: 'Exit subgraph',
-        closeNodeLog: 'Close node log',
       },
       workflow: {
         run: 'Run workflow',

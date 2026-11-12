@@ -64,6 +64,9 @@ export const VIEW_COMMANDS: Command[] = [
   {
     // Steps out of the subgraph being edited, one level per press. Bindable,
     // but not a palette row: Escape inside the palette closes the palette.
+    // An open node log sits on top of the canvas without being modal (the
+    // editor's other keys keep working under it), so the same press closes
+    // that log first and leaves the subgraph open.
     id: 'canvas.exitSubgraph',
     titleKey: 'commandPalette.commands.view.exitSubgraph',
     group: COMMAND_GROUPS.View,
@@ -71,20 +74,13 @@ export const VIEW_COMMANDS: Command[] = [
     scope: 'canvas',
     allowRepeat: false,
     palette: false,
-    run: ctx => { ctx.canvas?.exitSubgraph(); },
-  },
-  {
-    // The node log popover is an overlay above the canvas, so while it is open
-    // Escape reaches this binding and not the canvas ones: it closes the log
-    // and the subgraph stays open. Present only while a log is open.
-    id: 'canvas.closeNodeLog',
-    titleKey: 'commandPalette.commands.view.closeNodeLog',
-    group: COMMAND_GROUPS.View,
-    defaultBinding: 'Escape',
-    scope: 'modal',
-    allowRepeat: false,
-    palette: false,
-    when: () => getDefaultStore().get(nodeLogsTargetAtom) !== null,
-    run: () => { getDefaultStore().set(nodeLogsTargetAtom, null); },
+    run: ctx => {
+      const store = getDefaultStore();
+      if (store.get(nodeLogsTargetAtom) !== null) {
+        store.set(nodeLogsTargetAtom, null);
+        return;
+      }
+      ctx.canvas?.exitSubgraph();
+    },
   },
 ];

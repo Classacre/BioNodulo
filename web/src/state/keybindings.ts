@@ -255,23 +255,17 @@ export function resetAllKeybindings(): void {
   emit();
 }
 
-/**
- * Bindings shared by commands that could answer the same key press. A modal
- * binding fires only while an overlay is open and every other one only while
- * none is, so a modal and a non-modal command can share a key (Escape closes
- * the open layer, or else leaves the subgraph).
- */
 export function findKeybindingConflicts(bindings: KeybindingRecord[]): KeybindingConflict[] {
-  const byBinding = new Map<string, KeybindingConflict>();
+  const byBinding = new Map<string, string[]>();
   bindings.forEach(record => {
-    const layer = record.scope === 'modal' ? 'modal' : 'editor';
     record.bindings.forEach(binding => {
-      const key = `${layer} ${binding}`;
-      const conflict = byBinding.get(key) ?? { binding, actionIds: [] };
-      conflict.actionIds.push(record.id);
-      byBinding.set(key, conflict);
+      const ids = byBinding.get(binding) ?? [];
+      ids.push(record.id);
+      byBinding.set(binding, ids);
     });
   });
 
-  return Array.from(byBinding.values()).filter(conflict => conflict.actionIds.length > 1);
+  return Array.from(byBinding.entries())
+    .filter(([, actionIds]) => actionIds.length > 1)
+    .map(([binding, actionIds]) => ({ binding, actionIds }));
 }

@@ -144,7 +144,6 @@ const es = {
         toggleSnapGrid: 'Alternar ajuste a cuadrícula',
         toggleLockViewport: 'Alternar bloqueo de vista',
         exitSubgraph: 'Salir del subgrafo',
-        closeNodeLog: 'Cerrar el registro del nodo',
       },
       workflow: {
         run: 'Ejecutar flujo de trabajo',
