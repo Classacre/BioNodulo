@@ -1,19 +1,17 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import type { ObjectInfo, NodeMetadata } from '../../types';
-import { groupNodesByCategory } from '../../utils';
 import { apiGet } from '../../api/client';
-import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
-import { useNodeSearch, useRecentNodes, useNodeUsageStats } from '../../utils/nodeSearch';
 import {
-  isNodeBookmarked,
-  listNodeBookmarks,
-  subscribeNodeBookmarks,
-  toggleNodeBookmark,
-} from '../../state/nodeBookmarks';
+  DEFAULT_OPEN_NODE_CATEGORIES, canonicalNodeCategory, compareNodeCategories, nodeCategoryDisplayLabel,
+} from '../../utils/nodeCategories';
+import { useNodeSearch, useRecentNodes, useNodeUsageStats } from '../../utils/nodeSearch';
+import { bookmarkedNodeIds, subscribeNodeBookmarks, toggleNodeBookmark } from '../../state/nodeBookmarks';
 import Icon from '../ui/Icon';
+import VirtualList from '../ui/VirtualList';
 import { SkeletonList } from '../ui/Skeleton';
 import { Spinner } from '../ui';
 import { nodeSearchFocusAtom } from '../../state/uiAtoms';
@@ -58,6 +56,7 @@ function buildGroups(
   frequentNodes: NodeMetadata[],
   bookmarkedNodes: NodeMetadata[],
   showHeuristicGroups: boolean,
+  ranked: boolean,
   labels: { bookmarks: string; mostUsed: string; recentlyUsed: string },
 ): NodeGroup[] {
   const groups: NodeGroup[] = [];
@@ -84,12 +83,34 @@ function buildGroups(
     }
   }
 
-  const grouped = groupNodesByCategory(searchResults);
-  for (const [label, nodes] of Object.entries(grouped)) {
-    groups.push({ label, nodes });
+  // Grouped by category id, so spellings of one category share a group. With
+  // a query the group of the best match comes first; without one, table order.
+  const grouped = new Map<string, NodeMetadata[]>();
+  for (const meta of searchResults) {
+    const category = canonicalNodeCategory(meta.category);
+    const nodes = grouped.get(category);
+    if (nodes) nodes.push(meta); else grouped.set(category, [meta]);
+  }
+  const categories = [...grouped.keys()];
+  if (!ranked) categories.sort(compareNodeCategories);
+  for (const label of categories) {
+    groups.push({ label, nodes: grouped.get(label)!.sort((a, b) => a.display_name.localeCompare(b.display_name)) });
   }
   return groups;
 }
+
+// Fixed row heights for the windowed list (see .node-library-row in
+// index.css): a group header with the gap above it, and a node row with the
+// gap below it.
+const HEADER_ROW_HEIGHT = 33;
+const NODE_ROW_HEIGHT = 82;
+
+type LibraryRow =
+  | { kind: 'header'; key: string; group: NodeGroup; expanded: boolean }
+  | { kind: 'node'; key: string; group: NodeGroup; meta: NodeMetadata; groupEnd: boolean };
+
+const rowHeight = (row: LibraryRow) => row.kind === 'header' ? HEADER_ROW_HEIGHT : NODE_ROW_HEIGHT;
+const rowKey = (row: LibraryRow) => row.key;
 
 interface PortPreview { name: string; type: string }
 
@@ -109,7 +130,7 @@ function collectPorts(meta: NodeMetadata): { inputs: PortPreview[]; outputs: Por
   return { inputs, outputs };
 }
 
-function NodeLibraryResult({
+const NodeLibraryResult = memo(function NodeLibraryResult({
   meta,
   active,
   recent,
@@ -239,11 +260,18 @@ function NodeLibraryResult({
       )}
     </button>
   );
-}
+});
 
 export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, onAddNode, onAddGeneratedNode, onClose }: NodeLibraryPanelProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
+  // The input follows every keystroke; the search and the list follow when
+  // the browser has time, so typing never waits for a re-rank. Enter pressed
+  // before they caught up renders the results of what was typed first, so it
+  // never adds a node from the previous query's list.
+  const deferredQuery = useDeferredValue(query);
+  const [enterQuery, setEnterQuery] = useState<string | null>(null);
+  const shownQuery = enterQuery === query ? query : deferredQuery;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   // Opening the panel, or asking for node search while it is open, puts the
   // caret in the search box with any previous query selected, so typing
@@ -268,7 +296,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
       .catch(() => { /* The registry panel owns its retry and error state. */ });
     return () => controller.abort();
   }, []);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set(['Input', 'Quality Control']));
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(DEFAULT_OPEN_NODE_CATEGORIES);
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
 
   // Active category filters: chips above the search input that narrow the
@@ -283,27 +311,27 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   };
   const clearCategoryFilters = () => setCategoryFilters(new Set());
 
-  const searchResults = useNodeSearch(objectInfo, query);
+  const searchResults = useNodeSearch(objectInfo, shownQuery);
   const { recentNodes, rememberNode, clearRecentNodes } = useRecentNodes(objectInfo);
   const { frequentNodes, recordNodeUsage, getNodeUsageCount, clearUsageStats } = useNodeUsageStats(objectInfo);
   const frequentMetas = useMemo(() => frequentNodes.map(entry => entry.meta), [frequentNodes]);
 
-  // Bookmarked node types, refreshed via the subscribe callback so toggling
-  // from another panel (or another tab) is reflected without a remount.
-  const [bookmarkVersion, setBookmarkVersion] = useState(0);
-  useEffect(() => subscribeNodeBookmarks(() => setBookmarkVersion(v => v + 1)), []);
-  const bookmarkedMetas = useMemo(() => {
-    const ids = listNodeBookmarks();
-    return ids.map(id => objectInfo[id]).filter((meta): meta is NodeMetadata => Boolean(meta));
-  }, [objectInfo, bookmarkVersion]);
+  // Bookmarked node types, read once per change of the bookmark store (here,
+  // from another panel, or another tab) and handed to every row.
+  const [bookmarkedIds, setBookmarkedIds] = useState(bookmarkedNodeIds);
+  useEffect(() => subscribeNodeBookmarks(() => setBookmarkedIds(bookmarkedNodeIds())), []);
+  const bookmarkedMetas = useMemo(
+    () => [...bookmarkedIds].sort().map(id => objectInfo[id]).filter((meta): meta is NodeMetadata => Boolean(meta)),
+    [objectInfo, bookmarkedIds],
+  );
 
   const searchedNodes = useMemo(() => {
     const all = searchResults.map(result => result.meta);
     if (categoryFilters.size === 0) return all;
-    return all.filter(meta => categoryFilters.has(meta.category || 'Other'));
+    return all.filter(meta => categoryFilters.has(canonicalNodeCategory(meta.category)));
   }, [searchResults, categoryFilters]);
   const categoryDisplayLabel = (label: string) => nodeCategoryDisplayLabel(label, t, t('nodeLibrary.otherCategory'));
-  const hasQuery = query.trim().length > 0;
+  const hasQuery = shownQuery.trim().length > 0;
   const groups = useMemo(
     () => buildGroups(
       searchedNodes,
@@ -311,6 +339,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
       frequentMetas,
       bookmarkedMetas,
       !hasQuery && categoryFilters.size === 0,
+      hasQuery,
       {
         bookmarks: t('nodeLibrary.bookmarks'),
         mostUsed: t('nodeLibrary.mostUsed'),
@@ -330,10 +359,26 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     setActiveNodeId(prev => (prev && keyboardNodes.some(node => node.id === prev) ? prev : keyboardNodes[0].id));
   }, [keyboardNodes]);
 
-  useEffect(() => {
-    if (!activeNodeId) return;
-    document.getElementById(safeNodeDomId('node-library-result', activeNodeId))?.scrollIntoView({ block: 'nearest' });
-  }, [activeNodeId]);
+  // Headers and node rows in one flat list for the windowed renderer.
+  const rows = useMemo(() => {
+    const flat: LibraryRow[] = [];
+    for (const group of groups) {
+      const sectionKey = group.frequent ? '__frequent' : group.recent ? '__recent' : group.label;
+      const expandedGroup = Boolean(group.recent || group.frequent) || hasQuery || expanded.has(group.label);
+      flat.push({ kind: 'header', key: `header:${sectionKey}`, group, expanded: expandedGroup });
+      if (!expandedGroup) continue;
+      group.nodes.forEach((meta, index) => flat.push({
+        kind: 'node', key: `${sectionKey}-${meta.id}`, group, meta, groupEnd: index === group.nodes.length - 1,
+      }));
+    }
+    return flat;
+  }, [groups, hasQuery, expanded]);
+  // The first row of the active node; the list scrolls to it when the active
+  // node changes, as scrollIntoView did before the list was windowed.
+  const activeRowKey = useMemo(
+    () => rows.find(row => row.kind === 'node' && row.meta.id === activeNodeId)?.key,
+    [rows, activeNodeId],
+  );
 
   const toggle = (cat: string) => {
     setExpanded(prev => {
@@ -343,11 +388,12 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     });
   };
 
-  const chooseNode = (meta: NodeMetadata) => {
+  const chooseNode = useCallback((meta: NodeMetadata) => {
     rememberNode(meta);
     recordNodeUsage(meta);
     onAddNode(meta);
-  };
+  }, [rememberNode, recordNodeUsage, onAddNode]);
+  const toggleBookmark = useCallback((meta: NodeMetadata) => { toggleNodeBookmark(meta.id); }, []);
 
   const moveActive = (delta: number) => {
     if (keyboardNodes.length === 0) return;
@@ -358,10 +404,27 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     setActiveNodeId(keyboardNodes[nextIndex].id);
   };
 
+  // What Enter chooses from, as of the last commit: after the flushSync below
+  // that is the list for the typed query.
+  const committedKeyboard = useRef({ nodes: keyboardNodes, activeId: activeNodeId });
+  useLayoutEffect(() => {
+    committedKeyboard.current = { nodes: keyboardNodes, activeId: activeNodeId };
+  });
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
+      return;
+    }
+    if (event.key === 'Enter') {
+      if (shownQuery !== query) flushSync(() => setEnterQuery(query));
+      const { nodes, activeId } = committedKeyboard.current;
+      if (nodes.length === 0) return;
+      event.preventDefault();
+      // A stale active node that is not in the new list falls back to the
+      // first, as the active-node reset after a list change does.
+      chooseNode(nodes.find(node => node.id === activeId) || nodes[0]);
       return;
     }
     if (keyboardNodes.length === 0) return;
@@ -378,10 +441,6 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     } else if (event.key === 'End') {
       event.preventDefault();
       setActiveNodeId(keyboardNodes[keyboardNodes.length - 1].id);
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      const active = keyboardNodes.find(node => node.id === activeNodeId) || keyboardNodes[0];
-      chooseNode(active);
     }
   };
 
@@ -476,88 +535,93 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
             )}
           </div>
         )}
-        <div className="node-search-results node-library-results">
-          {loading && totalNodes === 0 && (
-            <div className="node-search-group" style={{ padding: '8px 12px' }}>
-              <SkeletonList count={6} rowHeight={18} widths={['65%', '90%', '40%', '75%', '85%', '55%']} />
-            </div>
-          )}
-          {groups.map(group => {
-            const isHeuristic = group.recent || group.frequent;
-            const expandedGroup = isHeuristic || hasQuery || expanded.has(group.label);
-            const sectionKey = group.frequent ? '__frequent' : group.recent ? '__recent' : group.label;
+        {loading && totalNodes === 0 && (
+          <div className="node-search-group" style={{ padding: '8px 12px' }}>
+            <SkeletonList count={6} rowHeight={18} widths={['65%', '90%', '40%', '75%', '85%', '55%']} />
+          </div>
+        )}
+        {rows.length > 0 ? (
+        <VirtualList
+          className="node-search-results node-library-results"
+          // Still showing the previous query's results.
+          aria-busy={shownQuery !== query}
+          items={rows}
+          rowHeight={rowHeight}
+          rowKey={rowKey}
+          scrollToKey={activeRowKey}
+          rowClassName={row => row.kind === 'header'
+            ? 'node-library-row-header'
+            : `node-library-row${row.groupEnd && row.group.recent ? ' is-recent-end' : ''}`}
+          renderRow={row => {
+            if (row.kind === 'node') {
+              return (
+                <NodeLibraryResult
+                  meta={row.meta}
+                  active={activeNodeId === row.meta.id}
+                  recent={row.group.recent}
+                  usageCount={row.group.frequent ? getNodeUsageCount(row.meta.id) : undefined}
+                  bookmarked={bookmarkedIds.has(row.meta.id)}
+                  onChoose={chooseNode}
+                  onFocus={setActiveNodeId}
+                  onToggleBookmark={toggleBookmark}
+                />
+              );
+            }
+            const { group, expanded: expandedGroup } = row;
             const groupLabel = categoryDisplayLabel(group.label);
+            if (group.recent || group.frequent) {
+              return (
+                <div className={`node-search-group-label ${group.frequent ? 'is-frequent' : ''}`}>
+                  <Icon name={group.frequent ? 'star' : 'clock'} size={12} />
+                  <span>{groupLabel}</span>
+                  {group.frequent && (
+                    <button
+                      type="button"
+                      className="node-search-clear"
+                      onClick={clearUsageStats}
+                      title={t('nodeLibrary.resetUsageFrequency')}
+                      style={{ marginLeft: 'auto' }}
+                    >
+                      {t('nodeLibrary.reset')}
+                    </button>
+                  )}
+                </div>
+              );
+            }
             return (
-              <section key={sectionKey} className={`node-search-group ${group.recent ? 'is-recent' : ''} ${group.frequent ? 'is-frequent' : ''}`}>
-                {isHeuristic ? (
-                  <div className="node-search-group-label">
-                    <Icon name={group.frequent ? 'star' : 'clock'} size={12} />
-                    <span>{groupLabel}</span>
-                    {group.frequent && (
-                      <button
-                        type="button"
-                        className="node-search-clear"
-                        onClick={clearUsageStats}
-                        title={t('nodeLibrary.resetUsageFrequency')}
-                        style={{ marginLeft: 'auto' }}
-                      >
-                        {t('nodeLibrary.reset')}
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="node-category-row">
-                    <button
-                      type="button"
-                      className="node-category-toggle"
-                      onClick={() => toggle(group.label)}
-                      title={expandedGroup
-                        ? t('nodeLibrary.collapseGroup', { label: groupLabel })
-                        : t('nodeLibrary.expandGroup', { label: groupLabel })}
-                    >
-                      <Icon name={expandedGroup ? 'chevronDown' : 'chevronRight'} size={12} />
-                      <span>{groupLabel}</span>
-                      <span className="node-category-count">{group.nodes.length}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`node-category-filter ${categoryFilters.has(group.label) ? 'is-active' : ''}`}
-                      onClick={(event) => { event.stopPropagation(); toggleCategoryFilter(group.label); }}
-                      title={categoryFilters.has(group.label)
-                        ? t('nodeLibrary.removeCategoryFilter', { label: groupLabel })
-                        : t('nodeLibrary.filterTo', { label: groupLabel })}
-                      aria-pressed={categoryFilters.has(group.label)}
-                    >
-                      <Icon name={categoryFilters.has(group.label) ? 'check' : 'plus'} size={10} />
-                    </button>
-                  </div>
-                )}
-                {expandedGroup && (
-                  <div className="node-result-list">
-                    {group.nodes.map(meta => (
-                      <NodeLibraryResult
-                        key={`${sectionKey}-${meta.id}`}
-                        meta={meta}
-                        active={activeNodeId === meta.id}
-                        recent={group.recent}
-                        usageCount={group.frequent ? getNodeUsageCount(meta.id) : undefined}
-                        bookmarked={isNodeBookmarked(meta.id)}
-                        onChoose={chooseNode}
-                        onFocus={setActiveNodeId}
-                        onToggleBookmark={(m) => toggleNodeBookmark(m.id)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
+              <div className="node-category-row">
+                <button
+                  type="button"
+                  className="node-category-toggle"
+                  onClick={() => toggle(group.label)}
+                  title={expandedGroup
+                    ? t('nodeLibrary.collapseGroup', { label: groupLabel })
+                    : t('nodeLibrary.expandGroup', { label: groupLabel })}
+                >
+                  <Icon name={expandedGroup ? 'chevronDown' : 'chevronRight'} size={12} />
+                  <span>{groupLabel}</span>
+                  <span className="node-category-count">{group.nodes.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`node-category-filter ${categoryFilters.has(group.label) ? 'is-active' : ''}`}
+                  onClick={(event) => { event.stopPropagation(); toggleCategoryFilter(group.label); }}
+                  title={categoryFilters.has(group.label)
+                    ? t('nodeLibrary.removeCategoryFilter', { label: groupLabel })
+                    : t('nodeLibrary.filterTo', { label: groupLabel })}
+                  aria-pressed={categoryFilters.has(group.label)}
+                >
+                  <Icon name={categoryFilters.has(group.label) ? 'check' : 'plus'} size={10} />
+                </button>
+              </div>
             );
-          })}
-          {keyboardNodes.length === 0 && (
-            <div className="node-search-empty">
-              {t('nodeLibrary.emptyQuery', { query })}
-            </div>
-          )}
-        </div>
+          }}
+        />
+        ) : (
+          <div className="node-search-empty">
+            {t('nodeLibrary.emptyQuery', { query: shownQuery })}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -8,7 +8,7 @@
 // widgets, collab cursors/comments) was deleted — this file is intentionally
 // small so there is far less bespoke canvas code to maintain.
 import {
-  useEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle,
+  useEffect, useRef, useCallback, useMemo, useReducer, useState, forwardRef, useImperativeHandle,
 } from 'react';
 import {
   ReactFlow,
@@ -26,6 +26,7 @@ import {
   applyNodeChanges,
   applyEdgeChanges,
   useReactFlow,
+  useStoreApi,
   useKeyPress,
   type Node as RFNode,
   type Edge as RFEdge,
@@ -41,7 +42,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { toast } from '../../state/notifications';
 import { setViewportCenterReader } from '../../state/canvasViewport';
-import type { WorkflowNode, WorkflowEdge, ObjectInfo, NodeStatus } from '../../types';
+import type { WorkflowNode, WorkflowEdge, ObjectInfo } from '../../types';
 import type { AwarenessState, Comment } from '../../collab/types';
 import { edgeColorForSource } from '../../utils';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
@@ -60,7 +61,6 @@ import { promptDialog } from '../ui';
 import { logError } from '../../state/logging';
 import { getResolvedPaletteMode } from '../../state/palettes';
 import { selectedNodeIdAtom } from '../../state/uiAtoms';
-import { nodeStatusMapAtom } from '../../state/runs';
 import {
   subgraphNavAtom, enterSubgraphAtom, jumpToDepthAtom,
   navStackFor, cacheViewport, readCachedViewport,
@@ -108,10 +108,23 @@ const PAN_ON_DRAG = [1, 2];
 const MOUNT_FIT_OPTIONS = { padding: FIT_ALL.padding, maxZoom: FIT_ALL.maxZoom };
 const PRO_OPTIONS = { hideAttribution: true };
 const DEFAULT_EDGE_OPTIONS = { type: 'bio' };
+// Above this many nodes at the current level React Flow mounts only the nodes
+// in view: a large graph pans at full frame rate, a small one never pays the
+// mount churn of nodes entering and leaving the viewport.
+const CULL_NODE_THRESHOLD = 80;
+// An arrow-key nudge moves a node 5 px per press; a burst of presses is saved
+// as one step once the keys go quiet.
+const NUDGE_COMMIT_DELAY_MS = 250;
 const EMPTY_COMMENTS: Comment[] = [];
 // Stable empty array so nodes with no promoted params keep a value-stable
 // `promotedInputs` (a fresh `[]` each reconcile would defeat the BioNode memo).
 const EMPTY_PROMOTED: string[] = [];
+// What each React Flow node and edge was built from, keyed by its `data`
+// object: React Flow keeps that object when it copies a node or edge to set
+// its selection or measurement, so the reconcile can tell an untouched element
+// from one whose inputs changed.
+const nodeSources = new WeakMap<object, { wn: WorkflowNode; key: string; settings: object }>();
+const edgeSources = new WeakMap<object, { edge: WorkflowEdge; outType: string; settings: object }>();
 const MINIMAP_NODE_COLOR = (n: RFNode) => {
   const d = n.data as { g?: { color?: string }; color?: string } | undefined;
   return d?.g?.color ?? d?.color ?? '#64748b';
@@ -212,7 +225,6 @@ function toGraphNode(
   connectedIn: Set<string>,
   connectedOut: Set<string>,
   objectInfo: ObjectInfo,
-  status: NodeStatus['status'] | undefined,
   defaultShape: string,
   allParamInputs: boolean,
   t: (key: string, opts?: Record<string, unknown>) => string,
@@ -289,7 +301,6 @@ function toGraphNode(
     pinned: wn.ui?.pinned || false,
     shape: wn.ui?.shape || (isNote ? 'card' : (defaultShape as GraphNode['shape'])),
     title: wn.ui?.title || meta?.display_name || wn.type || t('canvas.nodeFallbackTitle'),
-    status,
     visualOnly,
     isSubgraph,
   };
@@ -315,15 +326,16 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   onResolveComment,
   onDeleteComment,
 }, ref) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const tRef = useRef(t); tRef.current = t;
+  const language = i18n.language;
   const rf = useReactFlow();
+  const store = useStoreApi();
   // Running part of a workflow needs a local host, so the node toolbars offer
   // it exactly where the command for it exists.
   const canRunNodes = useCommand('workflow.runSelected').visible;
 
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
-  const nodeStatusMap = useAtomValue(nodeStatusMapAtom);
   const { getBool, getNumber, getString, set } = useSettings();
   const showGrid = getBool('bionodulo.canvas.showGrid', true);
   const gridSize = Math.min(200, Math.max(4, getNumber('bionodulo.canvas.gridSize', 20)));
@@ -409,12 +421,15 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const selectedIdsRef = useRef<Set<string>>(new Set());
 
   // Fold an edited view graph back into the root document and hand it up.
-  // Both callbacks fire together: write-back can prune parent-level edges when
-  // inner nodes (and with them port entries) disappear.
+  // Write-back can prune parent-level edges when inner nodes (and with them
+  // port entries) disappear, so both halves are folded together, but only a
+  // half that changed is handed up: an unchanged half would still be queued
+  // for history, marked dirty and re-diffed by the collab bridge.
   const emitView = useCallback((nextViewNodes: WorkflowNode[], nextViewEdges: WorkflowEdge[]) => {
-    const out = writeViewBack(rootRef.current.nodes, rootRef.current.edges, pathRef.current, nextViewNodes, nextViewEdges);
-    onNodesChange(out.nodes);
-    onEdgesChange(out.edges);
+    const root = rootRef.current;
+    const out = writeViewBack(root.nodes, root.edges, pathRef.current, nextViewNodes, nextViewEdges);
+    if (out.nodes !== root.nodes) onNodesChange(out.nodes);
+    if (out.edges !== root.edges) onEdgesChange(out.edges);
   }, [onNodesChange, onEdgesChange]);
   const emitNodes = useCallback((nextViewNodes: WorkflowNode[]) => {
     emitView(nextViewNodes, edgesRef.current);
@@ -469,95 +484,138 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
 
   // Precompute the connected input/output port keys once per edges change, so
-  // the node reconcile is O(nodes) instead of scanning all edges per node.
+  // the node reconcile is O(nodes) instead of scanning all edges per node. The
+  // per-node signature tells the reconcile whose ports an edge change touched.
   const connectedPorts = useMemo(() => {
     const cin = new Set<string>();
     const cout = new Set<string>();
+    const portsByNode = new Map<string, string[]>();
+    const note = (nodeId: string, port: string) => {
+      const ports = portsByNode.get(nodeId);
+      if (ports) ports.push(port); else portsByNode.set(nodeId, [port]);
+    };
     for (const e of viewEdges) {
       cin.add(`${e.to.node}:${e.to.input}`);
       cout.add(`${e.from.node}:${e.from.output}`);
+      note(e.to.node, `in:${e.to.input}`);
+      note(e.from.node, `out:${e.from.output}`);
     }
-    return { cin, cout };
+    const signatures = new Map<string, string>();
+    for (const [nodeId, ports] of portsByNode) signatures.set(nodeId, JSON.stringify(ports.sort()));
+    return { cin, cout, signatures };
   }, [viewEdges]);
 
-  // Reconcile React Flow node state from props. Skipped mid-drag so a status
-  // tick or parent re-render never stomps the in-flight drag position (React
-  // Flow owns positions during a drag; we commit them on drag stop).
+  // Inputs shared by every node of the reconcile. A new object means every
+  // node is rebuilt; the language is here so category labels and default
+  // group titles follow a language switch.
+  const nodeBuildSettings = useMemo(
+    () => ({ objectInfo, defaultNodeShape, allParamInputs, language }),
+    [objectInfo, defaultNodeShape, allParamInputs, language],
+  );
+  // A reconcile skipped mid-drag is re-run on drag stop even when the drag
+  // moved nothing (and so emitted nothing that would re-run it).
+  const reconcileSkippedRef = useRef(false);
+  const [reconcileRequest, requestReconcile] = useReducer((n: number) => n + 1, 0);
+
+  // Reconcile React Flow node state from props. Skipped mid-drag so a parent
+  // re-render never stomps the in-flight drag position (React Flow owns
+  // positions during a drag; we commit them on drag stop).
+  //
+  // Structural sharing: a node whose inputs did not change keeps its previous
+  // React Flow object, so React Flow keeps its internal node and the memoized
+  // BioNode does not re-render. A rebuilt node carries React Flow's previous
+  // measurement: without it React Flow drops the handle bounds, hides the node
+  // and draws none of its edges until the DOM has been measured again.
   //
   // Grouping (native sub-flows): a group is a `type: 'group'` node; children
   // reference it via `parentId`. workflow.nodes stores ABSOLUTE positions, so at
   // the React Flow boundary we convert a child's position to be relative to its
   // group, and emit parents before children (React Flow requires that order).
   useEffect(() => {
-    if (isDraggingRef.current) return;
+    if (isDraggingRef.current) {
+      reconcileSkippedRef.current = true;
+      return;
+    }
+    reconcileSkippedRef.current = false;
     setRfNodes(prev => {
-      const prevSel = new Map(prev.map(n => [n.id, n.selected]));
+      const prevById = new Map(prev.map(n => [n.id, n]));
       const groupAbs = new Map<string, { x: number; y: number }>();
       for (const wn of viewNodes) {
         if (wn.type === 'group') groupAbs.set(wn.id, { x: wn.position[0], y: wn.position[1] });
       }
       const built: RFNode[] = viewNodes.map(wn => {
-        const selected = prevSel.get(wn.id) ?? false;
         const parent = wn.parentId && groupAbs.has(wn.parentId) ? groupAbs.get(wn.parentId)! : null;
-        const position = parent
-          ? { x: wn.position[0] - parent.x, y: wn.position[1] - parent.y }
-          : { x: wn.position[0], y: wn.position[1] };
-
-        // Subgraph IO boundary panels (synthesized by deriveView — never
-        // stored). Not deletable; their positions cache on drag stop.
-        if (isIOPanelNode(wn)) {
-          const kind = wn.type === IO_INPUTS_TYPE ? 'inputs' : 'outputs';
-          const ports = Array.isArray(wn.params?.ports)
-            ? wn.params.ports as { name: string; type: string; connected: boolean }[]
-            : [];
-          const title = wn.params?.title ? String(wn.params.title) : kind;
-          return {
-            id: wn.id, type: 'subgraphIO', position, selected, deletable: false,
-            style: { width: 200 },
-            ariaLabel: title,
-            data: { kind, ports },
-          } satisfies RFNode;
+        const missing = missingDependencyNodeIds?.has(wn.id) ?? false;
+        const key = JSON.stringify([missing, connectedPorts.signatures.get(wn.id) ?? '', parent && [parent.x, parent.y]]);
+        const previous = prevById.get(wn.id);
+        const source = previous && nodeSources.get(previous.data);
+        if (previous && source && source.wn === wn && source.key === key && source.settings === nodeBuildSettings) {
+          return previous;
         }
-
-        if (wn.type === 'group') {
-          const w = wn.ui?.width ?? 320;
-          const h = wn.ui?.height ?? 200;
-          const title = wn.ui?.title ?? tRef.current('canvas.group.defaultName');
-          return {
-            id: wn.id, type: 'group', position, selected,
-            width: w, height: h, style: { width: w, height: h },
-            ariaLabel: title,
-            data: { title, color: wn.ui?.color ?? GROUP_DEFAULT_COLOR },
-          } satisfies RFNode;
-        }
-
-        const g = toGraphNode(wn, connectedPorts.cin, connectedPorts.cout, objectInfo, nodeStatusMap.get(wn.id), defaultNodeShape, allParamInputs, tRef.current);
-        // Fix the width; leave height to React Flow's DOM measurement unless the
-        // node has an explicit (fixed/collapsed/reroute/resized) height (g.height > 0).
-        const style: React.CSSProperties = g.height > 0
-          ? { width: g.width, height: g.height }
-          : { width: g.width };
-        const node: RFNode = {
-          // Set an explicit width (height stays auto-measured) so overlays that
-          // read node.width — e.g. comment pins at the top-right corner — have a
-          // stable value on the first render and don't jump once measured.
-          id: g.id, type: 'bio', position, selected, style, width: g.width,
-          ariaLabel: g.status ? `${g.title} (${g.status})` : g.title,
-          data: {
-            g,
-            categoryLabel: nodeCategoryDisplayLabel(g.category, tRef.current, tRef.current('nodeLibrary.otherCategory')),
-            missingDependency: missingDependencyNodeIds?.has(g.id) ?? false,
-            running: g.status === 'running',
-          },
-        };
-        if (parent) { node.parentId = wn.parentId; node.extent = 'parent'; }
-        return node;
+        const node = buildRFNode(wn, parent, previous?.selected ?? false, missing);
+        nodeSources.set(node.data, { wn, key, settings: nodeBuildSettings });
+        return previous?.measured ? { ...node, measured: previous.measured } : node;
       });
       // Parents (groups) must come before their children.
       built.sort((a, b) => (a.type === 'group' ? 0 : 1) - (b.type === 'group' ? 0 : 1));
-      return built;
+      return built.length === prev.length && built.every((node, index) => node === prev[index]) ? prev : built;
     });
-  }, [viewNodes, connectedPorts, objectInfo, nodeStatusMap, missingDependencyNodeIds, defaultNodeShape, allParamInputs]);
+
+    function buildRFNode(wn: WorkflowNode, parent: { x: number; y: number } | null, selected: boolean, missing: boolean): RFNode {
+      const position = parent
+        ? { x: wn.position[0] - parent.x, y: wn.position[1] - parent.y }
+        : { x: wn.position[0], y: wn.position[1] };
+
+      // Subgraph IO boundary panels (synthesized by deriveView — never
+      // stored). Not deletable; their positions cache on drag stop.
+      if (isIOPanelNode(wn)) {
+        const kind = wn.type === IO_INPUTS_TYPE ? 'inputs' : 'outputs';
+        const ports = Array.isArray(wn.params?.ports)
+          ? wn.params.ports as { name: string; type: string; connected: boolean }[]
+          : [];
+        const title = wn.params?.title ? String(wn.params.title) : kind;
+        return {
+          id: wn.id, type: 'subgraphIO', position, selected, deletable: false,
+          style: { width: 200 },
+          ariaLabel: title,
+          data: { kind, ports },
+        } satisfies RFNode;
+      }
+
+      if (wn.type === 'group') {
+        const w = wn.ui?.width ?? 320;
+        const h = wn.ui?.height ?? 200;
+        const title = wn.ui?.title ?? tRef.current('canvas.group.defaultName');
+        return {
+          id: wn.id, type: 'group', position, selected,
+          width: w, height: h, style: { width: w, height: h },
+          ariaLabel: title,
+          data: { title, color: wn.ui?.color ?? GROUP_DEFAULT_COLOR },
+        } satisfies RFNode;
+      }
+
+      const g = toGraphNode(wn, connectedPorts.cin, connectedPorts.cout, objectInfo, defaultNodeShape, allParamInputs, tRef.current);
+      // Fix the width; leave height to React Flow's DOM measurement unless the
+      // node has an explicit (fixed/collapsed/reroute/resized) height (g.height > 0).
+      const style: React.CSSProperties = g.height > 0
+        ? { width: g.width, height: g.height }
+        : { width: g.width };
+      const node: RFNode = {
+        // Set an explicit width (height stays auto-measured) so overlays that
+        // read node.width — e.g. comment pins at the top-right corner — have a
+        // stable value on the first render and don't jump once measured.
+        id: g.id, type: 'bio', position, selected, style, width: g.width,
+        ariaLabel: g.title,
+        data: {
+          g,
+          categoryLabel: nodeCategoryDisplayLabel(g.category, tRef.current, tRef.current('nodeLibrary.otherCategory')),
+          missingDependency: missing,
+        },
+      };
+      if (parent) { node.parentId = wn.parentId; node.extent = 'parent'; }
+      return node;
+    }
+  }, [viewNodes, connectedPorts, nodeBuildSettings, objectInfo, missingDependencyNodeIds, defaultNodeShape, allParamInputs, reconcileRequest]);
 
   // Stable `${nodeId}:${outputName}` -> output type map for edge colour, keyed
   // on props (not node positions) so it does not churn during a drag.
@@ -625,37 +683,117 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   // select/remove via onEdgesChange, so a pure-derived array could never select
   // (which would break the BioEdge delete button + elevateEdgesOnSelect).
   const [rfEdges, setRfEdges] = useState<RFEdge[]>([]);
+  const edgePrefix = viewPrefix(derived.path);
+  const edgeBuildSettings = useMemo(
+    () => ({ edgeType, edgeAnimated, edgeWidth, edgeArrows, prefix: edgePrefix }),
+    [edgeType, edgeAnimated, edgeWidth, edgeArrows, edgePrefix],
+  );
+  // One style (and arrow marker) object per colour, shared by every edge of
+  // that colour, so a rebuilt edge does not hand BioEdge a new style object.
+  const edgeLooks = useMemo(() => {
+    const looks = new Map<string, { style: React.CSSProperties; markerEnd?: RFEdge['markerEnd'] }>();
+    return (stroke: string) => {
+      let look = looks.get(stroke);
+      if (!look) {
+        look = {
+          style: { stroke, strokeWidth: edgeWidth },
+          ...(edgeArrows ? { markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 18, height: 18 } } : {}),
+        };
+        looks.set(stroke, look);
+      }
+      return look;
+    };
+  }, [edgeWidth, edgeArrows]);
   useEffect(() => {
-    const prefix = viewPrefix(pathRef.current);
     setRfEdges(prev => {
-      const prevSel = new Map(prev.map(e => [e.id, e.selected]));
-      return viewEdges.map(edge => {
+      const prevById = new Map(prev.map(e => [e.id, e]));
+      const built = viewEdges.map(edge => {
         const outType = outTypeByNodeOutput.get(`${edge.from.node}:${edge.from.output}`) || '';
-        const stroke = edgeColorForSource(outType);
+        const previous = prevById.get(edge.id);
+        const source = previous?.data && edgeSources.get(previous.data);
+        if (previous && source && source.edge === edge && source.outType === outType && source.settings === edgeBuildSettings) {
+          return previous;
+        }
+        const look = edgeLooks(edgeColorForSource(outType));
         // Derived boundary edges (IO panel <-> inner slot) are not draggable —
         // they move by rewiring the port, and are deleted via select+Delete.
-        const boundary = boundaryEdgePort(edge.id, prefix) !== null;
+        const boundary = boundaryEdgePort(edge.id, edgeBuildSettings.prefix) !== null;
+        const data = { pathType: edgeType };
+        edgeSources.set(data, { edge, outType, settings: edgeBuildSettings });
         return {
           id: edge.id,
           source: edge.from.node,
           target: edge.to.node,
           sourceHandle: edge.from.output,
           targetHandle: edge.to.input,
-          selected: prevSel.get(edge.id) ?? false,
+          selected: previous?.selected ?? false,
           animated: edgeAnimated,
           reconnectable: !boundary,
           ariaLabel: `${edge.from.node} → ${edge.to.node}`,
-          style: { stroke, strokeWidth: edgeWidth },
-          data: { pathType: edgeType },
-          ...(edgeArrows ? { markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 18, height: 18 } } : {}),
+          style: look.style,
+          data,
+          ...(look.markerEnd ? { markerEnd: look.markerEnd } : {}),
         } satisfies RFEdge;
       });
+      return built.length === prev.length && built.every((edge, index) => edge === prev[index]) ? prev : built;
     });
-  }, [viewEdges, outTypeByNodeOutput, edgeType, edgeAnimated, edgeWidth, edgeArrows]);
+  }, [viewEdges, outTypeByNodeOutput, edgeBuildSettings, edgeLooks, edgeType, edgeAnimated]);
 
   const handleEdgesChange = useCallback((changes: EdgeChange[]) => {
     setRfEdges(prev => applyEdgeChanges(changes, prev));
   }, []);
+
+  // Fold React Flow's live positions (after a drag or an arrow-key nudge) back
+  // into the workflow as one history step. React Flow reports a grouped
+  // child's position RELATIVE to its parent, so the parent's (absolute,
+  // top-level) position is added back to store absolutes. Nothing is emitted
+  // when nothing moved.
+  const commitLivePositions = useCallback((): boolean => {
+    const rfById = new Map(rf.getNodes().map(n => [n.id, n]));
+    // IO panel positions are canvas state, not document state: cache them per
+    // nav level instead of writing them into the workflow.
+    if (workflowId && pathRef.current.length > 0) {
+      const prefix = viewPrefix(pathRef.current);
+      const inputsPanel = rfById.get(`${prefix}${IO_INPUTS_TYPE}`);
+      const outputsPanel = rfById.get(`${prefix}${IO_OUTPUTS_TYPE}`);
+      cachePanelPositions(workflowId, pathRef.current, {
+        ...(inputsPanel ? { inputs: [Math.round(inputsPanel.position.x), Math.round(inputsPanel.position.y)] as [number, number] } : {}),
+        ...(outputsPanel ? { outputs: [Math.round(outputsPanel.position.x), Math.round(outputsPanel.position.y)] as [number, number] } : {}),
+      });
+    }
+    let moved = false;
+    const updated = nodesRef.current.map(wn => {
+      const rfn = rfById.get(wn.id);
+      if (!rfn) return wn;
+      let ax = rfn.position.x;
+      let ay = rfn.position.y;
+      if (wn.parentId && rfById.has(wn.parentId)) {
+        const parent = rfById.get(wn.parentId)!;
+        ax += parent.position.x;
+        ay += parent.position.y;
+      }
+      if (wn.position[0] === ax && wn.position[1] === ay) return wn;
+      moved = true;
+      return { ...wn, position: [ax, ay] as [number, number] };
+    });
+    if (!moved) return false;
+    emitNodes(updated);
+    onPushHistory();
+    return true;
+  }, [rf, emitNodes, onPushHistory, workflowId]);
+  const commitLivePositionsRef = useRef(commitLivePositions);
+  commitLivePositionsRef.current = commitLivePositions;
+
+  // Arrow keys move the selected nodes without a drag, so no drag stop ever
+  // commits them; they are saved once the presses stop.
+  const nudgeTimerRef = useRef<number | null>(null);
+  const cancelNudgeCommit = useCallback(() => {
+    if (nudgeTimerRef.current !== null) {
+      window.clearTimeout(nudgeTimerRef.current);
+      nudgeTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelNudgeCommit, [cancelNudgeCommit]);
 
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
     // Alignment helper lines: when a single node is being dragged (and grid-snap
@@ -666,7 +804,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     const dragChanges = changes.filter(c => c.type === 'position' && c.dragging && c.position);
     if (!snapToGrid && dragChanges.length === 1) {
       const change = dragChanges[0] as NodePositionChange;
-      const lines = getHelperLines(change, rf.getNodes());
+      const lines = getHelperLines(change, store.getState().nodeLookup);
       if (change.position) {
         change.position.x = lines.snapPosition.x ?? change.position.x;
         change.position.y = lines.snapPosition.y ?? change.position.y;
@@ -680,45 +818,30 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     } else {
       setHelperLines(prev => (prev.horizontal === undefined && prev.vertical === undefined ? prev : {}));
     }
+    // Strictly `dragging === false`: a NodeResizer position change leaves it
+    // undefined and commits through actions.resize, and the last change of a
+    // drag arrives while isDraggingRef is still set and commits on drag stop.
+    if (!isDraggingRef.current && changes.some(c => c.type === 'position' && c.dragging === false)) {
+      cancelNudgeCommit();
+      nudgeTimerRef.current = window.setTimeout(() => {
+        nudgeTimerRef.current = null;
+        commitLivePositionsRef.current();
+      }, NUDGE_COMMIT_DELAY_MS);
+    }
     setRfNodes(prev => applyNodeChanges(changes, prev));
-  }, [snapToGrid, rf]);
+  }, [snapToGrid, store, cancelNudgeCommit]);
 
-  const onNodeDragStart = useCallback(() => { isDraggingRef.current = true; }, []);
+  const onNodeDragStart = useCallback(() => {
+    // The drag stop commits every live position, a pending nudge included.
+    cancelNudgeCommit();
+    isDraggingRef.current = true;
+  }, [cancelNudgeCommit]);
 
   const onNodeDragStop = useCallback(() => {
     isDraggingRef.current = false;
     setHelperLines({});
-    // Commit live React Flow positions (honouring snap) as a single history step.
-    // React Flow reports a grouped child's position RELATIVE to its parent, so we
-    // add the parent's (absolute, top-level) position back to store absolutes.
-    const rfById = new Map(rf.getNodes().map(n => [n.id, n]));
-    // IO panel positions are canvas state, not document state: cache them per
-    // nav level instead of writing them into the workflow.
-    if (workflowId && pathRef.current.length > 0) {
-      const prefix = viewPrefix(pathRef.current);
-      const inputsPanel = rfById.get(`${prefix}${IO_INPUTS_TYPE}`);
-      const outputsPanel = rfById.get(`${prefix}${IO_OUTPUTS_TYPE}`);
-      cachePanelPositions(workflowId, pathRef.current, {
-        ...(inputsPanel ? { inputs: [Math.round(inputsPanel.position.x), Math.round(inputsPanel.position.y)] as [number, number] } : {}),
-        ...(outputsPanel ? { outputs: [Math.round(outputsPanel.position.x), Math.round(outputsPanel.position.y)] as [number, number] } : {}),
-      });
-    }
-    const updated = nodesRef.current.map(wn => {
-      const rfn = rfById.get(wn.id);
-      if (!rfn) return wn;
-      let ax = rfn.position.x;
-      let ay = rfn.position.y;
-      if (wn.parentId && rfById.has(wn.parentId)) {
-        const parent = rfById.get(wn.parentId)!;
-        ax += parent.position.x;
-        ay += parent.position.y;
-      }
-      if (wn.position[0] === ax && wn.position[1] === ay) return wn;
-      return { ...wn, position: [ax, ay] as [number, number] };
-    });
-    emitNodes(updated);
-    onPushHistory();
-  }, [rf, emitNodes, onPushHistory, workflowId]);
+    if (!commitLivePositions() && reconcileSkippedRef.current) requestReconcile();
+  }, [commitLivePositions]);
 
   const onConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || !connection.sourceHandle || !connection.targetHandle) return;
@@ -983,9 +1106,14 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }, []);
 
   // ---- On-node toolbar actions (native <NodeToolbar> in BioNode) ----
+  // Every node consumes this context, so its value must survive workflow
+  // edits: the run handler is read through a ref because the app rebuilds it
+  // whenever the workflow changes.
+  const onExecuteSelectedRef = useRef(onExecuteSelected);
+  onExecuteSelectedRef.current = onExecuteSelected;
   const actions = useMemo<BioNodeActions>(() => ({
     run: canRunNodes
-      ? (id) => onExecuteSelected?.([pathRef.current.length > 0 ? pathRef.current[0] : id])
+      ? (id) => onExecuteSelectedRef.current?.([pathRef.current.length > 0 ? pathRef.current[0] : id])
       : undefined,
     rename: async (id) => {
       const wn = nodesRef.current.find(n => n.id === id);
@@ -1016,6 +1144,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       onPushHistory();
     },
     remove: (id) => {
+      // Pinned nodes are protected from every delete path, not only React
+      // Flow's (see onBeforeDelete).
+      if (nodesRef.current.find(n => n.id === id)?.ui?.pinned) return;
       emitView(nodesRef.current.filter(n => n.id !== id), edgesRef.current.filter(e => e.from.node !== id && e.to.node !== id));
       onPushHistory();
     },
@@ -1080,7 +1211,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       }
       onPushHistory();
     },
-  }), [canRunNodes, onExecuteSelected, emitNodes, emitEdges, emitView, onPushHistory]);
+  }), [canRunNodes, emitNodes, emitEdges, emitView, onPushHistory]);
 
   // ---- Imperative ref API used across App ----
   // React Flow queues a fit requested while no node is measured and runs it
@@ -1142,8 +1273,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const executeSelected = useCallback(() => {
     const ids = Array.from(selectedIdsRef.current);
     if (!ids.length) return;
-    onExecuteSelected?.(pathRef.current.length > 0 ? [pathRef.current[0]] : ids);
-  }, [onExecuteSelected]);
+    onExecuteSelectedRef.current?.(pathRef.current.length > 0 ? [pathRef.current[0]] : ids);
+  }, []);
   const autoLayout = useCallback(() => {
     const all = nodesRef.current;
     // Lay out top-level, non-group nodes only, so grouped sub-flows are left
@@ -1523,6 +1654,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         panOnScroll={panOnScroll}
         zoomOnScroll={!panOnScroll}
         zoomOnDoubleClick={zoomOnDoubleClick}
+        onlyRenderVisibleElements={viewNodes.length > CULL_NODE_THRESHOLD}
         fitView={fitOnMount}
         fitViewOptions={MOUNT_FIT_OPTIONS}
         defaultViewport={DEFAULT_VIEWPORT}

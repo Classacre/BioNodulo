@@ -10,12 +10,13 @@ import { memo, useContext, useEffect, useRef } from 'react';
 import { Handle, Position, NodeToolbar, NodeResizer, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
-import { nodeDownloadProgressAtom } from '../../state/runAtoms';
+import { nodeStatusAtomFamily } from '../../state/runs';
 import { NODE_HEADER_H, NODE_PIN_H, toHexColor } from '../../utils/nodeLayout';
 import type { GraphNode } from './canvasModel';
 import { BioNodeActionsContext, MultiSelectContext } from './bioNodeActions';
 import NodeWidgets from './NodeWidgets';
 import NodePreview, { CloudNodePreviewMenu } from './NodePreview';
+import NodeDownloadBar from './NodeDownloadBar';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
@@ -24,31 +25,35 @@ interface BioNodeData extends Record<string, unknown> {
   g: GraphNode;
   categoryLabel: string;
   missingDependency: boolean;
-  running: boolean;
 }
 
 function BioNodeComponent({ id, data, selected }: NodeProps) {
   const { t } = useTranslation();
   const actions = useContext(BioNodeActionsContext);
   const multiSelected = useContext(MultiSelectContext);
-  const { g, categoryLabel, missingDependency, running } = data as BioNodeData;
+  const { g, categoryLabel, missingDependency } = data as BioNodeData;
+  // This node's own run status, so a status change re-renders only the nodes
+  // whose status changed instead of rebuilding every node on the canvas.
+  const status = useAtomValue(nodeStatusAtomFamily(g.id));
   const referenceOnly = isGeneratedRegistryNodeId(g.type)
     || g.meta?.registry_origin?.execution_status === 'definition_only';
-  // Remote-input download progress for THIS node. Shown on the node because a
-  // toast in the corner is both far from the work and easy to miss; toasts are
-  // reserved for the user's own uploads.
-  const download = useAtomValue(nodeDownloadProgressAtom)[g.id];
   const updateNodeInternals = useUpdateNodeInternals();
-  const headerHandleKey = JSON.stringify([g.headerInputs?.map(port => port.name), g.headerOutputs?.map(port => port.name)]);
-  const previousHeaderHandleKey = useRef(headerHandleKey);
+  const handleKey = JSON.stringify([
+    g.collapsed, g.promotedInputs,
+    g.inputs.map(port => port.name), g.outputs.map(port => port.name),
+    g.headerInputs?.map(port => port.name), g.headerOutputs?.map(port => port.name),
+  ]);
+  const previousHandleKey = useRef(handleKey);
   useEffect(() => {
-    // Header-only handles do not resize the node, so a ResizeObserver cannot
-    // discover their addition/removal. Refresh React Flow's handle bounds.
-    if ((g.headerInputs?.length || g.headerOutputs?.length) || previousHeaderHandleKey.current !== headerHandleKey) {
+    // The canvas keeps React Flow's handle bounds across edits, and a handle
+    // that appears or moves without resizing the node (a header-only port, an
+    // input dot on an existing widget row) is invisible to its ResizeObserver.
+    // Refresh the bounds whenever the set of handles changes.
+    if ((g.headerInputs?.length || g.headerOutputs?.length) || previousHandleKey.current !== handleKey) {
       updateNodeInternals(id);
     }
-    previousHeaderHandleKey.current = headerHandleKey;
-  }, [id, headerHandleKey, g.collapsed, g.headerInputs?.length, g.headerOutputs?.length, updateNodeInternals]);
+    previousHandleKey.current = handleKey;
+  }, [id, handleKey, g.headerInputs?.length, g.headerOutputs?.length, updateNodeInternals]);
 
   // Reroute: a bare pass-through dot with a single in/out handle.
   if (g.type === 'reroute') {
@@ -78,35 +83,17 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
         g.muted ? 'muted' : '',
         g.bypassed ? 'bypassed' : '',
         missingDependency ? 'missing-dep' : '',
-        running ? 'running' : '',
+        status === 'running' ? 'running' : '',
         g.collapsed ? 'bio-node-collapsed' : '',
         g.visualOnly && g.type === 'note' && g.height > NODE_HEADER_H && !g.collapsed ? 'bio-node-note-fixed' : '',
         g.isSubgraph ? 'bio-node-subgraph' : '',
       ].filter(Boolean).join(' ')}
       style={{ ['--bio-node-color' as string]: g.color }}
       data-node-id={g.id}
-      data-status={g.status ?? ''}
+      data-status={status ?? ''}
       data-category={categoryLabel}
     >
-      {download && (
-        <div
-          className={`bio-node-download ${download.total > 0 ? '' : 'is-indeterminate'}`}
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={download.total || undefined}
-          aria-valuenow={download.total ? download.downloaded : undefined}
-          title={download.url}
-        >
-          <div
-            className="bio-node-download-fill"
-            style={
-              download.total > 0
-                ? { width: `${Math.min(100, (download.downloaded / download.total) * 100)}%` }
-                : undefined
-            }
-          />
-        </div>
-      )}
+      <NodeDownloadBar nodeId={g.id} />
 
       {/* Native drag-to-resize handles — only for real (non-note) nodes and only
           while selected. Commit the final size back to the workflow on end. */}
@@ -137,7 +124,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
             onChange={(e) => actions?.setColor(id, e.target.value)}
           />
         </label>
-        <button type="button" className="danger" title={t('canvas.menu.delete')} aria-label={t('canvas.menu.delete')} onClick={() => actions?.remove(id)}><span aria-hidden>✕</span></button>
+        <button type="button" className="danger" title={t('canvas.menu.delete')} aria-label={t('canvas.menu.delete')} disabled={g.pinned} onClick={() => actions?.remove(id)}><span aria-hidden>✕</span></button>
       </NodeToolbar>
 
       <div className="bio-node-header" style={{ height: NODE_HEADER_H, background: g.color }}>
@@ -248,10 +235,10 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
 
 type Port = GraphNode['inputs'][number];
 
-// Content-compare port lists: the reconcile rebuilds inputs/outputs with fresh
-// array + object identities every pass, so a reference check (a === b) would
-// ALWAYS differ and defeat the memo — re-rendering every node on each status
-// tick. Compare by the fields that actually paint a port instead.
+// Content-compare port lists: a node the reconcile rebuilds (its own edit, or
+// a canvas setting) gets fresh array + object identities, so a reference check
+// (a === b) would re-render it even when nothing it paints changed. Compare by
+// the fields that actually paint a port instead.
 function portsEqual(a: Port[], b: Port[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
@@ -282,7 +269,7 @@ function bioNodePropsEqual(prev: NodeProps, next: NodeProps): boolean {
   const a = prev.data as BioNodeData;
   const b = next.data as BioNodeData;
   if (a === b) return true;
-  if (a.categoryLabel !== b.categoryLabel || a.missingDependency !== b.missingDependency || a.running !== b.running) return false;
+  if (a.categoryLabel !== b.categoryLabel || a.missingDependency !== b.missingDependency) return false;
   const ga = a.g;
   const gb = b.g;
   if (ga === gb) return true;
@@ -291,7 +278,6 @@ function bioNodePropsEqual(prev: NodeProps, next: NodeProps): boolean {
     ga.height === gb.height &&
     ga.color === gb.color &&
     ga.title === gb.title &&
-    ga.status === gb.status &&
     ga.collapsed === gb.collapsed &&
     ga.muted === gb.muted &&
     ga.bypassed === gb.bypassed &&

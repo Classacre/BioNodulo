@@ -16,11 +16,27 @@ const STORAGE_KEY = 'bionodulo.nodeBookmarks';
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
-function readSet(): Set<string> {
+// The parsed set, kept with the text it was parsed from. A read costs one
+// storage lookup and no parse while the stored text is unchanged, and a write
+// by another tab or a cleared storage is still picked up.
+let cached: { raw: string | null; ids: ReadonlySet<string> } | null = null;
+
+function readSet(): ReadonlySet<string> {
   if (typeof localStorage === 'undefined') return new Set();
+  let raw: string | null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return new Set();
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return new Set();
+  }
+  if (cached && cached.raw === raw) return cached.ids;
+  cached = { raw, ids: parseSet(raw) };
+  return cached.ids;
+}
+
+function parseSet(raw: string | null): Set<string> {
+  if (!raw) return new Set();
+  try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return new Set();
     return new Set(parsed.filter((value): value is string => typeof value === 'string'));
@@ -32,23 +48,22 @@ function readSet(): Set<string> {
 function writeSet(set: Set<string>): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(set)));
+    const raw = JSON.stringify(Array.from(set));
+    localStorage.setItem(STORAGE_KEY, raw);
+    cached = { raw, ids: set };
   } catch {
     /* quota; bookmarks aren't critical */
   }
   listeners.forEach(listener => listener());
 }
 
-export function isNodeBookmarked(type: string): boolean {
-  return readSet().has(type);
-}
-
-export function listNodeBookmarks(): string[] {
-  return Array.from(readSet()).sort();
+/** The bookmarked node types. Read it once per render, not once per row. */
+export function bookmarkedNodeIds(): ReadonlySet<string> {
+  return readSet();
 }
 
 export function toggleNodeBookmark(type: string): boolean {
-  const set = readSet();
+  const set = new Set(readSet());
   const next = !set.has(type);
   if (next) set.add(type);
   else set.delete(type);
@@ -56,7 +71,16 @@ export function toggleNodeBookmark(type: string): boolean {
   return next;
 }
 
+function onStorage(event: StorageEvent): void {
+  if (event.key === STORAGE_KEY || event.key === null) listeners.forEach(listener => listener());
+}
+
+/** Called after a bookmark changes here or in another tab. */
 export function subscribeNodeBookmarks(listener: Listener): () => void {
+  if (listeners.size === 0 && typeof window !== 'undefined') window.addEventListener('storage', onStorage);
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+  };
 }

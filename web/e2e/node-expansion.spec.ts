@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { catalog as info, expect, test } from './fixtures';
+import { libraryResult } from './libraryResult';
 
 // Exercise actual shipped metadata, not simplified hand-written demo nodes.
 // Host APIs are stubbed: these tests prove editor presentation, not execution.
@@ -35,7 +36,7 @@ for (const family of families) {
     for (const id of ids) {
       await test.step(id, async () => {
         await page.locator('.node-search-input').fill(id);
-        const result = page.locator(`#node-library-result-${id}`);
+        const result = await libraryResult(page, id);
         await expect(result.locator('.node-search-result-title')).toContainText(info[id].display_name);
         await result.click();
         const node = page.locator(`.bio-node[data-node-id^="${id}_"]`);

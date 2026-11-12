@@ -1,18 +1,4 @@
-import type { ObjectInfo, NodeMetadata } from './types';
-
-export function groupNodesByCategory(objectInfo: ObjectInfo | NodeMetadata[]): Record<string, NodeMetadata[]> {
-  const groups: Record<string, NodeMetadata[]> = {};
-  const values = Array.isArray(objectInfo) ? objectInfo : Object.values(objectInfo);
-  for (const meta of values) {
-    const cat = meta.category || 'Other';
-    if (!groups[cat]) groups[cat] = [];
-    groups[cat].push(meta);
-  }
-  for (const cat of Object.keys(groups)) {
-    groups[cat].sort((a, b) => a.display_name.localeCompare(b.display_name));
-  }
-  return groups;
-}
+import type { NodeMetadata } from './types';
 
 export function valuesFromUnknownRecord<T>(value: unknown): T[] {
   if (Array.isArray(value)) return value as T[];
