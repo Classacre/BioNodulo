@@ -83,6 +83,8 @@ export const WORKFLOW_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.workflow.autoName',
     descriptionKey: 'commandPalette.commands.workflow.autoNameDescription',
     group: COMMAND_GROUPS.Workflow,
+    // What it does is rename the tab; the palette should find it by that word.
+    keywords: ['rename'],
     run: ctx => {
       const suggestion = suggestWorkflowName(ctx.services.getActiveWorkflow());
       if (!suggestion) {

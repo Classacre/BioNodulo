@@ -1,28 +1,54 @@
 // Node search: one staged ranking for every place a user looks for a node.
-// A name match always beats an alias match, which always beats a fuzzy or a
-// description match, whatever the scores inside each stage say.
+// The stage is the first sort key, so a better kind of match always comes
+// first, whatever the scores inside each stage say. In order:
+//   - the name: the query is the name, starts it, starts one of its words,
+//     or (several words) each word starts a word of it, so a name holding
+//     every query word beats any alias;
+//   - an alias that is the query; the category the query names; an alias that
+//     starts with the query; a word of an alias; each query word starting a
+//     word of the name or of an alias;
+//   - the query inside the name;
+//   - (several words) every word found in the node's text, at least one of
+//     them in its name or aliases;
+//   - a fuzzy match on the name, id or aliases, for typos;
+//   - the description, category or a tool name holding the whole query, and
+//     last holding each of its words.
+// In a query of several words, "load", "open", "import", "read" and "input"
+// stand for one another when they are matched against names and aliases.
 import type { NodeMetadata } from '../../types';
 import { typesCompatible } from '../../utils/typeCompat';
-import { indexNode, normalizeQuery, type IndexedNode, type NodeIndex } from './nodeIndex';
+import { indexNode, normalizeQuery, wordSet, type IndexedNode, type NodeIndex } from './nodeIndex';
 
 /** How a node matched, best first. */
 export const MATCH_STAGE = {
-  /** The query is the display name or the id (ignoring case, spaces and underscores). */
+  /** The query is the display name or the id (ignoring case, spaces, underscores and the order of its words). */
   exact: 0,
   /** The display name starts with the query. */
   namePrefix: 1,
   /** A word of the display name starts with the query. */
   wordPrefix: 2,
-  /** An alias is the query, starts with it, or has a word that does. */
-  alias: 3,
-  /** Every word of a multi-word query starts a word of the name or the aliases. */
-  allWords: 4,
+  /** Every word of a multi-word query starts a word of the display name. */
+  allWordsName: 3,
+  /** An alias is the query. */
+  alias: 4,
+  /** The query names the node's category (all of it, or its start from three letters on). */
+  category: 5,
+  /** An alias starts with the query. */
+  aliasPrefix: 6,
+  /** A word of an alias starts with the query. */
+  aliasWord: 7,
+  /** Every word of a multi-word query starts a word of the name or of the aliases. */
+  allWords: 8,
   /** The query is inside the display name or the id. */
-  substring: 5,
-  /** A fuzzy match on the display name, id or aliases. */
-  fuzzy: 6,
+  substring: 9,
+  /** Every word of a multi-word query is in the node's text, and at least one is in its name, id or aliases. */
+  allWordsSpread: 10,
+  /** A fuzzy match on the display name, id or aliases, or one of them with two neighbouring letters of the query swapped. */
+  fuzzy: 11,
   /** The query is inside the description, the category or a required tool's name. */
-  details: 7,
+  details: 12,
+  /** Every word of a multi-word query is inside the description, the category or a tool's name. */
+  allWordsDetails: 13,
 } as const;
 
 export type MatchStage = (typeof MATCH_STAGE)[keyof typeof MATCH_STAGE];
@@ -55,30 +81,51 @@ interface Query {
   text: string;
   compact: string;
   words: string[];
+  wordSet: string;
 }
 
 const compact = (text: string) => text.replace(/[\s_]+/g, '');
 
 function parseQuery(raw: string): Query {
   const text = normalizeQuery(raw);
-  return { text, compact: compact(text), words: text.split(' ').filter(Boolean) };
+  return { text, compact: compact(text), words: text.split(' ').filter(Boolean), wordSet: wordSet(text) };
 }
+
+// Words that ask for the same thing in a query of several words: "load
+// fastq" and "open fastq" find Input FASTQ.
+const SYNONYM_GROUPS: readonly (readonly string[])[] = [['load', 'open', 'import', 'read', 'input']];
+const SYNONYMS = new Map(SYNONYM_GROUPS.flatMap(group => group.map(word => [word, group] as const)));
+const meaningsOf = (word: string): readonly string[] => SYNONYMS.get(word) ?? [word];
 
 const startsAWord = (entry: IndexedNode, word: string) =>
   entry.wordStarts.some(offset => entry.name.startsWith(word, offset));
 
-/** The stage of a name or alias match, or null when only a fuzzy or description match is left. */
+const startsAnAliasWord = (entry: IndexedNode, word: string) =>
+  entry.aliasWords.some(aliasWord => aliasWord.startsWith(word));
+
+// A shorter query would make most of a category's nodes a match for a
+// fragment ("a" for alignment, assembly, annotation).
+const MIN_CATEGORY_PREFIX = 3;
+
+/** The stage of a name, alias or category match, or null when only a fuzzy or description match is left. */
 function stageOf(entry: IndexedNode, query: Query): MatchStage | null {
-  const { text } = query;
+  const { text, words } = query;
+  const multiWord = words.length > 1 && query.wordSet !== '';
+  const inName = (word: string) => meaningsOf(word).some(meaning => startsAWord(entry, meaning));
   if (compact(entry.name) === query.compact || compact(entry.id) === query.compact) return MATCH_STAGE.exact;
+  if (multiWord && (entry.nameWordSet === query.wordSet || entry.idWordSet === query.wordSet)) return MATCH_STAGE.exact;
   if (entry.name.startsWith(text)) return MATCH_STAGE.namePrefix;
   if (startsAWord(entry, text)) return MATCH_STAGE.wordPrefix;
-  if (entry.aliases.some(alias => alias.startsWith(text)) || entry.aliasWords.some(word => word.startsWith(text))) {
-    return MATCH_STAGE.alias;
+  if (multiWord && words.every(inName)) return MATCH_STAGE.allWordsName;
+  if (entry.aliases.includes(text)) return MATCH_STAGE.alias;
+  if (entry.categoryNames.some(name => name === text || (text.length >= MIN_CATEGORY_PREFIX && name.startsWith(text)))) {
+    return MATCH_STAGE.category;
   }
-  if (query.words.length > 1 && query.words.every(word => (
-    startsAWord(entry, word) || entry.aliasWords.some(aliasWord => aliasWord.startsWith(word))
-  ))) return MATCH_STAGE.allWords;
+  if (entry.aliases.some(alias => alias.startsWith(text))) return MATCH_STAGE.aliasPrefix;
+  if (startsAnAliasWord(entry, text)) return MATCH_STAGE.aliasWord;
+  if (multiWord && words.every(word => inName(word) || meaningsOf(word).some(meaning => startsAnAliasWord(entry, meaning)))) {
+    return MATCH_STAGE.allWords;
+  }
   if (entry.name.includes(text) || entry.id.includes(text)) return MATCH_STAGE.substring;
   return null;
 }
@@ -138,13 +185,63 @@ interface Candidate {
   stage: MatchStage;
   fuzzyScore: number;
   fuzzyName?: ReadonlyArray<readonly [number, number]>;
+  /** Words of the query in the name, id or aliases rather than only in the details; more is better. */
+  nameHits?: number;
+}
+
+// A name word this short is not a stem: "fast" would lift every Fast* tool for "fastqc".
+const MIN_STEM_LENGTH = 5;
+
+/**
+ * The query is a longer form of a word of the name ("alignment" of Align,
+ * "filtering" of Filter): inside a stage, the tools that do what the query
+ * names come first.
+ */
+function nameHasStemOf(entry: IndexedNode, query: Query): boolean {
+  if (query.words.length !== 1) return false;
+  return entry.nameWords.some(word => word.length >= MIN_STEM_LENGTH && word.length < query.text.length && query.text.startsWith(word));
 }
 
 /**
+ * How many words of the query are in the node's name, id or aliases, when
+ * every word is somewhere in its text (null when one is not).
+ */
+function nameHitsOfAllWords(entry: IndexedNode, words: readonly string[]): number | null {
+  let hits = 0;
+  for (const word of words) {
+    if (!entry.text.includes(word)) return null;
+    if (entry.name.includes(word) || entry.id.includes(word) || entry.aliases.some(alias => alias.includes(word))) hits += 1;
+  }
+  return hits;
+}
+
+// Shorter words have too many neighbours one swap away.
+const MIN_TRANSPOSED_LENGTH = 4;
+
+/**
+ * The query with two neighbouring letters swapped, each way it can be: the
+ * typo "fatsqc" is one of these away from "fastqc". The fuzzy matcher counts a
+ * swap as two edits, too many for a short name.
+ */
+function transpositions(text: string): string[] {
+  if (text.length < MIN_TRANSPOSED_LENGTH || /\s/.test(text)) return [];
+  const variants = new Set<string>();
+  for (let index = 0; index + 1 < text.length; index += 1) {
+    if (text[index] === text[index + 1]) continue;
+    variants.add(text.slice(0, index) + text[index + 1] + text[index] + text.slice(index + 2));
+  }
+  return [...variants];
+}
+
+const startsWithAny = (value: string, prefixes: readonly string[]) => prefixes.some(prefix => value.startsWith(prefix));
+
+/**
  * The nodes that match `query`, best first: by stage, then deprecated nodes
- * last, then (fuzzy matches only) by fuzzy score, then the most used, the
- * shortest name and the alphabet. An empty query lists every node that passes
- * the type filters, in catalogue order. With `accepts` or `produces`, nodes
+ * last, then (words spread over name and description) the most words in the
+ * name, then (fuzzy matches only) by fuzzy score, then the names with a word
+ * the query is a longer form of, then the most used, the shortest name and
+ * the alphabet. An empty query lists every node that passes the type filters,
+ * in catalogue order. With `accepts` or `produces`, nodes
  * without a compatible port are left out, not ranked lower.
  */
 export function searchNodes(index: NodeIndex, query: string, options: SearchNodesOptions = {}): NodeMatch[] {
@@ -169,22 +266,53 @@ export function searchNodes(index: NodeIndex, query: string, options: SearchNode
     if (stage === null) unmatched.add(entry);
     else candidates.push({ entry, stage, fuzzyScore: 0 });
   }
+  if (unmatched.size && parsed.words.length > 1) {
+    for (const entry of unmatched) {
+      const nameHits = nameHitsOfAllWords(entry, parsed.words);
+      if (nameHits) {
+        unmatched.delete(entry);
+        candidates.push({ entry, stage: MATCH_STAGE.allWordsSpread, fuzzyScore: 0, nameHits });
+      }
+    }
+  }
   if (unmatched.size) {
+    const swapped = transpositions(parsed.text);
+    if (swapped.length) {
+      for (const entry of unmatched) {
+        const inName = startsWithAny(compact(entry.name), swapped) || startsWithAny(entry.id, swapped);
+        if (!inName && !entry.aliases.some(alias => startsWithAny(alias, swapped))) continue;
+        unmatched.delete(entry);
+        // A swap in the name or id beats one in an alias only.
+        candidates.push({ entry, stage: MATCH_STAGE.fuzzy, fuzzyScore: inName ? 0 : Number.EPSILON });
+      }
+    }
     for (const result of index.fuzzy().search(parsed.text)) {
       if (!unmatched.delete(result.item)) continue;
       const fuzzyName = result.matches?.find(match => match.key === 'name')?.indices;
       candidates.push({ entry: result.item, stage: MATCH_STAGE.fuzzy, fuzzyScore: result.score ?? 1, fuzzyName });
     }
     for (const entry of unmatched) {
-      if (entry.details.includes(parsed.text)) candidates.push({ entry, stage: MATCH_STAGE.details, fuzzyScore: 0 });
+      if (entry.details.includes(parsed.text)) {
+        candidates.push({ entry, stage: MATCH_STAGE.details, fuzzyScore: 0 });
+      } else if (parsed.words.length > 1 && nameHitsOfAllWords(entry, parsed.words) === 0) {
+        candidates.push({ entry, stage: MATCH_STAGE.allWordsDetails, fuzzyScore: 0 });
+      }
     }
   }
 
   const used = (entry: IndexedNode) => usage?.[entry.meta.id] ?? 0;
+  const stems = new Map<IndexedNode, boolean>();
+  const stem = (entry: IndexedNode) => {
+    let value = stems.get(entry);
+    if (value === undefined) stems.set(entry, value = nameHasStemOf(entry, parsed));
+    return value;
+  };
   candidates.sort((a, b) => (
     a.stage - b.stage
     || Number(a.entry.deprecated) - Number(b.entry.deprecated)
+    || (b.nameHits ?? 0) - (a.nameHits ?? 0)
     || a.fuzzyScore - b.fuzzyScore
+    || Number(stem(b.entry)) - Number(stem(a.entry))
     || used(b.entry) - used(a.entry)
     || a.entry.meta.display_name.length - b.entry.meta.display_name.length
     || a.entry.meta.display_name.localeCompare(b.entry.meta.display_name)
@@ -193,6 +321,8 @@ export function searchNodes(index: NodeIndex, query: string, options: SearchNode
   return candidates.slice(0, limit).map(({ entry, stage, fuzzyName }) => ({
     meta: entry.meta,
     stage,
-    matches: stage === MATCH_STAGE.details ? [] : matchRanges(entry, parsed, fuzzyName),
+    matches: stage === MATCH_STAGE.details || stage === MATCH_STAGE.allWordsDetails
+      ? []
+      : matchRanges(entry, parsed, fuzzyName),
   }));
 }

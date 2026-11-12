@@ -146,10 +146,14 @@ function buildGroups(
     }
   }
   // Command groups in their fixed order, then groups only providers fill, in
-  // the order the providers registered (the sort is stable). When a node
-  // matched better than every command title ("string" names a node, not a
-  // command), the node groups come first.
-  const stagedFirst = bestProvided < bestCommand;
+  // the order the providers registered (the sort is stable). The node groups
+  // come first only when the query is a node's name ("string"), or when it
+  // names no command by its title or keywords: a command title with a word
+  // the query starts ("minimap" in Toggle minimap) keeps its command first, so
+  // Enter runs it, even when a node's name starts with the query (Minimap2
+  // Align).
+  const stagedFirst = bestProvided < bestCommand
+    && (bestProvided === MATCH_STAGE.exact || bestCommand > MATCH_STAGE.aliasWord);
   return Array.from(groups.values()).sort((a, b) => (
     (stagedFirst ? Number(b.staged) - Number(a.staged) : 0) || groupRank(a.key) - groupRank(b.key)
   ));
