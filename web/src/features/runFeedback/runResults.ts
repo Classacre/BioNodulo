@@ -16,22 +16,47 @@ const FILE_NAME = /[^\\/]\.[A-Za-z0-9]{1,10}$/;
 /**
  * How a node output reads on the node: a short value, a file path (shown as a
  * chip with the file name), or something else. Paths are recognised by shape
- * because outputs arrive without their port types.
+ * because outputs arrive without their port types. Windows folder names often
+ * hold spaces, so a drive or UNC path is a path as it is; text that starts
+ * with a slash and holds a space ("/help me") reads as a sentence unless it
+ * ends in a file name.
  */
 export function classifyOutput(value: unknown): OutputKind {
   if (value === null || typeof value === 'number' || typeof value === 'boolean') return 'scalar';
   if (typeof value !== 'string') return 'other';
   if (value.length === 0 || value.length > 1024 || /[\r\n]/.test(value) || value.includes('://')) return 'scalar';
-  const absolute = value.startsWith('/') || WINDOWS_ABSOLUTE.test(value) || value.startsWith('\\\\');
-  const nested = /[\\/]/.test(value);
-  if (absolute && nested) return 'path';
-  if (nested && FILE_NAME.test(value)) return 'path';
-  return 'scalar';
+  if (!/[\\/]/.test(value)) return 'scalar';
+  if (WINDOWS_ABSOLUTE.test(value) || value.startsWith('\\\\')) return 'path';
+  if (value.startsWith('/') && !/\s/.test(value)) return 'path';
+  return FILE_NAME.test(value) ? 'path' : 'scalar';
 }
 
 /** The last segment of a path, for a chip label. */
 export function fileName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() || path;
+}
+
+function comparablePath(path: string): string {
+  const slashes = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  return WINDOWS_ABSOLUTE.test(slashes) ? slashes.toLowerCase() : slashes;
+}
+
+/** Whether two paths name the same file, whichever separators they are written with. */
+export function samePath(a: string, b: string): boolean {
+  return comparablePath(a) === comparablePath(b);
+}
+
+/**
+ * The preview a file output of a node opens: the node's preview when it is
+ * that file, or when this is the node's only file output (a node may preview
+ * its one file through a view made from it). Otherwise none, so a chip never
+ * opens the preview of another output.
+ */
+export function previewForOutput(path: string, preview: string | null, nodePaths: readonly string[]): string | null {
+  if (!preview) return null;
+  if (samePath(path, preview)) return preview;
+  if (nodePaths.some(other => samePath(other, preview))) return null;
+  return nodePaths.length === 1 ? preview : null;
 }
 
 /** The text a node output shows and copies. */

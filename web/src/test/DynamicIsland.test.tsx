@@ -222,6 +222,49 @@ describe('DynamicIsland toasts', () => {
     act(() => { updateNotification('run:r1', { title: 'Math failed: Division by zero' }); });
     expect(document.querySelector('.island-peek-title')?.textContent).toContain('Division by zero');
   });
+
+  it('shows and announces a failure of a run whose message sits behind a newer one', () => {
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => {
+      notify({ id: 'run:a', tone: 'loading', title: 'Running A', duration: 0 });
+      notify({ id: 'run:b', tone: 'info', title: 'Queued (1 ahead)', duration: 0 });
+    });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('Queued (1 ahead)');
+
+    act(() => { notify({ id: 'run:a', tone: 'error', title: 'Math failed: Division by zero', duration: 0 }); });
+    const live = document.querySelector('.island[role="status"][aria-live="polite"]');
+    expect(live?.querySelector('.island-peek-title')?.textContent).toContain('Math failed: Division by zero');
+    // Still one message per run.
+    expect(document.querySelector('.island-badge')?.textContent).toBe('2');
+  });
+
+  it('peeks the failure again from the pill when the run turns failed behind a newer message', () => {
+    vi.useFakeTimers();
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => {
+      notify({ id: 'run:a', tone: 'loading', title: 'Running A', duration: 0 });
+      notify({ id: 'saved', tone: 'success', title: 'Saved' });
+    });
+    act(() => { vi.advanceTimersByTime(6_000); });
+    expect(document.querySelector('.island-peek')).toBeNull();
+
+    act(() => { updateNotification('run:a', { tone: 'error', title: 'Math failed' }); });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('Math failed');
+  });
+
+  it('does not peek an older message that only came to the front because the newest was dismissed', () => {
+    vi.useFakeTimers();
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => {
+      notify({ id: 'older', tone: 'info', title: 'Older', duration: 60_000 });
+      notify({ id: 'newer', tone: 'success', title: 'Newer', duration: 3_000 });
+    });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('Newer');
+    // "Newer" goes after 3 s; the peek still folds at the usual 5 s.
+    act(() => { vi.advanceTimersByTime(6_000); });
+    expect(document.querySelector('.island-badge')?.textContent).toBe('1');
+    expect(document.querySelector('.island-peek')).toBeNull();
+  });
 });
 
 describe('DynamicIsland i18n', () => {

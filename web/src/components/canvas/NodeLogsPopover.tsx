@@ -182,17 +182,12 @@ export default function NodeLogsPopover({
     if (body) body.scrollTop = body.scrollHeight;
   }, [newestLine]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const placement = popoverPosition(anchor, area ?? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
   const outputs = result?.outputs ? Object.entries(result.outputs) : [];
 
+  // Not marked as an overlay: it is not modal, so the editor's shortcuts keep
+  // working while it is open. Escape closes it through canvas.exitSubgraph,
+  // which closes an open log before it leaves a subgraph.
   return (
     <div
       className="node-logs-popover"
@@ -283,12 +278,18 @@ function freeCanvasArea(node: HTMLElement): PopoverAnchor {
 
 /**
  * The popover beside a node on the canvas. It re-measures the node whenever
- * the view pans or zooms or the node moves, so it stays next to it; a node
- * that is not on this canvas closes it.
+ * the view pans or zooms or the node moves or changes size (a result block
+ * appearing under a finished node), so it stays next to it; a node that is not
+ * on this canvas closes it.
  */
 export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLogsPopoverProps, 'anchor' | 'area'>) {
   const transform = useStore(state => state.transform);
   const position = useStore(state => state.nodeLookup.get(nodeId)?.internals.positionAbsolute);
+  // A string, so the selector result only changes when the size does.
+  const size = useStore(state => {
+    const measured = state.nodeLookup.get(nodeId)?.measured;
+    return measured ? `${measured.width}x${measured.height}` : '';
+  });
   const [placement, setPlacement] = useState<{ anchor: PopoverAnchor; area: PopoverAnchor } | null>(null);
   useLayoutEffect(() => {
     const element = Array.from(document.querySelectorAll<HTMLElement>('.react-flow__node[data-id]'))
@@ -300,7 +301,7 @@ export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLog
     const anchor = boxOf(element.getBoundingClientRect());
     const area = freeCanvasArea(element);
     setPlacement(previous => (sameBox(previous?.anchor, anchor) && sameBox(previous?.area, area) ? previous : { anchor, area }));
-  }, [nodeId, onClose, transform, position]);
+  }, [nodeId, onClose, transform, position, size]);
   return placement
     ? <NodeLogsPopover nodeId={nodeId} title={title} anchor={placement.anchor} area={placement.area} onClose={onClose} />
     : null;

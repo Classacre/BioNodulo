@@ -1,6 +1,7 @@
 // One message per run. The submit response and the event socket both report
 // on a run and can arrive in either order; this keeps one record per run that
-// only moves forward (queued, running, then finished, failed or cancelled) and
+// only moves forward (queued, running, then finished, failed, cancelled or
+// stopped by a restart of the engine) and
 // one toast per run, updated in place. A late "queued" can therefore never
 // replace a failure.
 //
@@ -22,9 +23,12 @@ import type { RunRecord } from '../../types';
 import { formatDuration } from '../../utils/runTime';
 import { failureReason, firstLine } from './runResults';
 
-export type RunPhase = 'queued' | 'running' | 'finished' | 'failed' | 'cancelled';
+/** `interrupted`: the engine stopped the run because it restarted. */
+export type RunPhase = 'queued' | 'running' | 'finished' | 'failed' | 'cancelled' | 'interrupted';
 
-const PHASE_RANK: Record<RunPhase, number> = { queued: 0, running: 1, finished: 2, failed: 2, cancelled: 2 };
+const PHASE_RANK: Record<RunPhase, number> = {
+  queued: 0, running: 1, finished: 2, failed: 2, cancelled: 2, interrupted: 2,
+};
 
 export function isTerminalPhase(phase: RunPhase): boolean {
   return PHASE_RANK[phase] === 2;
@@ -109,6 +113,8 @@ export interface RunFeedback {
   setHost: (host: RunFeedbackHost | null) => void;
   /** Current phase of a run, for tests and diagnostics. */
   phaseOf: (runId: string) => RunPhase | undefined;
+  /** Runs whose message has not ended yet, including runs seen only through their events. */
+  unfinishedRunIds: () => string[];
   /** Forget every run and stop every timer. */
   reset: () => void;
 }
@@ -127,6 +133,17 @@ function parseProgress(progress: unknown): { index: number; total: number } | nu
 
 function shorten(text: string): string {
   return text.length > REASON_MAX_CHARS ? `${text.slice(0, REASON_MAX_CHARS - 1)}…` : text;
+}
+
+/**
+ * The node on the top level of the workflow that holds the event's node, for
+ * an event from inside a subgraph; null for a top-level node. Inner nodes are
+ * numbered and named within their subgraph, so only the host is on the canvas.
+ */
+function subgraphHost(payload: Payload): string | null {
+  const path = payload.subgraph_path;
+  if (typeof path !== 'string' || !path) return null;
+  return path.split('.')[0] || null;
 }
 
 export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
@@ -158,8 +175,10 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   const runsAhead = (runId: string): number => {
     const list = deps.runs();
     const index = list.findIndex(run => run.run_id === runId);
-    // Newest first: everything after this run was submitted before it.
-    return list.slice(index + 1).filter(run => run.options?.cloud !== true && isActiveRun(run)).length;
+    // Newest first: everything after this run was submitted before it. A run
+    // whose end was just heard of may not be marked ended in the list yet.
+    return list.slice(index + 1).filter(run => run.options?.cloud !== true && isActiveRun(run)
+      && !isTerminalPhase(runs.get(run.run_id)?.phase ?? 'queued')).length;
   };
 
   const progressToast = (state: RunState): NotificationOptions => {
@@ -206,6 +225,14 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     deps.toasts.update(id, patch);
   };
 
+  // "Queued (N ahead)" counts the runs in front, so it changes whenever any
+  // run starts or ends, not only on the waiting run's own events.
+  const refreshQueued = () => {
+    for (const state of runs.values()) {
+      if (state.phase === 'queued') refreshProgress(state);
+    }
+  };
+
   const failureToast = (state: RunState): NotificationOptions => {
     const t = deps.t();
     const reason = state.error ? firstLine(failureReason(state.error)) : '';
@@ -235,8 +262,14 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   const finish = (state: RunState, phase: Exclude<RunPhase, 'queued' | 'running'>) => {
     if (isTerminalPhase(state.phase)) return;
     state.phase = phase;
-    state.endedAt = deps.now();
+    const endedAt = deps.now();
+    state.endedAt = endedAt;
     clearTimer(state);
+    showOutcome(state, phase, endedAt);
+    refreshQueued();
+  };
+
+  const showOutcome = (state: RunState, phase: Exclude<RunPhase, 'queued' | 'running'>, endedAt: number) => {
     const t = deps.t();
     const id = runToastId(state.runId);
     if (phase === 'failed') {
@@ -249,15 +282,16 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       if (state.shown) deps.toasts.dismiss(id);
       return;
     }
-    if (phase === 'cancelled') {
-      deps.toasts.notify({ id, tone: 'info', title: t('console.actions.runCancelled'), message: runName(state), progress: null });
+    if (phase === 'cancelled' || phase === 'interrupted') {
+      const title = phase === 'cancelled' ? t('console.actions.runCancelled') : t('runFeedback.interrupted');
+      deps.toasts.notify({ id, tone: phase === 'cancelled' ? 'info' : 'warning', title, message: runName(state), progress: null });
       return;
     }
     const runId = state.runId;
     deps.toasts.notify({
       id,
       tone: 'success',
-      title: t('runFeedback.finishedIn', { duration: formatDuration(state.endedAt - (state.startedAt ?? state.seenAt), i18n.language) }),
+      title: t('runFeedback.finishedIn', { duration: formatDuration(endedAt - (state.startedAt ?? state.seenAt), i18n.language) }),
       message: runName(state),
       duration: FINISHED_TOAST_MS,
       progress: null,
@@ -329,6 +363,12 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
         case 'node_start': {
           const state = stateOf(runId, true);
           start(state);
+          // A node inside a subgraph is one step of its host node, which is
+          // the step the progress counts; its own "1/2" is of the subgraph.
+          if (subgraphHost(payload)) {
+            armTimer(state);
+            return;
+          }
           const nodeId = typeof payload.node_id === 'string' ? payload.node_id : undefined;
           if (nodeId && typeof payload.node_type === 'string') state.nodeTypes.set(nodeId, payload.node_type);
           const progress = parseProgress(payload.progress);
@@ -345,7 +385,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
           const state = stateOf(runId, true);
           // The first failure is the cause; later ones follow from it.
           if (state.failedNodeId || typeof payload.node_id !== 'string') return;
-          state.failedNodeId = payload.node_id;
+          state.failedNodeId = subgraphHost(payload) ?? payload.node_id;
           if (typeof payload.error === 'string' && payload.error) state.error = payload.error;
           return;
         }
@@ -362,7 +402,8 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
           else if (payload.status === 'failed') {
             adoptFailedNode(state);
             finish(state, 'failed');
-          } else finish(state, 'cancelled');
+          } else if (payload.status === 'interrupted') finish(state, 'interrupted');
+          else finish(state, 'cancelled');
           return;
         }
         case 'queue_interrupt':
@@ -396,6 +437,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
         const id = runToastId(runId);
         if (deps.toasts.isShown(id)) deps.toasts.dismiss(id);
       }
+      refreshQueued();
     },
 
     setHost(next) {
@@ -404,6 +446,10 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
 
     phaseOf(runId) {
       return runs.get(runId)?.phase;
+    },
+
+    unfinishedRunIds() {
+      return [...runs.values()].filter(state => !isTerminalPhase(state.phase)).map(state => state.runId);
     },
 
     reset() {

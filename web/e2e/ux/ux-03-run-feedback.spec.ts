@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Locator, Page, WebSocketRoute } from '@playwright/test';
+import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
 import { expectContrast, expectInside, expectNoOverlap, look, VIEWPORTS } from './look';
 
@@ -55,22 +55,37 @@ function socketControl(editorHost: EditorHost) {
   };
 }
 
-/** POST /api/runs answers only when `release` is called, to play events before the response. */
+/**
+ * POST /api/runs answers only when `release` is called, to play events before
+ * the response. It remembers the id of the workflow the editor submitted, which
+ * the engine's stored run names.
+ */
 function heldSubmission(runId: string) {
   let release!: () => void;
   let requested!: () => void;
+  let workflowId: string | null = null;
   const released = new Promise<void>(resolve => { release = resolve; });
   const seen = new Promise<void>(resolve => { requested = resolve; });
   return {
-    reply: async (request: { method(): string }) => {
+    reply: async (request: Request) => {
       if (request.method() !== 'POST') return {};
+      workflowId = (request.postDataJSON() as { workflow_id?: string | null }).workflow_id ?? null;
       requested();
       await released;
       return { run_id: runId, status: 'queued', name: 'Run feedback', workflow_name: 'Run feedback' };
     },
     seen,
     release: () => release(),
+    workflowId: () => workflowId,
   };
+}
+
+/** POST /api/runs answers at once, with these run ids in turn. */
+function submissionsInTurn(runIds: string[]) {
+  const next = [...runIds];
+  return (request: Request) => request.method() === 'POST'
+    ? { run_id: next.shift(), status: 'queued', name: 'Run feedback', workflow_name: 'Run feedback' }
+    : {};
 }
 
 // Loading a template gives its nodes fresh ids (`<type>_<time>_<index>`);
@@ -101,8 +116,8 @@ const failureFrames = (runId: string, ids: Ids) => [
   { type: 'queue_finish', data: { run_id: runId, status: 'failed' } },
 ];
 
-const failedRunRecord = (runId: string, ids: Ids) => ({
-  run_id: runId, status: 'failed', workflow_name: 'Run feedback', execution_plan: [ids.math, ids.after],
+const failedRunRecord = (runId: string, ids: Ids, workflowId: string | null = null) => ({
+  run_id: runId, workflow_id: workflowId, status: 'failed', workflow_name: 'Run feedback', execution_plan: [ids.math, ids.after],
   started_at: 1_794_400_000, finished_at: 1_794_400_002,
   node_statuses: [
     { node_id: ids.math, status: 'failed', type: 'math', error: mathError(ids) },
@@ -201,11 +216,11 @@ test.describe('run feedback on the node', () => {
     const submission = heldSubmission('r-fail');
     editorHost.api({ '/runs': submission.reply });
     const ids = await openWorkflow(editorHost, page);
-    const stored = failedRunRecord('r-fail', ids);
+    const stored = () => failedRunRecord('r-fail', ids, submission.workflowId());
     editorHost.api({
-      '/runs/r-fail': { ...stored, result: { node_results: {
+      '/runs/r-fail': () => ({ ...stored(), result: { node_results: {
         [ids.math]: { status: 'failed', error: mathError(ids) }, [ids.after]: { status: 'skipped_cancelled' },
-      } } },
+      } } }),
     });
     await run(page);
     await submission.seen;
@@ -247,8 +262,9 @@ test.describe('run feedback on the node', () => {
     });
 
     // After a reload the stored run still names the reason on the node.
+    expect(submission.workflowId()).toBeTruthy();
     editorHost.api({
-      '/history': { history: [stored] },
+      '/history': { history: [stored()] },
       '/runs/r-fail/logs': { run_id: 'r-fail', logs: [
         { run_id: 'r-fail', node_id: ids.math, level: 'error', message: 'Node failed: float division by zero', timestamp: '2026-11-12T09:00:02.000Z' },
       ] },
@@ -297,6 +313,61 @@ test.describe('run feedback on the node', () => {
       });
     });
   }
+
+  for (const palette of ['light', 'dark'] as const) {
+    test(`node error text and output names read well (${palette})`, async ({ editorHost, page }) => {
+      editorHost.beforeLoad(p => p.addInitScript(id => localStorage.setItem('bionodulo.palette', id), palette));
+      const socket = socketControl(editorHost);
+      const submission = heldSubmission('r-both');
+      editorHost.api({ '/runs': submission.reply });
+      const ids = await openWorkflow(editorHost, page);
+      editorHost.api({ '/runs/r-both': { run_id: 'r-both', status: 'failed', node_statuses: [], execution_plan: [] } });
+      await run(page);
+      await submission.seen;
+      submission.release();
+      // One run: the String branch finishes, Math fails.
+      const succeeded = successFrames('r-both', ids);
+      socket.send([...succeeded.slice(0, -1), ...failureFrames('r-both', ids).slice(2)]);
+
+      const error = node(page, ids.math).locator('.node-run-error');
+      await expect(error).toHaveText('float division by zero');
+      const name = node(page, ids.up).locator('.node-run-output-name').first();
+      await expect(name).toHaveText('result');
+      await expectContrast(error, 4.5);
+      for (const outputName of await page.locator('.node-run-output-name').all()) await expectContrast(outputName, 4.5);
+      await expectInside(error, bioNode(page, ids.math));
+      await look(page, PKG, `node-results-${palette}`);
+    });
+  }
+
+  test('a failed run is shown and announced in the island while another run waits behind it', async ({ editorHost, page }) => {
+    const socket = socketControl(editorHost);
+    editorHost.api({ '/runs': submissionsInTurn(['r-first', 'r-second']) });
+    const ids = await openWorkflow(editorHost, page);
+    editorHost.api({ '/runs/r-first': failedRunRecord('r-first', ids) });
+    const submitted = () => page.waitForResponse(response => response.url().endsWith('/api/runs') && response.request().method() === 'POST');
+
+    let response = submitted();
+    await run(page);
+    await response;
+    const failing = failureFrames('r-first', ids);
+    socket.send(failing.slice(0, 3));
+    await expect(toastTitle(page)).toHaveText(/Running Run feedback · 1 of 2 · Math/);
+
+    response = submitted();
+    await run(page);
+    await response;
+    socket.send([{ type: 'queue_submit', data: { run_id: 'r-second', status: 'pending' } }]);
+    await expect(toastTitle(page)).toHaveText(/Queued \(1 ahead\)/);
+
+    socket.send(failing.slice(3));
+    const live = page.locator('.island[role="status"][aria-live="polite"]');
+    await expect(live.locator('.island-peek-title')).toHaveText(/Math failed: float division by zero/);
+    await expect(live.getByRole('button', { name: 'Show node' })).toBeVisible();
+    // Still one message per run.
+    await expect(page.locator('.island-badge')).toHaveText('2');
+    await look(page, PKG, 'failure-behind-queued-run');
+  });
 
   test('a running node shows a spinner and elapsed time, and a long run gets a progress toast', async ({ editorHost, page }) => {
     const socket = socketControl(editorHost);

@@ -19,8 +19,9 @@ const pendingRun: RunRecord = {
   start_time: '2026-09-19T12:00:01.000Z',
 };
 
+/** A run of the open workflow (`wf-1`) unless the patch says otherwise. */
 function run(patch: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord {
-  return { workflow_name: 'wf', status: 'completed', node_statuses: [], execution_plan: [], node_outputs: {},
+  return { workflow_id: 'wf-1', workflow_name: 'wf', status: 'completed', node_statuses: [], execution_plan: [], node_outputs: {},
     previews: {}, artifacts: {}, ...patch };
 }
 
@@ -156,6 +157,35 @@ describe('derived run state', () => {
     expect(store.get(canvasRunAtom)?.run_id).toBe('new');
     store.set(canvasRunScopeAtom, { workflow, editorMode: true, cloudSources: new Map() });
     expect(store.get(canvasRunAtom)).toBeNull();
+  });
+
+  it('keeps the results of the open workflow when another client starts a run', () => {
+    setRuns([run({ run_id: 'mine', node_statuses: [{ node_id: 'a', status: 'error', error: 'boom' }] })]);
+    // Another tab, an agent or a collaborator: its run reaches this editor
+    // only through events, which name no workflow.
+    updateRun('foreign', { status: 'running', node_statuses: [{ node_id: 'a', status: 'running' }] });
+    expect(getRuns()[0].run_id).toBe('foreign');
+    expect(store.get(canvasRunAtom)?.run_id).toBe('mine');
+    expect(store.get(nodeResultAtomFamily('a'))).toMatchObject({ runId: 'mine', status: 'error', error: 'boom' });
+
+    // Once the engine names its workflow, a run of another workflow still stays off the canvas.
+    updateRun('foreign', { workflow_id: 'wf-other', status: 'completed' });
+    expect(store.get(canvasRunAtom)?.run_id).toBe('mine');
+
+    // A newer run of the open workflow, from anywhere, is the one to show.
+    updateRun('also-mine', { workflow_id: 'wf-1', status: 'running' });
+    expect(store.get(canvasRunAtom)?.run_id).toBe('also-mine');
+  });
+
+  it('shows no local run on a workflow that has none', () => {
+    setRuns([run({ run_id: 'other', workflow_id: 'wf-other' }), run({ run_id: 'unknown', workflow_id: undefined })]);
+    expect(store.get(canvasRunAtom)).toBeNull();
+  });
+
+  it('keeps which workflow a run belongs to through updates that do not name it', () => {
+    addRun(run({ run_id: 'r1', status: 'pending' }));
+    updateRun('r1', { status: 'running' });
+    expect(getRuns()[0].workflow_id).toBe('wf-1');
   });
 
   it('paints a cloud run only while the open graph is the one it was submitted from', () => {

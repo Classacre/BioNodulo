@@ -7,7 +7,7 @@
 
 import { getDefaultStore } from 'jotai';
 import type { TFunction } from 'i18next';
-import { apiGet } from '../../api/client';
+import { ApiError, apiGet } from '../../api/client';
 import { onEvent, onStatus } from '../../api/events';
 import { appendLog } from '../../state/logs';
 import {
@@ -31,6 +31,11 @@ type Payload = Record<string, unknown>;
 
 const store = getDefaultStore();
 type TerminalStatus = 'completed' | 'error' | 'cancelled';
+/**
+ * How a run ended, for its nodes: `interrupted` when the engine restarted
+ * under it, `gone` when the engine no longer knows the run at all.
+ */
+type RunOutcome = TerminalStatus | 'interrupted' | 'gone';
 
 export interface RunEventDeps {
   t: TFunction;
@@ -54,6 +59,7 @@ function workflowStatusLabel(t: TFunction, status: unknown): string {
 function applyRunSnapshot(runId: string, runData: Record<string, unknown>, status: RunRecord['status'], endTime?: string): void {
   const result = runData.result as Record<string, unknown> | undefined;
   const progress: Partial<RunRecord> = { status, ...(endTime ? { end_time: endTime } : {}) };
+  if (typeof runData.workflow_id === 'string' && runData.workflow_id) progress.workflow_id = runData.workflow_id;
   const nodeStatuses = new Map<string, NodeStatus>();
   for (const node of normalizeNodeStatuses(runData.node_statuses)) nodeStatuses.set(node.node_id, node);
   const nodeOutputs: Record<string, Record<string, NodeOutputValue>> = {};
@@ -111,14 +117,20 @@ export function reconcileRunSnapshot(runId: string, finalStatus: RunRecord['stat
     });
 }
 
+const SWEPT: Record<RunOutcome, Pick<NodeStatus, 'status' | 'skip_reason'>> = {
+  completed: { status: 'completed' },
+  error: { status: 'error' },
+  cancelled: { status: 'skipped', skip_reason: 'cancelled' },
+  interrupted: { status: 'skipped', skip_reason: 'interrupted' },
+  gone: { status: 'skipped' },
+};
+
 /**
  * No node stays `running` once its run has ended: it completed, failed, or was
- * stopped when the run was cancelled.
+ * stopped when the run was cancelled or the engine restarted.
  */
-function sweepRunning(runId: string, outcome: TerminalStatus, endedAt: string): void {
-  const swept: Pick<NodeStatus, 'status' | 'skip_reason'> = outcome === 'cancelled'
-    ? { status: 'skipped', skip_reason: 'cancelled' }
-    : { status: outcome };
+function sweepRunning(runId: string, outcome: RunOutcome, endedAt: string): void {
+  const swept = SWEPT[outcome];
   setRuns(previous => previous.map(run => {
     if (run.run_id !== runId) return run;
     return {
@@ -130,15 +142,21 @@ function sweepRunning(runId: string, outcome: TerminalStatus, endedAt: string): 
   }));
 }
 
-function terminalStatus(serverStatus: unknown): TerminalStatus | null {
+/**
+ * The ended run's status in the editor's words, and how its nodes ended. A run
+ * stopped by a restart stays among the cancelled runs in the list (it can be
+ * retried like them), but its nodes say why they stopped.
+ */
+function runOutcome(serverStatus: unknown): { status: TerminalStatus; outcome: RunOutcome } | null {
   switch (serverStatus) {
     case 'completed':
-      return 'completed';
+      return { status: 'completed', outcome: 'completed' };
     case 'failed':
-      return 'error';
+      return { status: 'error', outcome: 'error' };
     case 'cancelled':
+      return { status: 'cancelled', outcome: 'cancelled' };
     case 'interrupted':
-      return 'cancelled';
+      return { status: 'cancelled', outcome: 'interrupted' };
     default:
       return null;
   }
@@ -148,40 +166,91 @@ function serverTime(seconds: unknown): string | undefined {
   return typeof seconds === 'number' && Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString() : undefined;
 }
 
+/** Why the editor asks the server about a run it still shows as unfinished. */
+type ReconcileReason = 'reconnect' | 'queue-cleared';
+
+function isStored(runId: string): boolean {
+  return getRuns().some(run => run.run_id === runId);
+}
+
 /**
- * After the socket comes back, ask the server about every run the editor
- * still shows as pending or running: their finish events may have been
- * sent while the socket was down.
+ * Bring one run the editor still shows as unfinished up to what the server
+ * says, and end its message the way the missed events would have. A run seen
+ * only through its events has a message but no stored record; only its
+ * message is ended.
  */
-export function reconcileActiveRuns(): void {
-  for (const run of getRuns()) {
-    if (!isActiveRun(run) || run.options?.cloud === true) continue;
-    const runId = run.run_id;
-    apiGet<Record<string, unknown>>(`/api/runs/${runId}`)
-      .then(runData => {
-        if (!runData) return;
-        const finished = terminalStatus(runData.status);
-        if (finished) {
-          const endedAt = serverTime(runData.finished_at) ?? new Date().toISOString();
-          sweepRunning(runId, finished, endedAt);
-          applyRunSnapshot(runId, runData, finished, endedAt);
-          // The run's own end event was missed: end its toast as the socket
-          // would have, then let the stored run name the failed node.
-          const result = runData.result as Record<string, unknown> | undefined;
-          if (finished === 'error' && typeof result?.error === 'string' && result.error) {
-            runFeedback.onRunEvent('queue_error', { run_id: runId, error: result.error });
-          } else {
-            runFeedback.onRunEvent('queue_finish', { run_id: runId, status: runData.status });
-          }
-          runFeedback.onSnapshot(runId);
-        } else if (runData.status === 'running' || runData.status === 'pending') {
+function reconcileRun(runId: string, reason: ReconcileReason): void {
+  apiGet<Record<string, unknown>>(`/api/runs/${runId}`)
+    .then(runData => {
+      if (!runData) return;
+      const ended = runOutcome(runData.status);
+      if (!ended) {
+        if (isStored(runId) && (runData.status === 'running' || runData.status === 'pending')) {
           applyRunSnapshot(runId, runData, runData.status);
         }
-      })
-      .catch(() => {
-        /* The next event or a reload brings the run up to date. */
-      });
+        return;
+      }
+      // Clearing the queue cancels the runs in it without an event of their
+      // own. They leave the list and their messages end quietly, as in the
+      // editor that cleared it.
+      if (reason === 'queue-cleared' && runData.status === 'cancelled') {
+        setRuns(previous => previous.filter(run => run.run_id !== runId));
+        runFeedback.onCleared([runId]);
+        return;
+      }
+      const endedAt = serverTime(runData.finished_at) ?? new Date().toISOString();
+      if (isStored(runId)) {
+        sweepRunning(runId, ended.outcome, endedAt);
+        applyRunSnapshot(runId, runData, ended.status, endedAt);
+      }
+      // The run's own end event was missed: end its message as the socket
+      // would have, then let the stored run name the failed node.
+      const result = runData.result as Record<string, unknown> | undefined;
+      if (ended.status === 'error' && typeof result?.error === 'string' && result.error) {
+        runFeedback.onRunEvent('queue_error', { run_id: runId, error: result.error });
+      } else {
+        runFeedback.onRunEvent('queue_finish', { run_id: runId, status: runData.status });
+      }
+      runFeedback.onSnapshot(runId);
+    })
+    .catch(err => {
+      // The server no longer knows the run (its history was cleared, or it is
+      // another server now): close it without a message.
+      if (!(err instanceof ApiError) || err.status !== 404) return;
+      if (isStored(runId)) {
+        const endedAt = new Date().toISOString();
+        sweepRunning(runId, 'gone', endedAt);
+        updateRun(runId, { status: 'cancelled', end_time: endedAt });
+      }
+      runFeedback.onCleared([runId]);
+    });
+}
+
+/**
+ * After the socket comes back, ask the server about every run the editor
+ * still shows as pending or running, and every run whose message has not
+ * ended: their end events may have been sent while the socket was down.
+ */
+export function reconcileActiveRuns(): void {
+  const runIds = new Set(getRuns()
+    .filter(run => isActiveRun(run) && run.options?.cloud !== true)
+    .map(run => run.run_id));
+  for (const runId of runFeedback.unfinishedRunIds()) runIds.add(runId);
+  for (const runId of runIds) reconcileRun(runId, 'reconnect');
+}
+
+/**
+ * The queue was cleared, by this editor or any other client. The server names
+ * no runs, so ask about each run the editor still shows as waiting.
+ */
+function reconcileClearedQueue(): void {
+  const runIds = new Set(getRuns()
+    .filter(run => run.status === 'pending' && run.options?.cloud !== true)
+    .map(run => run.run_id));
+  for (const runId of runFeedback.unfinishedRunIds()) {
+    if (runFeedback.phaseOf(runId) === 'queued') runIds.add(runId);
   }
+  for (const runId of runIds) reconcileRun(runId, 'queue-cleared');
 }
 
 interface NodeEvent {
@@ -356,13 +425,12 @@ export function handleRunEvent(message: unknown, { t }: RunEventDeps): void {
         run_id: queuedRunId, node_id: 'queue', level: 'success',
         message: t('console.actions.queueRunFinishedLog', { status: workflowStatusLabel(t, payload.status) }),
       });
-      const finalStatus: TerminalStatus = payload.status === 'completed' ? 'completed'
-        : payload.status === 'failed' ? 'error' : 'cancelled';
-      updateRun(queuedRunId, { status: finalStatus, end_time: timestamp });
+      const ended = runOutcome(payload.status) ?? { status: 'cancelled', outcome: 'cancelled' };
+      updateRun(queuedRunId, { status: ended.status, end_time: timestamp });
       // A dropped or late node_complete must not leave the "active" highlight
       // on a node of a finished run.
-      sweepRunning(queuedRunId, finalStatus, timestamp);
-      reconcileRunSnapshot(queuedRunId, finalStatus, timestamp);
+      sweepRunning(queuedRunId, ended.outcome, timestamp);
+      reconcileRunSnapshot(queuedRunId, ended.status, timestamp);
       return;
     }
     case 'queue_error': {
@@ -380,6 +448,9 @@ export function handleRunEvent(message: unknown, { t }: RunEventDeps): void {
     case 'queue_interrupt':
       log({ run_id: queuedRunId, node_id: 'queue', level: 'warn', message: t('console.actions.runInterruptedLog') });
       updateRun(queuedRunId, { status: 'cancelled', end_time: timestamp });
+      return;
+    case 'queue_clear':
+      reconcileClearedQueue();
       return;
   }
 }

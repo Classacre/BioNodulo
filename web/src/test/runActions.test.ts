@@ -90,6 +90,25 @@ describe('startup queue and history', () => {
     expect(runs[0].node_outputs).toEqual({});
   });
 
+  it('keeps the workflow each run was submitted from, when the engine knows it', () => {
+    const runs = runRecordsFromQueueAndHistory(
+      { pending: [{ ...record('waiting', 'pending'), workflow_id: 'wf-open' }] },
+      { history: [{ ...record('agent', 'completed'), workflow_id: null }] },
+      'Untitled',
+    );
+    expect(runs.map(item => [item.run_id, item.workflow_id])).toEqual([['waiting', 'wf-open'], ['agent', undefined]]);
+  });
+
+  it('gives a retried run the workflow of the run it repeats', async () => {
+    const addRun = vi.fn();
+    mocks.apiPost.mockResolvedValue({ run_id: 'again' });
+    const retry = createRetryRunHandler({
+      consoleActionCopy: copy, t, addRun, setRunsDrawerOpen: vi.fn(), openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn(),
+    });
+    await retry(run({ run_id: 'first', workflow_id: 'wf-open', status: 'error' }));
+    expect(addRun).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'again', workflow_id: 'wf-open', status: 'pending' }));
+  });
+
   it('drops a payload that fails validation instead of mapping it', () => {
     expect(runRecordsFromQueueAndHistory({ not: 'a list' }, { history: [record('done', 'completed')] }, 'Untitled').map(item => item.run_id))
       .toEqual(['done']);

@@ -141,7 +141,8 @@ export function deriveCloudNodeStatuses(
  * Build the NodeStatus[] for a cloud run by overlaying log-derived statuses on
  * an execution-plan baseline of `pending`. On a terminal success any node not
  * explicitly seen is promoted to `completed` (the whole run succeeded); on a
- * terminal failure, still-running nodes become `error`. Legacy snapshots must
+ * terminal failure, still-running nodes become `error`; on a cancel, they
+ * become skipped because the run was cancelled. Legacy snapshots must
  * disable success inference: a run-level completion cannot establish an
  * unobserved per-node transition when the submitted plan is unknown.
  */
@@ -154,12 +155,15 @@ export function buildCloudNodeStatuses(
 ): NodeStatus[] {
   const terminalOk = inferTerminalSuccess && runStatus === 'completed';
   const failed = runStatus === 'error';
+  const cancelled = runStatus === 'cancelled';
   return executionPlan.map((nodeId): NodeStatus => {
     let status = derived.get(nodeId) ?? 'pending';
     if (terminalOk && status !== 'error' && !SETTLED.has(status)) {
       status = 'completed';
     } else if (failed && status === 'running') {
       status = 'error';
+    } else if (cancelled && status === 'running') {
+      return { node_id: nodeId, status: 'skipped', skip_reason: 'cancelled' };
     }
     const ns: NodeStatus = { node_id: nodeId, status };
     if (status === 'error' && errorMessage) ns.error = errorMessage;
