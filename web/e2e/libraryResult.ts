@@ -13,17 +13,23 @@ export async function libraryResult(page: Page, id: string): Promise<Locator> {
   await expect(async () => {
     const found = await list.evaluate(async (element, rowSelector) => {
       const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      if (element.getAttribute('aria-busy') === 'true') return false;
-      if (element.querySelector(rowSelector)) return true;
-      element.scrollTop = 0;
-      await frames();
-      for (;;) {
+      const reveal = async () => {
         if (element.querySelector(rowSelector)) return true;
-        const before = element.scrollTop;
-        element.scrollTop = before + element.clientHeight;
+        element.scrollTop = 0;
         await frames();
-        if (element.scrollTop === before) return false;
-      }
+        for (;;) {
+          if (element.querySelector(rowSelector)) return true;
+          const before = element.scrollTop;
+          element.scrollTop = before + element.clientHeight;
+          await frames();
+          if (element.scrollTop === before) return false;
+        }
+      };
+      if (element.getAttribute('aria-busy') === 'true' || !(await reveal())) return false;
+      // Right after the results change the list scrolls its new keyboard-active
+      // row into view, which can unmount a row found a moment earlier.
+      await frames();
+      return element.getAttribute('aria-busy') !== 'true' && element.querySelector(rowSelector) !== null;
     }, selector);
     expect(found, `${id} in the node library`).toBe(true);
   }).toPass({ timeout: 15_000 });
