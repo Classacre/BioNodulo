@@ -183,19 +183,18 @@ describe('the popover beside a node on the canvas', () => {
     // A narrow window: no room beside the node, so the popover goes below it.
     vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(500);
     vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(900);
-    const element = document.createElement('div');
-    element.className = 'react-flow__node';
-    element.dataset.id = 'node-a';
-    document.body.appendChild(element);
-    let box = { left: 100, top: 100, right: 300, bottom: 220 };
-    element.getBoundingClientRect = () => ({ ...box, x: box.left, y: box.top, width: 200, height: box.bottom - box.top, toJSON: () => box }) as DOMRect;
+    // The pane starts 100 px from the window's top left; the view is at 100 %.
+    const pane = document.createElement('div');
+    pane.className = 'react-flow';
+    document.body.appendChild(pane);
+    pane.getBoundingClientRect = () => new DOMRect(100, 100, 400, 800);
 
     let flow!: FlowStore;
     // The same position object throughout: the node does not move.
     const internals = { positionAbsolute: { x: 0, y: 0 } };
     const setNode = (height: number) => {
       const node = { id: 'node-a', position: { x: 0, y: 0 }, data: {}, measured: { width: 200, height }, internals };
-      act(() => { flow.setState({ nodeLookup: new Map([['node-a', node]]) as never }); });
+      act(() => { flow.setState({ domNode: pane, transform: [0, 0, 1], nodeLookup: new Map([['node-a', node]]) as never }); });
     };
     render(
       <ReactFlowProvider>
@@ -208,10 +207,9 @@ describe('the popover beside a node on the canvas', () => {
     expect(popover.style.top).toBe('230px');
 
     // The run finished and its result block made the node taller.
-    box = { ...box, bottom: 300 };
     setNode(200);
     expect(popover.style.top).toBe('310px');
-    element.remove();
+    pane.remove();
     vi.restoreAllMocks();
   });
 });
@@ -252,6 +250,21 @@ describe('popover placement', () => {
     const { top, maxHeight } = popoverPosition(node, canvas);
     expect(top).toBe(509);
     expect(top! + maxHeight).toBeLessThanOrEqual(canvas.bottom);
+  });
+
+  it.each([
+    ['left', { left: -400, top: 300, right: -180, bottom: 420 }],
+    ['right', { left: 1600, top: 300, right: 1820, bottom: 420 }],
+    ['top', { left: 600, top: -400, right: 820, bottom: -280 }],
+    ['bottom', { left: 600, top: 1000, right: 820, bottom: 1120 }],
+  ])('stays inside the area when its node is panned out past the %s edge', (_edge, node) => {
+    const canvas = { left: 56, top: 76, right: 1060, bottom: 900 };
+    const { left, top, bottom, width, maxHeight } = popoverPosition(node, canvas, 900);
+    expect(left).toBeGreaterThanOrEqual(canvas.left);
+    expect(left + width).toBeLessThanOrEqual(canvas.right);
+    const upper = top ?? 900 - bottom! - maxHeight;
+    expect(upper).toBeGreaterThanOrEqual(canvas.top);
+    expect(upper + maxHeight).toBeLessThanOrEqual(canvas.bottom);
   });
 
   it('goes above the node, bottom edge on the node, when there is no room beside or below it', () => {
