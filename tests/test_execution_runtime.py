@@ -2485,7 +2485,7 @@ def test_misdeclared_async_node_does_not_stall_event_loop() -> None:
 
 
 def test_run_body_awaits_detection() -> None:
-    """Source inspection separates genuinely cooperative coroutines from
+    """Bytecode inspection separates genuinely cooperative coroutines from
     misdeclared synchronous bodies."""
 
     class GenuinelyAsyncNode:
@@ -2516,12 +2516,29 @@ def test_run_body_awaits_detection() -> None:
 
             return {"outputs": {"values": [value async for value in numbers()]}}
 
+    class AsyncContextNode:
+        async def run(self, context: Any = None) -> dict[str, Any]:
+            lock = asyncio.Lock()
+            async with lock:
+                return {}
+
+    class ColumnZeroStringNode:
+        # A multi-line string whose lines start in column 0 defeats dedenting
+        # the method source; the body still never awaits.
+        async def run(self, context: Any = None) -> dict[str, Any]:
+            html = """<html>
+<body>await nothing</body>
+</html>"""
+            return {"outputs": {"html": html}}
+
     assert WorkflowExecutor._run_body_awaits(GenuinelyAsyncNode.run) is True
     assert WorkflowExecutor._run_body_awaits(FakeAsyncNode.run) is False
     assert WorkflowExecutor._run_body_awaits(MentionsAwaitNode.run) is False
     assert WorkflowExecutor._run_body_awaits(NestedAwaitNode.run) is False
     assert WorkflowExecutor._run_body_awaits(AsyncComprehensionNode.run) is True
-    # The decision is kept per function: the source is not read again.
+    assert WorkflowExecutor._run_body_awaits(AsyncContextNode.run) is True
+    assert WorkflowExecutor._run_body_awaits(ColumnZeroStringNode.run) is False
+    # The decision is kept per function: the bytecode is not scanned again.
     assert WorkflowExecutor._run_body_awaits(GenuinelyAsyncNode.run) is True
 
 

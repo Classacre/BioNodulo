@@ -13,12 +13,11 @@ It runs independent nodes in parallel in dependency order and handles:
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import copy
+import dis
 import gzip
 import hashlib
-import inspect
 import json
 import logging
 import math
@@ -26,7 +25,6 @@ import os
 import re
 import shlex
 import tempfile
-import textwrap
 import time
 import traceback
 import weakref
@@ -103,34 +101,35 @@ def _input_types(node_class: Any) -> dict[str, Any] | None:
     return spec
 
 
+# Opcodes that suspend a coroutine (await, async for, async with) across the
+# supported Python versions: SETUP_ASYNC_WITH is pre-3.11, and from 3.14 on
+# async with awaits through GET_AWAITABLE instead of BEFORE_ASYNC_WITH.
+_AWAIT_OPCODES = frozenset(
+    {
+        "GET_AWAITABLE",
+        "GET_AITER",
+        "GET_ANEXT",
+        "BEFORE_ASYNC_WITH",
+        "SETUP_ASYNC_WITH",
+        "END_ASYNC_FOR",
+        "SEND",
+    }
+)
+
+
 def _function_body_awaits(function: Any) -> bool:
     """Return True when the body of an ``async def`` awaits anything.
 
-    Only the function's own body counts: an ``await`` inside a nested function
-    or lambda, or the word in a comment or string, does not. When the source
-    cannot be read or parsed, assume it awaits.
+    Decided from the function's bytecode, so no source is read or parsed.
+    Only the function's own code object counts: a nested function, lambda or
+    generator expression is a separate code object, and a comment or a string
+    produces no instruction. A callable without bytecode is assumed to await.
     """
     try:
-        tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
-    except (OSError, TypeError, SyntaxError):
+        instructions = dis.get_instructions(function)
+    except TypeError:
         return True
-    definition = next(
-        (node for node in ast.walk(tree) if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))),
-        None,
-    )
-    if definition is None:
-        return True
-    pending: list[ast.AST] = list(definition.body)
-    while pending:
-        current = pending.pop()
-        if isinstance(current, (ast.Await, ast.AsyncFor, ast.AsyncWith)):
-            return True
-        if isinstance(current, ast.comprehension) and current.is_async:
-            return True
-        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            continue
-        pending.extend(ast.iter_child_nodes(current))
-    return False
+    return any(instruction.opname in _AWAIT_OPCODES for instruction in instructions)
 
 
 @dataclass(frozen=True)
@@ -3941,9 +3940,10 @@ class WorkflowExecutor:
         Many builtin nodes declare ``async def run`` yet contain no ``await``;
         such bodies execute their entire (often blocking) body inline when
         awaited, stalling the server's event loop for the duration of the
-        node. Parsing the body separates genuinely cooperative coroutines from
-        misdeclared synchronous ones. The answer is kept per function, so the
-        source is read once per node class rather than on every execution.
+        node. Inspecting the bytecode separates genuinely cooperative coroutines
+        from misdeclared synchronous ones. The answer is kept per function, so
+        the bytecode is scanned once per node class rather than on every
+        execution.
         """
         function = getattr(run_method, "__func__", run_method)
         try:
