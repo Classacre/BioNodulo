@@ -21,7 +21,7 @@ afterEach(() => {
   if (clientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeight);
 });
 
-function list(items: Row[], extra: { scrollToKey?: string } = {}) {
+function list(items: Row[], extra: { scrollToKey?: string; keepMountedKey?: string } = {}) {
   return <VirtualList className="list" items={items} rowHeight={rowHeight} rowKey={rowKey} renderRow={renderRow}
     overscan={100} {...extra} />;
 }
@@ -92,6 +92,28 @@ describe('VirtualList', () => {
 
     view.rerender(list(rows(1_000), { scrollToKey: '2' }));
     expect(element.scrollTop).toBe(30 + 20);
+  });
+
+  it('keeps a requested row mounted while the window is scrolled away from it', () => {
+    const view = render(list(rows(1_000), { keepMountedKey: '1' }));
+    scrollTo(view.container, 10_000);
+
+    const ids = mounted(view.container);
+    expect(ids).toContain(1);
+    expect(ids).toContain(500);
+    expect(view.container.querySelector('[data-row="1"]')!.parentElement!.style.top).toBe('30px');
+  });
+
+  it('puts the rows inList accepts inside the list element and the others beside it, in their places', () => {
+    const view = render(<VirtualList className="list" items={rows(100)} rowHeight={rowHeight} rowKey={rowKey}
+      renderRow={renderRow} listProps={{ role: 'listbox', 'aria-label': 'Rows' }} inList={row => !row.header} />);
+    const listbox = view.getByRole('listbox', { name: 'Rows' });
+
+    expect(listbox.querySelector('[data-row="0"]')).toBeNull();
+    expect(listbox.querySelector('[data-row="1"]')).not.toBeNull();
+    const header = view.container.querySelector('[data-row="0"]')!.parentElement!;
+    expect(header.style.top).toBe('0px');
+    expect(listbox.querySelector('[data-row="1"]')!.parentElement!.style.top).toBe('30px');
   });
 
   it('keeps its scroll position when the list changes around the same key', () => {

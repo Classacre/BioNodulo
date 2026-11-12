@@ -2,7 +2,7 @@
 // thousand rows costs the DOM of a screenful. Row heights are known up front
 // (a function of the row, so headers and items may differ); rows are placed
 // by offset and never measured.
-import { useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 
 // Until the container has been measured (and under jsdom, which never lays
 // out) assume a viewport this tall, so the first screen of rows renders.
@@ -24,10 +24,28 @@ export interface VirtualListProps<T> extends Omit<HTMLAttributes<HTMLDivElement>
    * unchanged key keeps its scroll position.
    */
   scrollToKey?: string;
+  /**
+   * Key of a row that stays mounted when it scrolls out of the window: the
+   * row a combobox names as its active descendant must exist.
+   */
+  keepMountedKey?: string;
+  /** Attributes of the element that holds the rows (a listbox's role, id and label). */
+  listProps?: HTMLAttributes<HTMLDivElement>;
+  /**
+   * Rows for which this is false are laid out beside that element instead of
+   * inside it, in the same place on screen: a listbox may hold only its
+   * options, not the headers and buttons between them.
+   */
+  inList?: (item: T, index: number) => boolean;
 }
 
+// The two layers cover the whole list and let the pointer through to the
+// rows, which sit at their offsets in either layer.
+const LAYER_STYLE: CSSProperties = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, pointerEvents: 'none' };
+
 export default function VirtualList<T>({
-  items, rowHeight, rowKey, renderRow, rowClassName, overscan = 400, scrollToKey, style, onScroll, ...rest
+  items, rowHeight, rowKey, renderRow, rowClassName, overscan = 400, scrollToKey, keepMountedKey, listProps, inList,
+  style, onScroll, ...rest
 }: VirtualListProps<T>) {
   const ref = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -74,20 +92,29 @@ export default function VirtualList<T>({
     if (offsets[middle + 1] <= top - overscan) first = middle + 1;
     else last = middle;
   }
-  const rows: ReactNode[] = [];
-  for (let index = first; index < items.length && offsets[index] < top + height + overscan; index += 1) {
+  const listRows: ReactNode[] = [];
+  const besideRows: ReactNode[] = [];
+  const place = (index: number) => {
     const item = items[index];
-    rows.push(
+    (inList && !inList(item, index) ? besideRows : listRows).push(
       <div
         key={rowKey(item, index)}
         className={rowClassName?.(item, index)}
         // `top`, not a transform: a transform would make each row a stacking
         // context and trap a row's popover under the rows after it.
-        style={{ position: 'absolute', top: offsets[index], left: 0, right: 0, height: offsets[index + 1] - offsets[index] }}
+        style={{
+          position: 'absolute', top: offsets[index], left: 0, right: 0, height: offsets[index + 1] - offsets[index], pointerEvents: 'auto',
+        }}
       >
         {renderRow(item, index)}
       </div>,
     );
+  };
+  let end = first;
+  for (; end < items.length && offsets[end] < top + height + overscan; end += 1) place(end);
+  if (keepMountedKey !== undefined) {
+    const kept = items.findIndex((item, index) => rowKey(item, index) === keepMountedKey);
+    if (kept >= 0 && (kept < first || kept >= end)) place(kept);
   }
 
   return (
@@ -100,7 +127,10 @@ export default function VirtualList<T>({
         onScroll?.(event);
       }}
     >
-      <div style={{ position: 'relative', height: total, flex: '0 0 auto' }}>{rows}</div>
+      <div style={{ position: 'relative', height: total, flex: '0 0 auto' }}>
+        <div {...listProps} style={{ ...listProps?.style, ...LAYER_STYLE }}>{listRows}</div>
+        {besideRows.length > 0 && <div style={LAYER_STYLE}>{besideRows}</div>}
+      </div>
     </div>
   );
 }

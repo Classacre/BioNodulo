@@ -14,6 +14,7 @@ import HighlightedText from '../../features/nodeSearch/HighlightedText';
 import type { MatchRange } from '../../features/nodeSearch/searchNodes';
 import { setNodeSearchMounted, takeNodeSearchTyping } from '../../features/nodeSearch/typeahead';
 import { bookmarkedNodeIds, subscribeNodeBookmarks, toggleNodeBookmark } from '../../state/nodeBookmarks';
+import { formatKeybinding, normalizeKeybinding } from '../../state/keybindings';
 import Icon from '../ui/Icon';
 import VirtualList from '../ui/VirtualList';
 import { SkeletonList } from '../ui/Skeleton';
@@ -47,6 +48,15 @@ const TAB_LABEL_KEYS: Record<LibraryTab, string> = {
 const RESULT_LIMIT = 100;
 const RECENT_LIMIT = 20;
 
+// Favourites the active row from the search box, where the star is out of
+// reach of the keyboard: a list's options hold no controls of their own.
+const FAVOURITE_KEY = 'Mod+D';
+const isFavouriteKey = (event: KeyboardEvent<HTMLInputElement>) => (
+  (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'd'
+);
+/** The key as this platform writes it: Ctrl+D, or ⌘D on a Mac. */
+const favouriteKeyLabel = () => formatKeybinding(normalizeKeybinding(FAVOURITE_KEY) ?? FAVOURITE_KEY);
+
 function safeNodeDomId(scope: string, id: string): string {
   return `${scope}-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 }
@@ -78,6 +88,7 @@ type LibraryRow =
 
 const rowHeight = (row: LibraryRow) => row.kind === 'header' ? HEADER_ROW_HEIGHT : row.kind === 'more' ? MORE_ROW_HEIGHT : NODE_ROW_HEIGHT;
 const rowKey = (row: LibraryRow) => row.key;
+const isNodeRow = (row: LibraryRow) => row.kind === 'node';
 const NO_MATCHES: readonly MatchRange[] = [];
 
 interface PortPreview { name: string; type: string }
@@ -102,6 +113,8 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
   meta,
   matches,
   active,
+  position,
+  setSize,
   showCategory,
   usageCount,
   bookmarked,
@@ -112,6 +125,9 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
   meta: NodeMetadata;
   matches: readonly MatchRange[];
   active: boolean;
+  /** Place among the node rows of the list, from 1, and their number, for assistive technology. */
+  position: number;
+  setSize: number;
   showCategory: boolean;
   usageCount?: number;
   bookmarked?: boolean;
@@ -145,25 +161,30 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
   const ports = useMemo(() => collectPorts(meta), [meta]);
   const addLabel = t('nodeLibrary.addNodeTitle', { name: meta.display_name });
 
-  // The row is an option of the list the search box drives; the favourite and
-  // add buttons sit beside its main button, not inside it.
+  const favouriteKey = favouriteKeyLabel();
+
+  // The row is an option of the list the search box drives. An option holds
+  // no controls: a click anywhere on it adds the node, the star is a mouse
+  // target with a key of its own (FAVOURITE_KEY) in the search box, and the
+  // plus only shows that a click adds. A press keeps the caret in the search
+  // box, so the keyboard carries on from the row that was clicked.
   return (
     <div
       id={domId}
       role="option"
       aria-selected={active}
+      aria-setsize={setSize}
+      aria-posinset={position}
       aria-labelledby={`${domId}-name`}
-      aria-describedby={`${domId}-desc`}
+      aria-describedby={bookmarked ? `${domId}-desc ${domId}-favourite` : `${domId}-desc`}
       className={`node-library-option${active ? ' is-active' : ''}`}
+      onMouseDown={event => event.preventDefault()}
+      onClick={() => onChoose(meta)}
       onMouseEnter={() => { onFocus(meta.id); scheduleShow(); }}
       onMouseLeave={cancelShow}
     >
-      <button
-        type="button"
-        tabIndex={-1}
+      <div
         className="node-search-result node-library-result"
-        onClick={() => onChoose(meta)}
-        onBlur={cancelShow}
         title={usageCount
           ? t('nodeLibrary.addNodeUsedTitle', { name: meta.display_name, count: usageCount })
           : addLabel}
@@ -180,28 +201,24 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
           </span>
           <span id={`${domId}-desc`} className="node-search-result-desc">{meta.description || meta.id}</span>
         </span>
-      </button>
-      <button
-        type="button"
+      </div>
+      {bookmarked && <span id={`${domId}-favourite`} hidden>{t('nodeLibrary.favourite')}</span>}
+      <span
+        aria-hidden="true"
         className={`node-bookmark-toggle ${bookmarked ? 'is-on' : ''}`}
-        aria-pressed={Boolean(bookmarked)}
-        aria-label={bookmarked
-          ? t('nodeLibrary.removeBookmark', { name: meta.display_name })
-          : t('nodeLibrary.bookmarkNode', { name: meta.display_name })}
-        onClick={() => onToggleBookmark(meta)}
-        title={bookmarked ? t('nodeLibrary.bookmarkedTitle') : t('nodeLibrary.bookmarkTitle')}
+        onClick={event => {
+          event.stopPropagation();
+          onToggleBookmark(meta);
+        }}
+        title={bookmarked
+          ? t('nodeLibrary.removeBookmark', { name: meta.display_name, key: favouriteKey })
+          : t('nodeLibrary.bookmarkNode', { name: meta.display_name, key: favouriteKey })}
       >
         <Icon name="star" size={12} />
-      </button>
-      <button
-        type="button"
-        tabIndex={-1}
-        className="node-search-result-action"
-        aria-label={addLabel}
-        onClick={() => onChoose(meta)}
-      >
+      </span>
+      <span aria-hidden="true" className="node-search-result-action">
         <Icon name="plus" size={12} />
-      </button>
+      </span>
       {showPreview && (
         <div className="node-preview-tooltip" role="tooltip" onMouseEnter={cancelShow}>
           <div className="node-preview-tooltip-title">{meta.display_name}</div>
@@ -342,7 +359,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
 
   // The rows of the windowed list, and the nodes Enter and the arrow keys can
   // reach: only rows that are rendered, never a node in a collapsed category.
-  const { rows, keyboardNodes } = useMemo(() => {
+  const { rows, keyboardNodes, positions } = useMemo(() => {
     const flat: LibraryRow[] = [];
     const nodeRow = (meta: NodeMetadata, extra: Partial<Extract<LibraryRow, { kind: 'node' }>> = {}) => {
       flat.push({ kind: 'node', key: meta.id, meta, matches: NO_MATCHES, showCategory: true, ...extra });
@@ -376,7 +393,11 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
       }
     }
     const reachable = flat.flatMap(row => (row.kind === 'node' ? [row.meta] : []));
-    return { rows: flat, keyboardNodes: reachable };
+    // Where each node row sits among the node rows (headers and "Show all"
+    // are not options), as assistive technology announces it.
+    const positions = new Map<string, number>();
+    for (const row of flat) if (row.kind === 'node') positions.set(row.key, positions.size + 1);
+    return { rows: flat, keyboardNodes: reachable, positions };
   }, [hasQuery, showAllFor, shownQuery, matchedResults, tab, bookmarkedIds, objectInfo, inFilter, recentNodes, usageCounts, searchResults, expanded]);
 
   // The active row belongs to the list it was chosen in: a new query or tab
@@ -442,6 +463,12 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     }
     if (keyboardNodes.length === 0) return;
 
+    if (isFavouriteKey(event)) {
+      event.preventDefault();
+      const active = keyboardNodes.find(node => node.id === activeNodeId);
+      if (active) toggleBookmark(active);
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       moveActive(1);
@@ -539,14 +566,18 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
               value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              aria-activedescendant={activeNodeId ? safeNodeDomId('node-library-result', activeNodeId) : undefined}
+              aria-activedescendant={activeRowKey && activeNodeId ? safeNodeDomId('node-library-result', activeNodeId) : undefined}
               aria-label={t('nodeLibrary.searchAria')}
+              aria-describedby={`${listId}-hint`}
               aria-controls={listId}
               aria-autocomplete="list"
               role="combobox"
               aria-expanded="true"
             />
             <span className="node-search-icon"><Icon name="search" size={14} /></span>
+            <span id={`${listId}-hint`} hidden>
+              {t('nodeLibrary.keyboardHint', { key: favouriteKeyLabel() })}
+            </span>
           </div>
           <button
             ref={browseButtonRef}
@@ -646,16 +677,20 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
         )}
         {rows.length > 0 ? (
         <VirtualList
-          id={listId}
-          role="listbox"
-          aria-label={t('nodeLibrary.resultsAria')}
           className="node-search-results node-library-results"
           // Still showing the previous query's results.
           aria-busy={shownQuery !== query}
+          // The listbox holds the node rows only; the category headers and
+          // "Show all" sit beside it, in their places on screen.
+          listProps={{ id: listId, role: 'listbox', 'aria-label': t('nodeLibrary.resultsAria') }}
+          inList={isNodeRow}
           items={rows}
           rowHeight={rowHeight}
           rowKey={rowKey}
           scrollToKey={activeRowKey}
+          // The row the search box names as active stays in the DOM when the
+          // list is scrolled away from it.
+          keepMountedKey={activeRowKey}
           rowClassName={row => row.kind === 'header' ? 'node-library-row-header' : 'node-library-row'}
           renderRow={row => {
             if (row.kind === 'node') {
@@ -664,6 +699,8 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
                   meta={row.meta}
                   matches={row.matches}
                   active={activeNodeId === row.meta.id}
+                  position={positions.get(row.key) ?? 0}
+                  setSize={keyboardNodes.length}
                   showCategory={row.showCategory}
                   usageCount={row.usageCount}
                   bookmarked={bookmarkedIds.has(row.meta.id)}

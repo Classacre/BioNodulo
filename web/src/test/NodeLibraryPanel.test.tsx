@@ -84,7 +84,7 @@ describe('NodeLibraryPanel i18n', () => {
     expect(screen.getAllByText('Control de calidad').length).toBeGreaterThan(0);
     expect(screen.queryByText('Quality Control')).not.toBeInTheDocument();
     expect(screen.getByTitle('Agregar FastQC')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Agregar FastQC a favoritos' })).toBeInTheDocument();
+    expect(screen.getByTitle('Agregar FastQC a favoritos (Ctrl+D)')).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Buscar nodos' }), {
       target: { value: 'Quality Control' },
@@ -141,6 +141,33 @@ describe('NodeLibraryPanel i18n', () => {
     } finally {
       getItem.mockRestore();
     }
+  });
+
+  it('tells assistive technology where a mounted row sits in the whole list and keeps the active row in the DOM', async () => {
+    const { default: NodeLibraryPanel } = await import('../components/panels/NodeLibraryPanel');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const large: ObjectInfo = {};
+    for (let index = 0; index < 300; index += 1) {
+      const id = `reader_${String(index).padStart(4, '0')}`;
+      large[id] = { id, display_name: `Reader ${index}`, category: 'input', description: 'Reads a file' };
+    }
+    render(<NodeLibraryPanel objectInfo={large} onAddNode={vi.fn()} onAddGeneratedNode={vi.fn()} onClose={vi.fn()} />);
+    const search = screen.getByRole('combobox', { name: 'Search nodes' });
+    const activeRow = () => document.getElementById(search.getAttribute('aria-activedescendant') ?? '');
+
+    const options = screen.getAllByRole('option');
+    expect(options.length).toBeLessThan(40);
+    const last = options[options.length - 1];
+    expect(last).toHaveAttribute('aria-setsize', '300');
+    expect(last).toHaveAttribute('aria-posinset', String(options.length));
+    expect(activeRow()).toHaveAccessibleName('Reader 0');
+
+    // A wheel scroll moves the window far from the active row.
+    fireEvent.scroll(document.querySelector('.node-library-results')!, { target: { scrollTop: 10_000 } });
+    expect(activeRow()).toHaveAccessibleName('Reader 0');
+    expect(activeRow()).toHaveAttribute('aria-posinset', '1');
+    expect(screen.getAllByRole('option').some(option => option.getAttribute('aria-posinset') === '200')).toBe(true);
   });
 
   it('groups older spellings of a category with its id, in table order', async () => {

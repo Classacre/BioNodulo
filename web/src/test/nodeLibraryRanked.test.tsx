@@ -94,22 +94,55 @@ describe('Nodes panel ranking', () => {
     expect(onAddNode).toHaveBeenCalledExactlyOnceWith(catalogue.debug);
   });
 
-  it('puts the favourite and add buttons beside the row button, not inside it', async () => {
+  it('keeps every control out of the options: the star favourites by mouse, a click on the row adds', async () => {
     const { onAddNode, search } = await renderPanel();
     await userEvent.type(search, 'debug');
     const option = screen.getByRole('option', { name: 'Debug' });
-    const star = within(option).getByRole('button', { name: 'Add Debug to favourites' });
-    const add = within(option).getByRole('button', { name: 'Add Debug' });
 
-    expect(star.parentElement).toBe(option);
-    expect(add.parentElement).toBe(option);
-    expect(option.querySelectorAll('button button')).toHaveLength(0);
+    expect(within(option).queryAllByRole('button')).toHaveLength(0);
+    expect(option.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')).toHaveLength(0);
 
-    fireEvent.click(star);
+    fireEvent.click(within(option).getByTitle('Add Debug to favourites (Ctrl+D)'));
     expect(onAddNode).not.toHaveBeenCalled();
-    expect(within(option).getByRole('button', { name: 'Remove Debug from favourites' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(add);
+    expect(option).toHaveAccessibleDescription('Print any value Favourite');
+    expect(within(option).getByTitle('Remove Debug from favourites (Ctrl+D)')).toHaveClass('is-on');
+
+    fireEvent.click(option.querySelector('.node-search-result-action')!);
     expect(onAddNode).toHaveBeenCalledExactlyOnceWith(catalogue.debug);
+    expect(search).toHaveFocus();
+  });
+
+  it('favourites the active row with Ctrl+D from the search box', async () => {
+    const { onAddNode, search } = await renderPanel();
+    await userEvent.type(search, 'string{ArrowDown}');
+    expect(search).toHaveAccessibleDescription(/Enter adds it, Ctrl\+D adds it to favourites or removes it/);
+
+    await userEvent.keyboard('{Control>}d{/Control}');
+    expect(screen.getByRole('option', { name: 'String Operations' })).toHaveAccessibleDescription(/Favourite$/);
+    expect(screen.getByRole('option', { name: 'String' })).not.toHaveAccessibleDescription(/Favourite$/);
+    await userEvent.keyboard('{Control>}d{/Control}');
+    expect(screen.getByRole('option', { name: 'String Operations' })).not.toHaveAccessibleDescription(/Favourite$/);
+    expect(onAddNode).not.toHaveBeenCalled();
+  });
+
+  it('has a listbox of options only, each with its place among the node rows', async () => {
+    const { search } = await renderPanel();
+    const listbox = screen.getByRole('listbox', { name: 'Nodes' });
+    expect(search).toHaveAttribute('aria-controls', listbox.id);
+
+    // Browsing: category headers are buttons beside the listbox, not in it.
+    expect(within(listbox).queryAllByRole('button')).toHaveLength(0);
+    expect(screen.getAllByRole('button', { name: /^Input\s*1$/ })[0].closest('[role="listbox"]')).toBeNull();
+    const browsing = within(listbox).getAllByRole('option');
+    expect(browsing.map(option => option.getAttribute('aria-posinset'))).toEqual(browsing.map((_, index) => String(index + 1)));
+    expect(new Set(browsing.map(option => option.getAttribute('aria-setsize')))).toEqual(new Set([String(browsing.length)]));
+
+    await userEvent.type(search, 'string');
+    const roles = [...listbox.querySelectorAll('[role]')].map(element => element.getAttribute('role'));
+    expect(new Set(roles)).toEqual(new Set(['option']));
+    const options = within(listbox).getAllByRole('option');
+    expect(options.map(option => [option.getAttribute('aria-posinset'), option.getAttribute('aria-setsize')]))
+      .toEqual([['1', '3'], ['2', '3'], ['3', '3']]);
   });
 
   it('caps a long result list and shows the rest on request', async () => {
