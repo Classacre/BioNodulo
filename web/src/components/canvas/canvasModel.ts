@@ -39,6 +39,11 @@ export interface GraphNode {
 
 export interface WorkflowCanvasRef {
   fitView: (options?: FitViewOptions) => void;
+  /**
+   * Frame a workflow that is being opened into a tab, once the canvas shows
+   * its nodes measured; a saved camera of that tab does not apply.
+   */
+  frameWorkflow: (workflowId: string) => void;
   focusNode: (nodeId: string) => void;
   setViewport: (viewport: { x: number; y: number; scale: number }) => void;
   getViewport: () => { x: number; y: number; scale: number };

@@ -85,9 +85,9 @@ export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkf
   consoleActionCopy: ConsoleActionCopy;
   openCloudWorkflow: (id: string) => Promise<boolean>;
   pollCloudRun: PollCloudRun;
-  addWorkflow: (workflow: Workflow) => void;
+  addWorkflow: (workflow: Workflow) => string;
   editorMode: boolean;
-  canvasRef: { current: Pick<WorkflowCanvasRef, 'fitView'> | null };
+  canvasRef: { current: Pick<WorkflowCanvasRef, 'frameWorkflow'> | null };
 }) {
   return async (run: RunRecord) => {
     try {
@@ -109,11 +109,9 @@ export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkf
         ...workflow,
         name: workflow.name || run.workflow_name || consoleActionCopy.loadedRunWorkflowName(run),
       };
-      addWorkflow(withWorkflowId(named, editorMode ? createWorkflowId() : named.id || createWorkflowId()));
+      const openedId = addWorkflow(withWorkflowId(named, editorMode ? createWorkflowId() : named.id || createWorkflowId()));
       toast.success(consoleActionCopy.toast.workflowLoadedFromRun, { message: named.name });
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => canvasRef.current?.fitView());
-      });
+      canvasRef.current?.frameWorkflow(openedId);
     } catch (err) {
       logError('app.run.loadWorkflow', err);
       toast.error(consoleActionCopy.error.couldNotLoadWorkflow, { message: err instanceof Error ? err.message : String(err) });
