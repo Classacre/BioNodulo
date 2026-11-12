@@ -1,6 +1,6 @@
 # Tool Atlas
 
-Open **Nodes → Open Tool Atlas** in the editor. The atlas indexes every builtin
+Open **Nodes → Browse more → Tool Atlas** in the editor. The atlas indexes every builtin
 in the editor's object-info response automatically. It does not maintain a
 second curated tool roster. The initial catalog has 983 node definitions in
 55 existing categories; several operations can belong to the same upstream
