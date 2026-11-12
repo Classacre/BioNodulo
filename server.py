@@ -233,11 +233,12 @@ def create_app() -> FastAPI:
 
     # Node registry. In shared-editor mode we load BUILTINS ONLY — never load
     # arbitrary custom node code into the shared multi-tenant process.
-    # The eager load also decides what object_info serves: the prebuilt
-    # node_metadata.json stores every input section in sorted key order, but
-    # the editor lays out widgets and ports in the order nodes declare them.
+    # The builtin index lets the registry serve the whole catalogue and import
+    # a node's module on first use, so nothing is imported here unless the
+    # index is missing or BIONODULO_EAGER_BUILTINS=1 asks for every class.
     registry = NodeRegistry()
-    registry.load_builtin_nodes()
+    if not registry.has_index() or os.environ.get("BIONODULO_EAGER_BUILTINS") == "1":
+        registry.load_builtin_nodes()
     if not editor_mode:
         registry.load_custom_nodes(settings.custom_nodes_dir)
 

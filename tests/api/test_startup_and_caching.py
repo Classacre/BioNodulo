@@ -20,9 +20,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_object_info_serves_inputs_in_declared_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    # The editor lays out widgets and ports in object_info key order. The
-    # prebuilt node_metadata.json is key-sorted, so serving it without the
-    # live classes would reorder every node.
+    # The editor lays out widgets and ports in object_info key order, and the
+    # catalogue is served from the prebuilt node_metadata.json: an entry whose
+    # keys were sorted there would reorder that node.
     import server
 
     monkeypatch.setattr(server, "__file__", str(tmp_path / "server.py"))
