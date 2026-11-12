@@ -2438,6 +2438,7 @@ export default function App() {
     if (!wf || browserStorageScopeRef.current !== browserStorageOwnership) {
       return true;
     }
+    let openedId = activeWorkflowId;
     if (collabSessionActive || editorMode) {
       // Keep the SAME workflow id and replace its content. Collab needs this so
       // a shared room stays on one id; the cloud editor needs it so the template
@@ -2455,10 +2456,10 @@ export default function App() {
         void publishCollabWorkflowSnapshot(sharedWorkflow);
       }
     } else {
-      addWorkflow(withWorkflowId(wf));
+      openedId = addWorkflow(wf);
     }
     rememberRecentWorkflow({
-      id: wf.id || activeWorkflowId,
+      id: openedId,
       name: wf.name || template.name || t('common.untitled'),
       source: 'template',
       filename: template.filename,
@@ -2476,9 +2477,9 @@ export default function App() {
   const handleImport = useCallback((wf: Workflow) => {
     if (browserStorageScopeRef.current !== browserStorageOwnership) return;
     logTelemetry('workflow.import', { name: wf.name, nodes: wf.nodes?.length ?? 0 });
-    const imported = withWorkflowId(wf, editorMode && !collabSessionActive
-      ? createWorkflowId() : wf.id || activeWorkflowId);
-    let openedId = imported.id || activeWorkflowId;
+    // A collaboration session replaces the shared tab's content; otherwise the
+    // import opens in a tab of its own, with an id addWorkflow keeps distinct.
+    let openedId = activeWorkflowId;
     if (collabSessionActive) {
       const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
       updateWorkflow(activeIndex, sharedWorkflow);
@@ -2487,7 +2488,7 @@ export default function App() {
       }
       void publishCollabWorkflowSnapshot(sharedWorkflow);
     } else {
-      openedId = addWorkflow(imported) || openedId;
+      openedId = addWorkflow(wf);
     }
     rememberRecentWorkflow({
       id: openedId,
@@ -2501,7 +2502,7 @@ export default function App() {
       requestAnimationFrame(() => canvasRef.current?.fitView());
     });
     // Resolve is auto-triggered by the activeWorkflow useEffect
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, editorMode, publishCollabWorkflowSnapshot, t, updateWorkflow, browserStorageScope, browserStorageOwnership]);
+  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, publishCollabWorkflowSnapshot, t, updateWorkflow, browserStorageScope, browserStorageOwnership]);
 
   // Replay any URL-hash workflow that mount stashed before handleImport
   // existed. Runs once handleImport stabilises.
