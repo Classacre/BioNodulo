@@ -2073,6 +2073,7 @@ export default function App() {
         submittedRunWorkflows.current.set(result.run_id, activeWorkflow.id);
         addRun({
           run_id: result.run_id,
+          workflow_id: activeWorkflow.id,
           status: 'pending',
           workflow_name: result.workflow_name || batchName,
           node_statuses: [],
@@ -2151,6 +2152,7 @@ export default function App() {
         });
         addRun({
           run_id: result.run_id,
+          workflow_id: sampleRun.workflow.id,
           status: 'pending',
           workflow_name: result.workflow_name || sampleRun.name,
           node_statuses: [],
@@ -2306,6 +2308,7 @@ export default function App() {
       const selectionName = result.workflow_name || `${activeWorkflow.name || t('common.untitled')} (${t('workflowNaming.selectionSuffix')})`;
       addRun({
         run_id: result.run_id,
+        workflow_id: activeWorkflow.id,
         status: 'pending',
         workflow_name: selectionName,
         node_statuses: [],

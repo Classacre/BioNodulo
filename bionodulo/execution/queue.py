@@ -42,6 +42,12 @@ def _node_status_entry(node_id: str, node_info: Any) -> dict[str, Any]:
     return entry
 
 
+def _workflow_id(workflow: Any) -> str | None:
+    """The id the submitted workflow carries, or None for a workflow without one."""
+    value = workflow.get("id") if isinstance(workflow, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
 class RunStatus(str, Enum):
     """Status of a workflow run."""
 
@@ -571,6 +577,9 @@ class RunQueue:
         entry: dict[str, Any] = {
             "run_id": r.run_id,
             "status": r.status.value,
+            # The editor shows a run's results on the workflow it came from,
+            # and not on another workflow open while someone else runs this one.
+            "workflow_id": _workflow_id(r.workflow),
             "workflow_name": r.metadata.get("name", "Untitled"),
             "created_at": r.created_at,
             "started_at": r.started_at,

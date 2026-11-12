@@ -208,8 +208,12 @@ export interface Workflow {
   cloudRequestId?: string;
 }
 
-/** Why a node did not run: an earlier node failed or the run stopped, a branch was not taken, or the node is switched off. */
-export type NodeSkipReason = 'upstream-failed' | 'cancelled' | 'inactive-branch' | 'muted' | 'bypassed';
+/**
+ * Why a node did not run (or did not finish): an earlier node failed, the run
+ * was cancelled or stopped by a restart of the engine, a branch was not taken,
+ * or the node is switched off.
+ */
+export type NodeSkipReason = 'upstream-failed' | 'cancelled' | 'interrupted' | 'inactive-branch' | 'muted' | 'bypassed';
 
 export interface NodeStatus {
   node_id: string;

@@ -41,7 +41,7 @@ function readTick(): number {
 function Elapsed({ since }: { since: string }) {
   const now = useSyncExternalStore(subscribeTick, readTick, readTick);
   const started = Date.parse(since);
-  return <span className="node-run-badge-time">{formatElapsed(Number.isFinite(started) ? Math.max(0, now - started) : 0)}</span>;
+  return <span className="node-run-badge-time" aria-hidden="true">{formatElapsed(Number.isFinite(started) ? Math.max(0, now - started) : 0)}</span>;
 }
 
 interface NodeRunBadgeProps {
@@ -61,6 +61,8 @@ function useSkipTitle(result: NodeResult): string {
     }
     case 'cancelled':
       return t('runFeedback.skippedCancelled');
+    case 'interrupted':
+      return t('runFeedback.skippedRestart');
     case 'inactive-branch':
       return t('runFeedback.skippedBranch');
     default:
@@ -79,9 +81,12 @@ function NodeRunBadge({ nodeId, inactive = false }: NodeRunBadgeProps) {
   const result = useAtomValue(nodeResultAtomFamily(nodeId));
   if (!result || inactive) return null;
   switch (result.status) {
+    // Not a live region: the elapsed time changes every second, and a screen
+    // reader would read each change aloud for every running node. The run's
+    // own message in the island announces that it is running.
     case 'running':
       return (
-        <span className="node-run-badge is-running" role="status" aria-label={t('runFeedback.runningLabel')} title={t('runFeedback.runningLabel')}>
+        <span className="node-run-badge is-running" role="img" aria-label={t('runFeedback.runningLabel')} title={t('runFeedback.runningLabel')}>
           <Icon name="spinner" size={11} className="node-run-badge-icon" />
           {result.startedAt && <Elapsed since={result.startedAt} />}
         </span>

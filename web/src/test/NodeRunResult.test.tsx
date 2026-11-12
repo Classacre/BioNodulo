@@ -19,13 +19,13 @@ function setup(node: NodeStatus, outputs?: Record<string, NodeOutputValue>, opti
   previews?: Record<string, string>;
   editedParams?: Record<string, unknown>;
 } = {}) {
-  const submitted = { nodes: [{ id: 'a', type: 'debug', position: [0, 0], params: { v: 1 } }] } as unknown as Workflow;
+  const submitted = { id: 'wf', nodes: [{ id: 'a', type: 'debug', position: [0, 0], params: { v: 1 } }] } as unknown as Workflow;
   const current = options.editedParams
-    ? { nodes: [{ id: 'a', type: 'debug', position: [0, 0], params: options.editedParams }] } as unknown as Workflow
+    ? { id: 'wf', nodes: [{ id: 'a', type: 'debug', position: [0, 0], params: options.editedParams }] } as unknown as Workflow
     : submitted;
   const store = createStore();
   const run: RunRecord = {
-    run_id: 'r1', status: 'completed', workflow_name: 'wf', execution_plan: ['a'],
+    run_id: 'r1', workflow_id: 'wf', status: 'completed', workflow_name: 'wf', execution_plan: ['a'],
     node_statuses: [node], node_outputs: outputs ? { a: outputs } : {},
     node_params_hash: workflowParamsHashes(submitted), previews: options.previews ?? {}, artifacts: {},
   };
@@ -70,6 +70,29 @@ describe('NodeRunResult', () => {
     fireEvent.click(screen.getByRole('button', { name: 'plot.png' }));
     expect(store.get(lightboxOpenAtom)).toBe(true);
     expect(store.get(htmlPreviewStateAtom)).toBeNull();
+  });
+
+  it('opens the preview only from the chip of the file it shows, and copies the other file', () => {
+    const { store } = setup(
+      { node_id: 'a', status: 'completed' },
+      { report: '/runs/r1/a/report.html', table: '/runs/r1/a/data.csv' },
+      { previews: { a: '/runs/r1/a/report.html' } },
+    );
+    const data = screen.getByRole('button', { name: 'data.csv' });
+    expect(data.getAttribute('title')).toBe('Copy /runs/r1/a/data.csv');
+    fireEvent.click(data);
+    expect(writeText).toHaveBeenCalledWith('/runs/r1/a/data.csv');
+    expect(store.get(htmlPreviewStateAtom)).toBeNull();
+
+    const report = screen.getByRole('button', { name: 'report.html' });
+    expect(report.getAttribute('title')).toBe('Open preview of /runs/r1/a/report.html');
+    fireEvent.click(report);
+    expect(store.get(htmlPreviewStateAtom)).toMatchObject({ filename: 'report.html' });
+  });
+
+  it('shows text that only starts with a slash as text, slash and all', () => {
+    setup({ node_id: 'a', status: 'completed' }, { value: '/help me' });
+    expect(screen.getByRole('button', { name: 'Copy value' }).textContent).toContain('/help me');
   });
 
   it('shows the reason of a failed node without the engine prefix, with View log and Copy', () => {

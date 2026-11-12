@@ -5233,15 +5233,19 @@ kbd {
 /* A node that did not run because an earlier one failed or the run stopped. */
 .bio-node[data-status="skipped"]:not(.muted):not(.bypassed) { border-style: dashed; border-color: var(--muted); }
 
-/* What the last run produced, under the node's parameters. */
+/* What the last run produced, under the node's parameters. The block sits on
+   the surface colour, with a border to set it apart from the node body: the
+   error colour and the muted output names reach 4.5:1 on --surface in every
+   palette, and not on --surface-2. */
 .node-run-result {
   display: flex;
   flex-direction: column;
   gap: 1px;
   margin: 2px 6px 6px;
-  padding: 4px 6px;
+  padding: 3px 5px;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--surface-2);
+  background: var(--surface);
   font-size: 11px;
   min-width: 0;
 }

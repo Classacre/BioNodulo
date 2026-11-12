@@ -240,17 +240,18 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
   }, [doiActive, doi, armQuietTimer]);
 
   // New toasts peek too, and so does a toast updated in place into another
-  // kind (a run that was in progress and has now failed). The newest toast is
-  // first in the list.
-  const lastNotifIdsRef = useRef<Set<string>>(new Set());
-  const lastNewestRef = useRef<{ id: string; tone: string } | null>(null);
+  // kind (a run that was in progress and has now failed), also when that
+  // change brought it to the front past newer toasts. The newest toast is
+  // first in the list; one that only became first because the toast in front
+  // of it went away is not news.
+  const lastTonesRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
-    const current = new Set(notifications.map((n) => n.id));
+    const previousTones = lastTonesRef.current;
     const newest = notifications[0];
-    const fresh = notifications.some((n) => !lastNotifIdsRef.current.has(n.id));
-    const changedKind = Boolean(newest && lastNewestRef.current?.id === newest.id && lastNewestRef.current.tone !== newest.tone);
-    lastNotifIdsRef.current = current;
-    lastNewestRef.current = newest ? { id: newest.id, tone: newest.tone } : null;
+    const fresh = notifications.some((n) => !previousTones.has(n.id));
+    const newestTone = newest ? previousTones.get(newest.id) : undefined;
+    const changedKind = Boolean(newest && newestTone !== undefined && newestTone !== newest.tone);
+    lastTonesRef.current = new Map(notifications.map((n) => [n.id, n.tone]));
     if (!newest || !(fresh || changedKind) || userPinnedRef.current || doiActive) return; // AI activity wins the peek slot
     setMode((m) => (m === 'min' ? 'peek' : m));
     if (newest.expiresAt === null) {

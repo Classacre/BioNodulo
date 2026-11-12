@@ -1,0 +1,193 @@
+import type { TFunction } from 'i18next';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import i18n from '../i18n';
+import { ApiError } from '../api/client';
+import { runFeedback, PROGRESS_DELAY_MS } from '../features/runFeedback/runFeedback';
+import { handleRunEvent, reconcileActiveRuns } from '../features/runs/bindRunEvents';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { getRuns, setRuns } from '../state/runs';
+import type { RunRecord } from '../types';
+
+const mocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
+vi.mock('../api/client', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/client')>(),
+  apiGet: mocks.apiGet,
+}));
+
+const t = i18n.t.bind(i18n) as TFunction;
+
+function send(type: string, data: Record<string, unknown> = {}) {
+  handleRunEvent({ type, data }, { t });
+}
+
+function record(patch: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord {
+  return { workflow_name: 'Workflow', status: 'running', node_statuses: [], node_outputs: {},
+    execution_plan: [], previews: {}, artifacts: {}, ...patch };
+}
+
+function runToasts() {
+  return getNotificationsSnapshot().filter(item => item.id.startsWith('run:'));
+}
+
+const runToast = (runId: string) => runToasts().find(item => item.id === `run:${runId}`);
+
+function notFound(runId: string) {
+  return new ApiError(`Run '${runId}' not found`, 404, 'Not Found', { detail: 'not found' });
+}
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en');
+  vi.useFakeTimers();
+  mocks.apiGet.mockReset();
+  setRuns([]);
+  runFeedback.reset();
+  dismissAllNotifications();
+});
+
+afterEach(() => {
+  runFeedback.reset();
+  dismissAllNotifications();
+  vi.useRealTimers();
+});
+
+describe('a queue cleared by another client', () => {
+  it('ends the messages of the runs that were waiting, quietly, and takes them off the list', async () => {
+    setRuns([
+      record({ run_id: 'waiting', workflow_name: 'Second', status: 'pending' }),
+      record({ run_id: 'busy', workflow_name: 'First', status: 'running' }),
+    ]);
+    runFeedback.onSubmitted('busy', 'First');
+    runFeedback.onSubmitted('waiting', 'Second');
+    send('queue_start', { run_id: 'busy' });
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+    expect(runToast('waiting')).toMatchObject({ title: 'Queued (1 ahead)' });
+
+    mocks.apiGet.mockResolvedValue({ run_id: 'waiting', status: 'cancelled', node_statuses: [], execution_plan: [] });
+    send('queue_clear', { cleared: 1 });
+
+    await vi.waitFor(() => expect(runToast('waiting')).toBeUndefined());
+    expect(mocks.apiGet).toHaveBeenCalledTimes(1);
+    expect(mocks.apiGet).toHaveBeenCalledWith('/api/runs/waiting');
+    expect(getRuns().map(run => run.run_id)).toEqual(['busy']);
+    expect(runToasts().map(item => item.id)).toEqual(['run:busy']);
+    expect(getNotificationsSnapshot().some(item => item.title === 'Run cancelled')).toBe(false);
+    expect(runFeedback.phaseOf('waiting')).toBe('cancelled');
+  });
+
+  it('also ends a waiting run it knows only from its events', async () => {
+    send('queue_submit', { run_id: 'agent-run', status: 'pending' });
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+    expect(runToast('agent-run')).toMatchObject({ tone: 'loading' });
+
+    mocks.apiGet.mockResolvedValue({ run_id: 'agent-run', status: 'cancelled' });
+    send('queue_clear', { cleared: 1 });
+
+    await vi.waitFor(() => expect(runToast('agent-run')).toBeUndefined());
+    expect(runFeedback.unfinishedRunIds()).toEqual([]);
+  });
+
+  it('leaves a run the server still has waiting', async () => {
+    setRuns([record({ run_id: 'later', status: 'pending' })]);
+    runFeedback.onSubmitted('later', 'Later');
+    mocks.apiGet.mockResolvedValue({ run_id: 'later', status: 'pending', node_statuses: [], execution_plan: [] });
+    send('queue_clear', { cleared: 2 });
+
+    await vi.waitFor(() => expect(mocks.apiGet).toHaveBeenCalledWith('/api/runs/later'));
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+    expect(getRuns()[0]).toMatchObject({ run_id: 'later', status: 'pending' });
+    expect(runToast('later')).toMatchObject({ tone: 'loading', title: 'Starting Later' });
+  });
+});
+
+describe('after a reconnect', () => {
+  it('ends the message of a run seen only through its events', async () => {
+    send('queue_submit', { run_id: 'agent-run', status: 'pending' });
+    send('queue_start', { run_id: 'agent-run' });
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+    expect(runToast('agent-run')).toMatchObject({ tone: 'loading', expiresAt: null });
+    // queue_start made a record; a run that never started has none.
+    setRuns([]);
+
+    mocks.apiGet.mockResolvedValue({ run_id: 'agent-run', status: 'completed', finished_at: 1_762_905_600 });
+    reconcileActiveRuns();
+
+    await vi.waitFor(() => expect(runToast('agent-run')?.tone).toBe('success'));
+    expect(runToasts()).toHaveLength(1);
+    expect(getRuns()).toEqual([]);
+  });
+
+  it('words a run stopped by a restart as a restart, and does not tag its nodes as cancelled', async () => {
+    setRuns([record({
+      run_id: 'r1', workflow_name: 'Calc', status: 'running', execution_plan: ['a', 'b'],
+      node_statuses: [{ node_id: 'a', status: 'completed' }, { node_id: 'b', status: 'running' }],
+    })]);
+    runFeedback.onSubmitted('r1', 'Calc');
+    send('queue_start', { run_id: 'r1' });
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+
+    mocks.apiGet.mockResolvedValue({
+      run_id: 'r1', status: 'interrupted', finished_at: 1_762_905_600, execution_plan: ['a', 'b'], node_statuses: [],
+    });
+    reconcileActiveRuns();
+
+    await vi.waitFor(() => expect(runToast('r1')).toMatchObject({ tone: 'warning', title: 'Run stopped by a restart', message: 'Calc' }));
+    expect(getRuns()[0]).toMatchObject({
+      status: 'cancelled',
+      node_statuses: [
+        { node_id: 'a', status: 'completed' },
+        { node_id: 'b', status: 'skipped', skip_reason: 'interrupted', ended_at: '2025-11-12T00:00:00.000Z' },
+      ],
+    });
+    expect(getNotificationsSnapshot().some(item => item.title === 'Run cancelled')).toBe(false);
+  });
+
+  it('closes quietly a run the server no longer has, leaving no node running', async () => {
+    setRuns([record({
+      run_id: 'gone', status: 'running', execution_plan: ['a'], node_statuses: [{ node_id: 'a', status: 'running' }],
+    })]);
+    runFeedback.onSubmitted('gone', 'Calc');
+    send('queue_start', { run_id: 'gone' });
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+    expect(runToast('gone')).toMatchObject({ tone: 'loading' });
+
+    mocks.apiGet.mockRejectedValue(notFound('gone'));
+    reconcileActiveRuns();
+
+    await vi.waitFor(() => expect(runToast('gone')).toBeUndefined());
+    expect(getRuns()[0].status).toBe('cancelled');
+    expect(getRuns()[0].node_statuses).toEqual([expect.objectContaining({ node_id: 'a', status: 'skipped' })]);
+    expect(getRuns()[0].node_statuses[0].skip_reason).toBeUndefined();
+    expect(runToasts()).toEqual([]);
+    expect(runFeedback.phaseOf('gone')).toBe('cancelled');
+  });
+
+  it('keeps a run the server could not be asked about as it is', async () => {
+    setRuns([record({ run_id: 'r1', status: 'running', node_statuses: [{ node_id: 'a', status: 'running' }] })]);
+    mocks.apiGet.mockRejectedValue(new ApiError('Server error', 500, 'Internal Server Error', null));
+    reconcileActiveRuns();
+    await vi.waitFor(() => expect(mocks.apiGet).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getRuns()[0]).toMatchObject({ status: 'running', node_statuses: [{ node_id: 'a', status: 'running' }] });
+  });
+});
+
+describe('the workflow a run belongs to', () => {
+  it('is learnt from the stored run when the run ends', async () => {
+    send('queue_start', { run_id: 'agent-run' });
+    expect(getRuns()[0].workflow_id).toBeUndefined();
+    mocks.apiGet.mockResolvedValue({ run_id: 'agent-run', workflow_id: 'wf-agent', status: 'completed', node_statuses: [], execution_plan: [] });
+    send('queue_finish', { run_id: 'agent-run', status: 'completed' });
+    await vi.waitFor(() => expect(getRuns()[0].workflow_id).toBe('wf-agent'));
+  });
+});
+
+describe('a live end of a run stopped by a restart', () => {
+  it('marks its running nodes as stopped by the restart', () => {
+    setRuns([record({ run_id: 'r1', node_statuses: [{ node_id: 'a', status: 'running' }] })]);
+    mocks.apiGet.mockReturnValue(new Promise(() => {}));
+    send('queue_finish', { run_id: 'r1', status: 'interrupted' });
+    expect(getRuns()[0]).toMatchObject({
+      status: 'cancelled', node_statuses: [{ node_id: 'a', status: 'skipped', skip_reason: 'interrupted' }],
+    });
+  });
+});

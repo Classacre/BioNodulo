@@ -340,6 +340,37 @@ async def test_history_node_statuses_carry_type_and_reason() -> None:
         ]
 
 
+@pytest.mark.asyncio
+async def test_run_records_name_the_workflow_they_were_submitted_from() -> None:
+    release = asyncio.Event()
+
+    class _Executor:
+        async def execute(self, **_: Any) -> dict[str, Any]:
+            await release.wait()
+            return {"status": "completed", "metadata": {"nodes": {}}}
+
+    queue = RunQueue(executor=_Executor(), max_concurrent=1)
+    try:
+        await queue.submit({"id": "wf-open", "nodes": [], "edges": []}, run_id="mine")
+        await queue.submit({"nodes": [], "edges": []}, run_id="agent")
+        for _ in range(100):
+            if "mine" in queue._running:
+                break
+            await asyncio.sleep(0.01)
+        state = queue.queue_state()
+        assert [(run["run_id"], run["workflow_id"]) for run in state["running"]] == [("mine", "wf-open")]
+        assert [(run["run_id"], run["workflow_id"]) for run in state["pending"]] == [("agent", None)]
+        release.set()
+        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        history = {run["run_id"]: run["workflow_id"] for run in queue.list_history()}
+        detail = queue.get_run("mine")
+    finally:
+        await queue.shutdown()
+
+    assert history == {"mine": "wf-open", "agent": None}
+    assert detail is not None and detail["workflow_id"] == "wf-open"
+
+
 def test_run_details_point_at_the_run_directory(monkeypatch, tmp_path) -> None:
     from server import create_app
 

@@ -85,6 +85,8 @@ function stringArray(value: unknown, path: string): string[] {
 export interface ValidatedRunRecord {
   run_id: string;
   status: string;
+  /** The id of the workflow the run was submitted from, when it had one. */
+  workflow_id?: string;
   workflow_name?: string;
   node_statuses: unknown[];
   execution_plan: string[];
@@ -104,6 +106,7 @@ export function validateRunRecord(value: unknown, path = 'run'): ValidatedRunRec
   return {
     run_id: requireString(obj.run_id, `${path}.run_id`),
     status: normalizeRunStatus(requireString(obj.status, `${path}.status`)),
+    workflow_id: optionalString(obj.workflow_id, `${path}.workflow_id`) || undefined,
     workflow_name: optionalString(obj.workflow_name, `${path}.workflow_name`),
     node_statuses: Array.isArray(obj.node_statuses) ? obj.node_statuses : [],
     execution_plan: stringArray(obj.execution_plan, `${path}.execution_plan`),
