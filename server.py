@@ -233,9 +233,9 @@ def create_app() -> FastAPI:
 
     # Node registry. In shared-editor mode we load BUILTINS ONLY — never load
     # arbitrary custom node code into the shared multi-tenant process.
-    # The builtin index lets the registry serve the whole catalogue and import
-    # a node's module on first use, so nothing is imported here unless the
-    # index is missing or BIONODULO_EAGER_BUILTINS=1 asks for every class.
+    # The build manifests let the registry serve the whole catalogue and import
+    # a node's module on first use, so nothing is imported here unless one of
+    # them is missing or BIONODULO_EAGER_BUILTINS=1 asks for every class.
     registry = NodeRegistry()
     if not registry.has_index() or os.environ.get("BIONODULO_EAGER_BUILTINS") == "1":
         registry.load_builtin_nodes()

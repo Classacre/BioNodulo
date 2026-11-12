@@ -452,8 +452,12 @@ class NodeRegistry:
         return self.get(node_id) is not None if node_id.startswith("biotools_") else False
 
     def has_index(self) -> bool:
-        """Whether the build-time index is present, so builtins can load on demand."""
-        return bool(self._node_index)
+        """Whether builtins can be served and resolved without importing them all.
+
+        That takes both build-time manifests: the index to find a node's
+        module, and the metadata to list the nodes that are not imported yet.
+        """
+        return bool(self._node_index) and _NODE_METADATA_PATH.is_file()
 
     def all(self) -> dict[str, Type[BaseNode]]:
         """Return all registered node classes.

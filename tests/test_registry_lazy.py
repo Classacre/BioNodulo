@@ -293,6 +293,16 @@ def test_registry_without_an_index_reports_it(monkeypatch: pytest.MonkeyPatch, t
     assert NodeRegistry.create_isolated().get(SAMPLE_ID) is None
 
 
+def test_registry_without_the_metadata_manifest_reports_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Without the manifest the catalogue can only come from loaded classes,
+    # so the server has to import them all, though lookups still work.
+    monkeypatch.setattr(registry_module, "_NODE_METADATA_PATH", tmp_path / "absent.json")
+    registry = NodeRegistry.create_isolated()
+
+    assert registry.has_index() is False
+    assert registry.get(SAMPLE_ID) is not None
+
+
 def test_manager_reload_does_not_walk_the_builtin_tree(startup_loads: list[bool]) -> None:
     import server
 
