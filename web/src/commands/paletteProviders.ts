@@ -8,6 +8,12 @@ export interface PaletteRow {
   id: string;
   label: string;
   description?: string;
+  /**
+   * How well the row matched the query, as a node search stage (lower is
+   * better). The palette lists these rows before the commands when one of
+   * them matched better than any command title did.
+   */
+  stage?: number;
   run(): void | Promise<void>;
 }
 

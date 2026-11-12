@@ -22,7 +22,12 @@ export async function libraryResult(page: Page, id: string): Promise<Locator> {
           const before = element.scrollTop;
           element.scrollTop = before + element.clientHeight;
           await frames();
-          if (element.scrollTop === before) return false;
+          if (element.scrollTop !== before) continue;
+          // A long result list ends in a "Show all" row; the rest follows it.
+          const showAll = element.querySelector<HTMLButtonElement>('.node-library-show-all');
+          if (!showAll) return false;
+          showAll.click();
+          await frames();
         }
       };
       if (element.getAttribute('aria-busy') === 'true' || !(await reveal())) return false;
