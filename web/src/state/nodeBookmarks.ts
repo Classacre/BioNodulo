@@ -1,15 +1,13 @@
-// Per-user node bookmarks. Lets users star nodes from the palette and
-// surface them in a dedicated "Bookmarks" section at the top of the
-// NodeLibraryPanel — saves the "where was that node again?" cost on
-// repeatedly-used workflows.
+// Per-user node bookmarks, shown to the user as favourites. Lets users star
+// nodes in the NodeLibraryPanel and find them again in its Favourites tab,
+// which saves the "where was that node again?" cost on repeatedly-used
+// workflows.
 //
 // We keep this separate from useNodeUsageStats (auto-tracked frequency)
 // because:
 //   - bookmarks are an explicit user signal, not derived
 //   - users may want a niche node visible even if they've only used it
 //     once, or hide a frequently-used node they don't actually like
-// The two stores compose in the palette: Bookmarks first, then Most Used,
-// then the regular categorised tree.
 
 const STORAGE_KEY = 'bionodulo.nodeBookmarks';
 

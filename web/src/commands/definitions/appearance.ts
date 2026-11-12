@@ -25,6 +25,8 @@ function paletteCommands(palettes: ThemePalette[]): Command[] {
         palette.descriptionKey ? t(palette.descriptionKey, { defaultValue: palette.description }) : palette.description
       ),
       group: COMMAND_GROUPS.Appearance,
+      // People look for a palette as a theme ("dark theme").
+      keywords: ['theme'],
       run: () => {
         setActivePaletteId(palette.id);
         applyPalette(palette.id);
