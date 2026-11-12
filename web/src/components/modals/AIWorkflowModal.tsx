@@ -143,7 +143,7 @@ function savedTurn(turn: ChatTurn): ChatTurn {
 
 /**
  * The sessions that fit in storage: the most recently used ones, always
- * including the open one, in list order. The rest stay listed until a reload.
+ * including the open one, in list order. The rest stay listed while the chat is open.
  */
 function sessionsToKeep(sessions: ChatSession[], activeId: string): { kept: ChatSession[]; dropped: ChatSession[] } {
   if (sessions.length <= MAX_SAVED_SESSIONS) return { kept: sessions, dropped: [] };

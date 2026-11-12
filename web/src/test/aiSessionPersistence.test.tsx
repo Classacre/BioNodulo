@@ -201,7 +201,7 @@ describe('AI chat persistence', () => {
     // The least recently used session is the one left out, and the user is told.
     expect(saved.map(session => session.id)).not.toContain('s28');
     expect(info).toHaveBeenCalledWith('Older chats are not saved', {
-      message: expect.stringContaining('"Session 28" will be gone after a reload'),
+      message: expect.stringContaining('"Session 28" will be gone when you close the chat or reload, unless you open it again first.'),
     });
   });
 

@@ -590,8 +590,8 @@ const en = {
       saveFailedTitle: 'Chat history is not being saved',
       saveFailedMessage: 'Browser storage is full. Delete old chats to save new ones.',
       sessionsDroppedTitle: 'Older chats are not saved',
-      sessionsDroppedMessage_one: 'Only the {{max}} most recently used chats are saved. "{{names}}" will be gone after a reload unless you open it again.',
-      sessionsDroppedMessage_other: 'Only the {{max}} most recently used chats are saved. {{count}} chats ({{names}}) will be gone after a reload unless you open them again.',
+      sessionsDroppedMessage_one: 'Only the {{max}} most recently used chats are saved. "{{names}}" will be gone when you close the chat or reload, unless you open it again first.',
+      sessionsDroppedMessage_other: 'Only the {{max}} most recently used chats are saved. {{count}} chats ({{names}}) will be gone when you close the chat or reload, unless you open them again first.',
     },
     popout: {
       openTitle: 'Open in window',
