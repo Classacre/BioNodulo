@@ -2,11 +2,13 @@
 
 Rooms created before pycrdt-store kept their Yjs updates in ``crdt_docs.db``.
 That file is only ever read: an install that never had one must not get one.
+A document found there is copied into pycrdt-store on its first load.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import sqlite3
 import subprocess
@@ -74,6 +76,59 @@ def test_an_old_file_without_the_update_table_loads_nothing(
     monkeypatch.setattr(doc_store, "_LEGACY_DB_PATH", legacy)
 
     assert doc_store._load_doc_from_legacy_sqlite("wf-any") is None
+
+
+def _nodes(doc: pycrdt.Doc | None) -> set[str]:
+    assert doc is not None
+    return set(doc.get("nodes", type=pycrdt.Map).keys())
+
+
+def _single_node_update(node_id: str) -> bytes:
+    doc = pycrdt.Doc()
+    doc.get("nodes", type=pycrdt.Map)[node_id] = {"id": node_id}
+    return doc.get_update()
+
+
+def test_an_old_room_survives_a_crash_after_its_first_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    legacy = tmp_path / "crdt_docs.db"
+    _legacy_db(legacy, "wf-old-room", [_single_node_update("legacy1")])
+    before_bytes = legacy.read_bytes()
+    monkeypatch.setattr(doc_store, "_LEGACY_DB_PATH", legacy)
+    monkeypatch.setattr(doc_store, "_YSTORE_DB_PATH", tmp_path / "crdt_ystore.db")
+
+    async def open_edit_crash_reopen() -> tuple[pycrdt.Doc | None, pycrdt.Doc | None, pycrdt.Doc | None]:
+        opened = await doc_store.load_doc_from_db_async("wf-old-room")
+        # A room stores only the edits it sees; the process dies before the room stops.
+        await doc_store.persist_doc_update_async("wf-old-room", _single_node_update("new1"))
+        return opened, await doc_store.load_doc_from_ystore("wf-old-room"), await doc_store.load_doc_from_db_async("wf-old-room")
+
+    opened, stored, reopened = asyncio.run(open_edit_crash_reopen())
+
+    assert _nodes(opened) == {"legacy1"}
+    assert _nodes(stored) == {"legacy1", "new1"}
+    assert _nodes(reopened) == {"legacy1", "new1"}
+    assert legacy.read_bytes() == before_bytes
+
+
+def test_an_old_room_still_opens_when_copying_it_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    legacy = tmp_path / "crdt_docs.db"
+    _legacy_db(legacy, "wf-old-room", [_single_node_update("legacy1")])
+    monkeypatch.setattr(doc_store, "_LEGACY_DB_PATH", legacy)
+    monkeypatch.setattr(doc_store, "_YSTORE_DB_PATH", tmp_path / "crdt_ystore.db")
+
+    async def _store_unavailable(workflow_id: str, update: bytes) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(doc_store, "persist_doc_update_async", _store_unavailable)
+
+    with caplog.at_level(logging.WARNING, logger="bionodulo.collab.doc_store"):
+        doc = asyncio.run(doc_store.load_doc_from_db_async("wf-old-room"))
+
+    assert _nodes(doc) == {"legacy1"}
+    assert "wf-old-room" in caplog.text
+    assert "disk full" in caplog.text
 
 
 def test_get_or_create_falls_back_to_a_fresh_document(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

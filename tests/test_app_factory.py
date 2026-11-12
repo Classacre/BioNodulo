@@ -251,3 +251,33 @@ def test_spa_fallback_never_serves_a_file_outside_the_build(built_frontend: Path
         for path in ("/..%5Cserver.py", "/%2E%2E%5Cserver.py"):
             response = client.get(path)
             assert "not for the browser" not in response.text, path
+
+
+def test_spa_fallback_answers_names_the_file_system_cannot_look_up_with_the_shell(
+    built_frontend: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    import server
+
+    long_name = "a" * 300
+    original_is_file = Path.is_file
+
+    def _is_file(self: Path, *args: Any, **kwargs: Any) -> bool:
+        # What Linux and macOS report for a name over 255 bytes; Windows
+        # answers False on its own, so the error is raised here on every platform.
+        if self.name == long_name:
+            raise OSError(errno.ENAMETOOLONG, "File name too long", str(self))
+        return original_is_file(self, *args, **kwargs)
+
+    with TestClient(server.create_app(), raise_server_exceptions=False) as client:
+        unpatched = client.get(f"/{long_name}")
+        monkeypatch.setattr(Path, "is_file", _is_file)
+        too_long = client.get(f"/{long_name}")
+        upper_case_shell = client.get("/INDEX.HTML")
+
+    for response in (unpatched, too_long):
+        assert response.status_code == 200
+        assert response.text == "<!doctype html><title>shell</title>"
+    assert upper_case_shell.text == "<!doctype html><title>shell</title>"
+    assert upper_case_shell.headers["cache-control"] == "no-cache"
