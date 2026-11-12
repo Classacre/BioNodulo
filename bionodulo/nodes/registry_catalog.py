@@ -11,9 +11,13 @@ import json
 import os
 import re
 import sqlite3
+import stat
+import sys
 import tempfile
+import threading
 import zlib
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, ClassVar
@@ -119,7 +123,7 @@ def generate_catalog(snapshot: Path, manifest_path: Path, destination: Path) -> 
             db.execute("INSERT INTO catalog_metadata VALUES (?)", (_canonical(metadata).decode(),))
             db.commit()
         if destination.suffix == ".gz":
-            # Deterministic compressed distribution; expand once per process for indexed reads.
+            # Deterministic compressed distribution; readers expand it once for indexed reads.
             packed = staging.with_suffix(".gz")
             try:
                 with staging.open("rb") as source, packed.open("wb") as target:
@@ -136,22 +140,129 @@ def generate_catalog(snapshot: Path, manifest_path: Path, destination: Path) -> 
         staging.unlink(missing_ok=True)
 
 
-@lru_cache(maxsize=2)
-def _expand_catalog(path: str, size: int, modified: int) -> tempfile.TemporaryDirectory[str]:
-    """Private process-local cache; no shared writable database or startup downloads."""
-    directory = tempfile.TemporaryDirectory(prefix="bionodulo-registry-")
+_MAX_EXPANDED_BYTES = 512 * 1024 * 1024
+
+# Guards the expansion and the one connection kept open on it, and serialises
+# the queries that share that connection.
+_EXPANSION_LOCK = threading.RLock()
+_EXPANSION_CONNECTION: tuple[Path, sqlite3.Connection] | None = None
+_PRIVATE_EXPANSION_DIR: tempfile.TemporaryDirectory[str] | None = None
+
+
+def _is_private_directory(directory: Path) -> bool:
+    """Whether only the current user can put files into ``directory``."""
+    try:
+        info = directory.lstat()
+    except OSError:
+        return False
+    if not stat.S_ISDIR(info.st_mode):
+        return False
+    if sys.platform == "win32":
+        # Windows temp and cache directories are per user, and st_mode says
+        # nothing about who may write there.
+        return True
+    return info.st_uid == os.getuid() and not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+
+
+def _expansion_dir() -> Path:
+    """Where expanded catalogs are kept between processes.
+
+    ``BIONODULO_CACHE_DIR`` (an absolute path) names the cache root, else the
+    system temp directory. The system temp directory may be shared with other
+    users, who could plant a database there under the expected name. A
+    directory this user does not own alone is therefore not used: the
+    expansion then goes to a private directory that lives as long as the
+    process, at the cost of expanding again next time.
+    """
+    global _PRIVATE_EXPANSION_DIR
+    configured = os.environ.get("BIONODULO_CACHE_DIR", "").strip()
+    root = Path(configured) if configured and Path(configured).is_absolute() else Path(tempfile.gettempdir())
+    shared = root / "bionodulo-biotools"
+    try:
+        shared.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError:
+        pass
+    if _is_private_directory(shared):
+        return shared
+    if _PRIVATE_EXPANSION_DIR is None:
+        _PRIVATE_EXPANSION_DIR = tempfile.TemporaryDirectory(
+            prefix="bionodulo-registry-", ignore_cleanup_errors=True
+        )
+    return Path(_PRIVATE_EXPANSION_DIR.name)
+
+
+@lru_cache(maxsize=1)
+def _expand_catalog(path: str, size: int, modified: int) -> Path:
+    """Expand a packed catalog once per content and return the SQLite file.
+
+    The file is named after the SHA-256 of the packed catalog, so every
+    process on the host that ships the same catalog shares one expanded copy
+    instead of writing its own. It is written under a temporary name and
+    renamed into place, so a reader never sees a partial file.
+    """
+    digest = hashlib.sha256()
+    with open(path, "rb") as packed:
+        while chunk := packed.read(1024 * 1024):
+            digest.update(chunk)
+    directory = _expansion_dir()
+    target = directory / f"{digest.hexdigest()}.sqlite"
+    if target.is_file():
+        return target
+    handle, name = tempfile.mkstemp(prefix=f".{digest.hexdigest()[:16]}-", suffix=".partial", dir=directory)
+    staging = Path(name)
     try:
         total = 0
-        with gzip.open(path, "rb") as source, (Path(directory.name) / "catalog.sqlite").open("wb") as output:
+        with os.fdopen(handle, "wb") as output, gzip.open(path, "rb") as source:
             while chunk := source.read(1024 * 1024):
                 total += len(chunk)
-                if total > 512 * 1024 * 1024:
+                if total > _MAX_EXPANDED_BYTES:
                     raise RegistryCatalogError("Expanded catalog exceeds 512 MiB")
                 output.write(chunk)
-        return directory
-    except Exception:
-        directory.cleanup()
+        try:
+            os.replace(staging, target)
+        except OSError:
+            # Another process finished the same expansion first. On Windows
+            # its copy cannot be replaced while that process has it open, and
+            # it holds the same content, so it is the one to use.
+            if not target.is_file():
+                raise
+        return target
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def _open_read_only(path: Path, *, shared: bool = False) -> sqlite3.Connection:
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, check_same_thread=not shared)
+    try:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA query_only=ON")
+    except sqlite3.Error:
+        db.close()
         raise
+    return db
+
+
+def _expansion_connection(packed: Path) -> sqlite3.Connection:
+    """The connection kept open on the expansion of ``packed``; hold ``_EXPANSION_LOCK``."""
+    global _EXPANSION_CONNECTION
+    info = packed.stat()
+    key = (str(packed), info.st_size, info.st_mtime_ns)
+    expanded = _expand_catalog(*key)
+    if _EXPANSION_CONNECTION is not None and _EXPANSION_CONNECTION[0] == expanded:
+        return _EXPANSION_CONNECTION[1]
+    if _EXPANSION_CONNECTION is not None:
+        _EXPANSION_CONNECTION[1].close()
+        _EXPANSION_CONNECTION = None
+    if not expanded.is_file():
+        # The expanded copy was cleared away (a temp cleaner) after this
+        # process last used it.
+        _expand_catalog.cache_clear()
+        expanded = _expand_catalog(*key)
+    # Queries arrive from the event loop and from worker threads; the lock
+    # lets them share the one connection.
+    db = _open_read_only(expanded, shared=True)
+    _EXPANSION_CONNECTION = (expanded, db)
+    return db
 
 
 class RegistryCatalog:
@@ -160,19 +271,27 @@ class RegistryCatalog:
     def __init__(self, path: Path | None = None):
         self.path = path or Path(os.environ.get("BIONODULO_REGISTRY_CATALOG", str(DEFAULT_CATALOG)))
 
-    def _connect(self) -> sqlite3.Connection:
-        try:
-            path = self.path.resolve()
-            if path.suffix == ".gz":
-                stat = path.stat()
-                directory = _expand_catalog(str(path), stat.st_size, stat.st_mtime_ns)
-                path = Path(directory.name) / "catalog.sqlite"
-            db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
-            db.execute("PRAGMA trusted_schema=OFF")
-            db.execute("PRAGMA query_only=ON")
-            return db
-        except (sqlite3.Error, OSError, EOFError) as error:
-            raise RegistryCatalogError("Generated bio.tools catalog is unavailable") from error
+    @contextmanager
+    def _database(self) -> Iterator[sqlite3.Connection]:
+        """Yield a read-only connection for one query.
+
+        A packed (``.gz``) catalog, which is what ships, is expanded once and
+        queried through one connection that stays open. A plain SQLite file is
+        opened per query and closed again, so whoever generated it can replace
+        it while the app runs (an open file cannot be replaced on Windows).
+        """
+        with _EXPANSION_LOCK:
+            try:
+                path = self.path.resolve()
+                packed = path.suffix == ".gz"
+                db = _expansion_connection(path) if packed else _open_read_only(path)
+            except (sqlite3.Error, OSError, EOFError) as error:
+                raise RegistryCatalogError("Generated bio.tools catalog is unavailable") from error
+            try:
+                yield db
+            finally:
+                if not packed:
+                    db.close()
 
     @staticmethod
     def _metadata(db: sqlite3.Connection) -> dict[str, Any]:
@@ -203,7 +322,7 @@ class RegistryCatalog:
     def get(self, node_id: str) -> dict[str, Any] | None:
         if NODE_ID_PATTERN.fullmatch(node_id) is None:
             return None
-        with closing(self._connect()) as db:
+        with self._database() as db:
             row = db.execute("SELECT definition FROM definitions WHERE node_id = ?", (node_id,)).fetchone()
             if row is None:
                 return None
@@ -214,7 +333,7 @@ class RegistryCatalog:
 
     def verify(self) -> dict[str, Any]:
         """Exhaustively verify every generated record, projection and denominator."""
-        with closing(self._connect()) as db:
+        with self._database() as db:
             metadata = self._metadata(db)
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise RegistryCatalogError("Catalog SQLite integrity check failed")
@@ -241,7 +360,7 @@ class RegistryCatalog:
         normalized = query.strip().casefold()
         literal = normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = "%" + literal + "%"
-        with closing(self._connect()) as db:
+        with self._database() as db:
             metadata = self._metadata(db)
             if not normalized:
                 matched = metadata["records"]

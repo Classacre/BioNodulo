@@ -22,7 +22,8 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from bionodulo.nodes.registry import NodeRegistry, _to_frontend_input_spec  # noqa: E402
+from bionodulo.nodes.node_info import to_frontend_input_spec  # noqa: E402
+from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
 
 sys.path.insert(0, str(_REPO_ROOT / "scripts"))
 import gen_node_index  # noqa: E402
@@ -263,22 +264,26 @@ def test_no_node_bakes_a_build_host_path_into_its_metadata():
 
 
 def test_node_metadata_is_fresh():
-    """The committed node_metadata.json matches a live object_info() build.
+    """The committed node_metadata.json matches a live build, key order included.
 
-    Compare JSON-normalized forms — object_info() returns tuples (input specs)
-    that JSON serializes to lists, so a direct Python-object compare would
-    spuriously differ. What matters is the SERVED file matches a fresh build.
+    The app serves these entries as they are, and the editor lays out a node's
+    widgets and ports in the order of its inputs, so an entry whose keys are in
+    another order than the node declares is as stale as one with other values.
+    Both sides are compared as JSON text: a live build holds tuples (input
+    specs) where the file holds lists.
     """
-    live = json.loads(json.dumps(gen_node_index.build_metadata(), sort_keys=True))
+    live = json.loads(gen_node_index.render_metadata(gen_node_index.build_metadata()))
     committed = json.loads((_REPO_ROOT / "bionodulo/nodes/node_metadata.json").read_text())
-    assert committed == live, "node_metadata.json is stale — run `python scripts/gen_node_index.py`"
+    assert list(committed) == list(live), "node_metadata.json is stale — run `python scripts/gen_node_index.py`"
+    stale = [node_id for node_id in live if json.dumps(committed[node_id]) != json.dumps(live[node_id])]
+    assert stale == [], "node_metadata.json is stale — run `python scripts/gen_node_index.py`"
 
 
 def test_frontend_metadata_distinguishes_socket_unions_from_enum_options():
-    socket_type, socket_config = _to_frontend_input_spec(
+    socket_type, socket_config = to_frontend_input_spec(
         (("SAM", "BAM"), {"description": "Alignment input"})
     )
-    enum_type, enum_config = _to_frontend_input_spec(
+    enum_type, enum_config = to_frontend_input_spec(
         (["fastq", "fasta"], {"default": "fastq"})
     )
 
@@ -286,7 +291,7 @@ def test_frontend_metadata_distinguishes_socket_unions_from_enum_options():
     assert socket_config == {"description": "Alignment input"}
     assert enum_type == "STRING"
     assert enum_config == {"default": "fastq", "options": ["fastq", "fasta"]}
-    assert _to_frontend_input_spec(("QC_REPORT_DIR", {}))[0] == "QC_REPORT_DIR"
+    assert to_frontend_input_spec(("QC_REPORT_DIR", {}))[0] == "QC_REPORT_DIR"
 
 
 def _subgraph_port_metadata(node: dict) -> dict:

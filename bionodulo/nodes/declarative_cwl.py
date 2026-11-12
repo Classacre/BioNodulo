@@ -413,8 +413,7 @@ def _render_argv(spec: NodeSpec, inputs: Mapping[str, object]) -> list[str]:
             # an argv token.
             tokens = [binding.prefix] if rendered is True and binding.prefix is not None else []
         else:
-            text = str(rendered).lower() if kind == "boolean" else str(rendered)
-            tokens = ([binding.prefix] if binding.prefix is not None else []) + [text]
+            tokens = ([binding.prefix] if binding.prefix is not None else []) + [str(rendered)]
         positioned.append((binding.position, tokens))
     positioned.sort(key=lambda item: item[0])
     return [*invocation.base_command, *(token for _position, tokens in positioned for token in tokens)]
@@ -589,24 +588,6 @@ class DeclarativeCwlNode(BaseNode, abc.ABC):
             "inputs": json.loads(cls._serialize_inputs(inputs)),
         }
         return _canonical_digest(payload)
-
-    @classmethod
-    def metadata(cls) -> dict[str, Any]:
-        metadata = super().metadata()
-        invocation = cls.CONTRACT_SPEC.cwl_invocation
-        assert invocation is not None
-        metadata["runtime_descriptor"] = {
-            "profile": cls.CWL_PROFILE,
-            "contract_digest": cls.CONTRACT_DIGEST,
-            "descriptor_digest": cls.DESCRIPTOR_DIGEST,
-            "invocation_digest": cls.INVOCATION_DIGEST,
-            "source_uri": cls.SOURCE_URI,
-            "source_digests": list(cls.SOURCE_DIGESTS),
-            "source_content_sha256": invocation.source_content_sha256,
-            "source_size_bytes": invocation.source_size_bytes,
-            "environment_digest": _environment_digest(cls.CONTRACT_SPEC),
-        }
-        return metadata
 
     async def _run_command(
         self,

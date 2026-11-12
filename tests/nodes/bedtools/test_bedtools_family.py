@@ -45,7 +45,8 @@ from bionodulo.nodes.builtin.bedtools_family.unionbedg import BEDToolsUnionBedGr
 from bionodulo.nodes.builtin.bedtools_family.window import BEDToolsWindowNode
 from bionodulo.nodes.builtin.bedtools_family.closest import BEDToolsClosestNode
 from bionodulo.nodes.builtin.bedtools_family.getfasta import BEDToolsGetFastaNode as FocusedGetFasta
-from bionodulo.nodes.registry import NodeRegistry, _to_frontend_input_spec
+from bionodulo.nodes.node_info import to_frontend_input_spec
+from bionodulo.nodes.registry import NodeRegistry
 
 
 CASES = [
@@ -138,8 +139,8 @@ def test_closest_accepts_generic_sorted_interval_artifacts_in_the_editor() -> No
     required = BEDToolsClosestNode.INPUT_TYPES()["required"]
     assert required["variants"][0] == "FILE"
     assert required["annotations"][0] == "FILE"
-    assert _to_frontend_input_spec(required["variants"])[0] == "FILE"
-    assert _to_frontend_input_spec(required["annotations"])[0] == "FILE"
+    assert to_frontend_input_spec(required["variants"])[0] == "FILE"
+    assert to_frontend_input_spec(required["annotations"])[0] == "FILE"
 
 
 @pytest.mark.parametrize(

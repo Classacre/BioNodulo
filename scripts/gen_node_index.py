@@ -33,6 +33,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from bionodulo.nodes.base import BaseNode  # noqa: E402
+from bionodulo.nodes.node_info import node_info  # noqa: E402
 from bionodulo.nodes.registry import NodeRegistry, _node_classes_in  # noqa: E402
 
 INDEX_PATH = _REPO_ROOT / "bionodulo" / "nodes" / "node_index.json"
@@ -118,9 +119,22 @@ def build_metadata() -> dict[str, object]:
 
     This is the editor palette payload — metadata only, no executable classes.
     The app serves it statically so the editor doesn't import every node class
-    just to render the node list (§44).
+    just to render the node list (§44). Each entry comes straight from the
+    loaded class, so the manifest describes exactly the nodes that exist.
     """
-    return _builtin_registry().object_info()
+    node_classes = _builtin_registry().all()
+    return {node_id: node_info(node_classes[node_id]) for node_id in sorted(node_classes)}
+
+
+def render_metadata(metadata: dict[str, object]) -> str:
+    """Return the text of node_metadata.json for ``metadata``.
+
+    Only the node ids are sorted. Inside an entry every key keeps the order
+    the node declares it in: the editor lays out a node's widgets and ports in
+    the order of its inputs, and the app serves these entries as they are.
+    """
+    # Compact (no indent) — this file gets large (2MB@1k, 20MB@10k); it's machine-read.
+    return json.dumps(metadata, separators=(",", ":")) + "\n"
 
 
 def main() -> int:
@@ -130,20 +144,7 @@ def main() -> int:
 
     index = build_index()
     index_payload = json.dumps(index, indent=2, sort_keys=True) + "\n"
-    metadata = build_metadata()
-    # Registry.object_info() seeds itself from the metadata manifest that is already
-    # on disk and overlays the nodes it loaded, so a node whose module was deleted
-    # survives in the manifest forever. Left alone, that made the manifest unable to
-    # shrink: removing four vcflib modules still produced a 1378-key file for a
-    # 1374-node index, and the catalog build then refused to run. The manifest must
-    # describe exactly the nodes that exist, so drop anything not in the index.
-    stale_keys = sorted(set(metadata) - set(index))
-    if stale_keys:
-        print(f"pruning {len(stale_keys)} removed node(s) from metadata: "
-              f"{stale_keys[:8]}", file=sys.stderr)
-        metadata = {key: value for key, value in metadata.items() if key in index}
-    # Compact (no indent) — this file gets large (2MB@1k, 20MB@10k); it's machine-read.
-    metadata_payload = json.dumps(metadata, sort_keys=True, separators=(",", ":")) + "\n"
+    metadata_payload = render_metadata(build_metadata())
 
     if args.check:
         stale = []
