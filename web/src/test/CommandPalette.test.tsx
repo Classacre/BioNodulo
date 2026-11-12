@@ -114,7 +114,7 @@ describe('CommandPalette', () => {
     expect(provider.search).toHaveBeenCalled();
   });
 
-  it('lists commands only until the user types, then at most 100 nodes', () => {
+  it('lists commands only until the user types, then at most 20 nodes', () => {
     open({ services: { nodeCatalog: () => catalog(150) } });
 
     expect(optionNames().some(name => name.startsWith('Add '))).toBe(false);
@@ -124,7 +124,62 @@ describe('CommandPalette', () => {
     search('sample node');
 
     expect(screen.getByText('Add Node')).toHaveClass('bn-ui-command-group');
-    expect(optionNames().filter(name => name.startsWith('Add Sample Node '))).toHaveLength(100);
+    expect(optionNames().filter(name => name.startsWith('Add Sample Node '))).toHaveLength(20);
+  });
+
+  it('lists the node named by the query first, ahead of the commands, and Enter adds it', () => {
+    const nodes: ObjectInfo = {
+      r_biostrings_stats: { id: 'r_biostrings_stats', display_name: 'Biostrings Stats', category: 'sequence', description: 'String statistics' },
+      string_operations: { id: 'string_operations', display_name: 'String Operations', category: 'primitive', description: '' },
+      string_primitive: { id: 'string_primitive', display_name: 'String', category: 'primitive', description: 'A string value' },
+    };
+    open({ services: { nodeCatalog: () => nodes } });
+
+    search('string');
+
+    expect(optionNames().slice(0, 3)).toEqual(['Add String', 'Add String Operations', 'Add Biostrings Stats']);
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    expect(commands.services.addNode).toHaveBeenCalledExactlyOnceWith(nodes.string_primitive);
+  });
+
+  it('keeps the commands first when a command title matches as well as any node', () => {
+    const nodes: ObjectInfo = {
+      settings_node: { id: 'settings_node', display_name: 'Pipeline Settings', category: 'utils', description: '' },
+    };
+    open({ services: { nodeCatalog: () => nodes } });
+
+    search('settings');
+
+    const names = optionNames();
+    expect(names.indexOf('Add Pipeline Settings')).toBeGreaterThan(0);
+    expect(names[0]).not.toMatch(/^Add /);
+  });
+
+  it('finds every theme palette by the word "theme"', async () => {
+    const { listPalettes } = await import('../state/palettes');
+    open();
+
+    search('theme');
+
+    const names = optionNames();
+    expect(names.length).toBeGreaterThanOrEqual(listPalettes().length);
+    expect(names.filter(name => /^Use .+ palette$/.test(name))).toHaveLength(listPalettes().length);
+  });
+
+  it('gives a row a title line and a description line, and says when nothing matches', () => {
+    const nodes: ObjectInfo = {
+      string_primitive: { id: 'string_primitive', display_name: 'String', category: 'primitive', description: 'A string value' },
+    };
+    open({ services: { nodeCatalog: () => nodes } });
+
+    search('string');
+    const label = option('Add String').querySelector('.bn-ui-command-label');
+    expect(label).toHaveTextContent(/^Add String$/);
+    expect(label?.nextElementSibling).toHaveClass('bn-ui-command-description');
+    expect(label?.nextElementSibling).toHaveTextContent(/^A string value$/);
+
+    search('zzzz-nothing');
+    expect(screen.getByText('No commands or nodes match')).toBeInTheDocument();
   });
 
   it('adds the chosen node and closes', () => {

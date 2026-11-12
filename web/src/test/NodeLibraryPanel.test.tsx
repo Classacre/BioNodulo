@@ -84,7 +84,7 @@ describe('NodeLibraryPanel i18n', () => {
     expect(screen.getAllByText('Control de calidad').length).toBeGreaterThan(0);
     expect(screen.queryByText('Quality Control')).not.toBeInTheDocument();
     expect(screen.getByTitle('Agregar FastQC')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Marcar FastQC' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agregar FastQC a favoritos' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Buscar nodos' }), {
       target: { value: 'Quality Control' },

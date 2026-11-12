@@ -1,23 +1,13 @@
 import { COMMAND_GROUP_LABELS, COMMAND_GROUPS } from '../../state/commandPalette';
-import type { ObjectInfo } from '../../types';
+import { getNodeIndex } from '../../features/nodeSearch/nodeIndex';
+import { searchNodes } from '../../features/nodeSearch/searchNodes';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
-import { createNodeSearchIndex, searchNodes, type NodeSearchIndex } from '../../utils/nodeSearch';
+import { readNodeUsageCounts } from '../../utils/nodeSearch';
 import type { PaletteProvider, PaletteRow } from '../paletteProviders';
 
-const MAX_NODE_ROWS = 100;
+// Enough to scroll through, few enough that commands below stay in reach.
+const MAX_NODE_ROWS = 20;
 const MAX_RECENT_ROWS = 12;
-
-let indexedCatalog: ObjectInfo | null = null;
-let nodeIndex: NodeSearchIndex | null = null;
-
-// Indexing walks every node type, so the index is kept until the catalog changes.
-function nodeSearchIndex(catalog: ObjectInfo): NodeSearchIndex {
-  if (!nodeIndex || catalog !== indexedCatalog) {
-    nodeIndex = createNodeSearchIndex(catalog);
-    indexedCatalog = catalog;
-  }
-  return nodeIndex;
-}
 
 /**
  * "Add <node>" rows. There are far more node types than commands, so they are
@@ -30,12 +20,13 @@ export const ADD_NODE_PROVIDER: PaletteProvider = {
   search(query, ctx, t) {
     if (!query) return [];
     const otherCategory = t('nodePalette.otherCategory');
-    return searchNodes(nodeSearchIndex(ctx.services.nodeCatalog()), query)
-      .slice(0, MAX_NODE_ROWS)
-      .map(({ meta }) => ({
+    const index = getNodeIndex(ctx.services.nodeCatalog());
+    return searchNodes(index, query, { limit: MAX_NODE_ROWS, usage: readNodeUsageCounts() })
+      .map(({ meta, stage }) => ({
         id: `addNode.${meta.id}`,
         label: t('nodePalette.addNodeTitle', { name: meta.display_name }),
         description: meta.description || nodeCategoryDisplayLabel(meta.category, t, otherCategory),
+        stage,
         run: () => ctx.services.addNode(meta),
       }));
   },

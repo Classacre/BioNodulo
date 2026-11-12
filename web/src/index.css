@@ -3622,9 +3622,10 @@ kbd {
 }
 
 /* The library list is windowed: each row fills a slot of fixed height
-   (HEADER_ROW_HEIGHT and NODE_ROW_HEIGHT in NodeLibraryPanel), so a row never
-   sizes to its content. Headers sit at the bottom of their slot, leaving the
-   gap that used to separate the groups above them. */
+   (HEADER_ROW_HEIGHT, NODE_ROW_HEIGHT and MORE_ROW_HEIGHT in
+   NodeLibraryPanel), so a row never sizes to its content. Headers sit at the
+   bottom of their slot, leaving the gap that used to separate the groups
+   above them. */
 .node-library-row-header {
   display: flex;
   flex-direction: column;
@@ -3633,18 +3634,13 @@ kbd {
 }
 
 .node-library-row {
-  padding-bottom: 2px;
+  padding-bottom: 3px;
 }
 
-.node-library-row > .node-search-result {
+.node-library-row > .node-library-option {
   height: 100%;
 }
 
-.node-library-row.is-recent-end {
-  border-bottom: 1px solid var(--border);
-}
-
-.node-search-group-label,
 .node-category-toggle {
   width: 100%;
   display: flex;
@@ -3743,46 +3739,46 @@ kbd {
   font-weight: 600;
 }
 
-.node-search-result {
-  width: 100%;
+.node-library-option {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 8px;
+  gap: 4px;
+  padding-right: 6px;
   border: 1px solid transparent;
   border-radius: 6px;
+  background: transparent;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.node-library-option:hover,
+.node-library-option.is-active {
+  background: var(--accent-light);
+  border-color: var(--accent);
+}
+
+.dark .node-library-option:hover,
+.dark .node-library-option.is-active {
+  background: rgba(45, 212, 191, 0.14);
+}
+
+.node-search-result {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 6px 4px 6px 8px;
+  border: none;
   background: transparent;
   color: var(--text);
   cursor: pointer;
   font-family: inherit;
   text-align: left;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-}
-
-.node-search-result:hover,
-.node-search-result.is-active {
-  background: var(--accent-light);
-  border-color: var(--accent);
-}
-
-.dark .node-search-result:hover,
-.dark .node-search-result.is-active {
-  background: rgba(45, 212, 191, 0.14);
-}
-
-.node-search-result.is-recent .node-search-result-title::after {
-  content: 'recent';
-  margin-left: 6px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 9px;
-  font-weight: 600;
 }
 
 .node-usage-badge {
-  margin-left: 6px;
+  flex: 0 0 auto;
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
@@ -3792,9 +3788,6 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
-.node-search-result {
-  position: relative;
-}
 .node-preview-tooltip {
   position: absolute;
   left: calc(100% + 6px);
@@ -3874,10 +3867,6 @@ kbd {
     right: calc(100% + 6px);
   }
 }
-.node-search-group-label.is-frequent {
-  color: var(--accent);
-}
-
 .node-search-result-main {
   flex: 1;
   min-width: 0;
@@ -3886,9 +3875,35 @@ kbd {
   gap: 2px;
 }
 
+.node-search-result-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .node-search-result-title {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-search-result-category {
+  flex: 0 1 auto;
+  max-width: 45%;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3896,17 +3911,8 @@ kbd {
 
 .node-search-result-desc {
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.35;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.node-search-result-meta {
-  color: var(--accent-dark);
-  font-size: 10px;
+  font-size: 11px;
+  line-height: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3923,6 +3929,7 @@ kbd {
   color: var(--accent-dark);
   background: var(--surface);
   border: 1px solid var(--border);
+  cursor: pointer;
 }
 
 .node-bookmark-toggle {
@@ -3938,9 +3945,9 @@ kbd {
   border: 1px solid transparent;
   cursor: pointer;
   transition: color 0.12s ease, border-color 0.12s ease;
-  margin-right: 4px;
 }
-.node-bookmark-toggle:hover { color: #eab308; border-color: var(--border); }
+.node-bookmark-toggle:hover,
+.node-bookmark-toggle:focus-visible { color: #eab308; border-color: var(--border); }
 .node-bookmark-toggle.is-on { color: #eab308; }
 .node-bookmark-toggle.is-on svg { fill: currentColor; }
 
@@ -5351,4 +5358,106 @@ kbd {
 @keyframes island-card-rise {
   from { opacity: 0; transform: translateY(8px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Node search: the search box with its "Browse more" menu button, the tabs
+   shown while browsing, matched letters in a result, the "Show all" row and
+   the catalogue size at the foot of the panel. */
+.node-library-searchbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.node-library-searchbar .node-search-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.node-library-browse {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.node-library-tabs {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.node-library-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 5px 6px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.node-library-tab:hover { color: var(--text); }
+.node-library-tab.is-active {
+  color: var(--accent-dark);
+  border-bottom-color: var(--accent);
+}
+.node-library-tab-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.node-library-option .search-highlight {
+  padding: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: inherit;
+  font-weight: 800;
+}
+.node-library-show-all {
+  width: 100%;
+  height: 100%;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-dark);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.node-library-show-all:hover { background: var(--surface-2); }
+.node-library-footer {
+  flex: 0 0 auto;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.node-library-footer-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Command palette rows: a title line and a description line, one line each,
+   so a long description cannot push the other results out of view. */
+.bn-ui-command-text {
+  min-width: 0;
+}
+.bn-ui-command-label,
+.bn-ui-command-description {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

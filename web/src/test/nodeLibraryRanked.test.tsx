@@ -1,0 +1,241 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NodeMetadata, ObjectInfo } from '../types';
+import { apiGet } from '../api/client';
+import { toggleNodeBookmark } from '../state/nodeBookmarks';
+
+vi.mock('../api/client', () => ({
+  apiGet: vi.fn(() => Promise.resolve({ schema_version: 1, total: 34248 })),
+}));
+
+function node(id: string, display_name: string, category: string, description = ''): NodeMetadata {
+  return { id, display_name, category, description };
+}
+
+const catalogue: ObjectInfo = {
+  r_biostrings_stats: node('r_biostrings_stats', 'Biostrings Stats', 'sequence', 'String statistics'),
+  string_operations: node('string_operations', 'String Operations', 'primitive', 'Upper-case, concatenate'),
+  string_primitive: node('string_primitive', 'String', 'primitive', 'A string value'),
+  debug: node('debug', 'Debug', 'utils/dev', 'Print any value'),
+  reader: node('reader', 'Reader', 'input', 'Reads a file'),
+  aligner: node('aligner', 'Aligner', 'alignment', 'Aligns reads'),
+  custom: node('custom', 'Custom Thing', 'custom_tools', 'Made here'),
+};
+
+async function renderPanel(objectInfo: ObjectInfo = catalogue) {
+  const { default: NodeLibraryPanel } = await import('../components/panels/NodeLibraryPanel');
+  const onAddNode = vi.fn();
+  const view = render(
+    <NodeLibraryPanel objectInfo={objectInfo} onAddNode={onAddNode} onAddGeneratedNode={vi.fn()} onClose={vi.fn()} />,
+  );
+  const search = screen.getByRole('combobox', { name: 'Search nodes' });
+  return { ...view, onAddNode, search };
+}
+
+const optionNames = () => screen.queryAllByRole('option').map(option => option.querySelector('.node-search-result-title')?.textContent);
+
+describe('Nodes panel ranking', () => {
+  beforeEach(async () => {
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('adds the top hit for the typed query on Enter', async () => {
+    const { onAddNode, search } = await renderPanel();
+
+    await userEvent.type(search, 'string{Enter}');
+
+    expect(onAddNode).toHaveBeenCalledExactlyOnceWith(catalogue.string_primitive);
+  });
+
+  it('shows one ranked list without category headers while searching, with the matched letters marked', async () => {
+    const { search } = await renderPanel();
+    expect(document.querySelectorAll('.node-category-toggle').length).toBeGreaterThan(0);
+
+    await userEvent.type(search, 'string');
+
+    expect(document.querySelectorAll('.node-category-toggle')).toHaveLength(0);
+    expect(optionNames()).toEqual(['String', 'String Operations', 'Biostrings Stats']);
+    const first = screen.getAllByRole('option')[0];
+    expect(first).toHaveAccessibleName('String');
+    expect(first.querySelector('mark')).toHaveTextContent('String');
+    expect(within(first).getByText('Primitives')).toHaveClass('node-search-result-category');
+    expect(screen.getByText('3 matches')).toBeInTheDocument();
+  });
+
+  it('moves the active row with the arrow keys and adds it on Enter', async () => {
+    const { onAddNode, search } = await renderPanel();
+    await userEvent.type(search, 'string');
+    const options = screen.getAllByRole('option');
+    expect(search).toHaveAttribute('aria-activedescendant', options[0].id);
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+
+    await userEvent.keyboard('{ArrowDown}');
+    expect(search).toHaveAttribute('aria-activedescendant', options[1].id);
+    await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+    expect(search).toHaveAttribute('aria-activedescendant', options[2].id);
+    await userEvent.keyboard('{Enter}');
+
+    expect(onAddNode).toHaveBeenCalledExactlyOnceWith(catalogue.r_biostrings_stats);
+  });
+
+  it('starts a new query at its first row', async () => {
+    const { onAddNode, search } = await renderPanel();
+    await userEvent.type(search, 'string{ArrowDown}');
+    await userEvent.clear(search);
+    await userEvent.type(search, 'debug{Enter}');
+
+    expect(onAddNode).toHaveBeenCalledExactlyOnceWith(catalogue.debug);
+  });
+
+  it('puts the favourite and add buttons beside the row button, not inside it', async () => {
+    const { onAddNode, search } = await renderPanel();
+    await userEvent.type(search, 'debug');
+    const option = screen.getByRole('option', { name: 'Debug' });
+    const star = within(option).getByRole('button', { name: 'Add Debug to favourites' });
+    const add = within(option).getByRole('button', { name: 'Add Debug' });
+
+    expect(star.parentElement).toBe(option);
+    expect(add.parentElement).toBe(option);
+    expect(option.querySelectorAll('button button')).toHaveLength(0);
+
+    fireEvent.click(star);
+    expect(onAddNode).not.toHaveBeenCalled();
+    expect(within(option).getByRole('button', { name: 'Remove Debug from favourites' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(add);
+    expect(onAddNode).toHaveBeenCalledExactlyOnceWith(catalogue.debug);
+  });
+
+  it('caps a long result list and shows the rest on request', async () => {
+    const many: ObjectInfo = {};
+    for (let index = 0; index < 150; index += 1) {
+      many[`sample_${index}`] = node(`sample_${index}`, `Sample ${index}`, 'utils');
+    }
+    const { search } = await renderPanel(many);
+    await userEvent.type(search, 'sample');
+
+    expect(screen.getByText('150 matches')).toBeInTheDocument();
+    const list = document.querySelector('.node-library-results') as HTMLElement;
+    // Windowed: scroll to the end to bring the last rows into the DOM.
+    fireEvent.scroll(list, { target: { scrollTop: 100_000 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 150 matches' }));
+    expect(screen.queryByRole('button', { name: 'Show all 150 matches' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Nodes panel while browsing', () => {
+  beforeEach(async () => {
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.mocked(apiGet).mockClear();
+  });
+
+  it('puts the search box first and offers All, Favourites and Recent', async () => {
+    const { container, search } = await renderPanel();
+    const body = container.querySelector('.rail-panel-body')!;
+
+    expect(body.firstElementChild).toContainElement(search);
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map(tab => tab.textContent)).toEqual(['All', 'Favourites', 'Recent']);
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('7 nodes available').closest('.node-library-footer')).not.toBeNull();
+    expect(screen.queryByText(/reference definitions/)).not.toBeInTheDocument();
+  });
+
+  it('names a category the table does not know readably', async () => {
+    await renderPanel();
+    expect(screen.getByRole('button', { name: /^Custom tools\s*1$/ })).toBeInTheDocument();
+  });
+
+  it('lets Enter and the arrow keys reach only rows that are shown', async () => {
+    const { onAddNode, search } = await renderPanel({ reader: catalogue.reader, aligner: catalogue.aligner });
+    search.focus();
+    // Input is open by default; Alignment is collapsed, so Aligner is not reachable.
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    expect(onAddNode).toHaveBeenCalledExactlyOnceWith(catalogue.reader);
+  });
+
+  it('lists favourites and recently added nodes with their use count', async () => {
+    const { onAddNode, search } = await renderPanel();
+    act(() => toggleNodeBookmark('aligner'));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Favourites' }));
+    expect(optionNames()).toEqual(['Aligner']);
+
+    await userEvent.type(search, 'debug{Enter}');
+    await userEvent.clear(search);
+    await userEvent.type(search, 'debug{Enter}');
+    await userEvent.clear(search);
+    await userEvent.type(search, 'reader{Enter}');
+    await userEvent.clear(search);
+    expect(onAddNode).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Recent' }));
+    expect(optionNames()).toEqual(['Reader', 'Debug']);
+    expect(screen.getByRole('option', { name: 'Debug' }).querySelector('.node-usage-badge')).toHaveTextContent('2×');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear recent' }));
+    expect(screen.getByText('Nodes you add show up here.')).toBeInTheDocument();
+  });
+
+  it('opens Tool Atlas and the bio.tools registry from the Browse more menu', async () => {
+    await renderPanel();
+    const browse = screen.getByRole('button', { name: 'Browse more' });
+    expect(apiGet).not.toHaveBeenCalled();
+
+    fireEvent.click(browse);
+    expect(browse).toHaveAttribute('aria-expanded', 'true');
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map(item => item.textContent)).toEqual(['Tool Atlas', expect.stringMatching(/^bio\.tools registry/)]);
+    expect(await screen.findByRole('menuitem', { name: 'bio.tools registry · 34,248 reference definitions' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tool Atlas' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Tool Atlas' })).toBeInTheDocument();
+  });
+});
+
+describe('typing while the Nodes panel opens', () => {
+  beforeEach(async () => {
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it('hands keystrokes typed before the panel exists to its search box', async () => {
+    const { captureNodeSearchTyping } = await import('../features/nodeSearch/typeahead');
+    const elsewhere = vi.fn();
+    window.addEventListener('keydown', elsewhere);
+    try {
+      captureNodeSearchTyping();
+      for (const key of ['s', 't', 'x', 'Backspace', 'r']) fireEvent.keyDown(window, { key });
+      expect(elsewhere).not.toHaveBeenCalled();
+
+      const { onAddNode, search } = await renderPanel();
+      expect(search).toHaveValue('str');
+      expect(search).toHaveFocus();
+      await userEvent.keyboard('ing{Enter}');
+      expect(search).toHaveValue('string');
+      expect(onAddNode).toHaveBeenCalledExactlyOnceWith(catalogue.string_primitive);
+
+      // While the panel is open, opening it again captures nothing.
+      elsewhere.mockClear();
+      captureNodeSearchTyping();
+      fireEvent.keyDown(window, { key: 'q' });
+      expect(elsewhere).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener('keydown', elsewhere);
+    }
+  });
+});

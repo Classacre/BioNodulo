@@ -45,8 +45,8 @@ describe('Node search focus', () => {
     await userEvent.keyboard('fastq');
 
     expect(search).toHaveValue('fastq');
-    expect(screen.getByText('FastQC')).toBeInTheDocument();
-    expect(screen.queryByText('String')).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'FastQC' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'String' })).not.toBeInTheDocument();
   });
 
   it('refocuses and selects the query when node search is requested while open', async () => {

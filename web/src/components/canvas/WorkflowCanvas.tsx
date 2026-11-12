@@ -46,6 +46,7 @@ import type { WorkflowNode, WorkflowEdge, ObjectInfo } from '../../types';
 import type { AwarenessState, Comment } from '../../collab/types';
 import { edgeColorForSource } from '../../utils';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
+import { typesCompatible } from '../../utils/typeCompat';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { resolveNodeOutputs } from '../../utils/nodeOutputs';
 import { connectedImplicitPorts } from '../../utils/canvasImplicitPorts';
@@ -151,12 +152,6 @@ function useCanvasChrome(): { colorMode: 'light' | 'dark'; pattern: string } {
   return chrome;
 }
 
-// Loose type-compatibility for connection validation. Anything goes if either
-// side is unknown or generic (ANY/*). Otherwise the source output type must be
-// in the target input's accepted set (inputs may be a `A|B` union) OR share the
-// same type family — so BAM_INDEXED→BAM and FASTQ_PAIRED→FASTQ stay valid while
-// cross-family links (FASTQ→VCF) are rejected. Deliberately lenient: better to
-// allow an odd link than to block a real one the backend would accept.
 /**
  * Why a link was refused, in the user's terms, or null when it is fine.
  *
@@ -174,16 +169,6 @@ export function connectionTypeWarning(
     `${labels.source} produces ${outType}, but ${labels.target} expects ${inType}. ` +
     `Connect it anyway if the tool accepts it — the run will report the real error if not.`
   );
-}
-
-function typesCompatible(outType: string, inType: string): boolean {
-  if (!outType || !inType) return true;
-  const o = outType.toUpperCase();
-  if (o === 'ANY' || o === '*') return true;
-  const accepted = inType.toUpperCase().split(/[|,]/).map(s => s.trim()).filter(Boolean);
-  if (accepted.some(a => a === 'ANY' || a === '*' || a === o)) return true;
-  const oFamily = o.split('_')[0];
-  return accepted.some(a => a.split('_')[0] === oFamily);
 }
 
 interface WorkflowCanvasProps {

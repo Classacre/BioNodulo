@@ -24,7 +24,7 @@ test.beforeEach(async ({ editorHost }) => {
 test('lists the whole catalogue and adds a sample of it found by alias', async ({ page }) => {
   test.setTimeout(120_000);
   await openLibrary(page);
-  await expect(page.locator('.node-search-summary')).toContainText(`${ids.length} nodes available`);
+  await expect(page.locator('.node-library-footer')).toContainText(`${ids.length} nodes available`);
   const search = page.getByRole('combobox', { name: 'Search nodes' });
   for (const [index, id] of sample.entries()) {
     await test.step(`${id} via "${queryFor(id)}"`, async () => {

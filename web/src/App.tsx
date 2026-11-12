@@ -103,6 +103,7 @@ import {
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
 import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
+import { captureNodeSearchTyping } from './features/nodeSearch/typeahead';
 import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
@@ -2571,6 +2572,7 @@ export default function App() {
   }, [workflows, editorMode, cloudUnsavedIds, dirty, activeWorkflow.id, closeTabs, t]);
 
   const togglePanel = useCallback((tab: CommandPanel) => {
+    if (tab === 'nodes') captureNodeSearchTyping();
     const hidden = consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, Boolean(floatingPanels[tab]));
     setRailTab(prev => toggledRailPanel<Exclude<RailTab, null>>(prev, tab, hidden));
   }, [setRailTab, consoleLayout.exclusive, consoleOpen, focusMode, floatingPanels]);
@@ -2585,6 +2587,7 @@ export default function App() {
   // so typing right after Ctrl+F or "Add node" filters the list.
   const requestNodeSearchFocus = useSetAtom(nodeSearchFocusAtom);
   const openNodeSearch = useCallback(() => {
+    captureNodeSearchTyping();
     setRailTab('nodes');
     requestNodeSearchFocus(request => request + 1);
   }, [setRailTab, requestNodeSearchFocus]);

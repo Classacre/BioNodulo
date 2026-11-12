@@ -38,7 +38,8 @@ test.beforeEach(async ({ editorHost, page }) => {
   });
   await editorHost.open();
   await page.locator('nav.left-rail').getByRole('button', { name: /^Nodes/ }).click();
-  await page.getByRole('button', { name: /^Browse bio\.tools registry/ }).click();
+  await page.getByRole('button', { name: 'Browse more' }).click();
+  await page.getByRole('menuitem', { name: /^bio\.tools registry/ }).click();
 });
 
 test('paginates all registry definitions and adds a non-executable canvas node', async ({ page }) => {

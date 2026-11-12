@@ -8,7 +8,8 @@ const categoryCount = new Set(Object.values(objectInfo).map(meta => meta.categor
 test.beforeEach(async ({ editorHost, page }) => {
   await editorHost.open();
   await page.locator('nav.left-rail').getByRole('button', { name: /^Nodes/ }).click();
-  await page.getByRole('button', { name: 'Open Tool Atlas' }).click();
+  await page.getByRole('button', { name: 'Browse more' }).click();
+  await page.getByRole('menuitem', { name: 'Tool Atlas' }).click();
 });
 
 test('explores the complete catalog, explains port matches, and inserts the chosen node', async ({ page }) => {
@@ -63,14 +64,15 @@ test('shows source-backed relationships and references, with keyboard navigation
   await expect(atlas.getByRole('heading', { name: 'Samtools Sort', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(atlas).not.toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open Tool Atlas' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Browse more' })).toBeFocused();
 });
 
 test('uses the selected dark palette for the graph and its controls', async ({ page }) => {
   await page.evaluate(() => localStorage.setItem('bionodulo.palette', 'dark'));
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.locator('nav.left-rail').getByRole('button', { name: /^Nodes/ }).click();
-  await page.getByRole('button', { name: 'Open Tool Atlas' }).click();
+  await page.getByRole('button', { name: 'Browse more' }).click();
+  await page.getByRole('menuitem', { name: 'Tool Atlas' }).click();
   const atlas = page.getByRole('dialog', { name: 'Tool Atlas' });
   await atlas.getByRole('searchbox').fill('samtools_sort');
   await atlas.locator('.atlas-result').filter({ hasText: 'samtools_sort' }).click();

@@ -7,6 +7,7 @@ import '../../i18n';
 import Icon from './Icon';
 import { useFoundationStyles } from './FoundationStyles';
 import { useCommandContext, type CommandContext } from '../../commands/context';
+import { MATCH_STAGE, nameMatchStage } from '../../features/nodeSearch/searchNodes';
 import {
   runPaletteRow,
   searchPaletteProvider,
@@ -53,6 +54,7 @@ interface CommandRow {
   groupKey: string;
   /** Everything the query is matched against, lower-cased. */
   search: string;
+  keywords: readonly string[];
   item: PaletteItem;
 }
 
@@ -60,6 +62,8 @@ interface PaletteGroup {
   key: string;
   label: string;
   items: PaletteItem[];
+  /** Holds provider rows that carry a match stage (node search results). */
+  staged: boolean;
 }
 
 const GROUP_KEY_ORDER = COMMAND_GROUP_ORDER.map(group => COMMAND_GROUP_LABELS[group]);
@@ -83,6 +87,7 @@ function buildCommandRows(
       groupKey,
       search: [label, description, command.group, t(groupKey), ...(command.keywords ?? [])]
         .filter(Boolean).join(' ').toLowerCase(),
+      keywords: command.keywords ?? [],
       item: {
         key: command.id,
         label,
@@ -102,21 +107,33 @@ function buildGroups(
 ): PaletteGroup[] {
   const needle = query.toLowerCase();
   const groups = new Map<string, PaletteGroup>();
-  const add = (groupKey: string, item: PaletteItem) => {
+  const add = (groupKey: string, item: PaletteItem, staged = false) => {
     let group = groups.get(groupKey);
     if (!group) {
-      group = { key: groupKey, label: t(groupKey), items: [] };
+      group = { key: groupKey, label: t(groupKey), items: [], staged: false };
       groups.set(groupKey, group);
     }
     group.items.push(item);
+    group.staged ||= staged;
   };
 
+  // Best match stage of a command title (keywords count as its aliases) and of
+  // a staged provider row; a command found only through its description or
+  // group name counts as a description match.
+  let bestCommand: number = Infinity;
+  let bestProvided: number = Infinity;
   for (const row of rows) {
-    if (!needle || row.search.includes(needle)) add(row.groupKey, row.item);
+    if (needle && !row.search.includes(needle)) continue;
+    add(row.groupKey, row.item);
+    if (needle) {
+      bestCommand = Math.min(bestCommand, nameMatchStage(row.item.label, needle, row.keywords) ?? MATCH_STAGE.details);
+    }
   }
   if (ctx) {
     for (const provider of providers) {
       for (const row of searchPaletteProvider(provider, query, ctx, t)) {
+        const staged = row.stage !== undefined;
+        if (staged) bestProvided = Math.min(bestProvided, row.stage!);
         add(provider.groupKey, {
           key: `${provider.id}:${row.id}`,
           label: row.label,
@@ -124,13 +141,18 @@ function buildGroups(
           icon: 'chevronRight',
           disabled: false,
           run: () => { void runPaletteRow(provider, row); },
-        });
+        }, staged);
       }
     }
   }
   // Command groups in their fixed order, then groups only providers fill, in
-  // the order the providers registered (the sort is stable).
-  return Array.from(groups.values()).sort((a, b) => groupRank(a.key) - groupRank(b.key));
+  // the order the providers registered (the sort is stable). When a node
+  // matched better than every command title ("string" names a node, not a
+  // command), the node groups come first.
+  const stagedFirst = bestProvided < bestCommand;
+  return Array.from(groups.values()).sort((a, b) => (
+    (stagedFirst ? Number(b.staged) - Number(a.staged) : 0) || groupRank(a.key) - groupRank(b.key)
+  ));
 }
 
 function Shortcut({ binding }: { binding: string }) {
@@ -253,7 +275,7 @@ function CommandPaletteBody() {
                     type="button"
                   >
                     <span aria-hidden="true"><Icon name={item.icon} size={15} /></span>
-                    <span>
+                    <span className="bn-ui-command-text" title={item.description}>
                       <span className="bn-ui-command-label">{item.label}</span>
                       {item.description ? <span className="bn-ui-command-description">{item.description}</span> : null}
                     </span>
