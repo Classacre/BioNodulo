@@ -221,6 +221,7 @@ def build_run_crate(
     mentions: list[dict[str, str]] = []
     emitted_tools: set[str] = set()
     emitted_files: dict[str, dict[str, Any]] = {}
+    known_state_ids: set[str] = set()
     for node in node_list:
         node_id = node["id"]
         node_type = node.get("type", node_id)
@@ -288,6 +289,7 @@ def build_run_crate(
                     continue
                 state_id = f"#state-{node_id}-{output_port}"
                 graph.append(_state_entity(state_id, known))
+                known_state_ids.add(state_id)
                 graph.append(
                     _entity(
                         f"#output-{node_id}-{output_port}",
@@ -317,7 +319,7 @@ def build_run_crate(
                     )
                     graph.append(emitted_files[file_id])
                 state_id = f"#state-{node_id}-{port}"
-                if any(entity["@id"] == state_id for entity in graph):
+                if state_id in known_state_ids:
                     emitted_files[file_id][_BIONODULO_PREFIX + "hasSemanticState"] = _ref(state_id)
                 output_refs.append(_ref(file_id))
             except OSError as exc:

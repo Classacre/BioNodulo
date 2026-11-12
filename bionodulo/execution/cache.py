@@ -10,8 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import time
-from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -20,19 +18,11 @@ from diskcache import Cache as DiskCache
 from bionodulo.core.credentials import redact_tree
 
 
-def _marker_memory_limit() -> int:
-    try:
-        return max(128, int(os.environ.get("BIONODULO_CACHE_MARKER_MEMORY_LIMIT", "8192")))
-    except ValueError:
-        return 8192
-
-
 class CacheStore:
     """Persistent cache store for workflow node execution results.
 
     Each cached entry stores metadata (key, inputs, params, outputs) in
-    diskcache. Legacy ``.marker.json`` files are still read so older cache
-    directories remain valid.
+    diskcache.
 
     Cache keys are SHA-256 hashes over the node's type, parameters,
     resolved inputs, and upstream cache keys, making them deterministic
@@ -43,34 +33,42 @@ class CacheStore:
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._metadata = DiskCache(str(self.cache_dir / "metadata"))
-        self._known_limit = _marker_memory_limit()
-        self._known_markers: OrderedDict[str, None] = OrderedDict()
-        for key in self._metadata.iterkeys():
-            self._remember(str(key))
-        for path in self.cache_dir.glob("*.marker.json"):
-            if path.is_file():
-                self._remember(path.name.removesuffix(".marker.json"))
 
-    def _marker_path(self, cache_key: str) -> Path:
-        """Return the path to the marker file for *cache_key*."""
-        return self.cache_dir / f"{cache_key}.marker.json"
+    def compute_key(
+        self,
+        *,
+        node_type: str,
+        params: dict[str, Any],
+        inputs: dict[str, Any],
+        upstream_keys: dict[str, str | None],
+        tool_version: str | None = None,
+        hash_mode: str = "fast",
+        is_changed: str | None = None,
+    ) -> str:
+        """Return the cache key for one node execution.
 
-    def _remember(self, cache_key: str) -> None:
-        """Track a hot marker key without letting memory grow forever."""
-        if cache_key in self._known_markers:
-            self._known_markers.move_to_end(cache_key)
-        self._known_markers[cache_key] = None
-        while len(self._known_markers) > self._known_limit:
-            self._known_markers.popitem(last=False)
-
-    def _forget(self, cache_key: str) -> None:
-        self._known_markers.pop(cache_key, None)
-
-    def _is_remembered(self, cache_key: str) -> bool:
-        if cache_key not in self._known_markers:
-            return False
-        self._known_markers.move_to_end(cache_key)
-        return True
+        Equal to building the key from :meth:`fingerprint_inputs`,
+        :meth:`normalize_paths` and :meth:`cache_key_for_node`, but every input
+        file is fingerprinted once even though it usually appears in both
+        *inputs* and *params*. It reads files, so the executor calls it off the
+        event loop.
+        """
+        seen: dict[str, str | None] = {}
+        input_fingerprints = self.fingerprint_inputs(inputs, hash_mode, seen=seen)
+        param_fingerprints = self.fingerprint_inputs(params, hash_mode, seen=seen)
+        return self.cache_key_for_node(
+            node_id="",
+            node_type=node_type,
+            params=self.normalize_paths(params, hash_mode, fingerprints=param_fingerprints),
+            inputs=self.normalize_paths(inputs, hash_mode, fingerprints=input_fingerprints),
+            upstream_keys=upstream_keys,
+            tool_version=tool_version,
+            input_fingerprints={
+                **{f"in:{k}": v for k, v in input_fingerprints.items()},
+                **{f"param:{k}": v for k, v in param_fingerprints.items()},
+            },
+            is_changed=is_changed,
+        )
 
     def cache_key_for_node(
         self,
@@ -81,6 +79,7 @@ class CacheStore:
         upstream_keys: dict[str, str | None],
         tool_version: str | None = None,
         input_fingerprints: dict[str, Any] | None = None,
+        is_changed: str | None = None,
     ) -> str:
         """Generate a deterministic cache key for a node execution.
 
@@ -95,6 +94,8 @@ class CacheStore:
         - ``input_fingerprints`` (content fingerprints of input *files*, so the
           cache is content-addressed rather than path-addressed — editing a
           file in place no longer yields a false hit)
+        - ``is_changed`` (the value of a node class's own ``IS_CHANGED``, for
+          nodes whose result depends on more than their inputs)
 
         Args:
             node_id: Unique node identifier (for logging, not part of key).
@@ -106,6 +107,7 @@ class CacheStore:
             tool_version: Optional node/tool version string.
             input_fingerprints: Optional mapping of input identifier to a
                 content fingerprint (see :meth:`fingerprint_inputs`).
+            is_changed: Optional ``IS_CHANGED`` value of the node class.
 
         Returns:
             A 64-character hex SHA-256 string.
@@ -122,6 +124,8 @@ class CacheStore:
             key_obj["tool_version"] = tool_version
         if input_fingerprints:
             key_obj["input_fingerprints"] = _sorted_json(input_fingerprints)
+        if is_changed is not None:
+            key_obj["is_changed"] = is_changed
         payload = json.dumps(
             key_obj,
             sort_keys=True,
@@ -131,7 +135,12 @@ class CacheStore:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     @staticmethod
-    def fingerprint_inputs(values: dict[str, Any] | None, mode: str = "fast") -> dict[str, str]:
+    def fingerprint_inputs(
+        values: dict[str, Any] | None,
+        mode: str = "fast",
+        *,
+        seen: dict[str, str | None] | None = None,
+    ) -> dict[str, str]:
         """Map any input value that resolves to an existing file to a fingerprint.
 
         ``mode`` selects the trade-off:
@@ -147,11 +156,14 @@ class CacheStore:
         - ``"off"``: no fingerprinting (legacy path-only behaviour).
 
         Nested lists/tuples/dicts are walked so multi-file ports are covered.
+        ``seen`` maps a path to its fingerprint (``None`` when it is not a
+        readable file) and can be shared across calls so a path is read once.
         """
         if not values or mode == "off":
             return {}
 
         result: dict[str, str] = {}
+        known: dict[str, str | None] = {} if seen is None else seen
 
         def _fingerprint(path: str) -> str | None:
             try:
@@ -192,14 +204,15 @@ class CacheStore:
                 # Bound the length so we never stat absurd blobs, and only treat
                 # values that are actually existing files as content inputs.
                 if value and len(value) < 4096:
-                    try:
-                        is_file = os.path.isfile(value)
-                    except (OSError, ValueError):
-                        is_file = False
-                    if is_file:
-                        fingerprint = _fingerprint(value)
-                        if fingerprint is not None:
-                            result[prefix] = fingerprint
+                    if value not in known:
+                        try:
+                            is_file = os.path.isfile(value)
+                        except (OSError, ValueError):
+                            is_file = False
+                        known[value] = _fingerprint(value) if is_file else None
+                    fingerprint = known[value]
+                    if fingerprint is not None:
+                        result[prefix] = fingerprint
             elif isinstance(value, (list, tuple)):
                 for index, item in enumerate(value):
                     _walk(f"{prefix}[{index}]", item)
@@ -212,20 +225,29 @@ class CacheStore:
         return result
 
     @classmethod
-    def normalize_paths(cls, values: dict[str, Any] | None, mode: str = "fast") -> dict[str, Any]:
+    def normalize_paths(
+        cls,
+        values: dict[str, Any] | None,
+        mode: str = "fast",
+        *,
+        fingerprints: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         """Return a copy of *values* with existing-file paths replaced by fingerprints.
 
         Cache keys must be path-independent so a rerun in a fresh run directory
         still hits entries written by an earlier run: two inputs with identical
-        file *contents* (or, in ``fast`` mode, identical size+mtime) key the same
-        even when the producing run stored them at different absolute paths.
-        Non-file values (sequences, JSON blobs, numbers) are copied unchanged.
-        With ``mode == 'off'`` the input is returned as-is (legacy path-keyed
-        behaviour).
+        file *contents* (in ``fast`` mode: the same size and the same sampled
+        blocks) key the same even when the producing run stored them at
+        different absolute paths. Non-file values (sequences, JSON blobs,
+        numbers) are copied unchanged. With ``mode == 'off'`` the input is
+        returned as-is (legacy path-keyed behaviour). Pass *fingerprints* (the
+        :meth:`fingerprint_inputs` result for the same *values*) to avoid
+        reading the files again.
         """
         if not values or mode == "off":
             return dict(values) if values else {}
-        fingerprints = cls.fingerprint_inputs(values, mode)
+        if fingerprints is None:
+            fingerprints = cls.fingerprint_inputs(values, mode)
 
         def _convert(prefix: str, value: Any) -> Any:
             if isinstance(value, str):
@@ -266,33 +288,15 @@ class CacheStore:
         return all(_walk(value) for value in outputs.values())
 
     def is_hit(self, cache_key: str) -> bool:
-        """Return *True* if a non-expired cached result exists for *cache_key*."""
+        """Return *True* if a usable cached result exists for *cache_key*."""
         return self.read_marker(cache_key) is not None
 
-    def read_marker(self, cache_key: str) -> dict[str, Any] | None:
-        """Read and return the cached metadata for *cache_key*, or *None*."""
-        marker = self._validated_marker(cache_key)
-        if marker is not None:
-            return marker
-        path = self._marker_path(cache_key)
-        if not path.is_file():
-            self._forget(cache_key)
-            return None
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                marker = json.load(fh)
-        except (json.JSONDecodeError, OSError):
-            return None
-        if not isinstance(marker, dict):
-            return None
-        return self._validated_marker(cache_key, marker)
+    def lookup(self, cache_key: str) -> dict[str, Any] | None:
+        """Return the usable marker for *cache_key*, or *None* on a miss."""
+        return self.read_marker(cache_key)
 
-    def _validated_marker(
-        self,
-        cache_key: str,
-        marker: dict[str, Any] | None = None,
-    ) -> dict[str, Any] | None:
-        """Return *marker* when live and its output files still exist.
+    def read_marker(self, cache_key: str) -> dict[str, Any] | None:
+        """Return the cached metadata for *cache_key*, or *None*.
 
         Content-addressed keys make cross-run hits possible long after the run
         directory that produced an entry is gone; replaying such a hit hands
@@ -300,18 +304,13 @@ class CacheStore:
         reclaimed). A marker whose recorded outputs vanished is treated as a
         miss and deleted.
         """
-        if marker is None:
-            marker = self._metadata.get(cache_key, default=None)
-            if not isinstance(marker, dict):
-                return None
-        if self._is_expired(marker):
-            self._delete_marker(cache_key)
+        marker = self._metadata.get(cache_key, default=None)
+        if not isinstance(marker, dict):
             return None
         outputs = marker.get("outputs")
         if isinstance(outputs, dict) and not self.marker_outputs_exist(outputs):
-            self._delete_marker(cache_key)
+            self._metadata.delete(cache_key)
             return None
-        self._remember(cache_key)
         return marker
 
     def write_marker(
@@ -347,72 +346,10 @@ class CacheStore:
         if skip_downstream is not None:
             marker["skip_downstream"] = skip_downstream
         self._metadata.set(cache_key, marker)
-        self._remember(cache_key)
-
-    def write_marker_with_ttl(
-        self,
-        cache_key: str,
-        outputs: dict[str, Any],
-        params: dict[str, Any] | None = None,
-        inputs: dict[str, Any] | None = None,
-        upstream_keys: dict[str, str | None] | None = None,
-        ttl_seconds: int | float | None = None,
-        inactive_outputs: list[str] | None = None,
-        skip_downstream: list[str] | None = None,
-    ) -> None:
-        """Write metadata marker with an optional TTL expiration."""
-        self.write_marker(
-            cache_key,
-            outputs=outputs,
-            params=params,
-            inputs=inputs,
-            upstream_keys=upstream_keys,
-            inactive_outputs=inactive_outputs,
-            skip_downstream=skip_downstream,
-        )
-        if ttl_seconds is None:
-            return
-        marker = self._metadata.get(cache_key, default=None)
-        if not isinstance(marker, dict):
-            return
-        marker["expires_at"] = time.time() + float(ttl_seconds)
-        self._metadata.set(cache_key, marker)
-        self._remember(cache_key)
-
-    @staticmethod
-    def _is_expired(marker: dict[str, Any]) -> bool:
-        expires_at = marker.get("expires_at")
-        if expires_at is None:
-            return False
-        try:
-            return time.time() >= float(expires_at)
-        except (TypeError, ValueError):
-            return False
-
-    def _delete_marker(self, cache_key: str) -> None:
-        self._metadata.delete(cache_key)
-        path = self._marker_path(cache_key)
-        if path.is_file():
-            try:
-                path.unlink()
-            except OSError:
-                pass
-        self._forget(cache_key)
 
     def clear(self) -> int:
         """Remove cache-owned metadata without touching unrelated files."""
-        count = int(self._metadata.clear() or 0)
-        for entry in self.cache_dir.glob("*.marker.json"):
-            if not entry.is_file():
-                continue
-            try:
-                entry.unlink()
-                count += 1
-                self._forget(entry.name.removesuffix(".marker.json"))
-            except OSError:
-                pass
-        self._known_markers.clear()
-        return count
+        return int(self._metadata.clear() or 0)
 
     def close(self) -> None:
         """Close the disk-backed metadata store."""

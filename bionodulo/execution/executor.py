@@ -1,32 +1,33 @@
 """
-WorkflowExecutor - the main execution engine for BioNodulo v2.
+WorkflowExecutor - the engine that runs a workflow graph.
 
-Executes workflow graphs with support for:
-- Topological-sort execution order
-- Input resolution from upstream node outputs
-- Muted and bypassed node handling
-- Cache hit detection and skipping
-- Real execution with optional environment isolation
-- WebSocket event emission
-- Per-node and per-run metadata
-- Preview artifact collection
-- Provenance embedding
+It runs independent nodes in parallel in dependency order and handles:
+- input resolution from upstream outputs, workflow parameters and subgraph ports
+- mute and bypass, read from ``node.ui`` (editor) and ``node.meta`` (templates)
+- content-addressed result caching, including a node class's own ``IS_CHANGED``
+- loop, parallel-for, while, try/catch and subgraph regions
+- the workflow's pixi environment, decided once per run
+- live events, durable run events and per-node run metadata
+- previews, artifacts and provenance (embedded workflow, RO-Crate)
 """
 
 from __future__ import annotations
 
 import asyncio
 import copy
+import dis
 import gzip
 import hashlib
-import inspect
 import json
 import logging
+import math
 import os
 import re
 import shlex
 import tempfile
+import time
 import traceback
+import weakref
 from collections import deque
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -43,19 +44,109 @@ from bionodulo.execution import head_preview as head_preview_mod
 from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
 from bionodulo.execution.errors import (
+    NodeCancelledError,
     NodeExitCodeError,
     NodeMemoryError,
     NodeTimeoutError,
 )
 from bionodulo.execution.subprocess_runner import CommandCancelledError, run_subprocess
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
-from bionodulo.workflow.ui_nodes import is_ui_only
+from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
 
 logger = logging.getLogger(__name__)
 
 PREVIEWABLE_EXTENSIONS = frozenset({
     ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".json", ".csv", ".tsv",
 })
+
+# Bounds of the per-node output summary kept in run_metadata.json, which must
+# stay small enough to read back for every run in the history.
+OUTPUT_SUMMARY_MAX_KEYS = 12
+OUTPUT_SUMMARY_MAX_CHARS = 2000
+
+# Both caches hold their keys (a node class, a run function) weakly so node
+# classes defined at runtime (tests, custom nodes) can still be collected. An
+# INPUT_TYPES entry also remembers the function it came from, so replacing
+# that method on a class invalidates the entry.
+_INPUT_TYPES_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, dict[str, Any]]] = weakref.WeakKeyDictionary()
+_RUN_AWAITS_CACHE: weakref.WeakKeyDictionary[Any, bool] = weakref.WeakKeyDictionary()
+
+
+def _input_types(node_class: Any) -> dict[str, Any] | None:
+    """Return ``node_class.INPUT_TYPES()``, evaluated once per class.
+
+    ``None`` when the class has no ``INPUT_TYPES`` or it fails. Callers must
+    not modify the returned mapping: it is shared by every later call.
+    """
+    method = getattr(node_class, "INPUT_TYPES", None) if node_class is not None else None
+    if method is None:
+        return None
+    function = getattr(method, "__func__", method)
+    try:
+        cached = _INPUT_TYPES_CACHE.get(node_class)
+    except TypeError:
+        cached = None
+    if cached is not None and cached[0] is function:
+        return cached[1]
+    try:
+        spec = method()
+    except Exception:
+        return None
+    if not isinstance(spec, dict):
+        return None
+    try:
+        _INPUT_TYPES_CACHE[node_class] = (function, spec)
+    except TypeError:
+        pass
+    return spec
+
+
+# Opcodes that suspend a coroutine (await, async for, async with) across the
+# supported Python versions: SETUP_ASYNC_WITH is pre-3.11, and from 3.14 on
+# async with awaits through GET_AWAITABLE instead of BEFORE_ASYNC_WITH.
+_AWAIT_OPCODES = frozenset(
+    {
+        "GET_AWAITABLE",
+        "GET_AITER",
+        "GET_ANEXT",
+        "BEFORE_ASYNC_WITH",
+        "SETUP_ASYNC_WITH",
+        "END_ASYNC_FOR",
+        "SEND",
+    }
+)
+
+
+def _function_body_awaits(function: Any) -> bool:
+    """Return True when the body of an ``async def`` awaits anything.
+
+    Decided from the function's bytecode, so no source is read or parsed.
+    Only the function's own code object counts: a nested function, lambda or
+    generator expression is a separate code object, and a comment or a string
+    produces no instruction. A callable without bytecode is assumed to await.
+    """
+    try:
+        instructions = dis.get_instructions(function)
+    except TypeError:
+        return True
+    return any(instruction.opname in _AWAIT_OPCODES for instruction in instructions)
+
+
+@dataclass(frozen=True)
+class WorkflowEnv:
+    """Where a run's tool nodes execute, decided once at the start of the run.
+
+    ``ready`` is true only when environment isolation is on and the workflow's
+    pixi environment is fully installed; otherwise tools run from the system
+    PATH. A half-installed environment still has a ``pixi.toml``, and wrapping
+    commands in ``pixi run`` against it would make every node retry a solve
+    that already failed.
+    """
+
+    isolation: str = "auto"
+    ready: bool = False
+    manifest_path: Path | None = None
+    pixi_executable: str = "pixi"
 
 
 # ---------------------------------------------------------------------------
@@ -80,6 +171,8 @@ class ExecutionContext:
         run_metadata: Mutable metadata for the whole workflow run.
         executor: The active workflow executor instance.
         registry: The active node registry for type resolution.
+        workflow_env: The run's environment decision, handed on to the
+            nodes of loop and try/catch bodies.
     """
 
     run_id: str
@@ -96,27 +189,14 @@ class ExecutionContext:
     executor: Any | None = None
     registry: Any | None = field(default=None, repr=False)
     hpc_backend: Any | None = field(default=None, repr=False)
+    workflow_env: WorkflowEnv | None = field(default=None, repr=False)
 
     # Mutable state set during execution
     _previews: list[dict[str, Any]] = field(default_factory=list, repr=False)
-    _logs: list[dict[str, Any]] = field(default_factory=list, repr=False)
-
-    def planned_outputs(self) -> dict[str, str]:
-        """Return a mapping of output port names to planned file paths.
-
-        By default, each output port gets a file inside ``node_dir``
-        named after the port.
-        """
-        return {
-            name: str(self.node_dir / f"{name}_output")
-            for name in (self.params.get("_output_ports") or ["default"])
-        }
 
     def log(self, level: str, message: str) -> None:
-        """Emit a log message via WebSocket and store locally."""
-        entry = {"node_id": self.node_id, "level": level, "message": message}
-        self._logs.append(entry)
-        self.emit("log", entry)
+        """Emit a log message for this node."""
+        self.emit("log", {"node_id": self.node_id, "level": level, "message": message})
 
     def resolve_secret(self, key: str) -> str | None:
         """Resolve an API secret by *key*."""
@@ -229,7 +309,7 @@ class WorkflowExecutor:
 
     def _record_run_event(self, run_id: str, event_type: str, payload: dict[str, Any]) -> None:
         """Best-effort durable run-event persistence (no-op without a store)."""
-        store = getattr(self, "run_store", None)
+        store = self.run_store
         if store is None:
             return
         try:
@@ -258,26 +338,24 @@ class WorkflowExecutor:
         reading the cgroup quota is the reliable signal there. On a
         full VM, os.cpu_count() is correct.
         """
+        count = os.cpu_count() or 1
+        # cgroup v2 (most modern containers): "<quota> <period>" or "max <period>"
         try:
-            import os
-
-            count = os.cpu_count() or 1
-        except Exception:
-            count = 1
-        # cgroup v2 (most modern containers)
-        try:
-            quota = int(open("/sys/fs/cgroup/cpu.max").read().split()[0])
-            if quota > 0:
-                period = int(open("/sys/fs/cgroup/cpu.max").read().split()[1])
-                if period > 0:
-                    count = min(count, max(1, quota // period))
+            with open("/sys/fs/cgroup/cpu.max", encoding="ascii") as handle:
+                fields = handle.read().split()
+            quota = int(fields[0])
+            period = int(fields[1])
+            if quota > 0 and period > 0:
+                count = min(count, max(1, quota // period))
         except (OSError, ValueError, IndexError):
             pass
         # cgroup v1 (older containers)
         if count > 1:
             try:
-                quota = int(open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read())
-                period = int(open("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read())
+                with open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", encoding="ascii") as handle:
+                    quota = int(handle.read())
+                with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="ascii") as handle:
+                    period = int(handle.read())
                 if quota > 0 and period > 0:
                     count = min(count, max(1, quota // period))
             except (OSError, ValueError):
@@ -423,7 +501,6 @@ class WorkflowExecutor:
         self,
         run_id: str,
         workflow: dict[str, Any],
-        record: Any | None = None,
         force: bool = False,
         force_nodes: set[str] | None = None,
         options: dict[str, Any] | None = None,
@@ -439,7 +516,6 @@ class WorkflowExecutor:
         Args:
             run_id: Unique run identifier.
             workflow: Workflow dict with ``nodes`` and ``edges``.
-            record: Optional run record object for progress tracking.
             force: Ignore cache for all nodes.
             force_nodes: Set of node IDs to force re-execution.
             options: Execution options (stop_on_error, etc.).
@@ -490,6 +566,13 @@ class WorkflowExecutor:
             )
         except ValueError as exc:
             msg = str(exc)
+            emit("error", {"run_id": run_id, "message": msg})
+            return {"status": "failed", "run_id": run_id, "error": msg}
+
+        try:
+            workflow_env = self._workflow_env(workflow)
+        except ValueError as exc:
+            msg = f"Invalid environment declaration: {exc}"
             emit("error", {"run_id": run_id, "message": msg})
             return {"status": "failed", "run_id": run_id, "error": msg}
 
@@ -670,6 +753,34 @@ class WorkflowExecutor:
 
         cancelled_holder: dict[str, str | None] = {}
 
+        def record_node(
+            node_id: str,
+            result: dict[str, Any],
+            *,
+            cache_key: str | None,
+            started_at: float | None = None,
+            **details: Any,
+        ) -> None:
+            """Store a node's outcome in the run result and in run_metadata.json together.
+
+            The metadata entry also keeps the node's times and a bounded summary
+            of its scalar outputs, so both survive pruning of the run history.
+            """
+            node_results[node_id] = result
+            entry: dict[str, Any] = {
+                "type": nodes.get(node_id, {}).get("type", "unknown"),
+                "status": result["status"],
+                "cache_key": cache_key,
+                **details,
+            }
+            if started_at is not None:
+                entry["started_at"] = started_at
+                entry["finished_at"] = time.time()
+            summary = self._output_summary(result.get("outputs"))
+            if summary:
+                entry["output_summary"] = summary
+            run_metadata["nodes"][node_id] = entry
+
         async def _run_node(idx: int, node_id: str) -> str:
             """Process one node; return 'done' to keep scheduling or
             'stop' to halt (blocking failure or cancellation). The single-pass
@@ -688,7 +799,6 @@ class WorkflowExecutor:
 
                 node = nodes[node_id]
                 node_type = node.get("type", "unknown")
-                node_meta = node.get("meta", {})
 
                 if resume_checkpoint and node_id == resume_node_id:
                     emit(
@@ -700,20 +810,20 @@ class WorkflowExecutor:
                             "outputs": resume_outputs,
                         },
                     )
-                    node_results[node_id] = {
-                        "status": "resumed",
-                        "outputs": resume_outputs,
-                        "checkpoint": resume_checkpoint,
-                    }
+                    record_node(
+                        node_id,
+                        {
+                            "status": "resumed",
+                            "outputs": resume_outputs,
+                            "checkpoint": resume_checkpoint,
+                        },
+                        cache_key=None,
+                    )
                     node_outputs[node_id] = resume_outputs
                     node_cache_keys[node_id] = None
-                    run_metadata["nodes"][node_id] = {
-                        "type": node_type,
-                        "status": "resumed",
-                        "cache_key": None,
-                    }
                     continue
 
+                started_at = time.time()
                 emit(
                     "node_start",
                     {
@@ -735,7 +845,7 @@ class WorkflowExecutor:
                 )
 
                 # ---- Muted node: skip execution entirely ----
-                if node_meta.get("muted"):
+                if node_flag(node, "muted"):
                     emit(
                         "node_skip",
                         {"run_id": run_id, "node_id": node_id, "reason": "muted"},
@@ -769,24 +879,6 @@ class WorkflowExecutor:
                     skipped_nodes.add(node_id)
                     continue
 
-                # ---- Bypassed node: pass inputs through to outputs ----
-                if node_meta.get("bypassed"):
-                    bypass_outputs = self._bypass_outputs(node_id, node, edge_map)
-                    emit(
-                        "node_bypass",
-                        {
-                            "run_id": run_id,
-                            "node_id": node_id,
-                            "outputs": bypass_outputs,
-                        },
-                    )
-                    node_results[node_id] = {
-                        "status": "bypassed",
-                        "outputs": bypass_outputs,
-                    }
-                    node_outputs[node_id] = bypass_outputs
-                    continue
-
                 # ---- Resolve inputs from upstream nodes ----
                 try:
                     resolved_inputs = self._resolve_inputs(
@@ -805,19 +897,46 @@ class WorkflowExecutor:
                     # `error` event was a queue-level signal and never updated
                     # per-node status.
                     emit("node_error", {"run_id": run_id, "node_id": node_id, "error": msg})
-                    node_results[node_id] = {"status": "failed", "error": msg}
                     # Stored like any other failure so the run log and run
                     # history can still say why after the live stream is gone.
-                    run_metadata["nodes"][node_id] = {
-                        "type": node_type,
-                        "status": "failed",
-                        "cache_key": None,
-                        "error": msg,
-                    }
+                    record_node(
+                        node_id,
+                        {"status": "failed", "error": msg},
+                        cache_key=None,
+                        started_at=started_at,
+                        error=msg,
+                    )
                     failed_nodes.add(node_id)
                     if stop_on_error:
                         should_stop = True
                         break
+                    continue
+
+                # ---- Bypassed node: pass type-compatible inputs through ----
+                if node_flag(node, "bypassed"):
+                    bypass_outputs, bypass_inactive = self._bypass_outputs(
+                        node_id,
+                        node,
+                        edge_map,
+                        node_outputs,
+                        resolved_inputs,
+                        input_overrides,
+                    )
+                    if bypass_inactive:
+                        node_inactive_outputs[node_id] = bypass_inactive
+                    emit(
+                        "node_bypass",
+                        {
+                            "run_id": run_id,
+                            "node_id": node_id,
+                            "outputs": bypass_outputs,
+                        },
+                    )
+                    node_results[node_id] = {
+                        "status": "bypassed",
+                        "outputs": bypass_outputs,
+                    }
+                    node_outputs[node_id] = bypass_outputs
                     continue
 
                 # ---- Fill parameter defaults ----
@@ -851,22 +970,17 @@ class WorkflowExecutor:
                     or self._executor_cache_policy(_node_class) == "always_run"
                 )
                 if not forced_node:
-                    hash_mode = self._cache_hash_mode()
-                    input_fingerprints = {
-                        **{f"in:{k}": v for k, v in self.cache.fingerprint_inputs(resolved_inputs, hash_mode).items()},
-                        **{f"param:{k}": v for k, v in self.cache.fingerprint_inputs(resolved_params, hash_mode).items()},
-                    }
                     # Key on content fingerprints instead of absolute paths so a
                     # rerun in a fresh run directory still hits entries from an
-                    # earlier run whose inputs are byte-identical.
-                    cache_key = self.cache.cache_key_for_node(
-                        node_id=node_id,
+                    # earlier run whose inputs are byte-identical. Hashing reads
+                    # the input files, so it runs off the event loop.
+                    cache_key = await asyncio.to_thread(
+                        self._node_cache_key,
                         node_type=node_type,
-                        params=self.cache.normalize_paths(resolved_params, hash_mode),
-                        inputs=self.cache.normalize_paths(resolved_inputs, hash_mode),
+                        node_class=_node_class,
+                        params=resolved_params,
+                        inputs=resolved_inputs,
                         upstream_keys=upstream_keys,
-                        tool_version=self._node_cache_version(_node_class),
-                        input_fingerprints=input_fingerprints,
                     )
                 node_cache_keys[node_id] = cache_key
 
@@ -874,26 +988,16 @@ class WorkflowExecutor:
                 node_dir = run_root / node_id
                 node_dir.mkdir(parents=True, exist_ok=True)
 
-                env_prefix: list[str] = []
-                isolation = getattr(self.settings, "execution", None)
-                isolation_mode = getattr(isolation, "env_isolation", "auto") if isolation else "auto"
-                if isolation_mode in ("auto", "always"):
-                    env_prefix = self._env_prefix_for_node(node, workflow)
+                env_prefix = self._env_prefix_for_node(node, workflow_env)
 
                 # ---- Cache hit check ----
-                marker = None
-                if cache_key is not None and self.cache.is_hit(cache_key):
-                    marker = self.cache.read_marker(cache_key)
-                    cached_outputs = marker.get("outputs", {}) if marker else {}
-                    # Path-independent keys (content fingerprints) let a rerun hit
-                    # entries written by an earlier run — but the marker's outputs
-                    # point at THAT run's directory. If it was cleaned up, the
-                    # replayed paths dangle; treat the entry as a miss so the node
-                    # re-executes and materialises fresh outputs under this run.
-                    if cached_outputs and not self.cache.marker_outputs_exist(cached_outputs):
-                        marker = None
-                        cached_outputs = {}
+                # Path-independent keys (content fingerprints) let a rerun hit
+                # entries written by an earlier run, whose outputs point at THAT
+                # run's directory. The lookup treats an entry whose files were
+                # cleaned up as a miss, so the node re-executes under this run.
+                marker = self.cache.lookup(cache_key) if cache_key is not None else None
                 if cache_key is not None and marker is not None:
+                    cached_outputs = marker.get("outputs", {})
                     ctx = ExecutionContext(
                         run_id=run_id,
                         node_id=node_id,
@@ -909,6 +1013,7 @@ class WorkflowExecutor:
                         executor=self,
                         registry=self.registry,
                         hpc_backend=self.hpc_backend,
+                        workflow_env=workflow_env,
                     )
                     cached_outputs = await self._apply_inline_output_validations(
                         ctx=ctx,
@@ -941,16 +1046,16 @@ class WorkflowExecutor:
                             "outputs": cached_outputs,
                         },
                     )
-                    node_results[node_id] = {
-                        "status": "cached",
-                        "cache_key": cache_key,
-                        "outputs": cached_outputs,
-                    }
-                    run_metadata["nodes"][node_id] = {
-                        "type": node_type,
-                        "status": "cached",
-                        "cache_key": cache_key,
-                    }
+                    record_node(
+                        node_id,
+                        {
+                            "status": "cached",
+                            "cache_key": cache_key,
+                            "outputs": cached_outputs,
+                        },
+                        cache_key=cache_key,
+                        started_at=started_at,
+                    )
                     # Replay pointer: cached nodes materialise no files under
                     # this run, so tree-scanning consumers (campaign results,
                     # audits) see empty iteration dirs for fully-replayed
@@ -1019,6 +1124,7 @@ class WorkflowExecutor:
                     executor=self,
                     registry=self.registry,
                     hpc_backend=self.hpc_backend,
+                    workflow_env=workflow_env,
                 )
 
                 # ---- Execute the node ----
@@ -1033,7 +1139,6 @@ class WorkflowExecutor:
                             body_node_ids=loop_bodies.get(node_id, set()),
                             node_outputs=node_outputs,
                             options=options,
-                            workflow=workflow,
                             emit=emit,
                         )
                     elif executes_try_catch_branches:
@@ -1046,7 +1151,6 @@ class WorkflowExecutor:
                             branch_node_ids=try_catch_regions.get(node_id, {"try": set(), "catch": set()}),
                             node_outputs=node_outputs,
                             options=options,
-                            workflow=workflow,
                             emit=emit,
                         )
                     else:
@@ -1080,12 +1184,17 @@ class WorkflowExecutor:
                         skipped_nodes,
                         emit,
                     )
-                    node_results[node_id] = {
-                        "status": "completed",
-                        "outputs": outputs,
-                        "cache_key": cache_key,
-                        "attempts": result.get("attempts", 1),
-                    }
+                    record_node(
+                        node_id,
+                        {
+                            "status": "completed",
+                            "outputs": outputs,
+                            "cache_key": cache_key,
+                            "attempts": result.get("attempts", 1),
+                        },
+                        cache_key=cache_key,
+                        started_at=started_at,
+                    )
                     # Durable progress record (see node_cache_hit note above).
                     self._record_run_event(
                         run_id,
@@ -1126,18 +1235,19 @@ class WorkflowExecutor:
                         },
                     )
 
-                except CommandCancelledError:
-                    # Subprocess was killed because the run was cancelled. Mark
-                    # the cancel event (idempotent), record the node as cancelled
-                    # rather than failed, and stop the scheduler.
+                except NodeCancelledError:
+                    # A subprocess was killed, or a loop or try/catch body
+                    # stopped, because the run was cancelled. Mark the cancel
+                    # event (idempotent), record the node as cancelled rather
+                    # than failed, and stop the scheduler.
                     cancel_event.set()
                     cancelled_holder.setdefault("at", node_id)
-                    node_results[node_id] = {"status": "cancelled"}
-                    run_metadata["nodes"][node_id] = {
-                        "type": node_type,
-                        "status": "cancelled",
-                        "cache_key": cache_key,
-                    }
+                    record_node(
+                        node_id,
+                        {"status": "cancelled"},
+                        cache_key=cache_key,
+                        started_at=started_at,
+                    )
                     should_stop = True
                     break
 
@@ -1174,33 +1284,31 @@ class WorkflowExecutor:
                         traceback_text=tb,
                         attempts=attempts,
                     )
-                    node_results[node_id] = {"status": "failed", "error": msg, "traceback": tb}
-                    node_results[node_id]["attempts"] = attempts
-                    # Both fail-fast and continue-on-fail leave this block
-                    # before the common progress write below. Persist the
-                    # actual failure for run APIs and provenance in either case.
-                    run_metadata["nodes"][node_id] = {
-                        "type": node_type,
+                    failure: dict[str, Any] = {
                         "status": "failed",
-                        "cache_key": cache_key,
                         "error": msg,
+                        "traceback": tb,
                         "attempts": attempts,
                     }
+                    continue_on_fail = self._continue_on_fail(node)
+                    if continue_on_fail:
+                        failure["continue_on_fail"] = True
+                        failure["outputs"] = error_outputs
+                    record_node(
+                        node_id,
+                        failure,
+                        cache_key=cache_key,
+                        started_at=started_at,
+                        error=msg,
+                        attempts=attempts,
+                    )
                     failed_nodes.add(node_id)
-                    if self._continue_on_fail(node):
-                        node_results[node_id]["continue_on_fail"] = True
-                        node_results[node_id]["outputs"] = error_outputs
+                    if continue_on_fail:
                         node_outputs[node_id] = error_outputs
                         continue
                     if stop_on_error:
                         should_stop = True
                         break
-
-                run_metadata["nodes"][node_id] = {
-                    "type": node_type,
-                    "status": node_results[node_id]["status"],
-                    "cache_key": cache_key,
-                }
 
             return "stop" if should_stop else "done"
 
@@ -1221,12 +1329,7 @@ class WorkflowExecutor:
             if unstarted_id in node_results or unstarted_id in run_metadata["nodes"]:
                 continue
             node_type = nodes.get(unstarted_id, {}).get("type", "unknown")
-            node_results[unstarted_id] = {"status": "skipped_cancelled"}
-            run_metadata["nodes"][unstarted_id] = {
-                "type": node_type,
-                "status": "skipped_cancelled",
-                "cache_key": None,
-            }
+            record_node(unstarted_id, {"status": "skipped_cancelled"}, cache_key=None)
             emit(
                 "node_skip",
                 {
@@ -1276,8 +1379,6 @@ class WorkflowExecutor:
             if not self._continue_on_fail(nodes.get(node_id, {}))
         }
         final_status = "completed" if not blocking_failed_nodes else "failed"
-        if cancel_event.is_set():
-            final_status = "cancelled"
 
         run_metadata["status"] = final_status
         run_metadata["failed_nodes"] = list(failed_nodes)
@@ -1290,28 +1391,34 @@ class WorkflowExecutor:
         # Write run metadata
         self._write_metadata(run_id, run_metadata, meta_dir=run_root)
 
-        # Embed provenance in outputs
-        if options.get("embed_provenance", True):
-            try:
-                from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs
-                embed_workflow_in_outputs(workflow, artifacts)
-            except Exception:
-                logger.exception("Failed to embed workflow provenance for run %s", run_id)
+        def _write_provenance() -> None:
+            # Embedding rewrites image outputs and the crate hashes every
+            # output file, so both run off the event loop. The crate is still
+            # written before "complete" is emitted: clients fetch it right after.
+            if options.get("embed_provenance", True):
+                try:
+                    from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs
+                    embed_workflow_in_outputs(workflow, artifacts)
+                except Exception:
+                    logger.exception("Failed to embed workflow provenance for run %s", run_id)
 
-        # Record the actual execution result, including failed or cached nodes,
-        # after artifact publication. This is an inspectable draft extension;
-        # it does not claim formal Workflow Run profile conformance.
-        try:
-            from bionodulo.provenance.rocrate_export import write_run_crate
-            write_run_crate(
-                run_root / "ro-crate", workflow,
-                run_summary={"status": final_status, "metadata": run_metadata, "node_results": node_results, "artifacts": artifacts},
-                semantic_result=semantic_result,
-            )
-        except Exception as exc:
-            run_metadata["provenance_error"] = str(exc)
-            self._write_metadata(run_id, run_metadata, meta_dir=run_root)
-            logger.exception("Failed to write run crate for %s", run_id)
+            # Record the actual execution result, including failed or cached
+            # nodes, after artifact publication. This is an inspectable draft
+            # extension; it does not claim formal Workflow Run profile
+            # conformance.
+            try:
+                from bionodulo.provenance.rocrate_export import write_run_crate
+                write_run_crate(
+                    run_root / "ro-crate", workflow,
+                    run_summary={"status": final_status, "metadata": run_metadata, "node_results": node_results, "artifacts": artifacts},
+                    semantic_result=semantic_result,
+                )
+            except Exception as exc:
+                run_metadata["provenance_error"] = str(exc)
+                self._write_metadata(run_id, run_metadata, meta_dir=run_root)
+                logger.exception("Failed to write run crate for %s", run_id)
+
+        await asyncio.to_thread(_write_provenance)
 
         emit("complete", {"run_id": run_id, "status": final_status})
 
@@ -1347,6 +1454,10 @@ class WorkflowExecutor:
         graph = self._prepare_execution_plan_graph(workflow, options)
         if graph.get("status") == "failed":
             return {"status": "failed", "run_id": run_id, "error": graph["error"]}
+        try:
+            workflow_env = self._workflow_env(workflow)
+        except ValueError as exc:
+            return {"status": "failed", "run_id": run_id, "error": f"Invalid environment declaration: {exc}"}
 
         execution_order: list[str] = graph["execution_order"]
         nodes: dict[str, dict[str, Any]] = graph["nodes"]
@@ -1404,7 +1515,7 @@ class WorkflowExecutor:
                         "params": {},
                         "command": None,
                         "shell": False,
-                        "env_prefix": self._env_prefix_for_node(node, workflow),
+                        "env_prefix": self._env_prefix_for_node(node, workflow_env),
                         "requires_gpu": node_requires_gpu,
                         "required_executables": node_executables,
                         "required_conda_packages": list(getattr(node_class, "REQUIRED_CONDA_PACKAGES", []) or []),
@@ -1445,20 +1556,15 @@ class WorkflowExecutor:
             cache_key = None
             cache_hit = False
             if not forced_node:
-                hash_mode = self._cache_hash_mode()
-                cache_key = self.cache.cache_key_for_node(
-                    node_id=node_id,
+                cache_key = await asyncio.to_thread(
+                    self._node_cache_key,
                     node_type=node_type,
-                    params=self.cache.normalize_paths(resolved_params, hash_mode),
-                    inputs=self.cache.normalize_paths(resolved_inputs, hash_mode),
+                    node_class=node_class,
+                    params=resolved_params,
+                    inputs=resolved_inputs,
                     upstream_keys=upstream_keys,
-                    tool_version=self._node_cache_version(node_class),
-                    input_fingerprints={
-                        **{f"in:{k}": v for k, v in self.cache.fingerprint_inputs(resolved_inputs, hash_mode).items()},
-                        **{f"param:{k}": v for k, v in self.cache.fingerprint_inputs(resolved_params, hash_mode).items()},
-                    },
                 )
-                cache_hit = self.cache.is_hit(cache_key)
+                cache_hit = cache_key is not None and self.cache.is_hit(cache_key)
             node_cache_keys[node_id] = cache_key
 
             node_dir = self.workspace_dir / "runs" / run_id / node_id
@@ -1476,7 +1582,7 @@ class WorkflowExecutor:
                 "params": self._public_plan_values(redact_tree(resolved_params)),
                 "command": self._redact_command(command, resolved_params),
                 "shell": bool(getattr(node_class, "SHELL", False)) if node_class else False,
-                "env_prefix": self._env_prefix_for_node(node, workflow),
+                "env_prefix": self._env_prefix_for_node(node, workflow_env),
                 "requires_gpu": node_requires_gpu,
                 "required_executables": node_executables,
                 "required_conda_packages": list(getattr(node_class, "REQUIRED_CONDA_PACKAGES", []) or []),
@@ -1631,6 +1737,73 @@ class WorkflowExecutor:
     @staticmethod
     def _executor_cache_policy(node_class: Any) -> str:
         return str(getattr(node_class, "EXECUTOR_CACHE_POLICY", "cacheable") or "cacheable")
+
+    def _node_cache_key(
+        self,
+        *,
+        node_type: str,
+        node_class: Any,
+        params: dict[str, Any],
+        inputs: dict[str, Any],
+        upstream_keys: dict[str, str | None],
+    ) -> str | None:
+        """Return a node's cache key, or ``None`` when the node must run uncached.
+
+        It reads the input files to fingerprint them, so callers run it in a
+        worker thread.
+        """
+        is_changed: str | None = None
+        if self._overrides_is_changed(node_class):
+            # ComfyUI semantics: a class that overrides IS_CHANGED adds its own
+            # notion of "changed" to the key (a seed in random mode returns a
+            # new value on every call). A failing hook or a NaN never matches.
+            run_inputs = {key: value for key, value in params.items() if not str(key).startswith("_")}
+            try:
+                value = node_class.IS_CHANGED(run_inputs)
+            except Exception:
+                logger.warning("IS_CHANGED failed for %s; running it without the cache", node_type, exc_info=True)
+                return None
+            if isinstance(value, float) and math.isnan(value):
+                return None
+            is_changed = str(value)
+        return self.cache.compute_key(
+            node_type=node_type,
+            params=params,
+            inputs=inputs,
+            upstream_keys=upstream_keys,
+            tool_version=self._node_cache_version(node_class),
+            hash_mode=self._cache_hash_mode(),
+            is_changed=is_changed,
+        )
+
+    @staticmethod
+    def _overrides_is_changed(node_class: Any) -> bool:
+        """Whether *node_class* defines its own ``IS_CHANGED`` instead of BaseNode's."""
+        method = getattr(node_class, "IS_CHANGED", None) if node_class is not None else None
+        if method is None:
+            return False
+        from bionodulo.nodes.base import BaseNode
+
+        default = getattr(BaseNode.IS_CHANGED, "__func__", None)
+        return getattr(method, "__func__", method) is not default
+
+    @staticmethod
+    def _output_summary(outputs: Any) -> dict[str, Any]:
+        """Scalar outputs worth keeping in run_metadata.json, bounded in size."""
+        if not isinstance(outputs, dict):
+            return {}
+        summary: dict[str, Any] = {}
+        for port, value in outputs.items():
+            if len(summary) >= OUTPUT_SUMMARY_MAX_KEYS:
+                break
+            if isinstance(value, str):
+                summary[str(port)] = value[:OUTPUT_SUMMARY_MAX_CHARS]
+            elif value is None or isinstance(value, (bool, int)):
+                summary[str(port)] = value
+            elif isinstance(value, float) and math.isfinite(value):
+                summary[str(port)] = value
+        redacted: dict[str, Any] = redact_tree(summary)
+        return redacted
 
     def _inactive_upstream(
         self,
@@ -2393,9 +2566,8 @@ class WorkflowExecutor:
         inputs: dict[str, Any],
     ) -> dict[str, Any]:
         """Resolve relative file paths in inputs against the workspace root."""
-        try:
-            input_types = node_class.INPUT_TYPES()
-        except Exception:
+        input_types = _input_types(node_class)
+        if input_types is None:
             return inputs
 
         # Collect parameter names whose type indicates a file path
@@ -2451,7 +2623,6 @@ class WorkflowExecutor:
         edges: list[dict[str, Any]],
         node_outputs: dict[str, dict[str, Any]],
         options: dict[str, Any],
-        workflow: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
         """Execute one loop-body node, recursing into nested loop nodes."""
@@ -2465,7 +2636,6 @@ class WorkflowExecutor:
                 body_node_ids=self._find_loop_body(str(node.get("id", "")), edges, all_nodes),
                 node_outputs=node_outputs,
                 options=options,
-                workflow=workflow,
                 emit=emit,
             )
         return await self._execute_node(ctx, node, inputs)
@@ -2481,7 +2651,6 @@ class WorkflowExecutor:
         body_node_ids: set[str],
         node_outputs: dict[str, dict[str, Any]],
         options: dict[str, Any],
-        workflow: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
         """Execute a ForEach-style node by re-running its body subgraph."""
@@ -2495,7 +2664,6 @@ class WorkflowExecutor:
                 body_node_ids=body_node_ids,
                 node_outputs=node_outputs,
                 options=options,
-                workflow=workflow,
                 emit=emit,
             )
 
@@ -2509,7 +2677,6 @@ class WorkflowExecutor:
                 body_node_ids=body_node_ids,
                 node_outputs=node_outputs,
                 options=options,
-                workflow=workflow,
                 emit=emit,
             )
 
@@ -2536,7 +2703,7 @@ class WorkflowExecutor:
 
         for iteration_index, batch in enumerate(batches):
             if ctx.cancel_event.is_set():
-                raise RuntimeError(f"Loop {ctx.node_id} cancelled")
+                raise NodeCancelledError(f"Loop {ctx.node_id} cancelled")
             iteration_value: Any = batch if iteration_mode == "batch" else batch[0]
             local_outputs: dict[str, dict[str, Any]] = {
                 ctx.node_id: {"iteration": iteration_value},
@@ -2547,6 +2714,8 @@ class WorkflowExecutor:
 
             try:
                 for body_node_id in body_order:
+                    if ctx.cancel_event.is_set():
+                        raise NodeCancelledError(f"Loop {ctx.node_id} cancelled")
                     body_node = body_nodes[body_node_id]
                     body_type = str(body_node.get("type", "unknown"))
                     body_class = self._node_class_for(body_node)
@@ -2620,11 +2789,12 @@ class WorkflowExecutor:
                         api_secrets=self._api_secrets_for_options(options),
                         emit=emit,
                         cancel_event=ctx.cancel_event,
-                        env_prefix=self._env_prefix_for_node(body_node, workflow),
+                        env_prefix=self._env_prefix_for_node(body_node, ctx.workflow_env),
                         run_metadata=ctx.run_metadata,
                         executor=ctx.executor or self,
                         registry=ctx.registry if ctx.registry is not None else self.registry,
                         hpc_backend=ctx.hpc_backend,
+                        workflow_env=ctx.workflow_env,
                     )
                     body_result = await self._execute_body_node(
                         ctx=body_ctx,
@@ -2634,7 +2804,6 @@ class WorkflowExecutor:
                         edges=edges,
                         node_outputs=combined_outputs,
                         options=options,
-                        workflow=workflow,
                         emit=emit,
                     )
                     outputs = body_result.get("outputs", {})
@@ -2667,6 +2836,9 @@ class WorkflowExecutor:
                     body_value = self._loop_body_result(ctx.node_id, edges, local_outputs, body_order)
                     self._append_loop_result(collected, body_value, collect_mode)
                 processed_count += len(batch)
+            except NodeCancelledError:
+                # A cancel is not a failed iteration: stop the loop now.
+                raise
             except Exception as exc:
                 all_succeeded = False
                 emit(
@@ -2710,7 +2882,6 @@ class WorkflowExecutor:
         body_node_ids: set[str],
         node_outputs: dict[str, dict[str, Any]],
         options: dict[str, Any],
-        workflow: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
         """Execute a WhileLoop node by re-running its body until complete."""
@@ -2728,7 +2899,7 @@ class WorkflowExecutor:
         while isinstance(flow_control, dict) and not bool(flow_control.get("is_complete", True)):
             visible_iteration = int(loop_state.get("iteration", 0) or 0) + 1
             if ctx.cancel_event.is_set():
-                raise RuntimeError(f"Loop {ctx.node_id} cancelled")
+                raise NodeCancelledError(f"Loop {ctx.node_id} cancelled")
 
             local_outputs: dict[str, dict[str, Any]] = {
                 ctx.node_id: {"iteration": current_value},
@@ -2738,6 +2909,8 @@ class WorkflowExecutor:
             loop_signal = "none"
 
             for body_node_id in body_order:
+                if ctx.cancel_event.is_set():
+                    raise NodeCancelledError(f"Loop {ctx.node_id} cancelled")
                 body_node = body_nodes[body_node_id]
                 body_type = str(body_node.get("type", "unknown"))
                 body_class = self._node_class_for(body_node)
@@ -2810,11 +2983,12 @@ class WorkflowExecutor:
                     api_secrets=self._api_secrets_for_options(options),
                     emit=emit,
                     cancel_event=ctx.cancel_event,
-                    env_prefix=self._env_prefix_for_node(body_node, workflow),
+                    env_prefix=self._env_prefix_for_node(body_node, ctx.workflow_env),
                     run_metadata=ctx.run_metadata,
                     executor=ctx.executor or self,
                     registry=ctx.registry if ctx.registry is not None else self.registry,
                     hpc_backend=ctx.hpc_backend,
+                    workflow_env=ctx.workflow_env,
                 )
                 body_result = await self._execute_body_node(
                     ctx=body_ctx,
@@ -2824,7 +2998,6 @@ class WorkflowExecutor:
                     edges=edges,
                     node_outputs=combined_outputs,
                     options=options,
-                    workflow=workflow,
                     emit=emit,
                 )
                 outputs = body_result.get("outputs", {})
@@ -2927,7 +3100,6 @@ class WorkflowExecutor:
         body_node_ids: set[str],
         node_outputs: dict[str, dict[str, Any]],
         options: dict[str, Any],
-        workflow: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
         """Execute a ParallelFor body subgraph and gather its body results."""
@@ -2955,7 +3127,7 @@ class WorkflowExecutor:
         async def run_chunk(chunk_index: int, chunk: Any) -> tuple[int, Any, bool]:
             async with semaphore:
                 if ctx.cancel_event.is_set():
-                    raise RuntimeError(f"Parallel loop {ctx.node_id} cancelled")
+                    raise NodeCancelledError(f"Parallel loop {ctx.node_id} cancelled")
 
                 visible_iteration = chunk_index + 1
                 iteration_value: Any = chunk[0] if isinstance(chunk, list) and len(chunk) == 1 else chunk
@@ -2967,6 +3139,8 @@ class WorkflowExecutor:
 
                 try:
                     for body_node_id in body_order:
+                        if ctx.cancel_event.is_set():
+                            raise NodeCancelledError(f"Parallel loop {ctx.node_id} cancelled")
                         body_node = body_nodes[body_node_id]
                         body_type = str(body_node.get("type", "unknown"))
                         body_class = self._node_class_for(body_node)
@@ -3023,10 +3197,7 @@ class WorkflowExecutor:
                         if "_iteration" in hidden_inputs:
                             body_params["_iteration"] = chunk_index
                         body_dir = (
-                            self.workspace_dir
-                            / "runs"
-                            / ctx.run_id
-                            / ctx.node_id
+                            ctx.node_dir
                             / "parallel"
                             / f"{visible_iteration:04d}"
                             / body_node_id
@@ -3042,11 +3213,12 @@ class WorkflowExecutor:
                             api_secrets=self._api_secrets_for_options(options),
                             emit=emit,
                             cancel_event=ctx.cancel_event,
-                            env_prefix=self._env_prefix_for_node(body_node, workflow),
+                            env_prefix=self._env_prefix_for_node(body_node, ctx.workflow_env),
                             run_metadata=ctx.run_metadata,
                             executor=ctx.executor or self,
                             registry=ctx.registry if ctx.registry is not None else self.registry,
                             hpc_backend=ctx.hpc_backend,
+                            workflow_env=ctx.workflow_env,
                         )
                         body_result = await self._execute_node(body_ctx, body_node, body_inputs)
                         outputs = body_result.get("outputs", {})
@@ -3080,6 +3252,8 @@ class WorkflowExecutor:
                         ),
                         True,
                     )
+                except NodeCancelledError:
+                    raise
                 except Exception as exc:
                     emit(
                         "node_error",
@@ -3091,9 +3265,17 @@ class WorkflowExecutor:
                     )
                     return chunk_index, None, False
 
-        chunk_results = await asyncio.gather(
+        # Wait for every chunk before acting on a cancellation, so no chunk is
+        # left running unobserved; each one stops at its next body node.
+        outcomes = await asyncio.gather(
             *(run_chunk(chunk_index, chunk) for chunk_index, chunk in enumerate(chunks)),
+            return_exceptions=True,
         )
+        chunk_results: list[tuple[int, Any, bool]] = []
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                raise outcome
+            chunk_results.append(outcome)
         chunk_results.sort(key=lambda item: item[0])
         parallel_results = [result for _chunk_index, result, _succeeded in chunk_results]
         all_succeeded = all(succeeded for _chunk_index, _result, succeeded in chunk_results)
@@ -3255,7 +3437,6 @@ class WorkflowExecutor:
         branch_node_ids: dict[str, set[str]],
         node_outputs: dict[str, dict[str, Any]],
         options: dict[str, Any],
-        workflow: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
         """Execute a Try/Catch control node and its internal branch subgraphs."""
@@ -3276,7 +3457,6 @@ class WorkflowExecutor:
                     edges=edges,
                     node_outputs=node_outputs,
                     options=options,
-                    workflow=workflow,
                     emit=emit,
                     branch_run_id=f"try-{retry_count + 1}",
                 )
@@ -3290,6 +3470,9 @@ class WorkflowExecutor:
                     retry_count=retry_count,
                 )
                 return phase
+            except NodeCancelledError:
+                # A cancel must not reach the retry or catch phase.
+                raise
             except Exception as exc:
                 try_error = str(exc)
                 phase = await self._execute_try_catch_phase(
@@ -3321,7 +3504,6 @@ class WorkflowExecutor:
                         edges=edges,
                         node_outputs=node_outputs,
                         options=options,
-                        workflow=workflow,
                         emit=emit,
                         branch_run_id="catch",
                     )
@@ -3373,7 +3555,6 @@ class WorkflowExecutor:
         edges: list[dict[str, Any]],
         node_outputs: dict[str, dict[str, Any]],
         options: dict[str, Any],
-        workflow: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
         branch_run_id: str,
     ) -> Any:
@@ -3390,6 +3571,8 @@ class WorkflowExecutor:
         local_skipped_nodes: set[str] = set()
 
         for body_node_id in body_order:
+            if ctx.cancel_event.is_set():
+                raise NodeCancelledError(f"Try/catch {ctx.node_id} cancelled")
             body_node = body_nodes[body_node_id]
             body_type = str(body_node.get("type", "unknown"))
             body_class = self._node_class_for(body_node)
@@ -3441,10 +3624,7 @@ class WorkflowExecutor:
                 ctx.run_metadata.get("workflow_parameters", {}),
             )
             body_dir = (
-                self.workspace_dir
-                / "runs"
-                / ctx.run_id
-                / ctx.node_id
+                ctx.node_dir
                 / "try_catch"
                 / branch_run_id
                 / body_node_id
@@ -3460,11 +3640,12 @@ class WorkflowExecutor:
                 api_secrets=self._api_secrets_for_options(options),
                 emit=emit,
                 cancel_event=ctx.cancel_event,
-                env_prefix=self._env_prefix_for_node(body_node, workflow),
+                env_prefix=self._env_prefix_for_node(body_node, ctx.workflow_env),
                 run_metadata=ctx.run_metadata,
                 executor=ctx.executor or self,
                 registry=ctx.registry if ctx.registry is not None else self.registry,
                 hpc_backend=ctx.hpc_backend,
+                workflow_env=ctx.workflow_env,
             )
             body_result = await self._execute_node(body_ctx, body_node, body_inputs)
             outputs = body_result.get("outputs", {})
@@ -3715,10 +3896,7 @@ class WorkflowExecutor:
         """Execute a single node via its ``run()`` method."""
         if self._is_subgraph_node(node):
             return await self._execute_subgraph_node(ctx, node, inputs)
-        node_class = node.get("_node_class")
-        # Fallback: look up in registry if _node_class is not attached
-        if node_class is None and self.registry is not None and hasattr(self.registry, "get"):
-            node_class = self.registry.get(node.get("type", "unknown"))
+        node_class = self._node_class_for(node)
         if node_class is not None and hasattr(node_class, "run"):
             kwargs = {**inputs, **ctx.params}
             hidden_inputs = self._declared_hidden_inputs(node_class)
@@ -3762,25 +3940,29 @@ class WorkflowExecutor:
         Many builtin nodes declare ``async def run`` yet contain no ``await``;
         such bodies execute their entire (often blocking) body inline when
         awaited, stalling the server's event loop for the duration of the
-        node. Inspecting the source for ``await`` separates genuinely
-        cooperative coroutines from misdeclared synchronous bodies. When the
-        source cannot be read, assume the body awaits (previous behaviour).
+        node. Inspecting the bytecode separates genuinely cooperative coroutines
+        from misdeclared synchronous ones. The answer is kept per function, so
+        the bytecode is scanned once per node class rather than on every
+        execution.
         """
+        function = getattr(run_method, "__func__", run_method)
         try:
-            source = inspect.getsource(run_method)
-        except (OSError, TypeError):
-            return True
-        return "await" in source
+            return _RUN_AWAITS_CACHE[function]
+        except (KeyError, TypeError):
+            pass
+        awaits = _function_body_awaits(function)
+        try:
+            _RUN_AWAITS_CACHE[function] = awaits
+        except TypeError:
+            pass
+        return awaits
 
     @staticmethod
     def _declared_hidden_inputs(node_class: Any) -> set[str]:
-        if node_class is None or not hasattr(node_class, "INPUT_TYPES"):
+        input_types = _input_types(node_class)
+        if input_types is None:
             return set()
-        try:
-            input_types = node_class.INPUT_TYPES()
-        except Exception:
-            return set()
-        hidden = input_types.get("hidden", {})
+        hidden = input_types.get("hidden") or {}
         return {str(name) for name in hidden}
 
     async def _execute_node_with_retry(
@@ -3797,16 +3979,17 @@ class WorkflowExecutor:
         max_retries = max(0, int(policy.get("max_retries", 0) or 0)) if policy else 0
         max_attempts = max_retries + 1
         attempts = 0
-        last_exc: Exception | None = None
 
-        while attempts < max_attempts:
+        while True:
             attempts += 1
             try:
                 result = await self._execute_node(ctx, node, inputs)
                 result["attempts"] = attempts
                 return result
+            except NodeCancelledError:
+                # A cancelled run is not a failure to retry.
+                raise
             except Exception as exc:
-                last_exc = exc
                 if attempts >= max_attempts or not self._retry_matches_exception(policy, exc):
                     setattr(exc, "attempts", attempts)
                     raise
@@ -3838,11 +4021,6 @@ class WorkflowExecutor:
                 delay = self._retry_delay(policy, attempts)
                 if delay > 0:
                     await asyncio.sleep(delay)
-
-        if last_exc is not None:
-            setattr(last_exc, "attempts", attempts)
-            raise last_exc
-        raise RuntimeError(f"Retry execution failed for {ctx.node_id}")
 
     def _apply_memory_escalation(
         self,
@@ -4156,12 +4334,8 @@ class WorkflowExecutor:
         class/registry is unavailable so behaviour is unchanged for unknown
         nodes.
         """
-        node_class = self._node_class_for(node)
-        if node_class is None or not hasattr(node_class, "INPUT_TYPES"):
-            return set()
-        try:
-            spec = node_class.INPUT_TYPES()
-        except Exception:
+        spec = _input_types(self._node_class_for(node))
+        if spec is None:
             return set()
         ports: set[str] = set()
         for section in ("required", "optional"):
@@ -4182,23 +4356,22 @@ class WorkflowExecutor:
         return ports
 
     def _auto_scale_threads(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Universal thread auto-scaling: bump node ``threads`` params to use
-        available cores when the user hasn't explicitly set a higher value.
+        """Universal thread auto-scaling: raise a node's ``threads`` param to
+        the cores this machine can use.
 
         Bioinformatics tools (samtools, bwa, minimap2, seqkit, etc.) expose a
         ``threads`` parameter that defaults to a conservative 1-4. On a
-        16-vCPU cloud VM that means 75%+ of paid compute sits idle. This hook
-        detects the machine's vCPU count and raises any ``threads`` param that
-        is below it — but only when the user hasn't explicitly tuned it up.
+        16-vCPU cloud VM that means 75%+ of paid compute sits idle.
 
         Rules:
-          - Only scales up (never reduces a user's explicit higher setting)
-          - Respects ``BIONODULO_MAX_THREADS`` env cap (the dispatch sets this
-            to the provisioned VM's vCPU count)
-          - Leaves ``threads=1`` alone only when the node genuinely requires
-            serial execution (detected via ``serial_only`` in the param config)
-          - Works on ANY workflow — the presence of a ``threads`` param is the
-            trigger; no workflow-specific knowledge required.
+          - Only scales up: a value at or above the cap is kept.
+          - Any lower value is raised to the cap, an explicit ``threads=1``
+            included; there is no per-node opt-out.
+          - The cap is ``BIONODULO_MAX_THREADS`` when set (the dispatch sets
+            it to the provisioned VM's vCPU count), else the detected vCPUs.
+          - The scaled value is part of the node's cache key.
+          - Works on any node with a ``threads`` param; no workflow-specific
+            knowledge is required.
         """
         if "threads" not in params:
             return params
@@ -4243,20 +4416,22 @@ class WorkflowExecutor:
             if pname not in params:
                 params[pname] = self._bind_workflow_parameters(pval, workflow_parameters)
         # Pull defaults from node class INPUT_TYPES if available
-        if node_class is not None and hasattr(node_class, "INPUT_TYPES"):
+        input_types = _input_types(node_class)
+        if input_types is not None:
             try:
-                input_types = node_class.INPUT_TYPES()
                 for section in ("required", "optional", "hidden"):
                     for name, spec in input_types.get(section, {}).items():
                         if name not in params and isinstance(spec, (list, tuple)) and len(spec) > 1:
                             config = spec[1]
                             if isinstance(config, dict) and "default" in config:
-                                params[name] = config["default"]
+                                # INPUT_TYPES is shared between runs now, so a
+                                # mutable default must not be handed out as is.
+                                params[name] = copy.deepcopy(config["default"])
             except Exception:
                 pass
         # Override with resolved inputs
         params.update(inputs)
-        # Add metadata
+        # Add metadata. Both keys are part of every node's cache key.
         params["_node_type"] = node.get("type", "unknown")
         params["_output_ports"] = list(node.get("outputs", {}).keys()) or ["default"]
         return params
@@ -4339,31 +4514,81 @@ class WorkflowExecutor:
 
         return re.sub(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}", replace, value)
 
+    _ANY_TYPES = frozenset({"ANY", "*"})
+
     def _bypass_outputs(
         self,
         node_id: str,
         node: dict[str, Any],
         edge_map: dict[str, list[dict[str, Any]]],
-    ) -> dict[str, str]:
-        """Compute bypassed node outputs by passing inputs through."""
-        outputs: dict[str, str] = {}
-        node_outputs_def = node.get("outputs", {})
-        node_inputs = node.get("inputs", {})
+        node_outputs: dict[str, dict[str, Any]],
+        resolved_inputs: dict[str, Any],
+        input_overrides: dict[str, dict[str, Any]] | None = None,
+    ) -> tuple[dict[str, Any], set[str]]:
+        """Pass a bypassed node's fed inputs through to its outputs.
 
-        # For simple passthrough, map each output to the first input value
-        input_values = [
-            v["value"] if isinstance(v, dict) and "value" in v else v
-            for v in node_inputs.values()
+        Each output port (from the class's RETURN_NAMES / RETURN_TYPES) takes
+        the first input, in declaration order, that has the same declared type
+        and is fed by an upstream edge or a subgraph port; an output declared
+        ``ANY`` takes the first fed input. A literal parameter value is never
+        passed on: a number typed into a widget is not a result. Outputs with
+        no compatible input are returned as inactive, so their consumers skip
+        with ``inactive_branch`` instead of receiving a made-up value.
+        """
+        node_class = self._node_class_for(node)
+        return_types = list(getattr(node_class, "RETURN_TYPES", ()) or ()) if node_class is not None else []
+        return_names = list(getattr(node_class, "RETURN_NAMES", ()) or ()) if node_class is not None else []
+        if return_types:
+            ports = [
+                (str(return_names[index]) if index < len(return_names) else f"output_{index}", return_type)
+                for index, return_type in enumerate(return_types)
+            ]
+        else:
+            declared = node.get("outputs")
+            ports = [(str(name), "ANY") for name in (declared if isinstance(declared, dict) else {})]
+
+        fed_ports: set[str] = set()
+        for edge in edge_map.get(node_id, []):
+            upstream = node_outputs.get(edge_source(edge))
+            if upstream is not None and (edge_source_port(edge) in upstream or "default" in upstream):
+                fed_ports.add(edge_target_port(edge))
+        fed_ports.update((input_overrides or {}).get(node_id, {}))
+
+        input_types = _input_types(node_class) or {}
+        declared_inputs: dict[str, Any] = {}
+        for section in ("required", "optional"):
+            section_inputs = input_types.get(section) or {}
+            if isinstance(section_inputs, dict):
+                for name, spec in section_inputs.items():
+                    declared_inputs.setdefault(str(name), spec[0] if isinstance(spec, (list, tuple)) and spec else spec)
+        candidates = [
+            (name, self._port_type(declared_inputs.get(name)), resolved_inputs[name])
+            for name in [*declared_inputs, *sorted(fed_ports - set(declared_inputs))]
+            if name in fed_ports and resolved_inputs.get(name) is not None
         ]
-        input_values = [v for v in input_values if isinstance(v, str)]
 
-        for out_name in node_outputs_def:
-            if input_values:
-                outputs[out_name] = input_values[0]
+        outputs: dict[str, Any] = {}
+        inactive: set[str] = set()
+        for port, return_type in ports:
+            wanted = self._port_type(return_type)
+            match = next(
+                (
+                    value
+                    for _name, input_type, value in candidates
+                    if wanted in self._ANY_TYPES or (input_type is not None and input_type == wanted)
+                ),
+                None,
+            )
+            if match is None:
+                inactive.add(port)
             else:
-                outputs[out_name] = ""
+                outputs[port] = match
+        return outputs, inactive
 
-        return outputs
+    @staticmethod
+    def _port_type(declared: Any) -> str | None:
+        """Normalise a declared port type; ``None`` for a choice list or nothing."""
+        return declared.strip().upper() if isinstance(declared, str) and declared.strip() else None
 
     def _collect_previews(
         self,
@@ -4528,79 +4753,60 @@ class WorkflowExecutor:
         with open(meta_path, "w", encoding="utf-8") as fh:
             json.dump(metadata, fh, indent=2, ensure_ascii=True, default=str)
 
-    def _env_prefix_for_node(self, node: dict[str, Any], workflow: dict[str, Any] | None = None) -> list[str]:
-        """Compute the environment command prefix for a node.
+    def _workflow_env(self, workflow: dict[str, Any]) -> WorkflowEnv:
+        """Decide once per run whether tool nodes run inside the workflow's pixi env.
 
-        Uses the workflow's content-addressed pixi manifest so that every
-        workflow runs in an environment containing exactly the tools it needs.
+        Every workflow has a content-addressed pixi manifest holding exactly
+        the tools it needs. It is used only when isolation is ``auto`` or
+        ``always`` and the environment is fully installed; otherwise tools run
+        from the system PATH, so a missing tool fails fast instead of every
+        node re-triggering a doomed solve. Raises ``ValueError`` for a
+        malformed named-environment declaration.
         """
-        node_type = node.get("type", "")
-        node_class = node.get("_node_class")
+        execution = getattr(self.settings, "execution", None) if self.settings is not None else None
+        isolation = getattr(execution, "env_isolation", "auto") if execution else "auto"
+        if isolation not in ("auto", "always"):
+            return WorkflowEnv(isolation=str(isolation))
+        environment_plan = workflow_to_environment_plan(workflow, self.registry)
+        env_dir = get_env_dir(get_environment_plan_id(environment_plan), self.workspace_dir)
+        manifest_path = env_dir / "pixi.toml"
+        if not (manifest_path.exists() and is_env_ready(env_dir, environment_plan.environment_names)):
+            return WorkflowEnv(isolation=isolation)
+        from bionodulo.manager.runtime_installer import get_pixi_path
 
-        # If _node_class is not attached, try registry lookup
-        if node_class is None and self.registry is not None and hasattr(self.registry, "get"):
-            node_class = self.registry.get(node_type)
+        pixi_path = get_pixi_path()
+        return WorkflowEnv(
+            isolation=isolation,
+            ready=True,
+            manifest_path=manifest_path,
+            pixi_executable=str(pixi_path) if pixi_path is not None else "pixi",
+        )
 
-        # A named Pixi environment is resolved inside the same committed
-        # workflow bundle.  Never fall back to ``pixi run -e`` from an ambient
-        # cwd: that would permit a fresh solve and could select a different
-        # lock than the one provisioned for this run.
+    def _env_prefix_for_node(self, node: dict[str, Any], workflow_env: WorkflowEnv | None) -> list[str]:
+        """Return the command prefix that runs *node* inside the run's environment."""
+        if workflow_env is None or not workflow_env.ready or workflow_env.manifest_path is None:
+            return []
+        node_class = self._node_class_for(node)
         env_spec = getattr(node_class, "ENVIRONMENT", {}) if node_class else {}
         if isinstance(env_spec, dict) and env_spec.get("type") == "declarative_cwl":
             # This shared runtime resolves an explicitly configured, fingerprinted
             # native prefix itself. A second ambient Pixi wrapper could change
             # library resolution and invalidate the executable it just verified.
             return []
-        named_environment = None
+        # A named Pixi environment is resolved inside the same committed
+        # workflow bundle. Never fall back to ``pixi run -e`` from an ambient
+        # cwd: that would permit a fresh solve and could select a different
+        # lock than the one provisioned for this run.
+        command = [
+            workflow_env.pixi_executable,
+            "run",
+            "--locked",
+            "--manifest-path",
+            str(workflow_env.manifest_path),
+        ]
         if isinstance(env_spec, dict) and env_spec.get("type") == "pixi":
-            named_environment = str(env_spec.get("name", "")).strip() or None
-
-        # Default: workflow-scoped manifest. Only use the pixi env when it is
-        # actually installed — a failed/partial install leaves a pixi.toml behind,
-        # and wrapping commands in `pixi run` against a non-ready env makes every
-        # node re-trigger a doomed solve (which hangs or fails the whole run).
-        # Falling back to system PATH lets a missing tool fail fast instead.
-        if workflow is not None:
-            environment_plan = workflow_to_environment_plan(workflow, self.registry)
-            env_id = get_environment_plan_id(environment_plan)
-            env_dir = get_env_dir(env_id, self.workspace_dir)
-            manifest_path = env_dir / "pixi.toml"
-            if manifest_path.exists() and is_env_ready(
-                env_dir,
-                environment_plan.environment_names,
-            ):
-                return self._command_prefix_list(
-                    "pixi",
-                    named_environment,
-                    manifest_path=manifest_path,
-                )
-
-        # Fallback: system PATH
-        return []
-
-    def _command_prefix_list(
-        self,
-        env_type: str | None,
-        env_name: str | None,
-        manifest_path: Path | None = None,
-    ) -> list[str]:
-        """Generate environment command prefix as a token list."""
-        # Resolve the actual executable path (system or managed)
-        exe = env_type or "pixi"
-        if exe == "pixi":
-            from bionodulo.manager.runtime_installer import get_pixi_path
-            pixi_path = get_pixi_path()
-            if pixi_path is not None:
-                exe = str(pixi_path)
-            else:
-                exe = "pixi"
-
-        if env_type == "pixi" and manifest_path is not None:
-            command = [exe, "run", "--locked", "--manifest-path", str(manifest_path)]
-            if env_name:
-                command.extend(["-e", env_name])
-            command.append("--")
-            return command
-        if env_type == "pixi" and env_name:
-            return [exe, "run", "--locked", "-e", env_name, "--"]
-        return []
+            named_environment = str(env_spec.get("name", "")).strip()
+            if named_environment:
+                command.extend(["-e", named_environment])
+        command.append("--")
+        return command

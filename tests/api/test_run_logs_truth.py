@@ -299,7 +299,10 @@ async def test_input_resolution_failure_is_stored_in_run_metadata(tmp_path: Path
 
     assert result["status"] == "failed"
     stored = json.loads((tmp_path / "runs" / "run-inputs" / "run_metadata.json").read_text(encoding="utf-8"))
-    assert stored["nodes"]["only"] == {
+    entry = dict(stored["nodes"]["only"])
+    # The node's own times are kept with it, so the run log survives pruning.
+    assert entry.pop("started_at") <= entry.pop("finished_at")
+    assert entry == {
         "type": "echo",
         "status": "failed",
         "cache_key": None,
