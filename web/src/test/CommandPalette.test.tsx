@@ -194,6 +194,57 @@ describe('CommandPalette', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  describe('finds a node by the label its row shows', () => {
+    const nodes: ObjectInfo = {
+      fastqc: { id: 'fastqc', display_name: 'FastQC', category: 'qc', description: 'Read quality report' },
+      picard_add_read_groups: { id: 'picard_add_read_groups', display_name: 'Add Read Groups', category: 'alignment', description: '' },
+      sleep: { id: 'sleep', display_name: 'Sleep', category: 'utility', description: 'Wait' },
+    } as ObjectInfo;
+
+    it.each(['add sleep', 'Add Sleep', 'add  sleep'])('"%s" lists Add Sleep first', query => {
+      open({ services: { nodeCatalog: () => nodes } });
+
+      search(query);
+
+      expect(optionNames()[0]).toBe('Add Sleep');
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(commands.services.addNode).toHaveBeenCalledExactlyOnceWith(nodes.sleep);
+    });
+
+    it('still finds a node whose own name starts with the verb', () => {
+      open({ services: { nodeCatalog: () => nodes } });
+
+      search('add read groups');
+
+      expect(optionNames()[0]).toBe('Add Add Read Groups');
+    });
+
+    it('lists nodes for the verb alone and for the group name', () => {
+      open({ services: { nodeCatalog: () => nodes } });
+
+      search('add');
+      expect(optionNames()).toEqual(expect.arrayContaining(['Add FastQC', 'Add Sleep', 'Add Add Read Groups']));
+
+      search('add node');
+      expect(optionNames()).toEqual(expect.arrayContaining(['Add FastQC', 'Add Sleep']));
+    });
+
+    it('uses the Spanish label in Spanish', async () => {
+      await setLanguage('es');
+      try {
+        open({ services: { nodeCatalog: () => nodes } });
+
+        search('agregar fastqc');
+        expect(optionNames()[0]).toBe('Agregar FastQC');
+
+        search('Agregar Sleep');
+        expect(optionNames()[0]).toBe('Agregar Sleep');
+      } finally {
+        await setLanguage('en');
+      }
+    });
+  });
+
   it('finds a node by a search alias', () => {
     const nodes = catalog(60);
     nodes.llm_prompt = {

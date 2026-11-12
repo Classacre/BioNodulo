@@ -64,6 +64,8 @@ interface ChatSession {
   name: string;
   turns: ChatTurn[];
   createdAt: number;
+  /** When the session was last opened or sent to; sessions saved before this field use createdAt. */
+  usedAt?: number;
 }
 
 const STORAGE_KEY = 'bionodulo-ai-sessions';
@@ -75,7 +77,7 @@ const MAX_MESSAGE_CHARS = 200_000;
 // localStorage holds about 5 MB per origin. Streaming replies change the
 // sessions on every token, so writes are batched, and what is written is
 // bounded: attachment bytes never, oversized tool payloads and proposals only
-// in summary, and only the newest sessions and turns.
+// in summary, and only the most recently used sessions and the newest turns.
 const SAVE_INTERVAL_MS = 500;
 const MAX_SAVED_SESSIONS = 30;
 const MAX_SAVED_TURNS = 100;
@@ -139,10 +141,21 @@ function savedTurn(turn: ChatTurn): ChatTurn {
   };
 }
 
+/**
+ * The sessions that fit in storage: the most recently used ones, always
+ * including the open one, in list order. The rest stay listed while the chat is open.
+ */
+function sessionsToKeep(sessions: ChatSession[], activeId: string): { kept: ChatSession[]; dropped: ChatSession[] } {
+  if (sessions.length <= MAX_SAVED_SESSIONS) return { kept: sessions, dropped: [] };
+  const lastUse = (session: ChatSession) => (session.id === activeId ? Infinity : session.usedAt ?? session.createdAt ?? 0);
+  const keep = new Set([...sessions].sort((a, b) => lastUse(b) - lastUse(a)).slice(0, MAX_SAVED_SESSIONS));
+  return { kept: sessions.filter(session => keep.has(session)), dropped: sessions.filter(session => !keep.has(session)) };
+}
+
 /** Returns false when the browser refused the write (usually its quota). */
 function saveSessions(key: string, sessions: ChatSession[]): boolean {
   try {
-    localStorage.setItem(key, JSON.stringify(sessions.slice(0, MAX_SAVED_SESSIONS).map(session => ({
+    localStorage.setItem(key, JSON.stringify(sessions.map(session => ({
       ...session,
       turns: session.turns.slice(-MAX_SAVED_TURNS).map(savedTurn),
     }))));
@@ -226,6 +239,7 @@ function createSession(name: string, greeting: string): ChatSession {
       },
     ],
     createdAt: Date.now(),
+    usedAt: Date.now(),
   };
 }
 
@@ -356,12 +370,25 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   const saveTimerRef = useRef<number | null>(null);
   const unsavedRef = useRef(false);
   const quotaReportedRef = useRef(false);
+  const droppedReportedRef = useRef(new Set<string>());
   const flushSessions = useCallback(() => {
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
     if (!storageKey || !unsavedRef.current) return;
     unsavedRef.current = false;
-    if (saveSessions(storageKey, latestSessionsRef.current) || quotaReportedRef.current) return;
+    const { kept, dropped } = sessionsToKeep(latestSessionsRef.current, activeSessionIdRef.current);
+    // Each session is reported once when it stops being saved, and again if
+    // it is opened, saved again and later dropped once more.
+    const newlyDropped = dropped.filter(session => !droppedReportedRef.current.has(session.id));
+    droppedReportedRef.current = new Set(dropped.map(session => session.id));
+    if (newlyDropped.length > 0) {
+      toast.info(t('aiWorkflow.storage.sessionsDroppedTitle'), {
+        message: t('aiWorkflow.storage.sessionsDroppedMessage', {
+          count: newlyDropped.length, max: MAX_SAVED_SESSIONS, names: newlyDropped.map(session => session.name).join(', '),
+        }),
+      });
+    }
+    if (saveSessions(storageKey, kept) || quotaReportedRef.current) return;
     quotaReportedRef.current = true;
     toast.warning(t('aiWorkflow.storage.saveFailedTitle'), { message: t('aiWorkflow.storage.saveFailedMessage') });
   }, [storageKey, t]);
@@ -452,6 +479,8 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   const switchSession = useCallback((id: string) => {
     if (id !== activeSessionIdRef.current) {
       if (inFlightRef.current) interruptCurrentTurn();
+      const usedAt = Date.now();
+      setSessions(prev => prev.map(session => (session.id === id ? { ...session, usedAt } : session)));
     }
     setActiveSessionId(id);
     setShowMenu(false);
@@ -598,7 +627,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     setNow(startedAt);
     const initialSteps: ChatStep[] = notice ? [{ type: 'status', content: notice, status: 'completed' }] : [];
     setSessions(prev => prev.map(s => s.id === sessionId
-      ? { ...s, turns: [...s.turns, { id: makeId(), role: 'assistant', steps: initialSteps, streaming: true, startedAt, lastActivityAt: startedAt }] }
+      ? { ...s, usedAt: startedAt, turns: [...s.turns, { id: makeId(), role: 'assistant', steps: initialSteps, streaming: true, startedAt, lastActivityAt: startedAt }] }
       : s));
 
     const updateTurn = (update: (turn: ChatTurn) => ChatTurn) => {

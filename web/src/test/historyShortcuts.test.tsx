@@ -38,7 +38,8 @@ function setup() {
     // commands and the key listener for as long as it is mounted.
     useLayoutEffect(() => {
       setCommandContext({
-        editorMode: false, isDesktop: false, signedIn: false, focusMode: false, activeWorkflowId: documentId,
+        editorMode: false, isDesktop: false, signedIn: false, focusMode: false,
+        isRunning: false, readOnlyViewer: false, activeWorkflowId: documentId,
         hasSelection: false, canvas: null,
         services: stubCommandServices({ undo: history.undo, redo: history.redo }),
       });

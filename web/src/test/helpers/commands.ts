@@ -91,6 +91,8 @@ export function installTestCommands(initial: TestContext = {}): TestCommands {
     isDesktop: false,
     signedIn: false,
     focusMode: false,
+    isRunning: false,
+    readOnlyViewer: false,
     activeWorkflowId: 'wf-test',
     hasSelection: false,
     canvas: null,

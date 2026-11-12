@@ -90,6 +90,7 @@ import { promptWorkflowRunParameters } from './utils/workflowParameters';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
 import { createCloudRunPoller } from './features/runs/pollCloudRun';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
+import { oneSubmissionAtATime } from './features/runs/oneSubmissionAtATime';
 import {
   createCancelRunHandler,
   createClearHistoryHandler,
@@ -1890,7 +1891,15 @@ export default function App() {
     return { artifacts: artifactKeys };
   }, [objectInfo, t, editorMode]);
 
-  const handleRun = useCallback(async () => {
+  // One run submission at a time from Run and Run selected, also for two key
+  // presses within one render.
+  const runSubmissionInFlight = useRef(false);
+  // The local runs this editor submitted through Run, with the workflow each
+  // ran: instant queue mode repeats only those.
+  const submittedRunWorkflows = useRef(new Map<string, string>());
+  const submittedWorkflowOf = useCallback((runId: string) => submittedRunWorkflows.current.get(runId), []);
+
+  const runActiveWorkflow = useCallback(async () => {
     setIsRunning(true);
     // On Windows this run happens inside the private WSL2 distribution. Local
     // is the default there, so this only points out that the cloud exists --
@@ -2061,6 +2070,7 @@ export default function App() {
           cloudRuns += 1;
           continue;
         }
+        submittedRunWorkflows.current.set(result.run_id, activeWorkflow.id);
         addRun({
           run_id: result.run_id,
           workflow_id: activeWorkflow.id,
@@ -2127,6 +2137,7 @@ export default function App() {
     }
     setIsRunning(false);
   }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, setConsoleVisible, setRailTab, t, getBool, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
+  const handleRun = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runActiveWorkflow), [runActiveWorkflow]);
 
   const handleBatchSheetSubmit = useCallback(async (runs: SampleSheetRun[]) => {
     if (runs.length === 0) return;
@@ -2255,7 +2266,7 @@ export default function App() {
     }
   }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addRun, pollCloudRun, setConsoleVisible, setRailTab, setRunsDrawerOpen, setIsRunning, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
 
-  const handleRunSelected = useCallback(async (nodeIds: string[]) => {
+  const runSelectedNodes = useCallback(async (nodeIds: string[]) => {
     if (nodeIds.length === 0) return;
     setIsRunning(true);
     try {
@@ -2324,6 +2335,7 @@ export default function App() {
     }
     setIsRunning(false);
   }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, validate, setRailTab, t]);
+  const handleRunSelected = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runSelectedNodes), [runSelectedNodes]);
 
   const handleSaveSnippet = useCallback(async () => {
     if (browserStorageScope.mode === 'blocked') return;
@@ -2441,6 +2453,7 @@ export default function App() {
     if (!wf || browserStorageScopeRef.current !== browserStorageOwnership) {
       return true;
     }
+    let openedId = activeWorkflowId;
     if (collabSessionActive || editorMode) {
       // Keep the SAME workflow id and replace its content. Collab needs this so
       // a shared room stays on one id; the cloud editor needs it so the template
@@ -2458,10 +2471,10 @@ export default function App() {
         void publishCollabWorkflowSnapshot(sharedWorkflow);
       }
     } else {
-      addWorkflow(withWorkflowId(wf));
+      openedId = addWorkflow(wf);
     }
     rememberRecentWorkflow({
-      id: wf.id || activeWorkflowId,
+      id: openedId,
       name: wf.name || template.name || t('common.untitled'),
       source: 'template',
       filename: template.filename,
@@ -2479,9 +2492,9 @@ export default function App() {
   const handleImport = useCallback((wf: Workflow) => {
     if (browserStorageScopeRef.current !== browserStorageOwnership) return;
     logTelemetry('workflow.import', { name: wf.name, nodes: wf.nodes?.length ?? 0 });
-    const imported = withWorkflowId(wf, editorMode && !collabSessionActive
-      ? createWorkflowId() : wf.id || activeWorkflowId);
-    let openedId = imported.id || activeWorkflowId;
+    // A collaboration session replaces the shared tab's content; otherwise the
+    // import opens in a tab of its own, with an id addWorkflow keeps distinct.
+    let openedId = activeWorkflowId;
     if (collabSessionActive) {
       const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
       updateWorkflow(activeIndex, sharedWorkflow);
@@ -2490,7 +2503,7 @@ export default function App() {
       }
       void publishCollabWorkflowSnapshot(sharedWorkflow);
     } else {
-      openedId = addWorkflow(imported) || openedId;
+      openedId = addWorkflow(wf);
     }
     rememberRecentWorkflow({
       id: openedId,
@@ -2504,7 +2517,7 @@ export default function App() {
       requestAnimationFrame(() => canvasRef.current?.fitView());
     });
     // Resolve is auto-triggered by the activeWorkflow useEffect
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, editorMode, publishCollabWorkflowSnapshot, t, updateWorkflow, browserStorageScope, browserStorageOwnership]);
+  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, publishCollabWorkflowSnapshot, t, updateWorkflow, browserStorageScope, browserStorageOwnership]);
 
   // Replay any URL-hash workflow that mount stashed before handleImport
   // existed. Runs once handleImport stabilises.
@@ -2643,6 +2656,8 @@ export default function App() {
       isDesktop: isDesktopApp(),
       signedIn,
       focusMode,
+      isRunning,
+      readOnlyViewer: collabViewerReadOnly,
       activeWorkflowId: activeWorkflow.id ?? null,
       get hasSelection() { return (canvasRef.current?.getSelectedNodeIds().length ?? 0) > 0; },
       get canvas() { return canvasRef.current; },
@@ -2720,6 +2735,8 @@ export default function App() {
     isRunning,
     activeNodes: activeWorkflow.nodes,
     latestRun,
+    activeWorkflowId: activeWorkflow.id,
+    submittedWorkflowOf,
     triggerRun: handleRun,
   });
 

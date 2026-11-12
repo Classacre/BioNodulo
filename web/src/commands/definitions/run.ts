@@ -3,7 +3,7 @@ import i18n from '../../i18n';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
-import { hostOnly } from '../context';
+import { canSubmitRun, hostOnly } from '../context';
 import type { Command } from '../registry';
 
 export const RUN_COMMANDS: Command[] = [
@@ -13,6 +13,9 @@ export const RUN_COMMANDS: Command[] = [
     description: (ctx, t) => ctx.services.getActiveWorkflow().name || t('commandPalette.commands.workflow.currentWorkflow'),
     group: COMMAND_GROUPS.Workflow,
     defaultBinding: 'Mod+R',
+    // A held key must not submit a run per auto-repeat (cloud runs are billed).
+    allowRepeat: false,
+    enabled: canSubmitRun,
     run: ctx => ctx.services.runWorkflow(),
   },
   {
@@ -23,6 +26,8 @@ export const RUN_COMMANDS: Command[] = [
     descriptionKey: 'commandPalette.commands.workflow.runSelectedDescription',
     group: COMMAND_GROUPS.Workflow,
     when: hostOnly,
+    allowRepeat: false,
+    enabled: canSubmitRun,
     run: ctx => { ctx.canvas?.executeSelected(); },
   },
 ];
@@ -34,6 +39,8 @@ export const RUN_SUPPORT_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.workflow.batchSheet',
     descriptionKey: 'commandPalette.commands.workflow.batchSheetDescription',
     group: COMMAND_GROUPS.Workflow,
+    allowRepeat: false,
+    enabled: canSubmitRun,
     run: ctx => ctx.services.openDialog('batchSheet'),
   },
   {

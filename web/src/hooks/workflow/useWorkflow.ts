@@ -6,6 +6,8 @@ import {
   listCloudWorkflows,
   getCloudWorkflow,
   createCloudWorkflow,
+  createCloudWorkflowRow,
+  getCurrentUser,
   saveCloudWorkflow,
   workflowDefinition,
   submitCloudRun,
@@ -147,30 +149,46 @@ function writeCloudDrafts(storageKey: string | null, drafts: Workflow[]): boolea
 
 const RUN_TARGETS_KEY = 'bionodulo.cloud.runTargets';
 const MAX_RUN_TARGETS = 200;
-/** The cloud row behind a local workflow, or the creation key of a POST whose
- * response was never seen (replaying it resolves the same row). */
-type RunTarget = { cloudId: string } | { requestId: string };
+/**
+ * The cloud row behind a local workflow, for one account and team: the row and
+ * the revision this desktop last wrote, or the creation key of a POST whose
+ * response was never seen (replaying it resolves the same row).
+ */
+type RunTargetRow = { cloudId: string; updatedAt: string } | { requestId: string };
+type RunTarget = { userId: string; teamId: string } & RunTargetRow;
+
+function runTargetKey(owner: CloudWriteContext, localId: string): string {
+  return [owner.expectedTeamId, owner.expectedUserId, localId].map(encodeURIComponent).join('/');
+}
 
 function readRunTargets(storageKey: string | null): Record<string, RunTarget> {
   if (!storageKey) return {};
+  const text = (value: unknown): value is string => typeof value === 'string' && value !== '';
   try {
     const parsed = JSON.parse(localStorage.getItem(storageKey) || '{}') as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const targets: Record<string, RunTarget> = {};
-    for (const [localId, value] of Object.entries(parsed as Record<string, unknown>)) {
-      const target = value as Partial<{ cloudId: unknown; requestId: unknown }> | null;
-      if (typeof target?.cloudId === 'string' && target.cloudId) targets[localId] = { cloudId: target.cloudId };
-      else if (typeof target?.requestId === 'string' && target.requestId) targets[localId] = { requestId: target.requestId };
+    // Entries without an owner or a revision were written before rows were
+    // checked; they cannot prove a row unchanged, so they are dropped.
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const target = (value ?? {}) as Partial<Record<'userId' | 'teamId' | 'cloudId' | 'updatedAt' | 'requestId', unknown>>;
+      if (!text(target.userId) || !text(target.teamId)) continue;
+      const owner = { userId: target.userId, teamId: target.teamId };
+      if (text(target.cloudId) && text(target.updatedAt)) {
+        targets[key] = { ...owner, cloudId: target.cloudId, updatedAt: target.updatedAt };
+      } else if (text(target.requestId)) {
+        targets[key] = { ...owner, requestId: target.requestId };
+      }
     }
     return targets;
   } catch { return {}; }
 }
 
-function writeRunTarget(storageKey: string | null, localId: string, target: RunTarget | null): void {
+function writeRunTarget(storageKey: string | null, key: string, target: RunTarget | null): void {
   if (!storageKey) return;
   const targets = readRunTargets(storageKey);
-  delete targets[localId];
-  if (target) targets[localId] = target;
+  delete targets[key];
+  if (target) targets[key] = target;
   // Insertion order is recency order; keep the newest entries.
   const kept = Object.fromEntries(Object.entries(targets).slice(-MAX_RUN_TARGETS));
   try {
@@ -180,38 +198,81 @@ function writeRunTarget(storageKey: string | null, localId: string, target: RunT
   }
 }
 
+/** The signed-in account and team. The desktop's config has none, so it asks the website. */
+async function runOnCloudOwner(writeContext: CloudWriteContext | null): Promise<CloudWriteContext> {
+  if (writeContext) return writeContext;
+  const me = await getCurrentUser();
+  if (!me?.id || !me.team?.id) throw new Error('Cloud account unavailable');
+  return { expectedUserId: me.id, expectedTeamId: me.team.id };
+}
+
+function sameInstant(a: string | undefined, b: string | undefined): boolean {
+  return Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
+}
+
 /**
  * Desktop "Run on Cloud": update the cloud workflow this local workflow ran as
- * before, or create it once. A PUT that finds no row (deleted in the cloud, or
- * another account) creates a new one.
+ * before, or create it once. The update names the revision this desktop wrote,
+ * so a row that was edited or renamed in the cloud since then is left as it is
+ * and a new row is created instead; so is a row that no longer exists. Rows
+ * are remembered per account and team, and every write names that account and
+ * team, so the website refuses it if the sign-in changed meanwhile.
  */
 async function persistRunOnCloudTarget(
   wf: Workflow, writeContext: CloudWriteContext | null, storageKey: string | null,
 ): Promise<string> {
-  const localId = wf.id;
-  const target = localId ? readRunTargets(storageKey)[localId] : undefined;
-  const save = (cloudId: string) => (writeContext
-    ? saveCloudWorkflow({ ...wf, id: cloudId }, writeContext) : saveCloudWorkflow({ ...wf, id: cloudId }));
+  const owner = await runOnCloudOwner(writeContext);
+  const key = wf.id ? runTargetKey(owner, wf.id) : null;
+  const remember = (row: RunTargetRow | null) => {
+    if (key) writeRunTarget(storageKey, key, row && { userId: owner.expectedUserId, teamId: owner.expectedTeamId, ...row });
+  };
+  const rememberRow = (row: WorkflowRow) => remember(row.updatedAt ? { cloudId: row.id, updatedAt: row.updatedAt } : null);
+  const update = async (cloudId: string, expectedUpdatedAt: string) => {
+    rememberRow(await saveCloudWorkflow({ ...wf, id: cloudId }, { ...owner, expectedUpdatedAt }));
+    return cloudId;
+  };
+  const create = async (requestId: string) => {
+    remember({ requestId });
+    const row = await createCloudWorkflowRow(wf.name || i18n.t('common.untitled'), {
+      clientRequestId: requestId, workflow: wf, ...owner,
+    });
+    if (!row.id) throw new Error('Cloud workflow has no ID');
+    return row;
+  };
+
+  const target = key ? readRunTargets(storageKey)[key] : undefined;
   if (target && 'cloudId' in target) {
     try {
-      await save(target.cloudId);
-      return target.cloudId;
+      return await update(target.cloudId, target.updatedAt);
     } catch (err) {
-      if (!(err instanceof WebsiteApiError && err.status === 404)) throw err;
-      if (localId) writeRunTarget(storageKey, localId, null);
+      // 404: deleted. 409: changed in the cloud since this desktop wrote it.
+      if (!(err instanceof WebsiteApiError && (err.status === 404 || err.status === 409))) throw err;
+      remember(null);
     }
   }
-  const replayed = target && 'requestId' in target ? target.requestId : null;
-  const requestId = replayed ?? createRequestId();
-  if (localId) writeRunTarget(storageKey, localId, { requestId });
-  const created = await createCloudWorkflow(wf.name || i18n.t('common.untitled'), {
-    clientRequestId: requestId, workflow: wf, ...writeContext,
-  });
-  if (!created.id) throw new Error('Cloud workflow has no ID');
-  if (localId) writeRunTarget(storageKey, localId, { cloudId: created.id });
-  // A replayed creation returns the row as first created, not this definition.
-  if (replayed) await save(created.id);
+  if (target && 'requestId' in target) {
+    // A replay returns the row as it is now, not this definition. It takes
+    // this definition only if nothing changed it since it was created.
+    const replayed = await create(target.requestId);
+    if (sameInstant(replayed.createdAt, replayed.updatedAt)) return update(replayed.id, replayed.updatedAt!);
+  }
+  const created = await create(createRequestId());
+  rememberRow(created);
   return created.id;
+}
+
+/**
+ * Tabs are told apart by id (closing, keys, run targets), so an id may be open
+ * once. Earlier versions could store two tabs with one id; the later ones get
+ * a fresh id.
+ */
+function withDistinctIds(workflows: OpenWorkflow[]): OpenWorkflow[] {
+  const seen = new Set<string>();
+  return workflows.map(wf => {
+    const distinct = seen.has(wf.id) ? { ...wf, id: createWorkflowId() } : wf;
+    seen.add(distinct.id);
+    return distinct;
+  });
 }
 
 function loadLocalWorkflows(): { workflows: OpenWorkflow[]; activeIndex: number } {
@@ -220,7 +281,7 @@ function loadLocalWorkflows(): { workflows: OpenWorkflow[]; activeIndex: number 
     if (!raw) return { workflows: [emptyWorkflow()], activeIndex: 0 };
     const parsed = JSON.parse(raw) as { workflows?: Workflow[]; activeIndex?: number };
     const workflows = Array.isArray(parsed.workflows)
-      ? parsed.workflows.map(normalizeWorkflow).filter(wf => Array.isArray(wf.nodes) && Array.isArray(wf.edges))
+      ? withDistinctIds(parsed.workflows.map(normalizeWorkflow).filter(wf => Array.isArray(wf.nodes) && Array.isArray(wf.edges)))
       : [];
     if (workflows.length === 0) return { workflows: [emptyWorkflow()], activeIndex: 0 };
     const activeIndex = Math.max(0, Math.min(parsed.activeIndex ?? 0, workflows.length - 1));
@@ -758,6 +819,10 @@ export function useWorkflow() {
   const activeWorkflow = workflows[activeIndex] || emptyWorkflow();
   const currentWorkflows = useRef(workflows);
   currentWorkflows.current = workflows;
+  // Ids given to tabs added since the last render, which `workflows` does not
+  // list yet: two imports in one event must not share an id either.
+  const addedTabIds = useRef(new Set<string>());
+  useLayoutEffect(() => { addedTabIds.current.clear(); }, [workflows]);
 
   // Host edits use the same persisted cloud workflow. Adopt newer revisions
   // only when this tab is clean; protect an edited draft and its save baseline.
@@ -836,15 +901,20 @@ export function useWorkflow() {
     });
   }, [setActiveIndex]);
 
-  const addWorkflow = useCallback((wf: Workflow) => {
+  const addWorkflow = useCallback((wf: Workflow): string => {
     // Imported JSON can carry an existing server id, while converters can
     // assign the same placeholder id to repeated imports. Every cloud copy
     // needs its own client tab id until POST returns its distinct server id.
-    const added = editorMode ? { ...wf, id: createWorkflowId(),
-      cloudPending: false, cloudRequestId: createRequestId() } : wf;
+    // A local tab keeps its id (runs and recents refer to it) unless that id is
+    // already open: the same file opened twice, or two converter imports.
+    const taken = !wf.id || addedTabIds.current.has(wf.id)
+      || currentWorkflows.current.some(open => open.id === wf.id);
+    const added = normalizeWorkflow(editorMode ? { ...wf, id: createWorkflowId(),
+      cloudPending: false, cloudRequestId: createRequestId() } : taken ? { ...wf, id: createWorkflowId() } : wf);
+    addedTabIds.current.add(added.id);
     setWorkflows(prev => {
       setActiveIndex(prev.length);
-      return [...prev, normalizeWorkflow(added)];
+      return [...prev, added];
     });
     return added.id;
   }, [editorMode, setActiveIndex]);
@@ -911,9 +981,7 @@ export function useWorkflow() {
   // Close several tabs in one update. Indices shift after every removal, so
   // tabs are identified by id, and the active workflow stays active unless it
   // was closed (then its nearest surviving neighbour, right first, takes over).
-  const closeTabs = useCallback((ids: readonly string[]) => {
-    const closing = new Set(ids.filter(Boolean));
-    if (closing.size === 0) return;
+  const removeTabs = useCallback((closing: ReadonlySet<string>, isClosing: (wf: OpenWorkflow, index: number) => boolean) => {
     for (const closingId of closing) {
       cloudClosedDraftIds.current.add(closingId);
       cloudCreateFailed.current.delete(closingId);
@@ -931,37 +999,38 @@ export function useWorkflow() {
       return next;
     });
     // Both updaters run in this order (workflows is declared first), so the
-    // index updater sees the exact lists this removal produced.
-    let before: OpenWorkflow[] = [];
-    let after: OpenWorkflow[] = [];
+    // index updater sees the exact lists this removal produced. newIndex maps
+    // each old position to its position after the removal, or -1.
+    let newIndex: number[] = [];
     setWorkflows(prev => {
-      before = prev;
-      const next = prev.filter(wf => !closing.has(wf.id));
+      const next: OpenWorkflow[] = [];
+      newIndex = prev.map((wf, index) => (isClosing(wf, index) ? -1 : next.push(wf) - 1));
       // An empty editor is a local blank draft until New creates a server row.
       if (next.length === 0) next.push(emptyWorkflow());
-      after = next;
       return next;
     });
     setActiveIndex(prev => {
-      const survivors = new Map(after.map((wf, index) => [wf.id, index]));
-      const activeId = before[prev]?.id;
-      if (activeId !== undefined && survivors.has(activeId)) return survivors.get(activeId)!;
-      for (let i = prev + 1; i < before.length; i += 1) {
-        const index = survivors.get(before[i].id);
-        if (index !== undefined) return index;
+      if ((newIndex[prev] ?? -1) >= 0) return newIndex[prev];
+      for (let i = prev + 1; i < newIndex.length; i += 1) {
+        if (newIndex[i] >= 0) return newIndex[i];
       }
-      for (let i = Math.min(prev, before.length) - 1; i >= 0; i -= 1) {
-        const index = survivors.get(before[i].id);
-        if (index !== undefined) return index;
+      for (let i = Math.min(prev, newIndex.length) - 1; i >= 0; i -= 1) {
+        if (newIndex[i] >= 0) return newIndex[i];
       }
       return 0;
     });
   }, [cloudDraftKey, setActiveIndex]);
 
+  const closeTabs = useCallback((ids: readonly string[]) => {
+    const closing = new Set(ids.filter(Boolean));
+    if (closing.size === 0) return;
+    removeTabs(closing, wf => closing.has(wf.id));
+  }, [removeTabs]);
+
   const closeTab = useCallback((index: number) => {
     const closingId = workflows[index]?.id;
-    if (closingId) closeTabs([closingId]);
-  }, [workflows, closeTabs]);
+    if (closingId) removeTabs(new Set([closingId]), (_, position) => position === index);
+  }, [workflows, removeTabs]);
 
   const reorderWorkflows = useCallback((from: number, to: number) => {
     setWorkflows(prev => {

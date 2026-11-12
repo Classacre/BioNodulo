@@ -95,6 +95,8 @@ export interface WorkflowRow {
   name: string;
   description: string | null;
   definition: { nodes?: unknown[]; edges?: unknown[] } & Record<string, unknown>;
+  createdAt?: string;
+  /** The row's revision: a PUT that sends it as `expectedUpdatedAt` fails with 409 once the row has changed. */
   updatedAt?: string;
 }
 
@@ -167,11 +169,18 @@ export interface CloudWriteContext {
   expectedTeamId: string;
 }
 
-export async function createCloudWorkflow(name: string, options?: Partial<CloudWriteContext> & {
+type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & {
   clientRequestId?: string;
   workflow?: Workflow;
-}): Promise<Workflow> {
-  const row = await call<WorkflowRow>('/workflows', {
+};
+
+export async function createCloudWorkflow(name: string, options?: CreateCloudWorkflowOptions): Promise<Workflow> {
+  return rowToWorkflow(await createCloudWorkflowRow(name, options));
+}
+
+/** The created row itself, revision included. A replayed `clientRequestId` returns the row as it is now. */
+export function createCloudWorkflowRow(name: string, options?: CreateCloudWorkflowOptions): Promise<WorkflowRow> {
+  return call<WorkflowRow>('/workflows', {
     method: 'POST',
     body: JSON.stringify(options ? {
       name,
@@ -184,7 +193,6 @@ export async function createCloudWorkflow(name: string, options?: Partial<CloudW
       } : {}),
     } : { name }),
   });
-  return rowToWorkflow(row);
 }
 
 export function workflowDefinition(wf: Workflow) {
@@ -202,8 +210,12 @@ export function workflowDefinition(wf: Workflow) {
   };
 }
 
-/** Persist the editor workflow's name/description/definition to its row. */
-export function saveCloudWorkflow(wf: Workflow, context?: CloudWriteContext): Promise<WorkflowRow> {
+/**
+ * Persist the editor workflow's name/description/definition to its row. With
+ * `expectedUpdatedAt` the website refuses (409) to overwrite a row that changed
+ * since that revision.
+ */
+export function saveCloudWorkflow(wf: Workflow, context?: CloudWriteContext & { expectedUpdatedAt?: string }): Promise<WorkflowRow> {
   const { id, name, description } = wf;
   return call<WorkflowRow>(`/workflows/${id}`, {
     method: 'PUT',
