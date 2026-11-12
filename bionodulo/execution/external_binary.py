@@ -33,12 +33,16 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import zipfile
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 PROVISIONING_KEY = "external_worker_binary"
+
+_PROVISION_LOCKS: dict[str, threading.Lock] = {}
+_PROVISION_LOCKS_GUARD = threading.Lock()
 
 #: Only extract members whose type we understand. A vendor tarball is not
 #: hostile input, but `filter="data"` is still the correct default and this
@@ -191,6 +195,19 @@ def provision(node_class: Any, executable: str) -> Path | None:
         return None
 
     identity = cache_id(spec)
+    # Nodes provision from worker threads and from the event loop alike. A
+    # second caller must not clear the staging directory under a download in
+    # progress, so it waits here and then finds the finished tree below.
+    with _provision_lock(identity):
+        return _provision_tree(spec, executable, identity)
+
+
+def _provision_lock(identity: str) -> threading.Lock:
+    with _PROVISION_LOCKS_GUARD:
+        return _PROVISION_LOCKS.setdefault(identity, threading.Lock())
+
+
+def _provision_tree(spec: dict[str, str], executable: str, identity: str) -> Path:
     tree = _root_dir() / identity
 
     relative = spec.get("executable_path", "")

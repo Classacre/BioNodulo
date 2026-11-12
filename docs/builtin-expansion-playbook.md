@@ -239,6 +239,9 @@ Implement and verify in this order:
 metadata; `python scripts/gen_node_index.py --check` detects drift. Run
 `python scripts/node_linter.py <node_id>` for focused node checks. Then
 `python scripts/compile_catalog.py` refreshes the catalog lock (`--check` detects drift).
+Add each new node id, in sorted order, to `later_ids` in
+`tests/fixtures/node_id_baseline.json`: saved workflows name nodes by id, and
+`tests/test_node_index.py` fails when an id recorded there leaves the catalog.
 Use focused `pytest` for the family and `tests/test_node_index.py`, then only
 the broader gates relevant to changed shared code. Record skipped platform
 tests honestly. On a memory-limited host use the repository's small worker

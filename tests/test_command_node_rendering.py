@@ -179,6 +179,16 @@ class _CachedNode(CommandNode):
         return "probe-ref"
 
 
+class _VendorCachedNode(_CachedNode):
+    """Also needs a vendor binary, which may have to be downloaded first."""
+
+    ENVIRONMENT = {
+        "provisioning": "external_worker_binary",
+        "source": "https://vendor.example/probe-1.0-linux-x64.tar.gz",
+        "version": "1.0",
+    }
+
+
 class _BuildingContext:
     async def run_command(self, cmd: str | list[str], **kwargs: Any) -> dict[str, Any]:
         artifact = Path(kwargs["cwd"]) / _CachedNode.NODE_ID / "artifact.txt"
@@ -210,7 +220,7 @@ async def test_stage_and_env_provisioning_run_off_the_event_loop(
     _install_cache(monkeypatch, cache)
     loop_thread = threading.get_ident()
 
-    await _CachedNode().run(output_dir=str(tmp_path / "out"), context=_BuildingContext())
+    await _VendorCachedNode().run(output_dir=str(tmp_path / "out"), context=_BuildingContext())
 
     assert cache.threads["stage"] and loop_thread not in cache.threads["stage"]
     assert env_threads and loop_thread not in env_threads

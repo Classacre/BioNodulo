@@ -3,13 +3,17 @@
 The room writes each update to pycrdt-store in a background task, and
 stopping the room cancelled the writes still waiting: a room whose last
 socket left right after a burst of edits came back with only the first few.
+A room stops only when the last of its sockets leaves.
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pycrdt
 import pytest
@@ -100,3 +104,60 @@ def test_a_reopened_room_starts_from_everything_the_last_one_applied(client: Tes
     expected = {f"n{i}" for i in range(2 * BURST)}
     assert _snapshot_nodes(client, headers, workflow_id) == expected
     assert _stored_nodes(workflow_id) == expected
+
+
+def _wait_until(condition: Callable[[], bool], timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out waiting for the room"
+        time.sleep(0.02)
+
+
+def _send_node(ws: Any, node_id: str) -> None:
+    """Send one node edit and wait until the room has applied it."""
+    doc = pycrdt.Doc()
+    nodes = doc.get("nodes", type=pycrdt.Map)
+    before = doc.get_state()
+    nodes[node_id] = {"id": node_id}
+    ws.send_bytes(_sync_frame(2, doc.get_update(before)))
+    ws.send_bytes(_sync_frame(0, b"\x00"))
+    while ws.receive_bytes()[:2] != bytes([0, 1]):
+        pass
+
+
+def test_a_room_stays_open_until_its_last_socket_leaves(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow_id = f"wf-two-sockets-{uuid.uuid4().hex}"
+    token, headers = _host(client, workflow_id)
+    url = f"/ws/collab/{workflow_id}?token={token}&client=y-websocket"
+    teardowns: list[str] = []
+    cleanup = yjs_native_handler._cleanup_doc_cache
+
+    async def _counting_cleanup(room_id: str) -> None:
+        teardowns.append(room_id)
+        await cleanup(room_id)
+
+    monkeypatch.setattr(yjs_native_handler, "_cleanup_doc_cache", _counting_cleanup)
+
+    with client.websocket_connect(url) as second:
+        assert second.receive_bytes()[:2] == bytes([0, 0])
+        with client.websocket_connect(url) as first:
+            assert first.receive_bytes()[:2] == bytes([0, 0])
+            _wait_until(lambda: yjs_native_handler._room_connections.get(workflow_id) == 2)
+            _send_node(first, "from-first")
+        _wait_until(lambda: yjs_native_handler._room_connections.get(workflow_id) == 1)
+
+        assert teardowns == []
+        assert workflow_id in yjs_native_handler._room_cache
+        _send_node(second, "from-second")
+        assert set(yjs_native_handler._room_cache[workflow_id].ydoc.get("nodes", type=pycrdt.Map).keys()) == {
+            "from-first",
+            "from-second",
+        }
+
+    _wait_until(lambda: workflow_id not in yjs_native_handler._room_connections and bool(teardowns))
+    assert teardowns == [workflow_id]
+    assert _snapshot_nodes(client, headers, workflow_id) == {"from-first", "from-second"}
+    assert workflow_id not in yjs_native_handler._room_cache
+    assert _stored_nodes(workflow_id) == {"from-first", "from-second"}

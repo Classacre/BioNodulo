@@ -400,12 +400,20 @@ def create_app() -> FastAPI:
                     "Run 'cd web && npm run build' before starting BioNodulo.",
                     status_code=503,
                 )
-            if "/" not in path and path != "index.html":
+            if "/" not in path and path.lower() != "index.html":
                 # Files Vite copies to the top of web/dist, such as
                 # favicon.svg. The parent check also refuses a name like
-                # "..\\server.py", which Windows reads as a path.
+                # "..\\server.py", which Windows reads as a path. The shell is
+                # left to the no-cache answer below in any letter case, which
+                # a case-insensitive file system would otherwise serve here. A
+                # name the file system cannot even look up (longer than it
+                # allows) is no file, so it gets the shell as well.
                 candidate = web_dist / path
-                if candidate.is_file() and candidate.resolve().parent == dist_root:
+                try:
+                    is_top_level_file = candidate.is_file() and candidate.resolve().parent == dist_root
+                except OSError:
+                    is_top_level_file = False
+                if is_top_level_file:
                     return FileResponse(candidate)
             if frontend_build_complete:
                 # The shell names the current hashed asset files, so it must
@@ -420,7 +428,12 @@ def __getattr__(name: str) -> Any:
     # ``uvicorn server:app`` (the website's editor image) reads this attribute.
     # Build that one app on first access and keep it, instead of at import.
     if name == "app":
-        application = create_app()
+        try:
+            application = create_app()
+        except AttributeError as exc:
+            # uvicorn reads a module attribute with getattr and reports any
+            # AttributeError as 'Attribute "app" not found', dropping this one.
+            raise RuntimeError("create_app() failed") from exc
         globals()["app"] = application
         return application
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

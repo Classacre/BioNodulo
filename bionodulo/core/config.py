@@ -175,9 +175,10 @@ class Settings:
         (*workspace_root*, by default :func:`resolve_workspace_root`).
         ``BIONODULO_<FIELD>`` and ``BIONODULO_<FIELD>__<KEY>`` variables
         override it key by key, for example
-        ``BIONODULO_EXECUTION__MAX_WORKERS=8``. Values are converted to the
-        type of the field they set; unknown keys and values that do not fit are
-        logged and ignored.
+        ``BIONODULO_EXECUTION__MAX_WORKERS=8``; a section can also be given
+        whole as a JSON object, ``BIONODULO_EXECUTION='{"max_workers": 8}'``.
+        Values are converted to the type of the field they set; unknown keys
+        and values that do not fit are logged and ignored.
         """
         project_root = Path(workspace_root or resolve_workspace_root()).resolve()
 
@@ -253,13 +254,20 @@ def load_config(path: Path) -> Any:
 
 
 def _collect_env_overrides() -> dict[str, Any]:
-    """Raw string values of the BIONODULO_* variables that name a Settings field.
+    """Values of the BIONODULO_* variables that name a Settings field, as text.
+
+    A variable naming a whole section, such as ``BIONODULO_EXECUTION``, holds
+    that section as a JSON object, decoded here so it merges with the config
+    file key by key like any other override. Keyed variables such as
+    ``BIONODULO_EXECUTION__MAX_WORKERS`` override inside it, whatever order
+    the environment lists them in.
 
     Other BIONODULO_* variables (ROOT, HOST, EDITOR_MODE, PROXY_SECRET, ...)
     configure the process, not these settings, and are left out.
     """
+    hints = get_type_hints(Settings)
     known = {f.name for f in fields(Settings) if f.init}
-    overrides: dict[str, Any] = {}
+    variables: list[tuple[list[str], str]] = []
     prefix = "BIONODULO_"
     for key, value in os.environ.items():
         if not key.startswith(prefix):
@@ -267,14 +275,37 @@ def _collect_env_overrides() -> dict[str, Any]:
         parts = key[len(prefix):].lower().split("__")
         if parts[0] not in known or not all(parts):
             continue
+        variables.append((parts, value))
+
+    overrides: dict[str, Any] = {}
+    for parts, text in sorted(variables, key=lambda variable: len(variable[0])):
+        setting: Any = text
+        if len(parts) == 1 and _is_section(hints[parts[0]]):
+            setting = _json_section(text)
+            if setting is None:
+                logger.warning("Ignoring setting %r: expected a JSON object of settings", parts[0])
+                continue
         target = overrides
         for part in parts[:-1]:
             child = target.get(part)
             if not isinstance(child, dict):
                 child = target[part] = {}
             target = child
-        target[parts[-1]] = value
+        target[parts[-1]] = setting
     return overrides
+
+
+def _is_section(hint: Any) -> bool:
+    return isinstance(hint, type) and is_dataclass(hint)
+
+
+def _json_section(value: str) -> dict[str, Any] | None:
+    """The JSON object in *value*, or None when it holds anything else."""
+    try:
+        decoded = json.loads(value)
+    except ValueError:
+        return None
+    return decoded if isinstance(decoded, dict) else None
 
 
 def _deep_merge(base: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
@@ -302,7 +333,7 @@ def _typed_fields(cls: type, data: Mapping[str, Any], prefix: str) -> dict[str, 
             continue
         hint = hints[key]
         try:
-            if isinstance(hint, type) and is_dataclass(hint):
+            if _is_section(hint):
                 if not isinstance(value, Mapping):
                     raise ValueError("expected a mapping of settings")
                 values[key] = hint(**_typed_fields(hint, value, f"{name}."))

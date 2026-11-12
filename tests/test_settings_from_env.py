@@ -127,6 +127,49 @@ def test_whole_section_as_json_in_the_environment(workspace: Path, monkeypatch: 
     assert Settings.from_env().api_secrets == {"provider": "value"}
 
 
+def test_execution_section_as_json_in_the_environment(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BIONODULO_EXECUTION", '{"max_workers": 2}')
+
+    assert Settings.from_env().execution.max_workers == 2
+
+
+@pytest.mark.parametrize("keyed_first", [True, False])
+def test_a_json_section_merges_with_the_file_and_keyed_variables_refine_it(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, keyed_first: bool
+) -> None:
+    _write_config(workspace, "execution:\n  on_interrupt: auto_resume\n  timeout_seconds: 10\n")
+    variables = [
+        ("BIONODULO_EXECUTION__TIMEOUT_SECONDS", "20"),
+        ("BIONODULO_EXECUTION", '{"max_workers": 2, "timeout_seconds": 30}'),
+    ]
+    # The environment lists variables in the order they were set.
+    for name, value in variables if keyed_first else reversed(variables):
+        monkeypatch.setenv(name, value)
+
+    execution = Settings.from_env().execution
+
+    assert execution.max_workers == 2
+    assert execution.timeout_seconds == 20
+    assert execution.on_interrupt == "auto_resume"
+
+
+@pytest.mark.parametrize("value", ['{"max_workers": 2', '["max-workers-secret"]', "max-workers-secret", ""])
+def test_a_section_that_is_not_a_json_object_is_ignored_without_quoting_it(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
+) -> None:
+    _write_config(workspace, "execution:\n  timeout_seconds: 10\n")
+    monkeypatch.setenv("BIONODULO_EXECUTION", value)
+
+    with caplog.at_level(logging.WARNING, logger="bionodulo.core.config"):
+        execution = Settings.from_env().execution
+
+    assert execution.max_workers == ExecutionSettings().max_workers
+    assert execution.timeout_seconds == 10
+    assert "'execution'" in caplog.text
+    assert "max-workers-secret" not in caplog.text
+    assert '{"max_workers"' not in caplog.text
+
+
 def test_process_variables_are_not_read_as_settings(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
