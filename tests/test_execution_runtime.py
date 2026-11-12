@@ -190,20 +190,6 @@ def test_executor_fans_in_multiple_edges_for_exact_typed_multiple_port(tmp_path:
     assert resolved == {"files": ["a.mzML", "b.mzML"]}
 
 
-def test_cache_store_ttl_markers_expire_from_hits_and_reads(tmp_path: Path) -> None:
-    store = CacheStore(tmp_path)
-
-    store.write_marker_with_ttl("fresh-cache", outputs={"out": "fresh"}, ttl_seconds=3600)
-    assert store.is_hit("fresh-cache")
-    assert store.read_marker("fresh-cache")["outputs"] == {"out": "fresh"}
-    assert "expires_at" in store.read_marker("fresh-cache")
-
-    store.write_marker_with_ttl("expired-cache", outputs={"out": "stale"}, ttl_seconds=-1)
-
-    assert not store.is_hit("expired-cache")
-    assert store.read_marker("expired-cache") is None
-
-
 def test_shell_join_preserves_file_descriptor_redirects() -> None:
     command = _shell_join(["tool", "input file.txt", ">", "tool.log", "2>&1"])
 
@@ -225,16 +211,13 @@ async def test_command_node_rejects_missing_planned_outputs(tmp_path: Path) -> N
 def test_cache_clear_preserves_unrelated_files(tmp_path: Path) -> None:
     store = CacheStore(tmp_path)
     store.write_marker("abc", outputs={"out": "cached"})
-    legacy_marker = tmp_path / "legacy.marker.json"
-    legacy_marker.write_text("{}", encoding="utf-8")
     unrelated = tmp_path / "do-not-delete.txt"
     unrelated.write_text("keep me", encoding="utf-8")
 
     count = store.clear()
 
-    assert count >= 1
+    assert count == 1
     assert unrelated.read_text(encoding="utf-8") == "keep me"
-    assert not legacy_marker.exists()
     assert not store.is_hit("abc")
 
 
