@@ -543,6 +543,8 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
         {rows.length > 0 ? (
         <VirtualList
           className="node-search-results node-library-results"
+          // Still showing the previous query's results.
+          aria-busy={shownQuery !== query}
           items={rows}
           rowHeight={rowHeight}
           rowKey={rowKey}

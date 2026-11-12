@@ -3,8 +3,9 @@ import { expect, type Locator, type Page } from '@playwright/test';
 /**
  * The Nodes panel row of a node, once it is in the DOM. The list is windowed:
  * only the rows in and near its visible part exist, so the list is walked a
- * screen at a time from the top until the row mounts. Retried, because the
- * list follows a typed query a moment after the input does.
+ * screen at a time from the top until the row mounts. The list follows a
+ * typed query a moment after the input does and is aria-busy until then, so
+ * a row of the previous query's list is never taken for the answer.
  */
 export async function libraryResult(page: Page, id: string): Promise<Locator> {
   const selector = `[id="node-library-result-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}"]`;
@@ -12,6 +13,7 @@ export async function libraryResult(page: Page, id: string): Promise<Locator> {
   await expect(async () => {
     const found = await list.evaluate(async (element, rowSelector) => {
       const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (element.getAttribute('aria-busy') === 'true') return false;
       if (element.querySelector(rowSelector)) return true;
       element.scrollTop = 0;
       await frames();

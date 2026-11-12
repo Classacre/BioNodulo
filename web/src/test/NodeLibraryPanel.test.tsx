@@ -178,8 +178,9 @@ describe('NodeLibraryPanel i18n', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'multi');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       expect(input.value).toBe('multi');
-      // The list still shows the previous query (FastQC first).
+      // The list still shows the previous query (FastQC first), and says so.
       expect(screen.getByText('2 nodes available')).toBeInTheDocument();
+      expect(document.querySelector('.node-library-results')).toHaveAttribute('aria-busy', 'true');
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     } finally {
       actEnvironment.IS_REACT_ACT_ENVIRONMENT = wasActEnvironment;
@@ -187,5 +188,6 @@ describe('NodeLibraryPanel i18n', () => {
 
     expect(onAddNode).toHaveBeenCalledTimes(1);
     expect(onAddNode.mock.calls[0][0].id).toBe('multiqc');
+    expect(document.querySelector('.node-library-results')).toHaveAttribute('aria-busy', 'false');
   });
 });

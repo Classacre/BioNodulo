@@ -1480,6 +1480,9 @@ body.is-dragging-panel {
 }
 .bio-node-toolbar button:hover { background: var(--surface-2); }
 .bio-node-toolbar button.danger:hover { background: color-mix(in srgb, #ef4444 22%, transparent); color: #ef4444; }
+/* A pinned node cannot be deleted: its delete button stays put but reads as off. */
+.bio-node-toolbar button:disabled,
+.bio-node-toolbar button:disabled:hover { background: transparent; color: var(--muted); opacity: 0.45; cursor: not-allowed; }
 
 /* Delete button on a selected edge (native <EdgeLabelRenderer>). */
 /* Native <MiniMap> — background themed via --xy-minimap-*; only the frame is
