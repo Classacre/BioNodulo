@@ -29,6 +29,7 @@ export function runRecordsFromQueueAndHistory(queueData: unknown, historyData: u
   const historyRuns = validatedHistory?.ok ? validatedHistory.value : [];
   const toRunRecord = (h: typeof queueRuns[number]): RunRecord => ({
     run_id: h.run_id,
+    ...(h.workflow_id ? { workflow_id: h.workflow_id } : {}),
     status: h.status as RunRecord['status'],
     workflow_name: h.workflow_name || untitledWorkflowName,
     node_statuses: normalizeNodeStatuses(h.node_statuses),
@@ -146,6 +147,8 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
       );
       addRun({
         run_id: data.run_id,
+        // A retry runs the same stored workflow.
+        ...(run.workflow_id ? { workflow_id: run.workflow_id } : {}),
         status: 'pending',
         workflow_name: consoleActionCopy.retryWorkflowName(run),
         node_statuses: [],

@@ -1,11 +1,15 @@
-import { render, screen } from '@testing-library/react';
-import { Provider, createStore } from 'jotai';
-import { describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import { Provider, createStore, getDefaultStore } from 'jotai';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
-import NodeLogsPopover, { groupLinesByRun, popoverPosition, type PopoverAnchor } from '../components/canvas/NodeLogsPopover';
+import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
+import NodeLogsPopover, { AnchoredNodeLogsPopover, groupLinesByRun, popoverPosition, type PopoverAnchor } from '../components/canvas/NodeLogsPopover';
+import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
+import { nodeLogsTargetAtom } from '../features/runFeedback/runResults';
+import { installTestCommands, type TestCommands } from './helpers/commands';
 import { logsAtom } from '../state/logs';
 import { canvasRunScopeAtom, runsAtom } from '../state/runs';
-import type { LogEntry, RunRecord } from '../types';
+import type { LogEntry, RunRecord, Workflow } from '../types';
 
 const entry = (node_id: string, message: string, level: LogEntry['level'] = 'info', run_id = 'r1', timestamp = '2026-08-02T11:22:33.000Z'): LogEntry => ({
   run_id,
@@ -96,14 +100,14 @@ describe('NodeLogsPopover', () => {
 
   it('lists every output of the node in its newest run', () => {
     const run: RunRecord = {
-      run_id: 'r1', status: 'completed', workflow_name: 'wf', execution_plan: ['node-a'],
+      run_id: 'r1', workflow_id: 'wf', status: 'completed', workflow_name: 'wf', execution_plan: ['node-a'],
       node_statuses: [{ node_id: 'node-a', status: 'completed' }],
       node_outputs: { 'node-a': { result: 'HELLO', length: 5, matched: false, extra: 'x' } },
       previews: {}, artifacts: {},
     };
     renderWith([entry('node-a', 'alpha')], 'node-a', store => {
       store.set(runsAtom, [run]);
-      store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
+      store.set(canvasRunScopeAtom, { workflow: { id: 'wf', nodes: [] } as unknown as Workflow, editorMode: false, cloudSources: new Map() });
     });
     const outputs = screen.getByLabelText('Outputs');
     expect(outputs.textContent).toContain('HELLO');
@@ -111,19 +115,90 @@ describe('NodeLogsPopover', () => {
     expect(outputs.textContent).toContain('false');
   });
 
-  it('closes on Escape', () => {
-    const onClose = vi.fn();
-    const store = createStore();
-    store.set(logsAtom, [entry('node-a', 'alpha')]);
+  describe('Escape', () => {
+    let commands: TestCommands | undefined;
+    afterEach(() => {
+      commands?.dispose();
+      commands = undefined;
+      getDefaultStore().set(nodeLogsTargetAtom, null);
+    });
+
+    function press(target: EventTarget = document.body): KeyboardEvent {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+      act(() => { target.dispatchEvent(event); });
+      return event;
+    }
+
+    it('closes the open log and nothing else: the subgraph being edited stays open', () => {
+      const exitSubgraph = vi.fn();
+      commands = installTestCommands({ canvas: { exitSubgraph } as unknown as WorkflowCanvasRef });
+      getDefaultStore().set(nodeLogsTargetAtom, 'node-a');
+      render(<NodeLogsPopover nodeId="node-a" anchor={anchor} onClose={vi.fn()} />);
+
+      expect(press().defaultPrevented).toBe(true);
+      expect(getDefaultStore().get(nodeLogsTargetAtom)).toBeNull();
+      expect(exitSubgraph).not.toHaveBeenCalled();
+    });
+
+    it('leaves the subgraph when no log is open', () => {
+      const exitSubgraph = vi.fn();
+      commands = installTestCommands({ canvas: { exitSubgraph } as unknown as WorkflowCanvasRef });
+      press();
+      expect(exitSubgraph).toHaveBeenCalledOnce();
+    });
+
+    it('typed in a field is left to the field', () => {
+      commands = installTestCommands({ canvas: { exitSubgraph: vi.fn() } as unknown as WorkflowCanvasRef });
+      getDefaultStore().set(nodeLogsTargetAtom, 'node-a');
+      render(<><input aria-label="Param" /><NodeLogsPopover nodeId="node-a" anchor={anchor} onClose={vi.fn()} /></>);
+      expect(press(screen.getByLabelText('Param')).defaultPrevented).toBe(false);
+      expect(getDefaultStore().get(nodeLogsTargetAtom)).toBe('node-a');
+    });
+  });
+});
+
+describe('the popover beside a node on the canvas', () => {
+  type FlowStore = ReturnType<typeof useStoreApi>;
+
+  function StoreProbe({ onStore }: { onStore: (store: FlowStore) => void }) {
+    onStore(useStoreApi());
+    return null;
+  }
+
+  it('moves when the node grows, without the view or the node moving', () => {
+    // A narrow window: no room beside the node, so the popover goes below it.
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(500);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(900);
+    const element = document.createElement('div');
+    element.className = 'react-flow__node';
+    element.dataset.id = 'node-a';
+    document.body.appendChild(element);
+    let box = { left: 100, top: 100, right: 300, bottom: 220 };
+    element.getBoundingClientRect = () => ({ ...box, x: box.left, y: box.top, width: 200, height: box.bottom - box.top, toJSON: () => box }) as DOMRect;
+
+    let flow!: FlowStore;
+    // The same position object throughout: the node does not move.
+    const internals = { positionAbsolute: { x: 0, y: 0 } };
+    const setNode = (height: number) => {
+      const node = { id: 'node-a', position: { x: 0, y: 0 }, data: {}, measured: { width: 200, height }, internals };
+      act(() => { flow.setState({ nodeLookup: new Map([['node-a', node]]) as never }); });
+    };
     render(
-      <Provider store={store}>
-        <NodeLogsPopover nodeId="node-a" anchor={anchor} onClose={onClose} />
-      </Provider>
+      <ReactFlowProvider>
+        <StoreProbe onStore={store => { flow = store; }} />
+        <AnchoredNodeLogsPopover nodeId="node-a" onClose={vi.fn()} />
+      </ReactFlowProvider>,
     );
+    setNode(120);
+    const popover = screen.getByRole('dialog', { name: 'Node logs' });
+    expect(popover.style.top).toBe('230px');
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-
-    expect(onClose).toHaveBeenCalled();
+    // The run finished and its result block made the node taller.
+    box = { ...box, bottom: 300 };
+    setNode(200);
+    expect(popover.style.top).toBe('310px');
+    element.remove();
+    vi.restoreAllMocks();
   });
 });
 

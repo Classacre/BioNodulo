@@ -8,7 +8,14 @@ import {
   runToastId,
   type RunFeedback,
 } from '../features/runFeedback/runFeedback';
-import type { NotificationOptions } from '../state/notifications';
+import {
+  dismissAllNotifications,
+  dismissNotification,
+  getNotificationsSnapshot,
+  notify,
+  updateNotification,
+  type NotificationOptions,
+} from '../state/notifications';
 import type { RunRecord } from '../types';
 
 interface Toast extends NotificationOptions { id: string }
@@ -241,5 +248,133 @@ describe('one message per run', () => {
     event('queue_finish', { run_id: 'r1', status: 'cancelled' });
     expect(box.history).toHaveLength(1);
     expect(box.history[0]).toMatchObject({ tone: 'info', title: 'Run cancelled', message: 'Calc' });
+  });
+});
+
+describe('a failure behind a newer message', () => {
+  afterEach(() => dismissAllNotifications());
+
+  it('comes to the front of the messages, still one per run', () => {
+    // The real message store, as the island reads it.
+    const real = createRunFeedback({
+      t: () => i18n.t.bind(i18n) as TFunction,
+      now: () => now,
+      setTimer: (callback, ms) => setTimeout(callback, ms),
+      clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      toasts: {
+        notify,
+        update: updateNotification,
+        dismiss: dismissNotification,
+        isShown: id => getNotificationsSnapshot().some(item => item.id === id),
+      },
+      runs: () => runs,
+      copy: () => {},
+    });
+    real.setHost({ nodeTitle: nodeId => (nodeId === 'math' ? 'Math' : undefined), showNode: vi.fn(), showResults: vi.fn() });
+    runs = [record({ run_id: 'r2', status: 'pending' }), record({ run_id: 'r1', status: 'running' })];
+    real.onSubmitted('r1', 'First');
+    real.onRunEvent('queue_start', { run_id: 'r1' });
+    advance(PROGRESS_DELAY_MS);
+    real.onSubmitted('r2', 'Second');
+    advance(PROGRESS_DELAY_MS);
+    expect(getNotificationsSnapshot().map(item => item.id)).toEqual(['run:r2', 'run:r1']);
+
+    real.onRunEvent('node_error', { run_id: 'r1', node_id: 'math', error: 'Division by zero' });
+    real.onRunEvent('queue_finish', { run_id: 'r1', status: 'failed' });
+
+    // Run 2 has nothing ahead of it any more.
+    expect(getNotificationsSnapshot().map(item => [item.id, item.tone])).toEqual([['run:r1', 'error'], ['run:r2', 'loading']]);
+    expect(getNotificationsSnapshot()[0].title).toBe('Math failed: Division by zero');
+    real.reset();
+  });
+});
+
+describe('queued runs', () => {
+  it('count down the runs ahead as the queue moves, then say they are starting', () => {
+    runs = [
+      record({ run_id: 'c', status: 'pending' }),
+      record({ run_id: 'b', status: 'pending' }),
+      record({ run_id: 'a', status: 'running' }),
+    ];
+    feedback.onSubmitted('a', 'A');
+    feedback.onSubmitted('b', 'B');
+    feedback.onSubmitted('c', 'C');
+    event('queue_start', { run_id: 'a' });
+    advance(PROGRESS_DELAY_MS);
+    expect(box.shown.get('run:c')).toMatchObject({ tone: 'info', title: 'Queued (2 ahead)' });
+
+    // The list still shows A running when its end arrives.
+    event('queue_finish', { run_id: 'a', status: 'completed' });
+    expect(box.shown.get('run:c')).toMatchObject({ title: 'Queued (1 ahead)' });
+    expect(box.shown.get('run:b')).toMatchObject({ tone: 'loading', title: 'Starting B' });
+
+    event('queue_start', { run_id: 'b' });
+    expect(box.shown.get('run:c')?.title).toBe('Queued (1 ahead)');
+    event('queue_finish', { run_id: 'b', status: 'failed' });
+    expect(box.shown.get('run:c')).toMatchObject({ tone: 'loading', title: 'Starting C' });
+  });
+
+  it('count down when a run ahead is cleared from the queue', () => {
+    runs = [
+      record({ run_id: 'c', status: 'pending' }),
+      record({ run_id: 'b', status: 'pending' }),
+      record({ run_id: 'a', status: 'running' }),
+    ];
+    feedback.onSubmitted('c', 'C');
+    advance(PROGRESS_DELAY_MS);
+    expect(box.shown.get('run:c')?.title).toBe('Queued (2 ahead)');
+    feedback.onCleared(['b']);
+    expect(box.shown.get('run:c')?.title).toBe('Queued (1 ahead)');
+  });
+});
+
+describe('a failure inside a subgraph', () => {
+  it('keeps the progress of the outer workflow and points at the subgraph node', () => {
+    const showNode = vi.fn();
+    feedback.setHost({ nodeTitle: nodeId => (nodeId === 'sub1' ? 'Normalise' : undefined), showNode, showResults: vi.fn() });
+    feedback.onSubmitted('r1', 'Calc');
+    event('queue_start', { run_id: 'r1' });
+    event('node_start', { run_id: 'r1', node_id: 'sub1', node_type: 'subgraph', progress: '3/5' });
+    advance(PROGRESS_DELAY_MS);
+    expect(box.shown.get('run:r1')?.title).toBe('Running Calc · 3 of 5 · Normalise');
+    event('node_start', { run_id: 'r1', node_id: 'math', node_type: 'math', progress: '1/2', subgraph_path: 'sub1' });
+    expect(box.shown.get('run:r1')).toMatchObject({ title: 'Running Calc · 3 of 5 · Normalise', progress: 40 });
+
+    event('node_error', { run_id: 'r1', node_id: 'math', error: 'Execution failed for math: Division by zero', subgraph_path: 'sub1.inner' });
+    event('node_error', { run_id: 'r1', node_id: 'sub1', error: 'Execution failed for sub1: subgraph failed' });
+    event('queue_finish', { run_id: 'r1', status: 'failed' });
+    const toast = box.shown.get('run:r1')!;
+    expect(toast.title).toBe('Normalise failed: Division by zero');
+    toast.actions!.find(action => action.label === 'Show node')!.onClick(toast.id);
+    expect(showNode).toHaveBeenCalledWith('sub1');
+  });
+});
+
+describe('a run stopped by a restart of the engine', () => {
+  it('is not called cancelled', () => {
+    feedback.onSubmitted('r1', 'Calc');
+    event('queue_start', { run_id: 'r1' });
+    event('queue_finish', { run_id: 'r1', status: 'interrupted' });
+    expect(feedback.phaseOf('r1')).toBe('interrupted');
+    expect(box.shown.get('run:r1')).toMatchObject({ tone: 'warning', title: 'Run stopped by a restart', message: 'Calc' });
+    expect(box.history.some(toast => toast.title === 'Run cancelled')).toBe(false);
+  });
+
+  it('is worded as a restart in Spanish too', async () => {
+    await i18n.changeLanguage('es');
+    feedback.onSubmitted('r1', 'Calc');
+    event('queue_finish', { run_id: 'r1', status: 'interrupted' });
+    expect(box.shown.get('run:r1')?.title).toBe('Ejecución detenida por un reinicio');
+  });
+});
+
+describe('unfinished runs', () => {
+  it('include runs seen only through their events, until they end', () => {
+    event('queue_submit', { run_id: 'agent-run' });
+    feedback.onSubmitted('mine', 'Calc');
+    event('queue_finish', { run_id: 'done', status: 'completed' });
+    expect(feedback.unfinishedRunIds().sort()).toEqual(['agent-run', 'mine']);
+    event('queue_finish', { run_id: 'agent-run', status: 'completed' });
+    expect(feedback.unfinishedRunIds()).toEqual(['mine']);
   });
 });

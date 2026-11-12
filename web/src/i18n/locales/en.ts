@@ -145,6 +145,7 @@ const en = {
         toggleSnapGrid: 'Toggle snap-to-grid',
         toggleLockViewport: 'Toggle viewport lock',
         exitSubgraph: 'Exit subgraph',
+        closeNodeLog: 'Close node log',
       },
       workflow: {
         run: 'Run workflow',
@@ -2193,6 +2194,7 @@ const en = {
     running: 'Running {{name}}',
     progress: '{{index}} of {{total}}',
     finishedIn: 'Finished in {{duration}}',
+    interrupted: 'Run stopped by a restart',
     showResults: 'Show results',
     failed: '{{node}} failed',
     failedWithReason: '{{node}} failed: {{reason}}',
@@ -2208,6 +2210,7 @@ const en = {
     skippedUpstream: 'Not run because {{node}} failed',
     skippedStopped: 'Not run because the run stopped early',
     skippedCancelled: 'Not run because the run was cancelled',
+    skippedRestart: 'Not finished: the engine restarted during the run',
     skippedBranch: 'Not run: this branch was not taken',
     viewLog: 'View log',
     copy: 'Copy',

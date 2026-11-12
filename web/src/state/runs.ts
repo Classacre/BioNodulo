@@ -40,6 +40,9 @@ export function mergeRunRecord(previous: RunRecord | undefined, incoming: Incomi
     ...previous,
     ...incoming,
     run_id: incoming.run_id,
+    // Which workflow the run belongs to does not change; an update that does
+    // not know it keeps it.
+    workflow_id: incoming.workflow_id || previous?.workflow_id,
     workflow_name: incoming.workflow_name || previous?.workflow_name || fallbackName,
     status: latestRunStatus(previous?.status, incoming.status) ?? 'pending',
     node_statuses: [...nodes.values()],
@@ -239,15 +242,20 @@ export interface CanvasRunScope {
 export const canvasRunScopeAtom = atom<CanvasRunScope>({ workflow: null, editorMode: false, cloudSources: new Map() });
 
 /**
- * The run whose node statuses the canvas paints: a cloud run submitted from
- * the unchanged open graph, or else the newest local run (never in the hosted
- * editor, which has no local runs).
+ * The run whose node statuses the canvas paints: the newest run of the open
+ * workflow. A cloud run counts when it was submitted from the unchanged open
+ * graph; a local run when it was submitted from the open workflow (never in the
+ * hosted editor, which has no local runs). A run whose workflow is unknown, or
+ * another workflow's run, never replaces the open workflow's results, however
+ * new it is: another tab, an agent or a collaborator may start runs on the
+ * same engine.
  */
 export const canvasRunAtom = atom<RunRecord | null>(get => {
   const { workflow, editorMode, cloudSources } = get(canvasRunScopeAtom);
-  return get(runsAtom).find((run, index) => run.options?.cloud === true
-    ? workflow !== null && canProjectCloudRunOntoWorkflow(run, workflow, cloudSources.get(run.run_id))
-    : !editorMode && index === 0) ?? null;
+  if (!workflow) return null;
+  return get(runsAtom).find(run => run.options?.cloud === true
+    ? canProjectCloudRunOntoWorkflow(run, workflow, cloudSources.get(run.run_id))
+    : !editorMode && Boolean(workflow.id) && run.workflow_id === workflow.id) ?? null;
 });
 
 function sameStatusMap(a: ReadonlyMap<string, NodeStatus['status']>, b: ReadonlyMap<string, NodeStatus['status']>): boolean {

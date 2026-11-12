@@ -7,6 +7,8 @@ import {
   firstLine,
   nodeParamsHash,
   nodeResultAtomFamily,
+  previewForOutput,
+  samePath,
   workflowParamsHashes,
 } from '../features/runFeedback/runResults';
 import { capNodeOutputs, canvasRunScopeAtom, NODE_OUTPUT_MAX_CHARS, NODE_OUTPUT_MAX_KEYS, runsAtom } from '../state/runs';
@@ -25,6 +27,11 @@ describe('classifyOutput', () => {
     ['/home/user/runs/r1/outdir', 'path'],
     ['C:\\Users\\me\\runs\\r1\\report.html', 'path'],
     ['runs/r1/qc/sample_fastqc.zip', 'path'],
+    ['/help me', 'scalar'],
+    ['/ is the root', 'scalar'],
+    ['/home/me/My Documents/report.html', 'path'],
+    ['C:\\Users\\me\\My Runs\\r1', 'path'],
+    ['\\\\server\\share\\run 1\\out.bam', 'path'],
     [['a', 'b'], 'other'],
     [{ path: 'x' }, 'other'],
   ] as const)('%j reads as %s', (value, kind) => {
@@ -34,6 +41,29 @@ describe('classifyOutput', () => {
   it('labels a path chip with the file name', () => {
     expect(fileName('C:\\runs\\r1\\report.html')).toBe('report.html');
     expect(fileName('/runs/r1/outdir/')).toBe('outdir');
+  });
+});
+
+describe('previewForOutput', () => {
+  const report = 'D:/runs/r1/a/report.html';
+  const data = 'D:/runs/r1/a/data.csv';
+  const reportPreview = 'D:\\runs\\r1\\a\\report.html';
+
+  it('gives the preview only to the file it shows', () => {
+    expect(previewForOutput(report, reportPreview, [report, data])).toBe(reportPreview);
+    expect(previewForOutput(data, reportPreview, [report, data])).toBeNull();
+  });
+
+  it('gives a node with one file its preview, even when the preview is a view made from it', () => {
+    expect(previewForOutput(data, '/runs/r1/a/data_head.html', [data])).toBe('/runs/r1/a/data_head.html');
+    expect(previewForOutput(data, '/runs/r1/a/data_head.html', [report, data])).toBeNull();
+    expect(previewForOutput(data, null, [data])).toBeNull();
+  });
+
+  it('compares paths whatever separators they use', () => {
+    expect(samePath('C:\\Runs\\out.bam', 'c:/runs/out.bam')).toBe(true);
+    expect(samePath('/runs/Out.bam', '/runs/out.bam')).toBe(false);
+    expect(samePath('/runs/outdir/', '/runs/outdir')).toBe(true);
   });
 });
 
@@ -95,7 +125,7 @@ describe('nodeResultAtomFamily', () => {
 
   const submitted = workflow({ operation: 'upper' });
   const run: RunRecord = {
-    run_id: 'r1', status: 'error', workflow_name: 'wf', execution_plan: ['up', 'math', 'debug'],
+    run_id: 'r1', workflow_id: 'wf', status: 'error', workflow_name: 'wf', execution_plan: ['up', 'math', 'debug'],
     node_statuses: [
       { node_id: 'up', status: 'completed', started_at: '2026-11-12T10:00:00.000Z', ended_at: '2026-11-12T10:00:01.000Z' },
       { node_id: 'math', status: 'error', error: 'Execution failed for math: Division by zero' },

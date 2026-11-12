@@ -16,6 +16,7 @@ import {
   nodeLogsTargetAtom,
   nodeResultAtomFamily,
   outputText,
+  previewForOutput,
   type NodeResult,
 } from './runResults';
 
@@ -35,11 +36,13 @@ function useCopied(): [string | null, (key: string, text: string) => void] {
   }];
 }
 
-function OutputRow({ nodeId, name, value, result, copied, onCopy }: {
+function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
   nodeId: string;
   name: string;
   value: NodeOutputValue;
   result: NodeResult;
+  /** Every file output of the node, to tell which one its preview shows. */
+  nodePaths: readonly string[];
   copied: boolean;
   onCopy: (key: string, text: string) => void;
 }) {
@@ -50,7 +53,7 @@ function OutputRow({ nodeId, name, value, result, copied, onCopy }: {
 
   if (classifyOutput(value) === 'path') {
     const label = fileName(text);
-    const preview = result.previewPath;
+    const preview = previewForOutput(text, result.previewPath, nodePaths);
     const open = () => {
       if (!preview) {
         onCopy(name, text);
@@ -122,11 +125,15 @@ function NodeRunResult({ nodeId }: { nodeId: string }) {
   const entries = Object.entries(result.outputs);
   if (entries.length === 0) return null;
   const hidden = entries.length - VISIBLE_OUTPUTS;
+  const nodePaths = entries.filter(([, value]) => classifyOutput(value) === 'path').map(([, value]) => outputText(value));
 
   return (
     <div className="node-run-result nodrag" {...staleProps}>
       {entries.slice(0, VISIBLE_OUTPUTS).map(([name, value]) => (
-        <OutputRow key={name} nodeId={nodeId} name={name} value={value} result={result} copied={copied === name} onCopy={copy} />
+        <OutputRow
+          key={name} nodeId={nodeId} name={name} value={value} result={result} nodePaths={nodePaths}
+          copied={copied === name} onCopy={copy}
+        />
       ))}
       {hidden > 0 && (
         <button type="button" className="node-run-link node-run-more nodrag" onClick={() => openLogs(nodeId)}>

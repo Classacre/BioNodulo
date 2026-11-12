@@ -132,6 +132,20 @@ describe('the binding table', () => {
     ]);
   });
 
+  it('lets a key close the open layer and act on the editor otherwise, but not twice on one layer', () => {
+    register(
+      command('test.leave', { defaultBinding: 'Escape', scope: 'canvas' }),
+      command('test.closePopover', { defaultBinding: 'Escape', scope: 'modal' }),
+      command('test.closeOther', { defaultBinding: 'Mod+W', scope: 'modal' }),
+      command('test.closeTab', { defaultBinding: 'Mod+W', scope: 'global' }),
+      command('test.closeDialog', { defaultBinding: 'Mod+W', scope: 'modal' }),
+    );
+
+    expect(findKeybindingConflicts(getKeybindingsSnapshot())).toEqual([
+      { binding: 'Ctrl+W', actionIds: ['test.closeOther', 'test.closeDialog'] },
+    ]);
+  });
+
   it('resolves Mod to Cmd and writes key caps the Apple way on a Mac', () => {
     vi.stubGlobal('navigator', { userAgent: MAC_USER_AGENT });
 

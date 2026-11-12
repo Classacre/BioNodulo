@@ -144,6 +144,7 @@ const es = {
         toggleSnapGrid: 'Alternar ajuste a cuadrícula',
         toggleLockViewport: 'Alternar bloqueo de vista',
         exitSubgraph: 'Salir del subgrafo',
+        closeNodeLog: 'Cerrar el registro del nodo',
       },
       workflow: {
         run: 'Ejecutar flujo de trabajo',
@@ -2192,6 +2193,7 @@ const es = {
     running: 'Ejecutando {{name}}',
     progress: '{{index}} de {{total}}',
     finishedIn: 'Terminado en {{duration}}',
+    interrupted: 'Ejecución detenida por un reinicio',
     showResults: 'Ver resultados',
     failed: '{{node}} falló',
     failedWithReason: '{{node}} falló: {{reason}}',
@@ -2207,6 +2209,7 @@ const es = {
     skippedUpstream: 'No se ejecutó porque {{node}} falló',
     skippedStopped: 'No se ejecutó porque la ejecución se detuvo antes',
     skippedCancelled: 'No se ejecutó porque la ejecución se canceló',
+    skippedRestart: 'Sin terminar: el motor se reinició durante la ejecución',
     skippedBranch: 'No se ejecutó: esta rama no se tomó',
     viewLog: 'Ver registro',
     copy: 'Copiar',

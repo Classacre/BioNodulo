@@ -9,7 +9,7 @@ import { getHelperLines } from '../components/canvas/helperLineCalc';
 import { nodeDownloadProgressAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
-import type { ObjectInfo, RunRecord, WorkflowEdge, WorkflowNode } from '../types';
+import type { ObjectInfo, RunRecord, Workflow, WorkflowEdge, WorkflowNode } from '../types';
 
 vi.mock('../api/client', () => ({
   apiGet: vi.fn().mockRejectedValue(new Error('offline')),
@@ -96,7 +96,9 @@ beforeEach(() => {
   getDefaultStore().set(resetSubgraphNavAtom);
   getDefaultStore().set(nodeDownloadProgressAtom, {});
   setRuns([]);
-  getDefaultStore().set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
+  // The canvas shows runs of the open workflow; the runs below belong to it.
+  const open = { id: 'wf-reconcile', version: '2.0', app: 'bionodulo', name: 'Reconcile', nodes: [], edges: [] } as unknown as Workflow;
+  getDefaultStore().set(canvasRunScopeAtom, { workflow: open, editorMode: false, cloudSources: new Map() });
   widgetRenders.clear();
 });
 
@@ -164,7 +166,7 @@ describe('canvas reconcile', () => {
     const rendersOfB = widgetRenders.get('b');
 
     act(() => setRuns([{
-      run_id: 'r1', workflow_name: 'Reconcile', status: 'running', execution_plan: ['a', 'b'],
+      run_id: 'r1', workflow_id: 'wf-reconcile', workflow_name: 'Reconcile', status: 'running', execution_plan: ['a', 'b'],
       node_statuses: [{ node_id: 'a', status: 'running' }], node_outputs: {}, previews: {}, artifacts: {},
     } as RunRecord]));
 

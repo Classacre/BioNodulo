@@ -62,6 +62,13 @@ function scheduleDismiss(notification: NotificationRecord) {
   timers.set(notification.id, timeout);
 }
 
+// A message updated in place keeps its place in the list, except one that turns
+// into a failure: that is news again, so it moves to the front, where the
+// island shows and announces it even when newer messages came after it.
+function turnedIntoFailure(previous: NotificationRecord, next: NotificationRecord): boolean {
+  return next.tone === 'error' && previous.tone !== 'error';
+}
+
 export function notify(input: string | NotificationOptions): string {
   const options: NotificationOptions = typeof input === 'string' ? { title: input } : input;
   const now = Date.now();
@@ -79,8 +86,10 @@ export function notify(input: string | NotificationOptions): string {
     expiresAt: duration > 0 ? now + duration : null,
   };
 
-  const index = notifications.findIndex(item => item.id === notification.id);
-  if (index >= 0) {
+  const previous = notifications.find(item => item.id === notification.id);
+  if (previous && turnedIntoFailure(previous, notification)) {
+    notifications = [notification, ...notifications.filter(item => item.id !== notification.id)];
+  } else if (previous) {
     notifications = notifications.map(item => item.id === notification.id ? notification : item);
   } else {
     notifications = [notification, ...notifications];
@@ -110,7 +119,9 @@ export function updateNotification(id: string, patch: Partial<Omit<NotificationO
     expiresAt: typeof patch.duration === 'number' ? (duration > 0 ? now + duration : null) : previous.expiresAt,
   };
 
-  notifications = notifications.map(item => item.id === id ? next : item);
+  notifications = turnedIntoFailure(previous, next)
+    ? [next, ...notifications.filter(item => item.id !== id)]
+    : notifications.map(item => item.id === id ? next : item);
   if (typeof patch.duration === 'number') scheduleDismiss(next);
   emit();
 }

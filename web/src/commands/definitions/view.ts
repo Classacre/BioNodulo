@@ -1,4 +1,6 @@
+import { getDefaultStore } from 'jotai';
 import i18n from '../../i18n';
+import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { toast } from '../../state/notifications';
 import type { Command } from '../registry';
@@ -70,5 +72,19 @@ export const VIEW_COMMANDS: Command[] = [
     allowRepeat: false,
     palette: false,
     run: ctx => { ctx.canvas?.exitSubgraph(); },
+  },
+  {
+    // The node log popover is an overlay above the canvas, so while it is open
+    // Escape reaches this binding and not the canvas ones: it closes the log
+    // and the subgraph stays open. Present only while a log is open.
+    id: 'canvas.closeNodeLog',
+    titleKey: 'commandPalette.commands.view.closeNodeLog',
+    group: COMMAND_GROUPS.View,
+    defaultBinding: 'Escape',
+    scope: 'modal',
+    allowRepeat: false,
+    palette: false,
+    when: () => getDefaultStore().get(nodeLogsTargetAtom) !== null,
+    run: () => { getDefaultStore().set(nodeLogsTargetAtom, null); },
   },
 ];

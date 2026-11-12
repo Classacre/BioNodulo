@@ -5,16 +5,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import NodeRunBadge from '../features/runFeedback/NodeRunBadge';
 import { canvasRunScopeAtom, runsAtom } from '../state/runs';
-import type { NodeStatus, RunRecord } from '../types';
+import type { NodeStatus, RunRecord, Workflow } from '../types';
+
+const workflow: Workflow = {
+  id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'wf', description: '', nodes: [], edges: [], groups: [],
+};
 
 function renderBadge(statuses: NodeStatus[], nodeId = 'a', inactive = false) {
   const store = createStore();
   const run: RunRecord = {
-    run_id: 'r1', status: 'running', workflow_name: 'wf', execution_plan: statuses.map(node => node.node_id),
+    run_id: 'r1', workflow_id: 'wf-1', status: 'running', workflow_name: 'wf', execution_plan: statuses.map(node => node.node_id),
     node_statuses: statuses, node_outputs: {}, previews: {}, artifacts: {},
   };
   store.set(runsAtom, [run]);
-  store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
+  store.set(canvasRunScopeAtom, { workflow, editorMode: false, cloudSources: new Map() });
   return render(
     <Provider store={store}>
       <ReactFlowProvider>
@@ -33,10 +37,23 @@ describe('NodeRunBadge', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-12T10:00:07.000Z'));
     const { container } = renderBadge([{ node_id: 'a', status: 'running', started_at: '2026-11-12T10:00:00.000Z' }]);
-    expect(screen.getByRole('status', { name: 'Running' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Running' })).toBeInTheDocument();
     expect(container.querySelector('.node-run-badge-time')?.textContent).toBe('0:07');
     act(() => { vi.advanceTimersByTime(5_000); });
     expect(container.querySelector('.node-run-badge-time')?.textContent).toBe('0:12');
+  });
+
+  it('does not read the ticking time aloud', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-12T10:00:07.000Z'));
+    const { container } = renderBadge([{ node_id: 'a', status: 'running', started_at: '2026-11-12T10:00:00.000Z' }]);
+    expect(container.querySelector('[role="status"], [aria-live]')).toBeNull();
+    expect(container.querySelector('.node-run-badge-time')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('says a node was stopped by a restart, not cancelled', () => {
+    renderBadge([{ node_id: 'a', status: 'skipped', skip_reason: 'interrupted' }]);
+    expect(screen.getByText('skipped').getAttribute('title')).toBe('Not finished: the engine restarted during the run');
   });
 
   it('marks a finished node with a check, not with words', () => {
