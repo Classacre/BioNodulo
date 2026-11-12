@@ -3,7 +3,8 @@
 Every collaboration room persists its document as Yjs updates in
 ``crdt_ystore.db`` (:class:`BioNoduloSQLiteYStore`). Rooms created before
 pycrdt-store was adopted kept their updates in ``crdt_docs.db``; that file is
-still read, never written, so those documents keep loading.
+still read, never written. Such a document is copied into the new store the
+first time it loads.
 """
 
 from __future__ import annotations
@@ -184,11 +185,24 @@ def _load_doc_from_legacy_sqlite(workflow_id: str) -> pycrdt.Doc | None:
 
 
 async def load_doc_from_db_async(workflow_id: str) -> pycrdt.Doc | None:
-    """Load a workflow document without blocking the running event loop."""
+    """Load a workflow document without blocking the running event loop.
+
+    A document found only in the old update log is copied into pycrdt-store
+    before it is returned. A room writes just the edits it sees to the store,
+    so without the copy a process that dies before the room stops would leave
+    the store holding those edits alone, and every later load would read
+    that instead of the old content.
+    """
     doc = await load_doc_from_ystore(workflow_id)
     if doc is not None:
         return doc
-    return await asyncio.to_thread(_load_doc_from_legacy_sqlite, workflow_id)
+    doc = await asyncio.to_thread(_load_doc_from_legacy_sqlite, workflow_id)
+    if doc is not None:
+        try:
+            await persist_doc_update_async(workflow_id, doc.get_update())
+        except Exception as exc:
+            logger.warning("Could not copy collaboration document %s into the new store: %s", workflow_id, exc)
+    return doc
 
 
 async def get_or_create_doc_async(workflow_id: str) -> pycrdt.Doc:
