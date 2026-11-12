@@ -14,7 +14,13 @@ export function ConfirmDialogHost() {
   const [promptValue, setPromptValue] = useState('');
   const alertDialogRef = useRef<HTMLElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  useFocusTrap(alertDialogRef, dialog?.kind === 'alert' || dialog?.kind === 'confirm');
+  // Escape answers No (also with focus outside the dialog); the key listener
+  // below does the same for a prompt, which is not trapped.
+  useFocusTrap(
+    alertDialogRef,
+    dialog?.kind === 'alert' || dialog?.kind === 'confirm',
+    dialog ? () => resolveDialog(dialog.id, false) : undefined,
+  );
   // A confirmation starts on Cancel, so the Enter or click that opened it
   // cannot also accept it, and focus returns to where it was when it closes.
   useEffect(() => {

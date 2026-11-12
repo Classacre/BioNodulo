@@ -73,10 +73,9 @@ export function Dialog({
   const isTop = isTopDialog(id);
   const zIndex = dialogZIndex(id);
 
-  // Only the topmost dialog should respond to Escape so a stack of modals
-  // closes one layer at a time rather than collapsing en masse.
-  const handleEscape = dismissable && isTop ? onClose : undefined;
-  useFocusTrap(dialogRef, true, handleEscape);
+  // The trap makes this dialog a modal layer: Escape reaches only the topmost
+  // layer, so a stack of modals closes one layer at a time.
+  useFocusTrap(dialogRef, true, dismissable ? onClose : undefined);
 
   const handleBackdrop = () => {
     if (!dismissable || !dismissOnBackdrop || !isTop) return;
