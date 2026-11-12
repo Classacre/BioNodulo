@@ -589,6 +589,9 @@ const en = {
     storage: {
       saveFailedTitle: 'Chat history is not being saved',
       saveFailedMessage: 'Browser storage is full. Delete old chats to save new ones.',
+      sessionsDroppedTitle: 'Older chats are not saved',
+      sessionsDroppedMessage_one: 'Only the {{max}} most recently used chats are saved. "{{names}}" will be gone after a reload unless you open it again.',
+      sessionsDroppedMessage_other: 'Only the {{max}} most recently used chats are saved. {{count}} chats ({{names}}) will be gone after a reload unless you open them again.',
     },
     popout: {
       openTitle: 'Open in window',
@@ -1213,7 +1216,7 @@ const en = {
     failedCount_one: '{{count}} failed',
     failedCount_other: '{{count}} failed',
     batchCount_one: 'batch',
-    batchCount_other: 'batch',
+    batchCount_other: 'batches',
     nodesCount_one: 'node',
     nodesCount_other: 'nodes',
     moveEarlier: 'Move earlier',

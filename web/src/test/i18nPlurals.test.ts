@@ -67,4 +67,12 @@ describe('plural keys', () => {
     const spanish = await translator('es');
     expect(spanish('topbar.validationIssues', { count: 2 })).toBe('2 incidencias');
   });
+
+  it('counts batches in the runs drawer with the right form', async () => {
+    const english = await translator('en');
+    expect(english('console.batchCount', { count: 1 })).toBe('batch');
+    expect(english('console.batchCount', { count: 3 })).toBe('batches');
+    const spanish = await translator('es');
+    expect(spanish('console.batchCount', { count: 3 })).toBe('lotes');
+  });
 });

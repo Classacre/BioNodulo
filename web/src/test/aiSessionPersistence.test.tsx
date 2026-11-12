@@ -171,6 +171,40 @@ describe('AI chat persistence', () => {
     expect(localStorage.getItem(KEY)!.length).toBeLessThan(50_000);
   });
 
+  it('keeps the sessions in use when it has to leave one out, and says which', async () => {
+    const info = vi.spyOn(toast, 'info');
+    // Thirty saved sessions, newest first: Session 29 is the oldest.
+    const sessions = Array.from({ length: 30 }, (_, i) => ({ id: `s${i}`, name: `Session ${i}`, createdAt: 1_000 - i,
+      turns: [{ id: `t${i}`, role: 'assistant', content: `Hello ${i}` }] }));
+    localStorage.setItem(KEY, JSON.stringify(sessions));
+    const view = await renderModal();
+    const openSession = (name: string) => {
+      fireEvent.click(screen.getByTitle('Sessions'));
+      fireEvent.click(screen.getByText(name));
+    };
+
+    openSession('Session 29');
+    const stream = holdNextStream();
+    fireEvent.change(screen.getByPlaceholderText(PLACEHOLDER), { target: { value: 'Still using this one' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    const { emit, finish } = await stream;
+    await act(async () => { emit({ type: 'reply', content: 'Yes.' }); finish(); });
+    fireEvent.click(screen.getByTitle('Sessions'));
+    fireEvent.click(screen.getByRole('button', { name: 'New' }));
+    openSession('Session 29');
+    view.unmount();
+
+    const saved = savedSessions();
+    expect(saved).toHaveLength(30);
+    const kept = saved.find(session => session.id === 's29');
+    expect(kept?.turns.some(turn => turn.content === 'Still using this one')).toBe(true);
+    // The least recently used session is the one left out, and the user is told.
+    expect(saved.map(session => session.id)).not.toContain('s28');
+    expect(info).toHaveBeenCalledWith('Older chats are not saved', {
+      message: expect.stringContaining('"Session 28" will be gone after a reload'),
+    });
+  });
+
   it('writes pending changes when the page is hidden', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const view = await renderModal();

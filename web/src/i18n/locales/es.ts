@@ -588,6 +588,9 @@ const es = {
     storage: {
       saveFailedTitle: 'El historial del chat no se está guardando',
       saveFailedMessage: 'El almacenamiento del navegador está lleno. Elimina chats antiguos para guardar los nuevos.',
+      sessionsDroppedTitle: 'Los chats más antiguos no se guardan',
+      sessionsDroppedMessage_one: 'Solo se guardan los {{max}} chats usados más recientemente. "{{names}}" desaparecerá al recargar si no lo vuelves a abrir.',
+      sessionsDroppedMessage_other: 'Solo se guardan los {{max}} chats usados más recientemente. {{count}} chats ({{names}}) desaparecerán al recargar si no los vuelves a abrir.',
     },
     popout: {
       openTitle: 'Abrir en ventana',
