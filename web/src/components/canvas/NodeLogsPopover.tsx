@@ -101,7 +101,8 @@ const clamp = (value: number, low: number, high: number) => Math.min(Math.max(lo
 /**
  * Beside the node (right, else left), else under or over it with the height
  * that is left, else beside it narrower; always inside the area. Only an area
- * too small for any of these makes the panel overlap the node.
+ * too small for any of these makes the panel overlap the node. A node that
+ * has been panned out of the area keeps its panel at the area's nearest edge.
  */
 export function popoverPosition(
   anchor: PopoverAnchor,
@@ -112,20 +113,27 @@ export function popoverPosition(
   const minTop = area.top + MARGIN;
   const fullHeight = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, area.bottom - MARGIN - minTop));
   const besideTop = clamp(anchor.top, minTop, Math.max(minTop, area.bottom - MARGIN - fullHeight));
-  const rightRoom = area.right - MARGIN - (anchor.right + GAP);
+  const maxLeft = area.right - MARGIN;
+  const rightRoom = maxLeft - (anchor.right + GAP);
   const leftRoom = anchor.left - GAP - minLeft;
-  if (rightRoom >= WIDTH) return { left: anchor.right + GAP, top: besideTop, width: WIDTH, maxHeight: fullHeight };
-  if (leftRoom >= WIDTH) return { left: anchor.left - GAP - WIDTH, top: besideTop, width: WIDTH, maxHeight: fullHeight };
+  if (rightRoom >= WIDTH) {
+    return { left: Math.max(minLeft, anchor.right + GAP), top: besideTop, width: WIDTH, maxHeight: fullHeight };
+  }
+  if (leftRoom >= WIDTH) {
+    return { left: Math.min(maxLeft - WIDTH, anchor.left - GAP - WIDTH), top: besideTop, width: WIDTH, maxHeight: fullHeight };
+  }
 
   const width = Math.max(MIN_WIDTH, Math.min(WIDTH, area.right - area.left - 2 * MARGIN));
   const stackedLeft = clamp(anchor.left, minLeft, Math.max(minLeft, area.right - MARGIN - width));
   const belowRoom = area.bottom - MARGIN - (anchor.bottom + GAP);
   const aboveRoom = anchor.top - GAP - minTop;
   if (Math.max(belowRoom, aboveRoom) >= MIN_HEIGHT) {
-    const maxHeight = Math.min(MAX_HEIGHT, Math.max(belowRoom, aboveRoom));
-    return belowRoom >= aboveRoom
-      ? { left: stackedLeft, top: anchor.bottom + GAP, width, maxHeight }
-      : { left: stackedLeft, bottom: viewportHeight - (anchor.top - GAP), width, maxHeight };
+    if (belowRoom >= aboveRoom) {
+      const top = Math.max(minTop, anchor.bottom + GAP);
+      return { left: stackedLeft, top, width, maxHeight: Math.min(MAX_HEIGHT, area.bottom - MARGIN - top) };
+    }
+    const bottomEdge = Math.min(area.bottom - MARGIN, anchor.top - GAP);
+    return { left: stackedLeft, bottom: viewportHeight - bottomEdge, width, maxHeight: Math.min(MAX_HEIGHT, bottomEdge - minTop) };
   }
 
   const sideRoom = Math.max(rightRoom, leftRoom);
@@ -264,8 +272,8 @@ function boxOf(rect: DOMRect): PopoverAnchor {
  * The canvas minus the side panels docked over it, so the popover is not
  * hidden under the runs drawer or the library.
  */
-function freeCanvasArea(node: HTMLElement): PopoverAnchor {
-  const host = node.closest<HTMLElement>('.workflow-canvas-host');
+function freeCanvasArea(canvas: HTMLElement): PopoverAnchor {
+  const host = canvas.closest<HTMLElement>('.workflow-canvas-host');
   if (!host) return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
   const style = getComputedStyle(host);
   const inset = (name: string) => {
@@ -277,31 +285,38 @@ function freeCanvasArea(node: HTMLElement): PopoverAnchor {
 }
 
 /**
- * The popover beside a node on the canvas. It re-measures the node whenever
- * the view pans or zooms or the node moves or changes size (a result block
- * appearing under a finished node), so it stays next to it; a node that is not
- * on this canvas closes it.
+ * The popover beside a node on the canvas. The node's box comes from React
+ * Flow's store, not from the page: on a large level React Flow unmounts the
+ * nodes that leave the view, and the popover stays open beside its node while
+ * that node is merely off screen. It re-anchors whenever the view pans or
+ * zooms or the node moves or changes size (a result block appearing under a
+ * finished node), and closes when the node is no longer on this canvas.
  */
 export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLogsPopoverProps, 'anchor' | 'area'>) {
   const transform = useStore(state => state.transform);
+  const canvas = useStore(state => state.domNode);
   const position = useStore(state => state.nodeLookup.get(nodeId)?.internals.positionAbsolute);
   // A string, so the selector result only changes when the size does.
   const size = useStore(state => {
     const measured = state.nodeLookup.get(nodeId)?.measured;
-    return measured ? `${measured.width}x${measured.height}` : '';
+    return measured ? `${measured.width ?? 0}x${measured.height ?? 0}` : '';
   });
   const [placement, setPlacement] = useState<{ anchor: PopoverAnchor; area: PopoverAnchor } | null>(null);
   useLayoutEffect(() => {
-    const element = Array.from(document.querySelectorAll<HTMLElement>('.react-flow__node[data-id]'))
-      .find(candidate => candidate.dataset.id === nodeId);
-    if (!element) {
+    if (!position) {
       onClose();
       return;
     }
-    const anchor = boxOf(element.getBoundingClientRect());
-    const area = freeCanvasArea(element);
+    if (!canvas) return;
+    const [x, y, zoom] = transform;
+    const [width, height] = size.split('x').map(Number);
+    const origin = canvas.getBoundingClientRect();
+    const left = origin.left + x + position.x * zoom;
+    const top = origin.top + y + position.y * zoom;
+    const anchor = { left, top, right: left + (width || 0) * zoom, bottom: top + (height || 0) * zoom };
+    const area = freeCanvasArea(canvas);
     setPlacement(previous => (sameBox(previous?.anchor, anchor) && sameBox(previous?.area, area) ? previous : { anchor, area }));
-  }, [nodeId, onClose, transform, position, size]);
+  }, [nodeId, onClose, canvas, transform, position, size]);
   return placement
     ? <NodeLogsPopover nodeId={nodeId} title={title} anchor={placement.anchor} area={placement.area} onClose={onClose} />
     : null;

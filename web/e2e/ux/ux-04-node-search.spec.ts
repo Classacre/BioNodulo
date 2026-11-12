@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
+import { libraryResult } from '../libraryResult';
 import { expectContrast, expectInside, expectNoOverlap, expectTextNotClipped, look } from './look';
 
 const PKG = 'UX-04';
@@ -155,4 +156,45 @@ test('the palette lists String first, one title and one description line per row
 
   await palette.getByRole('textbox', { name: 'Search commands' }).fill('zzqqxx');
   await expect(palette.getByText('No commands or nodes match')).toBeVisible();
+});
+
+test('Enter on a command word runs the command, and the Nodes panel finds a category, words in any order and a swapped-letter typo', async ({ page }) => {
+  const minimaps = page.locator('.react-flow__minimap');
+  const shown = await minimaps.count();
+  await page.keyboard.press('Control+K');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('textbox', { name: 'Search commands' }).fill('minimap');
+  // Minimap2 Align is listed too, after the command.
+  await expect(palette.getByRole('option').first().locator('.bn-ui-command-label')).toHaveText('Toggle minimap');
+  await expect(palette.locator('.bn-ui-command-label', { hasText: 'Add Minimap2 Align' })).toHaveCount(1);
+  await look(page, 'CP-13', 'palette-minimap');
+  await page.keyboard.press('Enter');
+  await expect(palette).toHaveCount(0);
+  await expect(minimaps).toHaveCount(shown ? 0 : 1);
+  await expect(page.locator('.bio-node')).toHaveCount(0);
+
+  await openNodes(page);
+  const place = async (query: string, id: string) => {
+    await search(page, query);
+    return Number(await (await libraryResult(page, id)).getAttribute('aria-posinset'));
+  };
+  expect(await place('alignment', 'bwa_mem')).toBeLessThanOrEqual(35);
+  expect(await place('alignment', 'bowtie2_align')).toBeLessThanOrEqual(30);
+  await searchBox(page).press('Home');
+  await expect(options(page).first()).toHaveAttribute('aria-posinset', '1');
+  await look(page, 'CP-13', 'nodes-alignment');
+  expect(await place('bam index', 'samtools_index')).toBeLessThanOrEqual(9);
+  await look(page, 'CP-13', 'nodes-bam-index');
+  expect(await place('index bam', 'samtools_index')).toBeLessThanOrEqual(31);
+  expect(await place('load fastq', 'input_fastq')).toBe(1);
+  expect(await place('fatsqc', 'fastqc')).toBe(1);
+  expect(await place('haplotype caller', 'gatk_haplotype_caller')).toBe(1);
+
+  // An option holds no control; the star is reached by Ctrl+D from the search box.
+  const focusable = await panel(page).getByRole('listbox').evaluate(list => (
+    list.querySelectorAll('[role="option"] :is(button, a[href], input, select, textarea, [tabindex])').length
+  ));
+  expect(focusable).toBe(0);
+  await searchBox(page).press('Control+d');
+  await expect(options(page).first().locator('.node-bookmark-toggle')).toHaveClass(/is-on/);
 });

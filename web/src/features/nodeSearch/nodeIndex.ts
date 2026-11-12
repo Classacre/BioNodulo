@@ -4,6 +4,7 @@
 import Fuse from 'fuse.js';
 import type { NodeMetadata, ObjectInfo } from '../../types';
 import { isDeprecated } from '../../utils/toolKnowledgeGraph';
+import { findNodeCategory } from '../../utils/nodeCategories';
 
 // Every builtin node carries this alias (BIONODULO_BUILTIN_ALIAS in
 // bionodulo/nodes/builtin/_wrapped_tool_utils.py). It tells one node from
@@ -17,15 +18,24 @@ export interface IndexedNode {
   name: string;
   /** Offsets in `name` where a word starts: after a space, underscore, hyphen or other separator, or at a camel-case hump. */
   wordStarts: number[];
+  /** The words of `name` that start at those offsets. */
+  nameWords: string[];
   /** Lower-cased id. */
   id: string;
   /** Lower-cased aliases. */
   aliases: string[];
   /** The words of the aliases. */
   aliasWords: string[];
+  /** The words of the display name and of the id, each sorted, so a query can name them in any order. */
+  nameWordSet: string;
+  idWordSet: string;
+  /** What the category is called: its id with and without underscores, and its older spellings, lower-cased. */
+  categoryNames: string[];
   deprecated: boolean;
   /** Lower-cased description, category and required tool names, for the last-resort match. */
   details: string;
+  /** Name, id, aliases and details in one lower-cased text, for a query whose words are spread over them. */
+  text: string;
 }
 
 export interface NodeIndex {
@@ -61,8 +71,20 @@ export function wordStartOffsets(text: string): number[] {
   return starts;
 }
 
-function splitWords(text: string): string[] {
+export function splitWords(text: string): string[] {
   return text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/** The words of a lower-cased text, sorted and joined: equal for two texts with the same words in any order. */
+export function wordSet(text: string): string {
+  return splitWords(text).sort().join(' ');
+}
+
+function categoryNames(category: string): string[] {
+  if (!category) return [];
+  const known = findNodeCategory(category);
+  const names = [category, ...(known ? [known.id, ...known.aliases] : [])].map(name => normalizeQuery(name));
+  return [...new Set(names.flatMap(name => [name, name.replace(/_/g, ' ')]))];
 }
 
 /** Lower-cased, trimmed, with runs of white space folded to one space. */
@@ -73,23 +95,31 @@ export function normalizeQuery(query: string): string {
 /** Index entry for one node; also used to rank things that only have a name (commands). */
 export function indexNode(meta: NodeMetadata): IndexedNode {
   const name = meta.display_name.toLowerCase();
+  // Offsets are taken on the display name so they also index the lower-cased
+  // copy; a name whose length changes when lower-cased gets no word starts
+  // beyond the first, which only costs it stage 2 matches.
+  const wordStarts = name.length === meta.display_name.length ? wordStartOffsets(meta.display_name) : [0];
   const aliases = (meta.search_aliases ?? [])
     .map(alias => normalizeQuery(String(alias)))
     .filter(alias => alias && !SHARED_ALIASES.has(alias));
   const category = meta.category ?? '';
+  const details = [meta.description ?? '', category, category.replace(/_/g, ' '), ...(meta.requires_external_tools ?? [])]
+    .join('\n').toLowerCase();
+  const id = meta.id.toLowerCase();
   return {
     meta,
     name,
-    // Offsets are taken on the display name so they also index the lower-cased
-    // copy; a name whose length changes when lower-cased gets no word starts
-    // beyond the first, which only costs it stage 2 matches.
-    wordStarts: name.length === meta.display_name.length ? wordStartOffsets(meta.display_name) : [0],
-    id: meta.id.toLowerCase(),
+    wordStarts,
+    nameWords: wordStarts.map((start, index) => splitWords(name.slice(start, wordStarts[index + 1]))[0] ?? ''),
+    id,
     aliases,
     aliasWords: [...new Set(aliases.flatMap(splitWords))],
+    nameWordSet: wordSet(name),
+    idWordSet: wordSet(id),
+    categoryNames: categoryNames(category),
     deprecated: isDeprecated(meta),
-    details: [meta.description ?? '', category, category.replace(/_/g, ' '), ...(meta.requires_external_tools ?? [])]
-      .join('\n').toLowerCase(),
+    details,
+    text: [name, id, ...aliases, details].join('\n'),
   };
 }
 
@@ -110,6 +140,7 @@ export function getNodeIndex(objectInfo: ObjectInfo): NodeIndex {
     fuzzy: () => {
       // Names, ids and aliases only: a fuzzy hit in a long description is noise.
       // Without ignoreLocation, a match must sit near the start of the field.
+      // Two swapped letters cost two edits here; search handles them itself.
       fuse ??= new Fuse(nodes, {
         includeScore: true,
         includeMatches: true,

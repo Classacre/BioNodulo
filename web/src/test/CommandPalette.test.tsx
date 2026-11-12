@@ -155,6 +155,49 @@ describe('CommandPalette', () => {
     expect(names[0]).not.toMatch(/^Add /);
   });
 
+  describe('runs the command a word of whose title the query starts, though a node name starts with it', () => {
+    const collisions: ObjectInfo = Object.fromEntries([
+      ['minimap2_align', 'Minimap2 Align'],
+      ['gridss', 'GRIDSS SV Caller'],
+      ['ai_embedding', 'AI Embedding'],
+      ['tabix_index', 'Tabix Index'],
+      ['select_from_list', 'Select From List'],
+      ['workflow_trigger', 'Workflow Trigger'],
+      ['csvtk_rename', 'csvtk rename'],
+    ].map(([id, display_name]) => [id, { id, display_name, category: 'utils', description: '' } as NodeMetadata]));
+
+    it.each([
+      ['minimap', 'Toggle minimap'],
+      ['grid', 'Toggle snap-to-grid'],
+      ['ai', 'Open AI workflow builder'],
+      ['tab', 'New workflow tab'],
+      ['select', 'Run selected nodes'],
+      ['workflow', 'Run workflow'],
+      ['rename', 'Suggest workflow name'],
+    ])('"%s"', (query, command) => {
+      open({ services: { nodeCatalog: () => collisions } });
+
+      search(query);
+
+      const names = optionNames();
+      expect(names[0]).not.toMatch(/^Add /);
+      expect(names).toContain(command);
+      expect(names.some(name => name.startsWith('Add '))).toBe(true);
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(commands.services.addNode).not.toHaveBeenCalled();
+    });
+
+    it('still lists the node first when the query is its whole name', () => {
+      open({ services: { nodeCatalog: () => collisions } });
+
+      search('tabix index');
+
+      expect(optionNames()[0]).toBe('Add Tabix Index');
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(commands.services.addNode).toHaveBeenCalledExactlyOnceWith(collisions.tabix_index);
+    });
+  });
+
   it('finds every theme palette by the word "theme"', async () => {
     const { listPalettes } = await import('../state/palettes');
     open();

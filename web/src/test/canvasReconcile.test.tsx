@@ -283,6 +283,51 @@ describe('canvas culling', () => {
     expect(view.container.querySelectorAll('.react-flow__node')).toHaveLength(80);
     expect(nodeElement(view.container, 'n79')).not.toBeNull();
   });
+
+  async function openLogsOfN0(count: number) {
+    const canvasRef = createRef<WorkflowCanvasRef>();
+    const view = render(canvas({ nodes: [], canvasRef }));
+    const nodes = grid(count);
+    view.rerender(canvas({ nodes, canvasRef }));
+    await measured(nodes.map(candidate => candidate.id));
+    act(() => canvasRef.current?.setViewport({ x: 0, y: 0, scale: 1 }));
+    fireEvent.contextMenu(nodeElement(view.container, 'n0')!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'View logs' }));
+    const popover = await screen.findByRole('dialog', { name: 'Node logs' });
+    return { view, canvasRef, nodes, popover };
+  }
+
+  it('keeps the node log open beside its node when the node is panned out of view on a culled level', async () => {
+    // The pane and the canvas host are 500 x 500 at the window's top left.
+    const pane = new DOMRect(0, 0, 500, 500);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.matches('.react-flow, .workflow-canvas-host') ? pane : new DOMRect();
+    });
+    try {
+      const { view, canvasRef, popover } = await openLogsOfN0(100);
+      // Too narrow beside n0, so the log opens under it: 10 px below its 90 px.
+      expect(popover.style.top).toBe('100px');
+
+      // n0 (0..220 x 0..90) ends up just off the top left of the pane.
+      act(() => canvasRef.current?.setViewport({ x: -300, y: -100, scale: 1 }));
+      await waitFor(() => expect(nodeElement(view.container, 'n0')).toBeNull());
+
+      const after = screen.getByRole('dialog', { name: 'Node logs' });
+      expect(after).toBe(popover);
+      // Re-anchored: beside the node, held at the pane's top left corner.
+      expect([after.style.left, after.style.top]).toEqual(['12px', '12px']);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('closes the node log when its node is deleted', async () => {
+    const { view, nodes } = await openLogsOfN0(100);
+
+    view.rerender(canvas({ nodes: nodes.filter(candidate => candidate.id !== 'n0') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Node logs' })).toBeNull());
+  });
 });
 
 describe('helper lines', () => {

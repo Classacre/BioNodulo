@@ -25,6 +25,7 @@ import {
   SelectionMode,
   applyNodeChanges,
   applyEdgeChanges,
+  getViewportForBounds,
   useReactFlow,
   useStoreApi,
   useKeyPress,
@@ -36,6 +37,7 @@ import {
   type Connection,
   type OnSelectionChangeParams,
   type FitViewOptions,
+  type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useAtomValue, useSetAtom } from 'jotai';
@@ -104,9 +106,6 @@ const EDGE_TYPES = { bio: BioEdge };
 const DELETE_KEYS = ['Backspace', 'Delete'];
 const MULTISELECT_KEYS = ['Shift', 'Meta', 'Control'];
 const PAN_ON_DRAG = [1, 2];
-// The fit a populated workflow gets when the canvas mounts: no animation, so
-// the first paint already shows the whole graph.
-const MOUNT_FIT_OPTIONS = { padding: FIT_ALL.padding, maxZoom: FIT_ALL.maxZoom };
 const PRO_OPTIONS = { hideAttribution: true };
 const DEFAULT_EDGE_OPTIONS = { type: 'bio' };
 // Above this many nodes at the current level React Flow mounts only the nodes
@@ -202,6 +201,17 @@ interface WorkflowCanvasProps {
   onAddComment?: (content: string, nodeId: string | null, parentId: string | null) => void;
   onResolveComment?: (id: string) => void;
   onDeleteComment?: (id: string) => void;
+  /** Where the user left a workflow's root level last time, applied when the canvas switches to it. */
+  savedViewport?: (workflowId: string) => { x: number; y: number; scale: number } | null;
+  /** The canvas leaves a workflow's root level for another workflow: this is where the user left it. */
+  onLeaveWorkflow?: (workflowId: string, viewport: { x: number; y: number; scale: number }) => void;
+}
+
+/** A request to frame a workflow once its nodes are measured; see requestFrame below. */
+interface FrameRequest {
+  workflowId: string | null;
+  /** The nodes the tab showed when the request was made: a frame waits until they are replaced. */
+  staleNodes: WorkflowNode[] | null;
 }
 
 // WorkflowNode -> GraphNode: resolve metadata, geometry, ports, colour.
@@ -310,6 +320,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   onAddComment,
   onResolveComment,
   onDeleteComment,
+  savedViewport,
+  onLeaveWorkflow,
 }, ref) {
   const { t, i18n } = useTranslation();
   const tRef = useRef(t); tRef.current = t;
@@ -398,8 +410,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }, [workflowId, derived.path.length, navPath.length, jumpToDepth]);
 
   const nodesRef = useRef(viewNodes); nodesRef.current = viewNodes;
-  // Decided once: React Flow re-queues its mount fit whenever this prop changes.
-  const [fitOnMount] = useState(() => shouldFitOnOpen(viewNodes.length));
+  const workflowIdRef = useRef(workflowId ?? null); workflowIdRef.current = workflowId ?? null;
   const edgesRef = useRef(viewEdges); edgesRef.current = viewEdges;
   const pathRef = useRef(derived.path); pathRef.current = derived.path;
   const isDraggingRef = useRef(false);
@@ -430,6 +441,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }, [onNodesChange, onEdgesChange]);
 
   const [rfNodes, setRfNodes] = useState<RFNode[]>([]);
+  const rfNodesRef = useRef(rfNodes); rfNodesRef.current = rfNodes;
   const [helperLines, setHelperLines] = useState<{ horizontal?: number; vertical?: number }>({});
   // Reactive selection (for the multi-select toolbar); the ref mirror stays for
   // callbacks that need the latest value without re-binding.
@@ -1199,13 +1211,99 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }), [canRunNodes, emitNodes, emitEdges, emitView, onPushHistory]);
 
   // ---- Imperative ref API used across App ----
+  // The part of the canvas a fit may use: docked side panels, the banners at
+  // the top and the toast island at the bottom sit over the canvas, so a
+  // frame keeps clear of them. `ratio` is React Flow's padding share, added to
+  // each side on top of what covers it.
+  const framePadding = useCallback((ratio: number) => {
+    const host = hostRef.current;
+    const box = host?.getBoundingClientRect();
+    const style = host ? getComputedStyle(host) : null;
+    const inset = (name: string) => {
+      const value = parseFloat(style?.getPropertyValue(name) ?? '');
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+    const width = box?.width || window.innerWidth;
+    const height = box?.height || window.innerHeight;
+    const share = (size: number) => Math.floor((size - size / (1 + ratio)) * 0.5);
+    const clearance = (selector: string, edge: 'top' | 'bottom') => {
+      const element = document.querySelector(selector)?.getBoundingClientRect();
+      if (!box || !element || element.height <= 0) return 0;
+      return (edge === 'top' ? Math.max(0, element.bottom - box.top) : Math.max(0, box.bottom - element.top)) + 12;
+    };
+    return {
+      top: `${Math.max(share(height), clearance('.banner-stack', 'top'))}px`,
+      bottom: `${Math.max(share(height), clearance('.island', 'bottom'))}px`,
+      left: `${share(width) + inset('--left-panel-inset')}px`,
+      right: `${share(width) + inset('--right-panel-inset')}px`,
+    } as const;
+  }, []);
   // React Flow queues a fit requested while no node is measured and runs it
   // when the first node appears, so a fit on an empty level is dropped here
   // instead of turning into a zoom jump on the next "add node".
   const fitView = useCallback((options?: FitViewOptions) => {
     if (nodesRef.current.length === 0) return;
-    rf.fitView({ ...FIT_ALL, ...options, maxZoom: Math.min(options?.maxZoom ?? FIT_ALL.maxZoom, FIT_ALL.maxZoom) });
-  }, [rf]);
+    rf.fitView({
+      ...FIT_ALL,
+      padding: framePadding(FIT_ALL.padding),
+      ...options,
+      maxZoom: Math.min(options?.maxZoom ?? FIT_ALL.maxZoom, FIT_ALL.maxZoom),
+    });
+  }, [rf, framePadding]);
+
+  // Framing a workflow that was opened into a tab. A request names the
+  // workflow and waits until the canvas shows its nodes, measured: the open
+  // paths (import, template, a run's workflow, a followed collaborator, a tab
+  // switch) ask before the new nodes exist, and a fit then would frame the
+  // tab that was open before, or nothing. One request at a time; a camera
+  // set on purpose (a saved one, a followed collaborator's) or a pan by the
+  // user drops it, and an empty workflow is never fitted.
+  const frameRequestRef = useRef<FrameRequest | null>(null);
+  const tryFrame = useCallback(() => {
+    const request = frameRequestRef.current;
+    if (!request || request.workflowId !== workflowIdRef.current) return;
+    if (request.staleNodes && rootRef.current.nodes === request.staleNodes) return;
+    if (nodesRef.current.length === 0) {
+      frameRequestRef.current = null;
+      return;
+    }
+    // Ready when every node of the level has a React Flow node built from it,
+    // that node is the one in React Flow's store, and it has been measured.
+    const state = store.getState();
+    const built = new Map(rfNodesRef.current.map(node => [node.id, node]));
+    const shown: string[] = [];
+    for (const wn of nodesRef.current) {
+      const node = built.get(wn.id);
+      if (!node || nodeSources.get(node.data)?.wn !== wn) return;
+      const internal = state.nodeLookup.get(wn.id);
+      if (!internal || internal.internals.userNode !== node) return;
+      if (internal.hidden) continue;
+      if (!internal.measured.width || !internal.measured.height) return;
+      shown.push(wn.id);
+    }
+    frameRequestRef.current = null;
+    if (shown.length === 0) return;
+    const viewport = getViewportForBounds(
+      rf.getNodesBounds(shown), state.width, state.height, state.minZoom,
+      Math.min(state.maxZoom, FIT_ALL.maxZoom), framePadding(FIT_ALL.padding),
+    );
+    void rf.setViewport(viewport);
+  }, [rf, store, framePadding]);
+  const requestFrame = useCallback((request: FrameRequest) => {
+    frameRequestRef.current = request;
+    tryFrame();
+  }, [tryFrame]);
+  const frameWorkflow = useCallback((id: string) => {
+    requestFrame({ workflowId: id, staleNodes: rootRef.current.nodes });
+  }, [requestFrame]);
+  // React Flow measures nodes in its store; a request is retried on every
+  // store change and after every render until it lands.
+  useEffect(() => store.subscribe(() => { if (frameRequestRef.current) tryFrame(); }), [store, tryFrame]);
+  useEffect(() => { if (frameRequestRef.current) tryFrame(); });
+  const dropFrameOnUserMove = useCallback((event: MouseEvent | TouchEvent | null) => {
+    if (event) frameRequestRef.current = null;
+  }, []);
+
   // Select the node as well as frame it, so the node a message points at is
   // the one the toolbar and the keyboard act on. The frame leaves out the
   // docked side panels and the toast island, which sit over the canvas.
@@ -1219,31 +1317,11 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       : ns.map(node => (node.selected ?? false) === (node.id === nodeId)
         ? node
         : { ...node, selected: node.id === nodeId }));
-    const host = hostRef.current;
-    const box = host?.getBoundingClientRect();
-    const style = host ? getComputedStyle(host) : null;
-    const inset = (name: string) => {
-      const value = parseFloat(style?.getPropertyValue(name) ?? '');
-      return Number.isFinite(value) && value > 0 ? value : 0;
-    };
-    const width = box?.width || window.innerWidth;
-    const height = box?.height || window.innerHeight;
-    // The same share of the canvas React Flow gives FIT_NODE.padding.
-    const share = (size: number) => Math.floor((size - size / (1 + FIT_NODE.padding)) * 0.5);
-    const island = document.querySelector('.island')?.getBoundingClientRect();
-    const islandClearance = box && island && island.height > 0 ? Math.max(0, box.bottom - island.top) + 12 : 0;
-    rf.fitView({
-      ...FIT_NODE,
-      nodes: [{ id: nodeId }],
-      padding: {
-        top: `${share(height)}px`,
-        bottom: `${Math.max(share(height), islandClearance)}px`,
-        left: `${share(width) + inset('--left-panel-inset')}px`,
-        right: `${share(width) + inset('--right-panel-inset')}px`,
-      },
-    });
-  }, [rf]);
+    frameRequestRef.current = null;
+    rf.fitView({ ...FIT_NODE, nodes: [{ id: nodeId }], padding: framePadding(FIT_NODE.padding) });
+  }, [rf, framePadding]);
   const setViewport = useCallback((vp: { x: number; y: number; scale: number }) => {
+    frameRequestRef.current = null;
     rf.setViewport({ x: vp.x, y: vp.y, zoom: vp.scale });
   }, [rf]);
   const getViewport = useCallback(() => {
@@ -1427,27 +1505,41 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     jumpToNavDepth(pathRef.current.length - 1);
   }, [menu, jumpToNavDepth]);
 
-  // Restore the per-level viewport after the path or the workflow changes
-  // (cached position when returning, a fit on first entry, 100 % at the origin
-  // for an empty workflow such as a new tab).
-  const lastNavKeyRef = useRef<string | null>(null);
+  // The camera when the canvas opens, and after the path or the workflow
+  // changes: a workflow left at its root level and opened again gets the
+  // camera the user left it at; a level visited before gets its cached
+  // camera; otherwise a level with nodes is framed once they are measured,
+  // and an empty one (a new tab) opens at 100 % at the origin. A frame asked
+  // for this workflow by whoever opened it (an import) wins over a saved
+  // camera.
+  const lastNavRef = useRef<{ key: string; workflowId: string | null; path: string[] } | null>(null);
+  const savedViewportRef = useRef(savedViewport); savedViewportRef.current = savedViewport;
+  const onLeaveWorkflowRef = useRef(onLeaveWorkflow); onLeaveWorkflowRef.current = onLeaveWorkflow;
   useEffect(() => {
-    const key = `${workflowId ?? ''}::${derived.path.join('.')}`;
-    if (lastNavKeyRef.current === null) {
-      lastNavKeyRef.current = key;
-      return;
+    const id = workflowId ?? null;
+    const key = `${id ?? ''}::${derived.path.join('.')}`;
+    const last = lastNavRef.current;
+    if (last?.key === key) return;
+    lastNavRef.current = { key, workflowId: id, path: derived.path };
+    const leftWorkflow = last !== null && last.workflowId !== id;
+    if (leftWorkflow && last.workflowId && last.path.length === 0) {
+      const { x, y, zoom } = rf.getViewport();
+      onLeaveWorkflowRef.current?.(last.workflowId, { x, y, scale: zoom });
     }
-    if (key === lastNavKeyRef.current) return;
-    lastNavKeyRef.current = key;
-    const cached = readCachedViewport(workflowId ?? null, derived.path);
-    if (cached) {
-      rf.setViewport({ x: cached.x, y: cached.y, zoom: cached.zoom });
+    if (frameRequestRef.current?.workflowId === id && frameRequestRef.current.staleNodes) return;
+    const saved = leftWorkflow && id && derived.path.length === 0 ? savedViewportRef.current?.(id) : null;
+    const cached = last === null ? null : readCachedViewport(id, derived.path);
+    const camera: Viewport | null = saved ? { x: saved.x, y: saved.y, zoom: saved.scale } : cached;
+    if (camera) {
+      frameRequestRef.current = null;
+      void rf.setViewport(camera);
     } else if (shouldFitOnOpen(nodesRef.current.length)) {
-      rf.fitView(FIT_ALL);
-    } else {
-      rf.setViewport(DEFAULT_VIEWPORT);
+      requestFrame({ workflowId: id, staleNodes: null });
+    } else if (last !== null) {
+      frameRequestRef.current = null;
+      void rf.setViewport(DEFAULT_VIEWPORT);
     }
-  }, [derived.path, workflowId, rf]);
+  }, [derived.path, workflowId, rf, requestFrame]);
 
   const onNodeDoubleClick = useCallback((_e: React.MouseEvent, node: RFNode) => {
     enterSubgraphNode(node.id);
@@ -1489,8 +1581,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }, [emitRoot, onPushHistory]);
 
   useImperativeHandle(ref, () => ({
-    fitView, focusNode, setViewport, getViewport, getSelectedNodeIds, executeSelected, screenToFlowPosition, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout,
-  }), [fitView, focusNode, setViewport, getViewport, getSelectedNodeIds, executeSelected, screenToFlowPosition, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout]);
+    fitView, frameWorkflow, focusNode, setViewport, getViewport, getSelectedNodeIds, executeSelected, screenToFlowPosition, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout,
+  }), [fitView, frameWorkflow, focusNode, setViewport, getViewport, getSelectedNodeIds, executeSelected, screenToFlowPosition, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout]);
 
   // Build the right-click menu items lazily from the current target. Node items
   // toggle ui flags / collapse / comments; pane items act on the whole canvas.
@@ -1640,8 +1732,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         zoomOnScroll={!panOnScroll}
         zoomOnDoubleClick={zoomOnDoubleClick}
         onlyRenderVisibleElements={viewNodes.length > CULL_NODE_THRESHOLD}
-        fitView={fitOnMount}
-        fitViewOptions={MOUNT_FIT_OPTIONS}
+        onMoveStart={dropFrameOnUserMove}
         defaultViewport={DEFAULT_VIEWPORT}
         minZoom={0.1}
         maxZoom={4}

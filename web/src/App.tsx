@@ -744,11 +744,11 @@ export default function App() {
   useEffect(() => { activeWorkflowRef.current = activeWorkflow; }, [activeWorkflow]);
   useEffect(() => { updateWorkflowRef.current = updateWorkflow; }, [updateWorkflow]);
 
-  // A shared workflow that fills an empty tab is framed once its nodes have
-  // rendered; the canvas leaves an empty tab at 100 % and never fits on a
+  // A shared workflow that fills an empty tab is framed once its nodes are
+  // measured; the canvas leaves an empty tab at 100 % and never fits on a
   // local first node.
   const frameRemoteFill = useCallback(() => {
-    requestAnimationFrame(() => requestAnimationFrame(() => canvasRef.current?.fitView()));
+    canvasRef.current?.frameWorkflow(activeWorkflowRef.current.id);
   }, []);
   useCollabDocSync({
     doc: collabDoc,
@@ -1177,9 +1177,7 @@ export default function App() {
         setWorkflow(activeIndex, () => snapshotWorkflow);
       }
       if (snapshotWorkflow) {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => canvasRef.current?.fitView());
-        });
+        canvasRef.current?.frameWorkflow(presence.workflow_id);
       }
       const targetAwareness = collabActiveUsers.find(candidate => (
         candidate.user.sessionId === presence.session_id || candidate.user.id === presence.user_id
@@ -2374,49 +2372,13 @@ export default function App() {
     onInserted: revealInsertedSnippet,
   });
 
-  // Restore the saved viewport whenever the user switches workflow tabs.
-  const prevActiveIndexRef = useRef(activeIndex);
-  const workflowsRef = useRef(workflows);
-  useEffect(() => { workflowsRef.current = workflows; }, [workflows]);
-  useEffect(() => {
-    // Runs ONLY on a tab switch (activeIndex change). It must NOT depend on
-    // `workflows` — that changes on every node drag/edit, which would re-run this
-    // and snap the camera (setViewport/fitView) mid-interaction. Read the latest
-    // workflows via ref instead.
-    const prev = prevActiveIndexRef.current;
-    if (prev === activeIndex) return;
-    const wfs = workflowsRef.current;
-    // Save the outgoing tab's viewport.
-    const prevId = wfs[prev]?.id;
-    if (prevId) {
-      const vp = canvasRef.current?.getViewport?.();
-      if (vp) {
-        viewportByWorkflowRef.current[prevId] = vp;
-        persistViewportStore();
-      }
-    }
-    prevActiveIndexRef.current = activeIndex;
-    // Restore the incoming tab's viewport, if any. Wait two RAFs so the
-    // canvas has finished laying out the new workflow's nodes before we set
-    // the viewport — otherwise fitView from elsewhere could clobber us.
-    const incomingId = wfs[activeIndex]?.id;
-    if (incomingId) {
-      const saved = viewportByWorkflowRef.current[incomingId];
-      const incomingHasNodes = (wfs[activeIndex]?.nodes?.length ?? 0) > 0;
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (saved) {
-            canvasRef.current?.setViewport(saved);
-          } else if (incomingHasNodes) {
-            // No stored viewport (first open of a workflow this session): fit to
-            // the nodes rather than leaving the canvas at the origin, where a
-            // workflow saved far from (0,0) would render blank until a manual fit.
-            canvasRef.current?.fitView();
-          }
-        });
-      });
-    }
-  }, [activeIndex, persistViewportStore]);
+  // The camera each tab was left at, for the canvas to restore when the tab
+  // is opened again.
+  const savedViewport = useCallback((workflowId: string) => viewportByWorkflowRef.current[workflowId] ?? null, []);
+  const rememberViewport = useCallback((workflowId: string, viewport: { x: number; y: number; scale: number }) => {
+    viewportByWorkflowRef.current[workflowId] = viewport;
+    persistViewportStore();
+  }, [persistViewportStore]);
 
   const handleCancelRun = useMemo(() => createCancelRunHandler({ consoleActionCopy, updateRun }), [consoleActionCopy, updateRun]);
 
@@ -2481,10 +2443,7 @@ export default function App() {
       thumbnailUrl: (template as { thumbnail_url?: string }).thumbnail_url || renderRecentThumbnail(wf),
       nodeCount: wf.nodes?.length ?? 0,
     }, browserStorageScope);
-    // Auto-fit view after nodes render
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => canvasRef.current?.fitView());
-    });
+    canvasRef.current?.frameWorkflow(openedId);
     // Resolve is auto-triggered by the activeWorkflow useEffect
     return true;
   }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, confirmTemplateReplace, editorMode, publishCollabWorkflowSnapshot, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
@@ -2512,10 +2471,7 @@ export default function App() {
       thumbnailUrl: renderRecentThumbnail(wf),
       nodeCount: wf.nodes?.length ?? 0,
     }, browserStorageScope);
-    // Auto-fit view after nodes render
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => canvasRef.current?.fitView());
-    });
+    canvasRef.current?.frameWorkflow(openedId);
     // Resolve is auto-triggered by the activeWorkflow useEffect
   }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, publishCollabWorkflowSnapshot, t, updateWorkflow, browserStorageScope, browserStorageOwnership]);
 
@@ -3142,6 +3098,8 @@ export default function App() {
           onAddComment={handleAddComment}
           onResolveComment={handleResolveComment}
           onDeleteComment={handleDeleteComment}
+          savedViewport={savedViewport}
+          onLeaveWorkflow={rememberViewport}
         />
         </ErrorBoundary>
 
