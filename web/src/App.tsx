@@ -90,6 +90,7 @@ import { promptWorkflowRunParameters } from './utils/workflowParameters';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
 import { createCloudRunPoller } from './features/runs/pollCloudRun';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
+import { oneSubmissionAtATime } from './features/runs/oneSubmissionAtATime';
 import {
   createCancelRunHandler,
   createClearHistoryHandler,
@@ -1890,7 +1891,15 @@ export default function App() {
     return { artifacts: artifactKeys };
   }, [objectInfo, t, editorMode]);
 
-  const handleRun = useCallback(async () => {
+  // One run submission at a time from Run and Run selected, also for two key
+  // presses within one render.
+  const runSubmissionInFlight = useRef(false);
+  // The local runs this editor submitted through Run, with the workflow each
+  // ran: instant queue mode repeats only those.
+  const submittedRunWorkflows = useRef(new Map<string, string>());
+  const submittedWorkflowOf = useCallback((runId: string) => submittedRunWorkflows.current.get(runId), []);
+
+  const runActiveWorkflow = useCallback(async () => {
     setIsRunning(true);
     // On Windows this run happens inside the private WSL2 distribution. Local
     // is the default there, so this only points out that the cloud exists --
@@ -2061,6 +2070,7 @@ export default function App() {
           cloudRuns += 1;
           continue;
         }
+        submittedRunWorkflows.current.set(result.run_id, activeWorkflow.id);
         addRun({
           run_id: result.run_id,
           status: 'pending',
@@ -2126,6 +2136,7 @@ export default function App() {
     }
     setIsRunning(false);
   }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, setConsoleVisible, setRailTab, t, getBool, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
+  const handleRun = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runActiveWorkflow), [runActiveWorkflow]);
 
   const handleBatchSheetSubmit = useCallback(async (runs: SampleSheetRun[]) => {
     if (runs.length === 0) return;
@@ -2253,7 +2264,7 @@ export default function App() {
     }
   }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addRun, pollCloudRun, setConsoleVisible, setRailTab, setRunsDrawerOpen, setIsRunning, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
 
-  const handleRunSelected = useCallback(async (nodeIds: string[]) => {
+  const runSelectedNodes = useCallback(async (nodeIds: string[]) => {
     if (nodeIds.length === 0) return;
     setIsRunning(true);
     try {
@@ -2321,6 +2332,7 @@ export default function App() {
     }
     setIsRunning(false);
   }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, validate, setRailTab, t]);
+  const handleRunSelected = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runSelectedNodes), [runSelectedNodes]);
 
   const handleSaveSnippet = useCallback(async () => {
     if (browserStorageScope.mode === 'blocked') return;
@@ -2641,6 +2653,8 @@ export default function App() {
       isDesktop: isDesktopApp(),
       signedIn,
       focusMode,
+      isRunning,
+      readOnlyViewer: collabViewerReadOnly,
       activeWorkflowId: activeWorkflow.id ?? null,
       get hasSelection() { return (canvasRef.current?.getSelectedNodeIds().length ?? 0) > 0; },
       get canvas() { return canvasRef.current; },
@@ -2718,6 +2732,8 @@ export default function App() {
     isRunning,
     activeNodes: activeWorkflow.nodes,
     latestRun,
+    activeWorkflowId: activeWorkflow.id,
+    submittedWorkflowOf,
     triggerRun: handleRun,
   });
 
