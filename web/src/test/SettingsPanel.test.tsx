@@ -337,6 +337,30 @@ describe('SettingsPanel generated rows', () => {
     await waitFor(() => expect(settingsPosts()).toEqual([{ 'bionodulo.llm.model': 'gpt-5' }]));
   });
 
+  it('drops a field draft on Escape and keeps the dialog open until the next Escape', async () => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+    const { getSetting, REMOTE_WRITE_DELAY_MS } = await import('../settings/store');
+    const onClose = vi.fn();
+
+    render(<SettingsPanel onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: 'AI Assistant' }));
+    const model = screen.getByRole('textbox', { name: 'Model' });
+
+    fireEvent.change(model, { target: { value: 'gpt-5' } });
+    fireEvent.keyDown(model, { key: 'Escape' });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(model).toHaveValue('gpt-4.1-mini');
+    fireEvent.blur(model);
+    expect(getSetting('bionodulo.llm.model')).toBe('gpt-4.1-mini');
+    // Past the write batch: nothing was sent.
+    await new Promise(resolve => setTimeout(resolve, REMOTE_WRITE_DELAY_MS + 50));
+    expect(settingsPosts()).toEqual([]);
+
+    fireEvent.keyDown(model, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a number when its field is emptied and clamps one out of range', async () => {
     const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
     const { getSetting } = await import('../settings/store');

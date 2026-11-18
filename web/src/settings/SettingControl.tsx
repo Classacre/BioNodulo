@@ -63,13 +63,17 @@ function useDraft(commit: (text: string) => void) {
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') apply();
-    else if (event.key === 'Escape' && draft !== null) {
+  };
+  // Capture phase: the dialog's own Escape listener sits on an ancestor and
+  // would close the dialog before a bubbling handler here ever ran.
+  const onKeyDownCapture = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape' && draft !== null) {
       // Revert this field only; the dialog stays open.
       event.stopPropagation();
       setDraft(null);
     }
   };
-  return { draft, setDraft, apply, onKeyDown };
+  return { draft, setDraft, apply, onKeyDown, onKeyDownCapture };
 }
 
 function NumberControl({ row: entry }: { row: RowOfType<'number'> }) {
@@ -79,7 +83,7 @@ function NumberControl({ row: entry }: { row: RowOfType<'number'> }) {
   const scale = row.displayScale ?? 1;
   const shown = Math.round((value / scale) * 1000) / 1000;
   const store = (displayed: number) => setValue(clamp(displayed, row.min, row.max) * scale);
-  const { draft, setDraft, apply, onKeyDown } = useDraft(text => {
+  const { draft, setDraft, apply, onKeyDown, onKeyDownCapture } = useDraft(text => {
     const parsed = text.trim() === '' ? NaN : Number(text);
     // An emptied or unreadable field keeps the stored value.
     if (Number.isFinite(parsed)) store(parsed);
@@ -108,6 +112,7 @@ function NumberControl({ row: entry }: { row: RowOfType<'number'> }) {
       onChange={event => setDraft(event.target.value)}
       onBlur={apply}
       onKeyDown={onKeyDown}
+      onKeyDownCapture={onKeyDownCapture}
       {...labelling(row)}
     />
   );
@@ -117,7 +122,7 @@ function StringControl({ row: entry }: { row: RowOfType<'string'> }) {
   const { t } = useTranslation();
   const [value, setValue] = useSetting(entry.key);
   const row: SettingRowDefinition & StringSetting = entry;
-  const { draft, setDraft, apply, onKeyDown } = useDraft(setValue);
+  const { draft, setDraft, apply, onKeyDown, onKeyDownCapture } = useDraft(setValue);
   return (
     <input
       type="text"
@@ -127,6 +132,7 @@ function StringControl({ row: entry }: { row: RowOfType<'string'> }) {
       onChange={event => setDraft(event.target.value)}
       onBlur={apply}
       onKeyDown={onKeyDown}
+      onKeyDownCapture={onKeyDownCapture}
       {...labelling(row)}
     />
   );
@@ -153,7 +159,7 @@ function SecretControl({ row }: { row: RowOfType<'secret'> }) {
   const { t } = useTranslation();
   const [status, setSecret] = useSetting(row.key);
   const isSet = status !== '';
-  const { draft, setDraft, apply, onKeyDown } = useDraft(text => {
+  const { draft, setDraft, apply, onKeyDown, onKeyDownCapture } = useDraft(text => {
     if (text.trim()) setSecret(text.trim());
   });
   return (
@@ -170,6 +176,7 @@ function SecretControl({ row }: { row: RowOfType<'secret'> }) {
         onChange={event => setDraft(event.target.value)}
         onBlur={apply}
         onKeyDown={onKeyDown}
+        onKeyDownCapture={onKeyDownCapture}
         {...labelling(row)}
       />
       {isSet && (
