@@ -5,7 +5,8 @@
 
 .run-split-main {
   position: relative;
-  min-width: 64px;
+  /* Wide enough for both Run and Stop, so the controls beside it do not jump. */
+  min-width: 70px;
 }
 
 /* Stop: the same place as Run, outlined in the danger colour so a click there
