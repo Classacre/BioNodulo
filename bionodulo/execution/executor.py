@@ -14,8 +14,10 @@ It runs independent nodes in parallel in dependency order and handles:
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import copy
 import dis
+import functools
 import gzip
 import hashlib
 import json
@@ -31,9 +33,9 @@ import weakref
 from collections import deque
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable, TypeVar, cast
 
-from bionodulo.core.credentials import merge_api_secrets, redact_tree
+from bionodulo.core.credentials import merge_api_secrets, redact_secret_text, redact_tree
 from bionodulo.environments.manifest import (
     get_env_dir,
     get_environment_plan_id,
@@ -51,7 +53,7 @@ from bionodulo.execution.errors import (
 )
 from bionodulo.execution.subprocess_runner import CommandCancelledError, run_subprocess
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
-from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
+from bionodulo.workflow.ui_nodes import bypass_assignment, bypass_ports, is_ui_only, node_flag
 
 logger = logging.getLogger(__name__)
 
@@ -60,44 +62,72 @@ PREVIEWABLE_EXTENSIONS = frozenset({
 })
 
 # Bounds of the per-node output summary kept in run_metadata.json, which must
-# stay small enough to read back for every run in the history.
+# stay small enough to read back for every run in the history. A summary is a
+# hint of what a node produced, not a copy of it, so a string is cut short.
+# Only the start of a long string is searched for secrets before the cut.
 OUTPUT_SUMMARY_MAX_KEYS = 12
-OUTPUT_SUMMARY_MAX_CHARS = 2000
+OUTPUT_SUMMARY_MAX_CHARS = 200
+OUTPUT_SUMMARY_SCAN_CHARS = 2000
 
-# Both caches hold their keys (a node class, a run function) weakly so node
-# classes defined at runtime (tests, custom nodes) can still be collected. An
-# INPUT_TYPES entry also remembers the function it came from, so replacing
-# that method on a class invalidates the entry.
-_INPUT_TYPES_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, dict[str, Any]]] = weakref.WeakKeyDictionary()
+# Holds its keys (run functions) weakly so node classes defined at runtime
+# (tests, custom nodes) can still be collected.
 _RUN_AWAITS_CACHE: weakref.WeakKeyDictionary[Any, bool] = weakref.WeakKeyDictionary()
+
+# INPUT_TYPES() results of the run in progress, by node class. A default may
+# be computed when INPUT_TYPES is called (the newest model in a folder, a
+# setting), so a result is kept for one run only and the next run asks again.
+_RUN_INPUT_TYPES: contextvars.ContextVar[dict[Any, dict[str, Any] | None] | None] = contextvars.ContextVar(
+    "bionodulo_run_input_types", default=None
+)
+
+_Run = TypeVar("_Run", bound=Callable[..., Awaitable[Any]])
+
+
+def _input_types_once_per_run(method: _Run) -> _Run:
+    """Make ``_input_types`` evaluate each class once for the whole call.
+
+    A nested call (a subgraph's inner execution) shares the outer run's
+    results. Tasks and worker threads started inside the call see them too,
+    because both copy the context they are started from.
+    """
+
+    @functools.wraps(method)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        if _RUN_INPUT_TYPES.get() is not None:
+            return await method(*args, **kwargs)
+        token = _RUN_INPUT_TYPES.set({})
+        try:
+            return await method(*args, **kwargs)
+        finally:
+            _RUN_INPUT_TYPES.reset(token)
+
+    return cast(_Run, wrapper)
 
 
 def _input_types(node_class: Any) -> dict[str, Any] | None:
-    """Return ``node_class.INPUT_TYPES()``, evaluated once per class.
+    """Return ``node_class.INPUT_TYPES()``, evaluated once per class per run.
 
-    ``None`` when the class has no ``INPUT_TYPES`` or it fails. Callers must
-    not modify the returned mapping: it is shared by every later call.
+    ``None`` when the class has no ``INPUT_TYPES`` or it fails. Outside a run
+    every call evaluates it. Callers must not modify the returned mapping: it
+    is shared by every later call of the same run.
     """
     method = getattr(node_class, "INPUT_TYPES", None) if node_class is not None else None
     if method is None:
         return None
-    function = getattr(method, "__func__", method)
+    evaluated = _RUN_INPUT_TYPES.get()
     try:
-        cached = _INPUT_TYPES_CACHE.get(node_class)
+        if evaluated is not None and node_class in evaluated:
+            return evaluated[node_class]
     except TypeError:
-        cached = None
-    if cached is not None and cached[0] is function:
-        return cached[1]
+        evaluated = None
     try:
         spec = method()
     except Exception:
-        return None
+        spec = None
     if not isinstance(spec, dict):
-        return None
-    try:
-        _INPUT_TYPES_CACHE[node_class] = (function, spec)
-    except TypeError:
-        pass
+        spec = None
+    if evaluated is not None:
+        evaluated[node_class] = spec
     return spec
 
 
@@ -277,6 +307,108 @@ class ExecutionContext:
             **({"stdout_binary": True} if stdout_binary else {}),
             **({"stdout_max_bytes": stdout_max_bytes} if stdout_max_bytes is not None else {}),
         )
+
+
+class _EmptyOutputs:
+    """What a run's muted and bypassed nodes left empty, and what was skipped for it.
+
+    A run still ends "completed" when a muted or bypassed node kept later
+    steps from running, so the run has to say so: :meth:`warnings` gives one
+    line per such node. It is fed with the run's own node events, which also
+    covers nodes inside loop and try/catch bodies.
+
+    A branch that a flow-control node did not take is ordinary control flow
+    and writes no warning, at any depth: a subgraph is added only for the
+    ports a muted or bypassed node inside it left empty, and a skipped node is
+    counted only when the connection it names goes back to such a node.
+    """
+
+    def __init__(self, edges: list[dict[str, Any]]) -> None:
+        self._connected: dict[str, set[str]] = {}
+        for edge in edges:
+            self._connected.setdefault(edge_source(edge), set()).add(edge_source_port(edge))
+        self._sources: dict[str, dict[str, Any]] = {}
+        self._cause_of_skip: dict[str, str] = {}
+
+    def add(self, node_id: str, cause: str, outputs: Any = None, why: str = "") -> None:
+        """Record that *node_id* left *outputs* (default: all of them) without a value.
+
+        Only outputs something is connected to are kept: an empty output
+        nobody reads is not worth a warning.
+        """
+        connected = self._connected.get(node_id, set())
+        empty = sorted(connected if outputs is None else connected.intersection(outputs))
+        if empty or outputs is None:
+            self._sources.setdefault(node_id, {"cause": cause, "outputs": empty, "why": why, "skipped_nodes": []})
+
+    def observe(self, event: str, data: dict[str, Any]) -> None:
+        # Events of a subgraph's inner run belong to that run's own record.
+        if event not in ("node_skip", "node_bypass") or data.get("subgraph_path"):
+            return
+        node_id = str(data.get("node_id", ""))
+        if event == "node_bypass":
+            self.add(
+                node_id,
+                "bypassed",
+                data.get("inactive_outputs") or (),
+                "no unused connected input of a compatible type",
+            )
+        elif data.get("reason") == "muted":
+            self.add(node_id, "muted")
+        elif data.get("reason") == "inactive_branch":
+            upstream = data.get("upstream")
+            upstream = upstream if isinstance(upstream, dict) else {}
+            source = str(upstream.get("source_node", ""))
+            if self._withholds(source, upstream.get("source_output")):
+                cause: str | None = source
+            else:
+                cause = self._cause_of_skip.get(source)
+            if cause is not None and node_id not in self._cause_of_skip:
+                self._cause_of_skip[node_id] = cause
+                self._sources[cause]["skipped_nodes"].append(node_id)
+
+    def _withholds(self, node_id: str, port: Any) -> bool:
+        """Whether a skip that names *port* of *node_id* goes back to a mute or bypass.
+
+        Every output a muted or bypassed node leaves empty does. A subgraph
+        can also leave a port empty because a branch inside it was not taken,
+        so of a subgraph only the ports it was added for count.
+        """
+        source = self._sources.get(node_id)
+        return source is not None and (source["cause"] != "subgraph" or port in source["outputs"])
+
+    def warnings(self) -> list[dict[str, Any]]:
+        """One entry per node that left a connected output empty or caused a skip."""
+        found: list[dict[str, Any]] = []
+        for node_id, source in self._sources.items():
+            outputs: list[str] = source["outputs"]
+            skipped: list[str] = source["skipped_nodes"]
+            if not outputs and not skipped:
+                continue
+            named = f"output{'s' if len(outputs) != 1 else ''} {', '.join(outputs)}" if outputs else "outputs"
+            why = f" ({source['why']})" if source["why"] else ""
+            if source["cause"] == "muted":
+                message = f'Muted node "{node_id}" did not run: its {named} carr{"ies" if len(outputs) == 1 else "y"} nothing.'
+            elif source["cause"] == "bypassed":
+                message = f'Bypassed node "{node_id}" left its {named} empty{why}.'
+            else:
+                message = f'Subgraph "{node_id}" left its {named} empty{why}.'
+            if skipped:
+                listed = ", ".join(skipped[:8]) + (f" and {len(skipped) - 8} more" if len(skipped) > 8 else "")
+                message += (
+                    f" {len(skipped)} node{' was' if len(skipped) == 1 else 's were'}"
+                    f" skipped because of it: {listed}."
+                )
+            found.append(
+                {
+                    "node_id": node_id,
+                    "cause": source["cause"],
+                    "empty_outputs": outputs,
+                    "skipped_nodes": skipped,
+                    "message": message,
+                }
+            )
+        return found
 
 
 # ---------------------------------------------------------------------------
@@ -488,8 +620,15 @@ class WorkflowExecutor:
         if targets and targets <= set(nodes):
             selected = self._upstream_closure(targets, nodes, workflow.get("edges", []))
             nodes = {key: value for key, value in nodes.items() if key in selected}
+        # The checker follows a bypassed node's connections by the same rule as
+        # the run, for which it needs the declared ports of the node's class.
         checked_nodes = [
-            {**node, "widgets": {}, "params": self._with_defaults(node, {}, self._node_class_for(node), parameters)}
+            {
+                **node,
+                "widgets": {},
+                "params": self._with_defaults(node, {}, self._node_class_for(node), parameters),
+                **({"_node_class": self._node_class_for(node)} if node_flag(node, "bypassed") else {}),
+            }
             for node in nodes.values()
         ]
         return check_workflow_semantics({
@@ -497,6 +636,7 @@ class WorkflowExecutor:
             "edges": [edge for edge in workflow.get("edges", []) if edge_source(edge) in nodes and edge_target(edge) in nodes],
         })
 
+    @_input_types_once_per_run
     async def execute(
         self,
         run_id: str,
@@ -671,20 +811,9 @@ class WorkflowExecutor:
         # internal body nodes. (Loop bodies that PULL their providers into
         # the body are unaffected — pulled providers are internal, so their
         # source is no longer in `nodes` and the edge is skipped here.)
-        internal_owner: dict[str, str] = {}
-        for owner, body_node_ids in loop_bodies.items():
-            for body_node_id in body_node_ids:
-                internal_owner.setdefault(body_node_id, owner)
-        for owner, branches in try_catch_regions.items():
-            for body_node_id in branches.get("try", set()) | branches.get("catch", set()):
-                internal_owner.setdefault(body_node_id, owner)
-        for edge in edges:
-            src = edge_source(edge)
-            owner = internal_owner.get(edge_target(edge))
-            if owner is None or src == owner or src not in nodes or owner not in nodes:
-                continue
-            upstream_of[owner].append(src)
-            downstream_of[src].append(owner)
+        self._order_control_nodes_after_body_providers(
+            nodes, edges, loop_bodies, try_catch_regions, upstream_of, downstream_of
+        )
 
         # Topological sort
         try:
@@ -718,6 +847,15 @@ class WorkflowExecutor:
             downstream_of = resume_graph["downstream_of"]
             execution_order = resume_graph["execution_order"]
 
+        empty_outputs = _EmptyOutputs(edges)
+        announce = emit
+
+        def _emit_and_note(event: str, data: dict[str, Any]) -> None:
+            empty_outputs.observe(event, data)
+            announce(event, data)
+
+        emit = _emit_and_note
+
         emit("start", {"run_id": run_id, "total_nodes": len(execution_order)})
 
         # State tracking
@@ -725,6 +863,7 @@ class WorkflowExecutor:
         node_cache_keys: dict[str, str | None] = {}
         node_outputs: dict[str, dict[str, str]] = {}
         node_inactive_outputs: dict[str, set[str]] = {}
+        node_withheld_outputs: dict[str, list[str]] = {}
         failed_nodes: set[str] = set()
         skipped_nodes: set[str] = set()
         previews: list[dict[str, Any]] = []
@@ -765,7 +904,18 @@ class WorkflowExecutor:
 
             The metadata entry also keeps the node's times and a bounded summary
             of its scalar outputs, so both survive pruning of the run history.
+            The result of a node that ran and left outputs without a value (a
+            branch not taken, a subgraph's empty port) lists them under
+            ``inactive_outputs``: a subgraph around this run reads them there.
+            Those of a subgraph that go back to a muted or bypassed node inside
+            it are also listed under ``withheld_outputs``, because only they
+            are worth a warning.
             """
+            inactive = node_inactive_outputs.get(node_id)
+            if inactive:
+                result["inactive_outputs"] = sorted(inactive)
+            if node_id in node_withheld_outputs:
+                result["withheld_outputs"] = node_withheld_outputs[node_id]
             node_results[node_id] = result
             entry: dict[str, Any] = {
                 "type": nodes.get(node_id, {}).get("type", "unknown"),
@@ -773,6 +923,9 @@ class WorkflowExecutor:
                 "cache_key": cache_key,
                 **details,
             }
+            if isinstance(entry.get("error"), str):
+                # An error often quotes the command line that failed.
+                entry["error"] = redact_secret_text(entry["error"])
             if started_at is not None:
                 entry["started_at"] = started_at
                 entry["finished_at"] = time.time()
@@ -780,6 +933,22 @@ class WorkflowExecutor:
             if summary:
                 entry["output_summary"] = summary
             run_metadata["nodes"][node_id] = entry
+
+        def note_empty_outputs() -> None:
+            """Put in the run's log and metadata what muted and bypassed nodes kept from running."""
+            warnings = empty_outputs.warnings()
+            if warnings:
+                run_metadata["warnings"] = warnings
+            for warning in warnings:
+                emit(
+                    "log",
+                    {
+                        "run_id": run_id,
+                        "node_id": warning["node_id"],
+                        "level": "warn",
+                        "message": warning["message"],
+                    },
+                )
 
         async def _run_node(idx: int, node_id: str) -> str:
             """Process one node; return 'done' to keep scheduling or
@@ -844,38 +1013,19 @@ class WorkflowExecutor:
                     ),
                 )
 
-                # ---- Muted node: skip execution entirely ----
-                if node_flag(node, "muted"):
-                    emit(
-                        "node_skip",
-                        {"run_id": run_id, "node_id": node_id, "reason": "muted"},
-                    )
-                    node_results[node_id] = {"status": "muted"}
-                    skipped_nodes.add(node_id)
-                    continue
-
-                inactive_upstream = self._inactive_upstream(
+                # ---- Muted, or a connection that carries nothing: do not run ----
+                skip = self._skip_decision(
                     node_id,
+                    node,
+                    self._node_class_for(node),
                     edge_map,
                     skipped_nodes,
                     node_inactive_outputs,
-                    self._node_class_for(node),
+                    all_nodes,
+                    edges,
                 )
-                if inactive_upstream is not None:
-                    emit(
-                        "node_skip",
-                        {
-                            "run_id": run_id,
-                            "node_id": node_id,
-                            "reason": "inactive_branch",
-                            "upstream": inactive_upstream,
-                        },
-                    )
-                    node_results[node_id] = {
-                        "status": "skipped",
-                        "reason": "inactive_branch",
-                        "upstream": inactive_upstream,
-                    }
+                if skip is not None:
+                    node_results[node_id] = self._announce_skip(emit, run_id, node_id, skip)
                     skipped_nodes.add(node_id)
                     continue
 
@@ -914,23 +1064,17 @@ class WorkflowExecutor:
 
                 # ---- Bypassed node: pass type-compatible inputs through ----
                 if node_flag(node, "bypassed"):
-                    bypass_outputs, bypass_inactive = self._bypass_outputs(
+                    bypass_outputs = self._bypass_node(
+                        emit,
+                        run_id,
                         node_id,
                         node,
                         edge_map,
                         node_outputs,
                         resolved_inputs,
                         input_overrides,
-                    )
-                    if bypass_inactive:
-                        node_inactive_outputs[node_id] = bypass_inactive
-                    emit(
-                        "node_bypass",
-                        {
-                            "run_id": run_id,
-                            "node_id": node_id,
-                            "outputs": bypass_outputs,
-                        },
+                        edges,
+                        node_inactive_outputs,
                     )
                     node_results[node_id] = {
                         "status": "bypassed",
@@ -1138,6 +1282,8 @@ class WorkflowExecutor:
                             edges=edges,
                             body_node_ids=loop_bodies.get(node_id, set()),
                             node_outputs=node_outputs,
+                            outer_skipped=skipped_nodes,
+                            outer_inactive=node_inactive_outputs,
                             options=options,
                             emit=emit,
                         )
@@ -1150,6 +1296,8 @@ class WorkflowExecutor:
                             edges=edges,
                             branch_node_ids=try_catch_regions.get(node_id, {"try": set(), "catch": set()}),
                             node_outputs=node_outputs,
+                            outer_skipped=skipped_nodes,
+                            outer_inactive=node_inactive_outputs,
                             options=options,
                             emit=emit,
                         )
@@ -1174,6 +1322,17 @@ class WorkflowExecutor:
                     )
                     if inactive_outputs:
                         node_inactive_outputs[node_id] = inactive_outputs
+                        # A port left empty by a branch not taken skips its
+                        # consumers like any other, without a warning.
+                        withheld = list(result.get("withheld_outputs") or ()) if is_subgraph else []
+                        if withheld:
+                            node_withheld_outputs[node_id] = withheld
+                            empty_outputs.add(
+                                node_id,
+                                "subgraph",
+                                withheld,
+                                "; ".join(result["subgraph"]["empty_outputs"][port] for port in withheld),
+                            )
                     skip_downstream = self._apply_skip_downstream(
                         run_id,
                         node_id,
@@ -1356,6 +1515,7 @@ class WorkflowExecutor:
             run_metadata["cancelled_at"] = cancelled_holder.get("at")
             cancel_artifacts = self._collect_artifacts(run_id, nodes, node_results)
             run_metadata["artifacts"] = cancel_artifacts
+            note_empty_outputs()
             try:
                 self._write_metadata(run_id, run_metadata, meta_dir=run_root)
             except Exception:
@@ -1387,6 +1547,7 @@ class WorkflowExecutor:
         # Collect all artifacts
         artifacts = self._collect_artifacts(run_id, nodes, node_results)
         run_metadata["artifacts"] = artifacts
+        note_empty_outputs()
 
         # Write run metadata
         self._write_metadata(run_id, run_metadata, meta_dir=run_root)
@@ -1432,6 +1593,7 @@ class WorkflowExecutor:
             "node_results": node_results,
         }
 
+    @_input_types_once_per_run
     async def dry_run(
         self,
         run_id: str,
@@ -1441,10 +1603,29 @@ class WorkflowExecutor:
         force_nodes: set[str] | None = None,
         options: dict[str, Any] | None = None,
         _nested: bool = False,
+        _fed_slots: dict[str, set[str]] | None = None,
+        _read_slots: dict[str, set[str]] | None = None,
     ) -> dict[str, Any]:
-        """Return a no-execute preview of node commands, outputs, cache, and environments."""
+        """Return a no-execute preview of node commands, outputs, cache, and environments.
+
+        It plans what the run would do: a node the run would not execute
+        (muted, bypassed, or fed by a connection that carries nothing) is
+        listed with that status, without a command, and adds nothing to the
+        requirements. Both take that decision from :meth:`_skip_decision` and
+        :meth:`_bypass_outputs`. What a flow-control node routes at run time is
+        not known here, so branches it would leave inactive are still planned.
+
+        The plan of a subgraph's inner workflow is told which connections
+        cross the subgraph's border, because the inner graph has no edge for
+        them: *_fed_slots* holds, per inner node, the inputs the subgraph's
+        input ports feed, and *_read_slots* the outputs its output ports read.
+        A bypassed inner node passes a fed input on and leaves a read output
+        empty exactly as it does for an edge.
+        """
         options = options or {}
         force_nodes = force_nodes or set()
+        fed_slots = _fed_slots or {}
+        read_slots = _read_slots or {}
         try:
             semantics = self.check_semantics(workflow, options)
         except ValueError as exc:
@@ -1486,15 +1667,88 @@ class WorkflowExecutor:
 
         node_outputs: dict[str, dict[str, Any]] = {}
         node_cache_keys: dict[str, str | None] = {}
+        skipped_nodes: set[str] = set()
+        node_inactive_outputs: dict[str, set[str]] = {}
         plan_nodes: list[dict[str, Any]] = []
         gpu_nodes: list[str] = []
         executables: set[str] = set()
+
+        def not_run(node_id: str, node_type: str, node_class: Any, record: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "node_id": node_id,
+                "node_type": node_type,
+                "display_name": getattr(node_class, "DISPLAY_NAME", "") if node_class else "",
+                "category": getattr(node_class, "CATEGORY", "") if node_class else "",
+                "inputs": {},
+                "params": {},
+                "command": None,
+                "shell": False,
+                "env_prefix": [],
+                "requires_gpu": False,
+                "required_executables": [],
+                "required_conda_packages": [],
+                "planned_outputs": {},
+                "cache": {"key": None, "hit": False, "forced": False},
+                **record,
+            }
 
         for node_id in execution_order:
             node = nodes[node_id]
             node_type = str(node.get("type", "unknown"))
             node_class = self._node_class_for(node)
             is_subgraph = self._is_subgraph_node(node)
+            resumed = bool(resume_checkpoint) and node_id == resume_node_id
+            if not resumed:
+                skip = self._skip_decision(
+                    node_id,
+                    node,
+                    node_class,
+                    edge_map,
+                    skipped_nodes,
+                    node_inactive_outputs,
+                    graph["all_nodes"],
+                    graph["edges"],
+                )
+                if skip is not None:
+                    skipped_nodes.add(node_id)
+                    node_cache_keys[node_id] = None
+                    skip.pop("body", None)
+                    plan_nodes.append(not_run(node_id, node_type, node_class, skip))
+                    continue
+                if node_flag(node, "bypassed"):
+                    # What a subgraph port will feed is not known before the
+                    # run: the input counts as connected, without a value.
+                    port_fed: dict[str, dict[str, Any]] = {node_id: dict.fromkeys(fed_slots.get(node_id, ()))}
+                    bypass_outputs, bypass_inactive = self._bypass_outputs(
+                        node_id,
+                        node,
+                        edge_map,
+                        node_outputs,
+                        self._resolve_inputs(node_id, node, edge_map, node_outputs, workflow_parameters, port_fed),
+                        port_fed,
+                        graph["edges"],
+                        planned=True,
+                    )
+                    bypass_inactive.update(read_slots.get(node_id, set()).difference(bypass_outputs))
+                    # A value is only planned when the node upstream plans its outputs.
+                    bypass_outputs = {port: value for port, value in bypass_outputs.items() if value is not None}
+                    node_outputs[node_id] = bypass_outputs
+                    node_cache_keys[node_id] = None
+                    if bypass_inactive:
+                        node_inactive_outputs[node_id] = bypass_inactive
+                    plan_nodes.append(
+                        not_run(
+                            node_id,
+                            node_type,
+                            node_class,
+                            {
+                                "planned_outputs": self._public_plan_values(redact_tree(bypass_outputs)),
+                                "status": "bypassed",
+                                "inactive_outputs": sorted(bypass_inactive),
+                            },
+                        )
+                    )
+                    continue
             node_executables = list(getattr(node_class, "REQUIRED_EXECUTABLES", []) or []) if node_class else []
             node_requires_gpu = bool(getattr(node_class, "REQUIRES_GPU", False)) if node_class else False
             if node_requires_gpu and explicit_dorado_cpu_mode(node, workflow.get("edges", []), nested=_nested):
@@ -1502,7 +1756,7 @@ class WorkflowExecutor:
             executables.update(str(item) for item in node_executables)
             if node_requires_gpu:
                 gpu_nodes.append(node_id)
-            if resume_checkpoint and node_id == resume_node_id:
+            if resumed:
                 node_outputs[node_id] = resume_outputs
                 node_cache_keys[node_id] = None
                 plan_nodes.append(
@@ -1596,6 +1850,13 @@ class WorkflowExecutor:
             plan_nodes.append(plan_entry)
 
             if is_subgraph:
+                # The ports the run would hand a value: one with a connection
+                # (an edge that carried nothing has skipped the node above),
+                # one this node's own subgraph port feeds, or one with a value
+                # set on the node.
+                fed_ports = {edge_target_port(edge) for edge in edge_map.get(node_id, [])}
+                fed_ports.update(fed_slots.get(node_id, ()))
+                fed_ports.update(name for name, value in resolved_inputs.items() if value is not None)
                 inner_preview = await self._dry_run_subgraph(
                     node=node,
                     run_id=run_id,
@@ -1603,10 +1864,14 @@ class WorkflowExecutor:
                     force_nodes=force_nodes,
                     options=options,
                     workflow_parameters=workflow_parameters,
+                    fed_ports=fed_ports,
                 )
                 plan_entry["inner_node_count"] = inner_preview["node_count"]
                 if inner_preview["error"]:
                     plan_entry["inner_error"] = inner_preview["error"]
+                if inner_preview["inactive_outputs"]:
+                    node_inactive_outputs[node_id] = inner_preview["inactive_outputs"]
+                    plan_entry["inactive_outputs"] = sorted(inner_preview["inactive_outputs"])
                 plan_nodes.extend(inner_preview["nodes"])
                 executables.update(inner_preview["executables"])
                 gpu_nodes.extend(inner_preview["gpu_nodes"])
@@ -1637,6 +1902,7 @@ class WorkflowExecutor:
         force_nodes: set[str],
         options: dict[str, Any],
         workflow_parameters: dict[str, Any],
+        fed_ports: set[str],
     ) -> dict[str, Any]:
         """Plan a subgraph node's embedded workflow for dry_run.
 
@@ -1644,9 +1910,17 @@ class WorkflowExecutor:
         ids (nested subgraphs compose the prefix), their planned output paths
         are re-rooted under the subgraph's run directory, and the inner
         executables/GPU requirements are aggregated for the caller to merge
-        into the workflow-level ``requirements``.
+        into the workflow-level ``requirements``. *fed_ports* names the input
+        ports the run would hand a value; the ``seed`` port always gets one.
         """
-        empty = {"nodes": [], "node_count": 0, "executables": set(), "gpu_nodes": [], "error": ""}
+        empty: dict[str, Any] = {
+            "nodes": [],
+            "node_count": 0,
+            "executables": set(),
+            "gpu_nodes": [],
+            "inactive_outputs": set(),
+            "error": "",
+        }
         raw_params = node.get("params")
         params = raw_params if isinstance(raw_params, dict) else {}
         inner_workflow = params.get("workflow")
@@ -1664,6 +1938,15 @@ class WorkflowExecutor:
         inner_parameters["subgraph_seed"] = inner_seed
         inner_options["parameters"] = inner_parameters
 
+        output_ports = self._subgraph_ports(params.get("output_ports"))
+        fed_slots: dict[str, set[str]] = {}
+        for port in self._subgraph_ports(params.get("input_ports")):
+            if port["name"] in fed_ports or port["name"] == "seed":
+                fed_slots.setdefault(port["inner_node_id"], set()).add(port["inner_slot"])
+        read_slots: dict[str, set[str]] = {}
+        for port in output_ports:
+            read_slots.setdefault(port["inner_node_id"], set()).add(port["inner_slot"])
+
         preview = await self.dry_run(
             run_id=run_id,
             workflow=copy.deepcopy(inner_workflow),
@@ -1671,9 +1954,29 @@ class WorkflowExecutor:
             force_nodes=force_nodes,
             options=inner_options,
             _nested=True,
+            _fed_slots=fed_slots,
+            _read_slots=read_slots,
         )
         if preview.get("status") == "failed":
             return {**empty, "error": str(preview.get("error", ""))}
+
+        # An exported port whose inner node will not run, or will pass nothing
+        # to that slot, carries nothing in the run; plan its consumers the same.
+        # An inner node that is bypassed or will run names the outputs it will
+        # leave empty itself: a nested subgraph does, for the ports its own
+        # inner nodes leave empty, so the rule holds at any depth. Whether a
+        # value is planned for a slot says nothing: a bypassed node passes on
+        # what it is fed, also from a node that plans no outputs.
+        inner_entries = {
+            entry.get("node_id"): entry for entry in preview.get("nodes", []) if isinstance(entry, dict)
+        }
+        inactive_outputs: set[str] = set()
+        for port in output_ports:
+            inner_entry = inner_entries.get(port["inner_node_id"], {})
+            if inner_entry.get("status") in ("muted", "skipped") or port["inner_slot"] in (
+                inner_entry.get("inactive_outputs") or ()
+            ):
+                inactive_outputs.add(port["name"])
 
         run_dir_prefix = str(self.workspace_dir / "runs" / run_id)
         planned: list[dict[str, Any]] = []
@@ -1696,6 +1999,7 @@ class WorkflowExecutor:
             "gpu_nodes": [
                 f"{subgraph_id}/{node_id}" for node_id in requirements.get("gpu_nodes", [])
             ],
+            "inactive_outputs": inactive_outputs,
             "error": "",
         }
 
@@ -1789,7 +2093,12 @@ class WorkflowExecutor:
 
     @staticmethod
     def _output_summary(outputs: Any) -> dict[str, Any]:
-        """Scalar outputs worth keeping in run_metadata.json, bounded in size."""
+        """Scalar outputs worth keeping in run_metadata.json, bounded in size.
+
+        The file stays on disk and, for a cloud run, is uploaded with the run
+        directory, so a string is masked by what it looks like as well as by
+        the name of its port: a node can return a token under any name.
+        """
         if not isinstance(outputs, dict):
             return {}
         summary: dict[str, Any] = {}
@@ -1797,13 +2106,186 @@ class WorkflowExecutor:
             if len(summary) >= OUTPUT_SUMMARY_MAX_KEYS:
                 break
             if isinstance(value, str):
-                summary[str(port)] = value[:OUTPUT_SUMMARY_MAX_CHARS]
+                head = value[:OUTPUT_SUMMARY_SCAN_CHARS]
+                if len(value) > len(head) and len(head.split()) > 1:
+                    # The window may end inside a token, and half a key is
+                    # not recognised as one: leave the cut token out.
+                    head = head.rsplit(None, 1)[0]
+                summary[str(port)] = redact_secret_text(head)[:OUTPUT_SUMMARY_MAX_CHARS]
             elif value is None or isinstance(value, (bool, int)):
                 summary[str(port)] = value
             elif isinstance(value, float) and math.isfinite(value):
                 summary[str(port)] = value
         redacted: dict[str, Any] = redact_tree(summary)
         return redacted
+
+    def _skip_decision(
+        self,
+        node_id: str,
+        node: dict[str, Any],
+        node_class: Any,
+        edge_map: dict[str, list[dict[str, Any]]],
+        skipped_nodes: set[str],
+        node_inactive_outputs: dict[str, set[str]],
+        all_nodes: dict[str, dict[str, Any]],
+        edges: list[dict[str, Any]],
+        _within: frozenset[str] = frozenset(),
+    ) -> dict[str, Any] | None:
+        """Return why a node does not run, or ``None`` when it does.
+
+        The one rule every runner applies (the outer graph, loop and try/catch
+        bodies, the dry run): a muted node does not run, and neither does a
+        node with a connected input whose source carries nothing, because that
+        source was muted or skipped or left that output inactive. Such a node
+        is skipped with ``inactive_branch``; it never runs on its own widget
+        value, its ``INPUT_TYPES`` default or ``None`` in place of the
+        connection. A loop or try/catch node is skipped the same way when its
+        body could never hand back a result.
+
+        The returned record is the node's result. For a skipped control node
+        it also lists, under ``body``, the records of the body nodes that are
+        the reason.
+        """
+        if node_flag(node, "muted"):
+            return {"status": "muted"}
+        body: dict[str, dict[str, Any]] = {}
+        upstream = self._inactive_upstream(node_id, edge_map, skipped_nodes, node_inactive_outputs, node_class)
+        if upstream is None:
+            upstream, body = self._unfed_body_result(
+                node_id, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, _within
+            )
+        if upstream is None:
+            return None
+        decision: dict[str, Any] = {"status": "skipped", "reason": "inactive_branch", "upstream": upstream}
+        if body:
+            decision["body"] = body
+        return decision
+
+    def _unfed_body_result(
+        self,
+        control_node_id: str,
+        node_class: Any,
+        skipped_nodes: set[str],
+        node_inactive_outputs: dict[str, set[str]],
+        all_nodes: dict[str, dict[str, Any]],
+        edges: list[dict[str, Any]],
+        within: frozenset[str] = frozenset(),
+        branch: str = "try",
+    ) -> tuple[dict[str, str] | None, dict[str, dict[str, Any]]]:
+        """Find the connection that keeps a control node's body from returning a result.
+
+        Mute flags and the enclosing scope's skipped nodes and inactive ports
+        are known before the body starts and are the same for every iteration,
+        so the body nodes they stop are known too. When those include every
+        node that feeds one of the control node's result inputs (or, without
+        such an edge, the last body node), running the body would only hand
+        back a made-up empty result. Returns that connection and the records
+        of the body nodes that carry nothing, or ``(None, {})``. A try/catch
+        node is judged by its try *branch* before it starts; its catch branch
+        runs only after a failure and is judged then. *within* holds the
+        control nodes already being judged, so two loops wired into each
+        other's bodies cannot recurse forever.
+        """
+        if control_node_id in within:
+            return None, {}
+        if self._executes_loop_body(node_class):
+            body_node_ids = self._find_loop_body(control_node_id, edges, all_nodes)
+            body_edge_map = self._loop_body_edge_map(body_node_ids, edges)
+        elif self._executes_try_catch_branches(node_class):
+            body_node_ids = self._find_try_catch_branch(control_node_id, branch, f"_{branch}_result", edges, all_nodes)
+            body_edge_map = self._try_catch_branch_edge_map(control_node_id, branch, body_node_ids, edges)
+        else:
+            return None, {}
+        body_nodes = {node_id: all_nodes[node_id] for node_id in body_node_ids if node_id in all_nodes}
+        try:
+            body_order = self._loop_body_order(body_nodes, edges)
+        except ValueError:
+            return None, {}
+
+        records: dict[str, dict[str, Any]] = {}
+        not_running = set(skipped_nodes)
+        empty_ports = dict(node_inactive_outputs)
+        for body_node_id in body_order:
+            body_node = body_nodes[body_node_id]
+            decision = self._skip_decision(
+                body_node_id,
+                body_node,
+                self._node_class_for(body_node),
+                body_edge_map,
+                not_running,
+                empty_ports,
+                all_nodes,
+                edges,
+                within | {control_node_id},
+            )
+            if decision is not None:
+                records[body_node_id] = decision
+                not_running.add(body_node_id)
+            elif node_flag(body_node, "bypassed"):
+                _outputs, inactive = self._bypass_outputs(
+                    body_node_id, body_node, body_edge_map, {}, {}, None, edges, planned=True
+                )
+                if inactive:
+                    empty_ports[body_node_id] = inactive
+                    records[body_node_id] = {
+                        "status": "bypassed",
+                        "outputs": {},
+                        "inactive_outputs": sorted(inactive),
+                    }
+        if not records:
+            return None, {}
+
+        def carries_nothing(edge: dict[str, Any]) -> bool:
+            source = edge_source(edge)
+            return source in not_running or edge_source_port(edge) in empty_ports.get(source, ())
+
+        result_edges: dict[str, list[dict[str, Any]]] = {}
+        for edge in edges:
+            if edge_target(edge) == control_node_id and edge_source(edge) in body_nodes:
+                result_edges.setdefault(edge_target_port(edge), []).append(edge)
+        for port_edges in result_edges.values():
+            if all(carries_nothing(edge) for edge in port_edges):
+                return (
+                    {"source_node": edge_source(port_edges[0]), "source_output": edge_source_port(port_edges[0])},
+                    records,
+                )
+        if not result_edges and body_order[-1] in not_running:
+            return {"source_node": body_order[-1]}, records
+        return None, {}
+
+    def _announce_skip(
+        self,
+        emit: Callable[[str, dict[str, Any]], None],
+        run_id: str,
+        node_id: str,
+        decision: dict[str, Any],
+        **scope: Any,
+    ) -> dict[str, Any]:
+        """Emit ``node_skip`` for a :meth:`_skip_decision` and return the record to keep.
+
+        *scope* tags the event of a body node with its loop or try/catch
+        parent. The body nodes that stopped a control node are announced
+        first, so a reader of the events can follow the skip back to its cause.
+        """
+        record = {key: value for key, value in decision.items() if key != "body"}
+        for body_node_id, body_record in decision.get("body", {}).items():
+            if body_record["status"] == "bypassed":
+                emit(
+                    "node_bypass",
+                    {
+                        "run_id": run_id,
+                        "node_id": body_node_id,
+                        "outputs": {},
+                        "inactive_outputs": body_record["inactive_outputs"],
+                    },
+                )
+            else:
+                self._announce_skip(emit, run_id, body_node_id, body_record)
+        event = {"run_id": run_id, "node_id": node_id, "reason": record.get("reason", record["status"])}
+        if "upstream" in record:
+            event["upstream"] = record["upstream"]
+        emit("node_skip", {**event, **scope})
+        return record
 
     def _inactive_upstream(
         self,
@@ -1831,7 +2313,10 @@ class WorkflowExecutor:
         outputs: dict[str, Any],
         node_class: Any,
     ) -> set[str]:
-        """Extract inactive output ports from flow-control node results."""
+        """Extract inactive output ports from flow-control and subgraph results."""
+        if "subgraph" in result:
+            # A subgraph reports the exported ports its inner nodes left empty.
+            return {str(port) for port in result.get("inactive_outputs") or ()}
         if not self._routes_flow(node_class):
             return set()
         raw = result.get("inactive_outputs")
@@ -2074,6 +2559,12 @@ class WorkflowExecutor:
                 downstream_of[src].append(tgt)
                 edge_map[tgt].append(edge)
 
+        # Same order as the run: whether a control node runs depends on the
+        # outer providers of its body, so they are planned before it.
+        self._order_control_nodes_after_body_providers(
+            nodes, edges, loop_bodies, try_catch_regions, upstream_of, downstream_of
+        )
+
         try:
             execution_order = self._topological_sort(nodes, upstream_of, downstream_of)
         except ValueError as exc:
@@ -2094,6 +2585,31 @@ class WorkflowExecutor:
             "loop_bodies": loop_bodies,
             "try_catch_regions": try_catch_regions,
         }
+
+    @staticmethod
+    def _order_control_nodes_after_body_providers(
+        nodes: dict[str, dict[str, Any]],
+        edges: list[dict[str, Any]],
+        loop_bodies: dict[str, set[str]],
+        try_catch_regions: dict[str, dict[str, set[str]]],
+        upstream_of: dict[str, list[str]],
+        downstream_of: dict[str, list[str]],
+    ) -> None:
+        """Add an ordering edge from every outer provider of a body node to the body's control node."""
+        internal_owner: dict[str, str] = {}
+        for owner, body_node_ids in loop_bodies.items():
+            for body_node_id in body_node_ids:
+                internal_owner.setdefault(body_node_id, owner)
+        for owner, branches in try_catch_regions.items():
+            for body_node_id in branches.get("try", set()) | branches.get("catch", set()):
+                internal_owner.setdefault(body_node_id, owner)
+        for edge in edges:
+            src = edge_source(edge)
+            owner = internal_owner.get(edge_target(edge))
+            if owner is None or src == owner or src not in nodes or owner not in nodes:
+                continue
+            upstream_of[owner].append(src)
+            downstream_of[src].append(owner)
 
     def _dry_run_planned_outputs(
         self,
@@ -2622,6 +3138,8 @@ class WorkflowExecutor:
         all_nodes: dict[str, dict[str, Any]],
         edges: list[dict[str, Any]],
         node_outputs: dict[str, dict[str, Any]],
+        outer_skipped: set[str],
+        outer_inactive: dict[str, set[str]],
         options: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
@@ -2635,6 +3153,8 @@ class WorkflowExecutor:
                 edges=edges,
                 body_node_ids=self._find_loop_body(str(node.get("id", "")), edges, all_nodes),
                 node_outputs=node_outputs,
+                outer_skipped=outer_skipped,
+                outer_inactive=outer_inactive,
                 options=options,
                 emit=emit,
             )
@@ -2650,6 +3170,8 @@ class WorkflowExecutor:
         edges: list[dict[str, Any]],
         body_node_ids: set[str],
         node_outputs: dict[str, dict[str, Any]],
+        outer_skipped: set[str],
+        outer_inactive: dict[str, set[str]],
         options: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
@@ -2663,6 +3185,8 @@ class WorkflowExecutor:
                 edges=edges,
                 body_node_ids=body_node_ids,
                 node_outputs=node_outputs,
+                outer_skipped=outer_skipped,
+                outer_inactive=outer_inactive,
                 options=options,
                 emit=emit,
             )
@@ -2676,6 +3200,8 @@ class WorkflowExecutor:
                 edges=edges,
                 body_node_ids=body_node_ids,
                 node_outputs=node_outputs,
+                outer_skipped=outer_skipped,
+                outer_inactive=outer_inactive,
                 options=options,
                 emit=emit,
             )
@@ -2694,7 +3220,7 @@ class WorkflowExecutor:
             raise RuntimeError(f"Loop {ctx.node_id} would exceed max_iterations={max_iterations}")
 
         body_nodes = {node_id: all_nodes[node_id] for node_id in body_node_ids if node_id in all_nodes}
-        body_edge_map = self._loop_body_edge_map(ctx.node_id, body_node_ids, edges)
+        body_edge_map = self._loop_body_edge_map(body_node_ids, edges)
         body_order = self._loop_body_order(body_nodes, edges)
         collected: list[Any] = []
         processed_count = 0
@@ -2708,8 +3234,8 @@ class WorkflowExecutor:
             local_outputs: dict[str, dict[str, Any]] = {
                 ctx.node_id: {"iteration": iteration_value},
             }
-            local_inactive_outputs: dict[str, set[str]] = {}
-            local_skipped_nodes: set[str] = set()
+            local_inactive_outputs: dict[str, set[str]] = dict(outer_inactive)
+            local_skipped_nodes: set[str] = set(outer_skipped)
             loop_signal = "none"
 
             try:
@@ -2731,25 +3257,20 @@ class WorkflowExecutor:
                         },
                     )
 
-                    inactive_upstream = self._inactive_upstream(
+                    skip = self._skip_decision(
                         body_node_id,
+                        body_node,
+                        body_class,
                         body_edge_map,
                         local_skipped_nodes,
                         local_inactive_outputs,
-                        body_class,
+                        all_nodes,
+                        edges,
                     )
-                    if inactive_upstream is not None:
+                    if skip is not None:
                         local_skipped_nodes.add(body_node_id)
-                        emit(
-                            "node_skip",
-                            {
-                                "run_id": ctx.run_id,
-                                "node_id": body_node_id,
-                                "reason": "inactive_branch",
-                                "upstream": inactive_upstream,
-                                "loop_parent": ctx.node_id,
-                                "iteration": visible_iteration,
-                            },
+                        self._announce_skip(
+                            emit, ctx.run_id, body_node_id, skip, loop_parent=ctx.node_id, iteration=visible_iteration
                         )
                         continue
 
@@ -2761,6 +3282,22 @@ class WorkflowExecutor:
                         combined_outputs,
                         ctx.run_metadata.get("workflow_parameters", {}),
                     )
+                    if node_flag(body_node, "bypassed"):
+                        local_outputs[body_node_id] = self._bypass_node(
+                            emit,
+                            ctx.run_id,
+                            body_node_id,
+                            body_node,
+                            body_edge_map,
+                            combined_outputs,
+                            body_inputs,
+                            None,
+                            edges,
+                            local_inactive_outputs,
+                            loop_parent=ctx.node_id,
+                            iteration=visible_iteration,
+                        )
+                        continue
                     body_params = self._with_defaults(
                         body_node,
                         body_inputs,
@@ -2803,6 +3340,8 @@ class WorkflowExecutor:
                         all_nodes=all_nodes,
                         edges=edges,
                         node_outputs=combined_outputs,
+                        outer_skipped=local_skipped_nodes,
+                        outer_inactive=local_inactive_outputs,
                         options=options,
                         emit=emit,
                     )
@@ -2881,6 +3420,8 @@ class WorkflowExecutor:
         edges: list[dict[str, Any]],
         body_node_ids: set[str],
         node_outputs: dict[str, dict[str, Any]],
+        outer_skipped: set[str],
+        outer_inactive: dict[str, set[str]],
         options: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
@@ -2889,7 +3430,7 @@ class WorkflowExecutor:
             return await self._execute_node(ctx, node, inputs)
 
         body_nodes = {node_id: all_nodes[node_id] for node_id in body_node_ids if node_id in all_nodes}
-        body_edge_map = self._loop_body_edge_map(ctx.node_id, body_node_ids, edges)
+        body_edge_map = self._loop_body_edge_map(body_node_ids, edges)
         body_order = self._loop_body_order(body_nodes, edges)
         current_value = inputs.get("value")
         loop_result = await self._execute_node(ctx, node, inputs)
@@ -2904,8 +3445,8 @@ class WorkflowExecutor:
             local_outputs: dict[str, dict[str, Any]] = {
                 ctx.node_id: {"iteration": current_value},
             }
-            local_inactive_outputs: dict[str, set[str]] = {}
-            local_skipped_nodes: set[str] = set()
+            local_inactive_outputs: dict[str, set[str]] = dict(outer_inactive)
+            local_skipped_nodes: set[str] = set(outer_skipped)
             loop_signal = "none"
 
             for body_node_id in body_order:
@@ -2925,25 +3466,20 @@ class WorkflowExecutor:
                     },
                 )
 
-                inactive_upstream = self._inactive_upstream(
+                skip = self._skip_decision(
                     body_node_id,
+                    body_node,
+                    body_class,
                     body_edge_map,
                     local_skipped_nodes,
                     local_inactive_outputs,
-                    body_class,
+                    all_nodes,
+                    edges,
                 )
-                if inactive_upstream is not None:
+                if skip is not None:
                     local_skipped_nodes.add(body_node_id)
-                    emit(
-                        "node_skip",
-                        {
-                            "run_id": ctx.run_id,
-                            "node_id": body_node_id,
-                            "reason": "inactive_branch",
-                            "upstream": inactive_upstream,
-                            "loop_parent": ctx.node_id,
-                            "iteration": visible_iteration,
-                        },
+                    self._announce_skip(
+                        emit, ctx.run_id, body_node_id, skip, loop_parent=ctx.node_id, iteration=visible_iteration
                     )
                     continue
 
@@ -2955,6 +3491,22 @@ class WorkflowExecutor:
                     combined_outputs,
                     ctx.run_metadata.get("workflow_parameters", {}),
                 )
+                if node_flag(body_node, "bypassed"):
+                    local_outputs[body_node_id] = self._bypass_node(
+                        emit,
+                        ctx.run_id,
+                        body_node_id,
+                        body_node,
+                        body_edge_map,
+                        combined_outputs,
+                        body_inputs,
+                        None,
+                        edges,
+                        local_inactive_outputs,
+                        loop_parent=ctx.node_id,
+                        iteration=visible_iteration,
+                    )
+                    continue
                 body_params = self._with_defaults(
                     body_node,
                     body_inputs,
@@ -2997,6 +3549,8 @@ class WorkflowExecutor:
                     all_nodes=all_nodes,
                     edges=edges,
                     node_outputs=combined_outputs,
+                    outer_skipped=local_skipped_nodes,
+                    outer_inactive=local_inactive_outputs,
                     options=options,
                     emit=emit,
                 )
@@ -3099,6 +3653,8 @@ class WorkflowExecutor:
         edges: list[dict[str, Any]],
         body_node_ids: set[str],
         node_outputs: dict[str, dict[str, Any]],
+        outer_skipped: set[str],
+        outer_inactive: dict[str, set[str]],
         options: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
@@ -3119,7 +3675,7 @@ class WorkflowExecutor:
                 max_concurrency = 1
 
         body_nodes = {node_id: all_nodes[node_id] for node_id in body_node_ids if node_id in all_nodes}
-        body_edge_map = self._loop_body_edge_map(ctx.node_id, body_node_ids, edges)
+        body_edge_map = self._loop_body_edge_map(body_node_ids, edges)
         body_order = self._loop_body_order(body_nodes, edges)
         loop_state: dict[str, Any] = {}
         semaphore = asyncio.Semaphore(max_concurrency)
@@ -3134,8 +3690,8 @@ class WorkflowExecutor:
                 local_outputs: dict[str, dict[str, Any]] = {
                     ctx.node_id: {"iteration": iteration_value},
                 }
-                local_inactive_outputs: dict[str, set[str]] = {}
-                local_skipped_nodes: set[str] = set()
+                local_inactive_outputs: dict[str, set[str]] = dict(outer_inactive)
+                local_skipped_nodes: set[str] = set(outer_skipped)
 
                 try:
                     for body_node_id in body_order:
@@ -3155,25 +3711,20 @@ class WorkflowExecutor:
                             },
                         )
 
-                        inactive_upstream = self._inactive_upstream(
+                        skip = self._skip_decision(
                             body_node_id,
+                            body_node,
+                            body_class,
                             body_edge_map,
                             local_skipped_nodes,
                             local_inactive_outputs,
-                            body_class,
+                            all_nodes,
+                            edges,
                         )
-                        if inactive_upstream is not None:
+                        if skip is not None:
                             local_skipped_nodes.add(body_node_id)
-                            emit(
-                                "node_skip",
-                                {
-                                    "run_id": ctx.run_id,
-                                    "node_id": body_node_id,
-                                    "reason": "inactive_branch",
-                                    "upstream": inactive_upstream,
-                                    "loop_parent": ctx.node_id,
-                                    "iteration": visible_iteration,
-                                },
+                            self._announce_skip(
+                                emit, ctx.run_id, body_node_id, skip, loop_parent=ctx.node_id, iteration=visible_iteration
                             )
                             continue
 
@@ -3185,6 +3736,22 @@ class WorkflowExecutor:
                             combined_outputs,
                             ctx.run_metadata.get("workflow_parameters", {}),
                         )
+                        if node_flag(body_node, "bypassed"):
+                            local_outputs[body_node_id] = self._bypass_node(
+                                emit,
+                                ctx.run_id,
+                                body_node_id,
+                                body_node,
+                                body_edge_map,
+                                combined_outputs,
+                                body_inputs,
+                                None,
+                                edges,
+                                local_inactive_outputs,
+                                loop_parent=ctx.node_id,
+                                iteration=visible_iteration,
+                            )
+                            continue
                         body_params = self._with_defaults(
                             body_node,
                             body_inputs,
@@ -3332,17 +3899,20 @@ class WorkflowExecutor:
 
     def _loop_body_edge_map(
         self,
-        loop_node_id: str,
         body_node_ids: set[str],
         edges: list[dict[str, Any]],
     ) -> dict[str, list[dict[str, Any]]]:
+        """Return every edge into each body node.
+
+        That includes an edge from a node outside the body: the body node
+        reads that provider's output of the enclosing scope, and is skipped
+        when the provider carries nothing. Leaving such an edge out made the
+        body node run on its own default instead of the connected data.
+        """
         edge_map: dict[str, list[dict[str, Any]]] = {node_id: [] for node_id in body_node_ids}
         for edge in edges:
             target = edge_target(edge)
-            if target not in body_node_ids:
-                continue
-            source = edge_source(edge)
-            if source == loop_node_id or source in body_node_ids:
+            if target in body_node_ids:
                 edge_map[target].append(edge)
         return edge_map
 
@@ -3436,6 +4006,8 @@ class WorkflowExecutor:
         edges: list[dict[str, Any]],
         branch_node_ids: dict[str, set[str]],
         node_outputs: dict[str, dict[str, Any]],
+        outer_skipped: set[str],
+        outer_inactive: dict[str, set[str]],
         options: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
     ) -> dict[str, Any]:
@@ -3456,6 +4028,8 @@ class WorkflowExecutor:
                     all_nodes=all_nodes,
                     edges=edges,
                     node_outputs=node_outputs,
+                    outer_skipped=outer_skipped,
+                    outer_inactive=outer_inactive,
                     options=options,
                     emit=emit,
                     branch_run_id=f"try-{retry_count + 1}",
@@ -3493,6 +4067,22 @@ class WorkflowExecutor:
                     continue
 
                 if flow_phase == "catching":
+                    unfed, _stopped = self._unfed_body_result(
+                        ctx.node_id,
+                        self._node_class_for(node),
+                        outer_skipped,
+                        outer_inactive,
+                        all_nodes,
+                        edges,
+                        branch="catch",
+                    )
+                    if unfed is not None:
+                        # The handler cannot produce a result, so the failure
+                        # stands; an empty catch result would hide it.
+                        raise RuntimeError(
+                            f"{try_error} (the catch branch cannot run: its node"
+                            f" '{unfed['source_node']}' is muted or gets no input)"
+                        ) from exc
                     catch_result = await self._execute_try_catch_branch(
                         ctx=ctx,
                         control_node=node,
@@ -3503,6 +4093,8 @@ class WorkflowExecutor:
                         all_nodes=all_nodes,
                         edges=edges,
                         node_outputs=node_outputs,
+                        outer_skipped=outer_skipped,
+                        outer_inactive=outer_inactive,
                         options=options,
                         emit=emit,
                         branch_run_id="catch",
@@ -3554,6 +4146,8 @@ class WorkflowExecutor:
         all_nodes: dict[str, dict[str, Any]],
         edges: list[dict[str, Any]],
         node_outputs: dict[str, dict[str, Any]],
+        outer_skipped: set[str],
+        outer_inactive: dict[str, set[str]],
         options: dict[str, Any],
         emit: Callable[[str, dict[str, Any]], None],
         branch_run_id: str,
@@ -3567,8 +4161,8 @@ class WorkflowExecutor:
         local_outputs: dict[str, dict[str, Any]] = {
             ctx.node_id: {branch_name: branch_value},
         }
-        local_inactive_outputs: dict[str, set[str]] = {}
-        local_skipped_nodes: set[str] = set()
+        local_inactive_outputs: dict[str, set[str]] = dict(outer_inactive)
+        local_skipped_nodes: set[str] = set(outer_skipped)
 
         for body_node_id in body_order:
             if ctx.cancel_event.is_set():
@@ -3587,25 +4181,20 @@ class WorkflowExecutor:
                 },
             )
 
-            inactive_upstream = self._inactive_upstream(
+            skip = self._skip_decision(
                 body_node_id,
+                body_node,
+                body_class,
                 body_edge_map,
                 local_skipped_nodes,
                 local_inactive_outputs,
-                body_class,
+                all_nodes,
+                edges,
             )
-            if inactive_upstream is not None:
+            if skip is not None:
                 local_skipped_nodes.add(body_node_id)
-                emit(
-                    "node_skip",
-                    {
-                        "run_id": ctx.run_id,
-                        "node_id": body_node_id,
-                        "reason": "inactive_branch",
-                        "upstream": inactive_upstream,
-                        "try_catch_parent": ctx.node_id,
-                        "branch": branch_name,
-                    },
+                self._announce_skip(
+                    emit, ctx.run_id, body_node_id, skip, try_catch_parent=ctx.node_id, branch=branch_name
                 )
                 continue
 
@@ -3617,6 +4206,22 @@ class WorkflowExecutor:
                 combined_outputs,
                 ctx.run_metadata.get("workflow_parameters", {}),
             )
+            if node_flag(body_node, "bypassed"):
+                local_outputs[body_node_id] = self._bypass_node(
+                    emit,
+                    ctx.run_id,
+                    body_node_id,
+                    body_node,
+                    body_edge_map,
+                    combined_outputs,
+                    body_inputs,
+                    None,
+                    edges,
+                    local_inactive_outputs,
+                    try_catch_parent=ctx.node_id,
+                    branch=branch_name,
+                )
+                continue
             body_params = self._with_defaults(
                 body_node,
                 body_inputs,
@@ -3867,23 +4472,56 @@ class WorkflowExecutor:
             detail = str(inner_result.get("error") or "; ".join(failures) or inner_status)
             raise RuntimeError(f"Subgraph '{ctx.node_id}' failed: {detail[:500]}")
 
+        # Why a port is empty decides whether the run warns about it: a muted
+        # or bypassed node behind it does, a branch that was not taken does
+        # not. The inner run has already named the nodes it skipped because of
+        # a mute or bypass, in its own warnings.
+        inner_metadata = inner_result.get("metadata")
+        inner_warnings = inner_metadata.get("warnings", ()) if isinstance(inner_metadata, dict) else ()
+        skipped_for_a_mute_or_bypass = {
+            str(node_id) for warning in inner_warnings for node_id in warning["skipped_nodes"]
+        }
         outputs: dict[str, Any] = {}
+        empty_outputs: dict[str, str] = {}
+        withheld_outputs: list[str] = []
         for port in output_ports:
             node_result = inner_node_results.get(port["inner_node_id"], {})
             port_outputs = node_result.get("outputs", {}) if isinstance(node_result, dict) else {}
-            if port["inner_slot"] in port_outputs:
+            producer_status = str(node_result.get("status", "")) if isinstance(node_result, dict) else ""
+            left_empty = (node_result.get("inactive_outputs") or ()) if isinstance(node_result, dict) else ()
+            if port["inner_slot"] in left_empty:
+                # The inner node ran but left this slot without a value: a
+                # branch it did not take, or a nested subgraph whose own inner
+                # node did not fill the port. Whatever the slot holds (None, or
+                # nothing at all) is not a result to hand on.
+                empty_outputs[port["name"]] = (
+                    f'inner node "{port["inner_node_id"]}" left {port["inner_slot"]} empty'
+                )
+                if port["inner_slot"] in (node_result.get("withheld_outputs") or ()):
+                    withheld_outputs.append(port["name"])
+            elif port["inner_slot"] in port_outputs:
                 outputs[port["name"]] = port_outputs[port["inner_slot"]]
+            elif "default" not in port_outputs and producer_status in ("muted", "bypassed", "skipped"):
+                # The inner node did not run or passed nothing to this slot:
+                # the exported port carries nothing, so its consumers skip
+                # instead of receiving a made-up None.
+                empty_outputs[port["name"]] = f'inner node "{port["inner_node_id"]}" was {producer_status}'
+                if producer_status != "skipped" or port["inner_node_id"] in skipped_for_a_mute_or_bypass:
+                    withheld_outputs.append(port["name"])
             else:
                 outputs[port["name"]] = port_outputs.get("default")
         outputs["subgraph_dir"] = str(ctx.node_dir.resolve())
 
         return {
             "outputs": outputs,
+            "inactive_outputs": sorted(empty_outputs),
+            "withheld_outputs": sorted(withheld_outputs),
             "subgraph": {
                 "status": inner_status,
                 "subgraph_path": child_path,
                 "seed": inner_seed,
                 "node_count": len(inner_node_results),
+                "empty_outputs": empty_outputs,
             },
         }
 
@@ -4514,8 +5152,6 @@ class WorkflowExecutor:
 
         return re.sub(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}", replace, value)
 
-    _ANY_TYPES = frozenset({"ANY", "*"})
-
     def _bypass_outputs(
         self,
         node_id: str,
@@ -4524,71 +5160,85 @@ class WorkflowExecutor:
         node_outputs: dict[str, dict[str, Any]],
         resolved_inputs: dict[str, Any],
         input_overrides: dict[str, dict[str, Any]] | None = None,
+        edges: list[dict[str, Any]] | None = None,
+        *,
+        planned: bool = False,
     ) -> tuple[dict[str, Any], set[str]]:
         """Pass a bypassed node's fed inputs through to its outputs.
 
-        Each output port (from the class's RETURN_NAMES / RETURN_TYPES) takes
-        the first input, in declaration order, that has the same declared type
-        and is fed by an upstream edge or a subgraph port; an output declared
-        ``ANY`` takes the first fed input. A literal parameter value is never
-        passed on: a number typed into a widget is not a result. Outputs with
-        no compatible input are returned as inactive, so their consumers skip
-        with ``inactive_branch`` instead of receiving a made-up value.
+        Which input goes to which output is the bypass rule of
+        :func:`bionodulo.workflow.ui_nodes.bypass_assignment`. Only an input
+        fed by an upstream edge or a subgraph port counts as a connection: a
+        literal parameter value is never passed on, because a number typed
+        into a widget is not a result. Outputs that get nothing are returned
+        as inactive, so their consumers skip with ``inactive_branch`` instead
+        of receiving a made-up value. With *edges*, that also covers any port
+        an edge leaves this node from that the node does not declare: nothing
+        can read a bypassed node's output and find it merely missing.
+
+        Before a run the values are not known yet. With *planned*, every
+        incoming edge counts as a connection (the caller has already ruled out
+        the ones that carry nothing), and so does every input named in
+        *input_overrides*, whatever value it holds there. A filled output
+        holds the planned value, or ``None`` when there is none.
         """
         node_class = self._node_class_for(node)
-        return_types = list(getattr(node_class, "RETURN_TYPES", ()) or ()) if node_class is not None else []
-        return_names = list(getattr(node_class, "RETURN_NAMES", ()) or ()) if node_class is not None else []
-        if return_types:
-            ports = [
-                (str(return_names[index]) if index < len(return_names) else f"output_{index}", return_type)
-                for index, return_type in enumerate(return_types)
-            ]
-        else:
-            declared = node.get("outputs")
-            ports = [(str(name), "ANY") for name in (declared if isinstance(declared, dict) else {})]
+        ports, declared_inputs = bypass_ports(node, node_class, _input_types(node_class))
 
         fed_ports: set[str] = set()
         for edge in edge_map.get(node_id, []):
             upstream = node_outputs.get(edge_source(edge))
-            if upstream is not None and (edge_source_port(edge) in upstream or "default" in upstream):
+            if planned or (
+                upstream is not None and (edge_source_port(edge) in upstream or "default" in upstream)
+            ):
                 fed_ports.add(edge_target_port(edge))
         fed_ports.update((input_overrides or {}).get(node_id, {}))
 
-        input_types = _input_types(node_class) or {}
-        declared_inputs: dict[str, Any] = {}
-        for section in ("required", "optional"):
-            section_inputs = input_types.get(section) or {}
-            if isinstance(section_inputs, dict):
-                for name, spec in section_inputs.items():
-                    declared_inputs.setdefault(str(name), spec[0] if isinstance(spec, (list, tuple)) and spec else spec)
-        candidates = [
-            (name, self._port_type(declared_inputs.get(name)), resolved_inputs[name])
+        connections = [
+            (name, declared_inputs.get(name, frozenset()))
             for name in [*declared_inputs, *sorted(fed_ports - set(declared_inputs))]
-            if name in fed_ports and resolved_inputs.get(name) is not None
+            if name in fed_ports and (planned or resolved_inputs.get(name) is not None)
         ]
-
-        outputs: dict[str, Any] = {}
-        inactive: set[str] = set()
-        for port, return_type in ports:
-            wanted = self._port_type(return_type)
-            match = next(
-                (
-                    value
-                    for _name, input_type, value in candidates
-                    if wanted in self._ANY_TYPES or (input_type is not None and input_type == wanted)
-                ),
-                None,
-            )
-            if match is None:
-                inactive.add(port)
-            else:
-                outputs[port] = match
+        outputs = {
+            port: resolved_inputs.get(source)
+            for port, source in bypass_assignment(ports, connections).items()
+        }
+        inactive = {port for port, _types in ports if port not in outputs}
+        inactive.update(
+            edge_source_port(edge)
+            for edge in edges or ()
+            if edge_source(edge) == node_id and edge_source_port(edge) not in outputs
+        )
         return outputs, inactive
 
-    @staticmethod
-    def _port_type(declared: Any) -> str | None:
-        """Normalise a declared port type; ``None`` for a choice list or nothing."""
-        return declared.strip().upper() if isinstance(declared, str) and declared.strip() else None
+    def _bypass_node(
+        self,
+        emit: Callable[[str, dict[str, Any]], None],
+        run_id: str,
+        node_id: str,
+        node: dict[str, Any],
+        edge_map: dict[str, list[dict[str, Any]]],
+        node_outputs: dict[str, dict[str, Any]],
+        resolved_inputs: dict[str, Any],
+        input_overrides: dict[str, dict[str, Any]] | None,
+        edges: list[dict[str, Any]],
+        inactive_outputs: dict[str, set[str]],
+        **scope: Any,
+    ) -> dict[str, Any]:
+        """Bypass a node in the outer graph or in a body and return what it passes on.
+
+        The outputs it leaves empty are added to *inactive_outputs* and named
+        in the ``node_bypass`` event; *scope* tags the event of a body node.
+        """
+        outputs, inactive = self._bypass_outputs(
+            node_id, node, edge_map, node_outputs, resolved_inputs, input_overrides, edges
+        )
+        event: dict[str, Any] = {"run_id": run_id, "node_id": node_id, "outputs": outputs, **scope}
+        if inactive:
+            inactive_outputs[node_id] = inactive
+            event["inactive_outputs"] = sorted(inactive)
+        emit("node_bypass", event)
+        return outputs
 
     def _collect_previews(
         self,

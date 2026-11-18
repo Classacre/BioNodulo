@@ -25,7 +25,7 @@ from bionodulo.nodes.semantic_contracts import (
     SemanticContractLibrary,
 )
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
-from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
+from bionodulo.workflow.ui_nodes import bypass_assignment, bypass_ports, is_ui_only, node_flag
 
 
 # --------------------------------------------------------------------------
@@ -288,13 +288,64 @@ def _find_detection(
     return min(rules, key=lambda rule: rule.cost) if rules else None
 
 
+def _bypassed_output_states(
+    node: dict[str, Any],
+    incoming: list[tuple[dict[str, Any], dict[str, str]]],
+    registry: Any | None,
+) -> dict[str, dict[str, str]]:
+    """Return the state on each output a bypassed node fills.
+
+    The engine does not run a bypassed node: it hands each output one of the
+    incoming connections, chosen by the bypass rule, so that output carries the
+    connection's state unchanged and the other outputs carry nothing. The
+    node's declared ports come from its class (``node["_node_class"]`` when the
+    caller attached it, else the registry); without one no output is filled
+    here and the node's state stays unknown.
+    """
+    node_class = node.get("_node_class")
+    if node_class is None and registry is not None:
+        node_type = node.get("type", "")
+        node_class = registry.get_node(node_type) if hasattr(registry, "get_node") else registry.get(node_type)
+    input_types = None
+    if node_class is not None and hasattr(node_class, "INPUT_TYPES"):
+        try:
+            input_types = node_class.INPUT_TYPES()
+        except Exception:
+            input_types = None
+    outputs, declared = bypass_ports(node, node_class, input_types if isinstance(input_types, dict) else None)
+
+    fed: dict[str, dict[str, str]] = {}
+    for edge, state in incoming:
+        endpoints = _edge_endpoints(edge)
+        if endpoints is None:
+            continue
+        port = endpoints[3]
+        # Several edges into one port are passed on together: only what they
+        # agree on is known about the result.
+        fed[port] = (
+            {dimension: value for dimension, value in fed[port].items() if state.get(dimension) == value}
+            if port in fed
+            else dict(state)
+        )
+    connections = [
+        (name, declared.get(name, frozenset()))
+        for name in [*declared, *sorted(set(fed) - set(declared))]
+        if name in fed
+    ]
+    return {output: dict(fed[source]) for output, source in bypass_assignment(outputs, connections).items()}
+
+
 def check_workflow_semantics(
     workflow: dict[str, Any],
     library: SemanticContractLibrary | None = None,
     *,
     registry: Any | None = None,
 ) -> SemanticCheckResult:
-    """Propagate semantic state through the graph and check every edge."""
+    """Propagate semantic state through the graph and check every edge.
+
+    A muted node and what it feeds are unknown. A bypassed node is checked as
+    the engine runs it: see :func:`_bypassed_output_states`.
+    """
     if library is None:
         library = SemanticContractLibrary.bundled()
     result = SemanticCheckResult()
@@ -343,6 +394,7 @@ def check_workflow_semantics(
             )
 
     contracted_nodes: set[str] = set()
+    passed_through: set[str] = set()
     contract_review: dict[str, str] = {}
 
     for node_id in order:
@@ -355,7 +407,9 @@ def check_workflow_semantics(
         if is_ui_only(node_type):
             states[node_id] = {}
             continue
-        if node.get("muted") or node.get("bypassed") or node_flag(node, "muted") or node_flag(node, "bypassed"):
+        muted = bool(node.get("muted")) or node_flag(node, "muted")
+        bypassed = not muted and (bool(node.get("bypassed")) or node_flag(node, "bypassed"))
+        if muted or bypassed:
             contract = None
         if contract is not None and registry is not None:
             node_class = registry.get_node(node_type) if hasattr(registry, "get_node") else registry.get(node_type)
@@ -381,8 +435,10 @@ def check_workflow_semantics(
             source_states = states[source]
             if source not in contracted_nodes:
                 # Gradual: an uncontracted producer supplies unknown state,
-                # which the assumption check below reports per dimension.
-                incoming.append((edge, {}))
+                # which the assumption check below reports per dimension. A
+                # bypassed producer is not unknown: it hands on, unchanged,
+                # the state of the connection the engine passes to that output.
+                incoming.append((edge, source_states.get(source_output, {}) if source in passed_through else {}))
                 continue
             output_state = source_states.get(source_output)
             if output_state is None:
@@ -393,6 +449,13 @@ def check_workflow_semantics(
                 )
                 continue
             incoming.append((edge, output_state))
+
+        if bypassed:
+            passed = _bypassed_output_states(node, incoming, registry)
+            if passed:
+                states[node_id] = passed
+                passed_through.add(node_id)
+                continue
 
         merged = _merge_states(
             [state for _, state in incoming], node_id, result

@@ -392,3 +392,133 @@ def test_flat_edge_shape_is_supported() -> None:
     result = check_workflow_semantics(workflow, _library())
     assert result.ok
     assert result.node_states["counts"]["counts"]["normalization_state"] == "raw_counts"
+
+
+# --------------------------------------------------------------------------
+# Muted and bypassed nodes
+
+
+def _sort_between_align_and_index(**sort_ui: bool) -> dict:
+    sort = _node("sort", "samtools_sort")
+    if sort_ui:
+        sort["ui"] = dict(sort_ui)
+    return _workflow(
+        [_node("align", "hisat2_align"), sort, _node("index", "samtools_index")],
+        [
+            _edge("e1", "align", "alignment", "sort", "alignment"),
+            _edge("e2", "sort", "sorted_bam", "index", "bam"),
+        ],
+    )
+
+
+def test_bypassed_node_hands_the_producer_state_to_its_consumer() -> None:
+    """The engine passes the incoming alignment straight through a bypassed
+    sort, so the indexer sees the aligner's unsorted output: the same
+    violation as wiring the two together."""
+    from bionodulo.nodes.registry import NodeRegistry
+
+    registry = NodeRegistry.create_isolated()
+    direct = check_workflow_semantics(
+        _workflow(
+            [_node("align", "hisat2_align"), _node("index", "samtools_index")],
+            [_edge("e1", "align", "alignment", "index", "bam")],
+        ),
+        _library(),
+        registry=registry,
+    )
+    bypassed = check_workflow_semantics(_sort_between_align_and_index(bypassed=True), _library(), registry=registry)
+
+    assert not direct.ok and not bypassed.ok
+    assert [(v.dimension, v.observed_value, v.required_value) for v in bypassed.violations] == [
+        (v.dimension, v.observed_value, v.required_value) for v in direct.violations
+    ] == [("sort_order", "unsorted", "coordinate")]
+    assert bypassed.violations[0].consumer_node == "index"
+    assert bypassed.node_states["sort"] == {"sorted_bam": direct.node_states["align"]["alignment"]}
+    # The same fix is offered, on the edge that leaves the bypassed node.
+    assert [s.rule.converter_node_type for s in bypassed.suggestions] == ["samtools_sort"]
+    assert bypassed.suggestions[0].edge_id == "e2"
+
+
+def test_active_and_muted_nodes_are_checked_as_before() -> None:
+    from bionodulo.nodes.registry import NodeRegistry
+
+    registry = NodeRegistry.create_isolated()
+    active = check_workflow_semantics(_sort_between_align_and_index(), _library(), registry=registry)
+    muted = check_workflow_semantics(_sort_between_align_and_index(muted=True), _library(), registry=registry)
+    # Mute wins when both toggles are on, as in the engine.
+    both = check_workflow_semantics(
+        _sort_between_align_and_index(muted=True, bypassed=True), _library(), registry=registry
+    )
+
+    assert active.ok and active.node_states["sort"]["sorted_bam"]["sort_order"] == "coordinate"
+    for result in (muted, both):
+        assert result.ok
+        assert result.node_states["sort"] == {}
+        assert [check["status"] for check in result.checks if check["consumer_node"] == "index"] == ["unverified"]
+
+
+def test_bypassed_node_without_known_ports_stays_unknown() -> None:
+    """Without the node class nothing says which input reaches which output."""
+    result = check_workflow_semantics(_sort_between_align_and_index(bypassed=True), _library())
+
+    assert result.ok
+    assert result.node_states["sort"] == {}
+    assert [check["status"] for check in result.checks if check["consumer_node"] == "index"] == ["unverified"]
+
+
+def test_bypass_carries_each_state_to_the_output_the_engine_fills() -> None:
+    """Two inputs of one type: the second output gets the second input's
+    state, and an output the bypass leaves empty has none."""
+    library = _library()
+    extended = SemanticContractLibrary(
+        dimensions=library.dimensions,
+        coercions=library.coercions,
+        contracts=(
+            *library.contracts,
+            NodeSemanticContract(
+                node_type="test_sorted_source",
+                outputs={"bam": [Guarantee(dimension="sort_order", op="set", value="coordinate")]},
+            ),
+            NodeSemanticContract(
+                node_type="test_unsorted_source",
+                outputs={"bam": [Guarantee(dimension="sort_order", op="set", value="unsorted")]},
+            ),
+            NodeSemanticContract(
+                node_type="test_needs_sorted",
+                inputs={"bam": [Clause(dimension="sort_order", value="coordinate")]},
+            ),
+        ),
+    )
+
+    class Filter:
+        RETURN_TYPES = ("BAM", "BAM", "BAM")
+        RETURN_NAMES = ("kept_a", "kept_b", "rejected")
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict:
+            return {"required": {"a": ("BAM", {}), "b": (("SAM", "BAM"), {})}, "optional": {}}
+
+    workflow = _workflow(
+        [
+            _node("sorted", "test_sorted_source"),
+            _node("unsorted", "test_unsorted_source"),
+            {**_node("filter", "test_filter"), "meta": {"bypassed": True}, "_node_class": Filter},
+            _node("from_a", "test_needs_sorted"),
+            _node("from_b", "test_needs_sorted"),
+            _node("from_rejected", "test_needs_sorted"),
+        ],
+        [
+            _edge("in_a", "sorted", "bam", "filter", "a"),
+            _edge("in_b", "unsorted", "bam", "filter", "b"),
+            _edge("out_a", "filter", "kept_a", "from_a", "bam"),
+            _edge("out_b", "filter", "kept_b", "from_b", "bam"),
+            _edge("out_rejected", "filter", "rejected", "from_rejected", "bam"),
+        ],
+    )
+
+    result = check_workflow_semantics(workflow, extended)
+
+    statuses = {check["consumer_node"]: check["status"] for check in result.checks}
+    assert statuses == {"from_a": "satisfied", "from_b": "violated", "from_rejected": "unverified"}
+    assert [violation.edge_id for violation in result.violations] == ["out_b"]
+    assert set(result.node_states["filter"]) == {"kept_a", "kept_b"}
