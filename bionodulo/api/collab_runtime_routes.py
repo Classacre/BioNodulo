@@ -127,6 +127,21 @@ def _public_base_from_request(request: Request) -> str | None:
     return _normalize_base_url(f"{proto}://{host}{prefix}")
 
 
+def _recorded_public_url(request: Request) -> str | None:
+    """The public URL recorded by an earlier start, unless that quick tunnel has exited.
+
+    A quick tunnel's address dies with its cloudflared process and the next
+    tunnel gets a new one, so links built from the recorded address would lead
+    nowhere and the host would never be offered a fresh tunnel.
+    """
+    state = request.app.state
+    if getattr(state, "collab_tunnel_provider", None) == "cloudflare" and _owned_tunnel_url(request) is None:
+        state.collab_public_url = None
+        state.collab_tunnel_provider = None
+        return None
+    return getattr(state, "collab_public_url", None)
+
+
 def _local_tunnel_target(request: Request) -> str:
     configured = _normalize_base_url(os.environ.get("BIONODULO_TUNNEL_TARGET"))
     if configured:
@@ -265,9 +280,7 @@ async def collab_start_tunnel(request: Request) -> dict[str, Any]:
     """Start a public quick tunnel when needed and when cloudflared is installed."""
     require_auth_payload(request)
     _refuse_through_tunnel(request, "Only the host can manage the collaboration tunnel")
-    public_url = _same_origin_public_url(
-        _public_base_from_request(request) or getattr(request.app.state, "collab_public_url", None)
-    )
+    public_url = _same_origin_public_url(_public_base_from_request(request) or _recorded_public_url(request))
     if public_url:
         request.app.state.collab_public_url = public_url
         if not getattr(request.app.state, "collab_tunnel_provider", None):
@@ -336,9 +349,7 @@ async def collab_create_room(
         "role": body.role,
         "created_by": caller_id,
         "created_at": created_at,
-        "public_url": _same_origin_public_url(
-            _public_base_from_request(request) or getattr(request.app.state, "collab_public_url", None)
-        ),
+        "public_url": _same_origin_public_url(_public_base_from_request(request) or _recorded_public_url(request)),
     }
 
 

@@ -126,6 +126,36 @@ def test_host_links_use_the_tunnel_address_even_if_a_stale_url_was_recorded(
     assert started.status_code == 200 and started.json()["public_url"] == TUNNEL_URL
 
 
+def test_a_tunnel_that_exited_is_replaced_instead_of_reused(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bionodulo.api import collab_runtime_routes
+
+    app, client = app_client
+    _start_tunnel(app)
+    app.state.collab_tunnel_process.returncode = 1  # cloudflared exited
+    host = _host(client)
+
+    # Links built now would lead nowhere: the dead tunnel's address is not offered.
+    assert _room(client, host, "wf-dead")["public_url"] is None
+    monkeypatch.setattr(collab_runtime_routes, "_resolve_cloudflared", lambda: None)
+    assert client.post("/api/collab/tunnel", headers=host).status_code == 503
+
+    fresh_url = "https://fresh-dawn.trycloudflare.com"
+
+    async def start_fresh_tunnel(request: Any) -> str:
+        _start_tunnel(app)
+        app.state.collab_public_url = app.state.collab_tunnel_url = fresh_url
+        return fresh_url
+
+    monkeypatch.setattr(collab_runtime_routes, "_start_cloudflare_tunnel", start_fresh_tunnel)
+    started = client.post("/api/collab/tunnel", headers=host)
+
+    assert started.status_code == 200
+    assert started.json()["public_url"] == fresh_url
+    assert _room(client, host, "wf-dead")["public_url"] == fresh_url
+
+
 def test_configured_public_url_still_wins_over_the_tunnel(
     app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
