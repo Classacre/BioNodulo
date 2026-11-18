@@ -1,0 +1,35 @@
+{
+  "bionodulo.nodes.builtin._annotation_sequence_adapter": [
+    "bionodulo.nodes.builtin.rna_seq_family.featurecounts"
+  ],
+  "bionodulo.nodes.builtin.data_transform_family": [
+    "bionodulo.nodes.builtin.data_transform_family.reshape_table"
+  ],
+  "bionodulo.nodes.builtin.flow_control_family": [
+    "bionodulo.nodes.builtin.api.http"
+  ],
+  "bionodulo.nodes.builtin.input_family": [
+    "bionodulo.nodes.builtin.ncbi_family.adapter"
+  ],
+  "bionodulo.nodes.builtin.long_read_family": [
+    "bionodulo.nodes.builtin.long_read_family.medaka"
+  ],
+  "bionodulo.nodes.builtin.metagenomics_family": [
+    "bionodulo.nodes.builtin.checkm_family.checkm",
+    "bionodulo.nodes.builtin.humann_family.humann",
+    "bionodulo.nodes.builtin.metaphlan_family.metaphlan"
+  ],
+  "bionodulo.nodes.builtin.nim_family": [
+    "bionodulo.nodes.builtin.nim_family.adapter"
+  ],
+  "bionodulo.nodes.builtin.protein_database_family": [
+    "bionodulo.nodes.builtin.protein_database_family.alphafold"
+  ],
+  "bionodulo.nodes.builtin.proteomics_family": [
+    "bionodulo.nodes.builtin.proteomics_family.diann",
+    "bionodulo.nodes.builtin.proteomics_family.openms_feature"
+  ],
+  "bionodulo.nodes.builtin.visualization_family": [
+    "bionodulo.nodes.builtin._bitmap_font"
+  ]
+}

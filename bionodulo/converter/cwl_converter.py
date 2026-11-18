@@ -32,6 +32,7 @@ _CWL_NODE_RUNNER_TYPES = {
 def export_to_cwl(
     workflow: dict[str, Any],
     output_dir: str | Path | None = None,
+    registry: NodeRegistry | None = None,
 ) -> dict[str, str]:
     """Convert a BioNodulo workflow to CWL workflow + command line tools.
 
@@ -39,10 +40,13 @@ def export_to_cwl(
         workflow: BioNodulo workflow dict with ``nodes`` and ``edges``.
         output_dir: Directory to write CWL files. If *None*, only returns
             file content without writing.
+        registry: Registry to look the node classes up in; a fresh one of the
+            builtin nodes when omitted.
 
     Returns:
         Dictionary mapping file names to their content strings.
     """
+    registry = registry if registry is not None else NodeRegistry.create_isolated()
     nodes = executable_nodes(workflow)
     edges = executable_edges(workflow, nodes)
     validate_edge_ports(nodes, edges)
@@ -65,7 +69,7 @@ def export_to_cwl(
 
     for node_id, node in nodes.items():
         tool_cwl = _node_to_command_line_tool(
-            node_id, node, {edge_target_port(edge) for edge in incoming[node_id]},
+            node_id, node, {edge_target_port(edge) for edge in incoming[node_id]}, registry,
         )
         tool_filename = "tools/" + node_id + ".cwl"
         tool_content = json.dumps(tool_cwl, indent=2)
@@ -260,19 +264,19 @@ def import_from_cwl(
 
 
 def _node_to_command_line_tool(
-    node_id: str, node: dict[str, Any], connected_inputs: set[str],
+    node_id: str, node: dict[str, Any], connected_inputs: set[str], registry: NodeRegistry,
 ) -> dict[str, Any]:
     node_type = node.get("type", "unknown")
     if node_type in _CWL_NODE_RUNNER_TYPES:
-        return _node_to_builtin_runner_tool(node_id, node, connected_inputs)
+        return _node_to_builtin_runner_tool(node_id, node, connected_inputs, registry)
     raise ValueError(f"Cannot export unsupported node type '{node_type}' to CWL")
 
 
 def _node_to_builtin_runner_tool(
-    node_id: str, node: dict[str, Any], connected_inputs: set[str],
+    node_id: str, node: dict[str, Any], connected_inputs: set[str], registry: NodeRegistry,
 ) -> dict[str, Any]:
     node_type = node.get("type", "unknown")
-    node_class = _registered_node_class(node_type)
+    node_class = _registered_node_class(node_type, registry)
     widgets = node_option_widgets(node, connected_inputs=connected_inputs)
     input_types = node_class.INPUT_TYPES()
     specs = dict(_node_runner_input_specs(input_types))
@@ -339,10 +343,13 @@ def _node_to_builtin_runner_tool(
     }
 
 
-def _registered_node_class(node_type: str) -> Any:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
+def _registered_node_class(node_type: str, registry: NodeRegistry) -> Any:
     node_class = registry.get(node_type)
+    if node_class is not None and not node_class.__module__.startswith("bionodulo.nodes.builtin."):
+        # The exported tool runs cwl_node_runner, which knows builtin nodes
+        # only, so it describes the builtin even where a custom node took
+        # the id over in this registry.
+        node_class = NodeRegistry.create_isolated().get(node_type)
     if node_class is None:
         raise ValueError(f"Cannot export unsupported node type '{node_type}' to CWL")
     return node_class

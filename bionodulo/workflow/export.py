@@ -24,7 +24,7 @@ def export_workflow(
             "ris", "bibtex", or "csv".
         name: Base name for the output file.
         registry: Node registry used to resolve citation metadata for the
-            reference formats (ris/bibtex/csv).
+            reference formats (ris/bibtex/csv) and node classes for CWL.
 
     Returns:
         String content of the exported workflow.
@@ -61,7 +61,7 @@ def export_workflow(
         try:
             import json as _json
             from bionodulo.converter.cwl_converter import export_to_cwl as cwl_export
-            return _json.dumps(cwl_export(workflow), indent=2, ensure_ascii=False, default=str)
+            return _json.dumps(cwl_export(workflow, registry=registry), indent=2, ensure_ascii=False, default=str)
         except ImportError as exc:
             raise _converter_unavailable(fmt) from exc
 
