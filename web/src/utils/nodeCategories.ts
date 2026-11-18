@@ -2,8 +2,8 @@
 // NodeMetadata.category. The library's group labels, group order and
 // default-open groups, and the canvas header colour of a node, all come from
 // here. A category missing from the table still works: it shows its raw id,
-// sorts after the known ones and takes a colour from canvasModel's keyword
-// rules.
+// sorts after the known ones and takes a colour from the keyword rules in
+// utils/nodeColor.ts.
 import type { TFunction } from 'i18next';
 
 export interface NodeCategory {
