@@ -1,7 +1,9 @@
-import { Component, type CSSProperties, type ReactNode } from 'react';
+import { Component, Suspense, type CSSProperties, type ReactNode } from 'react';
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import { bootDone } from '../../state/bootLoader';
+import { isChunkLoadError } from '../../utils/chunkLoad';
+import { Dialog } from '../ui/Dialog';
 
 interface Props {
   children: ReactNode;
@@ -18,6 +20,10 @@ interface Props {
   //   overlays themselves (dialogs) and have no slot of their own.
   // - 'page': the whole window, for the boundary around the app root.
   variant?: 'inline' | 'panel' | 'overlay' | 'page';
+  // For 'overlay': closes the surface. The failure is then a dialog on the
+  // dialog stack that Escape and its Close button dismiss, so a surface that
+  // failed never holds the window.
+  onClose?: () => void;
   // Resets the boundary when one of these values changes — handy when the
   // user navigates away from the broken surface; without this, "Try again"
   // is the only escape hatch.
@@ -114,6 +120,33 @@ export default class ErrorBoundary extends Component<Props, State> {
     const variant = this.props.variant ?? 'panel';
     const tryAgain = () => this.setState({ hasError: false });
     const message = this.state.error?.message || i18n.t('errorBoundary.unknownError');
+    // Code that did not arrive stays missing until the page reloads, so trying
+    // again would only show the same error.
+    const loadFailed = isChunkLoadError(this.state.error);
+
+    if (variant === 'overlay' && this.props.onClose) {
+      const { onClose } = this.props;
+      return (
+        <Dialog
+          title={loadFailed ? i18n.t('errorBoundary.loadFailedTitle')
+            : i18n.t('errorBoundary.inlineCrashed', { name: this.props.name ?? i18n.t('errorBoundary.dialogName') })}
+          size="sm"
+          className="error-boundary-dialog"
+          onClose={onClose}
+          footer={(
+            <>
+              <button type="button" className="btn" onClick={onClose}>{i18n.t('common.close')}</button>
+              <button type="button" className="btn btn-primary" onClick={reloadPage}>{i18n.t('errorBoundary.reload')}</button>
+            </>
+          )}
+        >
+          <div role="alert">
+            {loadFailed && <p style={{ margin: 0 }}>{i18n.t('errorBoundary.loadFailedHint')}</p>}
+            <pre style={messageStyle}>{message}</pre>
+          </div>
+        </Dialog>
+      );
+    }
 
     if (variant === 'inline') {
       return (
@@ -131,8 +164,8 @@ export default class ErrorBoundary extends Component<Props, State> {
             })}
           </span>
           : <span>{message}</span>{' '}
-          <button className="btn btn-sm" onClick={tryAgain} style={{ marginLeft: 6 }}>
-            {i18n.t('errorBoundary.retryInline')}
+          <button className="btn btn-sm" onClick={loadFailed ? reloadPage : tryAgain} style={{ marginLeft: 6 }}>
+            {loadFailed ? i18n.t('errorBoundary.reload') : i18n.t('errorBoundary.retryInline')}
           </button>
         </div>
       );
@@ -174,8 +207,8 @@ export default class ErrorBoundary extends Component<Props, State> {
         </div>
         <pre style={messageStyle}>{message}</pre>
         <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-          <button className="btn btn-primary" onClick={tryAgain}>{i18n.t('errorBoundary.tryAgain')}</button>
-          <button className="btn" onClick={reloadPage}>{i18n.t('errorBoundary.reload')}</button>
+          {!loadFailed && <button className="btn btn-primary" onClick={tryAgain}>{i18n.t('errorBoundary.tryAgain')}</button>}
+          <button className={loadFailed ? 'btn btn-primary' : 'btn'} onClick={reloadPage}>{i18n.t('errorBoundary.reload')}</button>
         </div>
       </div>
     );
@@ -189,4 +222,23 @@ export default class ErrorBoundary extends Component<Props, State> {
       </div>
     );
   }
+}
+
+/**
+ * A surface whose code is loaded on first use (a dialog, a preview, a drawer):
+ * nothing while the code arrives, then the surface. A failure, whether the code
+ * did not arrive or the surface threw, is shown in a dialog that `onClose`
+ * dismisses, with Reload; the rest of the editor is never covered or replaced.
+ */
+export function LazySurface({ name, onClose, fallback = null, children }: {
+  name: string;
+  onClose: () => void;
+  fallback?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <ErrorBoundary name={name} variant="overlay" onClose={onClose}>
+      <Suspense fallback={fallback}>{children}</Suspense>
+    </ErrorBoundary>
+  );
 }

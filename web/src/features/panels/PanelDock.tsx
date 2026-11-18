@@ -42,9 +42,15 @@ function panelFrame(id: PanelId): PanelFrame {
   return { close: () => closePanel(id), open: openPanel };
 }
 
-function PanelContent({ id, host }: { id: PanelId; host: PanelHostContext }) {
+// A panel shown as a dialog has no slot to show its failure in: the failure
+// is a dialog of its own that closes the panel.
+function PanelContent({ id, host, asDialog = false }: { id: PanelId; host: PanelHostContext; asDialog?: boolean }) {
   const frame = useMemo(() => panelFrame(id), [id]);
-  return <ErrorBoundary name={id} variant="inline">{getPanel(id).render(host, frame)}</ErrorBoundary>;
+  return (
+    <ErrorBoundary name={id} variant={asDialog ? 'overlay' : 'inline'} onClose={asDialog ? frame.close : undefined}>
+      {getPanel(id).render(host, frame)}
+    </ErrorBoundary>
+  );
 }
 
 function startPanelResize(id: PanelId, startClientX: number, startWidth: number, isRight: boolean) {
@@ -165,7 +171,7 @@ function DialogPanel({ id, host }: { id: PanelId; host: PanelHostContext }) {
   const { t } = useTranslation();
   return (
     <Suspense fallback={<div className="modal-overlay"><Spinner size="lg" label={t('panels.loadingPanel', { name: t(getPanel(id).titleKey) })} /></div>}>
-      <PanelContent id={id} host={host} />
+      <PanelContent id={id} host={host} asDialog />
     </Suspense>
   );
 }

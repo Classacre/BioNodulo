@@ -1,0 +1,242 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import { createRef } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../i18n';
+import ErrorBoundary from '../components/layout/ErrorBoundary';
+import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
+import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
+import { ModalHost, type ModalShell } from '../features/modals/ModalHost';
+import { closeModal, isModalOpen, openModal } from '../features/modals/modalRegistry';
+import { hasOpenModalLayer } from '../state/dialogStack';
+import { lightboxImagesAtom, lightboxOpenAtom } from '../state/lightboxAtoms';
+import { hasOpenOverlay } from '../state/overlays';
+import type { ObjectInfo, Workflow, WorkflowNode } from '../types';
+import { CHUNK_RELOAD_FLAG, installPreloadErrorReload, isChunkLoadError } from '../utils/chunkLoad';
+
+// A tab opened before a deploy asks for hashed files the deploy removed: the
+// dynamic import of these surfaces rejects with the browser's error. The
+// registry modals get a lazy component whose import rejects so; for the
+// surfaces that import their code themselves the mocked module throws the same
+// error when rendered (vitest replaces an error thrown by a mock factory with
+// its own), which reaches the boundary the same way.
+const { chunkError } = vi.hoisted(() => ({
+  chunkError: (file: string) => new TypeError(`Failed to fetch dynamically imported module: /build/assets/${file}-old.js`),
+}));
+vi.mock('../features/modals/modalRegistry', async importOriginal => {
+  const { lazy } = await import('react');
+  const original = await importOriginal<typeof import('../features/modals/modalRegistry')>();
+  const failing = (file: string) => lazy(() => Promise.reject(chunkError(file)));
+  return {
+    ...original,
+    MODALS: {
+      ...original.MODALS,
+      export: { exclusive: true, component: failing('ExportModal') },
+      ai: { exclusive: false, component: failing('AIWorkflowModal') },
+    },
+  };
+});
+vi.mock('../components/modals/ImageLightbox', () => ({ default: () => { throw chunkError('ImageLightbox'); } }));
+vi.mock('../components/canvas/NodePropertiesDialog', () => ({ default: () => { throw chunkError('NodePropertiesDialog'); } }));
+vi.mock('../api/client', () => ({
+  apiGet: vi.fn().mockRejectedValue(new Error('offline')),
+  apiGetText: vi.fn().mockRejectedValue(new Error('offline')),
+  apiPost: vi.fn().mockRejectedValue(new Error('offline')),
+}));
+
+const LOAD_FAILED = 'This part of the editor could not be loaded';
+const store = getDefaultStore();
+
+const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'W', description: '', nodes: [], edges: [], groups: [] };
+const shell: ModalShell = {
+  workflow, objectInfo: {}, consoleExclusive: false, aiDrawerRef: vi.fn(), updateWorkflow: vi.fn(), importWorkflow: vi.fn(),
+  applyWorkflow: vi.fn(), submitBatch: vi.fn(), focusNode: vi.fn(), openRecent: vi.fn(), openCloudWorkflow: vi.fn(), newCloudWorkflow: vi.fn(),
+};
+
+async function errorDialog() {
+  return screen.findByRole('dialog', { name: LOAD_FAILED });
+}
+
+/** The Close button in the dialog's footer (the × in its header has the same name). */
+function clickClose(dialog: HTMLElement) {
+  fireEvent.click(within(dialog).getByText('Close'));
+}
+
+function expectNothingLeftOpen() {
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.querySelector('.modal-overlay')).toBeNull();
+  expect(hasOpenModalLayer()).toBe(false);
+  expect(hasOpenOverlay()).toBe(false);
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  act(() => {
+    closeModal('export');
+    closeModal('ai');
+    store.set(lightboxOpenAtom, false);
+  });
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('a registry modal whose code fails to load', () => {
+  it('shows a closable dialog that Escape closes, and shortcuts work again', async () => {
+    render(<ModalHost shell={shell} />);
+    act(() => openModal('export'));
+
+    const dialog = await errorDialog();
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveTextContent('Failed to fetch dynamically imported module');
+    expect(dialog).toHaveTextContent('Reload the page');
+    // Trying again cannot work: the failed import is kept by the page.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(hasOpenOverlay()).toBe(true);
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    expect(isModalOpen('export')).toBe(false);
+    expectNothingLeftOpen();
+  });
+
+  it('closes with its Close button, and shows the same error when opened again', async () => {
+    render(<ModalHost shell={shell} />);
+    act(() => openModal('export'));
+    clickClose(await errorDialog());
+    expect(isModalOpen('export')).toBe(false);
+    expectNothingLeftOpen();
+
+    act(() => openModal('export'));
+    clickClose(await errorDialog());
+    expect(isModalOpen('export')).toBe(false);
+    expectNothingLeftOpen();
+  });
+
+  it('closes the AI drawer that could not load', async () => {
+    render(<ModalHost shell={shell} />);
+    act(() => openModal('ai'));
+    await errorDialog();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(isModalOpen('ai')).toBe(false);
+    expectNothingLeftOpen();
+  });
+
+  it('closes an image preview that could not load', async () => {
+    render(<ModalHost shell={shell} />);
+    act(() => {
+      store.set(lightboxImagesAtom, [{ src: '/a.png', alt: 'a', filename: 'a.png' }]);
+      store.set(lightboxOpenAtom, true);
+    });
+    await errorDialog();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(store.get(lightboxOpenAtom)).toBe(false);
+    expectNothingLeftOpen();
+  });
+});
+
+describe('the node properties dialog whose code fails to load', () => {
+  const objectInfo: ObjectInfo = {
+    debug: { id: 'debug', display_name: 'Debug', category: 'Utility', input_types: { required: {} }, return_names: [], return_types: [] },
+  };
+  const nodes: WorkflowNode[] = [{ id: 'first', type: 'debug', position: [0, 0], params: {}, ui: { title: 'First' } }];
+
+  it('fails inside a dialog and leaves the canvas in place', async () => {
+    const ref = createRef<WorkflowCanvasRef>();
+    render(<WorkflowCanvas ref={ref} nodes={nodes} edges={[]} objectInfo={objectInfo}
+      workflowId="props" workflowName="Props" onNodesChange={vi.fn()} onEdgesChange={vi.fn()}
+      onPushHistory={vi.fn()} snapToGrid={false} showMinimap={false} />);
+    await screen.findByText('First');
+
+    act(() => ref.current?.actions.openProperties('first'));
+    const dialog = await errorDialog();
+    expect(document.querySelector('.react-flow')).not.toBeNull();
+    expect(screen.getByText('First')).toBeInTheDocument();
+
+    clickClose(dialog);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.querySelector('.react-flow')).not.toBeNull();
+    expect(screen.getByText('First')).toBeInTheDocument();
+    expect(hasOpenOverlay()).toBe(false);
+  });
+});
+
+describe('ErrorBoundary and a failed code load', () => {
+  function Broken({ error }: { error: Error }): never {
+    throw error;
+  }
+
+  it('offers Reload instead of retry in a panel slot', () => {
+    render(<ErrorBoundary name="Nodes" variant="inline"><Broken error={chunkError('NodeLibraryPanel')} /></ErrorBoundary>);
+    expect(screen.getByRole('alert')).toHaveTextContent('Nodes crashed');
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'retry' })).toBeNull();
+  });
+
+  it('keeps Try again for a surface that threw while it rendered', () => {
+    render(<ErrorBoundary name="Canvas" variant="panel"><Broken error={new Error('boom')} /></ErrorBoundary>);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('names a dialog that threw while it rendered, and closes it', () => {
+    const onClose = vi.fn();
+    render(<ErrorBoundary name="Export" variant="overlay" onClose={onClose}><Broken error={new Error('boom')} /></ErrorBoundary>);
+    const dialog = screen.getByRole('dialog', { name: 'Export crashed' });
+    expect(dialog).toHaveTextContent('boom');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a failed code load while the app starts', () => {
+  beforeEach(() => sessionStorage.clear());
+
+  function preloadError(target: Window): Event {
+    const event = new Event('vite:preloadError', { cancelable: true });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  it('recognises the errors browsers give for a module that did not load', () => {
+    expect(isChunkLoadError(chunkError('x'))).toBe(true);
+    expect(isChunkLoadError(new TypeError('error loading dynamically imported module: https://x/a.js'))).toBe(true);
+    expect(isChunkLoadError(new TypeError('Importing a module script failed.'))).toBe(true);
+    expect(isChunkLoadError(new Error('Unable to preload CSS for /build/assets/a.css'))).toBe(true);
+    expect(isChunkLoadError(new Error('boom'))).toBe(false);
+    expect(isChunkLoadError('Failed to fetch dynamically imported module')).toBe(false);
+  });
+
+  it('reloads once, and not again when the reload did not help', () => {
+    const reload = vi.fn();
+    const first = installPreloadErrorReload(window, reload);
+    const event = preloadError(window);
+    expect(event.defaultPrevented).toBe(true);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(first.reloading()).toBe(true);
+    // The module resolved empty because of the reload: that is no start.
+    first.started();
+    expect(sessionStorage.getItem(CHUNK_RELOAD_FLAG)).toBe('1');
+    first.dispose();
+
+    // The page after the reload fails the same way.
+    const second = installPreloadErrorReload(window, reload);
+    expect(preloadError(window).defaultPrevented).toBe(false);
+    expect(reload).toHaveBeenCalledOnce();
+    second.dispose();
+  });
+
+  it('leaves a failure after the start to the surface that asked for the code', () => {
+    const reload = vi.fn();
+    const handler = installPreloadErrorReload(window, reload);
+    sessionStorage.setItem(CHUNK_RELOAD_FLAG, '1');
+    handler.started();
+    expect(sessionStorage.getItem(CHUNK_RELOAD_FLAG)).toBeNull();
+
+    expect(preloadError(window).defaultPrevented).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    handler.dispose();
+  });
+});
