@@ -130,7 +130,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const rf = useReactFlow();
   // Running part of a workflow needs a local host, so the node toolbars offer
   // it exactly where the command for it exists.
-  const canRunNodes = useCommand('workflow.runSelected').visible;
+  const runSelected = useCommand('workflow.runSelected');
+  const canRunNodes = runSelected.visible;
   const settings = useCanvasSettings();
   const hostRef = useRef<HTMLDivElement>(null);
   // The bottom console keeps the zoom controls and the minimap in view above
@@ -319,7 +320,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           <button type="button" title={t('canvas.group.create')} aria-label={t('canvas.group.create')} onClick={createGroupFromSelection}><span aria-hidden>▣</span></button>
           <button type="button" title={t('canvas.subgraphConvertSelection')} aria-label={t('canvas.subgraphConvertSelection')} onClick={actions.convertSelectionToSubgraph}><span aria-hidden>⧠</span></button>
           {canRunNodes && (
-            <button type="button" title={t('canvas.menu.run')} aria-label={t('canvas.menu.run')} onClick={executeSelected}><span aria-hidden>▶</span></button>
+            <button type="button" title={t('canvas.menu.run')} aria-label={t('canvas.menu.run')} onClick={executeSelected} disabled={!runSelected.enabled}><span aria-hidden>▶</span></button>
           )}
           <button type="button" className="danger" title={t('canvas.menu.delete')} aria-label={t('canvas.menu.delete')} onClick={edits.deleteSelected}><span aria-hidden>✕</span></button>
         </NodeToolbar>

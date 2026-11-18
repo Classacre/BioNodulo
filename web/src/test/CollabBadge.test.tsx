@@ -93,3 +93,44 @@ describe('CollabBadge i18n', () => {
     expect(screen.queryByText('Workflow workflow-1')).not.toBeInTheDocument();
   });
 });
+
+describe('CollabBadge label', () => {
+  const props = {
+    activeUsers: [],
+    currentWorkflowId: 'workflow-1',
+    followingUserId: null,
+    onToggleComments: () => undefined,
+    onFollow: () => undefined,
+    onOpenSettings: () => undefined,
+    onCreateSession: () => undefined,
+    onJoinSession: () => undefined,
+    onLeaveSession: () => undefined,
+  };
+
+  it('says Offline, never Local, with a people icon, when no session is connected', async () => {
+    const { default: CollabBadge } = await import('../collab/CollabBadge');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+
+    const { rerender } = render(<Provider><CollabBadge {...props} enabled={false} connected={false} connecting={false} /></Provider>);
+    const badge = screen.getByTitle('Collaboration: Collaboration disabled');
+    expect(badge.querySelector('.collab-badge-label')).toHaveTextContent('Offline');
+    expect(badge.querySelector('svg')).not.toBeNull();
+    expect(screen.queryByText('Local')).not.toBeInTheDocument();
+    // The words take the text colour; the status colour is the dot's.
+    expect(badge.style.color).toBe('var(--text)');
+
+    rerender(<Provider><CollabBadge {...props} enabled connected={false} connecting={false} offline /></Provider>);
+    expect(screen.getByTitle('Collaboration: Offline - changes saved locally').querySelector('.collab-badge-label')).toHaveTextContent('Offline');
+  });
+
+  it('says Live and how many are in the session once it is connected', async () => {
+    const { default: CollabBadge } = await import('../collab/CollabBadge');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const user = (id: string) => ({ session_id: id, user_id: id, name: id, color: '#0d9488', role: 'editor' as const, workflow_id: 'workflow-1' });
+
+    render(<Provider><CollabBadge {...props} enabled connected connecting={false} liveUsers={[user('a'), user('b'), user('c')]} /></Provider>);
+    expect(screen.getByTitle('Collaboration: Connected').querySelector('.collab-badge-label')).toHaveTextContent('Live · 3');
+  });
+});

@@ -119,7 +119,7 @@ describe('console allocation and retained panel presentation', () => {
         onJoinSession={() => undefined} onLeaveSession={() => undefined} onToggleComments={onComments} />
     </>);
     fireEvent.click(screen.getByRole('button', { name: /Open AI assistant/ })); expect(commands.services.openAI).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Queue: 0' })); expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Runs' })); expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
     expect(commands.services.toggleConsole).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Workspace (Ctrl+1)' })); expect(commands.services.togglePanel).toHaveBeenCalledExactlyOnceWith('data');
     // The layout decides what that toggle means: an open panel the console is hiding is revealed, not closed.

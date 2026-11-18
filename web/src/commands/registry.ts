@@ -34,8 +34,11 @@ export interface Command {
   /** Further default bindings, listed after the first. */
   altBindings?: string[];
   scope?: CommandScope;
-  /** Let the binding fire while a text field has focus. */
-  allowInInputs?: boolean;
+  /**
+   * Let the binding fire while a text field has focus: in every field, or in
+   * the fields this function accepts.
+   */
+  allowInInputs?: boolean | ((field: HTMLElement) => boolean);
   /** False runs the command once per key press instead of on every auto-repeat. */
   allowRepeat?: boolean;
   /** False keeps the command out of the palette; it stays bindable. */

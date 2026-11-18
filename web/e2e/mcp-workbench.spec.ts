@@ -319,6 +319,9 @@ test('initial host run context resumes the saved run without a new submission', 
   const runId = '55555555-5555-4555-8555-555555555555';
   const f = await fixture(page, { initialRunId: runId });
   await expect.poll(() => f.requests.filter(request => request.path === `/api/runs/${runId}`).length).toBeGreaterThan(0);
+  // The Runs panel does not open by itself; the run is one click away.
+  await expect(f.app.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
+  await f.app.locator('.topbar').getByRole('button', { name: /^Runs/ }).click();
   await expect(f.app.getByRole('complementary', { name: 'Runs' })).toBeVisible();
   // This legacy run has no immutable name or tagged node observations. Today's
   // saved Counts workflow must not silently become its historical source.
@@ -369,12 +372,16 @@ test('run review requires explicit paid confirmation before submitting through M
     inputs: { artifacts: { 'uploads/team-fixture/id__counts.tsv': { uploadKey: 'uploads/team-fixture/id__counts.tsv', kind: 'file' } } },
   });
   await expect.poll(() => f.requests.filter(r => r.path === '/api/runs/55555555-5555-4555-8555-555555555555').length, { timeout: 16_000 }).toBeGreaterThanOrEqual(2);
+  // Neither the Runs panel nor the console opens by itself on a run.
+  await expect(f.app.locator('.bottom-console')).toHaveCount(0);
+  await f.app.locator('.topbar').getByRole('button', { name: /^Runs/ }).click();
   const download = f.app.getByRole('button', { name: 'Download result.tsv' });
   await expect(download).toBeVisible();
   await download.click();
   await expect.poll(() => f.protocol.some(item => item.method === 'ui/open-link')).toBe(true);
   expect(f.requests.filter(r => r.path.endsWith('/outputs')).length).toBeGreaterThanOrEqual(2);
   await f.app.locator('.runs-drawer-header button').click();
+  await f.app.locator('nav.left-rail').getByRole('button', { name: /^Console/ }).click();
   await f.app.locator('.bottom-console').getByRole('button', { name: 'Expand All' }).click();
   await expect(f.app.locator('.bottom-console')).toContainText(/Cloud run completed/i);
   expect(f.browserApi).toEqual([]);

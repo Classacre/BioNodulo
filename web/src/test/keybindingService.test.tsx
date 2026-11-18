@@ -15,7 +15,7 @@ import { installTestCommands, type TestCommands, type TestContext } from './help
 const MAC_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
 
 const KEYS = {
-  run: { key: 'r', code: 'KeyR', ctrlKey: true },
+  run: { key: 'Enter', code: 'Enter', ctrlKey: true },
   group: { key: 'g', code: 'KeyG', ctrlKey: true },
   environment: { key: '4', code: 'Digit4', ctrlKey: true },
 } satisfies Record<string, KeyboardEventInit>;
@@ -138,9 +138,9 @@ describe('the keybinding service', () => {
 
     // A key nothing is bound to stays with the browser.
     expect(press({ key: 'q', code: 'KeyQ', ctrlKey: true }).defaultPrevented).toBe(false);
-    // So does the same letter with other modifiers.
-    expect(press({ key: 'r', code: 'KeyR' }).defaultPrevented).toBe(false);
-    expect(press({ key: 'R', code: 'KeyR', ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    // So does the same key with other modifiers.
+    expect(press({ key: 'Enter', code: 'Enter' }).defaultPrevented).toBe(false);
+    expect(press({ key: 'Enter', code: 'Enter', ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
     expect(services.runWorkflow).toHaveBeenCalledOnce();
   });
 
@@ -234,7 +234,7 @@ describe('the keybinding service', () => {
     expect(press({ key: 'g', code: 'KeyG', metaKey: true }).defaultPrevented).toBe(true);
     expect(canvas.createGroupFromSelection).toHaveBeenCalledOnce();
 
-    press({ key: 'r', code: 'KeyR', metaKey: true });
+    press({ key: 'Enter', code: 'Enter', metaKey: true });
     expect(services.runWorkflow).toHaveBeenCalledOnce();
   });
 
@@ -256,6 +256,21 @@ describe('the keybinding service', () => {
 
     expect(press({ key: 'j', code: 'KeyJ', ctrlKey: true }, field).defaultPrevented).toBe(true);
     expect(always.run).toHaveBeenCalledOnce();
+  });
+
+  it('gives a command the keys of the fields it accepts, and leaves the others to their field', () => {
+    install();
+    const own = command('test.own', { defaultBinding: 'Mod+J', allowInInputs: field => field.dataset.own === 'yes' });
+    register(own);
+    render(<><input aria-label="own" data-own="yes" /><input aria-label="other" /></>);
+
+    expect(press({ key: 'j', code: 'KeyJ', ctrlKey: true }, screen.getByLabelText('other')).defaultPrevented).toBe(false);
+    expect(own.run).not.toHaveBeenCalled();
+    expect(press({ key: 'j', code: 'KeyJ', ctrlKey: true }, screen.getByLabelText('own')).defaultPrevented).toBe(true);
+    expect(own.run).toHaveBeenCalledOnce();
+    // Outside every field the binding works as always.
+    press({ key: 'j', code: 'KeyJ', ctrlKey: true });
+    expect(own.run).toHaveBeenCalledTimes(2);
   });
 
   it('keeps editor shortcuts off the editor underneath an open overlay, and runs modal ones only there', () => {
@@ -303,7 +318,7 @@ describe('the keybinding service', () => {
 
   it('runs a visible command on a key that a hidden command was given', () => {
     const installed = install({ editorMode: true });
-    act(() => setKeybinding('rail.environment', 'Ctrl+R'));
+    act(() => setKeybinding('rail.environment', 'Ctrl+Enter'));
 
     expect(press(KEYS.run).defaultPrevented).toBe(true);
 
@@ -313,7 +328,7 @@ describe('the keybinding service', () => {
 
   it('prefers the command the user put on a key over the one that has it by default', () => {
     const { services } = install();
-    act(() => setKeybinding('workflow.export', 'Ctrl+R'));
+    act(() => setKeybinding('workflow.export', 'Ctrl+Enter'));
 
     press(KEYS.run);
 

@@ -1,0 +1,114 @@
+// The run of the open tab, as the Run button, the window title and the stop
+// command see it: whether one is pending or running, and how far it got. All
+// of it is derived from the runs store, so a node event re-renders these
+// readers only when one of their numbers changes.
+
+import { atom } from 'jotai';
+import { selectAtom } from 'jotai/utils';
+import { getSetting } from '../../settings/store';
+import { canvasRunScopeAtom, isActiveRun, runsAtom } from '../../state/runs';
+import type { NodeStatus, RunRecord, Workflow } from '../../types';
+import { setRunsDrawerOpen } from '../layout/layoutActions';
+import { runFeedback } from '../runFeedback/runFeedback';
+
+/** Node statuses a step of the plan does not leave again. */
+const ENDED: ReadonlySet<NodeStatus['status']> = new Set(['completed', 'cached', 'error', 'skipped']);
+
+export interface RunProgress {
+  runId: string;
+  status: 'pending' | 'running';
+  /** Steps of the plan that have ended: finished, taken from the cache, failed or skipped. */
+  completed: number;
+  /** Steps in the plan; 0 while the plan is not known. */
+  total: number;
+  /** The first step of the plan that is running, if any. */
+  currentNodeId: string | null;
+  currentNodeTitle: string | null;
+  /** When the run started, or was submitted while it waits; null when not known. */
+  startedAt: number | null;
+}
+
+/**
+ * The open workflow's active run: the one that is running, otherwise the
+ * pending one that will start first. Runs are listed newest first.
+ */
+export function pickActiveRun(runs: readonly RunRecord[], workflowId: string | null | undefined): RunRecord | null {
+  if (!workflowId) return null;
+  let next: RunRecord | null = null;
+  for (const run of runs) {
+    if (run.workflow_id !== workflowId || !isActiveRun(run)) continue;
+    if (run.status === 'running') return run;
+    next = run;
+  }
+  return next;
+}
+
+function nodeTitle(workflow: Workflow | null, nodeId: string): string {
+  const shown = runFeedback.nodeTitle(nodeId);
+  if (shown) return shown;
+  const node = workflow?.nodes.find(candidate => candidate.id === nodeId);
+  return node?.ui?.title || node?.node_info?.display_name || node?.type || nodeId;
+}
+
+function parseTime(value: string | undefined): number | null {
+  if (!value) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
+export function runProgress(run: RunRecord, workflow: Workflow | null): RunProgress {
+  const plan = run.execution_plan ?? [];
+  const statuses = new Map(run.node_statuses.map(node => [node.node_id, node.status]));
+  let completed = 0;
+  let currentNodeId: string | null = null;
+  for (const nodeId of plan) {
+    const status = statuses.get(nodeId);
+    if (status && ENDED.has(status)) completed += 1;
+    else if (status === 'running' && currentNodeId === null) currentNodeId = nodeId;
+  }
+  return {
+    runId: run.run_id,
+    status: run.status === 'running' ? 'running' : 'pending',
+    completed,
+    total: plan.length,
+    currentNodeId,
+    currentNodeTitle: currentNodeId === null ? null : nodeTitle(workflow, currentNodeId),
+    startedAt: parseTime(run.start_time),
+  };
+}
+
+/** Whole percent of the plan that has ended; 0 while the plan is not known. */
+export function progressPercent(progress: Pick<RunProgress, 'completed' | 'total'>): number {
+  if (progress.total <= 0) return 0;
+  return Math.min(100, Math.floor((progress.completed / progress.total) * 100));
+}
+
+function sameProgress(a: RunProgress | null, b: RunProgress | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.runId === b.runId && a.status === b.status && a.completed === b.completed && a.total === b.total
+    && a.currentNodeId === b.currentNodeId && a.currentNodeTitle === b.currentNodeTitle && a.startedAt === b.startedAt;
+}
+
+/** The pending or running run of the open workflow tab, or null. Changes with every update of that run. */
+export const activeRunAtom = atom<RunRecord | null>(get => pickActiveRun(get(runsAtom), get(canvasRunScopeAtom).workflow?.id));
+
+/** How far the open tab's run is; re-published only when a number or the current node changes. */
+export const activeRunProgressAtom = selectAtom(
+  atom(get => {
+    const run = get(activeRunAtom);
+    return run ? runProgress(run, get(canvasRunScopeAtom).workflow) : null;
+  }),
+  progress => progress,
+  sameProgress,
+);
+
+export const hasActiveRunAtom = selectAtom(activeRunAtom, run => run !== null);
+
+/**
+ * Every way of starting a run calls this once the run is submitted. The Runs
+ * panel opens only when the person asked for that in the settings: open, it
+ * covers the side of the canvas where a workflow's outputs usually are.
+ */
+export function revealRunsOnStart(): void {
+  if (getSetting('bionodulo.runs.openOnRun')) setRunsDrawerOpen(true);
+}

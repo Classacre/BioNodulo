@@ -16,7 +16,7 @@ type Props = Partial<UseQueueModeArgs>;
 function renderQueueMode(initialProps: Props) {
   const triggerRun = vi.fn();
   const view = renderHook((props: Props) => useQueueMode({
-    dirty: false, isRunning: false, activeNodes: [node], latestRun: undefined,
+    dirty: false, submitting: false, activeNodes: [node], latestRun: undefined,
     activeWorkflowId: 'wf-a', submittedWorkflowOf, triggerRun, ...props,
   }), { initialProps });
   return { ...view, triggerRun };
@@ -124,12 +124,12 @@ describe('instant queue mode', () => {
 
   it('waits for the submission to finish before it reads a run that completed meanwhile', () => {
     const quick = { run_id: 'run-quick', status: 'completed' } as RunRecord;
-    const { rerender, triggerRun } = instant({ latestRun: undefined, isRunning: true });
+    const { rerender, triggerRun } = instant({ latestRun: undefined, submitting: true });
     // The run completes before its submission returned and registered it.
-    rerender({ latestRun: quick, isRunning: true });
+    rerender({ latestRun: quick, submitting: true });
     act(() => { vi.advanceTimersByTime(500); });
     ownRuns.set('run-quick', 'wf-a');
-    rerender({ latestRun: quick, isRunning: false });
+    rerender({ latestRun: quick, submitting: false });
     act(() => { vi.advanceTimersByTime(500); });
     expect(triggerRun).toHaveBeenCalledTimes(1);
     ownRuns.delete('run-quick');

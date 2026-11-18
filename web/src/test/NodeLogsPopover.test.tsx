@@ -156,13 +156,13 @@ describe('NodeLogsPopover', () => {
     });
 
     it('leaves the editor shortcuts working while a log is open', () => {
-      // The log is not modal: Ctrl+R must still run the workflow, not reload
-      // the page, and canvas shortcuts such as undo must still reach the canvas.
+      // The log is not modal: Ctrl+Enter must still run the workflow, and
+      // canvas shortcuts such as undo must still reach the canvas.
       commands = installTestCommands({ canvas: { exitSubgraph: vi.fn() } as unknown as WorkflowCanvasRef });
       getDefaultStore().set(nodeLogsTargetAtom, 'node-a');
       render(<NodeLogsPopover nodeId="node-a" anchor={anchor} onClose={vi.fn()} />);
 
-      expect(press(document.body, { key: 'r', code: 'KeyR', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(press(document.body, { key: 'Enter', code: 'Enter', ctrlKey: true }).defaultPrevented).toBe(true);
       expect(commands.services.runWorkflow).toHaveBeenCalledOnce();
       expect(press(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true }).defaultPrevented).toBe(true);
       expect(commands.services.undo).toHaveBeenCalledOnce();

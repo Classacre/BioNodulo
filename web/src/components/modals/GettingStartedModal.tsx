@@ -10,6 +10,7 @@ import { logError } from '../../state/logging';
 import { openDocs } from '../../utils/links';
 import { setLanguage, supportedLanguages, type SupportedLanguage } from '../../i18n';
 import Dialog from '../ui/Dialog';
+import { useCommand } from '../../commands/useCommand';
 
 interface GettingStartedModalProps {
   onClose: () => void;
@@ -162,6 +163,7 @@ function ScopedGettingStartedModal({
   storageScope,
 }: GettingStartedModalProps & { storageScope: BrowserStorageScope }) {
   const { t, i18n } = useTranslation();
+  const runShortcut = useCommand('workflow.run').shortcut;
   const [tab, setTab] = useState<TabId>('welcome');
   // Start on the primary button: a reflexive Enter closes the dialog instead of
   // opening the language list.
@@ -436,7 +438,7 @@ function ScopedGettingStartedModal({
                     {t('gettingStarted.quickStartTemplatesPrefix')} <strong>{t('gettingStarted.quickStartTemplatesPanel')}</strong> {t('gettingStarted.quickStartTemplatesShortcutPrefix')}<kbd>Ctrl+3</kbd>) {t('gettingStarted.quickStartTemplatesSuffix')}
                   </li>
                   <li>{t('gettingStarted.quickStartConfigureNode')}</li>
-                  <li>{t('gettingStarted.quickStartRunPrefix')} <kbd>Ctrl+R</kbd> {t('gettingStarted.quickStartRunSuffix')}</li>
+                  <li>{t('gettingStarted.quickStartRunPrefix')} {runShortcut ? <kbd>{runShortcut}</kbd> : <strong>{t('topbar.run')}</strong>} {t('gettingStarted.quickStartRunSuffix')}</li>
                   <li>{t('gettingStarted.quickStartWatchProgress')}</li>
                 </ol>
               </div>

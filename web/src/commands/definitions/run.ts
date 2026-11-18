@@ -3,8 +3,10 @@ import i18n from '../../i18n';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
+import { isDesktopApp } from '../../utils/appUpdate';
 import { canSubmitRun, hostOnly } from '../context';
 import type { Command } from '../registry';
+import { isNodeField, runWorkflowCommittingFields } from './runControl';
 
 export const RUN_COMMANDS: Command[] = [
   {
@@ -12,11 +14,17 @@ export const RUN_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.workflow.run',
     description: (ctx, t) => ctx.services.getActiveWorkflow().name || t('commandPalette.commands.workflow.currentWorkflow'),
     group: COMMAND_GROUPS.Workflow,
-    defaultBinding: 'Mod+R',
+    // Ctrl+R reloads a browser tab. The desktop app has no page to reload, so
+    // the key it always had keeps running there.
+    defaultBinding: 'Mod+Enter',
+    get altBindings() {
+      return isDesktopApp() ? ['Mod+R'] : undefined;
+    },
+    allowInInputs: isNodeField,
     // A held key must not submit a run per auto-repeat (cloud runs are billed).
     allowRepeat: false,
     enabled: canSubmitRun,
-    run: ctx => ctx.services.runWorkflow(),
+    run: runWorkflowCommittingFields,
   },
   {
     // A cloud run always executes the whole workflow, so there is nothing to

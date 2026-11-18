@@ -113,7 +113,14 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
+  const userCount = liveUsers.length > 0 ? liveUsers.length : activeUsers.length + 1;
+  // The label says whether others are editing with you; it never names where
+  // runs execute ("Local" was read as that). The dot carries the colour, the
+  // words stay in the text colour so they read in every palette.
   const status = useMemo(() => {
+    if (enabled && connected && !connecting) {
+      return { color: '#22c55e', text: t('collab.badgeLiveCount', { count: userCount }), label: t('collab.badgeConnected') };
+    }
     // Cloud editor: real-time collab is off, but the workflow IS backed by the
     // cloud (DB persistence + Batch runs), so "Offline" is misleading. Show a
     // cyan "Cloud" badge instead.
@@ -124,15 +131,13 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
       if (hasJoinLink) {
         return { color: '#0d9488', text: t('collab.badgeJoin'), label: t('collab.badgeLinkReady') };
       }
-      return { color: '#64748b', text: t('collab.badgeLocal'), label: t('collab.badgeDisabled') };
+      return { color: '#64748b', text: t('collab.badgeOffline'), label: t('collab.badgeDisabled') };
     }
     if (offline && !connected) {
-      return { color: '#6366f1', text: t('collab.badgeLocal'), label: t('collab.badgeLocalChangesSaved') };
+      return { color: '#6366f1', text: t('collab.badgeOffline'), label: t('collab.badgeLocalChangesSaved') };
     }
     if (connected) {
-      return connecting
-        ? { color: '#f59e0b', text: t('collab.badgeSyncing'), label: t('collab.badgeSynchronizing') }
-        : { color: '#22c55e', text: t('collab.badgeLive'), label: t('collab.badgeConnected') };
+      return { color: '#f59e0b', text: t('collab.badgeSyncing'), label: t('collab.badgeSynchronizing') };
     }
     if (connecting || reconnectAttempt > 0) {
       return {
@@ -144,7 +149,7 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
       };
     }
     return { color: '#ef4444', text: t('collab.badgeOffline'), label: error || t('collab.badgeDisconnected') };
-  }, [editorMode, enabled, hasJoinLink, offline, connected, connecting, reconnectAttempt, error, t]);
+  }, [editorMode, enabled, hasJoinLink, offline, connected, connecting, reconnectAttempt, error, userCount, t]);
 
   const liveOtherUsers = liveUsers.filter(user => (
     currentSessionId ? user.session_id !== currentSessionId : user.user_id !== currentUserId
@@ -161,7 +166,6 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
       })).filter(user => (
         currentSessionId ? user.session_id !== currentSessionId : user.user_id !== currentUserId
       ));
-  const userCount = liveUsers.length > 0 ? liveUsers.length : activeUsers.length + 1;
   const followedUser = followingUserId
     ? [...liveUsers, ...followUsers].find(user => user.session_id === followingUserId || user.user_id === followingUserId)
     : null;
@@ -183,7 +187,7 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
           gap: 6,
           border: `1px solid ${status.color}40`,
           background: `${status.color}10`,
-          color: status.color,
+          color: 'var(--text)',
         }}
       >
         <span
@@ -197,7 +201,8 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
             animation: connecting && enabled && !connected ? 'pulse 1.5s infinite' : undefined,
           }}
         />
-        <span style={{ fontSize: 11, fontWeight: 600 }}>{status.text}</span>
+        <Icon name="users" size={13} />
+        <span className="collab-badge-label" style={{ fontSize: 11, fontWeight: 600 }}>{status.text}</span>
         {typeof credits === 'number' && (
           <span
             title={t('collab.badgeCreditsTitle', { count: credits })}
@@ -210,17 +215,6 @@ const CollabBadge: React.FC<CollabBadgeProps> = ({
             }}
           >
             {t('collab.badgeCredits', { count: credits })}
-          </span>
-        )}
-        {enabled && userCount > 0 && (
-          <span style={{
-            fontSize: 10,
-            fontWeight: 700,
-            background: `${status.color}20`,
-            padding: '1px 5px',
-            borderRadius: 8,
-          }}>
-            {userCount}
           </span>
         )}
         <Icon name="chevronDown" size={12} />

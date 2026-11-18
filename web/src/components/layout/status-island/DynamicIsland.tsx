@@ -2,8 +2,9 @@
 // the editor's notification surface.
 //
 // Three states (useIslandMode):
-//   min  — the pill. Workflow shape + system summary + status badges
-//          (AI spinner, notification count). Default.
+//   min  — the pill. Node count (+ host load when the setting asks for it),
+//          the AI spinner, and a notification count that opens the
+//          notification list. Default.
 //   peek — a partial, event-driven expansion. Appears when something new
 //          happens (an AI build stage advances, a toast arrives or changes
 //          its kind), shows the newest content, and folds back to the pill
@@ -14,13 +15,15 @@
 //   full — the whole panel, only on click: AI build telemetry
 //          (DoiTelemetryPanel), the notification feed (NotificationFeed),
 //          the workflow's shape (WorkflowStats) and the host's load
-//          (SystemStats).
+//          (SystemStats). Opened from the count, it lists the notifications
+//          only.
 //
 // The morph between states is CSS-driven (`.island-*` classes in index.css):
 // one absolutely-positioned container, bottom-centre, animating width,
 // max-height and opacity with a snappy spring-ish curve.
 
-import type { ReactNode } from 'react';
+import '../../../styles/ux/run-button.css';
+import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { Workflow } from '../../../types';
@@ -38,9 +41,10 @@ interface DynamicIslandProps {
   /** Hidden when focus mode is on; the workflow tabs row already shows the name. */
   hidden?: boolean;
   /**
-   * Whether to poll `/system_stats`. Off in the cloud editor, where the only
-   * machine behind the endpoint is the stateless Lambda — its CPU/RAM numbers
-   * are meaningless and the poll is pure noise.
+   * Whether the host can report its load at `/system_stats`. Off in the cloud
+   * editor, where the only machine behind the endpoint is the stateless Lambda
+   * — its CPU/RAM numbers are meaningless and the poll is pure noise. Where it
+   * is on, the poll still waits for the "Show CPU and memory use" setting.
    */
   systemStats?: boolean;
   /** AI build telemetry; activity drives the peek state automatically. */
@@ -54,6 +58,13 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
   const showDoi = hasDoiActivity(doi);
   const { mode, expand, collapse } = useIslandMode(notifications, doi, showDoi);
   const { stats: system, errored: systemErrored } = useSystemStats(systemStats);
+  // What the full panel shows: everything, or only the notifications the
+  // pill's count stands for.
+  const [view, setView] = useState<'all' | 'notifications'>('all');
+  const open = (next: 'all' | 'notifications') => {
+    setView(next);
+    expand();
+  };
 
   if (hidden) return null;
 
@@ -72,28 +83,36 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
       : '';
     return renderIsland(
       <div className={`island island-${mode}`} role="status" aria-live="polite">
-        <button
-          type="button"
-          className="island-pill"
-          onClick={expand}
-          title={t('island.expandTitle')}
-          aria-expanded={false}
-        >
-          {doi?.active && <span className="island-spinner" aria-hidden />}
-          <span className="island-stats">
-            {stats.nodes}{t('workflowStats.compactNodeSuffix')} · {stats.edges}{t('workflowStats.compactEdgeSuffix')}{sysSummary}
-          </span>
-          {notifications.length > 0 && (
-            <span className="island-badge" title={t('island.notificationsTitle')}>
-              {notifications.length > 9 ? '9+' : notifications.length}
+        <div className="island-pill-row">
+          <button
+            type="button"
+            className="island-pill"
+            onClick={() => open('all')}
+            title={t('island.expandTitle')}
+            aria-expanded={false}
+          >
+            {doi?.active && <span className="island-spinner" aria-hidden />}
+            <span className="island-stats">
+              {t('workflowStats.nodeCount', { count: stats.nodes })}{sysSummary}
             </span>
+          </button>
+          {notifications.length > 0 && (
+            <button
+              type="button"
+              className="island-badge"
+              onClick={() => open('notifications')}
+              aria-label={t('island.showNotifications', { count: notifications.length })}
+              title={t('island.showNotifications', { count: notifications.length })}
+            >
+              {notifications.length > 9 ? '9+' : notifications.length}
+            </button>
           )}
-        </button>
+        </div>
         {mode === 'peek' && (showDoi || latestNotification) && (
           <div className="island-peek" data-tone={showDoi ? undefined : latestNotification?.tone}>
             {showDoi
-              ? <button type="button" className="island-peek-open" onClick={expand}><DoiPeek doi={doi} /></button>
-              : latestNotification && <NotificationPeek notification={latestNotification} onOpen={expand} />}
+              ? <button type="button" className="island-peek-open" onClick={() => open('all')}><DoiPeek doi={doi} /></button>
+              : latestNotification && <NotificationPeek notification={latestNotification} onOpen={() => open('notifications')} />}
           </div>
         )}
       </div>,
@@ -111,12 +130,18 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
       >
         −
       </button>
-      {showDoi && <DoiTelemetryPanel doi={doi} />}
-      <NotificationFeed notifications={notifications} />
-      <WorkflowStats stats={stats} />
-      {/* Only when the backend answers with the host's load. */}
-      {system?.system && (
-        <SystemStats stats={system} separated={stats.nodes > 0 || showDoi || notifications.length > 0} />
+      {view === 'notifications' && notifications.length > 0 ? (
+        <NotificationFeed notifications={notifications} />
+      ) : (
+        <>
+          {showDoi && <DoiTelemetryPanel doi={doi} />}
+          <NotificationFeed notifications={notifications} />
+          <WorkflowStats stats={stats} />
+          {/* Only when the backend answers with the host's load. */}
+          {system?.system && (
+            <SystemStats stats={system} separated={stats.nodes > 0 || showDoi || notifications.length > 0} />
+          )}
+        </>
       )}
     </div>,
   );

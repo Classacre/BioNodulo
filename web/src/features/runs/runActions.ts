@@ -63,9 +63,9 @@ export function createCancelRunHandler({ consoleActionCopy, updateRun }: {
   consoleActionCopy: ConsoleActionCopy;
   updateRun: (runId: string, patch: Partial<RunRecord>) => void;
 }) {
-  return async (run: RunRecord) => {
-    const ok = await confirmDialog(consoleActionCopy.cancelRunDialog(run));
-    if (!ok) return;
+  // `confirm: false` skips the question, for a stop that loses little work.
+  return async (run: RunRecord, { confirm = true }: { confirm?: boolean } = {}) => {
+    if (confirm && !await confirmDialog(consoleActionCopy.cancelRunDialog(run))) return;
     try {
       if (run.options?.cloud === true) {
         await cancelCloudRun(run.run_id);
@@ -119,13 +119,13 @@ export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkf
   };
 }
 
-export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, pollCloudRun, t, addRun, setRunsDrawerOpen }: {
+// Retry is a button of the Runs panel, so the panel is already open.
+export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, pollCloudRun, t, addRun }: {
   consoleActionCopy: ConsoleActionCopy;
   openCloudWorkflow: (id: string) => Promise<boolean>;
   pollCloudRun: PollCloudRun;
   t: TFunction;
   addRun: (run: RunRecord) => void;
-  setRunsDrawerOpen: (open: boolean) => void;
 }) {
   return async (run: RunRecord) => {
     try {
@@ -156,7 +156,6 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
         artifacts: {},
         start_time: new Date().toISOString(),
       });
-      setRunsDrawerOpen(true);
       toast.success(consoleActionCopy.toast.retryQueued, { message: data.run_id });
     } catch (err) {
       logError('app.run.retry', err);

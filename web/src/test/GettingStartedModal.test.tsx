@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getDefaultStore } from 'jotai';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { rememberRecentWorkflow } from '../state/recentWorkflows';
 import { resolveBrowserStorageScope } from '../utils/browserStorageScope';
+import { installTestCommands } from './helpers/commands';
 
 const loggingMock = vi.hoisted(() => ({
   logError: vi.fn(),
@@ -116,6 +117,9 @@ describe('GettingStartedModal i18n', () => {
     const { setLanguage } = await import('../i18n');
 
     await setLanguage('es');
+    // The Run key is read from the binding table, so it is the one in effect.
+    const commands = installTestCommands();
+    onTestFinished(() => commands.dispose());
 
     render(
       <GettingStartedModal
@@ -130,7 +134,7 @@ describe('GettingStartedModal i18n', () => {
     expect(screen.getByText('Inicio rápido')).toBeInTheDocument();
     expectFullText('Abre el panel Plantillas (Ctrl+3) para cargar un pipeline integrado.');
     expect(screen.getByText('Haz clic en un campo de un nodo para editarlo. Haz clic derecho en un nodo para ver más opciones.')).toBeInTheDocument();
-    expectFullText('Presiona Ctrl+R para validar y ejecutar tu flujo de trabajo.');
+    expectFullText('Presiona Ctrl+Enter para validar y ejecutar tu flujo de trabajo.');
     expectFullText('Sigue el progreso en los nodos. Abre la Consola desde la barra lateral para ver los registros.');
     expect(screen.queryByText(/doble clic/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Ctrl\+`/)).not.toBeInTheDocument();
