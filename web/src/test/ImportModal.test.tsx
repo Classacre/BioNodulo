@@ -209,8 +209,8 @@ describe('ImportModal i18n', () => {
     const { default: ImportModal } = await import('../components/modals/ImportModal');
     apiMocks.apiPost.mockResolvedValueOnce({ workflow: JSON.parse(workflowJson('From file')) });
     const onImport = vi.fn();
-    const { container } = render(<ImportModal onImport={onImport} onClose={() => undefined} />);
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={onImport} onClose={() => undefined} />);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     const source = 'rule fastqc:\n    shell: "fastqc reads.fastq"';
     fireEvent.change(input, { target: { files: [new File([source], 'Snakefile.smk')] } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Snakemake' })).toHaveAttribute('aria-pressed', 'true'));
@@ -227,8 +227,8 @@ describe('ImportModal i18n', () => {
     const bundle = JSON.stringify({ 'workflow.cwl': 'class: Workflow', 'tools/step.cwl': 'class: CommandLineTool' });
     apiMocks.apiPost.mockResolvedValueOnce({ workflow: JSON.parse(workflowJson('CWL restored')) });
     const onImport = vi.fn();
-    const { container } = render(<ImportModal onImport={onImport} onClose={() => undefined} />);
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={onImport} onClose={() => undefined} />);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([bundle], 'Export example.cwl-bundle.json')] } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'CWL' })).toHaveAttribute('aria-pressed', 'true'));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Workflow source' })).toHaveValue(bundle));
@@ -287,8 +287,8 @@ describe('ImportModal i18n', () => {
 
     await setLanguage('es');
 
-    const { container } = render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File([new Uint8Array([0, 1, 2, 3])], 'thumbnail.png', { type: 'image/png' });
 
     fireEvent.change(fileInput, { target: { files: [file] } });
@@ -310,8 +310,8 @@ describe('ImportModal i18n', () => {
       throw extractionError;
     });
 
-    const { container } = render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File([new Uint8Array([0, 1, 2, 3])], 'workflow.png', { type: 'image/png' });
 
     fireEvent.change(fileInput, { target: { files: [file] } });
@@ -333,8 +333,8 @@ describe('ImportModal i18n', () => {
 
     await setLanguage('es');
 
-    const { container } = render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File([new Uint8Array([0, 1, 2, 3])], 'workflow.png', { type: 'image/png' });
 
     fireEvent.change(fileInput, { target: { files: [file] } });

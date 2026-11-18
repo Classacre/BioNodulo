@@ -1,10 +1,10 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import Icon from './Icon';
+import { Dialog } from './Dialog';
 import { useFoundationStyles } from './FoundationStyles';
 import { useCommandContext, type CommandContext } from '../../commands/context';
 import { MATCH_STAGE, nameMatchStage } from '../../features/nodeSearch/searchNodes';
@@ -190,11 +190,6 @@ function CommandPaletteBody() {
   const visibleItems = useMemo(() => groups.flatMap(group => group.items), [groups]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
     setActiveIndex(index => Math.min(index, Math.max(0, visibleItems.length - 1)));
   }, [visibleItems.length]);
 
@@ -220,10 +215,7 @@ function CommandPaletteBody() {
   };
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      closeCommandPalette();
-    } else if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown') {
       event.preventDefault();
       moveActive(1);
     } else if (event.key === 'ArrowUp') {
@@ -237,16 +229,16 @@ function CommandPaletteBody() {
 
   let itemIndex = 0;
 
-  return createPortal(
-    <div className="bn-ui-overlay" role="presentation" onMouseDown={closeCommandPalette}>
-      <section
-        aria-label={t('commandPalette.title')}
-        aria-modal="true"
-        className="bn-ui-command"
-        onKeyDown={onKeyDown}
-        onMouseDown={event => event.stopPropagation()}
-        role="dialog"
-      >
+  return (
+    <Dialog
+      title={t('commandPalette.title')}
+      placement="top"
+      className="bn-ui-command"
+      hideTitle
+      initialFocus={inputRef}
+      onClose={closeCommandPalette}
+    >
+      <div className="bn-ui-command-frame" onKeyDown={onKeyDown}>
         <div className="bn-ui-command-input-wrap">
           <Icon name="search" size={16} />
           <input
@@ -292,9 +284,8 @@ function CommandPaletteBody() {
             <div className="bn-ui-empty">{t('commandPalette.empty')}</div>
           )}
         </div>
-      </section>
-    </div>,
-    document.body,
+      </div>
+    </Dialog>
   );
 }
 

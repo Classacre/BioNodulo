@@ -1,6 +1,7 @@
 import { runDoiFlow, type DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
-import DynamicIsland, { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/canvas/DynamicIsland';
+import DynamicIsland from './components/layout/status-island/DynamicIsland';
+import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense, type ReactNode } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -45,7 +46,6 @@ import {
 import {
   CommandPaletteHost,
   ConfirmDialogHost,
-  KeyboardShortcutsModal,
   Spinner,
   confirmDialog,
   promptDialog,
@@ -73,7 +73,7 @@ import { useCloudConfig, useClerkAuth } from './hooks/cloud';
 import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { logError } from './state/logging';
 import { bootProgress, bootDone } from './state/bootLoader';
-import { getRecentWorkflows, rememberRecentWorkflow } from './state/recentWorkflows';
+import { getRecentWorkflows, rememberRecentWorkflow, type RecentWorkflow } from './state/recentWorkflows';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
 import { renderRecentThumbnail } from './utils/workflowThumbnail';
 import { duplicateWorkflow } from './utils/duplicateWorkflow';
@@ -149,7 +149,6 @@ import {
   cloudRunWorkflowKey,
 } from './utils/cloudRunStatus';
 import InviteDialog from './collab/InviteDialog';
-const OpenWorkflowModal = lazy(() => import('./components/modals/OpenWorkflowModal'));
 import { safeValidateHostStatus } from './api/validators';
 import { getLocalTemplateWorkflow, isCuratedTemplateInputArtifact } from './localTemplates';
 import {
@@ -160,18 +159,9 @@ import {
 } from './state/appAtoms';
 import { specToRunBody } from './utils/computeSpec';
 import {
-  showExportAtom,
-  showImportAtom,
-  showBulkParamAtom,
-  showDoctorAtom,
-  showAIAtom,
-  showBatchSheetAtom,
-  showGettingStartedAtom,
-  showShortcutsAtom,
   showShareDialogAtom,
   showInviteDialogAtom,
   showCommentsAtom,
-  showOpenWorkflowAtom,
   consoleVisibleAtom,
   focusModeAtom,
   nodeSearchFocusAtom,
@@ -181,7 +171,9 @@ import {
   hostStatusAtom,
   isRunningAtom,
 } from './state/runAtoms';
-import { Modals } from './components/modals/Modals';
+import { CollabModals } from './components/modals/Modals';
+import { ModalHost } from './features/modals/ModalHost';
+import { openModal, setModalOpen, useModalOpen } from './features/modals/modalRegistry';
 import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
@@ -192,6 +184,7 @@ import type { Comment, LivePresenceUser } from './collab';
 type OpenPanelTab = Exclude<RailTab, null | 'console'>;
 const CENTER_MENU_TABS = new Set<OpenPanelTab>(['settings', 'templates']);
 const isCenterMenuTab = (tab: OpenPanelTab): boolean => CENTER_MENU_TABS.has(tab);
+const setAIDrawerOpen = (open: boolean | ((wasOpen: boolean) => boolean)) => setModalOpen('ai', open);
 const PANEL_LABEL_KEYS: Record<OpenPanelTab, string> = {
   data: 'panels.workspace',
   nodes: 'panels.nodes',
@@ -485,7 +478,6 @@ export default function App() {
   const setAuthUser = useSetAtom(authUserAtom);
   const setShowShareDialog = useSetAtom(showShareDialogAtom);
   const setShowInviteDialog = useSetAtom(showInviteDialogAtom);
-  const setShowOpenWorkflow = useSetAtom(showOpenWorkflowAtom);
   const setCloudNodeOutputs = useSetAtom(cloudNodeOutputsAtom);
   const resetCollabOnStartupRef = useRef(false);
 
@@ -1322,17 +1314,12 @@ export default function App() {
     toggleRightDocked,
   } = usePanelLayout();
 
-  const setShowExport = useSetAtom(showExportAtom);
-  const setShowImport = useSetAtom(showImportAtom);
-  const setShowBulkParam = useSetAtom(showBulkParamAtom);
-  const setShowDoctor = useSetAtom(showDoctorAtom);
-
-  // App reads showAI for shell class; setter is passed to TopBar.
-  const showAI = useAtomValue(showAIAtom);
-  const setShowAI = useSetAtom(showAIAtom);
+  // App reads whether the AI drawer is open for the shell class and the
+  // space the drawers take.
+  const showAI = useModalOpen('ai');
   const editorLayout = useResponsiveEditorLayout(
     { ai: showAI, runs: runsDrawerOpen, comments: showComments },
-    { ai: setShowAI, runs: setRunsDrawerOpen, comments: setShowComments },
+    { ai: setAIDrawerOpen, runs: setRunsDrawerOpen, comments: setShowComments },
   );
   const reservedDrawerWidth = Math.min(editorLayout.width,
     (runsDrawerOpen ? 380 : 0) + (showAI ? editorLayout.aiWidth : 0) + (showComments ? 320 : 0));
@@ -1342,9 +1329,6 @@ export default function App() {
     })),
     editorLayout.width, reservedDrawerWidth,
   );
-  const setShowBatchSheet = useSetAtom(showBatchSheetAtom);
-  const setShowGettingStarted = useSetAtom(showGettingStartedAtom);
-  const [showShortcuts, setShowShortcuts] = useAtom(showShortcutsAtom);
   const [dryRunPreview, setDryRunPreview] = useState(false);
   const [resumeCheckpoint, setResumeCheckpoint] = useState<{
     label: string;
@@ -1389,8 +1373,8 @@ export default function App() {
     setRailTabState(current => current === 'console' ? null : current);
   }, [setConsoleVisible]);
   const handleOpenAI = useCallback(() => {
-    activateConsolePanel(consoleLayout.exclusive, setShowAI, closeConsoleForPanel);
-  }, [consoleLayout.exclusive, setShowAI, closeConsoleForPanel]);
+    activateConsolePanel(consoleLayout.exclusive, setAIDrawerOpen, closeConsoleForPanel);
+  }, [consoleLayout.exclusive, closeConsoleForPanel]);
   const handleToggleComments = useCallback(() => {
     activateConsolePanel(consoleLayout.exclusive, setShowComments, closeConsoleForPanel, true);
   }, [consoleLayout.exclusive, setShowComments, closeConsoleForPanel]);
@@ -1531,7 +1515,7 @@ export default function App() {
     const showOnStartup = getSetting('bionodulo.getting_started.show_on_startup');
     if (!dismissed && showOnStartup) {
       // Small delay so the app shell renders first
-      const t = setTimeout(() => setShowGettingStarted(true), 400);
+      const t = setTimeout(() => openModal('gettingStarted'), 400);
       return () => clearTimeout(t);
     }
   }, []);
@@ -2436,6 +2420,23 @@ export default function App() {
     return true;
   }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, confirmTemplateReplace, editorMode, publishCollabWorkflowSnapshot, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
 
+  // Getting started lists recent workflows: a template loads into a tab, a
+  // shared workflow is joined when collaboration is on.
+  const openRecentFromGettingStarted = useCallback(async (entry: RecentWorkflow) => {
+    if (entry.source === 'template' && entry.filename) {
+      const template = {
+        id: entry.id,
+        name: entry.name,
+        filename: entry.filename,
+        description: '',
+        node_count: entry.nodeCount ?? 0,
+      } as TemplateInfo;
+      await handleLoadTemplate(template);
+    } else if (collabEnabled) {
+      setRequestedWorkflowId(entry.id);
+    }
+  }, [collabEnabled, handleLoadTemplate, setRequestedWorkflowId]);
+
   const handleImport = useCallback((wf: Workflow) => {
     if (browserStorageScopeRef.current !== browserStorageOwnership) return;
     logTelemetry('workflow.import', { name: wf.name, nodes: wf.nodes?.length ?? 0 });
@@ -2549,15 +2550,10 @@ export default function App() {
     requestNodeSearchFocus(request => request + 1);
   }, [setRailTab, requestNodeSearchFocus]);
 
-  const commandDialogs: Record<CommandDialog, (open: boolean) => void> = {
-    doctor: setShowDoctor,
-    bulkParams: setShowBulkParam,
-    export: setShowExport,
-    import: setShowImport,
-    shortcuts: setShowShortcuts,
-    openWorkflow: setShowOpenWorkflow,
-    batchSheet: setShowBatchSheet,
-    gettingStarted: setShowGettingStarted,
+  const openCommandDialog = (dialog: CommandDialog) => {
+    if (dialog === 'bulkParams') openModal('bulkParams', { nodeIds: canvasRef.current?.getSelectedNodeIds() ?? [] });
+    // The picker lists cloud workflows: there are none to list on a local host.
+    else if (dialog !== 'openWorkflow' || editorMode) openModal(dialog);
   };
   // What commands may do to the editor. Built on every render and published
   // after every commit, so a command always runs this render's handlers.
@@ -2572,7 +2568,7 @@ export default function App() {
     insertSnippet: handleInsertSnippet,
     clearQueue: handleClearQueue,
     clearLogs,
-    openDialog: dialog => commandDialogs[dialog](true),
+    openDialog: openCommandDialog,
     togglePanel,
     openNodeSearch,
     toggleConsole,
@@ -2899,7 +2895,6 @@ export default function App() {
       <CommandPaletteHost />
       <TransferWindow />
       {editorMode && <CloudLogPersistence storageKey={cloudLogsKey} />}
-      <KeyboardShortcutsModal open={showShortcuts} onOpenChange={setShowShortcuts} />
       {doiUploadRequest && <DoiUploadOverlay request={doiUploadRequest} />}
 
       {draggingPanelTab && (
@@ -2991,11 +2986,6 @@ export default function App() {
       />
 
       <InviteDialog />
-      {editorMode && (
-        <Suspense fallback={null}>
-          <OpenWorkflowModal onOpen={(id) => void openCloudWorkflow(id)} onNew={() => void newCloudWorkflow()} />
-        </Suspense>
-      )}
 
       <WorkflowTabs
         tabs={workflowTabs}
@@ -3222,25 +3212,18 @@ export default function App() {
       </div>
 
       <ErrorBoundary name={t('errorBoundary.dialogName')} variant="overlay">
-      <Modals ctx={{
+      <CollabModals ctx={{
         consoleExclusive: consoleLayout.exclusive,
-        activeWorkflow,
         activeWorkflowId,
-        activeIndex,
-        updateWorkflow,
         activeWorkflowRef,
+        updateWorkflow: next => updateWorkflow(activeIndex, next),
         bridgeRef,
-        canvasRef,
-        objectInfo,
+        focusNode: nodeId => canvasRef.current?.focusNode(nodeId),
         currentUser,
         collabEnabled,
         collabInviteToken: activeInviteToken,
         collabShareLink,
         onCreateCollabSession: handleCreateCollabSession,
-        handleImport,
-        handleApplyWorkflow,
-        handleBatchSheetSubmit,
-        handleLoadTemplate,
         publishCollabWorkflowSnapshot,
         comments: workflowComments,
         onAddComment: handleAddComment,
@@ -3248,6 +3231,20 @@ export default function App() {
         onDeleteComment: handleDeleteComment,
       }} />
       </ErrorBoundary>
+      <ModalHost shell={{
+        workflow: activeWorkflow,
+        objectInfo,
+        consoleExclusive: consoleLayout.exclusive,
+        aiDrawerRef: editorLayout.aiDrawerRef,
+        updateWorkflow: next => updateWorkflow(activeIndex, next),
+        importWorkflow: handleImport,
+        applyWorkflow: handleApplyWorkflow,
+        submitBatch: handleBatchSheetSubmit,
+        focusNode: nodeId => canvasRef.current?.focusNode(nodeId),
+        openRecent: openRecentFromGettingStarted,
+        openCloudWorkflow: id => { void openCloudWorkflow(id); },
+        newCloudWorkflow: () => { void newCloudWorkflow(); },
+      }} />
 
     </div>
   );

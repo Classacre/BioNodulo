@@ -109,31 +109,3 @@ export function SkeletonList({ count = 4, rowHeight = 14, gap = 8, widths, class
     </div>
   );
 }
-
-export interface SkeletonCardProps {
-  className?: string;
-  style?: CSSProperties;
-}
-
-export function SkeletonCard({ className, style }: SkeletonCardProps): JSX.Element {
-  return (
-    <div
-      className={className}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-        padding: 12,
-        border: '1px solid var(--border)',
-        borderRadius: 8,
-        background: 'var(--surface)',
-        ...style,
-      }}
-    >
-      <Skeleton variant="rect" width="100%" height={80} />
-      <Skeleton variant="text" width="60%" height={12} />
-      <Skeleton variant="text" width="90%" height={10} />
-      <Skeleton variant="text" width="40%" height={10} />
-    </div>
-  );
-}

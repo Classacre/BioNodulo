@@ -22,6 +22,14 @@
   --shadow: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04);
   --shadow-lg: 0 10px 25px rgba(0,0,0,0.1), 0 4px 10px rgba(0,0,0,0.05);
   --minimap-bg: rgba(255,255,255,0.9);
+  /* Stacking order of the surfaces that float over the editor. Dialogs ladder
+     up from --z-modal, one step per dialog opened above another. Menus and
+     tooltips sit above every dialog: one is always opened from the surface
+     under it. Status windows stay below a dialog's backdrop. */
+  --z-toast: 900;
+  --z-modal: 1000;
+  --z-popover: 1500;
+  --z-tooltip: 1600;
 }
 
 .dark {
@@ -393,6 +401,40 @@ body {
 }
 .workflow-stats-cat-label { color: var(--text); }
 .workflow-stats-cat-count { color: var(--muted); font-weight: 600; }
+.island-full.is-stale { opacity: 0.85; }
+.workflow-stats-doi-row { opacity: 0.55; }
+.workflow-stats-doi-row.is-current { opacity: 1; }
+.island-peek-title.is-failed,
+.workflow-stats-doi-title.is-failed,
+.workflow-stats-doi-mark.is-failed { color: var(--danger); }
+.island-peek-title[data-tone],
+.island-notification-mark { color: var(--muted); }
+.island-peek-title[data-tone="success"],
+.island-notification-mark[data-tone="success"] { color: var(--success); }
+.island-peek-title[data-tone="warning"],
+.island-notification-mark[data-tone="warning"] { color: var(--warning); }
+.island-peek-title[data-tone="error"],
+.island-notification-mark[data-tone="error"] { color: var(--danger); }
+.island-peek-title[data-tone="loading"],
+.island-notification-mark[data-tone="loading"] { color: var(--accent, #2dd4bf); }
+
+/* Host load in the full island panel (SystemStats). */
+.system-stats { display: flex; flex-direction: column; gap: 4px; }
+.system-stats.is-separated { padding-top: 6px; border-top: 1px solid var(--border); }
+.system-stats-line { display: flex; align-items: center; gap: 6px; font-size: 10px; }
+.system-stats-label { width: 30px; text-align: right; color: var(--muted); }
+.system-stats-track { flex: 1; height: 4px; background: var(--surface-3, rgba(127,127,127,0.18)); border-radius: 2px; overflow: hidden; }
+.system-stats-fill { height: 100%; border-radius: 2px; transition: width 0.5s ease; }
+.system-stats-fill[data-meter="cpu"] { background: #3b82f6; }
+.system-stats-fill[data-meter="ram"] { background: #8b5cf6; }
+.system-stats-fill[data-meter="gpu"] { background: #10b981; }
+.system-stats-fill[data-meter="vram"] { background: #f59e0b; }
+.system-stats-value { width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+.system-stats-temp[data-level="ok"] { color: var(--success); }
+.system-stats-temp[data-level="warn"] { color: var(--warning); }
+.system-stats-temp[data-level="danger"] { color: var(--danger); }
+.system-stats-bytes { font-size: 9px; color: var(--muted); text-align: right; }
+.system-stats-device { margin-top: 4px; font-size: 10px; font-weight: 500; color: var(--muted); }
 
 /* Top Bar */
 .brand { display: flex; align-items: center; gap: 10px; }
@@ -492,7 +534,6 @@ body {
    (cheaper than a sibling pseudo-element). The wrapper's :focus-within ring
    highlights the whole control on keyboard focus. */
 .run-split-button {
-  position: relative;
   display: inline-flex;
   align-items: stretch;
 }
@@ -501,12 +542,10 @@ body {
   outline-offset: 1px;
   border-radius: 6px;
 }
-/* The two halves share a single primary-coloured surface. We do NOT put
-   `overflow: hidden` on the wrapper — that would clip the dropdown menu,
-   which is absolutely positioned inside it. Instead each half rounds only
-   its outer corners (left half: left corners; right half: right corners)
-   and the inner edge of the toggle paints a 1px `|` divider via inset
-   box-shadow. */
+/* The two halves share a single primary-coloured surface: each half rounds
+   only its outer corners (left half: left corners; right half: right
+   corners) and the inner edge of the toggle paints a 1px `|` divider via
+   inset box-shadow. */
 .run-split-main {
   border-top-right-radius: 0 !important;
   border-bottom-right-radius: 0 !important;
@@ -567,59 +606,6 @@ body {
   font-size: 11px;
   color: var(--muted);
 }
-.run-split-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  min-width: 220px;
-  padding: 6px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0,0,0,0.18));
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.run-split-menu-header {
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-  padding: 4px 8px 2px;
-}
-.run-split-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  background: transparent;
-  border: none;
-  color: var(--text);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  border-radius: 4px;
-  font-family: inherit;
-}
-.run-split-menu-item:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-.run-split-menu-item:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.run-split-menu-item.is-active {
-  color: var(--accent);
-  font-weight: 600;
-}
-.run-split-menu-radio {
-  width: 12px;
-  text-align: center;
-  color: var(--accent);
-}
 .run-split-menu-checkpoint {
   display: grid;
   gap: 2px;
@@ -637,11 +623,6 @@ body {
   color: var(--text);
   font-size: 12px;
   font-weight: 600;
-}
-.run-split-menu-divider {
-  height: 1px;
-  background: var(--border);
-  margin: 4px 0;
 }
 
 .btn {
@@ -1723,28 +1704,6 @@ body.is-dragging-panel {
 .workflow-canvas-host .react-flow__controls { left: var(--left-panel-inset, 0px); }
 .app-shell.canvas-crowded .react-flow__minimap { display: none; }
 
-/* Context Menus */
-.context-menu {
-  position: fixed; min-width: 180px; max-width: 320px;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 8px; box-shadow: var(--shadow-lg);
-  z-index: 200; overflow: hidden; animation: menuIn 0.1s ease;
-}
-@keyframes menuIn { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
-
-.context-menu-header {
-  padding: 10px 14px; border-bottom: 1px solid var(--border);
-  display: flex; align-items: center; justify-content: space-between;
-  font-weight: 600;
-}
-.context-menu-body { max-height: 400px; overflow-y: auto; }
-.context-menu-item {
-  padding: 8px 14px; cursor: pointer; font-size: 12px;
-  display: flex; align-items: center; gap: 8px;
-  transition: background 0.1s;
-}
-.context-menu-item:hover { background: var(--surface-2); }
-.context-menu-sep { height: 1px; background: var(--border); margin: 4px 0; }
 
 /* Node Palette */
 .palette-search {
@@ -2278,9 +2237,12 @@ input[type="range"]::-moz-range-thumb {
 /* Modal Overlay */
 .modal-overlay {
   position: fixed; inset: 0;
-  background: rgba(0,0,0,0.4); z-index: 300;
+  background: rgba(0,0,0,0.4); z-index: var(--z-modal);
   display: flex; align-items: center; justify-content: center;
 }
+.modal-placement-top { align-items: flex-start; padding: 10vh 16px 16px; }
+.modal-placement-side { justify-content: flex-end; align-items: stretch; }
+.modal-placement-side > .modal-content { border-radius: 0; max-height: none !important; height: 100%; max-width: 100vw; }
 .modal-content {
   background: var(--surface); border-radius: 12px;
   box-shadow: var(--shadow-lg); max-height: 85vh;
@@ -2293,6 +2255,27 @@ input[type="range"]::-moz-range-thumb {
 .modal-header { padding: 16px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .modal-header > span { min-width: 0; overflow-wrap: anywhere; }
 .modal-header > button { flex: none; }
+.modal-close {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0;
+  background: transparent; border: none; border-radius: 6px;
+  color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.modal-close:hover { background: var(--surface-2); color: var(--text); }
+.modal-size-sm { width: min(440px, calc(100vw - 24px)); }
+.modal-size-md { width: min(600px, calc(100vw - 24px)); }
+.modal-size-lg { width: min(820px, calc(100vw - 24px)); }
+.modal-size-full { width: calc(100vw - 48px); height: calc(100vh - 48px); }
+/* Confirm, alert and prompt (ConfirmDialogHost). */
+.confirm-dialog .modal-body { color: var(--text-2); font-size: 13px; line-height: 1.5; }
+.confirm-dialog-field { display: grid; gap: 6px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+.confirm-dialog-input {
+  width: 100%; min-height: 34px; padding: 7px 9px;
+  border: 1px solid var(--border-2); border-radius: 6px;
+  background: var(--surface-2); color: var(--text);
+  font: inherit; font-size: 13px; outline: none;
+}
+.confirm-dialog-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-light); }
 .modal-subheader { padding: 8px 20px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
 .modal-body { padding: 20px; overflow-y: auto; flex: 1; }
 .modal-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
@@ -2322,14 +2305,15 @@ input[type="range"]::-moz-range-thumb {
 .diff-row.differs .diff-row-label { color: var(--text); }
 .diff-empty { color: var(--muted); font-style: italic; }
 
-/* Image Lightbox */
-.lightbox-overlay {
+/* Full-window previews (FullscreenOverlay): image lightbox, HTML report, cloud output */
+.fullscreen-overlay {
   position: fixed; inset: 0;
   background: rgba(0,0,0,0.92);
-  z-index: 400;
+  z-index: var(--z-modal);
   display: flex; align-items: center; justify-content: center;
   animation: fadeIn 0.2s ease;
 }
+.fullscreen-overlay:focus { outline: none; }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
 .lightbox-image-wrap {
@@ -2364,7 +2348,7 @@ input[type="range"]::-moz-range-thumb {
   background: rgba(255,255,255,0.1);
   border: none; border-radius: 8px;
   color: white; padding: 8px;
-  cursor: pointer; z-index: 410;
+  cursor: pointer; z-index: 1;
   transition: background 0.15s;
 }
 .lightbox-close:hover { background: rgba(255,255,255,0.25); }
@@ -2375,7 +2359,7 @@ input[type="range"]::-moz-range-thumb {
   border: none; border-radius: 50%;
   color: white; width: 48px; height: 48px;
   display: flex; align-items: center; justify-content: center;
-  cursor: pointer; z-index: 410;
+  cursor: pointer; z-index: 1;
   transition: background 0.15s;
 }
 .lightbox-nav:hover { background: rgba(255,255,255,0.25); }
@@ -2389,7 +2373,7 @@ input[type="range"]::-moz-range-thumb {
   display: flex; align-items: center; gap: 16px;
   padding: 12px 20px;
   color: white; font-size: 13px;
-  z-index: 410;
+  z-index: 1;
 }
 .lightbox-counter { font-variant-numeric: tabular-nums; opacity: 0.8; min-width: 48px; }
 .lightbox-filename { opacity: 0.9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
@@ -3529,32 +3513,6 @@ kbd {
   background: rgba(59, 130, 246, 0.05);
 }
 
-/* Dropdown menu styles */
-.dropdown-menu {
-  position: absolute;
-  z-index: 100;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-lg);
-  padding: 4px;
-  min-width: 180px;
-}
-
-.dropdown-item {
-  padding: 8px 12px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.dropdown-item:hover {
-  background: var(--surface-2);
-}
-
-.dropdown-item.active {
-  background: var(--accent-light);
-}
 
 /* Component-level QoL upgrades */
 .btn:disabled {
@@ -4649,7 +4607,7 @@ kbd {
 /* --- Right-click context menu (node + pane) --- */
 .bio-context-menu {
   position: fixed;
-  z-index: 900;
+  z-index: var(--z-popover);
   min-width: 190px;
   padding: 5px;
   border: 1px solid var(--border);
@@ -4688,11 +4646,19 @@ kbd {
 .bio-context-sep { height: 1px; margin: 4px 6px; background: var(--border); }
 .bio-context-row { position: relative; }
 .bio-context-submenu { position: fixed; max-height: 60vh; overflow-y: auto; }
+.bio-context-item:focus-visible { outline: none; background: var(--surface-2, var(--border)); box-shadow: inset 0 0 0 1px var(--accent); }
+.bio-context-item.danger:focus-visible { background: rgba(239, 68, 68, 0.14); color: #ef4444; box-shadow: inset 0 0 0 1px #ef4444; }
+.bio-context-item-hint { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.bio-context-label {
+  padding: 6px 9px 2px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
 
 /* --- Node properties dialog --- */
-.bio-props-dialog { max-width: 480px; }
-.bio-props-close { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 2px 6px; border-radius: 6px; }
-.bio-props-close:hover { background: var(--surface-2, var(--border)); color: var(--text); }
 .bio-props-body { display: flex; flex-direction: column; gap: 14px; }
 .bio-props-field { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
 .bio-props-field > span { font-weight: 500; }
@@ -4734,7 +4700,7 @@ kbd {
 
 /* --- Cloud transfer window (uploads/downloads) --- */
 .bio-xfer-window {
-  position: fixed; right: 16px; bottom: 16px; z-index: 880;
+  position: fixed; right: 16px; bottom: 16px; z-index: var(--z-toast);
   width: 340px; max-height: 60vh; display: flex; flex-direction: column;
   border: 1px solid var(--border); border-radius: 10px;
   background: var(--surface); color: var(--text);
@@ -4763,7 +4729,7 @@ kbd {
 .bio-xfer-x { flex: 0 0 auto; background: none; border: none; color: var(--muted); cursor: pointer; padding: 3px; border-radius: 5px; display: inline-flex; }
 .bio-xfer-x:hover { background: var(--border); color: var(--text); }
 .bio-xfer-pill {
-  position: fixed; right: 16px; bottom: 16px; z-index: 880;
+  position: fixed; right: 16px; bottom: 16px; z-index: var(--z-toast);
   display: inline-flex; align-items: center; gap: 8px;
   padding: 8px 12px; border: 1px solid var(--border); border-radius: 999px;
   background: var(--surface); color: var(--text); cursor: pointer;
@@ -5114,25 +5080,19 @@ kbd {
   white-space: nowrap;
 }
 
-/* Pop-out chat window: large centered modal over a dimmed backdrop. */
-.ai-popout-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.ai-popout {
+/* Pop-out chat window: a large Dialog; the drawer header heads it and the
+   sessions and the chat fill the rest. */
+.modal-content.ai-popout {
   width: min(1100px, 92vw);
   height: min(760px, 88vh);
-  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.ai-popout > .modal-body {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  padding: 0;
   overflow: hidden;
 }
 .ai-popout-content {

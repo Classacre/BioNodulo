@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodeMetadata, ObjectInfo } from '../types';
 import { apiGet } from '../api/client';
 import { toggleNodeBookmark } from '../state/nodeBookmarks';
+import { getDefaultStore } from 'jotai';
+import { activeModalAtom, closeModal } from '../features/modals/modalRegistry';
 
 vi.mock('../api/client', () => ({
   apiGet: vi.fn(() => Promise.resolve({ schema_version: 1, total: 34248 })),
@@ -235,7 +237,31 @@ describe('Nodes panel while browsing', () => {
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tool Atlas' }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    expect(await screen.findByRole('dialog', { name: 'Tool Atlas' })).toBeInTheDocument();
+    // The Atlas opens through the modal registry, with the panel's way of
+    // adding a node.
+    const open = getDefaultStore().get(activeModalAtom);
+    expect(open?.id).toBe('toolAtlas');
+    const args = open?.args as { onAddNode: (meta: NodeMetadata) => void };
+    expect(typeof args.onAddNode).toBe('function');
+    act(() => closeModal('toolAtlas'));
+  });
+
+  it('adds from an open Tool Atlas through the handler of the latest render', async () => {
+    const { onAddNode, rerender } = await renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'Browse more' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Tool Atlas' }));
+    const args = getDefaultStore().get(activeModalAtom)?.args as { onAddNode: (meta: NodeMetadata) => void };
+
+    // The workflow changes while the Atlas is open: the shell hands the panel
+    // a handler that adds to the new workflow.
+    const { default: NodeLibraryPanel } = await import('../components/panels/NodeLibraryPanel');
+    const latest = vi.fn();
+    rerender(<NodeLibraryPanel objectInfo={catalogue} onAddNode={latest} onAddGeneratedNode={vi.fn()} onClose={vi.fn()} />);
+
+    act(() => args.onAddNode(catalogue.aligner));
+    expect(latest).toHaveBeenCalledExactlyOnceWith(catalogue.aligner);
+    expect(onAddNode).not.toHaveBeenCalled();
+    act(() => closeModal('toolAtlas'));
   });
 });
 

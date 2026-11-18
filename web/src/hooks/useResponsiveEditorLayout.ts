@@ -14,27 +14,33 @@ export function useResponsiveEditorLayout(
   const closeRef = useRef(close);
   closeRef.current = close;
   const [bounds, setBounds] = useState({ width: Math.max(0, window.innerWidth - 56), height: window.innerHeight - 76, top: 76 });
-  const [aiWidth, setAiWidth] = useState(380);
+  // The AI drawer reports its element through aiDrawerRef when it mounts,
+  // which is after its code has loaded, not when `ai` turns true. Without a
+  // drawer on screen (loading, popped out to a window) it takes no width.
+  const [aiDrawer, aiDrawerRef] = useState<HTMLElement | null>(null);
+  const [aiWidth, setAiWidth] = useState(0);
   const previous = useRef<DrawerState>({ ai: false, runs: false, comments: false });
   const priority = useRef<(keyof DrawerState)[]>([]);
 
   useLayoutEffect(() => {
     const canvas = document.querySelector('.main-canvas');
-    const ai = document.querySelector('.ai-drawer');
-    if (!canvas) return;
+    if (!aiDrawer) setAiWidth(0);
+    if (!canvas && !aiDrawer) return;
     const measure = () => {
-      const rect = canvas.getBoundingClientRect();
-      setBounds(value => value.width === rect.width && value.height === rect.height && value.top === rect.top
-        ? value : { width: rect.width, height: rect.height, top: rect.top });
-      if (ai) setAiWidth(ai.getBoundingClientRect().width);
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        setBounds(value => value.width === rect.width && value.height === rect.height && value.top === rect.top
+          ? value : { width: rect.width, height: rect.height, top: rect.top });
+      }
+      if (aiDrawer) setAiWidth(aiDrawer.getBoundingClientRect().width);
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(canvas);
-    if (ai) observer.observe(ai);
+    if (canvas) observer.observe(canvas);
+    if (aiDrawer) observer.observe(aiDrawer);
     window.addEventListener('resize', measure);
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
-  }, [ai]);
+  }, [ai, aiDrawer]);
 
   useLayoutEffect(() => {
     const current = { ai, runs, comments };
@@ -51,5 +57,5 @@ export function useResponsiveEditorLayout(
     }
   }, [ai, runs, comments, bounds.width, aiWidth]);
 
-  return { ...bounds, aiWidth };
+  return { ...bounds, aiWidth, aiDrawerRef };
 }

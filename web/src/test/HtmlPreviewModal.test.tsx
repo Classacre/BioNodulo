@@ -19,7 +19,6 @@ describe('HtmlPreviewModal i18n', () => {
       <HtmlPreviewModal
         src="/reports/multiqc.html"
         filename="multiqc.html"
-        isOpen
         onClose={onClose}
       />,
     );
@@ -33,7 +32,7 @@ describe('HtmlPreviewModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Abrir' }));
     expect(open).toHaveBeenCalledWith('/reports/multiqc.html', '_blank', 'noopener,noreferrer');
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

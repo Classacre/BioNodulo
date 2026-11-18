@@ -9,7 +9,7 @@ import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { CLOUD_PREVIEW_MAX_BYTES, cloudHtmlPreviewFallback, cloudPreviewKind, sandboxedCloudHtml } from '../../utils/cloudPreview';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
 import { useOwnershipEpoch } from '../../hooks/workflow/useOwnedWorkflowHistory';
-import { useFocusTrap } from '../../hooks/ui/useFocusTrap';
+import { FullscreenOverlay } from '../ui/FullscreenOverlay';
 import type { CloudRunOutput } from '../../types';
 
 export default function CloudOutputPreviewModal() {
@@ -32,8 +32,6 @@ export default function CloudOutputPreviewModal() {
     return () => { currentSelection.current = null; currentDownloadOwner.current = null; };
   }, [downloadEpoch, scope, selection]);
   const active = selection !== null && selection.scope === scope;
-  const dialogRef = useRef<HTMLElement | null>(null);
-  useFocusTrap(dialogRef, active, () => setSelection(null));
 
   useEffect(() => {
     if (!active || !selection || !teamId) { setSelection(null); return; }
@@ -65,13 +63,6 @@ export default function CloudOutputPreviewModal() {
     return () => { cancelled = true; controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [active, selection, setSelection, t, teamId]);
 
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setSelection(null); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [active, setSelection]);
-
   if (!active || !selection) return null;
   const content = loaded?.selection === selection ? loaded : null;
   const kind = cloudPreviewKind(selection.output);
@@ -88,8 +79,8 @@ export default function CloudOutputPreviewModal() {
       if (currentSelection.current === selection && currentDownloadOwner.current === downloadEpoch) setDownloadError({ selection, message: error instanceof Error ? error.message : t('cloudPreview.downloadUnavailable') });
     }
   };
-  return <div className="lightbox-overlay" onClick={event => { if (event.target === event.currentTarget) setSelection(null); }}>
-    <section ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('cloudPreview.dialogLabel')} style={{ position: 'absolute', inset: '24px', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 8, background: 'var(--surface)', color: 'var(--text)' }}>
+  return <FullscreenOverlay label={t('cloudPreview.dialogLabel')} onClose={() => setSelection(null)}>
+    <section style={{ position: 'absolute', inset: '24px', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 8, background: 'var(--surface)', color: 'var(--text)' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 12, minWidth: 0, flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
         <strong title={selection.output.name} style={{ flex: '1 1 180px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selection.output.name}</strong>
         <span style={{ fontSize: 12 }}>{t('cloudPreview.runLabel', { id: selection.runId.slice(0, 8) })}</span>
@@ -106,5 +97,5 @@ export default function CloudOutputPreviewModal() {
       </>}
       {content?.text !== undefined && kind === 'text' && <pre style={{ flex: 1, minHeight: 0, margin: 0, padding: 16, overflow: 'auto', whiteSpace: 'pre' }}>{content.text}</pre>}
     </section>
-  </div>;
+  </FullscreenOverlay>;
 }
