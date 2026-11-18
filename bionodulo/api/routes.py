@@ -493,7 +493,13 @@ async def list_object_info(request: Request) -> Response:
     per request, and a client that still holds the current one gets a 304.
     """
     registry = _get_registry(request)
-    body, compressed, etag = await asyncio.to_thread(registry.object_info_payload)
+    # Answered here from the cached bytes when they are current. Only a
+    # rebuild goes to a worker thread, whose pool also runs node bodies and
+    # may have no thread free while long steps run.
+    payload = registry.cached_object_info_payload()
+    if payload is None:
+        payload = await asyncio.to_thread(registry.object_info_payload)
+    body, compressed, etag = payload
     headers = {"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
     if _etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=headers)
@@ -519,10 +525,11 @@ async def get_object_info(request: Request, node_id: str) -> dict[str, Any]:
             # may first have to be expanded: not work for the event loop.
             meta = await asyncio.to_thread(registry.object_info, node_id)
         else:
-            # Any other lookup may import the node's module. That stays on
-            # this thread, where node code runs and imports modules as well:
-            # two threads importing the same node family at once can make
-            # Python fail one of the imports.
+            # Any other lookup may import the node's module, at most once per
+            # module. The registry imports node modules one at a time, with
+            # the modules their code imports inside functions, so node bodies
+            # on worker threads do not import alongside it. The lookup stays
+            # on this thread because the worker pool may be busy with them.
             meta = registry.object_info(node_id)
     except (RegistryCatalogError, sqlite3.Error) as error:
         raise HTTPException(status_code=503, detail="Generated bio.tools catalog is unavailable") from error

@@ -1,12 +1,9 @@
-// Pure (JSX-free, i18n-free) canvas model helpers shared by the React Flow
-// WorkflowCanvas and the inspector/editor panels. Holds the node geometry /
-// colour / layout logic as a single source of truth.
+// Types shared by the canvas and the code that drives it: what a workflow
+// node looks like once resolved for drawing (GraphNode), and the imperative
+// handle the editor uses to act on the canvas (WorkflowCanvasRef).
 import type { NodeMetadata, NodeStatus } from '../../types';
 import type { FitViewOptions } from '@xyflow/react';
-import { findNodeCategory } from '../../utils/nodeCategories';
-
-export const NODE_WIDTH = 220;
-export const NODE_NOTE_WIDTH = 260;
+import type { BioNodeActions } from './bioNodeActions';
 
 export interface GraphNode {
   id: string;
@@ -37,6 +34,43 @@ export interface GraphNode {
   isSubgraph: boolean;
 }
 
+/** A point in flow (world) coordinates. */
+export interface FlowPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Everything the canvas can do to the workflow on screen. Nodes get the node
+ * actions through BioNodeActionsContext; the canvas menu commands reach all of
+ * them through `WorkflowCanvasRef.actions`, with the target the menu was
+ * opened on.
+ */
+export interface CanvasActions extends BioNodeActions {
+  openProperties: (nodeId: string) => void;
+  /** Open the node's comment thread (also to start one). */
+  openComments: (nodeId: string) => void;
+  /** Open the node's log beside it. */
+  openLogs: (nodeId: string) => void;
+  enterSubgraph: (nodeId: string) => void;
+  /** Dissolve a subgraph node back into its inner nodes. */
+  unpackSubgraph: (nodeId: string) => void;
+  /** Wrap the selected nodes in one subgraph node. */
+  convertSelectionToSubgraph: () => void;
+  /** Remove a link; a subgraph boundary link removes its port. */
+  removeEdge: (edgeId: string) => void;
+  /** Split a link with a reroute node at `at`. */
+  insertReroute: (edgeId: string, at: FlowPoint) => void;
+  addReroute: (at: FlowPoint) => void;
+  selectAll: () => void;
+  /** Download a PNG of the canvas as it is drawn. */
+  exportThumbnail: () => void;
+}
+
+/**
+ * The canvas's imperative handle. The editor reaches the canvas only through
+ * it: commands get it as `CommandContext.canvas`, the shell through a ref.
+ */
 export interface WorkflowCanvasRef {
   fitView: (options?: FitViewOptions) => void;
   /**
@@ -44,109 +78,26 @@ export interface WorkflowCanvasRef {
    * its nodes measured; a saved camera of that tab does not apply.
    */
   frameWorkflow: (workflowId: string) => void;
+  /** Select a node and frame it, keeping clear of the panels over the canvas. */
   focusNode: (nodeId: string) => void;
   setViewport: (viewport: { x: number; y: number; scale: number }) => void;
   getViewport: () => { x: number; y: number; scale: number };
   getSelectedNodeIds: () => string[];
   executeSelected: () => void;
-  /** Project a screen (client) coordinate to flow/world coordinates — native
-   *  React Flow projection, used e.g. by file-drop to place a node under the
-   *  cursor. */
-  screenToFlowPosition: (clientX: number, clientY: number) => { x: number; y: number };
+  /**
+   * Project a screen (client) point to flow coordinates, with React Flow's
+   * own projection: where a node dropped or created at the pointer goes.
+   */
+  screenToFlow: (point: { x: number; y: number }) => FlowPoint;
+  /** The flow rectangle the canvas shows, or null before it has a size. */
+  getViewportRect: () => { x: number; y: number; width: number; height: number } | null;
   /** Wrap the current selection in a native group node. */
   createGroupFromSelection: () => void;
   /** Dissolve every selected group, keeping its children. */
   ungroupSelection: () => void;
   /** Step out of the subgraph being viewed, one level. */
   exitSubgraph: () => void;
-  /** Topological auto-layout: lays out all nodes in horizontal columns based
-   *  on dependency depth. */
+  /** Lay out the top-level nodes left to right with dagre, then fit. */
   autoLayout: () => void;
-}
-
-// Categories the node table does not know (registry-generated nodes, nodes
-// saved by older versions) get a colour from a substring search on category +
-// id + display name before falling back to slate gray. Order matters: first
-// match wins, so put more specific keywords earlier.
-const COLOR_KEYWORD_RULES: Array<[string, string]> = [
-  ['input', '#0d9488'],
-  ['qc', '#ec4899'],
-  ['quality', '#ec4899'],
-  ['preprocess', '#f59e0b'],
-  ['trim', '#f59e0b'],
-  ['cutadapt', '#f59e0b'],
-  ['fastp', '#f59e0b'],
-  ['samtools', '#60a5fa'],
-  ['sam/bam', '#60a5fa'],
-  ['align', '#3b82f6'],
-  ['hisat', '#3b82f6'],
-  ['bowtie', '#3b82f6'],
-  ['bwa', '#3b82f6'],
-  ['minimap', '#3b82f6'],
-  ['star', '#3b82f6'],
-  ['variant', '#ef4444'],
-  ['gatk', '#ef4444'],
-  ['bcftools', '#ef4444'],
-  ['freebayes', '#ef4444'],
-  ['vcftools', '#ef4444'],
-  ['assembly', '#22c55e'],
-  ['spades', '#22c55e'],
-  ['canu', '#22c55e'],
-  ['flye', '#22c55e'],
-  ['unicycler', '#22c55e'],
-  ['megahit', '#22c55e'],
-  ['quast', '#22c55e'],
-  ['annotation', '#a855f7'],
-  ['prokka', '#a855f7'],
-  ['bakta', '#a855f7'],
-  ['eggnog', '#a855f7'],
-  ['phylo', '#14b8a6'],
-  ['mafft', '#14b8a6'],
-  ['iqtree', '#14b8a6'],
-  ['fasttree', '#14b8a6'],
-  ['raxml', '#14b8a6'],
-  ['clustalo', '#14b8a6'],
-  ['single', '#d946ef'],
-  ['cellranger', '#d946ef'],
-  ['metag', '#8b5cf6'],
-  ['kraken', '#8b5cf6'],
-  ['bracken', '#8b5cf6'],
-  ['metaphlan', '#8b5cf6'],
-  ['humann', '#8b5cf6'],
-  ['checkm', '#8b5cf6'],
-  ['maxbin', '#8b5cf6'],
-  ['quantif', '#a855f7'],
-  ['count', '#a855f7'],
-  ['featurecounts', '#a855f7'],
-  ['kallisto', '#a855f7'],
-  ['salmon', '#a855f7'],
-  ['stringtie', '#a855f7'],
-  ['differential', '#ef4444'],
-  ['deseq', '#ef4444'],
-  ['expression', '#a855f7'],
-  ['peak', '#06b6d4'],
-  ['macs', '#06b6d4'],
-  ['chip', '#06b6d4'],
-  ['deeptools', '#3b82f6'],
-  ['bedtools', '#60a5fa'],
-  ['hpc', '#6366f1'],
-  ['biopython', '#a855f7'],
-  ['biostrings', '#a855f7'],
-  ['blast', '#a855f7'],
-  ['plot', '#ec4899'],
-  ['heatmap', '#ec4899'],
-  ['viz', '#ec4899'],
-  ['note', '#f59e0b'],
-];
-
-export function nodeColor(meta: NodeMetadata | null): string {
-  if (!meta) return '#64748b';
-  const category = meta.category || '';
-  const known = findNodeCategory(category);
-  if (known) return known.color;
-  const haystack = `${category} ${meta.id || ''} ${meta.display_name || ''}`.toLowerCase();
-  for (const [keyword, color] of COLOR_KEYWORD_RULES) {
-    if (haystack.includes(keyword)) return color;
-  }
-  return '#64748b';
+  actions: CanvasActions;
 }

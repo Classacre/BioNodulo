@@ -2,8 +2,8 @@ import { render, screen } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
 import type { ComponentProps } from 'react';
 import { describe, expect, it } from 'vitest';
-import BioNode from './BioNode';
-import type { GraphNode } from './canvasModel';
+import BioNode from '../components/canvas/BioNode';
+import type { GraphNode } from '../components/canvas/canvasModel';
 
 function note(collapsed: boolean): GraphNode {
   return {

@@ -1,23 +1,15 @@
 // Node info + edit-properties modal, opened from the node context menu. Shows the
 // node's metadata (type / category / description / ports) and lets you rename it
-// and edit its parameter values. Reuses the same interactive-widget detection as
-// the on-node widgets so the same params are editable here.
-import { useEffect, useState } from 'react';
+// and edit its parameter values, with the same parameter controls as the node.
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../ui/Dialog';
-import type { WorkflowNode, ObjectInfo, InputSpec } from '../../types';
+import type { WorkflowNode, ObjectInfo } from '../../types';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { resolveNodeOutputs } from '../../utils/nodeOutputs';
-import {
-  formatJsonWidgetValue,
-  isInteractiveWidgetSpec,
-  isInlineFileValueSpec,
-  isColorParam,
-  parseJsonWidgetValue,
-  parseNumericWidgetValue,
-  toHexColor,
-} from '../../utils/nodeLayout';
+import { isInteractiveWidgetSpec, isInlineFileValueSpec } from '../../utils/nodeLayout';
+import ParamControl from './ParamControl';
 
 interface NodePropertiesDialogProps {
   node: WorkflowNode;
@@ -27,98 +19,13 @@ interface NodePropertiesDialogProps {
   onClose: () => void;
 }
 
-function ParamField({ pKey, spec, value, optional, onChange }: {
-  pKey: string; spec: InputSpec; value: unknown; optional: boolean; onChange: (v: unknown) => void;
-}) {
-  const label = spec.label || pKey;
-  const external = value ?? spec.default;
-  const [local, setLocal] = useState<unknown>(external);
-  useEffect(() => { setLocal(external); }, [external]);
-  if (spec.type === 'BOOLEAN') {
-    if (optional && spec.default == null) {
-      return (
-        <label className="bio-props-field">
-          <span>{label}</span>
-          <select value={external == null ? '' : String(external)}
-            onChange={e => onChange(e.target.value === '' ? undefined : e.target.value === 'true')}>
-            <option value="">Use tool default</option>
-            <option value="true">True</option>
-            <option value="false">False</option>
-          </select>
-        </label>
-      );
-    }
-    return (
-      <label className="bio-props-field bio-props-bool">
-        <span>{label}</span>
-        <input type="checkbox" checked={Boolean(value ?? spec.default)} onChange={e => onChange(e.target.checked)} />
-      </label>
-    );
-  }
-  if (Array.isArray(spec.options) && spec.options.length > 0) {
-    return (
-      <label className="bio-props-field">
-        <span>{label}</span>
-        <select value={String(value ?? spec.default ?? '')} onChange={e => onChange(e.target.value === '' && !spec.options?.includes('') ? undefined : e.target.value)}>
-          {!spec.options.includes('') && <option value="">{optional ? 'Use tool default' : 'Choose a value'}</option>}
-          {spec.options.map(o => <option key={o} value={o}>{o}</option>)}
-        </select>
-      </label>
-    );
-  }
-  if (spec.type === 'INT' || spec.type === 'FLOAT') {
-    const step = spec.step ?? (spec.type === 'INT' ? 1 : 0.1);
-    return (
-      <label className="bio-props-field">
-        <span>{label}</span>
-        <input type="number" min={spec.min} max={spec.max} step={step} value={local == null ? '' : String(local)}
-          placeholder={optional ? 'Use tool default' : undefined}
-          onChange={e => setLocal(e.target.value)}
-          onBlur={e => onChange(parseNumericWidgetValue(e.target.value, spec.type))} />
-      </label>
-    );
-  }
-  if (spec.type === 'JSON') {
-    return (
-      <label className="bio-props-field">
-        <span>{label}</span>
-        <textarea
-          value={formatJsonWidgetValue(local)}
-          onChange={e => setLocal(e.target.value)}
-          onBlur={e => {
-            try {
-              onChange(optional && !e.target.value.trim() ? undefined : parseJsonWidgetValue(e.target.value));
-              e.target.setCustomValidity('');
-            } catch {
-              e.target.setCustomValidity('Enter valid JSON.');
-              e.target.reportValidity();
-            }
-          }}
-        />
-      </label>
-    );
-  }
-  if (isColorParam(pKey, spec)) {
-    return (
-      <label className="bio-props-field">
-        <span>{label}</span>
-        <input type="color" value={toHexColor(local)} onChange={e => setLocal(e.target.value)} onBlur={e => onChange(e.target.value)} />
-      </label>
-    );
-  }
-  return (
-    <label className="bio-props-field">
-      <span>{label}</span>
-      <input type="text" value={String(local ?? '')} onChange={e => setLocal(e.target.value)}
-        onBlur={e => onChange(optional && spec.default !== '' && e.target.value === '' ? undefined : e.target.value)} />
-    </label>
-  );
-}
-
 export default function NodePropertiesDialog({ node, objectInfo, onRename, onParamChange, onClose }: NodePropertiesDialogProps) {
   const { t } = useTranslation();
   const meta = node.type ? (objectInfo[node.type] || node.node_info || null) : (node.node_info || null);
-  const [title, setTitle] = useState(node.ui?.title || meta?.display_name || node.type || '');
+  const shownTitle = node.ui?.title || meta?.display_name || node.type || '';
+  const [title, setTitle] = useState(shownTitle);
+  // Only a changed name is written: leaving the field as it was adds no step to the history.
+  const titleEdited = useRef(false);
   const visible = getVisibleInputSpecs(meta, node.params || {});
   const editable = [...Object.entries(visible.required), ...Object.entries(visible.optional)]
     .filter(([key, spec]) => isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec));
@@ -139,7 +46,15 @@ export default function NodePropertiesDialog({ node, objectInfo, onRename, onPar
       <div className="bio-props-body">
         <label className="bio-props-field">
           <span>{t('canvas.props.name')}</span>
-          <input type="text" value={title} onChange={e => setTitle(e.target.value)} onBlur={() => onRename(node.id, title)} />
+          <input
+            type="text"
+            value={title}
+            onChange={e => { setTitle(e.target.value); titleEdited.current = true; }}
+            onBlur={() => {
+              if (titleEdited.current && title !== shownTitle) onRename(node.id, title);
+              titleEdited.current = false;
+            }}
+          />
         </label>
         <div className="bio-props-meta">
           <div><b>{t('canvas.props.type')}:</b> {node.type}</div>
@@ -152,8 +67,8 @@ export default function NodePropertiesDialog({ node, objectInfo, onRename, onPar
           <section className="bio-props-section">
             <h4>{t('canvas.props.parameters')}</h4>
             {editable.map(([key, spec]) => (
-              <ParamField key={key} pKey={key} spec={spec} value={node.params?.[key]}
-                optional={Object.prototype.hasOwnProperty.call(visible.optional, key)} onChange={v => onParamChange(node.id, key, v)} />
+              <ParamControl key={key} variant="dialog" pKey={key} spec={spec} value={node.params?.[key]}
+                optional={Object.prototype.hasOwnProperty.call(visible.optional, key)} onCommit={v => onParamChange(node.id, key, v)} />
             ))}
           </section>
         )}

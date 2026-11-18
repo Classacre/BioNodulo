@@ -22,8 +22,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = REPO_ROOT / "templates"
 
-# Sync with web/src/components/canvas/WorkflowCanvas.tsx constants so the
-# laid-out positions render cleanly in the browser canvas.
+# Sync with the node geometry in web/src/utils/nodeLayout.ts so the laid-out
+# positions render cleanly in the browser canvas.
 NODE_WIDTH = 220
 NODE_HEADER_H = 32
 NODE_PIN_H = 22
@@ -65,7 +65,7 @@ def is_reroute(node: dict[str, Any]) -> bool:
 
 
 def _is_interactive_spec(spec: Any) -> bool:
-    """Mirror isInteractiveWidgetSpec in WorkflowCanvas.tsx so heights match the UI.
+    """Mirror isInteractiveWidgetSpec in web/src/utils/nodeLayout.ts so heights match the UI.
 
     The registry returns node specs as ``(type, options_dict)`` tuples; the
     frontend normalizes those into flat dicts. We accept both.
@@ -127,7 +127,7 @@ def _node_meta(node_type: str) -> dict[str, Any]:
 
 
 def estimate_node_height(node: dict[str, Any]) -> int:
-    """Mirror calcNodeHeight in WorkflowCanvas.tsx for the laid-out positions."""
+    """Estimate the height the canvas draws a node at (it measures the DOM), for the laid-out positions."""
     if is_reroute(node):
         return 20
     if is_note(node):
@@ -406,7 +406,7 @@ _CATEGORY_COLORS = {
 }
 
 # Lowercase substring rules — mirror COLOR_KEYWORD_RULES in
-# web/src/components/canvas/WorkflowCanvas.tsx. Order matters: first match
+# web/src/utils/nodeColor.ts. Order matters: first match
 # wins, so specific keywords come before generic ones.
 _KEYWORD_RULES: list[tuple[str, str]] = [
     ("input", "#0d9488"),

@@ -16,14 +16,16 @@ import sys
 import tempfile
 import threading
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar
 from urllib.parse import quote
 
 from bionodulo.nodes.base import BaseNode
+
+_T = TypeVar("_T")
 
 DEFAULT_CATALOG = Path(__file__).parent / "generated" / "biotools_catalog.sqlite.gz"
 NODE_ID_PATTERN = re.compile(r"biotools_[a-f0-9]{32}\Z")
@@ -141,12 +143,21 @@ def generate_catalog(snapshot: Path, manifest_path: Path, destination: Path) -> 
 
 
 _MAX_EXPANDED_BYTES = 512 * 1024 * 1024
+_SQLITE_MAGIC = b"SQLite format 3\x00"
 
 # Guards the expansion and the one connection kept open on it, and serialises
 # the queries that share that connection.
 _EXPANSION_LOCK = threading.RLock()
 _EXPANSION_CONNECTION: tuple[Path, sqlite3.Connection] | None = None
 _PRIVATE_EXPANSION_DIR: tempfile.TemporaryDirectory[str] | None = None
+# Expansions a query in this process found damaged: path -> (size,
+# modification time) the file had then. One that still looks like that is not
+# used again; each path is rebuilt once per process.
+_DAMAGED_EXPANSIONS: dict[Path, tuple[int, int]] = {}
+
+
+class _DamagedExpansion(Exception):
+    """A query failed on an expansion that has now been discarded."""
 
 
 def _is_private_directory(directory: Path) -> bool:
@@ -158,10 +169,43 @@ def _is_private_directory(directory: Path) -> bool:
     if not stat.S_ISDIR(info.st_mode):
         return False
     if sys.platform == "win32":
-        # Windows temp and cache directories are per user, and st_mode says
-        # nothing about who may write there.
-        return True
+        # st_mode says nothing about who may write on Windows, and on a data
+        # drive every signed-in user may create files by default.
+        return _inside_user_profile(directory)
     return info.st_uid == os.getuid() and not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+
+
+def _inside_user_profile(directory: Path) -> bool:
+    """Whether ``directory`` lies in this user's profile or local app data.
+
+    Other accounts cannot create files there. That holds for the per-user
+    temp directory too, which is inside the profile unless TEMP was pointed
+    elsewhere; a temp directory elsewhere is not trusted.
+    """
+    try:
+        resolved = directory.resolve(strict=True)
+    except OSError:
+        return False
+    for variable in ("USERPROFILE", "LOCALAPPDATA"):
+        value = os.environ.get(variable, "")
+        if not value or not os.path.isabs(value):
+            continue
+        try:
+            root = Path(value).resolve(strict=True)
+        except OSError:
+            continue
+        if resolved.is_relative_to(root):
+            return True
+    return False
+
+
+def _private_expansion_dir() -> Path:
+    global _PRIVATE_EXPANSION_DIR
+    if _PRIVATE_EXPANSION_DIR is None:
+        _PRIVATE_EXPANSION_DIR = tempfile.TemporaryDirectory(
+            prefix="bionodulo-registry-", ignore_cleanup_errors=True
+        )
+    return Path(_PRIVATE_EXPANSION_DIR.name)
 
 
 def _expansion_dir() -> Path:
@@ -174,7 +218,6 @@ def _expansion_dir() -> Path:
     expansion then goes to a private directory that lives as long as the
     process, at the cost of expanding again next time.
     """
-    global _PRIVATE_EXPANSION_DIR
     configured = os.environ.get("BIONODULO_CACHE_DIR", "").strip()
     root = Path(configured) if configured and Path(configured).is_absolute() else Path(tempfile.gettempdir())
     shared = root / "bionodulo-biotools"
@@ -184,11 +227,68 @@ def _expansion_dir() -> Path:
         pass
     if _is_private_directory(shared):
         return shared
-    if _PRIVATE_EXPANSION_DIR is None:
-        _PRIVATE_EXPANSION_DIR = tempfile.TemporaryDirectory(
-            prefix="bionodulo-registry-", ignore_cleanup_errors=True
-        )
-    return Path(_PRIVATE_EXPANSION_DIR.name)
+    return _private_expansion_dir()
+
+
+def _holds_whole_database(path: Path) -> bool:
+    """Whether ``path`` is as long as its SQLite header says the database is.
+
+    A machine that stops shortly after an expansion was renamed into place,
+    or a cleaner that truncates temporary files, leaves a shorter file whose
+    header still names the full size.
+    """
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(100)
+            size = os.fstat(handle.fileno()).st_size
+    except OSError:
+        return False
+    if len(header) < 100 or not header.startswith(_SQLITE_MAGIC):
+        return False
+    page_size = int.from_bytes(header[16:18], "big")
+    page_size = 65536 if page_size == 1 else page_size
+    pages = int.from_bytes(header[28:32], "big")
+    if pages == 0 or header[24:28] != header[92:96]:
+        # A writer that does not keep the page count in the header.
+        return page_size > 0 and size > 0 and size % page_size == 0
+    return size == page_size * pages
+
+
+def _usable_expansion(path: Path) -> bool:
+    try:
+        info = path.stat()
+    except OSError:
+        return False
+    if _DAMAGED_EXPANSIONS.get(path) == (info.st_size, info.st_mtime_ns):
+        return False
+    return _holds_whole_database(path)
+
+
+def _write_expansion(packed: str, target: Path) -> None:
+    """Expand ``packed`` and rename it to ``target``, unless another copy is in the way."""
+    handle, name = tempfile.mkstemp(prefix=f".{target.stem[:16]}-", suffix=".partial", dir=target.parent)
+    staging = Path(name)
+    try:
+        total = 0
+        with os.fdopen(handle, "wb") as output, gzip.open(packed, "rb") as source:
+            while chunk := source.read(1024 * 1024):
+                total += len(chunk)
+                if total > _MAX_EXPANDED_BYTES:
+                    raise RegistryCatalogError("Expanded catalog exceeds 512 MiB")
+                output.write(chunk)
+            # On disk before the name is, so a crash cannot leave a short
+            # file under the name other processes trust.
+            output.flush()
+            os.fsync(output.fileno())
+        try:
+            os.replace(staging, target)
+        except OSError:
+            # Another process finished the same expansion first, or holds a
+            # damaged copy open (Windows refuses to replace an open file).
+            # The caller looks at what is there.
+            pass
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 @lru_cache(maxsize=1)
@@ -198,37 +298,52 @@ def _expand_catalog(path: str, size: int, modified: int) -> Path:
     The file is named after the SHA-256 of the packed catalog, so every
     process on the host that ships the same catalog shares one expanded copy
     instead of writing its own. It is written under a temporary name and
-    renamed into place, so a reader never sees a partial file.
+    renamed into place, so a reader never sees a partial file. A copy that
+    is shorter than its header says, or that a query found damaged, is
+    written again; when it cannot be replaced, this process expands its own.
     """
     digest = hashlib.sha256()
     with open(path, "rb") as packed:
         while chunk := packed.read(1024 * 1024):
             digest.update(chunk)
-    directory = _expansion_dir()
-    target = directory / f"{digest.hexdigest()}.sqlite"
-    if target.is_file():
+    target = _expansion_dir() / f"{digest.hexdigest()}.sqlite"
+    if _usable_expansion(target):
         return target
-    handle, name = tempfile.mkstemp(prefix=f".{digest.hexdigest()[:16]}-", suffix=".partial", dir=directory)
-    staging = Path(name)
+    _write_expansion(path, target)
+    if _usable_expansion(target):
+        return target
+    private = _private_expansion_dir() / target.name
+    if private != target:
+        _write_expansion(path, private)
+        if _usable_expansion(private):
+            return private
+    raise RegistryCatalogError("The packed catalog does not expand to a whole SQLite database")
+
+
+def _discard_damaged_expansion(db: sqlite3.Connection) -> bool:
+    """Drop the kept connection ``db`` and its file after a query failed on it.
+
+    Hold ``_EXPANSION_LOCK``. Returns whether the query may be tried again on
+    a fresh expansion, which is once per path and process.
+    """
+    global _EXPANSION_CONNECTION
+    if _EXPANSION_CONNECTION is None or _EXPANSION_CONNECTION[1] is not db:
+        return False
+    expanded = _EXPANSION_CONNECTION[0]
+    if expanded in _DAMAGED_EXPANSIONS:
+        return False
+    db.close()
+    _EXPANSION_CONNECTION = None
     try:
-        total = 0
-        with os.fdopen(handle, "wb") as output, gzip.open(path, "rb") as source:
-            while chunk := source.read(1024 * 1024):
-                total += len(chunk)
-                if total > _MAX_EXPANDED_BYTES:
-                    raise RegistryCatalogError("Expanded catalog exceeds 512 MiB")
-                output.write(chunk)
-        try:
-            os.replace(staging, target)
-        except OSError:
-            # Another process finished the same expansion first. On Windows
-            # its copy cannot be replaced while that process has it open, and
-            # it holds the same content, so it is the one to use.
-            if not target.is_file():
-                raise
-        return target
-    finally:
-        staging.unlink(missing_ok=True)
+        info = expanded.stat()
+        _DAMAGED_EXPANSIONS[expanded] = (info.st_size, info.st_mtime_ns)
+        expanded.unlink()
+    except OSError:
+        # Gone already, or held open by another process; either way it is
+        # not used again.
+        _DAMAGED_EXPANSIONS.setdefault(expanded, (-1, -1))
+    _expand_catalog.cache_clear()
+    return True
 
 
 def _open_read_only(path: Path, *, shared: bool = False) -> sqlite3.Connection:
@@ -272,13 +387,15 @@ class RegistryCatalog:
         self.path = path or Path(os.environ.get("BIONODULO_REGISTRY_CATALOG", str(DEFAULT_CATALOG)))
 
     @contextmanager
-    def _database(self) -> Iterator[sqlite3.Connection]:
+    def _database(self, *, may_rebuild: bool = True) -> Iterator[sqlite3.Connection]:
         """Yield a read-only connection for one query.
 
         A packed (``.gz``) catalog, which is what ships, is expanded once and
         queried through one connection that stays open. A plain SQLite file is
         opened per query and closed again, so whoever generated it can replace
         it while the app runs (an open file cannot be replaced on Windows).
+        With ``may_rebuild``, a database error from an expansion discards it
+        and raises ``_DamagedExpansion``, so the query can be tried again.
         """
         with _EXPANSION_LOCK:
             try:
@@ -289,9 +406,23 @@ class RegistryCatalog:
                 raise RegistryCatalogError("Generated bio.tools catalog is unavailable") from error
             try:
                 yield db
+            except sqlite3.DatabaseError as error:
+                if packed and may_rebuild and _discard_damaged_expansion(db):
+                    raise _DamagedExpansion from error
+                raise
             finally:
                 if not packed:
                     db.close()
+
+    def _read(self, query: Callable[[sqlite3.Connection], _T]) -> _T:
+        """Run ``query`` on the catalog, once more on a new expansion if it found the old one damaged."""
+        try:
+            with self._database() as db:
+                return query(db)
+        except _DamagedExpansion:
+            pass
+        with self._database(may_rebuild=False) as db:
+            return query(db)
 
     @staticmethod
     def _metadata(db: sqlite3.Connection) -> dict[str, Any]:
@@ -322,7 +453,8 @@ class RegistryCatalog:
     def get(self, node_id: str) -> dict[str, Any] | None:
         if NODE_ID_PATTERN.fullmatch(node_id) is None:
             return None
-        with self._database() as db:
+
+        def query(db: sqlite3.Connection) -> dict[str, Any] | None:
             row = db.execute("SELECT definition FROM definitions WHERE node_id = ?", (node_id,)).fetchone()
             if row is None:
                 return None
@@ -331,28 +463,32 @@ class RegistryCatalog:
                 raise RegistryCatalogError("Catalog lookup identity mismatch")
             return value
 
+        return self._read(query)
+
     def verify(self) -> dict[str, Any]:
         """Exhaustively verify every generated record, projection and denominator."""
-        with self._database() as db:
-            metadata = self._metadata(db)
-            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise RegistryCatalogError("Catalog SQLite integrity check failed")
-            count = 0
-            digest = hashlib.sha256()
-            for node_id, accession, blob in db.execute(
-                "SELECT node_id, accession, definition FROM definitions ORDER BY node_id"
-            ):
-                value = self._decode(blob)
-                if value["node_id"] != node_id or value["accession"].casefold() != accession:
-                    raise RegistryCatalogError("Catalog row identity mismatch")
-                expected = generate_definition(value["source_record"], metadata["sha256"])
-                if expected != value:
-                    raise RegistryCatalogError("Catalog definition differs from source-derived projection")
-                digest.update(_canonical(value) + b"\n")
-                count += 1
-            if count != metadata["records"] or digest.hexdigest() != metadata["definition_digest"]:
-                raise RegistryCatalogError("Catalog count or definition digest mismatch")
-            return {**metadata, "verified_definitions": count, "executable_definitions": 0}
+        return self._read(self._verify)
+
+    def _verify(self, db: sqlite3.Connection) -> dict[str, Any]:
+        metadata = self._metadata(db)
+        if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise RegistryCatalogError("Catalog SQLite integrity check failed")
+        count = 0
+        digest = hashlib.sha256()
+        for node_id, accession, blob in db.execute(
+            "SELECT node_id, accession, definition FROM definitions ORDER BY node_id"
+        ):
+            value = self._decode(blob)
+            if value["node_id"] != node_id or value["accession"].casefold() != accession:
+                raise RegistryCatalogError("Catalog row identity mismatch")
+            expected = generate_definition(value["source_record"], metadata["sha256"])
+            if expected != value:
+                raise RegistryCatalogError("Catalog definition differs from source-derived projection")
+            digest.update(_canonical(value) + b"\n")
+            count += 1
+        if count != metadata["records"] or digest.hexdigest() != metadata["definition_digest"]:
+            raise RegistryCatalogError("Catalog count or definition digest mismatch")
+        return {**metadata, "verified_definitions": count, "executable_definitions": 0}
 
     def search(self, query: str = "", *, offset: int = 0, limit: int = 40) -> dict[str, Any]:
         if not 1 <= limit <= 100 or offset < 0 or len(query) > 256:
@@ -360,7 +496,8 @@ class RegistryCatalog:
         normalized = query.strip().casefold()
         literal = normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = "%" + literal + "%"
-        with self._database() as db:
+
+        def run(db: sqlite3.Connection) -> dict[str, Any]:
             metadata = self._metadata(db)
             if not normalized:
                 matched = metadata["records"]
@@ -381,6 +518,8 @@ class RegistryCatalog:
                 )} | {"linked_node_ids": [], "runnable_node_ids": []})
             return {"schema_version": 1, "total": metadata["records"], "matched_count": matched,
                     "offset": offset, "limit": limit, "snapshot": metadata, "entries": entries}
+
+        return self._read(run)
 
 
 class RegistryDefinitionNode(BaseNode):

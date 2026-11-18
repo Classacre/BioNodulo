@@ -65,7 +65,7 @@ function defaultBindings(command: Command): string[] {
 // A stored entry for an id no command has is left alone: it is neither shown
 // nor matched, and it is still there if that command registers later.
 function buildSnapshot(): KeybindingRecord[] {
-  return listCommands().map(command => {
+  return listCommands().filter(command => command.bindable !== false).map(command => {
     const defaults = defaultBindings(command);
     let bindings = defaults;
     if (Object.prototype.hasOwnProperty.call(overrides, command.id)) {

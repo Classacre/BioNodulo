@@ -2690,7 +2690,6 @@ export default function App() {
             showMinimap={showMinimap}
             missingDependencyNodeIds={missingDependencyNodeIds}
             onExecuteSelected={handleRunSelected}
-            onOpenNodeLibrary={openNodeSearch}
             collabSessionActive={collabSessionActive}
             collabUsers={collabActiveUsers}
             currentUserId={currentUser.id}

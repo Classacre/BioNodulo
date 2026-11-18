@@ -40,9 +40,7 @@ async def _run(node_type: str, output_dir: Path, inputs: dict[str, str]) -> int:
     if node_type not in SUPPORTED_NODE_TYPES:
         raise ValueError(f"Cannot execute unsupported CWL runner node type: {node_type}")
 
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_type)
+    node_class = NodeRegistry.create_isolated().get(node_type)
     if node_class is None:
         raise ValueError(f"Unknown BioNodulo node type: {node_type}")
 

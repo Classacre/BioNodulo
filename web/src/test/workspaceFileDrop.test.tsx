@@ -31,7 +31,7 @@ function setup() {
       getViewport: () => ({ x: 0, y: 0, scale: 1 }),
       apply: patch => { bridge(patch); setWorkflow(current => ({ ...current, ...patch })); } });
     const drop = createWorkspaceFileDrop({ objectInfo,
-      canvasRef: { current: { screenToFlowPosition: () => ({ x: 10, y: 20 }) } },
+      canvasRef: { current: { screenToFlow: () => ({ x: 10, y: 20 }) } },
       activeWorkflowRef: { current: workflow },
       commitHistoryPatch: history.commitPatch,
       appFileActionCopy: { fileTypeFallback: 'file', error: {}, toast: { fileDropped: 'File added' } } as AppFileActionCopy,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import i18n from '../i18n';
-import { nodeColor } from '../components/canvas/canvasModel';
+import { nodeColor } from '../utils/nodeColor';
 import type { NodeMetadata } from '../types';
 import {
   DEFAULT_OPEN_NODE_CATEGORIES, NODE_CATEGORIES, canonicalNodeCategory, compareNodeCategories,

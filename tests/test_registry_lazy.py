@@ -8,17 +8,22 @@ expanded once per content.
 """
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hashlib
 import importlib
 import json
+import logging
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
 import textwrap
 import threading
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -303,6 +308,308 @@ def test_registry_without_the_metadata_manifest_reports_it(monkeypatch: pytest.M
     assert registry.get(SAMPLE_ID) is not None
 
 
+METADATA_BYTES = (REPO_ROOT / "bionodulo/nodes/node_metadata.json").read_bytes()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [METADATA_BYTES[: len(METADATA_BYTES) // 2], b"{}", b"[]", b"", b"\xff\xfe not json"],
+    ids=["truncated", "empty-object", "list", "empty-file", "garbage"],
+)
+def test_damaged_metadata_manifest_is_reported_and_not_trusted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, content: bytes
+) -> None:
+    damaged = tmp_path / "node_metadata.json"
+    damaged.write_bytes(content)
+    monkeypatch.setattr(registry_module, "_NODE_METADATA_PATH", damaged)
+
+    with caplog.at_level(logging.ERROR, logger="bionodulo.nodes.registry"):
+        assert NodeRegistry.create_isolated().has_index() is False
+
+    assert [record.levelname for record in caplog.records] == ["ERROR"]
+    assert str(damaged) in caplog.records[0].getMessage()
+
+
+def test_metadata_manifest_that_misses_an_indexed_node_is_not_trusted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    metadata = json.loads(METADATA_BYTES)
+    del metadata[SAMPLE_ID]
+    partial = tmp_path / "node_metadata.json"
+    partial.write_text(json.dumps(metadata), encoding="utf-8")
+    monkeypatch.setattr(registry_module, "_NODE_METADATA_PATH", partial)
+
+    with caplog.at_level(logging.ERROR, logger="bionodulo.nodes.registry"):
+        assert NodeRegistry.create_isolated().has_index() is False
+
+    assert SAMPLE_ID in caplog.records[0].getMessage()
+
+
+def test_damaged_index_is_reported_and_not_trusted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    damaged = tmp_path / "node_index.json"
+    damaged.write_text('{"bwa_index": "bionodulo.nodes.bui', encoding="utf-8")
+    monkeypatch.setattr(registry_module, "_NODE_INDEX_PATH", damaged)
+
+    with caplog.at_level(logging.ERROR, logger="bionodulo.nodes.registry"):
+        registry = NodeRegistry.create_isolated()
+
+    assert registry.has_index() is False
+    assert str(damaged) in caplog.records[0].getMessage()
+
+
+def test_server_with_a_truncated_metadata_manifest_serves_the_whole_catalogue(tmp_path: Path) -> None:
+    damaged = tmp_path / "node_metadata.json"
+    damaged.write_bytes(METADATA_BYTES[: len(METADATA_BYTES) // 3])
+
+    result = _fresh_python(
+        f"""
+        import hashlib, json, logging
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from bionodulo.nodes import registry as registry_module
+
+        errors = []
+
+        class Keep(logging.Handler):
+            def emit(self, record):
+                if record.levelno >= logging.ERROR:
+                    errors.append(record.getMessage())
+
+        logging.getLogger("bionodulo.nodes.registry").addHandler(Keep())
+        registry_module._NODE_METADATA_PATH = Path({str(damaged)!r})
+        import server
+
+        app = server.create_app()
+        with TestClient(app) as client:
+            response = client.get("/api/object_info", headers={{"Accept-Encoding": "identity"}})
+        print(json.dumps({{
+            "status": response.status_code,
+            "ids": len(response.json()),
+            "sha256": hashlib.sha256(response.content).hexdigest(),
+            "errors": errors,
+        }}))
+        """,
+        tmp_path,
+    )
+
+    complete, _compressed, _etag = NodeRegistry.create_isolated().object_info_payload()
+    assert result["status"] == 200
+    assert result["ids"] == len(NODE_INDEX)
+    # Built from the classes themselves, byte for byte the catalogue the
+    # manifest describes.
+    assert result["sha256"] == hashlib.sha256(complete).hexdigest()
+    assert len(result["errors"]) == 1 and str(damaged) in result["errors"][0]
+
+
+# ── A source checkout whose builtin tree moved on from the index ─────────
+
+
+@pytest.fixture
+def builtin_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, NodeRegistry]:
+    """A small builtin tree in a source checkout, indexed a while ago."""
+    root = tmp_path / "builtin"
+    family = root / "probe_family"
+    family.mkdir(parents=True)
+    for path in (root / "__init__.py", family / "__init__.py", family / "adapter.py", family / "one.py"):
+        path.write_text("", encoding="utf-8")
+    # Data files next to modules, and folders that are not packages, are not modules.
+    (family / "assets").mkdir()
+    (family / "assets" / "script.py").write_text("", encoding="utf-8")
+    (family / "README.md").write_text("", encoding="utf-8")
+    index_path, metadata_path = tmp_path / "node_index.json", tmp_path / "node_metadata.json"
+    index_path.write_text("{}", encoding="utf-8")
+    metadata_path.write_text("{}", encoding="utf-8")
+    generated = time.time() - 100
+    for path in (index_path, metadata_path):
+        os.utime(path, (generated, generated))
+    for path in root.rglob("*"):
+        os.utime(path, (generated - 50, generated - 50))
+    monkeypatch.setattr(registry_module, "_BUILTIN_DIR", root)
+    monkeypatch.setattr(registry_module, "_NODE_INDEX_PATH", index_path)
+    monkeypatch.setattr(registry_module, "_NODE_METADATA_PATH", metadata_path)
+    monkeypatch.setattr(registry_module, "_SOURCE_CHECKOUT_MARKER", tmp_path)
+    registry = NodeRegistry.create_isolated()
+    registry._node_index = {"probe_one": BUILTIN_PREFIX + "probe_family.one"}
+    return root, registry
+
+
+def test_index_that_matches_the_tree_gives_no_warning(
+    builtin_tree: tuple[Path, NodeRegistry], caplog: pytest.LogCaptureFixture
+) -> None:
+    _root, registry = builtin_tree
+    with caplog.at_level(logging.WARNING, logger="bionodulo.nodes.registry"):
+        registry.warn_if_index_is_stale()
+
+    assert caplog.records == []
+
+
+def test_stale_index_in_a_source_checkout_gets_one_warning(
+    builtin_tree: tuple[Path, NodeRegistry], caplog: pytest.LogCaptureFixture
+) -> None:
+    root, registry = builtin_tree
+    registry._node_index["probe_gone"] = BUILTIN_PREFIX + "probe_family.gone"
+    for name in ("new_node", "two", "three", "four", "five", "six"):
+        (root / "probe_family" / f"{name}.py").write_text("", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="bionodulo.nodes.registry"):
+        registry.warn_if_index_is_stale()
+
+    assert len(caplog.records) == 1
+    message = caplog.records[0].getMessage()
+    assert "1 indexed module(s) have no file (bionodulo.nodes.builtin.probe_family.gone)" in message
+    assert "6 module(s) were added or changed" in message
+    assert BUILTIN_PREFIX + "probe_family.five" in message
+    # At most five names per kind; the rest are counted.
+    assert sum(BUILTIN_PREFIX + f"probe_family.{name}" in message for name in ("new_node", "two", "three", "four", "five", "six")) == 5
+    assert "assets" not in message
+    assert "python scripts/gen_node_index.py" in message
+
+
+def test_packaged_install_skips_the_tree_check(
+    builtin_tree: tuple[Path, NodeRegistry], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _root, registry = builtin_tree
+    monkeypatch.setattr(registry_module, "_SOURCE_CHECKOUT_MARKER", tmp_path / "no-git-here")
+
+    def refuse() -> dict[str, float]:
+        raise AssertionError("the builtin tree was walked")
+
+    monkeypatch.setattr(registry_module, "_builtin_modules_on_disk", refuse)
+
+    registry.warn_if_index_is_stale()
+
+
+def test_app_start_checks_the_tree_only_on_the_lazy_path(
+    startup_loads: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import server
+
+    checks: list[bool] = []
+    monkeypatch.setattr(NodeRegistry, "warn_if_index_is_stale", lambda self: checks.append(True))
+
+    server.create_app()
+    assert checks == [True]
+
+    monkeypatch.setenv("BIONODULO_EAGER_BUILTINS", "1")
+    server.create_app()
+    assert checks == [True]
+
+
+# ── A CWL export or a job looks up only the nodes it needs ───────────────
+
+NORMALIZE_WIDGETS = {"method": "min_max", "id_columns": "gene", "axis": "columns", "output_type": "TSV"}
+
+
+def _normalize_workflow() -> dict[str, Any]:
+    return {
+        "nodes": [{
+            "id": "norm",
+            "type": "normalize_data",
+            "inputs": {"table": {"type": "FILE"}},
+            "widgets": NORMALIZE_WIDGETS,
+            "outputs": {"normalized_table": {"path": "results/norm/normalized.tsv"}},
+        }],
+        "edges": [],
+    }
+
+
+def test_cwl_export_and_its_node_runner_import_only_the_exported_family(tmp_path: Path) -> None:
+    table = tmp_path / "counts.tsv"
+    table.write_text("gene\ts1\ts2\nA\t10\t20\nB\t5\t5\n", encoding="utf-8")
+    output = tmp_path / "out"
+    output.mkdir()
+
+    result = _fresh_python(
+        f"""
+        import asyncio, json, sys
+        from pathlib import Path
+        from bionodulo.nodes.registry import NodeRegistry
+
+        def every_builtin(self, *args, **kwargs):
+            raise AssertionError("every builtin module was imported to look one node up")
+
+        NodeRegistry.load_builtin_nodes = every_builtin
+        from bionodulo.converter import cwl_node_runner
+        from bionodulo.converter.cwl_converter import export_to_cwl
+
+        def families():
+            return sorted({{name.split(".")[3] for name in sys.modules if name.startswith("bionodulo.nodes.builtin.")}})
+
+        exported = export_to_cwl({_normalize_workflow()!r})
+        after_export = families()
+        status = asyncio.run(cwl_node_runner._run(
+            "normalize_data", Path({str(output)!r}), {{"table": {str(table)!r}, **{NORMALIZE_WIDGETS!r}}},
+        ))
+        print(json.dumps({{
+            "files": sorted(exported),
+            "after_export": after_export,
+            "after_runner": families(),
+            "builtin_modules": sum(name.startswith("bionodulo.nodes.builtin.") for name in sys.modules),
+            "status": status,
+        }}))
+        """,
+        tmp_path,
+    )
+
+    assert result["files"] == ["bionodulo-roundtrip.json", "tools/norm.cwl", "workflow.cwl"]
+    # normalize_data's family and the shared helpers its module imports.
+    assert "data_transform_family" in result["after_export"]
+    assert result["after_runner"] == result["after_export"]
+    assert result["builtin_modules"] < 100
+    assert result["status"] == 0
+    assert (output / "normalized_table_output").read_text(encoding="utf-8").splitlines() == [
+        "gene\ts1\ts2", "A\t0\t1", "B\t0\t0",
+    ]
+
+
+class _NormalizeOverride(BaseNode):
+    NODE_ID = "normalize_data"
+    RETURN_TYPES = ("TABLE",)
+    RETURN_NAMES = ("normalized_table",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+        return {"required": {"table": ("TABLE", {}), "override_only": ("STRING", {"default": "x"})}}
+
+    async def run(self, **kwargs: Any) -> dict[str, Any]:
+        return {"outputs": {}}
+
+
+def test_cwl_export_looks_nodes_up_in_the_registry_it_is_given() -> None:
+    from bionodulo.workflow.export import export_workflow
+
+    registry = NodeRegistry.create_isolated()
+    exported = json.loads(export_workflow(_normalize_workflow(), "cwl", registry=registry))
+
+    assert registry._loaded == {NODE_INDEX["normalize_data"]}
+
+    # The exported step runs cwl_node_runner, which knows builtin nodes only:
+    # a custom node holding the id in this registry does not change the tool.
+    overridden = NodeRegistry.create_isolated()
+    overridden.register(_NormalizeOverride)
+    assert json.loads(export_workflow(_normalize_workflow(), "cwl", registry=overridden)) == exported
+    assert "override_only" not in exported["tools/norm.cwl"]
+
+
+def test_cwl_export_and_runner_name_a_node_type_they_cannot_find(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bionodulo.converter import cwl_node_runner
+    from bionodulo.converter.cwl_converter import export_to_cwl
+
+    def unindexed() -> NodeRegistry:
+        registry = NodeRegistry.create_isolated()
+        registry._node_index = {}
+        return registry
+
+    with pytest.raises(ValueError, match=r"\ACannot export unsupported node type 'normalize_data' to CWL\Z"):
+        export_to_cwl(_normalize_workflow(), registry=unindexed())
+
+    monkeypatch.setattr(cwl_node_runner, "NodeRegistry", SimpleNamespace(create_isolated=unindexed))
+    with pytest.raises(ValueError, match=r"\AUnknown BioNodulo node type: normalize_data\Z"):
+        asyncio.run(cwl_node_runner._run("normalize_data", Path("."), {}))
+
+
 # ── The manifest is the catalogue ────────────────────────────────────────
 
 
@@ -394,7 +701,7 @@ def test_importing_an_unchanged_builtin_keeps_the_served_payload() -> None:
 def test_importing_a_builtin_the_manifest_misdescribes_serves_the_live_class(monkeypatch: pytest.MonkeyPatch) -> None:
     stale = dict(registry_module._load_builtin_metadata())
     stale[SAMPLE_ID] = {**stale[SAMPLE_ID], "display_name": "Out of date"}
-    monkeypatch.setattr(registry_module, "_BUILTIN_METADATA_CACHE", stale)
+    monkeypatch.setattr(registry_module, "_BUILTIN_METADATA_CACHE", (registry_module._NODE_METADATA_PATH, stale))
     registry = NodeRegistry.create_isolated()
     _body, _compressed, etag_before = registry.object_info_payload()
     assert registry.object_info()[SAMPLE_ID]["display_name"] == "Out of date"
@@ -627,6 +934,49 @@ def test_shared_editor_sends_the_catalogue_uncompressed(
     assert headers["etag"] == etag
 
 
+def test_current_catalogue_is_answered_while_every_worker_thread_is_busy() -> None:
+    from bionodulo.api import routes
+
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/api")
+    registry = NodeRegistry.create_isolated()
+    app.state.node_registry = registry
+    release = threading.Event()
+
+    @app.post("/test/occupy-worker-threads")
+    async def occupy_worker_threads() -> None:
+        # What long node bodies do to the pool asyncio.to_thread uses.
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=2))
+        for _ in range(2):
+            loop.run_in_executor(None, release.wait)
+
+    def get_in_time(client: TestClient, headers: dict[str, str]) -> Any:
+        answer: dict[str, Any] = {}
+        request = threading.Thread(target=lambda: answer.update(response=client.get("/api/object_info", headers=headers)))
+        request.start()
+        request.join(timeout=15)
+        return answer.get("response")
+
+    with TestClient(app) as client:
+        etag = client.get("/api/object_info").headers["etag"]
+        client.post("/test/occupy-worker-threads")
+        try:
+            not_modified = get_in_time(client, {"If-None-Match": etag})
+            full = get_in_time(client, {"Accept-Encoding": "identity"})
+        finally:
+            release.set()
+
+        assert not_modified is not None and not_modified.status_code == 304
+        assert full is not None and full.status_code == 200 and full.headers["etag"] == etag
+
+        # A changed registry is still rebuilt, on a worker thread once one is free.
+        registry.register(ProbeNode)
+        rebuilt = client.get("/api/object_info", headers={"If-None-Match": etag})
+        assert rebuilt.status_code == 200
+        assert ProbeNode.NODE_ID in rebuilt.json()
+
+
 def test_single_node_lookup_still_returns_live_metadata(catalogue_api: tuple[TestClient, NodeRegistry, FastAPI]) -> None:
     client, registry, _app = catalogue_api
 
@@ -664,8 +1014,9 @@ def test_only_catalog_lookups_leave_the_event_loop_thread() -> None:
         assert client.get(f"/api/object_info/{SAMPLE_ID}").json() == {"name": SAMPLE_ID}
         assert client.get(f"/api/object_info/{generated_id}").json() == {"name": generated_id}
 
-    # Importing a node module happens where node code runs; reading the
-    # bio.tools database does not hold up the event loop.
+    # A node lookup imports at most one node family, once, and does not wait
+    # for a worker thread; reading the bio.tools database does not hold up
+    # the event loop.
     assert registry.threads[SAMPLE_ID] == event_loop_thread
     assert registry.threads[generated_id] != event_loop_thread
 
@@ -1028,3 +1379,145 @@ def test_plain_sqlite_catalog_is_not_held_open(tmp_path: Path) -> None:
     replacement.write_bytes(plain.read_bytes())
     os.replace(replacement, plain)
     assert RegistryCatalog(plain).search()["total"] == 1
+
+
+def _expanded_file(expansion_dir: Path) -> Path:
+    (expanded,) = expansion_dir.glob("*.sqlite")
+    return expanded
+
+
+def test_expansion_is_on_disk_before_it_gets_its_name(
+    packed_catalog: tuple[Path, Path, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packed, _expansion_dir, records = packed_catalog
+    calls: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(registry_catalog.os, "fsync", lambda fd: calls.append("fsync") or real_fsync(fd))
+    monkeypatch.setattr(
+        registry_catalog.os, "replace", lambda source, target: calls.append("replace") or real_replace(source, target)
+    )
+
+    assert RegistryCatalog(packed).search()["total"] == len(records)
+
+    assert calls == ["fsync", "replace"]
+
+
+@pytest.mark.parametrize("keep", [0.5, 100, 0], ids=["half", "header-only", "empty"])
+def test_truncated_expansion_is_written_again_on_first_use(
+    packed_catalog: tuple[Path, Path, list[dict[str, Any]]], keep: float
+) -> None:
+    packed, expansion_dir, records = packed_catalog
+    RegistryCatalog(packed).search()
+    expanded = _expanded_file(expansion_dir)
+    whole = expanded.read_bytes()
+    _forget_expansion()
+    # What a crash shortly after the rename, or a cleaner, can leave behind.
+    expanded.write_bytes(whole[: int(len(whole) * keep) if keep < 1 else int(keep)])
+
+    assert RegistryCatalog(packed).search()["total"] == len(records)
+    assert expanded.read_bytes() == whole
+
+
+def _damage_schema_page(expanded: Path) -> None:
+    """Overwrite the schema on the first page; the header still names the full size."""
+    data = bytearray(expanded.read_bytes())
+    data[100:4096] = b"\xa5" * (4096 - 100)
+    expanded.write_bytes(bytes(data))
+
+
+def test_expansion_a_query_finds_damaged_is_rebuilt_once(
+    packed_catalog: tuple[Path, Path, list[dict[str, Any]]]
+) -> None:
+    packed, expansion_dir, records = packed_catalog
+    RegistryCatalog(packed).search()
+    expanded = _expanded_file(expansion_dir)
+    whole = expanded.read_bytes()
+    _forget_expansion()
+    _damage_schema_page(expanded)
+
+    node_id = generated_node_id(records[0]["biotoolsID"])
+    assert RegistryCatalog(packed).get(node_id)["node_id"] == node_id
+    assert expanded.read_bytes() == whole
+
+    # A second failure in the same process is reported as before.
+    _forget_expansion()
+    _damage_schema_page(expanded)
+    with pytest.raises(sqlite3.DatabaseError):
+        RegistryCatalog(packed).search()
+
+
+def test_damaged_expansion_held_open_elsewhere_is_replaced_by_a_private_copy(
+    packed_catalog: tuple[Path, Path, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packed, expansion_dir, records = packed_catalog
+    RegistryCatalog(packed).search()
+    expanded = _expanded_file(expansion_dir)
+    _forget_expansion()
+    _damage_schema_page(expanded)
+    damaged = expanded.read_bytes()
+    monkeypatch.setattr(registry_catalog, "_PRIVATE_EXPANSION_DIR", None)
+
+    real_unlink = Path.unlink
+
+    def unlink(path: Path, missing_ok: bool = False) -> None:
+        # On Windows another process holding the file open keeps it in place.
+        if path == expanded:
+            raise PermissionError("in use by another process")
+        real_unlink(path, missing_ok=missing_ok)
+
+    real_replace = os.replace
+
+    def replace(source: str | Path, target: str | Path) -> None:
+        if Path(target) == expanded:
+            raise PermissionError("in use by another process")
+        real_replace(source, target)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(registry_catalog.os, "replace", replace)
+
+    assert RegistryCatalog(packed).search()["total"] == len(records)
+
+    connection = registry_catalog._EXPANSION_CONNECTION
+    assert connection is not None
+    assert connection[0].parent == Path(registry_catalog._PRIVATE_EXPANSION_DIR.name)
+    assert expanded.read_bytes() == damaged
+    _forget_expansion()
+    registry_catalog._PRIVATE_EXPANSION_DIR.cleanup()
+
+
+@pytest.fixture
+def windows_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Pretend to run on Windows with ``tmp_path/profile`` as the user's profile."""
+    profile = tmp_path / "profile"
+    (profile / "AppData" / "Local").mkdir(parents=True)
+    monkeypatch.setattr(registry_catalog, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setenv("USERPROFILE", str(profile))
+    monkeypatch.setenv("LOCALAPPDATA", str(profile / "AppData" / "Local"))
+    monkeypatch.setattr(registry_catalog, "_PRIVATE_EXPANSION_DIR", None)
+    return profile
+
+
+def test_windows_cache_directory_outside_the_profile_is_not_shared(
+    windows_profile: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    data_drive = tmp_path / "data" / "cache"
+    data_drive.mkdir(parents=True)
+    monkeypatch.setenv("BIONODULO_CACHE_DIR", str(data_drive))
+
+    directory = registry_catalog._expansion_dir()
+
+    assert directory == Path(registry_catalog._PRIVATE_EXPANSION_DIR.name)
+    assert not directory.is_relative_to(data_drive)
+    registry_catalog._PRIVATE_EXPANSION_DIR.cleanup()
+
+
+@pytest.mark.parametrize("inside", ["cache", "AppData/Local/Temp"])
+def test_windows_cache_directory_inside_the_profile_is_shared(
+    windows_profile: Path, monkeypatch: pytest.MonkeyPatch, inside: str
+) -> None:
+    root = windows_profile / inside
+    root.mkdir(parents=True)
+    monkeypatch.setenv("BIONODULO_CACHE_DIR", str(root))
+
+    assert registry_catalog._expansion_dir() == root / "bionodulo-biotools"
+    assert registry_catalog._PRIVATE_EXPANSION_DIR is None

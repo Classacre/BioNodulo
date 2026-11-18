@@ -7,7 +7,7 @@
 //
 // Items are data. An item can name a command instead of carrying its own label
 // and handler: it then shows the command's title and shortcut, hides with it
-// and runs it.
+// and runs it, with the item's arguments.
 
 import {
   useCallback,
@@ -38,6 +38,8 @@ export interface MenuItem {
   onClick?: () => void;
   /** A registered command: its title, shortcut, visibility, state and action fill what the item leaves out. */
   commandId?: string;
+  /** Passed to the command when the item runs it, such as the node a context menu was opened on. */
+  args?: unknown;
   danger?: boolean;
   /** Checkbox and radio items. */
   checked?: boolean;
@@ -163,7 +165,7 @@ function CommandMenuRow({ item, ctx }: { item: MenuItem; ctx: RowContext }) {
         hint: item.hint ?? command.shortcut,
         checked: item.kind === 'checkbox' || item.kind === 'radio' ? item.checked ?? command.checked : item.checked,
         disabled: item.disabled || !command.enabled,
-        onClick: item.onClick ?? (() => { void command.run(); }),
+        onClick: item.onClick ?? (() => { void command.run(item.args); }),
       }}
     />
   );
