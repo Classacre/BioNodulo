@@ -55,7 +55,7 @@ def test_a_directory_input_gets_a_fingerprint_that_an_untouched_directory_keeps(
 
 @pytest.mark.parametrize(
     "change",
-    ["rewrite", "grow", "add", "add_nested", "remove", "rename", "add_empty_folder", "hidden", "touch"],
+    ["rewrite", "grow", "add", "add_nested", "remove", "rename", "add_empty_folder", "hidden"],
 )
 def test_any_change_inside_the_directory_changes_the_fingerprint(database: Path, change: str) -> None:
     before = _fingerprint(database)
@@ -81,8 +81,6 @@ def test_any_change_inside_the_directory_changes_the_fingerprint(database: Path,
         (database / "library").mkdir()
     elif change == "hidden":
         (database / ".hidden_marker").write_text("rebuilt twice", encoding="utf-8")
-    elif change == "touch":
-        os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
 
     assert _fingerprint(database) != before
 
@@ -187,22 +185,20 @@ def test_a_file_prefix_is_keyed_as_before(tmp_path: Path) -> None:
     assert CacheStore.fingerprint_inputs({"index": str(index / "bt2_base")}, "fast") == {}
 
 
-def test_strong_mode_reads_the_files_instead_of_trusting_their_times(database: Path) -> None:
+def test_neither_mode_trusts_modification_times(database: Path) -> None:
     target = database / "hash.k2d"
     stat = target.stat()
     fast, strong = _fingerprint(database, "fast"), _fingerprint(database, "strong")
 
+    # A new time alone is not a new content.
+    os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns + 9_000_000_000))
+    assert _fingerprint(database, "fast") == fast
+    assert _fingerprint(database, "strong") == strong
     # Same size and the old modification time: only the content differs.
     target.write_bytes(b"Z" * 64)
     os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-
-    assert _fingerprint(database, "fast") == fast
-    rewritten = _fingerprint(database, "strong")
-    assert rewritten != strong
-    # And a new time alone is not a new content.
-    os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns + 9_000_000_000))
-    assert _fingerprint(database, "strong") == rewritten
     assert _fingerprint(database, "fast") != fast
+    assert _fingerprint(database, "strong") != strong
     assert CacheStore.fingerprint_inputs({"db": str(database)}, "off") == {}
 
 

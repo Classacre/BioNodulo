@@ -47,6 +47,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: node desktop/scripts/publish-updater.mjs --check-source --tag "$RELEASE_TAG"
+      # The packaged backend lists and finds builtin nodes through the
+      # generated node index, so a stale one would ship nodes that are missing
+      # or out of date. Every installer job below needs this one.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Check the generated node index
+        run: |
+          python -m pip install -e ".[dev]"
+          python scripts/gen_node_index.py --check
       - name: Build web SPA
         working-directory: web
         run: |
