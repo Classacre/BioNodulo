@@ -34,7 +34,7 @@ vi.mock('../collab/authStorage', () => ({
   clearToken: mocks.clearToken, setAuthUser: mocks.setAuthUser, setToken: mocks.setToken,
   registerTokenRefresher: mocks.registerTokenRefresher,
 }));
-vi.mock('../hooks/settings/useSettings', () => ({ setSettingsEditorMode: mocks.setSettingsEditorMode }));
+vi.mock('../settings/store', () => ({ setSettingsEditorMode: mocks.setSettingsEditorMode }));
 vi.mock('../hooks/cloud/desktopOAuth', () => ({ initDesktopOAuth: mocks.initDesktopOAuth }));
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 

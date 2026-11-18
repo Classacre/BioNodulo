@@ -25,9 +25,13 @@ async def get_runtime_config(request: Request) -> dict[str, Any]:
 
 @settings_router.get("/settings")
 async def get_all_settings(request: Request) -> dict[str, Any]:
-    """Get all user settings."""
-    sm = app_state(request).settings_manager
-    return redact_tree(sm.get_all())
+    """Get all user settings, with secret values masked.
+
+    An empty secret stays empty, so the editor can tell "not set" from "set"
+    without ever receiving a stored value.
+    """
+    settings = app_state(request).settings_manager.get_all()
+    return {key: "" if settings[key] == "" else value for key, value in redact_tree(settings).items()}
 
 
 @settings_router.post("/settings")

@@ -54,7 +54,7 @@ import {
 import { setCommandContext, type CommandDialog, type CommandPanel, type CommandServices } from './commands/context';
 import { installAppCommands } from './commands/definitions';
 import { useCommand } from './commands/useCommand';
-import { useSettings } from './hooks/settings';
+import { getSetting, setSetting, useSetting, useSettingsReady } from './settings/store';
 import { newNodePosition } from './state/canvasViewport';
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
@@ -274,7 +274,7 @@ async function fetchTemplateWorkflow(template: TemplateInfo): Promise<Workflow |
 
 export default function App() {
   const { t } = useTranslation();
-  const { get, getBool, set, ready: settingsReady } = useSettings();
+  const settingsReady = useSettingsReady();
   const {
     workflows, activeIndex, activeWorkflow, validation, resolveReport,
     setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
@@ -362,11 +362,12 @@ export default function App() {
   const appCollabCopy = useMemo(() => makeAppCollabCopy(t), [t]);
 
   // Authentication state — extracted to useAuth.
-  const collabEnabled = !getMcpRuntime() && getBool('bionodulo.collab.enabled');
+  const [collabSetting] = useSetting('bionodulo.collab.enabled');
+  const collabEnabled = !getMcpRuntime() && collabSetting;
   // Off by default: someone assembling a pipeline usually adds several nodes in
   // a row, and reopening the library each time is worse than the space it uses.
   // Offered because the panel does crowd a small screen.
-  const closeLibraryAfterAdd = getBool('bionodulo.nodeLibrary.closeAfterAdd', false);
+  const [closeLibraryAfterAdd] = useSetting('bionodulo.nodeLibrary.closeAfterAdd');
 
   // Offer a new desktop version once per launch. No-op in the browser.
   //
@@ -482,10 +483,10 @@ export default function App() {
   useEffect(() => {
     if (!settingsReady || resetCollabOnStartupRef.current) return;
     resetCollabOnStartupRef.current = true;
-    if (getBool('bionodulo.collab.enabled')) {
-      set('bionodulo.collab.enabled', false);
+    if (getSetting('bionodulo.collab.enabled')) {
+      setSetting('bionodulo.collab.enabled', false);
     }
-  }, [getBool, set, settingsReady]);
+  }, [settingsReady]);
 
   // Stash the hash payload at app mount so we can replay it once
   // handleImport is wired up. We strip the hash immediately so a refresh
@@ -851,10 +852,10 @@ export default function App() {
   );
 
   const requestCollabAuth = useCallback((action: { type: 'create' } | { type: 'join'; target: CollabLinkTarget }) => {
-    set('bionodulo.collab.enabled', true);
+    setSetting('bionodulo.collab.enabled', true);
     setPendingCollabAction(action);
     setShowAuthDialog(true);
-  }, [set, setShowAuthDialog]);
+  }, [setShowAuthDialog]);
 
   const handleCreateCollabSession = useCallback(async () => {
     if (!authUser) {
@@ -866,7 +867,7 @@ export default function App() {
     // SHARE LINK (workflow_invites on the website) lets ANYONE with the link
     // join as guest — auto-joined, name-or-login, edit/run per the invite role.
     if (CLOUD_COLLAB) {
-      set('bionodulo.collab.enabled', true);
+      setSetting('bionodulo.collab.enabled', true);
       setCollabRoomActive(true);
       try {
         const { link } = await createCloudInvite(activeWorkflowId, 'editor');
@@ -885,7 +886,7 @@ export default function App() {
       setShowInviteDialog(true);
       return;
     }
-    set('bionodulo.collab.enabled', true);
+    setSetting('bionodulo.collab.enabled', true);
     let publicBaseUrl = collabPublicBaseUrl;
     try {
       const room = await apiPost<{
@@ -931,10 +932,10 @@ export default function App() {
       setShowShareDialog(true);
     } catch (err) {
       if (recoverAndReprompt(err, { clearToken, setAuthUser: (u) => setAuthUser(u), requestCollabAuth, action: { type: 'create' } })) {
-        set('bionodulo.collab.enabled', false);
+        setSetting('bionodulo.collab.enabled', false);
         return;
       }
-      set('bionodulo.collab.enabled', false);
+      setSetting('bionodulo.collab.enabled', false);
       setCollabRoomActive(false);
       toast.error(appCollabCopy.error.createLinkFailed, { message: err instanceof Error ? err.message : String(err) });
       logError('collab.room.create', err);
@@ -949,7 +950,6 @@ export default function App() {
     collabPublicBaseUrl,
     setCollabRoomActive,
     requestCollabAuth,
-    set,
     setAuthUser,
     setShowShareDialog,
     setShowInviteDialog,
@@ -982,12 +982,12 @@ export default function App() {
         toast.error(appCollabCopy.error.joinFailed);
         return;
       }
-      set('bionodulo.collab.enabled', true);
+      setSetting('bionodulo.collab.enabled', true);
       setCollabRoomActive(true);
       toast.success(appCollabCopy.toast.joined, { message: appCollabCopy.cloudCollabOn() });
       return;
     }
-    set('bionodulo.collab.enabled', true);
+    setSetting('bionodulo.collab.enabled', true);
     try {
       const joined = await apiPost<{ workflow_id: string; role: string }>('/api/collab/rooms/join', {
         workflow_id: joinTarget.workflowId,
@@ -998,10 +998,10 @@ export default function App() {
       toast.success(appCollabCopy.toast.joined, { message: appCollabCopy.connectedAsRole(joined.role) });
     } catch (err) {
       if (recoverAndReprompt(err, { clearToken, setAuthUser: (u) => setAuthUser(u), requestCollabAuth, action: { type: 'join', target: joinTarget! } })) {
-        set('bionodulo.collab.enabled', false);
+        setSetting('bionodulo.collab.enabled', false);
         return;
       }
-      set('bionodulo.collab.enabled', false);
+      setSetting('bionodulo.collab.enabled', false);
       setCollabRoomActive(false);
       toast.error(appCollabCopy.error.joinFailed, { message: collabErrorMessage(err) });
       logError('collab.room.join', err);
@@ -1013,7 +1013,6 @@ export default function App() {
     authUser,
     openCloudWorkflow,
     requestCollabAuth,
-    set,
     setAuthUser,
     setCollabRoomActive,
     setRequestedWorkflowId,
@@ -1064,7 +1063,7 @@ export default function App() {
           toast.error(appCollabCopy.error.joinFailed);
           return;
         }
-        set('bionodulo.collab.enabled', true);
+        setSetting('bionodulo.collab.enabled', true);
         setCollabRoomActive(true);
         toast.success(appCollabCopy.toast.joined, { message: appCollabCopy.cloudCollabOn() });
         return;
@@ -1077,7 +1076,7 @@ export default function App() {
         updateWorkflow(activeIndex, { id: target.workflowId, name: workflow.name });
       }
       setCloudInviteSessionAtom(session);
-      set('bionodulo.collab.enabled', true);
+      setSetting('bionodulo.collab.enabled', true);
       setCollabRoomActive(true);
       toast.success(appCollabCopy.toast.joined, {
         message: session.role === 'viewer'
@@ -1088,7 +1087,7 @@ export default function App() {
       toast.error(appCollabCopy.error.joinFailed, { message: err instanceof Error ? err.message : String(err) });
       logError('collab.invite.join', err);
     }
-  }, [initialCollabTarget, activeIndex, appCollabCopy, openCloudWorkflow, set, setCloudInviteSessionAtom, setCollabRoomActive, setRequestedWorkflowId, updateWorkflow]);
+  }, [initialCollabTarget, activeIndex, appCollabCopy, openCloudWorkflow, setCloudInviteSessionAtom, setCollabRoomActive, setRequestedWorkflowId, updateWorkflow]);
 
   const cloudInviteLoginPendingRef = useRef(false);
   const cloudInviteUser = useAtomValue(authUserAtom);
@@ -1114,7 +1113,7 @@ export default function App() {
   }, [editorMode, initialCollabTarget?.inviteToken, configResolved, completeCloudInvite]);
 
   const handleLeaveCollabSession = useCallback(() => {
-    set('bionodulo.collab.enabled', false);
+    setSetting('bionodulo.collab.enabled', false);
     setCollabRoomActive(false);
     setRequestedWorkflowId(null);
     setPendingCollabAction(null);
@@ -1123,16 +1122,16 @@ export default function App() {
     // collab REST/WS to loopback again (a joined tunnel is dead once we leave).
     setCollabRemoteBase(null);
     toast.info(appCollabCopy.toast.stopped, { message: appCollabCopy.toast.offlineModeRestored });
-  }, [appCollabCopy, set, setCollabRoomActive, setRequestedWorkflowId]);
+  }, [appCollabCopy, setCollabRoomActive, setRequestedWorkflowId]);
 
   const handleCollabAuthClose = useCallback(() => {
     if (pendingCollabAction && !authUser) {
       setPendingCollabAction(null);
       setCollabRoomActive(false);
-      set('bionodulo.collab.enabled', false);
+      setSetting('bionodulo.collab.enabled', false);
     }
     handleAuthClose();
-  }, [authUser, handleAuthClose, pendingCollabAction, set, setCollabRoomActive]);
+  }, [authUser, handleAuthClose, pendingCollabAction, setCollabRoomActive]);
 
   const followPresenceUser = useCallback(async (sessionId: string | null) => {
     if (!sessionId) {
@@ -1526,14 +1525,14 @@ export default function App() {
 
   // Getting Started modal visibility
   useEffect(() => {
-    const dismissed = getBool('bionodulo.getting_started.dismissed');
-    const showOnStartup = getBool('bionodulo.getting_started.show_on_startup');
+    const dismissed = getSetting('bionodulo.getting_started.dismissed');
+    const showOnStartup = getSetting('bionodulo.getting_started.show_on_startup');
     if (!dismissed && showOnStartup) {
       // Small delay so the app shell renders first
       const t = setTimeout(() => openModal('gettingStarted'), 400);
       return () => clearTimeout(t);
     }
-  }, [getBool]);
+  }, []);
 
   const queueCount = useAtomValue(queuedRunCountAtom);
 
@@ -1552,8 +1551,11 @@ export default function App() {
     return map;
   }, [workflows]);
 
-  const autoSaveSetting = String(get('bionodulo.autoSave') || 'off');
-  const cacheEnabled = getBool('bionodulo.cacheEnabled');
+  const [autoSaveSetting] = useSetting('bionodulo.autoSave');
+  const [cacheEnabled] = useSetting('bionodulo.cacheEnabled');
+  const [promptBeforeInstall] = useSetting('bionodulo.dependencies.promptBeforeInstall');
+  const [snapToGrid] = useSetting('bionodulo.snapToGrid');
+  const [showMinimap] = useSetting('bionodulo.showMinimap');
 
   const updateActive = useCallback((partial: Partial<Workflow>) => {
     updateWorkflow(activeIndex, partial);
@@ -2118,7 +2120,7 @@ export default function App() {
       setRailTab('console');
     }
     setIsRunning(false);
-  }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, setConsoleVisible, setRailTab, t, getBool, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
+  }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, setConsoleVisible, setRailTab, t, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
   const handleRun = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runActiveWorkflow), [runActiveWorkflow]);
 
   const handleBatchSheetSubmit = useCallback(async (runs: SampleSheetRun[]) => {
@@ -2589,7 +2591,7 @@ export default function App() {
     toggleFocusMode,
     undo,
     redo,
-    toggleSetting: key => set(key, !getBool(key)),
+    toggleSetting: key => setSetting(key, !getSetting(key)),
     addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch })(),
     nodeCatalog: () => objectInfo,
     recentWorkflows: () => getRecentWorkflows(browserStorageScope),
@@ -3046,7 +3048,7 @@ export default function App() {
       >
         <BannerStack
           hostStatus={!cloudMode && !editorMode && hostStatus && !hostStatus.ready ? hostStatus : null}
-          resolveReport={!editorMode || getBool('bionodulo.dependencies.promptBeforeInstall') ? resolveReport : null}
+          resolveReport={!editorMode || promptBeforeInstall ? resolveReport : null}
           workflow={activeWorkflow}
           onOpenConsole={() => { setConsoleVisible(true); setRailTab('console'); }}
           onRecheckHost={async () => {
@@ -3072,8 +3074,8 @@ export default function App() {
           onNodesChange={handleNodesChange}
           onEdgesChange={handleEdgesChange}
           onPushHistory={pushHistory}
-          snapToGrid={getBool('bionodulo.snapToGrid')}
-          showMinimap={getBool('bionodulo.showMinimap')}
+          snapToGrid={snapToGrid}
+          showMinimap={showMinimap}
           missingDependencyNodeIds={missingDependencyNodeIds}
           onExecuteSelected={handleRunSelected}
           onOpenNodeLibrary={openNodeSearch}
@@ -3253,7 +3255,6 @@ export default function App() {
         submitBatch: handleBatchSheetSubmit,
         focusNode: nodeId => canvasRef.current?.focusNode(nodeId),
         openRecent: openRecentFromGettingStarted,
-        dismissGettingStarted: () => set('bionodulo.getting_started.dismissed', true),
         openCloudWorkflow: id => { void openCloudWorkflow(id); },
         newCloudWorkflow: () => { void newCloudWorkflow(); },
       }} />

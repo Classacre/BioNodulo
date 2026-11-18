@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { setSettingsEditorMode } from '../hooks/settings/useSettings';
+import { setSettingsEditorMode } from '../settings/store';
 import { createWorkbenchHost } from './host';
 import { McpCloudRuntime, installMcpRuntime } from './runtime';
 import { getDefaultStore } from 'jotai';

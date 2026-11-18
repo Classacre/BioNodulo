@@ -60,7 +60,6 @@ function shell(overrides: Partial<ModalShell> = {}): ModalShell {
     submitBatch: vi.fn(),
     focusNode: vi.fn(),
     openRecent: vi.fn(),
-    dismissGettingStarted: vi.fn(),
     openCloudWorkflow: vi.fn(),
     newCloudWorkflow: vi.fn(),
     ...overrides,

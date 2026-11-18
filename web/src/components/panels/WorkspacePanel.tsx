@@ -8,7 +8,7 @@ import Dialog from '../ui/Dialog';
 import ContextMenu, { type MenuItem } from '../ui/ContextMenu';
 import { apiGet, apiGetText, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
-import { useSettings } from '../../hooks/settings';
+import { useSetting } from '../../settings/store';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import { call, listCloudFiles, type CloudFile } from '../../api/website';
@@ -63,8 +63,7 @@ export default function WorkspacePanel(props: WorkspacePanelProps) {
 
 function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloudAllowed }: WorkspacePanelProps & { cloudAllowed: boolean }) {
   const { t, i18n } = useTranslation();
-  const { getBool } = useSettings();
-  const showHidden = getBool('bionodulo.showHiddenFiles', false);
+  const [showHidden] = useSetting('bionodulo.showHiddenFiles');
   const [path, setPath] = useState('');
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [filesError, setFilesError] = useState('');
