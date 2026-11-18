@@ -109,24 +109,58 @@ describe('AIWorkflowModal i18n', () => {
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['data'], 'UNSENT_CONSOLE.csv', { type: 'text/csv' })] } });
     await screen.findByText('UNSENT_CONSOLE.csv');
     await act(async () => { fireEvent.click(screen.getByTitle('Open in window')); await Promise.resolve(); });
-    expect(view.container.querySelector('.ai-popout')).not.toBeNull();
+    expect(screen.getByRole('dialog', { name: 'AI Workflow Assistant' })).toHaveClass('ai-popout');
     expect(hasOpenOverlay()).toBe(true);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true }); expect(onGraphUndo).not.toHaveBeenCalled();
     await act(async () => { view.rerender(content(true)); await Promise.resolve(); });
     expect(view.container.querySelector('.console-panel-slot')).toHaveAttribute('inert');
+    // While the console has the canvas, the window is not shown and claims nothing.
+    expect(document.querySelector('.ai-popout')).toBeNull();
     expect(hasOpenOverlay()).toBe(false);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true }); expect(onGraphUndo).toHaveBeenCalledOnce();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(view.container.querySelector('.ai-popout')).not.toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     await act(async () => { view.rerender(content(false)); await Promise.resolve(); });
+    // The Escape pressed while it was hidden did not put it back in the drawer.
+    expect(document.querySelector('.ai-popout')).not.toBeNull();
     expect(hasOpenOverlay()).toBe(true);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true }); expect(onGraphUndo).toHaveBeenCalledOnce();
     expect(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)')).toHaveValue('UNSENT_CONSOLE_DRAFT');
     expect(screen.getByText('UNSENT_CONSOLE.csv')).toBeInTheDocument();
-    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }); await Promise.resolve(); });
-    expect(view.container.querySelector('.ai-popout')).toBeNull();
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); await Promise.resolve(); });
+    expect(document.querySelector('.ai-popout')).toBeNull();
     expect(view.container.querySelector('.ai-drawer')).not.toBeNull();
     expect(hasOpenOverlay()).toBe(false);
+    view.unmount();
+  });
+
+  it('keeps the popped-out window open when Escape cancels a session rename, and traps focus in it', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const view = render(<>
+      <button type="button">Behind</button>
+      <AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />
+    </>);
+    await act(async () => { fireEvent.click(screen.getByTitle('Open in window')); await Promise.resolve(); });
+    const popout = screen.getByRole('dialog', { name: 'AI Workflow Assistant' });
+    expect(popout).toHaveAttribute('aria-modal', 'true');
+    // It opens on the message field.
+    expect(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)')).toHaveFocus();
+
+    // Focus that strays behind the window is brought back into it.
+    act(() => { screen.getByRole('button', { name: 'Behind' }).focus(); });
+    expect(popout.contains(document.activeElement)).toBe(true);
+
+    fireEvent.click(popout.querySelector<HTMLButtonElement>('.ai-session-item button[title="Rename"]')!);
+    const rename = popout.querySelector<HTMLInputElement>('.ai-session-item input')!;
+    await act(async () => { fireEvent.keyDown(rename, { key: 'Escape' }); await Promise.resolve(); });
+    expect(popout.querySelector('.ai-session-item input')).toBeNull();
+    expect(document.querySelector('.ai-popout')).not.toBeNull();
+
+    // A click beside the window puts the chat back in the drawer.
+    const backdrop = popout.parentElement!;
+    await act(async () => { fireEvent.mouseDown(backdrop); fireEvent.click(backdrop); await Promise.resolve(); });
+    expect(document.querySelector('.ai-popout')).toBeNull();
+    expect(view.container.querySelector('.ai-drawer')).not.toBeNull();
     view.unmount();
   });
 
@@ -141,7 +175,7 @@ describe('AIWorkflowModal i18n', () => {
     const onDialogClose = vi.fn();
     const view = render(content(false, onDialogClose));
     await act(async () => { fireEvent.click(screen.getByTitle('Open in window')); await Promise.resolve(); });
-    expect(view.container.querySelector('.ai-popout')).not.toBeNull();
+    expect(document.querySelector('.ai-popout')).not.toBeNull();
 
     view.rerender(content(true, onDialogClose));
     const inside = screen.getByRole('button', { name: 'Inside' });
@@ -149,11 +183,11 @@ describe('AIWorkflowModal i18n', () => {
 
     await act(async () => { fireEvent.keyDown(inside, { key: 'Escape' }); await Promise.resolve(); });
     expect(onDialogClose).toHaveBeenCalledOnce();
-    expect(view.container.querySelector('.ai-popout')).not.toBeNull();
+    expect(document.querySelector('.ai-popout')).not.toBeNull();
 
     view.rerender(content(false, onDialogClose));
     await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); await Promise.resolve(); });
-    expect(view.container.querySelector('.ai-popout')).toBeNull();
+    expect(document.querySelector('.ai-popout')).toBeNull();
     view.unmount();
   });
 

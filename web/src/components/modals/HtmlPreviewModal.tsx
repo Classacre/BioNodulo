@@ -1,11 +1,10 @@
-import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import { FullscreenOverlay } from '../ui/FullscreenOverlay';
 
 interface HtmlPreviewModalProps {
   src: string;
   filename: string;
-  isOpen: boolean;
   onClose: () => void;
 }
 
@@ -20,19 +19,8 @@ interface HtmlPreviewModalProps {
  * plots; if you ever need to display untrusted HTML and don't want scripts,
  * remove allow-scripts entirely.
  */
-export default function HtmlPreviewModal({ src, filename, isOpen, onClose }: HtmlPreviewModalProps) {
+export default function HtmlPreviewModal({ src, filename, onClose }: HtmlPreviewModalProps) {
   const { t } = useTranslation();
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
 
   const openExternal = () => {
     window.open(src, '_blank', 'noopener,noreferrer');
@@ -48,7 +36,7 @@ export default function HtmlPreviewModal({ src, filename, isOpen, onClose }: Htm
   };
 
   return (
-    <div className="lightbox-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <FullscreenOverlay label={filename} onClose={onClose}>
       <div
         style={{
           position: 'absolute',
@@ -93,6 +81,6 @@ export default function HtmlPreviewModal({ src, filename, isOpen, onClose }: Htm
           style={{ flex: 1, width: '100%', border: 'none', background: '#ffffff' }}
         />
       </div>
-    </div>
+    </FullscreenOverlay>
   );
 }

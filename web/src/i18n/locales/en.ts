@@ -2099,6 +2099,7 @@ const en = {
   },
   openWorkflow: {
     empty: 'No saved workflows yet. Create your first one.',
+    loadFailed: 'Could not load your saved workflows. Check your connection and try again.',
     new: 'New workflow',
     title: 'Open workflow',
   },

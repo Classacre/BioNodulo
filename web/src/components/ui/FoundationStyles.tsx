@@ -3,97 +3,6 @@ import { useEffect } from 'react';
 const STYLE_ID = 'bionodulo-ui-foundation-styles';
 
 const FOUNDATION_CSS = `
-.bn-ui-toast-viewport {
-  position: fixed;
-  top: 56px;
-  right: 12px;
-  z-index: 900;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: min(380px, calc(100vw - 24px));
-  pointer-events: none;
-}
-.bn-ui-toast {
-  pointer-events: auto;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--accent);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-lg);
-  animation: bnUiToastIn 160ms ease;
-}
-.bn-ui-toast[data-tone="success"] { border-left-color: var(--success); }
-.bn-ui-toast[data-tone="warning"] { border-left-color: var(--warning); }
-.bn-ui-toast[data-tone="error"] { border-left-color: var(--danger); }
-.bn-ui-toast[data-tone="loading"] { border-left-color: var(--accent); }
-.bn-ui-toast-row {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
-  gap: 10px;
-  padding: 10px 12px;
-}
-.bn-ui-toast-icon {
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--accent-dark);
-}
-.bn-ui-toast[data-tone="success"] .bn-ui-toast-icon { color: var(--success); }
-.bn-ui-toast[data-tone="warning"] .bn-ui-toast-icon { color: var(--warning); }
-.bn-ui-toast[data-tone="error"] .bn-ui-toast-icon { color: var(--danger); }
-.bn-ui-toast-title {
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.35;
-}
-.bn-ui-toast-message {
-  margin-top: 2px;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.bn-ui-toast-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-.bn-ui-toast-progress {
-  height: 3px;
-  background: var(--surface-3);
-}
-.bn-ui-toast-progress > span {
-  display: block;
-  height: 100%;
-  width: 0;
-  background: currentColor;
-  color: var(--accent);
-  transition: width 120ms linear;
-}
-.bn-ui-toast[data-tone="success"] .bn-ui-toast-progress > span { color: var(--success); }
-.bn-ui-toast[data-tone="warning"] .bn-ui-toast-progress > span { color: var(--warning); }
-.bn-ui-toast[data-tone="error"] .bn-ui-toast-progress > span { color: var(--danger); }
-.bn-ui-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.bn-ui-icon-button:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
 .bn-ui-button {
   display: inline-flex;
   align-items: center;
@@ -131,97 +40,12 @@ const FOUNDATION_CSS = `
   background: var(--surface-2);
   color: var(--text);
 }
-.bn-ui-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 850;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 10vh 16px 16px;
-  background: rgba(0,0,0,0.42);
-}
-.bn-ui-alert-overlay { z-index: 2000; }
-.bn-ui-dialog,
-.bn-ui-command,
-.bn-ui-shortcuts {
-  width: min(560px, 100%);
-  max-height: 82vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-lg);
-  animation: bnUiDialogIn 140ms ease;
-}
-.bn-ui-dialog { max-width: 440px; }
-.bn-ui-command { max-width: 680px; }
-.bn-ui-shortcuts { max-width: 820px; }
-.bn-ui-dialog-header,
-.bn-ui-shortcuts-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
-}
-.bn-ui-dialog-title,
-.bn-ui-shortcuts-title {
-  font-size: 14px;
-  font-weight: 700;
-}
-.bn-ui-dialog-body,
-.bn-ui-shortcuts-body {
-  padding: 16px;
-  overflow: auto;
-}
-.bn-ui-dialog-body {
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.bn-ui-dialog-field {
-  display: grid;
-  gap: 6px;
-  margin-top: 14px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.bn-ui-dialog-input {
-  width: 100%;
-  min-height: 34px;
-  border: 1px solid var(--border-2);
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  padding: 7px 9px;
-  outline: none;
-}
-.bn-ui-dialog-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-light);
-}
-.bn-ui-dialog-footer,
-.bn-ui-shortcuts-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border);
-}
 .bn-ui-tooltip-trigger {
   display: inline-flex;
 }
 .bn-ui-tooltip {
   position: fixed;
-  z-index: 950;
+  z-index: var(--z-tooltip);
   max-width: 260px;
   padding: 6px 8px;
   border: 1px solid var(--border);
@@ -232,6 +56,20 @@ const FOUNDATION_CSS = `
   font-size: 11px;
   line-height: 1.35;
   pointer-events: none;
+}
+/* The palette is a Dialog without a title row: the search field heads it and
+   the list scrolls under it. */
+.bn-ui-command > .modal-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.bn-ui-command-frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 .bn-ui-command-input-wrap {
   display: flex;
@@ -329,6 +167,10 @@ const FOUNDATION_CSS = `
 .bn-ui-shortcuts-search {
   padding: 7px 10px;
 }
+.bn-ui-shortcuts-tools > .bn-ui-button {
+  flex: none;
+  white-space: nowrap;
+}
 .bn-ui-shortcut-section {
   margin-top: 14px;
 }
@@ -387,17 +229,7 @@ const FOUNDATION_CSS = `
   font-size: 10px;
   font-weight: 700;
 }
-@keyframes bnUiToastIn {
-  from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes bnUiDialogIn {
-  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
 @media (max-width: 720px) {
-  .bn-ui-toast-viewport { top: 8px; right: 8px; width: calc(100vw - 16px); }
-  .bn-ui-overlay { padding-top: 8px; align-items: flex-start; }
   .bn-ui-shortcut-row {
     grid-template-columns: 1fr;
     gap: 6px;

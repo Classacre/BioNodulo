@@ -1,6 +1,7 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import { FullscreenOverlay } from '../ui/FullscreenOverlay';
 
 export interface LightboxImage {
   src: string;
@@ -11,24 +12,21 @@ export interface LightboxImage {
 interface ImageLightboxProps {
   images: LightboxImage[];
   initialIndex: number;
-  isOpen: boolean;
   onClose: () => void;
 }
 
-export default function ImageLightbox({ images, initialIndex, isOpen, onClose }: ImageLightboxProps) {
+export default function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxProps) {
   const { t } = useTranslation();
   const [index, setIndex] = useState(initialIndex);
   const [zoomed, setZoomed] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // Reset state when opening
+  // Opening it again on another image while it is open starts there.
   useEffect(() => {
-    if (isOpen) {
-      setIndex(initialIndex);
-      setZoomed(false);
-      setLoading(true);
-    }
-  }, [isOpen, initialIndex]);
+    setIndex(initialIndex);
+    setZoomed(false);
+    setLoading(true);
+  }, [initialIndex]);
 
   const current = images[index];
   const total = images.length;
@@ -57,27 +55,16 @@ export default function ImageLightbox({ images, initialIndex, isOpen, onClose }:
     document.body.removeChild(a);
   }, [current]);
 
-  // Keyboard navigation
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowLeft') goPrev();
-      else if (e.key === 'ArrowRight') goNext();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose, goPrev, goNext]);
+  // Arrow keys page through the images; Escape belongs to the overlay.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft') goPrev();
+    else if (event.key === 'ArrowRight') goNext();
+  };
 
-  if (!isOpen || !current) return null;
+  if (!current) return null;
 
   return (
-    <div
-      className="lightbox-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <FullscreenOverlay label={current.filename} onClose={onClose} onKeyDown={onKeyDown}>
       {/* Close button (top-right) */}
       <button className="lightbox-close" onClick={onClose} title={t('imageLightbox.closeEsc')} aria-label={t('imageLightbox.closeEsc')}>
         <Icon name="close" size={20} />
@@ -119,6 +106,6 @@ export default function ImageLightbox({ images, initialIndex, isOpen, onClose }:
           <Icon name="download" size={14} /> {t('common.save')}
         </button>
       </div>
-    </div>
+    </FullscreenOverlay>
   );
 }
