@@ -1,9 +1,10 @@
 import { apiGetText } from '../../api/client';
 import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
 import { toast } from '../../state/notifications';
-import type { ObjectInfo, Workflow, WorkflowNode } from '../../types';
-import { defaultsFor } from '../../utils';
+import type { ObjectInfo, Workflow } from '../../types';
 import type { AppFileActionCopy } from '../../utils/appFileActionCopy';
+import { addNodesToActiveWorkflow, createNodeFromMeta } from './createNode';
+import { readNodeDrag } from './nodeDrag';
 
 export interface WorkspaceFileDropEvent {
   preventDefault: () => void;
@@ -15,17 +16,33 @@ export interface WorkspaceFileDropEvent {
 export interface WorkspaceFileDropDeps {
   objectInfo: ObjectInfo;
   canvasRef: { current: Pick<WorkflowCanvasRef, 'screenToFlow'> | null };
-  activeWorkflowRef: { current: Pick<Workflow, 'nodes'> };
-  commitHistoryPatch: (patch: Pick<Workflow, 'nodes'>) => boolean;
+  activeWorkflowRef: { current: Pick<Workflow, 'nodes' | 'edges'> };
+  commitHistoryPatch: (patch: Partial<Pick<Workflow, 'nodes' | 'edges'>>) => boolean;
   appFileActionCopy: Pick<AppFileActionCopy, 'fileTypeFallback' | 'error' | 'toast'>;
   handleImport: (workflow: Workflow) => void;
 }
 
-/** Drop handler of the main canvas: Workspace workflow files and Workspace data files. */
+/**
+ * Drop handler of the main canvas: Workspace workflow files, Workspace data
+ * files and node types dragged from the Nodes panel.
+ */
 export function createWorkspaceFileDrop({
   objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
 }: WorkspaceFileDropDeps) {
   return async (e: WorkspaceFileDropEvent) => {
+    // Native React Flow screen->flow projection places a node exactly under
+    // the drop point at any pan/zoom (no manual viewport math).
+    const dropPoint = () => canvasRef.current?.screenToFlow({ x: e.clientX, y: e.clientY })
+      ?? { x: e.clientX, y: e.clientY };
+    const target = { activeWorkflowRef, commitHistoryPatch };
+    // A node type from the Nodes panel lands where it was dropped.
+    const nodeType = readNodeDrag(e.dataTransfer);
+    if (nodeType) {
+      e.preventDefault();
+      const meta = objectInfo[nodeType];
+      if (meta) addNodesToActiveWorkflow(target, [createNodeFromMeta(meta, { position: dropPoint(), select: true })]);
+      return;
+    }
     // Workflow JSON drop: import the workflow into the active tab.
     const workflowPath = e.dataTransfer.getData('application/bionodulo-workflow-path');
     if (workflowPath) {
@@ -50,20 +67,11 @@ export function createWorkspaceFileDrop({
         toast.warning(appFileActionCopy.error.missingInputFileForDrop);
         return;
       }
-      // Native React Flow screen->flow projection places the node exactly
-      // under the drop point at any pan/zoom (no manual viewport math).
-      const world = canvasRef.current?.screenToFlow({ x: e.clientX, y: e.clientY })
-        ?? { x: e.clientX, y: e.clientY };
       const fileName = filePath.split(/[\\/]/).pop() || appFileActionCopy.fileTypeFallback;
-      const newNode: WorkflowNode = {
-        id: `input_file_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        type: 'input_file',
-        position: [Math.round(world.x), Math.round(world.y)],
-        params: { ...defaultsFor(inputMeta), file: filePath },
-        node_info: inputMeta,
-        ui: { title: fileName },
-      };
-      if (!commitHistoryPatch({ nodes: [...activeWorkflowRef.current.nodes, newNode] })) return;
+      const newNode = createNodeFromMeta(inputMeta, {
+        position: dropPoint(), select: true, title: fileName, params: { file: filePath },
+      });
+      if (!addNodesToActiveWorkflow(target, [newNode])) return;
       toast.success(appFileActionCopy.toast.fileDropped, { message: fileName });
     }
   };

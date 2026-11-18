@@ -290,11 +290,6 @@ export const SETTINGS = [
     aliases: ['scroll', 'pan', 'zoom', 'wheel', 'mouse'],
   }),
   defineSetting({
-    key: 'bionodulo.canvas.zoomOnDoubleClick', section: 'canvas', type: 'boolean', default: false,
-    labelKey: 'settings.canvas.zoomOnDoubleClick', descriptionKey: 'settings.canvas.zoomOnDoubleClickDescription',
-    aliases: ['double', 'click', 'zoom'],
-  }),
-  defineSetting({
     key: 'bionodulo.canvas.allParamInputs', section: 'canvas', type: 'boolean', default: false,
     labelKey: 'settings.canvas.allParamInputs', descriptionKey: 'settings.canvas.allParamInputsDescription',
     aliases: ['parameter', 'input', 'dot', 'widget', 'connect', 'port', 'all'],

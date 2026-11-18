@@ -117,7 +117,8 @@ describe('CommandPalette', () => {
   it('lists commands only until the user types, then at most 20 nodes', () => {
     open({ services: { nodeCatalog: () => catalog(150) } });
 
-    expect(optionNames().some(name => name.startsWith('Add '))).toBe(false);
+    // The Quick Add command ("Add node…") is a command; no node of the catalogue is listed.
+    expect(optionNames().some(name => name.startsWith('Add Sample Node'))).toBe(false);
     expect(screen.queryByText('Add Node')).not.toBeInTheDocument();
     expect(optionNames()).toContain('Run workflow');
 

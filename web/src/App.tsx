@@ -55,7 +55,6 @@ import { setCommandContext, type CommandDialog, type CommandPanel, type CommandS
 import { installAppCommands } from './commands/definitions';
 import { useCommand } from './commands/useCommand';
 import { getSetting, setSetting, useSetting, useSettingsReady } from './settings/store';
-import { newNodePosition } from './state/canvasViewport';
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
@@ -102,6 +101,8 @@ import {
   runRecordsFromQueueAndHistory,
 } from './features/runs/runActions';
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
+import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasInput/createNode';
+import { NODE_DRAG_TYPE } from './features/canvasInput/nodeDrag';
 import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { captureNodeSearchTyping } from './features/nodeSearch/typeahead';
@@ -137,7 +138,7 @@ import {
 import { collabErrorMessage, recoverAndReprompt } from './collab/collabAuthRecovery';
 import { setCollabRemoteBase } from './collab/remoteBase';
 import { resolveTunnelBase } from './collab/tunnelBase';
-import { defaultsFor, valuesFromUnknownRecord } from './utils';
+import { valuesFromUnknownRecord } from './utils';
 import { apiGet, apiPost, ApiError } from './api/client';
 import { getCloudRun, getCloudCredits, type CloudRunInputs } from './api/website';
 import { createCloudWorkflow, saveCloudWorkflow, listCloudRunSummaries, CloudRunSubmissionError, type CloudRunSummary } from './api/website';
@@ -1567,7 +1568,7 @@ export default function App() {
 
   // Media paste: pasting a clipboard image / audio / generic file blob
   // (Ctrl+V outside any text input) uploads it to the workspace and spawns
-  // an input_file node wired to the new path.
+  // an input_file node wired to the new path, in the middle of the view.
   useEffect(() => {
     const handler = async (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -1602,18 +1603,10 @@ export default function App() {
             { body: form },
           );
           if (!data.path) throw new Error(appFileActionCopy.error.uploadResponseMissingPath);
-          const baseX = 200 + Math.random() * 40;
-          const baseY = 200 + i * 120;
-          const newNode: WorkflowNode = {
-            id: `${meta.id}_${Date.now()}_${i}`,
-            type: meta.id,
-            position: [baseX, baseY],
-            params: { ...defaultsFor(meta), file: data.path },
-            node_info: meta,
-            ui: { title: data.original_name || meta.display_name },
-          };
-          handleNodesChange([...activeWorkflowRef.current.nodes, newNode]);
-          pushHistory();
+          const newNode = createNodeFromMeta(meta, {
+            select: true, title: data.original_name || meta.display_name, params: { file: data.path },
+          });
+          if (!addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [newNode])) return;
           toast.success(appFileActionCopy.toast.pastedFileAdded, {
             message: `${data.original_name || file.name} (${data.content_type || appFileActionCopy.fileTypeFallback})`,
           });
@@ -1624,7 +1617,7 @@ export default function App() {
     };
     window.addEventListener('paste', handler);
     return () => window.removeEventListener('paste', handler);
-  }, [appFileActionCopy, handleNodesChange, objectInfo, pushHistory]);
+  }, [appFileActionCopy, commitHistoryPatch, objectInfo]);
 
   // Cloud runs execute on dispatch workers; their progress is reported by the worker
   // to the website DB. Poll the run snapshot and stream newly-appended log lines
@@ -2823,31 +2816,12 @@ export default function App() {
           error={objectInfoError ? t('objectInfo.loadErrorMessage') : null}
           onRetry={() => { void refreshObjectInfo(); }}
           onAddNode={(meta) => {
-            const newNode: WorkflowNode = {
-              id: `${meta.id}_${Date.now()}`,
-              type: meta.id,
-              // Where the user is looking, not the flow origin.
-              position: newNodePosition(),
-              params: defaultsFor(meta),
-              node_info: meta,
-              ui: { title: meta.display_name },
-            };
-            handleNodesChange([...activeWorkflow.nodes, newNode]);
-            pushHistory();
+            addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [createNodeFromMeta(meta, { select: true })]);
             if (closeLibraryAfterAdd) closePanel(tab);
           }}
           onAddGeneratedNode={async (nodeId) => {
             const meta = await registerNode(nodeId);
-            const newNode: WorkflowNode = {
-              id: `${meta.id}_${Date.now()}`,
-              type: meta.id,
-              position: newNodePosition(),
-              params: defaultsFor(meta),
-              node_info: meta,
-              ui: { title: meta.display_name },
-            };
-            handleNodesChange([...activeWorkflowRef.current.nodes, newNode]);
-            pushHistory();
+            addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [createNodeFromMeta(meta, { select: true })]);
             if (closeLibraryAfterAdd) closePanel(tab);
           }}
           onClose={() => closePanel(tab)}
@@ -3023,6 +2997,7 @@ export default function App() {
           if (
             types.includes('application/bionodulo-workflow-path')
             || types.includes('application/bionodulo-workspace-file')
+            || types.includes(NODE_DRAG_TYPE)
           ) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';

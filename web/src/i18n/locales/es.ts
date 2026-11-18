@@ -68,6 +68,10 @@ const es = {
     openRecentWorkflow: 'Abrir reciente: {{name}}',
     recentWorkflowFallback: 'flujo de trabajo reciente',
     commands: {
+      canvas: {
+        quickAdd: 'Agregar nodo…',
+        quickAddDescription: 'Buscar un nodo y agregarlo en el centro del lienzo',
+      },
       ai: {
         open: 'Abrir constructor de flujos de trabajo con IA',
       },
@@ -1035,8 +1039,6 @@ const es = {
       nodeFontSizeDescription: 'Tamaño del texto dentro de los nodos',
       panOnScroll: 'Desplazar para mover',
       panOnScrollDescription: 'La rueda del ratón mueve el lienzo (apagado = la rueda hace zoom)',
-      zoomOnDoubleClick: 'Doble clic para hacer zoom',
-      zoomOnDoubleClickDescription: 'Acercar al hacer doble clic en el lienzo vacío',
       allParamInputs: 'Mostrar todas las entradas de parámetros',
       allParamInputsDescription: 'Dar a cada parámetro de widget un conector de entrada por defecto (desactivado por defecto; aún puedes alternar entradas por nodo)',
       edgeReconnectable: 'Conexiones arrastrables',
@@ -2191,6 +2193,25 @@ const es = {
     more_one: '+{{count}} más',
     more_other: '+{{count}} más',
     fromLastRun: 'De la última ejecución',
+  },
+  quickAdd: {
+    title: 'Agregar nodo',
+    placeholder: 'Buscar un nodo…',
+    searchAria: 'Buscar un nodo para agregar',
+    resultsAria: 'Nodos',
+    recent: 'Recientes',
+    favourites: 'Favoritos',
+    fits: 'Nodos compatibles',
+    accepts: 'acepta {{type}}',
+    produces: 'produce {{type}}',
+    removeFilter: 'Quitar filtro: {{filter}}',
+    noMatches: 'Ningún nodo coincide con "{{query}}"',
+    typeToSearch: 'Escriba para buscar un nodo.',
+    hint: 'Intro para agregar · Esc para cerrar',
+    noPort: 'Se agregó {{title}}, pero no tiene ningún puerto para {{type}}',
+    noInputOnNode: 'Ninguna entrada de {{title}} acepta {{type}}',
+    noFreeInputOnNode: 'Ninguna entrada libre de {{title}} acepta {{type}}',
+    noOutputOnNode: 'Ninguna salida de {{title}} sirve para {{type}}',
   },
 };
 

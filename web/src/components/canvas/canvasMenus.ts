@@ -41,7 +41,7 @@ export function buildMenuItems(target: MenuTarget, ctx: MenuContext): MenuItem[]
       ];
     case 'pane':
       return [
-        { key: 'add', commandId: 'nodes.search', label: ctx.t('canvas.menu.addNode'), icon: 'plus' },
+        { key: 'add', commandId: 'canvas.quickAdd', args: { at: target.at }, label: ctx.t('canvas.menu.addNode'), icon: 'plus' },
         { key: 'reroute', commandId: 'canvas.addReroute', args: { at: target.at }, icon: 'reroute' },
         { key: 'sep1', kind: SEPARATOR },
         { key: 'fit', commandId: 'view.fitAll', label: ctx.t('canvas.menu.fitView'), icon: 'fit' },

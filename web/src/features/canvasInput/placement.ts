@@ -1,0 +1,102 @@
+// Where a new node goes: the spot that was asked for when nothing is there,
+// otherwise the nearest free spot to its right, then a row further down. A
+// spot is free when it keeps the gap snippet placement keeps; when the visible
+// canvas has no free spot left, snippet placement chooses one.
+import type { CanvasPlacementReader } from '../../state/canvasViewport';
+import type { FlowPoint } from '../../components/canvas/canvasModel';
+import type { WorkflowNode, ObjectInfo } from '../../types';
+import {
+  findSnippetPlacement, placementOverlaps, snippetNodeSize, type PlacementRect, type PlacementSize,
+} from '../../utils/snippetPlacement';
+
+/** The space kept between two nodes, the same as snippet placement keeps. */
+export const NODE_GAP = 40;
+// Enough columns and rows to cover any canvas a node fits in more than once.
+const MAX_STEPS = 64;
+
+export interface FreePositionOptions {
+  /** Snap to this grid (flow units); null or undefined leaves positions unsnapped. */
+  grid?: number | null;
+}
+
+/**
+ * A position for a node of `size` at `desired` or as near to it as is free.
+ * Steps go right by the node's width plus the gap and, at the right edge of
+ * `visible`, on to the next row down from the desired column.
+ */
+export function findFreePosition(
+  desired: FlowPoint,
+  size: PlacementSize,
+  occupied: readonly PlacementRect[],
+  visible: PlacementRect | null,
+  { grid }: FreePositionOptions = {},
+): FlowPoint {
+  const step = grid && grid > 0 ? grid : 0;
+  const snap = (value: number) => (step ? Math.round(value / step) * step : Math.round(value));
+  const stride = (value: number) => (step ? Math.ceil(value / step) * step : Math.ceil(value));
+  const isFree = (x: number, y: number) => !occupied.some(rect => placementOverlaps({ x, y, ...size }, rect));
+  const start = { x: snap(desired.x), y: snap(desired.y) };
+  if (isFree(start.x, start.y)) return start;
+
+  const dx = stride(size.width + NODE_GAP);
+  const dy = stride(size.height + NODE_GAP);
+  const right = visible ? visible.x + visible.width : Infinity;
+  const bottom = visible ? visible.y + visible.height : Infinity;
+  for (let row = 0; row < MAX_STEPS; row += 1) {
+    const y = start.y + row * dy;
+    if (row > 0 && y + size.height > bottom) break;
+    for (let column = row === 0 ? 1 : 0; column < MAX_STEPS; column += 1) {
+      const x = start.x + column * dx;
+      if (column > 0 && x + size.width > right) break;
+      if (isFree(x, y)) return { x, y };
+    }
+  }
+  if (!visible) return start;
+  const fallback = findSnippetPlacement([...occupied], size, visible);
+  const snapped = { x: snap(fallback.x), y: snap(fallback.y) };
+  return isFree(snapped.x, snapped.y) ? snapped : { x: fallback.x, y: fallback.y };
+}
+
+interface PlacementReaderInput {
+  /** The canvas element; side panels docked over it set --left-panel-inset and --right-panel-inset. */
+  host: () => HTMLElement | null;
+  screenToFlow: (point: { x: number; y: number }) => FlowPoint;
+  /** The nodes of the level on screen, positions absolute. */
+  nodes: () => readonly WorkflowNode[];
+  objectInfo: () => ObjectInfo;
+  /** What React Flow measured for a node, if it has. */
+  measured: (id: string) => PlacementSize | undefined;
+  snapGrid: () => number | null;
+}
+
+function inset(style: CSSStyleDeclaration, name: string): number {
+  const value = parseFloat(style.getPropertyValue(name));
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** The reader the canvas registers with setCanvasPlacementReader. */
+export function createCanvasPlacementReader(input: PlacementReaderInput): CanvasPlacementReader {
+  return {
+    visibleRect() {
+      const host = input.host();
+      const bounds = host?.getBoundingClientRect();
+      if (!host || !bounds || !bounds.width || !bounds.height) return null;
+      const style = getComputedStyle(host);
+      const left = Math.min(bounds.right - 1, bounds.left + inset(style, '--left-panel-inset'));
+      const right = Math.max(left + 1, bounds.right - inset(style, '--right-panel-inset'));
+      const topLeft = input.screenToFlow({ x: left, y: bounds.top });
+      const bottomRight = input.screenToFlow({ x: right, y: bounds.bottom });
+      return { x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y };
+    },
+    occupiedRects() {
+      const catalogue = input.objectInfo();
+      // A group frame is there to hold nodes, so it does not keep one out.
+      return input.nodes().filter(node => node.type !== 'group').map(node => ({
+        x: node.position[0],
+        y: node.position[1],
+        ...snippetNodeSize(node, catalogue[node.type] ?? node.node_info, input.measured(node.id)),
+      }));
+    },
+    snapGrid: input.snapGrid,
+  };
+}
