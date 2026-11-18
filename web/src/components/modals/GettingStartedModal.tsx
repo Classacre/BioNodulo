@@ -384,7 +384,11 @@ function ScopedGettingStartedModal({
                             }}
                             onKeyDown={e => {
                               if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
-                              else if (e.key === 'Escape') setTaggingRecentId(null);
+                              else if (e.key === 'Escape') {
+                                // Cancels the tag edit only; the next Escape closes the dialog.
+                                e.preventDefault();
+                                setTaggingRecentId(null);
+                              }
                             }}
                             style={{
                               width: 120, fontSize: 11, padding: '2px 6px',

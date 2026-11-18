@@ -130,6 +130,33 @@ describe('AIWorkflowModal i18n', () => {
     view.unmount();
   });
 
+  it('lets a dialog opened over the popped-out window take Escape alone', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const { Dialog } = await import('../components/ui/Dialog');
+    const content = (dialogOpen: boolean, onDialogClose: () => void) => <>
+      <AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />
+      {dialogOpen && <Dialog title="Over the window" onClose={onDialogClose}><button type="button">Inside</button></Dialog>}
+    </>;
+    const onDialogClose = vi.fn();
+    const view = render(content(false, onDialogClose));
+    await act(async () => { fireEvent.click(screen.getByTitle('Open in window')); await Promise.resolve(); });
+    expect(view.container.querySelector('.ai-popout')).not.toBeNull();
+
+    view.rerender(content(true, onDialogClose));
+    const inside = screen.getByRole('button', { name: 'Inside' });
+    act(() => { inside.focus(); });
+
+    await act(async () => { fireEvent.keyDown(inside, { key: 'Escape' }); await Promise.resolve(); });
+    expect(onDialogClose).toHaveBeenCalledOnce();
+    expect(view.container.querySelector('.ai-popout')).not.toBeNull();
+
+    view.rerender(content(false, onDialogClose));
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); await Promise.resolve(); });
+    expect(view.container.querySelector('.ai-popout')).toBeNull();
+    view.unmount();
+  });
+
   it('never restores unowned legacy or other account/team chats into cloud guest or unknown contexts', async () => {
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     const store = createStore();

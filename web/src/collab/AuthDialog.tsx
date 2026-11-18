@@ -1,8 +1,10 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useId, useLayoutEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { fetchToken, setAuthSession, generateGuestName, isAuthTokenError } from './auth';
 import { logError } from '../state/logging';
+import { useDialogStackPlace } from '../components/ui/Dialog';
+import { useFocusTrap } from '../hooks/ui';
 
 interface AuthDialogProps {
   isOpen: boolean;
@@ -27,19 +29,27 @@ function authTokenErrorMessage(err: unknown, fallbackKey: string, t: TFunction):
   return err instanceof Error ? err.message : t(fallbackKey);
 }
 
-const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onLogin, onClose, cloud = false, onLoginWithAccount }) => {
+// Mounted only while open, so every opening starts with an empty form.
+const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, ...props }) => (isOpen ? <OpenAuthDialog {...props} /> : null);
+
+const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({ onLogin, onClose, cloud = false, onLoginWithAccount }) => {
   const { t } = useTranslation();
   const [name, setName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const titleId = useId();
 
-  useEffect(() => {
-    if (isOpen) {
-      setName('');
-      setError(null);
-      setIsLoading(false);
-    }
-  }, [isOpen]);
+  // It opens from a dialog (sharing a link while signed out) as well as from
+  // the page, so it takes its place on the dialog stack: drawn above the
+  // dialog that opened it and owning Escape and focus until it closes.
+  const { zIndex } = useDialogStackPlace();
+  useFocusTrap(dialogRef, true, onClose);
+  // After the trap, so the trap records the opener to give focus back to.
+  useLayoutEffect(() => {
+    nameRef.current?.focus();
+  }, []);
 
   const handleJoin = useCallback(async () => {
     const displayName = name.trim() || generateGuestName();
@@ -88,12 +98,7 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onLogin, onClose, cloud
       e.preventDefault();
       handleJoin();
     }
-    if (e.key === 'Escape') {
-      onClose();
-    }
-  }, [handleJoin, isLoading, onClose]);
-
-  if (!isOpen) return null;
+  }, [handleJoin, isLoading]);
 
   return (
     <div
@@ -107,12 +112,16 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onLogin, onClose, cloud
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 400,
+        zIndex,
       }}
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="auth-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         style={{
           background: 'var(--surface)',
           border: '1px solid var(--border)',
@@ -125,7 +134,7 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onLogin, onClose, cloud
         onClick={e => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <h2 style={{
+        <h2 id={titleId} style={{
           margin: '0 0 6px',
           fontSize: 18,
           fontWeight: 700,
@@ -153,11 +162,11 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onLogin, onClose, cloud
             {t('collab.authDisplayNameLabel')}
           </label>
           <input
+            ref={nameRef}
             type="text"
             placeholder={t('collab.authNamePlaceholder')}
             value={name}
             onChange={e => setName(e.target.value)}
-            autoFocus
             disabled={isLoading}
             style={{
               width: '100%',

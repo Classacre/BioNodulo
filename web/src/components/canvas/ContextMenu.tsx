@@ -102,13 +102,19 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) 
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // An open menu is the top layer: it claims Escape in the capture phase,
+    // before a dialog it was opened from can take the same press.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      onClose();
+    };
     window.addEventListener('mousedown', onDown, true);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('wheel', onClose, { passive: true });
     return () => {
       window.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('wheel', onClose);
     };
   }, [onClose]);
