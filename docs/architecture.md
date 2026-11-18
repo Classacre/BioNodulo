@@ -225,8 +225,10 @@ The server starts without importing the builtin node modules.
 `bionodulo/nodes/node_index.json` names the module that defines each node and
 `node_metadata.json` holds what `/api/object_info` serves; a module is
 imported the first time one of its nodes is looked up. When either file is
-missing, cannot be read or leaves indexed nodes undescribed, the server logs
-it and imports every builtin module at start instead. In a source checkout it
+missing or cannot be read, or the two do not name the same nodes (an indexed
+node left undescribed, or a described node missing from the index, which the
+catalogue would list and no lookup could find), the server logs it and imports
+every builtin module at start instead. In a source checkout it
 also warns once at start when node modules were added, removed or changed
 after the files were generated.
 
