@@ -383,6 +383,135 @@ class ManifestEntrypointNode(BaseNode):
     assert "custom_node_package" not in registry.object_info("manifest_entrypoint")
 
 
+# An id the builtin index knows, so its module can be imported on demand.
+SHADOWED_BUILTIN_ID = "bwa_index"
+
+
+def _write_builtin_override(custom_nodes_dir: Path) -> Path:
+    """A custom package whose node takes the id of a builtin node."""
+    package_dir = custom_nodes_dir / "override_pkg"
+    package_dir.mkdir(parents=True)
+    (package_dir / "bionodulo.toml").write_text(
+        """
+[package]
+name = "override-pkg"
+version = "0.1.0"
+entrypoints = ["nodes"]
+""".strip(),
+        encoding="utf-8",
+    )
+    (package_dir / "nodes.py").write_text(
+        f"""
+from bionodulo.nodes.base import BaseNode
+
+class OverrideNode(BaseNode):
+    NODE_ID = "{SHADOWED_BUILTIN_ID}"
+    DISPLAY_NAME = "Custom override"
+    CATEGORY = "custom"
+    GIT_URL = "https://example.test/override-pkg.git"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("value",)
+
+    async def run(self, **kwargs):
+        return {{"outputs": {{"value": "custom"}}}}
+""".strip(),
+        encoding="utf-8",
+    )
+    return package_dir
+
+
+def _builtin_module_of(registry: NodeRegistry, node_id: str) -> str:
+    return registry._node_index[node_id]
+
+
+def test_builtin_imported_after_a_custom_override_does_not_displace_it(tmp_path: Path) -> None:
+    custom_nodes_dir = tmp_path / "custom_nodes"
+    package_dir = _write_builtin_override(custom_nodes_dir)
+    registry = NodeRegistry.create_isolated()
+    assert registry.load_custom_nodes(custom_nodes_dir) == 1
+    custom_class = registry.get(SHADOWED_BUILTIN_ID)
+    assert custom_class is not None and custom_class.CATEGORY == "custom"
+    builtin_module = _builtin_module_of(registry, SHADOWED_BUILTIN_ID)
+    assert builtin_module not in registry._loaded
+    # Another id served by the same module: looking it up imports the module
+    # while the custom node holds the shadowed id.
+    registry._node_index["sibling_of_shadowed_builtin"] = builtin_module
+
+    registry.get("sibling_of_shadowed_builtin")
+
+    assert builtin_module in registry._loaded
+    assert registry.get(SHADOWED_BUILTIN_ID) is custom_class
+    assert registry.object_info(SHADOWED_BUILTIN_ID)["category"] == "custom"
+    assert registry.object_info()[SHADOWED_BUILTIN_ID]["category"] == "custom"
+    assert registry.object_info()[SHADOWED_BUILTIN_ID]["custom_node_package"]["name"] == "override-pkg"
+
+    shutil.rmtree(package_dir)
+
+    assert registry.load_custom_nodes(custom_nodes_dir) == 0
+    builtin_class = registry.get(SHADOWED_BUILTIN_ID)
+    assert builtin_class is not None and builtin_class is not custom_class
+    assert builtin_class.__module__ == builtin_module
+    assert registry.object_info(SHADOWED_BUILTIN_ID)["builtin"] is True
+    assert "custom_node_package" not in registry.object_info()[SHADOWED_BUILTIN_ID]
+
+
+def test_eager_builtin_load_after_a_custom_override_does_not_displace_it(tmp_path: Path) -> None:
+    custom_nodes_dir = tmp_path / "custom_nodes"
+    package_dir = _write_builtin_override(custom_nodes_dir)
+    registry = NodeRegistry.create_isolated()
+    assert registry.load_custom_nodes(custom_nodes_dir) == 1
+    custom_class = registry.get(SHADOWED_BUILTIN_ID)
+
+    registry.load_builtin_nodes(strict=True)
+
+    assert registry.get(SHADOWED_BUILTIN_ID) is custom_class
+    assert registry.object_info()[SHADOWED_BUILTIN_ID]["category"] == "custom"
+
+    shutil.rmtree(package_dir)
+
+    assert registry.load_custom_nodes(custom_nodes_dir) == 0
+    assert registry.get(SHADOWED_BUILTIN_ID).__module__ == _builtin_module_of(registry, SHADOWED_BUILTIN_ID)
+    assert registry.object_info()[SHADOWED_BUILTIN_ID]["builtin"] is True
+
+
+def test_removing_a_custom_override_brings_back_a_builtin_never_imported(tmp_path: Path) -> None:
+    custom_nodes_dir = tmp_path / "custom_nodes"
+    package_dir = _write_builtin_override(custom_nodes_dir)
+    registry = NodeRegistry.create_isolated()
+    assert registry.load_custom_nodes(custom_nodes_dir) == 1
+    builtin_module = _builtin_module_of(registry, SHADOWED_BUILTIN_ID)
+    assert registry.object_info()[SHADOWED_BUILTIN_ID]["category"] == "custom"
+
+    shutil.rmtree(package_dir)
+
+    assert registry.load_custom_nodes(custom_nodes_dir) == 0
+    assert builtin_module not in registry._loaded
+    # The catalogue falls back to the manifest entry, and the first lookup
+    # imports the builtin.
+    assert registry.object_info()[SHADOWED_BUILTIN_ID]["builtin"] is True
+    assert registry.has(SHADOWED_BUILTIN_ID) is True
+    assert registry.get(SHADOWED_BUILTIN_ID).__module__ == builtin_module
+
+
+def test_override_reloaded_over_an_imported_builtin_keeps_one_builtin_beneath(tmp_path: Path) -> None:
+    custom_nodes_dir = tmp_path / "custom_nodes"
+    package_dir = _write_builtin_override(custom_nodes_dir)
+    registry = NodeRegistry.create_isolated()
+    builtin_class = registry.get(SHADOWED_BUILTIN_ID)
+    assert builtin_class is not None
+
+    for _ in range(3):
+        assert registry.load_custom_nodes(custom_nodes_dir) == 1
+        assert registry.get(SHADOWED_BUILTIN_ID).CATEGORY == "custom"
+        assert registry._custom_node_shadows[SHADOWED_BUILTIN_ID] == [(builtin_class, None, None)]
+
+    shutil.rmtree(package_dir)
+
+    assert registry.load_custom_nodes(custom_nodes_dir) == 0
+    assert registry.get(SHADOWED_BUILTIN_ID) is builtin_class
+    assert SHADOWED_BUILTIN_ID not in registry._custom_node_shadows
+
+
 def test_resolver_uses_cached_node_info_for_missing_custom_node_source(tmp_path: Path) -> None:
     registry = NodeRegistry.create_isolated()
     workflow = {

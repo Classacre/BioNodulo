@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from bionodulo.nodes.custom_nodes import CustomNodeLoader
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -99,7 +100,7 @@ def test_module_that_fails_on_import_is_removed_from_sys_modules(custom_nodes_di
     assert registry.load_custom_nodes(custom_nodes_dir) == 0
 
     root = str(custom_nodes_dir.resolve())
-    assert NodeRegistry._module_name_for_entrypoint(root, "broken_node") not in sys.modules
+    assert CustomNodeLoader.module_name_for_entrypoint(root, "broken_node") not in sys.modules
     assert "broken_pkg" not in sys.modules
     assert "broken_pkg.helper" not in sys.modules
 

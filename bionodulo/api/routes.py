@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form, Query
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from bionodulo.api.app_state import app_state, setting_literal
 from bionodulo.api.gates import is_tunnel_request
@@ -604,11 +604,51 @@ def _extract_workflow_subgraph(
 # Registry / Object Info
 # ---------------------------------------------------------------------------
 
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """Whether an If-None-Match header names ``etag`` (weak comparison)."""
+    if not if_none_match:
+        return False
+    opaque = etag.removeprefix("W/")
+    candidates = [candidate.strip() for candidate in if_none_match.split(",")]
+    return any(candidate == "*" or candidate.removeprefix("W/") == opaque for candidate in candidates)
+
+
+def _accepts_gzip(accept_encoding: str | None) -> bool:
+    """Whether an Accept-Encoding header allows a gzip response."""
+    for element in (accept_encoding or "").split(","):
+        coding, _, parameters = element.partition(";")
+        if coding.strip().lower() not in ("gzip", "x-gzip", "*"):
+            continue
+        weight = parameters.strip().lower()
+        if weight.startswith("q="):
+            try:
+                return float(weight[2:]) > 0
+            except ValueError:
+                return False
+        return True
+    return False
+
+
 @router.get("/object_info")
-async def list_object_info(request: Request) -> dict[str, Any]:
-    """List all registered node metadata."""
+async def list_object_info(request: Request) -> Response:
+    """List all registered node metadata.
+
+    The body is encoded and compressed once per change to the registry, not
+    per request, and a client that still holds the current one gets a 304.
+    """
     registry = _get_registry(request)
-    return registry.object_info()
+    body, compressed, etag = await asyncio.to_thread(registry.object_info_payload)
+    headers = {"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    # The shared editor answers only the website's proxy, which hands the body
+    # it reads to the browser together with the headers it received. Its HTTP
+    # client has decompressed that body by then, so a Content-Encoding from
+    # here would be wrong for the bytes the browser gets.
+    if _accepts_gzip(request.headers.get("accept-encoding")) and not app_state(request).cloud_settings.editor_mode:
+        headers["Content-Encoding"] = "gzip"
+        body = compressed
+    return Response(content=body, media_type="application/json", headers=headers)
 
 
 @router.get("/object_info/{node_id}")
@@ -618,7 +658,16 @@ async def get_object_info(request: Request, node_id: str) -> dict[str, Any]:
     from bionodulo.nodes.registry_catalog import RegistryCatalogError
 
     try:
-        meta = registry.object_info(node_id)
+        if node_id.startswith("biotools_"):
+            # A bio.tools definition is read from the catalog database, which
+            # may first have to be expanded: not work for the event loop.
+            meta = await asyncio.to_thread(registry.object_info, node_id)
+        else:
+            # Any other lookup may import the node's module. That stays on
+            # this thread, where node code runs and imports modules as well:
+            # two threads importing the same node family at once can make
+            # Python fail one of the imports.
+            meta = registry.object_info(node_id)
     except (RegistryCatalogError, sqlite3.Error) as error:
         raise HTTPException(status_code=503, detail="Generated bio.tools catalog is unavailable") from error
     if not meta:
@@ -2740,8 +2789,11 @@ async def manager_reload(request: Request) -> dict[str, str]:
     registry = _get_registry(request)
 
     def reload_nodes() -> None:
-        if hasattr(registry, "load_builtin_nodes"):
-            registry.load_builtin_nodes()
+        # Builtin modules are imported when first looked up. One whose import
+        # failed (a missing optional dependency, say) gets another try after a
+        # reload, since the user may have installed what it needed.
+        if hasattr(registry, "retry_failed_imports"):
+            registry.retry_failed_imports()
         if hasattr(registry, "load_custom_nodes"):
             registry.load_custom_nodes(settings.custom_nodes_dir)
 

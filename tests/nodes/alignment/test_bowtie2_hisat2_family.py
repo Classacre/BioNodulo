@@ -27,7 +27,7 @@ from bionodulo.nodes.builtin.alignment_family.hisat2_adapter import (
 )
 from bionodulo.nodes.builtin.alignment_family.hisat2_align import HISAT2AlignNode
 from bionodulo.nodes.builtin.alignment_family.hisat2_build import HISAT2BuildNode
-from bionodulo.nodes.registry import _to_frontend_input_spec
+from bionodulo.nodes.node_info import to_frontend_input_spec
 from scripts.gen_node_index import build_index
 
 
@@ -543,7 +543,7 @@ async def test_hisat2_fake_execution_stages_space_safe_inputs(tmp_path: Path) ->
 
 
 def test_index_directory_socket_type_is_preserved_for_frontend_metadata() -> None:
-    spec = _to_frontend_input_spec(Bowtie2AlignNode.INPUT_TYPES()["required"]["index"])
+    spec = to_frontend_input_spec(Bowtie2AlignNode.INPUT_TYPES()["required"]["index"])
     assert spec[0] == "INDEX_DIR"
 
 

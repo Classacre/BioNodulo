@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from bionodulo.nodes.node_info import node_info
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -31,7 +32,7 @@ def test_volcano_plot_is_registered_for_frontend_discovery() -> None:
     assert info["volcano_plot"]["output_name"] == ["volcano_image"]
     assert info["volcano_plot"]["output"] == ["IMAGE"]
     assert info["volcano_plot"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_ma_plot_is_registered_for_frontend_discovery() -> None:
@@ -47,7 +48,7 @@ def test_ma_plot_is_registered_for_frontend_discovery() -> None:
     assert info["ma_plot"]["output_name"] == ["ma_image"]
     assert info["ma_plot"]["output"] == ["IMAGE"]
     assert info["ma_plot"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_scatter_plot_is_registered_for_frontend_discovery() -> None:
@@ -63,7 +64,7 @@ def test_scatter_plot_is_registered_for_frontend_discovery() -> None:
     assert info["scatter_plot"]["output_name"] == ["plot_image"]
     assert info["scatter_plot"]["output"] == ["IMAGE"]
     assert info["scatter_plot"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_bar_chart_is_registered_for_frontend_discovery() -> None:
@@ -79,7 +80,7 @@ def test_bar_chart_is_registered_for_frontend_discovery() -> None:
     assert info["bar_chart"]["output_name"] == ["chart_image"]
     assert info["bar_chart"]["output"] == ["IMAGE"]
     assert info["bar_chart"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_line_chart_is_registered_for_frontend_discovery() -> None:
@@ -95,7 +96,7 @@ def test_line_chart_is_registered_for_frontend_discovery() -> None:
     assert info["line_chart"]["output_name"] == ["chart_image"]
     assert info["line_chart"]["output"] == ["IMAGE"]
     assert info["line_chart"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_heatmap_is_registered_for_frontend_discovery() -> None:
@@ -111,7 +112,7 @@ def test_heatmap_is_registered_for_frontend_discovery() -> None:
     assert info["heatmap"]["output_name"] == ["heatmap_image"]
     assert info["heatmap"]["output"] == ["IMAGE"]
     assert info["heatmap"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_manhattan_plot_is_registered_for_frontend_discovery() -> None:
@@ -127,7 +128,7 @@ def test_manhattan_plot_is_registered_for_frontend_discovery() -> None:
     assert info["manhattan_plot"]["output_name"] == ["manhattan_image"]
     assert info["manhattan_plot"]["output"] == ["IMAGE"]
     assert info["manhattan_plot"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_forest_plot_is_registered_for_frontend_discovery() -> None:
@@ -143,7 +144,7 @@ def test_forest_plot_is_registered_for_frontend_discovery() -> None:
     assert info["forest_plot"]["output_name"] == ["forest_image"]
     assert info["forest_plot"]["output"] == ["IMAGE"]
     assert info["forest_plot"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_coverage_plot_is_registered_for_frontend_discovery() -> None:
@@ -159,8 +160,8 @@ def test_coverage_plot_is_registered_for_frontend_discovery() -> None:
     assert info["coverage_plot"]["output_name"] == ["coverage_image"]
     assert info["coverage_plot"]["output"] == ["IMAGE"]
     assert info["coverage_plot"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
-    assert node_class.metadata()["input_types"]["optional"]["alignment_index"][0] == "FILE"
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["alignment_index"][0] == "FILE"
 
 
 def test_phylogenetic_tree_viewer_is_registered_for_frontend_discovery() -> None:
@@ -176,7 +177,7 @@ def test_phylogenetic_tree_viewer_is_registered_for_frontend_discovery() -> None
     assert info["phylo_tree_viewer"]["output_name"] == ["tree_image"]
     assert info["phylo_tree_viewer"]["output"] == ["IMAGE"]
     assert info["phylo_tree_viewer"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_phylogenetic_tree_viewer_proposal_id_is_registered_as_compatibility_alias() -> None:
@@ -195,7 +196,7 @@ def test_phylogenetic_tree_viewer_proposal_id_is_registered_as_compatibility_ali
     assert info["phylogenetic_tree_viewer"]["output_name"] == ["tree_image"]
     assert info["phylogenetic_tree_viewer"]["output"] == ["IMAGE"]
     assert info["phylogenetic_tree_viewer"]["output_node"] is True
-    assert compatibility_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(compatibility_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_vcf_stats_chart_is_registered_for_frontend_discovery() -> None:
@@ -211,7 +212,7 @@ def test_vcf_stats_chart_is_registered_for_frontend_discovery() -> None:
     assert info["vcf_stats_chart"]["output_name"] == ["stats_image", "stats_json"]
     assert info["vcf_stats_chart"]["output"] == ["IMAGE", "JSON"]
     assert info["vcf_stats_chart"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_circos_plot_is_registered_for_frontend_discovery() -> None:
@@ -227,7 +228,7 @@ def test_circos_plot_is_registered_for_frontend_discovery() -> None:
     assert info["circos_plot"]["output_name"] == ["circos_image"]
     assert info["circos_plot"]["output"] == ["IMAGE"]
     assert info["circos_plot"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 def test_igv_snapshot_is_registered_for_frontend_discovery() -> None:
@@ -243,7 +244,7 @@ def test_igv_snapshot_is_registered_for_frontend_discovery() -> None:
     assert info["igv_snapshot"]["output_name"] == ["snapshot_image"]
     assert info["igv_snapshot"]["output"] == ["IMAGE"]
     assert info["igv_snapshot"]["output_node"] is True
-    assert node_class.metadata()["input_types"]["optional"]["format"][0] == ["png", "svg", "html"]
+    assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
 @pytest.mark.asyncio
