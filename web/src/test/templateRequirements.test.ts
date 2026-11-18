@@ -41,9 +41,11 @@ describe('what a template needs', () => {
     expect(templateNeedsLabel(needs, i18n.t)).toBe('Needs fastp, fastqc, multiqc +2');
   });
 
-  it('names nothing for a type the catalogue does not describe', () => {
-    expect(templateNeeds({ tools: ['subgraph', 'constructor', 'string_primitive'] }, catalog))
+  it('names a node type the catalogue does not have, and nothing for the ones the editor draws', () => {
+    expect(templateNeeds({ tools: ['subgraph', 'note', 'group', 'string_primitive'] }, catalog))
       .toEqual({ tools: [], builtinOnly: true });
+    expect(templateNeeds({ tools: ['string_primitive', 'salmon', 'constructor', 'fastqc'] }, catalog))
+      .toEqual({ tools: ['salmon', 'constructor', 'fastqc'], builtinOnly: false });
   });
 
   it('reads a node-id tag as the node name and other tags with spaces', () => {

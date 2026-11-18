@@ -126,6 +126,9 @@
   line-height: 16px;
   text-align: center;
 }
+.empty-canvas-hint {
+  white-space: nowrap;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .empty-canvas-card {

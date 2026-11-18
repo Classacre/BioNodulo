@@ -158,7 +158,7 @@ test('each start works; the card leaves with the first node and returns with the
   await expect(nodes(page)).toHaveCount(1);
   await expect(card(page)).toHaveCount(0);
 
-  await nodes(page).first().click();
+  await nodes(page).first().locator('.bio-node-title').click();
   await page.keyboard.press('Delete');
   await expect(nodes(page)).toHaveCount(0);
   await expect(card(page)).toBeVisible();
@@ -250,32 +250,60 @@ test('the gallery lists the templates that need nothing first and says what the 
   await look(page, PKG, '4-templates-gallery');
 });
 
-test('the largest template opens on its note at a readable zoom', async ({ editorHost, page }) => {
+/** The note `title` of the open template, once the camera has landed with it wholly on the open canvas. */
+async function expectLandedOnNote(page: Page, title: string) {
+  const note = nodes(page).filter({ has: page.locator('.bio-node-note-body') }).filter({ hasText: title }).first();
+  await expect(note).toBeVisible();
+  await expect.poll(async () => {
+    const [box, area, zoom] = [await note.boundingBox(), await openCanvas(page), await zoomOf(page)];
+    if (!box) return 'not drawn';
+    const inside = box.x >= area.x && box.y >= area.y
+      && box.x + box.width <= area.x + area.width && box.y + box.height <= area.y + area.height;
+    return inside && zoom >= 0.75 ? 'readable' : `zoom ${zoom}, note ${JSON.stringify(box)} in ${JSON.stringify(area)}`;
+  }).toBe('readable');
+}
+
+async function loadFromGallery(page: Page, name: string) {
+  await page.keyboard.press('Control+3');
+  const gallery = page.getByRole('dialog', { name: 'Templates' });
+  await gallery.getByRole('textbox', { name: 'Search templates' }).fill(name);
+  await gallery.getByRole('button', { name, exact: true }).click();
+  await expect(gallery).toHaveCount(0);
+}
+
+// The largest template that has a "Notes" node (the others put theirs at the top left too).
+const largestWithNotes = shipped
+  .filter(item => (item.workflow.nodes as Array<{ type: string; ui?: { title?: string } }>)
+    .some(node => node.type === 'note' && node.ui?.title === 'Notes'))
+  .reduce((best, item) => ((item.workflow.nodes as unknown[]).length > (best.workflow.nodes as unknown[]).length ? item : best));
+
+test('a large template opens on its Notes node, readable', async ({ editorHost, page }) => {
   await editorHost.open();
   for (const size of VIEWPORTS) {
     await page.setViewportSize(size);
-    await page.keyboard.press('Control+3');
-    const gallery = page.getByRole('dialog', { name: 'Templates' });
-    await gallery.getByRole('textbox', { name: 'Search templates' }).fill(String(largest.summary.name));
-    await gallery.getByRole('button', { name: String(largest.summary.name), exact: true }).click();
-    await expect(gallery).toHaveCount(0);
-    await expect(nodes(page).first()).toBeVisible();
-    await page.waitForTimeout(500);
-    const notes = page.locator('.react-flow__node').filter({ has: page.locator('.bio-node-note-body') });
-    await expect(notes.first()).toBeVisible();
-    expect(await zoomOf(page)).toBeGreaterThanOrEqual(0.75);
-    // The note the template opens on is the one at its top-left: wholly on screen.
-    const area = await openCanvas(page);
-    const onScreen = [];
-    for (const note of await notes.all()) {
-      const box = await note.boundingBox();
-      if (box && box.x >= area.x && box.y >= area.y && box.x + box.width <= area.x + area.width && box.y + box.height <= area.y + area.height) {
-        onScreen.push(box);
-      }
-    }
-    expect(onScreen.length, 'a note is wholly visible').toBeGreaterThan(0);
+    await loadFromGallery(page, String(largestWithNotes.summary.name));
+    await expectLandedOnNote(page, 'Notes');
     await page.screenshot({ path: `test-results/ux/${PKG}/5-template-landed-${size.width}x${size.height}.png` });
   }
+});
+
+test('the largest template opens on its overview note at 0.75', async ({ editorHost, page }) => {
+  await editorHost.open();
+  // Its eleven notes include one taller than a 700 px window shows at 0.75:
+  // the large window shows it whole, the small one from its top-left corner.
+  await page.setViewportSize(VIEWPORTS[0]);
+  await loadFromGallery(page, String(largest.summary.name));
+  await expectLandedOnNote(page, 'Phase Map');
+  await page.screenshot({ path: `test-results/ux/${PKG}/5-largest-landed-${VIEWPORTS[0].width}x${VIEWPORTS[0].height}.png` });
+
+  await page.setViewportSize(VIEWPORTS[1]);
+  await loadFromGallery(page, String(largest.summary.name));
+  const note = nodes(page).filter({ has: page.locator('.bio-node-note-body') }).filter({ hasText: 'Phase Map' }).first();
+  await expect.poll(async () => {
+    const [box, area] = [await note.boundingBox(), await openCanvas(page)];
+    return box ? [Math.round(box.x - area.x), Math.round(box.y - area.y), await zoomOf(page)] : null;
+  }).toEqual([24, 24, 0.75]);
+  await page.screenshot({ path: `test-results/ux/${PKG}/5-largest-landed-${VIEWPORTS[1].width}x${VIEWPORTS[1].height}.png` });
 });
 
 test('?template= opens that template in a new tab and leaves the address bar clean', async ({ editorHost, page }) => {

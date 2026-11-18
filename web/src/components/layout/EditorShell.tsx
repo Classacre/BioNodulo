@@ -101,7 +101,7 @@ export default function EditorShell({
       <div className="main-canvas" onDragOver={onCanvasDragOver} onDrop={onCanvasDrop}>
         <BannerStack {...banners} onOpenConsole={showConsole} />
         {canvas}
-        <EmptyCanvasCard visible={canvasEmpty} />
+        <EmptyCanvasCard empty={canvasEmpty} />
         <DynamicIsland {...statusIsland} portalTarget={consoleOpen ? consoleStatusTarget : null} hidden={focusMode} />
         <PanelDock host={panelHost} />
         {focusMode && <FocusModeExit />}

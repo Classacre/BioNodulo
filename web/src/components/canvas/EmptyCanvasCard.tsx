@@ -1,8 +1,10 @@
 import '../../styles/ux/first-run.css';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useCommand } from '../../commands/useCommand';
 import { zoomModifierName } from '../../commands/gestures';
+import { quickAddAtom } from '../../features/canvasInput/quickAdd';
 import { useSetting } from '../../settings/store';
 import Icon from '../ui/Icon';
 
@@ -38,8 +40,12 @@ function StartRow({ commandId, icon, label, hint }: StartRowProps) {
  * a drop anywhere else still reaches the canvas. It fades out when the first
  * node appears and comes back when the last one is deleted.
  */
-export default function EmptyCanvasCard({ visible }: { visible: boolean }) {
+export default function EmptyCanvasCard({ empty }: { empty: boolean }) {
   const { t } = useTranslation();
+  // Quick Add opens over the middle of the canvas: the card steps aside while
+  // the search is open and comes back if nothing was added.
+  const quickAddOpen = useAtomValue(quickAddAtom) !== null;
+  const visible = empty && !quickAddOpen;
   const [panOnScroll] = useSetting('bionodulo.canvas.panOnScroll');
   // Kept mounted for the fade after `visible` turns false.
   const [mounted, setMounted] = useState(visible);
@@ -61,7 +67,15 @@ export default function EmptyCanvasCard({ visible }: { visible: boolean }) {
           <StartRow commandId="workflow.import" icon="import" label={t('emptyCanvas.openFile')} />
         </div>
         <p className="empty-canvas-hints">
-          {t(panOnScroll ? 'emptyCanvas.mouseHints' : 'emptyCanvas.mouseHintsScrollZooms', { mod: zoomModifierName() })}
+          {/* A line breaks between two hints, never inside one ("Right-|click"). */}
+          {t(panOnScroll ? 'emptyCanvas.mouseHints' : 'emptyCanvas.mouseHintsScrollZooms', { mod: zoomModifierName() })
+            .split(' · ')
+            .map((hint, index) => (
+              <Fragment key={hint}>
+                {index > 0 && '\u00a0· '}
+                <span className="empty-canvas-hint">{hint}</span>
+              </Fragment>
+            ))}
         </p>
       </section>
     </div>
