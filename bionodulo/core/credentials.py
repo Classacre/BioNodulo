@@ -131,6 +131,22 @@ _KEYWORD_VALUE_RE = re.compile(
 # The payload of HTTP basic authentication is the user name and password,
 # base64 encoded: short, so no other rule recognises it.
 _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+""", re.IGNORECASE)
+# A password handed to a command on its own flag, which no keyword names:
+# "curl -u user:password" (also --user, --user=, short flags run together
+# such as -su, and a quoted value) and "sshpass -p password". Only these two
+# commands are read, and only within one command of a pipeline, because -u
+# and -p mean something else to most tools (samtools -u, bwa -p, mkdir -p,
+# ssh -p 22). The user name stays; a quoted password is masked up to its
+# closing quote.
+_COMMAND_PASSWORD_RE = re.compile(
+    r"""
+      (?P<curl>\bcurl\b[^\n|;&]*?\s(?:-[A-Za-z]*u|--user)(?:=|[ \t]*)(?P<curl_quote>["'])?[^\s:"']*:)
+      (?(curl_quote)[^"'\n]+|[^\s"']+)
+    | (?P<sshpass>\bsshpass(?:\s+-(?:[fdP][ \t]*\S+|[ehvV]\S*))*\s+-p[ \t]*(?P<sshpass_quote>["'])?)
+      (?(sshpass_quote)[^"'\n]+|[^\s"']+)
+    """,
+    re.VERBOSE,
+)
 # scheme://, optional user info, host and path, optional query string. The
 # scheme is bounded so a long dotted word is not rescanned from every dot.
 _URL_RE = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{1,15}://)([^\s/?#@'"<>]*@)?([^\s?#'"<>]*)(\?[^\s#'"<>]*)?""")
@@ -175,9 +191,10 @@ def _mask_signed_url(match: re.Match[str]) -> str:
 
 
 def _mask_secret_words(text: str) -> str:
-    """Mask known token shapes, basic authentication and values after a secret keyword."""
+    """Mask known token shapes, basic authentication, command passwords and values after a secret keyword."""
     text = _SECRET_SHAPE_RE.sub(REDACTED, text)
     text = _BASIC_AUTH_RE.sub(rf"\g<1>{REDACTED}", text)
+    text = _COMMAND_PASSWORD_RE.sub(lambda match: f"{match['curl'] or match['sshpass']}{REDACTED}", text)
     return _KEYWORD_VALUE_RE.sub(_mask_keyword_value, text)
 
 
@@ -224,6 +241,7 @@ def redact_secret_text(text: str) -> str:
     node output on a port called ``text``) is masked here instead: known token
     shapes, the payload of basic authentication, a value written after a
     secret keyword (``--password hunter2``, ``DB_PASSWORD=tiger123``), the
+    password of ``curl -u user:password`` and ``sshpass -p password``, the
     user info and the query string of a URL (where a signed URL keeps its
     signature), and long random-looking runs such as hex digests and base64
     keys. File paths, sample names, sequences and UUIDs are left alone; a
@@ -240,8 +258,9 @@ def redact_error_text(text: str) -> str:
     A failure reason often quotes the command or the request that failed, so
     it gets the rules of :func:`redact_secret_text` that recognise a secret
     for certain: token shapes, basic authentication, a value after a secret
-    keyword, the user info of a URL and the query of a URL that a parameter
-    signs or authorises. It does not get the guesses: a checksum in "expected
+    keyword, the password given to curl or sshpass on its own flag, the user
+    info of a URL and the query of a URL that a parameter signs or
+    authorises. It does not get the guesses: a checksum in "expected
     <md5>, got <md5>", a plain query string, a hashed directory in a path or
     an image digest is what the user needs to act on the failure.
     """

@@ -101,9 +101,15 @@ Each bypassed node writes one line to the run log (level `info`) that names
 every filled output with the connection its data came from and the outputs it
 left empty, for example
 `Bypassed trim: trimmed_r1 carries reads.r1, trimmed_r2 carries reads.r2; left empty: report`.
+A node that passes nothing says why: which input was its main input and what
+the first output needs, for example
+`Bypassed clip: passed nothing on (main input input_bed is BED, output clipped_bam needs BAM); left empty: clipped_bam, primer_counts`
+(or that its class passes nothing, that it is a control-flow node, that it
+has no outputs, or that no input carries a value).
 The `node_bypass` event and the node's result carry the same map under
-`passed` (`{output: input}`), `run_metadata.json` keeps the lines under
-`bypassed`, and the dry run shows `passed` in the node's plan entry.
+`passed` (`{output: input}`), the event also the reason under
+`why_nothing_passed`, `run_metadata.json` keeps the lines under `bypassed`,
+and the dry run shows `passed` in the node's plan entry.
 
 A connection that carries nothing skips its consumer. A node with a connected
 input whose source was muted or skipped, or left that output empty, is skipped
@@ -112,15 +118,30 @@ runs on its own widget value, on a default or on an empty value instead. The
 rule is the same in the outer graph, inside a subgraph, and inside loop and
 try/catch bodies. A node class that sets `ALLOW_INACTIVE_INPUTS` (Merge) is
 the exception: it runs on the inputs that did arrive, and is skipped like any
-other node only when every connection it has carries nothing.
+other node only when every connection it has carries nothing. Its skip then
+names a connection that a mute or a bypass emptied, directly or through nodes
+skipped because of one, whatever the order of its edges; only when there is
+none does it name the first connection (a branch that was not taken).
 
 A loop or try/catch node whose body could never return a result is skipped as
 well. With an edge into its result input that is the case when every such
 edge carries nothing. Without one the body is judged by its sinks, the body
 nodes no other body node reads: the node is skipped only when none of them
-hands anything on, so a muted side step next to a working step does not stop
-the loop, and the body's result is then the output of the last sink that did
-hand something on. A body's nodes are ordered by the workflow's node list
+runs, so a muted side step next to a working step does not stop the loop. A
+bypassed sink that passes nothing on does not stop it either (the steps before
+it run for every item), unless something reads the outputs it leaves empty.
+When the sinks do stop it, the skip names a sink that a mute or a bypass
+stopped, and the warning names that step and every node skipped because of it.
+
+Without an edge into its result input, the body's result is the output of one
+sink, chosen once before the body starts and never per item: the last sink in
+the order the body runs, passing over the sinks that hand nothing on in any
+iteration (muted, kept from running by the enclosing scope, or bypassed
+without filling an output). An item for which that sink does not run, because
+an if/else in the body sent it elsewhere, contributes an empty mapping, never
+the output of another step such as a QC report beside the main one; with no
+such sink left every item contributes one. A try/catch branch hands back its
+result the same way. A body's nodes are ordered by the workflow's node list
 before they are sorted by their connections, never by the iteration order of
 a set, so a run does not change with Python's hash seed.
 
@@ -165,15 +186,19 @@ hash of its first, middle and last MiB (`fast`, the default) or of all its
 bytes (`strong`).
 
 A folder is keyed by a sorted manifest: the relative name and size of each
-file and the name of each sub-folder, the first 20,000 entries listed and the
-number of entries counted up to 200,000. In `fast` mode the first 1,000 files of
+file, the first 20,000 files listed and the number of files counted, with the
+walk stopping after 200,000 entries. A sub-folder counts only through the
+files in it, so a folder that differs from another only by an empty
+sub-folder has the same key: a checkpoint in object storage holds files only,
+and a folder restored from it after a spot reclaim comes back without its
+empty sub-folders. In `fast` mode the first 1,000 files of
 the walk are also sampled like a single file, within 32 MiB of reads; in
 `strong` mode every listed file is hashed whole. Modification times are not
 used, so a folder downloaded again with the same bytes (a cloud run retried
 after its machine was reclaimed) keeps its key and the finished steps are
 cached. In `fast` mode a change that keeps a file's size is not seen when it
 lies outside the sampled blocks or in a file past the sampling budget, and
-nothing past the first 20,000 entries is seen but their number. Measured on
+nothing past the first 20,000 files is seen but their number. Measured on
 Windows 11 with on-access scanning, warm: about 0.3 s for 20,000 small files
 and under 50 ms for five 2 GB files.
 
@@ -189,7 +214,8 @@ node reads).
 A failed node's reason in `run_metadata.json` is masked with
 `redact_error_text` (`bionodulo/core/credentials.py`): token shapes, basic
 authentication, a value after a secret keyword (`--password x`,
-`DB_PASSWORD=x`), URL user info and the query of a signed URL. Checksums,
+`DB_PASSWORD=x`), the password of `curl -u user:password` and of
+`sshpass -p password`, URL user info and the query of a signed URL. Checksums,
 plain queries and paths stay readable. Output summaries use the broader
 `redact_secret_text`, which also masks every URL query and long
 random-looking runs.
@@ -200,8 +226,10 @@ The server starts without importing the builtin node modules.
 `bionodulo/nodes/node_index.json` names the module that defines each node and
 `node_metadata.json` holds what `/api/object_info` serves; a module is
 imported the first time one of its nodes is looked up. When either file is
-missing, cannot be read or leaves indexed nodes undescribed, the server logs
-it and imports every builtin module at start instead. In a source checkout it
+missing or cannot be read, or the two do not name the same nodes (an indexed
+node left undescribed, or a described node missing from the index, which the
+catalogue would list and no lookup could find), the server logs it and imports
+every builtin module at start instead. In a source checkout it
 also warns once at start when node modules were added, removed or changed
 after the files were generated.
 

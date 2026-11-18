@@ -78,6 +78,57 @@ def test_a_folder_downloaded_again_with_the_same_bytes_keeps_its_cache_key(
     assert _key(tmp_path, {"model": str(model), "batch": 64}, mode=mode) == before
 
 
+def _restore_files_only(root: Path, target: Path) -> None:
+    """Copy *root* the way a checkpoint comes back from object storage: regular files only, written now."""
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        copy = target / path.relative_to(root)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(path.read_bytes())
+
+
+@pytest.mark.parametrize("mode", ["fast", "strong"])
+def test_a_folder_restored_without_its_empty_sub_folders_keeps_its_key(
+    model: Path, tmp_path: Path, mode: str
+) -> None:
+    """A STAR index or a tool's output folder often holds an empty _tmp/ or logs/; storage keeps files only."""
+    (model / "_tmp").mkdir()
+    (model / "logs" / "rotated").mkdir(parents=True)
+    before = _key(tmp_path, {"model": str(model)}, mode=mode)
+    restored = tmp_path / "attempt2" / "model"
+
+    _restore_files_only(model, restored)
+
+    assert not (restored / "_tmp").exists() and not (restored / "logs").exists()
+    assert _key(tmp_path, {"model": str(restored)}, mode=mode) == before
+
+
+@pytest.mark.parametrize("mode", ["fast", "strong"])
+def test_a_sub_folder_counts_only_through_the_files_in_it(model: Path, mode: str) -> None:
+    before = _fingerprint(model, mode)
+
+    (model / "empty" / "nested").mkdir(parents=True)
+    assert _fingerprint(model, mode) == before
+    # A file in a new sub-folder is new content.
+    (model / "empty" / "nested" / "extra.tensor").write_bytes(b"\x00")
+    with_file = _fingerprint(model, mode)
+    assert with_file != before
+    # The same file one folder up is another path.
+    (model / "empty" / "nested" / "extra.tensor").rename(model / "empty" / "extra.tensor")
+    assert _fingerprint(model, mode) not in (before, with_file)
+
+
+def test_a_link_to_a_folder_is_still_listed(model: Path, tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    before = _fingerprint(model)
+    try:
+        (model / "linked").symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not create symbolic links")
+
+    assert _fingerprint(model) != before
+
+
 def test_a_content_change_inside_a_sampled_block_changes_the_key(model: Path, tmp_path: Path) -> None:
     before = _key(tmp_path, {"model": str(model)})
     target = model / "weights_1.tensor"

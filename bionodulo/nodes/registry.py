@@ -655,25 +655,30 @@ class NodeRegistry:
     def has_index(self) -> bool:
         """Whether builtins can be served and resolved without importing them all.
 
-        That takes both build-time manifests, readable and whole: the index to
-        find a node's module, and the metadata to list the nodes that are not
-        imported yet. A damaged or partial manifest would leave nodes out of
-        the catalogue, so the caller then imports every builtin instead.
+        That takes both build-time manifests, readable and whole, and naming
+        the same nodes: the index to find a node's module, and the metadata to
+        list the nodes that are not imported yet. A damaged or partial manifest
+        would leave nodes out of the catalogue, or list a node that no lookup
+        can then find, so the caller imports every builtin instead.
         """
         if not self._node_index:
             return False
         metadata = _load_builtin_metadata()
         if not metadata:
             return False
-        undescribed = [node_id for node_id in self._node_index if node_id not in metadata]
-        if undescribed:
-            logger.error(
-                "%s does not describe %d indexed node(s) (%s); run scripts/gen_node_index.py",
-                _NODE_METADATA_PATH,
-                len(undescribed),
-                ", ".join(undescribed[:5]),
-            )
-            return False
+        for manifest, ids, missing in (
+            (_NODE_METADATA_PATH, "indexed", [node_id for node_id in self._node_index if node_id not in metadata]),
+            (_NODE_INDEX_PATH, "described", [node_id for node_id in metadata if node_id not in self._node_index]),
+        ):
+            if missing:
+                logger.error(
+                    "%s lacks %d %s node(s) (%s); run scripts/gen_node_index.py",
+                    manifest,
+                    len(missing),
+                    ids,
+                    ", ".join(missing[:5]),
+                )
+                return False
         return True
 
     def warn_if_index_is_stale(self) -> None:

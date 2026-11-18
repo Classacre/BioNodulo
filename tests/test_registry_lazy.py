@@ -345,6 +345,24 @@ def test_metadata_manifest_that_misses_an_indexed_node_is_not_trusted(
     assert SAMPLE_ID in caplog.records[0].getMessage()
 
 
+def test_index_that_misses_a_described_node_is_not_trusted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The catalogue would list the node and validation would call its type unregistered."""
+    index = json.loads((REPO_ROOT / "bionodulo/nodes/node_index.json").read_text(encoding="utf-8"))
+    del index[SAMPLE_ID]
+    partial = tmp_path / "node_index.json"
+    partial.write_text(json.dumps(index), encoding="utf-8")
+    monkeypatch.setattr(registry_module, "_NODE_INDEX_PATH", partial)
+
+    with caplog.at_level(logging.ERROR, logger="bionodulo.nodes.registry"):
+        assert NodeRegistry.create_isolated().has_index() is False
+
+    (record,) = caplog.records
+    assert record.levelname == "ERROR"
+    assert str(partial) in record.getMessage() and SAMPLE_ID in record.getMessage()
+
+
 def test_damaged_index_is_reported_and_not_trusted(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
