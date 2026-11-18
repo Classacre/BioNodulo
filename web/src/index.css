@@ -1863,7 +1863,8 @@ body.is-dragging-panel {
 }
 .settings-search-bar {
   position: sticky;
-  top: 0;
+  /* The scroll container's top padding; at 0 the rows scroll into view above the bar. */
+  top: -14px;
   z-index: 2;
   margin: -14px -18px 12px;
   padding: 14px 18px 8px;
