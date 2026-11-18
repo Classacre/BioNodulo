@@ -78,6 +78,51 @@ def test_ordinary_text_near_a_keyword_survives(mask: Any, text: str) -> None:
     assert mask(text) == text
 
 
+@BOTH
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        (
+            "curl -u admin:hunter2 https://api.example.org/upload failed (401)",
+            "curl -u admin:*** https://api.example.org/upload failed (401)",
+        ),
+        ("curl --user admin:hunter2 https://h/x", "curl --user admin:*** https://h/x"),
+        ("curl --user=admin:hunter2 https://h/x", "curl --user=admin:*** https://h/x"),
+        ("curl -sSu admin:hunter2 -o out.bam https://h/x", "curl -sSu admin:*** -o out.bam https://h/x"),
+        ("curl -uadmin:hunter2 https://h/x", "curl -uadmin:*** https://h/x"),
+        ("curl -u 'admin:hunter2 two' https://h/x", "curl -u 'admin:***' https://h/x"),
+        ("curl -X POST https://h:8443/x -u :hunter2", "curl -X POST https://h:8443/x -u :***"),
+        ("sshpass -p hunter2 ssh host", "sshpass -p *** ssh host"),
+        ("sshpass -phunter2 rsync -a src host:dst", "sshpass -p*** rsync -a src host:dst"),
+        ("sshpass -v -p 'hunter2 two' scp a host:b", "sshpass -v -p '***' scp a host:b"),
+    ],
+)
+def test_a_password_given_to_curl_or_sshpass_on_its_own_flag_is_masked(mask: Any, text: str, masked: str) -> None:
+    assert mask(text) == masked
+    assert "hunter2" not in mask(text)
+
+
+@BOTH
+@pytest.mark.parametrize(
+    "text",
+    [
+        "samtools view -u -b in.bam chr1:100-200",
+        "bwa mem -p ref.fa reads_interleaved.fq",
+        "cut -d: -f1 -p samples.txt",
+        "kaiju -t nodes.dmp -u -p 4",
+        "mkdir -p /data/out",
+        "ssh -p 22 host",
+        "curl -u admin https://h:8443/x asked for a password",
+        "curl -o out.bam https://h/x && samtools view -u -b out.bam chr1:100-200",
+        "curl -s https://h/x | samtools view -u - chr1:100-200",
+        "sshpass -f /run/secrets/pw ssh -p 22 host",
+        "sshpass -e ssh -p 22 host",
+    ],
+)
+def test_minus_u_and_minus_p_of_other_tools_survive(mask: Any, text: str) -> None:
+    assert mask(text) == text
+
+
 @pytest.mark.parametrize(
     "text",
     [

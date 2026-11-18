@@ -214,7 +214,8 @@ node reads).
 A failed node's reason in `run_metadata.json` is masked with
 `redact_error_text` (`bionodulo/core/credentials.py`): token shapes, basic
 authentication, a value after a secret keyword (`--password x`,
-`DB_PASSWORD=x`), URL user info and the query of a signed URL. Checksums,
+`DB_PASSWORD=x`), the password of `curl -u user:password` and of
+`sshpass -p password`, URL user info and the query of a signed URL. Checksums,
 plain queries and paths stay readable. Output summaries use the broader
 `redact_secret_text`, which also masks every URL query and long
 random-looking runs.
