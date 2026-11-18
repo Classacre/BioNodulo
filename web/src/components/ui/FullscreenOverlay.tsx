@@ -23,6 +23,8 @@ export function FullscreenOverlay({ label, onClose, children, onKeyDown }: Fulls
   useFocusTrap(ref, true, onClose);
 
   if (typeof document === 'undefined') return null;
+  // Focusable itself, so a click on the image or the backdrop leaves focus in
+  // the overlay (not on the page body) and its keys keep working.
   return createPortal(
     <div
       ref={ref}
@@ -30,6 +32,7 @@ export function FullscreenOverlay({ label, onClose, children, onKeyDown }: Fulls
       role="dialog"
       aria-modal="true"
       aria-label={label}
+      tabIndex={-1}
       style={{ zIndex }}
       onKeyDown={onKeyDown}
       onClick={event => { if (event.target === event.currentTarget && isTop) onClose(); }}

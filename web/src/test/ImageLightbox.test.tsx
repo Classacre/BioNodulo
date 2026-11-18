@@ -40,4 +40,21 @@ describe('ImageLightbox i18n', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('pages with the arrow keys also after a click on the image, which leaves focus on the overlay', async () => {
+    const { default: ImageLightbox } = await import('../components/modals/ImageLightbox');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    render(<ImageLightbox images={images} initialIndex={0} onClose={vi.fn()} />);
+
+    const overlay = screen.getByRole('dialog', { name: 'plot-a.png' });
+    // A click on content that cannot take focus focuses the nearest focusable
+    // ancestor: the overlay itself.
+    expect(overlay).toHaveAttribute('tabindex', '-1');
+    overlay.focus();
+    fireEvent.keyDown(overlay, { key: 'ArrowRight' });
+    expect(screen.getByText('2 / 2')).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(screen.getByText('1 / 2')).toBeInTheDocument();
+  });
 });
