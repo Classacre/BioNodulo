@@ -17,6 +17,123 @@ from diskcache import Cache as DiskCache
 
 from bionodulo.core.credentials import redact_tree
 
+# A directory given as an input is fingerprinted by a manifest of what it
+# holds. The manifest lists at most this many entries; beyond that only the
+# number of entries counts, and the count itself stops at the ceiling, so the
+# work stays bounded on a directory of any size.
+DIRECTORY_MANIFEST_MAX_ENTRIES = 20_000
+DIRECTORY_COUNT_CEILING = 200_000
+
+# Words in a parameter name that mark a directory the node writes to or
+# scratches in. Such a directory is not an input: its content changes with
+# every run, the node's own included, so fingerprinting it would only keep the
+# node from ever being cached.
+_WRITTEN_DIRECTORY_WORDS = frozenset(
+    {
+        "tmp",
+        "temp",
+        "tmpdir",
+        "tempdir",
+        "scratch",
+        "work",
+        "workdir",
+        "cache",
+        "out",
+        "outdir",
+        "output",
+        "outputs",
+        "log",
+        "logs",
+    }
+)
+
+
+def _names_written_directory(key: str) -> bool:
+    return not _WRITTEN_DIRECTORY_WORDS.isdisjoint(key.lower().replace("-", "_").split("_"))
+
+
+def _is_directory_input(value: str) -> bool:
+    """Return whether *value* is written as a path and names an existing directory.
+
+    A bare name is not taken for one: it would be looked up in the server's
+    working directory, where a folder called ``data`` or ``docs`` may exist
+    while the tool means something else. The current directory, its parents
+    and a file system root are left alone too.
+    """
+    if not (os.path.isabs(value) or "/" in value or os.sep in value):
+        return False
+    normalized = os.path.normpath(value)
+    if not normalized.strip("./\\") or os.path.dirname(normalized) == normalized:
+        return False
+    return os.path.isdir(value)
+
+
+def _fingerprint_directory(path: str, mode: str) -> str:
+    """Fingerprint a directory by a manifest of its content.
+
+    The walk is sorted, so the result does not depend on the order the file
+    system lists entries in. A file adds its path relative to the directory,
+    its size and its modification time; in ``"strong"`` mode the SHA-256 of
+    its bytes replaces the time. A sub-directory adds its relative path and is
+    walked in turn; a link to a directory is recorded and not followed. Hidden
+    entries count like any other, as a hidden file given as an input does. A
+    change, addition, removal or rename anywhere inside therefore changes the
+    fingerprint, and an untouched directory keeps it wherever it is mounted.
+
+    Only the first ``DIRECTORY_MANIFEST_MAX_ENTRIES`` entries of the walk are
+    listed. The number of entries, counted up to ``DIRECTORY_COUNT_CEILING``,
+    is always part of the fingerprint.
+    """
+    digest = hashlib.sha256()
+    listed = 0
+    counted = 0
+    pending = [("", path)]
+    while pending and counted < DIRECTORY_COUNT_CEILING:
+        relative, directory = pending.pop()
+        try:
+            with os.scandir(directory) as scan:
+                entries = sorted(scan, key=lambda entry: entry.name)
+        except OSError:
+            digest.update(f"unreadable {relative}\n".encode("utf-8", "surrogateescape"))
+            continue
+        children: list[tuple[str, str]] = []
+        for entry in entries:
+            if counted >= DIRECTORY_COUNT_CEILING:
+                break
+            counted += 1
+            name = f"{relative}/{entry.name}" if relative else entry.name
+            try:
+                is_directory = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                is_directory = False
+            if is_directory:
+                children.append((name, entry.path))
+            if listed >= DIRECTORY_MANIFEST_MAX_ENTRIES:
+                continue
+            listed += 1
+            if is_directory:
+                line = f"dir {name}"
+            else:
+                try:
+                    stat = entry.stat()
+                    stamp = _sha256_file(entry.path) if mode == "strong" else str(stat.st_mtime_ns)
+                    line = f"file {name} {stat.st_size} {stamp}"
+                except OSError:
+                    line = f"unreadable {name}"
+            digest.update(line.encode("utf-8", "surrogateescape") + b"\n")
+        pending.extend(reversed(children))
+    total = f"{counted}+" if counted >= DIRECTORY_COUNT_CEILING else str(counted)
+    digest.update(f"entries {total}".encode("utf-8"))
+    return f"dir:{digest.hexdigest()[:24]}"
+
+
+def _sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 
 class CacheStore:
     """Persistent cache store for workflow node execution results.
@@ -91,9 +208,10 @@ class CacheStore:
         - ``upstream_keys`` (sorted mapping of input edge to upstream cache key)
         - ``tool_version`` (the node's declared version, when provided, so a
           node-implementation change invalidates stale results)
-        - ``input_fingerprints`` (content fingerprints of input *files*, so the
-          cache is content-addressed rather than path-addressed — editing a
-          file in place no longer yields a false hit)
+        - ``input_fingerprints`` (content fingerprints of input *files* and
+          *directories*, so the cache is content-addressed rather than
+          path-addressed — editing a file in place, or changing what a
+          directory holds, no longer yields a false hit)
         - ``is_changed`` (the value of a node class's own ``IS_CHANGED``, for
           nodes whose result depends on more than their inputs)
 
@@ -141,9 +259,13 @@ class CacheStore:
         *,
         seen: dict[str, str | None] | None = None,
     ) -> dict[str, str]:
-        """Map any input value that resolves to an existing file to a fingerprint.
+        """Map any input value that resolves to an existing file or directory to a fingerprint.
 
-        ``mode`` selects the trade-off:
+        A directory is fingerprinted by a manifest of its content (see
+        :func:`_fingerprint_directory`), unless the parameter it sits under is
+        named as a place the node writes to (``tmp_dir``, ``out_dir``, ...).
+
+        ``mode`` selects the trade-off for files:
         - ``"fast"`` (default): sampled content hash (size + first/middle/last
           1MB blocks) — content-addressed, path-independent, and fast for any
           file size. Two files with identical content produce identical
@@ -156,8 +278,9 @@ class CacheStore:
         - ``"off"``: no fingerprinting (legacy path-only behaviour).
 
         Nested lists/tuples/dicts are walked so multi-file ports are covered.
-        ``seen`` maps a path to its fingerprint (``None`` when it is not a
-        readable file) and can be shared across calls so a path is read once.
+        ``seen`` maps a path to its fingerprint (``None`` when it is neither a
+        readable file nor a directory) and can be shared across calls so a
+        path is read once.
         """
         if not values or mode == "off":
             return {}
@@ -172,11 +295,7 @@ class CacheStore:
                 return None
             if mode == "strong":
                 try:
-                    digest = hashlib.sha256()
-                    with open(path, "rb") as handle:
-                        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                            digest.update(chunk)
-                    return f"sha256:{digest.hexdigest()}"
+                    return f"sha256:{_sha256_file(path)}"
                 except OSError:
                     return None
             # Sampled content hash: size + three 1MB blocks. Fast for any
@@ -199,29 +318,39 @@ class CacheStore:
             except OSError:
                 return None
 
-        def _walk(prefix: str, value: Any) -> None:
+        def _walk(prefix: str, value: Any, directories: bool) -> None:
             if isinstance(value, str):
                 # Bound the length so we never stat absurd blobs, and only treat
-                # values that are actually existing files as content inputs.
+                # values that are actually existing files or directories as
+                # content inputs.
                 if value and len(value) < 4096:
                     if value not in known:
                         try:
-                            is_file = os.path.isfile(value)
+                            if os.path.isfile(value):
+                                known[value] = _fingerprint(value)
+                            elif not directories:
+                                # Not looked at as a directory under this
+                                # name; another parameter may still give it
+                                # as an input.
+                                return
+                            elif _is_directory_input(value):
+                                known[value] = _fingerprint_directory(value, mode)
+                            else:
+                                known[value] = None
                         except (OSError, ValueError):
-                            is_file = False
-                        known[value] = _fingerprint(value) if is_file else None
+                            known[value] = None
                     fingerprint = known[value]
-                    if fingerprint is not None:
+                    if fingerprint is not None and (directories or not fingerprint.startswith("dir:")):
                         result[prefix] = fingerprint
             elif isinstance(value, (list, tuple)):
                 for index, item in enumerate(value):
-                    _walk(f"{prefix}[{index}]", item)
+                    _walk(f"{prefix}[{index}]", item, directories)
             elif isinstance(value, dict):
                 for key, item in value.items():
-                    _walk(f"{prefix}.{key}", item)
+                    _walk(f"{prefix}.{key}", item, directories)
 
         for key, value in values.items():
-            _walk(str(key), value)
+            _walk(str(key), value, not _names_written_directory(str(key)))
         return result
 
     @classmethod
@@ -232,7 +361,7 @@ class CacheStore:
         *,
         fingerprints: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Return a copy of *values* with existing-file paths replaced by fingerprints.
+        """Return a copy of *values* with existing file and directory paths replaced by fingerprints.
 
         Cache keys must be path-independent so a rerun in a fresh run directory
         still hits entries written by an earlier run: two inputs with identical
