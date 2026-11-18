@@ -52,6 +52,7 @@ let box: ReturnType<typeof toastBox>;
 let runs: RunRecord[];
 let copied: string[];
 let feedback: RunFeedback;
+let showConsole: ReturnType<typeof vi.fn>;
 
 function record(patch: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord {
   return { workflow_name: 'Workflow', status: 'pending', node_statuses: [], node_outputs: {},
@@ -65,6 +66,7 @@ beforeEach(async () => {
   box = toastBox();
   runs = [];
   copied = [];
+  showConsole = vi.fn();
   feedback = createRunFeedback({
     t: () => i18n.t.bind(i18n) as TFunction,
     now: () => now,
@@ -78,6 +80,7 @@ beforeEach(async () => {
     nodeTitle: nodeId => ({ math: 'Math', upper: 'String Operations' } as Record<string, string>)[nodeId],
     showNode: vi.fn(),
     showResults: vi.fn(),
+    showConsole,
   });
 });
 
@@ -270,7 +273,7 @@ describe('a failure behind a newer message', () => {
       runs: () => runs,
       copy: () => {},
     });
-    real.setHost({ nodeTitle: nodeId => (nodeId === 'math' ? 'Math' : undefined), showNode: vi.fn(), showResults: vi.fn() });
+    real.setHost({ nodeTitle: nodeId => (nodeId === 'math' ? 'Math' : undefined), showNode: vi.fn(), showResults: vi.fn(), showConsole: vi.fn() });
     runs = [record({ run_id: 'r2', status: 'pending' }), record({ run_id: 'r1', status: 'running' })];
     real.onSubmitted('r1', 'First');
     real.onRunEvent('queue_start', { run_id: 'r1' });
@@ -331,7 +334,7 @@ describe('queued runs', () => {
 describe('a failure inside a subgraph', () => {
   it('keeps the progress of the outer workflow and points at the subgraph node', () => {
     const showNode = vi.fn();
-    feedback.setHost({ nodeTitle: nodeId => (nodeId === 'sub1' ? 'Normalise' : undefined), showNode, showResults: vi.fn() });
+    feedback.setHost({ nodeTitle: nodeId => (nodeId === 'sub1' ? 'Normalise' : undefined), showNode, showResults: vi.fn(), showConsole: vi.fn() });
     feedback.onSubmitted('r1', 'Calc');
     event('queue_start', { run_id: 'r1' });
     event('node_start', { run_id: 'r1', node_id: 'sub1', node_type: 'subgraph', progress: '3/5' });
@@ -376,5 +379,25 @@ describe('unfinished runs', () => {
     expect(feedback.unfinishedRunIds().sort()).toEqual(['agent-run', 'mine']);
     event('queue_finish', { run_id: 'agent-run', status: 'completed' });
     expect(feedback.unfinishedRunIds()).toEqual(['mine']);
+  });
+});
+
+describe('a dry run', () => {
+  it('reports what would run in one info toast whose action opens the console', () => {
+    feedback.onDryRun({ wouldRun: 3, fromCache: 2 });
+    feedback.onDryRun({ wouldRun: 1, fromCache: 0 });
+    const toasts = [...box.shown.values()];
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({ tone: 'info', title: 'Dry run: 1 node would run, 0 from cache' });
+    expect(toasts[0].actions?.map(action => action.label)).toEqual(['Show plan']);
+    toasts[0].actions?.[0].onClick(toasts[0].id);
+    expect(showConsole).toHaveBeenCalledOnce();
+    expect(feedback.unfinishedRunIds()).toEqual([]);
+  });
+
+  it('counts nodes in Spanish too', async () => {
+    await i18n.changeLanguage('es');
+    feedback.onDryRun({ wouldRun: 3, fromCache: 2 });
+    expect([...box.shown.values()][0].title).toBe('Vista previa: se ejecutarían 3 nodos, 2 desde la caché');
   });
 });

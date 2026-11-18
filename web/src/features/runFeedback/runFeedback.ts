@@ -54,6 +54,14 @@ export interface RunFeedbackHost {
   showNode: (nodeId: string) => void;
   /** Bring the run's results into view. */
   showResults: (runId: string) => void;
+  /** Open the console, where a dry run's plan is logged. */
+  showConsole: () => void;
+}
+
+/** What a dry run planned: nodes that would execute and nodes whose result is already cached. */
+export interface DryRunSummary {
+  wouldRun: number;
+  fromCache: number;
 }
 
 export interface RunFeedbackDeps {
@@ -110,6 +118,10 @@ export interface RunFeedback {
    * cleared.
    */
   onCleared: (runIds: string[]) => void;
+  /** A dry run answered with its plan; nothing was queued. */
+  onDryRun: (summary: DryRunSummary) => void;
+  /** Display title of a node of the open workflow, if the shell knows it. */
+  nodeTitle: (nodeId: string) => string | undefined;
   setHost: (host: RunFeedbackHost | null) => void;
   /** Current phase of a run, for tests and diagnostics. */
   phaseOf: (runId: string) => RunPhase | undefined;
@@ -123,7 +135,11 @@ const NO_HOST: RunFeedbackHost = {
   nodeTitle: () => undefined,
   showNode: () => {},
   showResults: () => {},
+  showConsole: () => {},
 };
+
+/** The one toast a dry run gets: a later dry run replaces it. */
+export const DRY_RUN_TOAST_ID = 'run:dry-run';
 
 function parseProgress(progress: unknown): { index: number; total: number } | null {
   if (typeof progress !== 'string') return null;
@@ -438,6 +454,21 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
         if (deps.toasts.isShown(id)) deps.toasts.dismiss(id);
       }
       refreshQueued();
+    },
+
+    onDryRun({ wouldRun, fromCache }) {
+      const t = deps.t();
+      deps.toasts.notify({
+        id: DRY_RUN_TOAST_ID,
+        tone: 'info',
+        title: t('runFeedback.dryRun', { count: wouldRun, cached: fromCache }),
+        progress: null,
+        actions: [{ label: t('runFeedback.showPlan'), onClick: () => host.showConsole(), dismiss: true }],
+      });
+    },
+
+    nodeTitle(nodeId) {
+      return host.nodeTitle(nodeId);
     },
 
     setHost(next) {

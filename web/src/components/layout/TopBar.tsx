@@ -1,15 +1,17 @@
-import { useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import '../../styles/ux/run-button.css';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
-import { Menu, type MenuItem } from '../ui/Menu';
+import type { MenuItem } from '../ui/Menu';
+import RunButton from './RunButton';
 import { CommandButton } from '../../commands/CommandButton';
 import { useCommand } from '../../commands/useCommand';
 import { openPanel } from '../../features/layout/layoutActions';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
-import { batchCountAtom, isRunningAtom } from '../../state/runAtoms';
-import { queuedRunCountAtom } from '../../state/runs';
+import { runsDrawerOpenAtom } from '../../state/layoutAtoms';
+import { batchCountAtom } from '../../state/runAtoms';
+import { connectionStatusAtom, queuedRunCountAtom, type ConnectionStatus } from '../../state/runs';
 import type { QueueMode } from '../../types';
 
 function withShortcut(label: string, binding?: string | null): string {
@@ -75,6 +77,65 @@ const QUEUE_MODE_KEYS: Record<QueueMode, string> = {
   instant: 'topbar.queueModeInstant',
 };
 
+/** How long the run event socket may be down before the top bar says so. */
+export const CONNECTION_NOTICE_DELAY_MS = 2000;
+
+/**
+ * Whether the top bar should say that run events are not arriving: the
+ * socket has been reconnecting, or has given up, for longer than a moment.
+ * Before the socket was ever started (the hosted editor never has one) it
+ * says nothing.
+ */
+function useConnectionNotice(): Exclude<ConnectionStatus, 'open'> | null {
+  const status = useAtomValue(connectionStatusAtom);
+  const started = useRef(false);
+  const [settled, setSettled] = useState<ConnectionStatus | null>(null);
+  useEffect(() => {
+    if (status !== 'closed') started.current = true;
+    const timer = window.setTimeout(() => {
+      setSettled(status === 'open' || (status === 'closed' && !started.current) ? null : status);
+    }, status === 'open' ? 0 : CONNECTION_NOTICE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  return settled !== null && settled === status && settled !== 'open' ? settled : null;
+}
+
+function ConnectionChip() {
+  const { t } = useTranslation();
+  const notice = useConnectionNotice();
+  if (!notice) return null;
+  const closed = notice === 'closed';
+  return (
+    <span
+      className="connection-chip"
+      data-status={notice}
+      role="status"
+      title={t(closed ? 'topbar.connectionClosedTitle' : 'topbar.connectionReconnectingTitle')}
+    >
+      {t(closed ? 'topbar.connectionClosed' : 'topbar.connectionReconnecting')}
+    </span>
+  );
+}
+
+/** Opens and closes the Runs panel; the badge counts the pending and running runs. */
+function RunsButton() {
+  const { t } = useTranslation();
+  const activeRuns = useAtomValue(queuedRunCountAtom);
+  const open = useAtomValue(runsDrawerOpenAtom);
+  return (
+    <CommandButton
+      commandId="runs.toggle"
+      className="btn btn-sm runs-button"
+      label={t('topbar.showRuns')}
+      aria-label={activeRuns > 0 ? t('topbar.runsActive', { count: activeRuns }) : t('topbar.runs')}
+      aria-pressed={open}
+    >
+      {t('topbar.runs')}
+      {activeRuns > 0 && <span className="runs-button-badge" aria-hidden>{activeRuns > 99 ? '99+' : activeRuns}</span>}
+    </CommandButton>
+  );
+}
+
 export default function TopBar({
   validationValid, validationErrors,
   queueMode = 'manual', onQueueModeChange,
@@ -82,91 +143,45 @@ export default function TopBar({
   resumeCheckpointLabel = null, onResumeCheckpointClear,
   onRunOnCloud, collabControls, onHostFullscreen,
 }: TopBarProps) {
-  const isRunning = useAtomValue(isRunningAtom);
-  const queueCount = useAtomValue(queuedRunCountAtom);
   // The cloud editor has no local queue: dry-run previews, resume checkpoints
   // and the queue mode are host-only and leave the run menu.
   const editorMode = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
   const cloudAccount = useCloudAccount();
   const [batchCount, setBatchCount] = useAtom(batchCountAtom);
   const { t } = useTranslation();
-  const runCommand = useCommand('workflow.run');
-  const runShortcut = runCommand.shortcut;
+  // The menu's run actions follow the Run command's rule: not while a run is
+  // being submitted, never for a view-only guest.
+  const canRun = useCommand('workflow.run').enabled;
   const exportCommand = useCommand('workflow.export');
   const aiCommand = useCommand('ai.open');
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
-
-  // Split-button menu next to Run: batch count, preview and checkpoint
-  // options, queue mode radios, the sheet action.
-  const [runMenu, setRunMenu] = useState<{ focus: 'first' | 'last' } | null>(null);
-  const runToggleRef = useRef<HTMLButtonElement | null>(null);
-
-  const handleRunToggleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      setRunMenu({ focus: event.key === 'ArrowDown' ? 'first' : 'last' });
-    }
-  };
 
   const clampedCount = Math.max(1, Math.min(99, batchCount));
   const updateBatchCount = (count: number) => {
     setBatchCount(Math.max(1, Math.min(99, count)));
   };
 
-  const runMenuItems: MenuItem[] = [
-    ...(onRunOnCloud ? [
-      { key: 'cloud', icon: 'server', label: t('topbar.runOnCloud'), disabled: isRunning, onClick: onRunOnCloud },
-      { key: 'cloud-sep', kind: 'separator' },
-    ] satisfies MenuItem[] : []),
-    { key: 'batch-label', kind: 'label', label: t('topbar.batchCount') },
-    {
-      key: 'batch',
-      kind: 'custom',
-      render: () => (
-        <div className="run-split-menu-batch">
-          <button
-            type="button"
-            className="run-split-menu-batch-btn"
-            aria-label={t('topbar.decreaseBatchCount')}
-            title={t('topbar.decreaseBatchCount')}
-            disabled={clampedCount <= 1 || isRunning}
-            onClick={() => updateBatchCount(clampedCount - 1)}
-          >
-            <Icon name="minus" size={12} />
-          </button>
-          <span className="run-split-menu-batch-value" aria-label={t('topbar.batchCount')}>
-            {clampedCount}
-          </span>
-          <button
-            type="button"
-            className="run-split-menu-batch-btn"
-            aria-label={t('topbar.increaseBatchCount')}
-            title={t('topbar.increaseBatchCount')}
-            disabled={clampedCount >= 99 || isRunning}
-            onClick={() => updateBatchCount(clampedCount + 1)}
-          >
-            <Icon name="plus" size={12} />
-          </button>
-          <span className="run-split-menu-batch-suffix">
-            {t('topbar.batchRuns', { count: clampedCount })}
-          </span>
-        </div>
-      ),
-    },
+  // A mode that changes what Run does is named on the button, so it cannot
+  // be left on unnoticed.
+  const modes = editorMode ? [] : [
+    ...(dryRunPreview ? [t('topbar.modeDryRun')] : []),
+    ...(queueMode !== 'manual' ? [queueModeLabel] : []),
+  ];
+
+  const moreItems: MenuItem[] = [
     // Host-only: previews, checkpoints and the queue mode belong to the local
     // execution queue; the cloud run API rejects resume_checkpoint.
     ...(!editorMode ? [
-      { key: 'preview-sep', kind: 'separator' },
-      { key: 'preview-label', kind: 'label', label: t('topbar.preview') },
       {
         key: 'dry-run',
         kind: 'checkbox',
         label: t('topbar.dryRunPreview'),
         checked: dryRunPreview,
         keepOpen: true,
-        disabled: isRunning || !onDryRunPreviewChange,
+        disabled: !canRun || !onDryRunPreviewChange,
         onClick: () => onDryRunPreviewChange?.(!dryRunPreview),
       },
+      { key: 'checkpoint-sep', kind: 'separator' },
       {
         key: 'checkpoint',
         kind: 'custom',
@@ -186,14 +201,14 @@ export default function TopBar({
         key: 'choose-checkpoint',
         icon: 'template',
         label: t('topbar.chooseCheckpoint'),
-        disabled: isRunning,
+        disabled: !canRun,
         onClick: () => openPanel('runtimeArtifacts'),
       },
       ...(resumeCheckpointLabel ? [{
         key: 'clear-checkpoint',
         icon: 'close',
         label: t('topbar.clearResumeCheckpoint'),
-        disabled: isRunning || !onResumeCheckpointClear,
+        disabled: !canRun || !onResumeCheckpointClear,
         onClick: onResumeCheckpointClear,
       }] : []),
       { key: 'queue-sep', kind: 'separator' },
@@ -205,9 +220,54 @@ export default function TopBar({
         checked: queueMode === mode,
         onClick: () => onQueueModeChange?.(mode),
       }) satisfies MenuItem),
+      { key: 'sheet-sep', kind: 'separator' },
     ] satisfies MenuItem[] : []),
-    { key: 'sheet-sep', kind: 'separator' },
     { key: 'sheet', commandId: 'workflow.batchSheet', icon: 'template', label: t('topbar.batchFromSheet') },
+  ];
+
+  const runMenuItems: MenuItem[] = [
+    { key: 'selected', commandId: 'workflow.runSelected', icon: 'play' },
+    ...(onRunOnCloud ? [
+      { key: 'cloud', icon: 'server', label: t('topbar.runOnCloud'), disabled: !canRun, onClick: onRunOnCloud },
+    ] satisfies MenuItem[] : []),
+    { key: 'batch-sep', kind: 'separator' },
+    { key: 'batch-label', kind: 'label', label: t('topbar.batchCount') },
+    {
+      key: 'batch',
+      kind: 'custom',
+      render: () => (
+        <div className="run-split-menu-batch">
+          <button
+            type="button"
+            className="run-split-menu-batch-btn"
+            aria-label={t('topbar.decreaseBatchCount')}
+            title={t('topbar.decreaseBatchCount')}
+            disabled={clampedCount <= 1 || !canRun}
+            onClick={() => updateBatchCount(clampedCount - 1)}
+          >
+            <Icon name="minus" size={12} />
+          </button>
+          <span className="run-split-menu-batch-value" aria-label={t('topbar.batchCount')}>
+            {clampedCount}
+          </span>
+          <button
+            type="button"
+            className="run-split-menu-batch-btn"
+            aria-label={t('topbar.increaseBatchCount')}
+            title={t('topbar.increaseBatchCount')}
+            disabled={clampedCount >= 99 || !canRun}
+            onClick={() => updateBatchCount(clampedCount + 1)}
+          >
+            <Icon name="plus" size={12} />
+          </button>
+          <span className="run-split-menu-batch-suffix">
+            {t('topbar.batchRuns', { count: clampedCount })}
+          </span>
+        </div>
+      ),
+    },
+    { key: 'more-sep', kind: 'separator' },
+    { key: 'more', icon: 'menu', label: t('topbar.more'), children: moreItems },
   ];
 
   return (
@@ -260,57 +320,16 @@ export default function TopBar({
       {collabControls}
 
       <div className="run-cluster">
-        <CommandButton commandId="runs.toggle" className="btn btn-sm" label={t('topbar.showQueue')}>
-          {queueCount > 0 && <span className="pulse-dot" />}
-          {t('topbar.queueCount', { count: queueCount })}
-        </CommandButton>
+        <ConnectionChip />
+        <RunsButton />
 
-        {/* Split-button: primary Run on the left, chevron dropdown on the
-            right (batch stepper + queue mode + sheet). The two halves share
-            a single border / background so they read as one control with a
-            thin `|` separator. Batch count lives inside the menu now so it
-            doesn't crowd the top bar. */}
-        <div className="run-split-button">
-          <button
-            className="btn btn-primary btn-sm run-split-main"
-            onClick={() => { void runCommand.run(); }}
-            disabled={!runCommand.enabled}
-            title={withShortcut(isRunning ? t('topbar.running') : t('topbar.runWorkflow'), runShortcut)}
-            aria-label={withShortcut(isRunning ? t('topbar.running') : t('topbar.runWorkflow'), runShortcut)}
-          >
-            {isRunning
-              ? <><Icon name="stop" size={14} /> {t('topbar.runningEllipsis')}</>
-              : <><Icon name="play" size={14} /> {t('topbar.run')}</>}
-          </button>
-          {/* Always rendered. Hiding it left the primary half of a SPLIT button
-              on its own, keeping the flat inner edge and reading as a Run
-              button that had been cut off. The genuinely host-only sections
-              inside the menu are gated individually instead. */}
-          <button
-            ref={runToggleRef}
-            type="button"
-            className={`btn btn-primary btn-sm run-split-toggle ${runMenu ? 'is-open' : ''}`}
-            onClick={() => setRunMenu(open => (open ? null : { focus: 'first' }))}
-            onKeyDown={handleRunToggleKeyDown}
-            aria-haspopup="menu"
-            aria-expanded={runMenu !== null}
-            aria-label={t('topbar.runOptions')}
-            title={t('topbar.runOptionsTitle', { count: clampedCount, mode: queueModeLabel })}
-          >
-            <Icon name="chevronDown" size={12} />
-          </button>
-
-          {runMenu && (
-            <Menu
-              items={runMenuItems}
-              anchorRef={runToggleRef}
-              align="end"
-              initialFocus={runMenu.focus}
-              label={t('topbar.runOptions')}
-              onClose={() => setRunMenu(null)}
-            />
-          )}
-        </div>
+        {/* Split button: Run (Stop while a run is going), the mode chip when
+            a mode changes what Run does, and the chevron with the run menu. */}
+        <RunButton
+          menuItems={runMenuItems}
+          menuTitle={t('topbar.runOptionsTitle', { count: clampedCount, mode: queueModeLabel })}
+          modes={modes}
+        />
 
         {/* Drag-and-drop into the canvas already covers import, so the
             standalone Import button has been removed. Export icon swapped to

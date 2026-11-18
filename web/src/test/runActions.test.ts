@@ -103,7 +103,7 @@ describe('startup queue and history', () => {
     const addRun = vi.fn();
     mocks.apiPost.mockResolvedValue({ run_id: 'again' });
     const retry = createRetryRunHandler({
-      consoleActionCopy: copy, t, addRun, setRunsDrawerOpen: vi.fn(), openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn(),
+      consoleActionCopy: copy, t, addRun, openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn(),
     });
     await retry(run({ run_id: 'first', workflow_id: 'wf-open', status: 'error' }));
     expect(addRun).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'again', workflow_id: 'wf-open', status: 'pending' }));
@@ -143,6 +143,14 @@ describe('run cancellation', () => {
     await createCancelRunHandler({ consoleActionCopy: copy, updateRun })(run());
     expect(mocks.apiPost).not.toHaveBeenCalled();
     expect(updateRun).not.toHaveBeenCalled();
+  });
+
+  it('cancels without asking when told not to confirm', async () => {
+    const updateRun = vi.fn();
+    await createCancelRunHandler({ consoleActionCopy: copy, updateRun })(run({ run_id: 'quick' }), { confirm: false });
+    expect(mocks.confirmDialog).not.toHaveBeenCalled();
+    expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/api/queue/quick/cancel');
+    expect(updateRun).toHaveBeenCalledWith('quick', expect.objectContaining({ status: 'cancelled' }));
   });
 });
 
@@ -190,7 +198,7 @@ describe('queue and history action failures', () => {
     ['app.run.loadWorkflow', () => createLoadRunWorkflowHandler({ consoleActionCopy: copy, openCloudWorkflow: vi.fn(),
       pollCloudRun: vi.fn(), addWorkflow: vi.fn(), editorMode: false, canvasRef: { current: null } })(run())],
     ['app.run.retry', () => createRetryRunHandler({ consoleActionCopy: copy, openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn(),
-      t, addRun: vi.fn(), setRunsDrawerOpen: vi.fn() })(run())],
+      t, addRun: vi.fn() })(run())],
     ['app.queue.reorder', () => createMoveRunHandler({ consoleActionCopy: copy, setRuns: vi.fn(),
       getRuns: () => [run({ run_id: 'first' }), run({ run_id: 'run' })] })(run(), 'up')],
     ['app.queue.clear', () => createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => [run()], setRuns: vi.fn() })()],
@@ -213,7 +221,7 @@ describe('opening the workflow of a cloud run', () => {
     handleLoadRunWorkflow: (deps: { openCloudWorkflow: () => Promise<boolean>; pollCloudRun: () => void }) =>
       createLoadRunWorkflowHandler({ consoleActionCopy: copy, addWorkflow: vi.fn(), editorMode: true, canvasRef: { current: null }, ...deps }),
     handleRetryRun: (deps: { openCloudWorkflow: () => Promise<boolean>; pollCloudRun: () => void }) =>
-      createRetryRunHandler({ consoleActionCopy: copy, t, addRun: vi.fn(), setRunsDrawerOpen: vi.fn(), ...deps }),
+      createRetryRunHandler({ consoleActionCopy: copy, t, addRun: vi.fn(), ...deps }),
   };
 
   it.each(Object.keys(handlers) as Array<keyof typeof handlers>)('%s does not claim success or adopt a run after a failed/stale opener', async name => {

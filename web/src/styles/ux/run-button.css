@@ -1,0 +1,151 @@
+/* Run controls in the top bar: the Run / Stop split button with its progress
+   bar and mode chip, the Runs button, and the live-updates chip. The base
+   split-button rules (.run-split-main, .run-split-toggle) stay in index.css. */
+
+.run-split-main {
+  position: relative;
+  min-width: 64px;
+}
+
+/* Stop: the same place as Run, outlined in the danger colour so a click there
+   is never mistaken for starting another run. */
+.run-split-button.is-running .run-split-main {
+  background: var(--surface);
+  color: var(--danger);
+  border: 1px solid var(--danger) !important;
+  overflow: hidden;
+}
+.run-split-button.is-running .run-split-main:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+}
+.run-split-button.is-running .run-split-toggle {
+  box-shadow: none !important;
+}
+
+/* 3 px along the bottom edge, inside the outline. */
+.run-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+}
+.run-progress > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+/* The plan is not known yet: a stripe moves instead of a made-up fraction. */
+.run-progress.is-indeterminate > span {
+  width: 35%;
+  animation: run-progress-sweep 1.4s ease-in-out infinite;
+}
+@keyframes run-progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-progress.is-indeterminate > span {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
+.run-blocked-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+}
+.run-blocked-mark > span:first-child {
+  display: inline-flex;
+  color: var(--warning);
+}
+
+/* A mode that changes what Run does, between Run and the chevron. It shares
+   the split's surface, so the three parts still read as one control. */
+.run-mode-chip {
+  padding: 0 6px !important;
+  border-radius: 0 !important;
+  border-left: none !important;
+  border-right: none !important;
+  background: var(--accent);
+  border-color: var(--accent-dark);
+}
+.run-mode-chip:hover {
+  background: var(--accent-dark);
+}
+.run-split-button.is-running .run-mode-chip {
+  background: var(--surface);
+  border-color: var(--border-2);
+}
+.run-split-button.is-running .run-mode-chip:hover {
+  background: var(--surface-2);
+}
+.run-mode-chip-label {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.run-split-button.is-running .run-mode-chip-label {
+  background: var(--surface-2);
+}
+
+.runs-button[aria-pressed="true"] {
+  background: var(--surface-2);
+  border-color: var(--accent);
+}
+.runs-button-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-light);
+  color: var(--accent-dark);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.connection-chip::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.connection-chip[data-status="closed"]::before {
+  background: var(--danger);
+}

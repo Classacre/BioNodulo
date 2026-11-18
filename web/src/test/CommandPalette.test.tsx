@@ -305,7 +305,7 @@ describe('CommandPalette', () => {
     open();
     const shortcut = () => option('Run workflow').querySelector('.bn-ui-kbd-list');
 
-    expect(shortcut()).toHaveAccessibleName('Ctrl+R');
+    expect(shortcut()).toHaveAccessibleName('Ctrl+Enter');
 
     act(() => setKeybinding('workflow.run', 'Alt+Shift+R'));
     expect(shortcut()).toHaveAccessibleName('Alt+Shift+R');

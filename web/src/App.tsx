@@ -61,6 +61,7 @@ import { makeAppFileActionCopy } from './utils/appFileActionCopy';
 import { promptWorkflowRunParameters } from './utils/workflowParameters';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
 import { createCloudRunPoller } from './features/runs/pollCloudRun';
+import { revealRunsOnStart } from './features/runs/runProgress';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
 import { oneSubmissionAtATime } from './features/runs/oneSubmissionAtATime';
 import {
@@ -94,7 +95,7 @@ import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { appendHistoryLogs, appendLog, setLogs } from './state/logs';
 import { canvasRunScopeAtom, getRuns, latestRunAtom, subscribeRuns } from './state/runs';
-import { runFeedback } from './features/runFeedback/runFeedback';
+import { runFeedback, type DryRunSummary } from './features/runFeedback/runFeedback';
 import { workflowParamsHashes } from './features/runFeedback/runResults';
 import { maybeSuggestCloud } from './utils/cloudSuggestion';
 import { logTelemetry } from './state/telemetry';
@@ -147,7 +148,7 @@ import { focusModeAtom } from './state/layoutAtoms';
 import {
   batchCountAtom,
   hostStatusAtom,
-  isRunningAtom,
+  runSubmittingAtom,
 } from './state/runAtoms';
 import { openModal } from './features/modals/modalRegistry';
 import { getMcpRuntime } from './mcp/runtime';
@@ -168,6 +169,24 @@ function workflowExecutionPlan(workflow: Workflow, targetNodes?: string[]): stri
   if (!targetNodes || targetNodes.length === 0) return executable;
   const targets = new Set(targetNodes);
   return executable.filter(nodeId => targets.has(nodeId));
+}
+
+/**
+ * What a dry run's plan says: nodes that would execute, and nodes whose result
+ * is already in the cache. A node the plan lists with a status of its own
+ * (muted, bypassed, skipped, resumed from a checkpoint) does neither. An
+ * engine that sends no node list is counted by its execution order.
+ */
+function summarizeDryRun(nodes: unknown, executionOrderLength: number): DryRunSummary {
+  if (!Array.isArray(nodes)) return { wouldRun: executionOrderLength, fromCache: 0 };
+  let wouldRun = 0;
+  let fromCache = 0;
+  for (const node of nodes as Array<{ status?: unknown; cache?: { hit?: unknown } } | null>) {
+    if (!node || typeof node !== 'object' || node.status !== undefined) continue;
+    if (node.cache?.hit === true) fromCache += 1;
+    else wouldRun += 1;
+  }
+  return { wouldRun, fromCache };
 }
 
 function nodeTypeSignature(nodes: WorkflowNode[]): string {
@@ -1251,9 +1270,9 @@ export default function App() {
     checkpoint: CheckpointRecord;
   } | null>(null);
 
-  const isRunning = useAtomValue(isRunningAtom);
+  const submitting = useAtomValue(runSubmittingAtom);
   const batchCount = useAtomValue(batchCountAtom);
-  const setIsRunning = useSetAtom(isRunningAtom);
+  const setSubmitting = useSetAtom(runSubmittingAtom);
   // Viewport-per-workflow-tab: switching tabs restores the pan/zoom you left
   // them in instead of always re-fitting. Keyed by workflow id; survives a
   // page reload via localStorage.
@@ -1503,7 +1522,7 @@ export default function App() {
       }, delay);
       cloudRunReconcileTimers.current.add(timer);
     }
-    setRunsDrawerOpen(true);
+    revealRunsOnStart();
   }, [cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, registerCloudRunSummaries]);
 
   useEffect(() => {
@@ -1586,8 +1605,7 @@ export default function App() {
           snapshot.errorMessage, immutableContext?.executionNodeIds != null),
         node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true },
       });
-      showConsole();
-      setRunsDrawerOpen(true);
+      revealRunsOnStart();
       pollCloudRun(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
     });
   }, [hostRun, activeWorkflow, addRun, pollCloudRun, openCloudWorkflow, t]);
@@ -1652,7 +1670,7 @@ export default function App() {
   const submittedWorkflowOf = useCallback((runId: string) => submittedRunWorkflows.current.get(runId), []);
 
   const runActiveWorkflow = useCallback(async () => {
-    setIsRunning(true);
+    setSubmitting(true);
     // On Windows this run happens inside the private WSL2 distribution. Local
     // is the default there, so this only points out that the cloud exists --
     // once, dismissibly, and without delaying the run.
@@ -1686,7 +1704,7 @@ export default function App() {
             ? [{ label: t('console.actions.jumpToNode'), onClick: () => canvasRef.current?.focusNode(targetId), dismiss: true }]
             : undefined,
         });
-        setIsRunning(false);
+        setSubmitting(false);
         return;
       }
       const parameterOverrides = await promptWorkflowRunParameters(activeWorkflow.parameters, promptDialog, {
@@ -1700,7 +1718,7 @@ export default function App() {
         cancelLabel: t('parameters.runPromptCancel'),
       });
       if (parameterOverrides === null) {
-        setIsRunning(false);
+        setSubmitting(false);
         return;
       }
       // Cloud editor: do NOT gate on dependency install here. The shared
@@ -1722,7 +1740,7 @@ export default function App() {
               : t('resolveReport.checkFailed'),
           });
           showConsole();
-          setIsRunning(false);
+          setSubmitting(false);
           return;
         }
       }
@@ -1731,6 +1749,7 @@ export default function App() {
         : undefined;
       const count = dryRunPreview ? 1 : Math.max(1, Math.min(99, batchCount));
       let cloudRuns = 0;
+      let dryRun: DryRunSummary | null = null;
       for (let index = 0; index < count; index += 1) {
         const workflowFallbackName = activeWorkflow.name || t('common.untitled');
         const batchName = count > 1
@@ -1750,12 +1769,15 @@ export default function App() {
         // queued, so a later throw genuinely means the request failed.
         if (!dryRunPreview && result.status !== 'dry_run') runSubmitted = true;
         if (dryRunPreview || result.status === 'dry_run') {
-          const preview = result as RunRecord & {
+          const preview = result as Omit<RunRecord, 'status'> & {
+            status: string;
             execution_order?: string[];
-            nodes?: Record<string, unknown>;
+            nodes?: unknown;
             resume_checkpoint?: unknown;
             workflow_parameters?: Record<string, unknown>;
           };
+          // The engine answers a plan it cannot make with a failure, not with a plan of nothing.
+          if (preview.status === 'failed') throw new Error(preview.error || t('console.actions.runFailedTitle'));
           const executionOrder = Array.isArray(preview.execution_order)
             ? preview.execution_order
             : (Array.isArray(preview.execution_plan) ? preview.execution_plan : []);
@@ -1778,7 +1800,7 @@ export default function App() {
             }), null, 2),
             timestamp: new Date().toISOString(),
           });
-          showConsole();
+          dryRun = summarizeDryRun(preview.nodes, executionOrder.length);
           continue;
         }
         // Cloud editor: the run was submitted to the cloud dispatch runner and is
@@ -1793,7 +1815,6 @@ export default function App() {
             detail: cloudResult.dashboard_url || '',
             timestamp: new Date().toISOString(),
           });
-          showConsole();
           // Register the cloud run in the drawer so it shows status + drives
           // canvas node coloring, then stream the worker's progress (dependency
           // install + node logs) into both the console and node statuses by
@@ -1836,10 +1857,8 @@ export default function App() {
         // A local run reports itself through its events: no toast at submit.
         runFeedback.onSubmitted(result.run_id, result.workflow_name || batchName);
       }
-      if (dryRunPreview) {
-        toast.info(t('console.actions.dryRunPreviewGenerated'), {
-          message: t('console.actions.dryRunPreviewMessage'),
-        });
+      if (dryRun) {
+        runFeedback.onDryRun(dryRun);
       } else {
         // Cloud runs are followed by polling, not by run events, so their
         // submission is still confirmed here.
@@ -1848,7 +1867,7 @@ export default function App() {
             ? t('console.actions.runsQueued', { count: cloudRuns })
             : t('console.actions.runQueued'));
         }
-        setRunsDrawerOpen(true);
+        revealRunsOnStart();
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -1883,13 +1902,13 @@ export default function App() {
       // Auto-open console so the user sees the error
       showConsole();
     }
-    setIsRunning(false);
+    setSubmitting(false);
   }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, t, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
   const handleRun = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runActiveWorkflow), [runActiveWorkflow]);
 
   const handleBatchSheetSubmit = useCallback(async (runs: SampleSheetRun[]) => {
     if (runs.length === 0) return;
-    setIsRunning(true);
+    setSubmitting(true);
     try {
       await validate(activeWorkflow);
       for (const sampleRun of runs) {
@@ -1914,7 +1933,7 @@ export default function App() {
         runFeedback.onSubmitted(result.run_id, result.workflow_name || sampleRun.name);
       }
       toast.success(t('console.actions.sampleSheetRunsQueued', { count: runs.length }));
-      setRunsDrawerOpen(true);
+      revealRunsOnStart();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       toast.error(t('console.actions.sampleSheetBatchFailed'), { message: msg });
@@ -1926,7 +1945,7 @@ export default function App() {
         timestamp: new Date().toISOString(),
       });
     } finally {
-      setIsRunning(false);
+      setSubmitting(false);
     }
   }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, t, validate]);
 
@@ -1947,7 +1966,7 @@ export default function App() {
       toast.error(t('console.actions.cloudNotConfigured'));
       return;
     }
-    setIsRunning(true);
+    setSubmitting(true);
     try {
       await validate(activeWorkflow);
       const parameterOverrides = await promptWorkflowRunParameters(activeWorkflow.parameters, promptDialog, {
@@ -1976,7 +1995,6 @@ export default function App() {
         message: t('console.actions.cloudRunSubmitted'),
         detail: result.dashboard_url || '', timestamp: new Date().toISOString(),
       });
-      showConsole();
       if (result.run_id) {
         cloudRunCanvasSources.current.set(result.run_id, cloudRunWorkflowKey(activeWorkflow));
         addRun({
@@ -1990,7 +2008,7 @@ export default function App() {
           cloud_preview_graph: parseCloudPreviewGraph(activeWorkflow),
         });
         pollCloudRun(result.run_id, { workflow_id: activeWorkflow.id, workflow_name: activeWorkflow.name, execution_plan: workflowExecutionPlan(activeWorkflow) });
-        setRunsDrawerOpen(true);
+        revealRunsOnStart();
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2008,13 +2026,13 @@ export default function App() {
         timestamp: new Date().toISOString() });
       showConsole();
     } finally {
-      setIsRunning(false);
+      setSubmitting(false);
     }
-  }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addRun, pollCloudRun, setIsRunning, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
+  }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addRun, pollCloudRun, setSubmitting, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
 
   const runSelectedNodes = useCallback(async (nodeIds: string[]) => {
     if (nodeIds.length === 0) return;
-    setIsRunning(true);
+    setSubmitting(true);
     try {
       const v = await validate(activeWorkflow);
       if (v && v.valid === false && Array.isArray(v.errors) && v.errors.length > 0) {
@@ -2028,7 +2046,7 @@ export default function App() {
             ? [{ label: t('console.actions.jumpToNode'), onClick: () => canvasRef.current?.focusNode(targetId), dismiss: true }]
             : undefined,
         });
-        setIsRunning(false);
+        setSubmitting(false);
         return;
       }
       const parameterOverrides = await promptWorkflowRunParameters(activeWorkflow.parameters, promptDialog, {
@@ -2042,7 +2060,7 @@ export default function App() {
         cancelLabel: t('parameters.runPromptCancel'),
       });
       if (parameterOverrides === null) {
-        setIsRunning(false);
+        setSubmitting(false);
         return;
       }
       const result = await submitRun(activeWorkflow, {
@@ -2066,7 +2084,7 @@ export default function App() {
         start_time: new Date().toISOString(),
       });
       runFeedback.onSubmitted(result.run_id, selectionName);
-      setRunsDrawerOpen(true);
+      revealRunsOnStart();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       appendLog({
@@ -2078,7 +2096,7 @@ export default function App() {
       });
       showConsole();
     }
-    setIsRunning(false);
+    setSubmitting(false);
   }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, validate, t]);
   const handleRunSelected = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runSelectedNodes), [runSelectedNodes]);
 
@@ -2134,7 +2152,7 @@ export default function App() {
   }), [addWorkflow, consoleActionCopy, editorMode, openCloudWorkflow, pollCloudRun]);
 
   const handleRetryRun = useMemo(() => createRetryRunHandler({
-    consoleActionCopy, openCloudWorkflow, pollCloudRun, t, addRun, setRunsDrawerOpen,
+    consoleActionCopy, openCloudWorkflow, pollCloudRun, t, addRun,
   }), [addRun, consoleActionCopy, openCloudWorkflow, pollCloudRun, t]);
 
   const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy, setRuns]);
@@ -2348,7 +2366,7 @@ export default function App() {
       isDesktop: isDesktopApp(),
       signedIn,
       focusMode,
-      isRunning,
+      submittingRun: submitting,
       readOnlyViewer: collabViewerReadOnly,
       activeWorkflowId: activeWorkflow.id ?? null,
       get hasSelection() { return (canvasRef.current?.getSelectedNodeIds().length ?? 0) > 0; },
@@ -2423,7 +2441,7 @@ export default function App() {
   const { queueMode, setQueueMode } = useQueueMode({
     enabled: !editorMode,
     dirty: activeDirty,
-    isRunning,
+    submitting,
     activeNodes: activeWorkflow.nodes,
     latestRun,
     activeWorkflowId: activeWorkflow.id,
@@ -2501,6 +2519,7 @@ export default function App() {
         if (last) canvasRef.current?.focusNode(last);
         else setRunsDrawerOpen(true);
       },
+      showConsole,
     });
     return () => runFeedback.setHost(null);
   }, [objectInfo]);

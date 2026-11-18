@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cloudAccountAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
-import { openPanelsAtom, railTabAtom } from '../state/layoutAtoms';
-import { setRuns } from '../state/runs';
+import { openPanelsAtom, railTabAtom, runsDrawerOpenAtom } from '../state/layoutAtoms';
+import { connectionStatusAtom, setRuns } from '../state/runs';
 import type { RunRecord } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
@@ -15,7 +15,21 @@ function queued(count: number): RunRecord[] {
   }) as unknown as RunRecord);
 }
 
-describe('TopBar i18n', () => {
+async function renderTopBar(props: Partial<import('../components/layout/TopBar').TopBarProps> = {}, language: 'en' | 'es' = 'en') {
+  const { default: TopBar } = await import('../components/layout/TopBar');
+  const { setLanguage } = await import('../i18n');
+  await setLanguage(language);
+  return render(<TopBar validationValid validationErrors={[]} {...props} />);
+}
+
+/** Opens the run menu and its More submenu. */
+function openMore() {
+  fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /More/ }));
+  return screen.getByRole('menu', { name: 'More' });
+}
+
+describe('TopBar', () => {
   let commands: TestCommands;
 
   beforeEach(() => {
@@ -24,31 +38,22 @@ describe('TopBar i18n', () => {
 
   afterEach(() => {
     commands.dispose();
+    vi.useRealTimers();
     setRuns([]);
     store.set(openPanelsAtom, []);
     store.set(railTabAtom, null);
+    store.set(runsDrawerOpenAtom, false);
+    store.set(connectionStatusAtom, 'closed');
     store.set(cloudConfigAtom, null);
     store.set(cloudAccountAtom, null);
   });
 
   it('renders run controls and validation labels from the active locale', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
-    const { setLanguage } = await import('../i18n');
-
-    await setLanguage('es');
     setRuns(queued(3));
-
-    render(
-      <TopBar
-        validationValid={false}
-        validationErrors={['missing input', 'missing output']}
-        queueMode="change"
-        onQueueModeChange={() => undefined}
-      />,
-    );
+    await renderTopBar({ validationValid: false, validationErrors: ['missing input', 'missing output'], queueMode: 'change', onQueueModeChange: () => undefined }, 'es');
 
     expect(screen.getByText('2 incidencias')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cola: 3' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ejecuciones, 3 activas' })).toHaveAttribute('title', 'Mostrar ejecuciones (Ctrl+Shift+`)');
     expect(screen.getByRole('button', { name: /Ejecutar flujo de trabajo/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Ejecutar workflow/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Exportar flujo de trabajo/ })).toBeInTheDocument();
@@ -57,54 +62,63 @@ describe('TopBar i18n', () => {
       'title',
       'Opciones de ejecución - lote 1, Al cambiar',
     );
+    expect(screen.getByTitle('Al cambiar está activo. Haz clic para cambiarlo.')).toHaveTextContent('Al cambiar');
 
     fireEvent.click(screen.getByRole('button', { name: 'Opciones de ejecución' }));
 
     expect(screen.getByText('Cantidad de lotes')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Disminuir cantidad de lotes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Aumentar cantidad de lotes' })).toBeInTheDocument();
-    expect(screen.getByText(/Modo de cola/)).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: /Manual/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: /Al cambiar/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: /Instantáneo/ })).toBeInTheDocument();
-    expect(screen.getByText('Punto de control de reanudación')).toBeInTheDocument();
-    expect(screen.getByText('Sin punto de control seleccionado')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /Elegir punto de control/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Más/ }));
+    const more = screen.getByRole('menu', { name: 'Más' });
+    expect(within(more).getByText(/Modo de cola/)).toBeInTheDocument();
+    expect(within(more).getByRole('menuitemradio', { name: /Manual/ })).toBeInTheDocument();
+    expect(within(more).getByRole('menuitemradio', { name: /Al cambiar/ })).toHaveAttribute('aria-checked', 'true');
+    expect(within(more).getByRole('menuitemradio', { name: /Instantáneo/ })).toBeInTheDocument();
+    expect(within(more).getByText('Punto de control de reanudación')).toBeInTheDocument();
+    expect(within(more).getByText('Sin punto de control seleccionado')).toBeInTheDocument();
+    expect(within(more).getByRole('menuitem', { name: /Elegir punto de control/ })).toBeInTheDocument();
     expect(screen.queryByText(/Checkpoint/)).not.toBeInTheDocument();
     expect(screen.queryByText(/checkpoint/)).not.toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /Lote desde hoja/ })).toBeInTheDocument();
+    expect(within(more).getByRole('menuitem', { name: /Lote desde hoja/ })).toBeInTheDocument();
   });
 
-  it('runs the workflow and toggles the runs drawer through their commands', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
+  it('runs the workflow and toggles the Runs panel through their commands', async () => {
     const { setKeybinding } = await import('../state/keybindings');
-
     setRuns(queued(2));
-    render(<TopBar validationValid validationErrors={[]} />);
+    await renderTopBar();
 
-    const run = screen.getByRole('button', { name: 'Run workflow (Ctrl+R)' });
+    const run = screen.getByRole('button', { name: 'Run workflow (Ctrl+Enter)' });
     fireEvent.click(run);
     expect(commands.services.runWorkflow).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Queue: 2' }));
+    const runs = screen.getByRole('button', { name: 'Runs, 2 active' });
+    expect(runs).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(runs);
     expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
     expect(commands.services.toggleConsole).not.toHaveBeenCalled();
+    act(() => store.set(runsDrawerOpenAtom, true));
+    expect(runs).toHaveAttribute('aria-pressed', 'true');
 
     // The label follows the binding table, not a constant.
-    act(() => setKeybinding('workflow.run', 'Ctrl+Enter'));
-    expect(run).toHaveAccessibleName('Run workflow (Ctrl+Enter)');
+    act(() => setKeybinding('workflow.run', 'Alt+R'));
+    expect(run).toHaveAccessibleName('Run workflow (Alt+R)');
 
-    // The count is the queue's own: a run finishing changes it without the app.
+    // The count is the run list's own: a run ending changes it without the app.
     act(() => setRuns(queued(1)));
-    expect(screen.getByRole('button', { name: 'Queue: 1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Runs, 1 active' })).toBeInTheDocument();
+    act(() => setRuns([]));
+    expect(screen.getByRole('button', { name: 'Runs' })).toHaveTextContent(/^Runs$/);
+  });
+
+  it('says neither "Queue" nor "Local"', async () => {
+    await renderTopBar();
+    expect(screen.queryByText(/Queue/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Local')).not.toBeInTheDocument();
   });
 
   it('opens the AI assistant and the export dialog through their commands', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-
-    render(<TopBar validationValid validationErrors={[]} />);
+    await renderTopBar();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open AI assistant (Ctrl+Shift+A)' }));
     expect(commands.services.openAI).toHaveBeenCalledOnce();
@@ -112,31 +126,40 @@ describe('TopBar i18n', () => {
     expect(commands.services.openDialog).toHaveBeenCalledExactlyOnceWith('export');
   });
 
-  it('disables Run whenever the run command may not run: a view-only guest or a run in flight', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-
-    render(<TopBar validationValid validationErrors={[]} />);
+  it('disables Run and the menu run actions whenever the run command may not run: a view-only guest or a run in flight', async () => {
+    const onRunOnCloud = vi.fn();
+    await renderTopBar({ onRunOnCloud });
     const run = screen.getByRole('button', { name: /^Run workflow/ });
     expect(run).toBeEnabled();
 
     act(() => commands.setContext({ readOnlyViewer: true }));
     expect(run).toBeDisabled();
-    act(() => commands.setContext({ readOnlyViewer: false, isRunning: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+    expect(screen.getByRole('menuitem', { name: /Run on Cloud/ })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: /Run selected nodes/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('menuitem', { name: /More/ }));
+    expect(screen.getByRole('menuitem', { name: /Batch from sheet/ })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    act(() => commands.setContext({ readOnlyViewer: false, submittingRun: true }));
     expect(run).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+    expect(screen.getByRole('menuitem', { name: /Run on Cloud/ })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    act(() => commands.setContext({ submittingRun: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Run on Cloud/ }));
+    expect(onRunOnCloud).toHaveBeenCalledOnce();
   });
 
   it('shows the cloud account and its credits only in cloud mode with a signed-in user', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
     const config = {
       cloudMode: true, editorMode: false, user: { id: 'u1', name: 'Ada', email: 'ada@example.org' },
       credits: { remaining: 40, total: 500 }, accountUrl: 'https://cloud.example.org',
     } as unknown as CloudConfig;
 
-    const { container } = render(<TopBar validationValid validationErrors={[]} />);
+    const { container } = await renderTopBar();
     expect(container.querySelector('.cloud-account')).toBeNull();
 
     act(() => store.set(cloudConfigAtom, config));
@@ -151,136 +174,166 @@ describe('TopBar i18n', () => {
     expect(container.querySelector('.cloud-account')).toBeNull();
   });
 
-  it('exposes dry-run preview and resume checkpoint controls from the run menu', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
-    const { setLanguage } = await import('../i18n');
+  it('keeps the dry run, the resume checkpoint and the queue mode under More', async () => {
     const onDryRunPreviewChange = vi.fn();
     const onResumeCheckpointClear = vi.fn();
-
-    await setLanguage('en');
-
-    render(
-      <TopBar
-        validationValid
-        validationErrors={[]}
-        queueMode="manual"
-        onQueueModeChange={() => undefined}
-        dryRunPreview={false}
-        onDryRunPreviewChange={onDryRunPreviewChange}
-        resumeCheckpointLabel="run-42 / align_reads"
-        onResumeCheckpointClear={onResumeCheckpointClear}
-      />,
-    );
+    const onQueueModeChange = vi.fn();
+    await renderTopBar({
+      queueMode: 'manual', onQueueModeChange, dryRunPreview: false, onDryRunPreviewChange,
+      resumeCheckpointLabel: 'run-42 / align_reads', onResumeCheckpointClear,
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+    // The top level: what to run, and how many times.
+    const top = screen.getByRole('menu', { name: 'Run options' });
+    expect(within(top).getByRole('menuitem', { name: /Run selected nodes/ })).toBeInTheDocument();
+    expect(within(top).getByText('Batch count')).toBeInTheDocument();
+    expect(within(top).queryByRole('menuitemcheckbox', { name: /Dry run preview/ })).not.toBeInTheDocument();
 
-    const dryRunItem = screen.getByRole('menuitemcheckbox', { name: /Dry run preview/ });
+    fireEvent.click(within(top).getByRole('menuitem', { name: /More/ }));
+    const more = screen.getByRole('menu', { name: 'More' });
+    const dryRunItem = within(more).getByRole('menuitemcheckbox', { name: /Dry run preview/ });
     expect(dryRunItem).toHaveAttribute('aria-checked', 'false');
-
     fireEvent.click(dryRunItem);
     expect(onDryRunPreviewChange).toHaveBeenCalledWith(true);
 
-    expect(screen.getByText('Resume checkpoint')).toBeInTheDocument();
-    expect(screen.getByText('run-42 / align_reads')).toBeInTheDocument();
+    expect(within(more).getByText('Resume checkpoint')).toBeInTheDocument();
+    expect(within(more).getByText('run-42 / align_reads')).toBeInTheDocument();
+    fireEvent.click(within(more).getByRole('menuitemradio', { name: /Instant/ }));
+    expect(onQueueModeChange).toHaveBeenCalledWith('instant');
 
     // Choosing a checkpoint opens the runtime artifacts panel, where they are listed.
+    openMore();
     fireEvent.click(screen.getByRole('menuitem', { name: /Choose checkpoint/ }));
     expect(store.get(railTabAtom)).toBe('runtimeArtifacts');
     expect(store.get(openPanelsAtom)).toEqual(['runtimeArtifacts']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+    openMore();
     fireEvent.click(screen.getByRole('menuitem', { name: /Clear resume checkpoint/ }));
     expect(onResumeCheckpointClear).toHaveBeenCalledTimes(1);
   });
 
-  it('opens run options with ArrowDown and focuses the first enabled menu control', async () => {
+  it('offers the hosted editor only the batch sheet under More', async () => {
+    store.set(cloudConfigAtom, { cloudMode: false, editorMode: true } as CloudConfig);
+    commands.setContext({ editorMode: true });
+    await renderTopBar({ queueMode: 'instant', dryRunPreview: true, onQueueModeChange: () => undefined });
+
+    // A local queue mode or dry run means nothing there, so no chip claims one.
+    expect(document.querySelector('.run-mode-chip')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+    expect(screen.queryByRole('menuitem', { name: /Run selected nodes/ })).not.toBeInTheDocument();
+    const more = openMoreFromOpenMenu();
+    expect(within(more).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Batch from sheet...']);
+    expect(within(more).queryByRole('menuitemcheckbox')).not.toBeInTheDocument();
+    expect(within(more).queryByRole('menuitemradio')).not.toBeInTheDocument();
+  });
+
+  it('names a mode that changes what Run does on the button, and opens the menu from it', async () => {
+    const { rerender } = await renderTopBar({ queueMode: 'manual', onQueueModeChange: () => undefined });
     const { default: TopBar } = await import('../components/layout/TopBar');
-    const { setLanguage } = await import('../i18n');
+    expect(document.querySelector('.run-mode-chip')).toBeNull();
 
-    await setLanguage('en');
+    rerender(<TopBar validationValid validationErrors={[]} queueMode="change" onQueueModeChange={() => undefined} dryRunPreview />);
+    const chip = screen.getByTitle('Dry run · On change is on. Click to change it.');
+    expect(chip).toHaveTextContent('Dry run · On change');
+    fireEvent.mouseDown(chip);
+    fireEvent.click(chip);
+    expect(screen.getByRole('menu', { name: 'Run options' })).toBeInTheDocument();
+    // A second press on the chip closes the menu instead of opening it again.
+    fireEvent.mouseDown(chip);
+    fireEvent.click(chip);
+    expect(screen.queryByRole('menu', { name: 'Run options' })).not.toBeInTheDocument();
 
-    render(
-      <TopBar
-        validationValid
-        validationErrors={[]}
-        queueMode="manual"
-        onQueueModeChange={() => undefined}
-      />,
-    );
+    rerender(<TopBar validationValid validationErrors={[]} queueMode="instant" onQueueModeChange={() => undefined} />);
+    expect(screen.getByTitle('Instant is on. Click to change it.')).toHaveTextContent('Instant');
+  });
+
+  it('opens run options with ArrowDown and focuses the first enabled menu control', async () => {
+    await renderTopBar({ queueMode: 'manual', onQueueModeChange: () => undefined });
 
     const toggle = screen.getByRole('button', { name: 'Run options' });
     toggle.focus();
-
     fireEvent.keyDown(toggle, { key: 'ArrowDown' });
 
     expect(screen.getByRole('menu')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Increase batch count' })).toHaveFocus();
+    expect(screen.getByRole('menuitem', { name: /Run selected nodes/ })).toHaveFocus();
   });
 
   it('moves focus through open run options with arrow and home/end keys', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
-    const { setLanguage } = await import('../i18n');
-
-    await setLanguage('en');
-
-    render(
-      <TopBar
-        validationValid
-        validationErrors={[]}
-        queueMode="manual"
-        onQueueModeChange={() => undefined}
-        onDryRunPreviewChange={() => undefined}
-      />,
-    );
+    await renderTopBar({ queueMode: 'manual', onQueueModeChange: () => undefined, onDryRunPreviewChange: () => undefined });
 
     const toggle = screen.getByRole('button', { name: 'Run options' });
     toggle.focus();
     fireEvent.keyDown(toggle, { key: 'ArrowDown' });
 
-    const firstControl = screen.getByRole('button', { name: 'Increase batch count' });
-    const dryRunItem = screen.getByRole('menuitemcheckbox', { name: /Dry run preview/ });
-    const lastControl = screen.getByRole('menuitem', { name: /Batch from sheet/ });
+    const firstControl = screen.getByRole('menuitem', { name: /Run selected nodes/ });
+    const increase = screen.getByRole('button', { name: 'Increase batch count' });
+    const lastControl = screen.getByRole('menuitem', { name: /More/ });
 
     expect(firstControl).toHaveFocus();
-
     fireEvent.keyDown(firstControl, { key: 'ArrowDown' });
-    expect(dryRunItem).toHaveFocus();
-
-    fireEvent.keyDown(dryRunItem, { key: 'ArrowUp' });
+    expect(increase).toHaveFocus();
+    fireEvent.keyDown(increase, { key: 'ArrowUp' });
     expect(firstControl).toHaveFocus();
-
     fireEvent.keyDown(firstControl, { key: 'End' });
     expect(lastControl).toHaveFocus();
-
     fireEvent.keyDown(lastControl, { key: 'Home' });
     expect(firstControl).toHaveFocus();
   });
 
   it('closes run options with Escape and restores focus to the toggle', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
-    const { setLanguage } = await import('../i18n');
-
-    await setLanguage('en');
-
-    render(
-      <TopBar
-        validationValid
-        validationErrors={[]}
-        queueMode="manual"
-        onQueueModeChange={() => undefined}
-        onDryRunPreviewChange={() => undefined}
-      />,
-    );
+    await renderTopBar({ queueMode: 'manual', onQueueModeChange: () => undefined, onDryRunPreviewChange: () => undefined });
 
     const toggle = screen.getByRole('button', { name: 'Run options' });
     fireEvent.click(toggle);
-
-    const dryRunItem = screen.getByRole('menuitemcheckbox', { name: /Dry run preview/ });
-    dryRunItem.focus();
-
+    screen.getByRole('menuitem', { name: /More/ }).focus();
     fireEvent.keyDown(document, { key: 'Escape' });
 
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(toggle).toHaveFocus();
   });
+
+  describe('when run events stop arriving', () => {
+    it('says nothing while the socket was never started, or for a short drop', async () => {
+      vi.useFakeTimers();
+      await act(async () => { await renderTopBar(); });
+      act(() => { vi.advanceTimersByTime(5_000); });
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+      act(() => store.set(connectionStatusAtom, 'reconnecting'));
+      act(() => { vi.advanceTimersByTime(1_500); });
+      act(() => store.set(connectionStatusAtom, 'open'));
+      act(() => { vi.advanceTimersByTime(5_000); });
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('says "Reconnecting..." after two seconds, and "Live updates paused" once the socket gave up', async () => {
+      vi.useFakeTimers();
+      await act(async () => { await renderTopBar(); });
+      act(() => store.set(connectionStatusAtom, 'open'));
+      act(() => { vi.advanceTimersByTime(100); });
+
+      act(() => store.set(connectionStatusAtom, 'reconnecting'));
+      act(() => { vi.advanceTimersByTime(1_900); });
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(screen.getByRole('status')).toHaveTextContent('Reconnecting...');
+
+      act(() => store.set(connectionStatusAtom, 'closed'));
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(2_100); });
+      expect(screen.getByRole('status')).toHaveTextContent('Live updates paused');
+      expect(screen.getByRole('status')).toHaveAttribute('title', 'Run progress is not being received. Reload the page to reconnect.');
+
+      act(() => store.set(connectionStatusAtom, 'open'));
+      act(() => { vi.advanceTimersByTime(10); });
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+  });
 });
+
+/** Opens the More submenu of a run menu that is already open. */
+function openMoreFromOpenMenu() {
+  fireEvent.click(screen.getByRole('menuitem', { name: /More/ }));
+  return screen.getByRole('menu', { name: 'More' });
+}

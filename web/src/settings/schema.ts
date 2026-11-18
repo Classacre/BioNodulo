@@ -386,6 +386,11 @@ export const SETTINGS = [
     when: hostOnly,
   }),
   defineSetting({
+    key: 'bionodulo.runs.openOnRun', section: 'execution', type: 'boolean', default: false,
+    labelKey: 'settings.execution.openRunsOnRun', descriptionKey: 'settings.execution.openRunsOnRunDescription',
+    aliases: ['runs', 'queue', 'history', 'drawer', 'panel', 'open', 'start'],
+  }),
+  defineSetting({
     key: 'bionodulo.dependencies.promptBeforeInstall', section: 'execution', type: 'boolean', default: false,
     labelKey: 'settings.execution.promptBeforeInstall', descriptionKey: 'settings.execution.promptBeforeInstallDescription',
     aliases: ['dependencies', 'install', 'prompt', 'banner', 'deps'],
