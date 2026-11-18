@@ -136,6 +136,7 @@ import {
 } from './collab';
 import { collabErrorMessage, recoverAndReprompt } from './collab/collabAuthRecovery';
 import { setCollabRemoteBase } from './collab/remoteBase';
+import { resolveTunnelBase } from './collab/tunnelBase';
 import { defaultsFor, valuesFromUnknownRecord } from './utils';
 import { apiGet, apiPost, ApiError } from './api/client';
 import { getCloudRun, getCloudCredits, type CloudRunInputs } from './api/website';
@@ -895,7 +896,6 @@ export default function App() {
       return;
     }
     setSetting('bionodulo.collab.enabled', true);
-    let publicBaseUrl = collabPublicBaseUrl;
     try {
       const room = await apiPost<{
         workflow_id: string;
@@ -903,21 +903,8 @@ export default function App() {
         role: string;
         public_url?: string | null;
       }>('/api/collab/rooms', { workflow_id: activeWorkflowId, role: 'editor' });
-      let tunnelBase: string | null = room.public_url || publicBaseUrl || null;
-      if (!tunnelBase) {
-        try {
-          const tun = await apiPost<{ public_url?: string | null }>('/api/collab/tunnel');
-          tunnelBase = tun?.public_url || null;
-        } catch {
-          tunnelBase = null;
-        }
-      }
-      if (tunnelBase) {
-        setCollabPublicBaseUrl(tunnelBase);
-        publicBaseUrl = tunnelBase;
-      } else {
-        setCollabPublicBaseUrl(publicBaseUrl || null);
-      }
+      const tunnelBase = await resolveTunnelBase(room.public_url);
+      setCollabPublicBaseUrl(tunnelBase);
       setCollabInvite({ workflowId: room.workflow_id, inviteToken: room.invite_token });
       await apiPost(`/api/collab/workflows/${encodeURIComponent(room.workflow_id)}/snapshot`, {
         workflow: activeWorkflow,
@@ -925,7 +912,7 @@ export default function App() {
       setCollabRoomActive(true);
       const url = tunnelBase
         ? buildCloudLandingUrl({ cloudHost: CLOUD_HOST, tunnelBase, workflowId: room.workflow_id, inviteToken: room.invite_token })
-        : buildCollabRoomUrl(room.workflow_id, room.invite_token, publicBaseUrl);
+        : buildCollabRoomUrl(room.workflow_id, room.invite_token);
       try {
         if (!navigator.clipboard) throw new Error('Clipboard unavailable');
         await navigator.clipboard.writeText(url);
@@ -955,7 +942,6 @@ export default function App() {
     appCollabCopy,
     authUser,
     collabSessionActive,
-    collabPublicBaseUrl,
     setCollabRoomActive,
     requestCollabAuth,
     setAuthUser,
