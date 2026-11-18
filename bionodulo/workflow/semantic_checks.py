@@ -25,7 +25,7 @@ from bionodulo.nodes.semantic_contracts import (
     SemanticContractLibrary,
 )
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
-from bionodulo.workflow.ui_nodes import is_ui_only
+from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
 
 
 # --------------------------------------------------------------------------
@@ -355,8 +355,7 @@ def check_workflow_semantics(
         if is_ui_only(node_type):
             states[node_id] = {}
             continue
-        metadata = node.get("meta") or {}
-        if node.get("muted") or node.get("bypassed") or metadata.get("muted") or metadata.get("bypassed"):
+        if node.get("muted") or node.get("bypassed") or node_flag(node, "muted") or node_flag(node, "bypassed"):
             contract = None
         if contract is not None and registry is not None:
             node_class = registry.get_node(node_type) if hasattr(registry, "get_node") else registry.get(node_type)

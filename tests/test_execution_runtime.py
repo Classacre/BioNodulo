@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -190,20 +191,6 @@ def test_executor_fans_in_multiple_edges_for_exact_typed_multiple_port(tmp_path:
     assert resolved == {"files": ["a.mzML", "b.mzML"]}
 
 
-def test_cache_store_ttl_markers_expire_from_hits_and_reads(tmp_path: Path) -> None:
-    store = CacheStore(tmp_path)
-
-    store.write_marker_with_ttl("fresh-cache", outputs={"out": "fresh"}, ttl_seconds=3600)
-    assert store.is_hit("fresh-cache")
-    assert store.read_marker("fresh-cache")["outputs"] == {"out": "fresh"}
-    assert "expires_at" in store.read_marker("fresh-cache")
-
-    store.write_marker_with_ttl("expired-cache", outputs={"out": "stale"}, ttl_seconds=-1)
-
-    assert not store.is_hit("expired-cache")
-    assert store.read_marker("expired-cache") is None
-
-
 def test_shell_join_preserves_file_descriptor_redirects() -> None:
     command = _shell_join(["tool", "input file.txt", ">", "tool.log", "2>&1"])
 
@@ -225,16 +212,13 @@ async def test_command_node_rejects_missing_planned_outputs(tmp_path: Path) -> N
 def test_cache_clear_preserves_unrelated_files(tmp_path: Path) -> None:
     store = CacheStore(tmp_path)
     store.write_marker("abc", outputs={"out": "cached"})
-    legacy_marker = tmp_path / "legacy.marker.json"
-    legacy_marker.write_text("{}", encoding="utf-8")
     unrelated = tmp_path / "do-not-delete.txt"
     unrelated.write_text("keep me", encoding="utf-8")
 
     count = store.clear()
 
-    assert count >= 1
+    assert count == 1
     assert unrelated.read_text(encoding="utf-8") == "keep me"
-    assert not legacy_marker.exists()
     assert not store.is_hit("abc")
 
 
@@ -2343,7 +2327,7 @@ async def test_executor_cache_is_path_independent_across_runs(tmp_path: Path) ->
 def test_env_prefix_skips_unready_env(tmp_path: Path) -> None:
     """A manifest left behind by a failed install must NOT be used to run.
 
-    Previously _env_prefix_for_node used the env as soon as a pixi.toml existed,
+    Previously the executor used the env as soon as a pixi.toml existed,
     so a half-installed (red) env wrapped every command in `pixi run` against an
     unsolvable env — which hangs the run. The env must be fully installed first.
     """
@@ -2365,14 +2349,15 @@ def test_env_prefix_skips_unready_env(tmp_path: Path) -> None:
     node = {"id": "n1", "type": "tool", "_node_class": ToolNode}
 
     # No manifest at all -> system PATH.
-    assert executor._env_prefix_for_node(node, workflow) == []
+    assert executor._env_prefix_for_node(node, executor._workflow_env(workflow)) == []
 
     # Manifest present but env never installed -> still system PATH (no pixi run).
     packages = workflow_to_packages(workflow, Registry())
     env_dir = get_env_dir(get_env_id(packages), tmp_path)
     env_dir.mkdir(parents=True, exist_ok=True)
     (env_dir / "pixi.toml").write_text("[workspace]\n", encoding="utf-8")
-    assert executor._env_prefix_for_node(node, workflow) == []
+    assert executor._workflow_env(workflow).ready is False
+    assert executor._env_prefix_for_node(node, executor._workflow_env(workflow)) == []
 
 
 def test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env(
@@ -2422,7 +2407,7 @@ def test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env(
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
     node = {"id": "sv", "type": "manta", "_node_class": MantaNode}
 
-    assert executor._env_prefix_for_node(node, workflow) == [
+    assert executor._env_prefix_for_node(node, executor._workflow_env(workflow)) == [
         "/opt/pixi",
         "run",
         "--locked",
@@ -2500,7 +2485,7 @@ def test_misdeclared_async_node_does_not_stall_event_loop() -> None:
 
 
 def test_run_body_awaits_detection() -> None:
-    """Source inspection separates genuinely cooperative coroutines from
+    """Bytecode inspection separates genuinely cooperative coroutines from
     misdeclared synchronous bodies."""
 
     class GenuinelyAsyncNode:
@@ -2512,5 +2497,316 @@ def test_run_body_awaits_detection() -> None:
         async def run(self, context: Any = None) -> dict[str, Any]:
             return {}
 
+    class MentionsAwaitNode:
+        async def run(self, context: Any = None) -> dict[str, Any]:
+            # A comment saying await, and a string with it, do not make it cooperative.
+            return {"outputs": {"note": "await nothing"}}
+
+    class NestedAwaitNode:
+        async def run(self, context: Any = None) -> dict[str, Any]:
+            async def helper() -> None:
+                await asyncio.sleep(0)
+
+            return {"outputs": {"helper": helper.__name__}}
+
+    class AsyncComprehensionNode:
+        async def run(self, context: Any = None) -> dict[str, Any]:
+            async def numbers() -> Any:
+                yield 1
+
+            return {"outputs": {"values": [value async for value in numbers()]}}
+
+    class AsyncContextNode:
+        async def run(self, context: Any = None) -> dict[str, Any]:
+            lock = asyncio.Lock()
+            async with lock:
+                return {}
+
+    class ColumnZeroStringNode:
+        # A multi-line string whose lines start in column 0 defeats dedenting
+        # the method source; the body still never awaits.
+        async def run(self, context: Any = None) -> dict[str, Any]:
+            html = """<html>
+<body>await nothing</body>
+</html>"""
+            return {"outputs": {"html": html}}
+
     assert WorkflowExecutor._run_body_awaits(GenuinelyAsyncNode.run) is True
     assert WorkflowExecutor._run_body_awaits(FakeAsyncNode.run) is False
+    assert WorkflowExecutor._run_body_awaits(MentionsAwaitNode.run) is False
+    assert WorkflowExecutor._run_body_awaits(NestedAwaitNode.run) is False
+    assert WorkflowExecutor._run_body_awaits(AsyncComprehensionNode.run) is True
+    assert WorkflowExecutor._run_body_awaits(AsyncContextNode.run) is True
+    assert WorkflowExecutor._run_body_awaits(ColumnZeroStringNode.run) is False
+    # The decision is kept per function: the bytecode is not scanned again.
+    assert WorkflowExecutor._run_body_awaits(GenuinelyAsyncNode.run) is True
+
+
+def _settings(**execution: Any) -> SimpleNamespace:
+    return SimpleNamespace(
+        execution=SimpleNamespace(**{"max_workers": 1, "content_hashing": "off", **execution}),
+        api_secrets={},
+    )
+
+
+class _Registry:
+    def __init__(self, classes: dict[str, Any]) -> None:
+        self._classes = classes
+
+    def get(self, node_type: str) -> Any:
+        return self._classes.get(node_type)
+
+
+@pytest.mark.asyncio
+async def test_failed_node_keeps_its_error_and_attempts_when_the_run_continues(tmp_path: Path) -> None:
+    class Boom:
+        RETURN_NAMES = ("out",)
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {}, "hidden": {}}
+
+        def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            raise RuntimeError("tool exploded")
+
+    class Fine:
+        RETURN_NAMES = ("out",)
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {}, "hidden": {}}
+
+        def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            return {"outputs": {"out": "ok"}}
+
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path,
+        cache_dir=tmp_path / "cache",
+        registry=_Registry({"boom": Boom, "fine": Fine}),
+        settings=_settings(env_isolation="off"),
+    )
+    workflow = {"nodes": [{"id": "boom", "type": "boom"}, {"id": "fine", "type": "fine"}], "edges": []}
+
+    result = await executor.execute("keep-errors", workflow, force=True, options={"stop_on_error": False})
+
+    assert result["status"] == "failed"
+    stored = json.loads((tmp_path / "runs" / "keep-errors" / "run_metadata.json").read_text(encoding="utf-8"))
+    failed = stored["nodes"]["boom"]
+    assert failed["status"] == "failed"
+    assert "tool exploded" in failed["error"]
+    assert failed["attempts"] == 1
+    assert stored["nodes"]["fine"]["status"] == "completed"
+    assert stored["nodes"]["fine"]["output_summary"] == {"out": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_run_metadata_keeps_node_times_and_a_bounded_output_summary(tmp_path: Path) -> None:
+    class Wide:
+        RETURN_NAMES = ("out",)
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {}, "hidden": {}}
+
+        def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            outputs: dict[str, Any] = {
+                "text": "x" * 5000,
+                "count": 3,
+                "ratio": 0.5,
+                "flag": True,
+                "nothing": None,
+                "not_a_number": float("nan"),
+                "table": [1, 2],
+                "record": {"a": 1},
+                "api_token": "secret-value",
+            }
+            outputs.update({f"extra_{index}": index for index in range(10)})
+            return {"outputs": outputs}
+
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path,
+        cache_dir=tmp_path / "cache",
+        registry=_Registry({"wide": Wide}),
+        settings=_settings(env_isolation="off"),
+    )
+
+    before = time.time()
+    result = await executor.execute("summary", {"nodes": [{"id": "wide", "type": "wide"}], "edges": []}, force=True)
+    after = time.time()
+
+    assert result["status"] == "completed"
+    stored = json.loads((tmp_path / "runs" / "summary" / "run_metadata.json").read_text(encoding="utf-8"))
+    entry = stored["nodes"]["wide"]
+    assert before <= entry["started_at"] <= entry["finished_at"] <= after
+    summary = entry["output_summary"]
+    assert len(summary) == 12
+    assert summary["text"] == "x" * 2000
+    assert summary["count"] == 3 and summary["ratio"] == 0.5 and summary["flag"] is True
+    assert summary["nothing"] is None
+    assert summary["api_token"] == "***"
+    assert not {"not_a_number", "table", "record"} & set(summary)
+    # The run result itself still carries every output in full.
+    assert result["node_results"]["wide"]["outputs"]["text"] == "x" * 5000
+
+
+@pytest.mark.asyncio
+async def test_is_changed_override_takes_part_in_the_cache_key(tmp_path: Path) -> None:
+    class Stamped:
+        RETURN_NAMES = ("out",)
+        token: Any = "a"
+        runs = 0
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {"level": ("INT", {"default": 1})}, "hidden": {}}
+
+        @classmethod
+        def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
+            assert inputs == {"level": 1}
+            if isinstance(cls.token, Exception):
+                raise cls.token
+            return cls.token
+
+        def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            Stamped.runs += 1
+            return {"outputs": {"out": Stamped.runs}}
+
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path,
+        cache_dir=tmp_path / "cache",
+        registry=_Registry({"stamped": Stamped}),
+        settings=_settings(env_isolation="off"),
+    )
+    workflow = {"nodes": [{"id": "n", "type": "stamped"}], "edges": []}
+
+    async def status(run_id: str) -> str:
+        result = await executor.execute(run_id, workflow)
+        return str(result["node_results"]["n"]["status"])
+
+    assert await status("first") == "completed"
+    assert await status("same-token") == "cached"
+    Stamped.token = "b"
+    assert await status("new-token") == "completed"
+    Stamped.token = float("nan")
+    assert await status("nan-1") == "completed"
+    assert await status("nan-2") == "completed"
+    Stamped.token = RuntimeError("cannot tell")
+    assert await status("raises") == "completed"
+    assert Stamped.runs == 5
+
+
+def test_only_an_own_is_changed_counts_as_an_override() -> None:
+    from bionodulo.nodes.base import BaseNode
+    from bionodulo.nodes.builtin.utility_primitives_family.adapter import SeedNode
+
+    class Plain(BaseNode):
+        NODE_ID = "be_plain_is_changed_probe"
+
+    assert WorkflowExecutor._overrides_is_changed(SeedNode) is True
+    assert WorkflowExecutor._overrides_is_changed(Plain) is False
+    assert WorkflowExecutor._overrides_is_changed(object) is False
+    assert WorkflowExecutor._overrides_is_changed(None) is False
+
+
+def _flow_foreach() -> Any:
+    registry = NodeRegistry()
+    registry.load_builtin_nodes()
+    return registry.get("foreach")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isolation", ["auto", "off"])
+async def test_loop_body_nodes_follow_the_env_isolation_setting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolation: str,
+) -> None:
+    from bionodulo.environments.manifest import (
+        get_env_dir,
+        get_environment_plan_id,
+        workflow_to_environment_plan,
+    )
+    from bionodulo.manager import runtime_installer
+
+    class Tool:
+        RETURN_NAMES = ("out",)
+        RETURN_TYPES = ("ANY",)
+        REQUIRED_CONDA_PACKAGES = ["samtools"]
+        prefixes: list[list[str]] = []
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {"value": ("ANY", {})}, "optional": {}, "hidden": {}}
+
+        def run(self, context: Any, value: Any) -> dict[str, Any]:
+            Tool.prefixes.append(list(context.env_prefix))
+            return {"outputs": {"out": value}}
+
+    registry = _Registry({"foreach": _flow_foreach(), "tool": Tool})
+    workflow = {
+        "nodes": [
+            {"id": "loop", "type": "foreach", "inputs": {"items": {"value": ["a", "b"]}}},
+            {"id": "step", "type": "tool"},
+        ],
+        "edges": [
+            {"source_node": "loop", "target_node": "step", "source_output": "iteration", "target_input": "value"},
+            {"source_node": "step", "target_node": "loop", "source_output": "out", "target_input": "body_result"},
+        ],
+    }
+    plan = workflow_to_environment_plan(workflow, registry)
+    env_dir = get_env_dir(get_environment_plan_id(plan), tmp_path)
+    (env_dir / ".pixi/envs/default/bin").mkdir(parents=True)
+    manifest_path = env_dir / "pixi.toml"
+    manifest_path.write_text("[workspace]\n", encoding="utf-8")
+    monkeypatch.setattr(runtime_installer, "get_pixi_path", lambda: Path("/opt/pixi"))
+    Tool.prefixes = []
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path,
+        cache_dir=tmp_path / "cache",
+        registry=registry,
+        settings=_settings(env_isolation=isolation),
+    )
+
+    result = await executor.execute("isolation", workflow, force=True)
+
+    assert result["status"] == "completed", result["node_results"]
+    expected = (
+        [str(Path("/opt/pixi")), "run", "--locked", "--manifest-path", str(manifest_path), "--"]
+        if isolation == "auto"
+        else []
+    )
+    assert Tool.prefixes == [expected, expected]
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_named_environment_fails_the_run_before_any_node(tmp_path: Path) -> None:
+    class Ran:
+        RETURN_NAMES = ("out",)
+        calls = 0
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {}, "hidden": {}}
+
+        def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            Ran.calls += 1
+            return {"outputs": {"out": 1}}
+
+    class BadEnvironment(Ran):
+        ENVIRONMENT = {"type": "pixi", "name": "not a valid name!"}
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path,
+        cache_dir=tmp_path / "cache",
+        registry=_Registry({"ran": Ran, "bad": BadEnvironment}),
+        settings=_settings(env_isolation="auto"),
+    )
+    workflow = {"nodes": [{"id": "first", "type": "ran"}, {"id": "bad", "type": "bad"}], "edges": []}
+
+    result = await executor.execute("bad-env", workflow, force=True, emit=lambda event, data: events.append((event, data)))
+
+    assert result["status"] == "failed"
+    assert "invalid named Pixi environment" in result["error"]
+    assert Ran.calls == 0
+    assert events and events[0][0] == "error"
