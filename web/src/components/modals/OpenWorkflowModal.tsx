@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Dialog from '../ui/Dialog';
 import Icon from '../ui/Icon';
@@ -27,23 +27,25 @@ type ListState =
 export default function OpenWorkflowModal({ onOpen, onNew, onClose }: OpenWorkflowModalProps) {
   const { t } = useTranslation();
   const [list, setList] = useState<ListState>({ status: 'loading' });
+  // An answer that arrives after the picker closed is dropped.
+  const openRef = useRef(true);
+  useEffect(() => {
+    openRef.current = true;
+    return () => { openRef.current = false; };
+  }, []);
 
-  const load = useCallback((signal: { cancelled: boolean }) => {
+  const load = useCallback(() => {
     setList({ status: 'loading' });
     listCloudWorkflows()
-      .then(items => { if (!signal.cancelled) setList({ status: 'loaded', items }); })
+      .then(items => { if (openRef.current) setList({ status: 'loaded', items }); })
       .catch(err => {
         logError('cloud.workflows.list', err);
         // A failed request is not an empty list: say so, and offer to try again.
-        if (!signal.cancelled) setList({ status: 'failed' });
+        if (openRef.current) setList({ status: 'failed' });
       });
   }, []);
 
-  useEffect(() => {
-    const signal = { cancelled: false };
-    load(signal);
-    return () => { signal.cancelled = true; };
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
 
   return (
     <Dialog
@@ -69,7 +71,7 @@ export default function OpenWorkflowModal({ onOpen, onNew, onClose }: OpenWorkfl
         {list.status === 'failed' && (
           <div role="alert" style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <span style={{ flex: '1 1 200px' }}>{t('openWorkflow.loadFailed')}</span>
-            <button className="btn btn-sm" onClick={() => load({ cancelled: false })}>{t('common.retry')}</button>
+            <button className="btn btn-sm" onClick={load}>{t('common.retry')}</button>
           </div>
         )}
         {list.status === 'loaded' && list.items.length === 0 && (
