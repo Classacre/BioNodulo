@@ -265,6 +265,166 @@ async def test_a_bypassed_node_inside_a_subgraph_exports_what_it_passes_on(tmp_p
     assert _statuses(result) == {"src": "completed", "sub": "completed", "call": "completed"}
 
 
+def _nested_subgraph_workflow(**inner_ui: Any) -> dict[str, Any]:
+    """Like :func:`_subgraph_workflow`, with the trim step one subgraph deeper: sub > inner > t."""
+    workflow = _subgraph_workflow(**inner_ui)
+    sub = workflow["nodes"][1]
+    port = {"innerNodeId": "inner", "type": "FASTQ"}
+    sub["params"] = {
+        "workflow": {"nodes": [_node("inner", "subgraph", sub["params"])], "edges": []},
+        "input_ports": [{"name": "reads", "innerSlot": "reads", **port}],
+        "output_ports": [{"name": "trimmed", "innerSlot": "trimmed", **port}],
+    }
+    return workflow
+
+
+@pytest.mark.asyncio
+async def test_a_muted_node_two_subgraphs_deep_skips_the_consumer_of_the_exported_port(tmp_path: Path) -> None:
+    result, events = await _run(tmp_path, _nested_subgraph_workflow(muted=True))
+
+    # The inner subgraph completed, but with its exported port empty. The outer
+    # subgraph must not hand that on as None.
+    assert result["status"] == "completed"
+    assert Call.calls == []
+    assert Trim.calls == []
+    assert "trimmed" not in result["node_results"]["sub"]["outputs"]
+    assert result["node_results"]["call"] == {
+        "status": "skipped",
+        "reason": "inactive_branch",
+        "upstream": {"source_node": "sub", "source_output": "trimmed"},
+    }
+    warning = result["metadata"]["warnings"][0]
+    assert warning["node_id"] == "sub" and warning["cause"] == "subgraph"
+    assert warning["empty_outputs"] == ["trimmed"] and warning["skipped_nodes"] == ["call"]
+    assert warning["message"] == (
+        'Subgraph "sub" left its output trimmed empty (inner node "inner" left trimmed empty).'
+        " 1 node was skipped because of it: call."
+    )
+    assert ("log", {"run_id": "run", "node_id": "sub", "level": "warn", "message": warning["message"]}) in events
+
+
+@pytest.mark.asyncio
+async def test_the_dry_run_skips_the_consumer_behind_a_muted_node_two_subgraphs_deep(tmp_path: Path) -> None:
+    plan = await _executor(tmp_path).dry_run("plan", _nested_subgraph_workflow(muted=True))
+
+    entries = {entry["node_id"]: entry for entry in plan["nodes"]}
+    assert entries["sub/inner/t"]["status"] == "muted"
+    assert entries["sub/inner"]["inactive_outputs"] == ["trimmed"]
+    assert entries["sub"]["inactive_outputs"] == ["trimmed"]
+    assert entries["call"]["status"] == "skipped"
+    assert entries["call"]["reason"] == "inactive_branch"
+    assert entries["call"]["upstream"] == {"source_node": "sub", "source_output": "trimmed"}
+    assert entries["call"]["command"] is None
+    # Neither fastp (muted) nor bcftools (skipped) is needed.
+    assert plan["requirements"]["executables"] == []
+
+
+@pytest.mark.asyncio
+async def test_two_nested_subgraphs_with_all_inner_nodes_active_still_export_the_value(tmp_path: Path) -> None:
+    workflow = _nested_subgraph_workflow()
+    executor = _executor(tmp_path)
+
+    plan = await executor.dry_run("plan", workflow)
+    result = await executor.execute("run", workflow, force=True)
+
+    assert Call.calls == [{"reads": "sample_R1.fastq", "known_sites": "trimmed(sample_R1.fastq)"}]
+    assert "warnings" not in result["metadata"]
+    assert "inactive_outputs" not in result["node_results"]["sub"]
+    assert not any("status" in entry or "inactive_outputs" in entry for entry in plan["nodes"])
+
+
+def _routed_subgraph_workflow() -> dict[str, Any]:
+    """A subgraph that exports both outputs of an if/else: ``src -> sub(gate) -> call`` on the branch not taken."""
+    gate = {
+        "id": "gate",
+        "type": "if_condition",
+        "inputs": {"condition_mode": {"value": "not_empty"}, "compare_to": {"value": ""}},
+    }
+    port = {"innerNodeId": "gate", "type": "FASTQ"}
+    subgraph = _node(
+        "sub",
+        "subgraph",
+        {
+            "workflow": {"nodes": [gate], "edges": []},
+            "input_ports": [{"name": "reads", "innerSlot": "value", **port}],
+            "output_ports": [
+                {"name": "kept", "innerSlot": "true", **port},
+                {"name": "dropped", "innerSlot": "false", **port},
+            ],
+        },
+    )
+    return {
+        "nodes": [_node("src", "reads"), subgraph, _node("call", "call"), _node("aln", "align")],
+        "edges": [
+            _edge("src", "reads", "sub", "reads"),
+            _edge("src", "reads", "call", "reads"),
+            _edge("sub", "dropped", "call", "known_sites"),
+            _edge("sub", "kept", "aln", "value"),
+        ],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replayed", [False, True], ids=["first run", "inner node from the cache"])
+async def test_a_branch_not_taken_inside_a_subgraph_skips_the_consumer_of_that_port(
+    tmp_path: Path, replayed: bool
+) -> None:
+    executor = _executor(tmp_path)
+    workflow = _routed_subgraph_workflow()
+    if replayed:
+        first = await executor.execute("first", workflow)
+        assert first["status"] == "completed"
+        assert Call.calls == []
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    result = await executor.execute("run", workflow, emit=lambda event, data: events.append((event, data)))
+
+    assert result["status"] == "completed"
+    # A replayed if/else must still say which branch it did not take.
+    inner_hits = [data["node_id"] for event, data in events if event == "node_cache_hit" and data.get("subgraph_path")]
+    assert inner_hits == (["gate"] if replayed else [])
+    # Only the consumer of the branch that was taken has run; the other one
+    # did not run with None in place of the connection.
+    assert Call.calls == []
+    assert Align.calls == [("aln", "sample_R1.fastq", DEFAULT_REFERENCE)]
+    assert result["node_results"]["aln"]["status"] == ("cached" if replayed else "completed")
+    assert result["node_results"]["sub"]["outputs"]["kept"] == "sample_R1.fastq"
+    assert "dropped" not in result["node_results"]["sub"]["outputs"]
+    assert result["node_results"]["sub"]["inactive_outputs"] == ["dropped"]
+    assert result["node_results"]["call"] == {
+        "status": "skipped",
+        "reason": "inactive_branch",
+        "upstream": {"source_node": "sub", "source_output": "dropped"},
+    }
+    warning = result["metadata"]["warnings"][0]
+    assert warning["message"] == (
+        'Subgraph "sub" left its output dropped empty (inner node "gate" left false empty).'
+        " 1 node was skipped because of it: call."
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_merge_behind_a_subgraph_runs_on_the_branch_that_was_taken(tmp_path: Path) -> None:
+    workflow = _routed_subgraph_workflow()
+    workflow["nodes"] = [node for node in workflow["nodes"] if node["id"] not in ("call", "aln")]
+    workflow["nodes"].append({"id": "join", "type": "merge", "inputs": {"strategy": {"value": "first_valid"}}})
+    workflow["edges"] = [
+        _edge("src", "reads", "sub", "reads"),
+        _edge("sub", "dropped", "join", "input_0"),
+        _edge("sub", "kept", "join", "input_1"),
+    ]
+
+    result, _events = await _run(tmp_path, workflow)
+
+    # Merge is the one consumer that accepts an input that carries nothing.
+    assert _statuses(result) == {"src": "completed", "sub": "completed", "join": "completed"}
+    assert result["node_results"]["join"]["outputs"] == {"merged": "sample_R1.fastq", "received_count": 1}
+    # The empty port is still named, with nothing skipped because of it.
+    assert [(warning["message"], warning["skipped_nodes"]) for warning in result["metadata"]["warnings"]] == [
+        ('Subgraph "sub" left its output dropped empty (inner node "gate" left false empty).', [])
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Inside loop and try/catch bodies
 # ---------------------------------------------------------------------------
@@ -498,6 +658,7 @@ DRY_RUN_WORKFLOWS: dict[str, dict[str, Any]] = {
         ],
     },
     "muted inside a subgraph": _subgraph_workflow(muted=True),
+    "muted two subgraphs deep": _nested_subgraph_workflow(muted=True),
     "loop whose body gets no input": _body_workflow("foreach", provider_is_source=False, muted=True),
     "try whose body gets no input": _body_workflow("try_catch", provider_is_source=True, bypassed=True),
 }

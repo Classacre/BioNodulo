@@ -70,6 +70,13 @@ try/catch bodies; a loop or try/catch node whose body could never return a
 result is skipped as well. A node class that sets `ALLOW_INACTIVE_INPUTS`
 (Merge) is the exception: it runs on the inputs that did arrive.
 
+A subgraph's exported port carries nothing when the inner node behind it did
+not run, or ran and left that output empty: a branch an inner if/else did not
+take, or the empty port of a subgraph nested inside it, at any depth. A node
+that ran and left outputs empty lists them under `inactive_outputs` in its
+result, and the dry run does the same in its plan entry; the subgraph around
+it reads them there.
+
 The run still ends `completed`, so it says what happened: each skipped node
 carries its reason, and the run log and `run_metadata.json` (`warnings`) hold
 one line per muted or bypassed node that names the outputs it left empty and

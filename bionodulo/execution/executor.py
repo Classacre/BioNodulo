@@ -884,7 +884,13 @@ class WorkflowExecutor:
 
             The metadata entry also keeps the node's times and a bounded summary
             of its scalar outputs, so both survive pruning of the run history.
+            The result of a node that ran and left outputs without a value (a
+            branch not taken, a subgraph's empty port) lists them under
+            ``inactive_outputs``: a subgraph around this run reads them there.
             """
+            inactive = node_inactive_outputs.get(node_id)
+            if inactive:
+                result["inactive_outputs"] = sorted(inactive)
             node_results[node_id] = result
             entry: dict[str, Any] = {
                 "type": nodes.get(node_id, {}).get("type", "unknown"),
@@ -1813,6 +1819,7 @@ class WorkflowExecutor:
                     plan_entry["inner_error"] = inner_preview["error"]
                 if inner_preview["inactive_outputs"]:
                     node_inactive_outputs[node_id] = inner_preview["inactive_outputs"]
+                    plan_entry["inactive_outputs"] = sorted(inner_preview["inactive_outputs"])
                 plan_nodes.extend(inner_preview["nodes"])
                 executables.update(inner_preview["executables"])
                 gpu_nodes.extend(inner_preview["gpu_nodes"])
@@ -1890,6 +1897,9 @@ class WorkflowExecutor:
 
         # An exported port whose inner node will not run, or will pass nothing
         # to that slot, carries nothing in the run; plan its consumers the same.
+        # An inner node that will run names the outputs it will leave empty
+        # itself: a nested subgraph does, for the ports its own inner nodes
+        # leave empty, so the rule holds at any depth.
         inner_entries = {
             entry.get("node_id"): entry for entry in preview.get("nodes", []) if isinstance(entry, dict)
         }
@@ -1897,8 +1907,13 @@ class WorkflowExecutor:
         for port in self._subgraph_ports(params.get("output_ports")):
             inner_entry = inner_entries.get(port["inner_node_id"], {})
             inner_status = inner_entry.get("status")
-            if inner_status in ("muted", "skipped") or (
-                inner_status == "bypassed" and port["inner_slot"] not in (inner_entry.get("planned_outputs") or {})
+            if (
+                inner_status in ("muted", "skipped")
+                or port["inner_slot"] in (inner_entry.get("inactive_outputs") or ())
+                or (
+                    inner_status == "bypassed"
+                    and port["inner_slot"] not in (inner_entry.get("planned_outputs") or {})
+                )
             ):
                 inactive_outputs.add(port["name"])
 
@@ -4402,7 +4417,16 @@ class WorkflowExecutor:
             node_result = inner_node_results.get(port["inner_node_id"], {})
             port_outputs = node_result.get("outputs", {}) if isinstance(node_result, dict) else {}
             producer_status = str(node_result.get("status", "")) if isinstance(node_result, dict) else ""
-            if port["inner_slot"] in port_outputs:
+            left_empty = (node_result.get("inactive_outputs") or ()) if isinstance(node_result, dict) else ()
+            if port["inner_slot"] in left_empty:
+                # The inner node ran but left this slot without a value: a
+                # branch it did not take, or a nested subgraph whose own inner
+                # node did not fill the port. Whatever the slot holds (None, or
+                # nothing at all) is not a result to hand on.
+                empty_outputs[port["name"]] = (
+                    f'inner node "{port["inner_node_id"]}" left {port["inner_slot"]} empty'
+                )
+            elif port["inner_slot"] in port_outputs:
                 outputs[port["name"]] = port_outputs[port["inner_slot"]]
             elif "default" not in port_outputs and producer_status in ("muted", "bypassed", "skipped"):
                 # The inner node did not run or passed nothing to this slot:
