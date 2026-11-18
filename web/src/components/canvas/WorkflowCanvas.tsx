@@ -8,7 +8,7 @@
 // widgets, collab cursors/comments) was deleted — this file is intentionally
 // small so there is far less bespoke canvas code to maintain.
 import {
-  useEffect, useRef, useCallback, useMemo, useReducer, useState, forwardRef, useImperativeHandle, lazy, Suspense,
+  useEffect, useLayoutEffect, useRef, useCallback, useMemo, useReducer, useState, forwardRef, useImperativeHandle, lazy, Suspense,
 } from 'react';
 import {
   ReactFlow,
@@ -64,6 +64,7 @@ import { promptDialog } from '../ui';
 import { logError } from '../../state/logging';
 import { getResolvedPaletteMode } from '../../state/palettes';
 import { selectedNodeIdAtom } from '../../state/uiAtoms';
+import { canvasChromeAtom } from '../../state/layoutAtoms';
 import {
   subgraphNavAtom, enterSubgraphAtom, jumpToDepthAtom,
   navStackFor, cacheViewport, readCachedViewport,
@@ -463,6 +464,14 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const closeLogs = useCallback(() => setLogsNodeId(null), [setLogsNodeId]);
   const [menu, setMenu] = useState<{ kind: 'node' | 'pane' | 'edge'; x: number; y: number; nodeId?: string; edgeId?: string; flow: { x: number; y: number } } | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  // The bottom console keeps the zoom controls and the minimap in view above
+  // it; it measures the ones registered here, as they come and go.
+  const setCanvasChrome = useSetAtom(canvasChromeAtom);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    setCanvasChrome(host ? Array.from(host.querySelectorAll<HTMLElement>('.react-flow__controls, .react-flow__minimap')) : []);
+  }, [setCanvasChrome, showControls, showMinimap]);
+  useLayoutEffect(() => () => setCanvasChrome([]), [setCanvasChrome]);
   // Space is React Flow's pan key, but a drag that starts on a node or an edge
   // still moves or selects it. While Space is held the graph ignores the
   // pointer (see .is-space-panning), so the drag reaches the pane and pans from

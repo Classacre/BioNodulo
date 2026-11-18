@@ -1,6 +1,6 @@
 import { createStore } from 'jotai';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { focusModeAtom, migrateLegacyFocusMode } from '../state/uiAtoms';
+import { focusModeAtom, migrateLegacyFocusMode } from '../state/layoutAtoms';
 
 describe('focus mode storage', () => {
   beforeEach(() => {

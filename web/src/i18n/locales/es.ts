@@ -649,6 +649,7 @@ const es = {
     settings: 'Ajustes',
     helpWiki: 'Ayuda y wiki',
     console: 'Consola',
+    morePanels: 'Más paneles',
     dockLeftDropzone: 'Acoplar a la izquierda',
     dockRightDropzone: 'Acoplar a la derecha',
     dockToLeftSide: 'Acoplar al lado izquierdo',

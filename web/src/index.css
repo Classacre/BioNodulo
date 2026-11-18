@@ -813,6 +813,13 @@ body {
 .rail-btn:hover { background: var(--surface-2); color: var(--text); }
 .rail-btn.active { background: var(--accent-light); color: var(--accent-dark); }
 .rail-sep { width: 28px; height: 1px; background: var(--border); margin: 4px 0; }
+.rail-badge {
+  position: absolute; top: 2px; right: 2px;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--accent); color: var(--surface);
+  font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+  pointer-events: none;
+}
 
 /* Rail Panel */
 .rail-panel {

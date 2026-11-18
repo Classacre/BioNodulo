@@ -6,28 +6,24 @@ import Icon from '../ui/Icon';
 import { Menu, type MenuItem } from '../ui/Menu';
 import { CommandButton } from '../../commands/CommandButton';
 import { useCommand } from '../../commands/useCommand';
+import { openPanel } from '../../features/layout/layoutActions';
+import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { batchCountAtom, isRunningAtom } from '../../state/runAtoms';
-import { openModal } from '../../features/modals/modalRegistry';
-
-export type QueueMode = 'manual' | 'change' | 'instant';
+import { queuedRunCountAtom } from '../../state/runs';
+import type { QueueMode } from '../../types';
 
 function withShortcut(label: string, binding?: string | null): string {
   return binding ? `${label} (${binding})` : label;
 }
 
-interface TopBarProps {
-  onOpenAI?: () => void;
+export interface TopBarProps {
   validationValid: boolean;
   validationErrors: string[];
-  /** Disable Run (e.g. a read-only collaboration viewer). */
-  runDisabled?: boolean;
-  queueCount: number;
   queueMode?: QueueMode;
   onQueueModeChange?: (mode: QueueMode) => void;
   dryRunPreview?: boolean;
   onDryRunPreviewChange?: (enabled: boolean) => void;
   resumeCheckpointLabel?: string | null;
-  onOpenRuntimeArtifacts?: () => void;
   onResumeCheckpointClear?: () => void;
   /**
    * Local mode only: submit the current workflow to BioNodulo Cloud instead of
@@ -35,12 +31,6 @@ interface TopBarProps {
    * sign-in. Undefined hides the option.
    */
   onRunOnCloud?: () => void;
-  /**
-   * Cloud editor mode. Hides the run-options dropdown (dry-run preview, resume
-   * checkpoint, local queue mode, batch sheet) — all of which are local-host
-   * execution concepts. Cloud runs go straight to AWS Batch.
-   */
-  editorMode?: boolean;
   onHostFullscreen?: () => void;
   /**
    * When defined, rendered to the right of the validation badge — usually the
@@ -48,17 +38,23 @@ interface TopBarProps {
    * pass `null` so nothing is rendered (instead of a hollow placeholder).
    */
   collabControls?: ReactNode;
-  /**
-   * Cloud-launch account snapshot. When set, the top bar shows the logged-in
-   * user + a credits indicator linking to billing. Null in local/self-host.
-   */
-  cloudAccount?: {
-    userName: string;
-    userEmail: string;
-    plan: string | null;
-    creditsRemaining: number | null;
-    accountUrl: string | null;
-  } | null;
+}
+
+/**
+ * The signed-in cloud user and their credits, linking to billing. Shown only
+ * where the cloud injects the user (cloud mode); null in local and self-hosted
+ * editors.
+ */
+function useCloudAccount() {
+  const config = useAtomValue(cloudConfigAtom);
+  const account = useAtomValue(cloudAccountAtom);
+  if (!config?.cloudMode || !config.user?.id) return null;
+  return {
+    userName: config.user.name ?? '',
+    userEmail: config.user.email ?? '',
+    creditsRemaining: account?.credits.remaining ?? config.credits?.remaining ?? null,
+    accountUrl: config.accountUrl,
+  };
 }
 
 function BrandMark() {
@@ -80,21 +76,24 @@ const QUEUE_MODE_KEYS: Record<QueueMode, string> = {
 };
 
 export default function TopBar({
-  validationValid, validationErrors, runDisabled = false,
-  queueCount,
+  validationValid, validationErrors,
   queueMode = 'manual', onQueueModeChange,
   dryRunPreview = false, onDryRunPreviewChange,
-  resumeCheckpointLabel = null, onOpenRuntimeArtifacts, onResumeCheckpointClear,
-  onRunOnCloud, collabControls, cloudAccount = null,
-  editorMode = false, onHostFullscreen, onOpenAI,
+  resumeCheckpointLabel = null, onResumeCheckpointClear,
+  onRunOnCloud, collabControls, onHostFullscreen,
 }: TopBarProps) {
   const isRunning = useAtomValue(isRunningAtom);
+  const queueCount = useAtomValue(queuedRunCountAtom);
+  // The cloud editor has no local queue: dry-run previews, resume checkpoints
+  // and the queue mode are host-only and leave the run menu.
+  const editorMode = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
+  const cloudAccount = useCloudAccount();
   const [batchCount, setBatchCount] = useAtom(batchCountAtom);
   const { t } = useTranslation();
   const runCommand = useCommand('workflow.run');
   const runShortcut = runCommand.shortcut;
-  const exportShortcut = useCommand('workflow.export').shortcut;
-  const aiShortcut = useCommand('ai.open').shortcut;
+  const exportCommand = useCommand('workflow.export');
+  const aiCommand = useCommand('ai.open');
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
 
   // Split-button menu next to Run: batch count, preview and checkpoint
@@ -187,8 +186,8 @@ export default function TopBar({
         key: 'choose-checkpoint',
         icon: 'template',
         label: t('topbar.chooseCheckpoint'),
-        disabled: isRunning || !onOpenRuntimeArtifacts,
-        onClick: onOpenRuntimeArtifacts,
+        disabled: isRunning,
+        onClick: () => openPanel('runtimeArtifacts'),
       },
       ...(resumeCheckpointLabel ? [{
         key: 'clear-checkpoint',
@@ -275,7 +274,7 @@ export default function TopBar({
           <button
             className="btn btn-primary btn-sm run-split-main"
             onClick={() => { void runCommand.run(); }}
-            disabled={isRunning || runDisabled}
+            disabled={!runCommand.enabled}
             title={withShortcut(isRunning ? t('topbar.running') : t('topbar.runWorkflow'), runShortcut)}
             aria-label={withShortcut(isRunning ? t('topbar.running') : t('topbar.runWorkflow'), runShortcut)}
           >
@@ -318,17 +317,17 @@ export default function TopBar({
             visually match its action (out-of-app). */}
         <button
           className="btn btn-sm"
-          onClick={() => openModal('export')}
-          title={withShortcut(t('topbar.exportWorkflow'), exportShortcut)}
-          aria-label={withShortcut(t('topbar.exportWorkflow'), exportShortcut)}
+          onClick={() => { void exportCommand.run(); }}
+          title={withShortcut(t('topbar.exportWorkflow'), exportCommand.shortcut)}
+          aria-label={withShortcut(t('topbar.exportWorkflow'), exportCommand.shortcut)}
         >
           <Icon name="import" size={14} />
         </button>
         <button
           className="btn btn-ai btn-sm"
-          onClick={() => onOpenAI ? onOpenAI() : openModal('ai')}
-          title={withShortcut(t('topbar.aiAssistant'), aiShortcut)}
-          aria-label={withShortcut(t('topbar.openAiAssistant'), aiShortcut)}
+          onClick={() => { void aiCommand.run(); }}
+          title={withShortcut(t('topbar.aiAssistant'), aiCommand.shortcut)}
+          aria-label={withShortcut(t('topbar.openAiAssistant'), aiCommand.shortcut)}
         >
           <Icon name="wand" size={14} />
         </button>

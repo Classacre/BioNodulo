@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect, useMemo, useCallback, useLayoutEffect } from 'react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import { canvasChromeAtom, consoleElementAtom } from '../../state/layoutAtoms';
 import { logIndexAtom, logSeqAtom } from '../../state/logs';
 import { useRuns } from '../../state/runs';
 import { consoleChromeFits } from '../../utils/panelLayout';
@@ -77,9 +78,23 @@ export default function BottomConsole({
   const [consoleHeight, setConsoleHeight] = useState<number>(storedHeight);
   const consoleRef = useRef<HTMLDivElement>(null);
 
+  // Panels the console hides hand their focus to it.
+  const setConsoleElement = useSetAtom(consoleElementAtom);
+  useLayoutEffect(() => {
+    const element = consoleRef.current;
+    setConsoleElement(element);
+    return () => setConsoleElement(current => (current === element ? null : current));
+  }, [setConsoleElement]);
+
   // The measured height goes to --console-height on the shell, which keeps the
   // canvas controls above the console, without a render of the shell. Only a
-  // change of "do the controls still fit" is reported up.
+  // change of "do the controls still fit" is reported up. The controls are the
+  // ones the canvas has registered, which change while the console is open
+  // (the minimap switched on or off).
+  const chromeElements = useAtomValue(canvasChromeAtom);
+  const chromeRef = useRef(chromeElements);
+  const observerRef = useRef<ResizeObserver | null>(null);
+  const measureRef = useRef<() => void>(() => undefined);
   const canvasHeightRef = useRef(canvasHeight);
   const onChromeFitsRef = useRef(onChromeFitsChange);
   const measured = useRef({ console: 0, chrome: 0 });
@@ -96,28 +111,40 @@ export default function BottomConsole({
     const element = consoleRef.current;
     if (!element) return;
     const shell = element.closest<HTMLElement>('.app-shell');
-    const chrome = element.closest('.main-canvas')?.querySelectorAll<HTMLElement>('.react-flow__controls, .react-flow__minimap');
     const measure = () => {
       const height = element.getBoundingClientRect().height;
       if (Number.isFinite(height)) {
         measured.current.console = Math.max(0, height);
         shell?.style.setProperty('--console-height', `${measured.current.console}px`);
       }
-      const heights = [...(chrome ?? [])].map(item => item.getBoundingClientRect().height).filter(Number.isFinite);
+      const heights = chromeRef.current.map(item => item.getBoundingClientRect().height).filter(Number.isFinite);
       measured.current.chrome = Math.max(0, ...heights);
       reportFits();
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    chrome?.forEach(item => observer.observe(item));
+    chromeRef.current.forEach(item => observer.observe(item));
+    observerRef.current = observer;
+    measureRef.current = measure;
     return () => {
       observer.disconnect();
+      observerRef.current = null;
+      measureRef.current = () => undefined;
       shell?.style.setProperty('--console-height', '0px');
       reportedFits.current = null;
       onChromeFitsRef.current?.(true);
     };
   }, [reportFits]);
+  useLayoutEffect(() => {
+    const previous = chromeRef.current;
+    if (previous === chromeElements) return;
+    const observer = observerRef.current;
+    previous.filter(item => !chromeElements.includes(item)).forEach(item => observer?.unobserve(item));
+    chromeElements.filter(item => !previous.includes(item)).forEach(item => observer?.observe(item));
+    chromeRef.current = chromeElements;
+    measureRef.current();
+  }, [chromeElements]);
   useLayoutEffect(() => {
     onChromeFitsRef.current = onChromeFitsChange;
     canvasHeightRef.current = canvasHeight;
