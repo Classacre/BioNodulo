@@ -186,15 +186,19 @@ hash of its first, middle and last MiB (`fast`, the default) or of all its
 bytes (`strong`).
 
 A folder is keyed by a sorted manifest: the relative name and size of each
-file and the name of each sub-folder, the first 20,000 entries listed and the
-number of entries counted up to 200,000. In `fast` mode the first 1,000 files of
+file, the first 20,000 files listed and the number of files counted, with the
+walk stopping after 200,000 entries. A sub-folder counts only through the
+files in it, so a folder that differs from another only by an empty
+sub-folder has the same key: a checkpoint in object storage holds files only,
+and a folder restored from it after a spot reclaim comes back without its
+empty sub-folders. In `fast` mode the first 1,000 files of
 the walk are also sampled like a single file, within 32 MiB of reads; in
 `strong` mode every listed file is hashed whole. Modification times are not
 used, so a folder downloaded again with the same bytes (a cloud run retried
 after its machine was reclaimed) keeps its key and the finished steps are
 cached. In `fast` mode a change that keeps a file's size is not seen when it
 lies outside the sampled blocks or in a file past the sampling budget, and
-nothing past the first 20,000 entries is seen but their number. Measured on
+nothing past the first 20,000 files is seen but their number. Measured on
 Windows 11 with on-access scanning, warm: about 0.3 s for 20,000 small files
 and under 50 ms for five 2 GB files.
 

@@ -156,30 +156,34 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     most ``DIRECTORY_SAMPLED_FILES`` of them and ``DIRECTORY_SAMPLED_BYTES``
     of sampled reads (up to 3 MiB a file); a file that does not fit is listed
     by name and size only. In ``"strong"`` mode every listed regular file adds
-    the SHA-256 of all its bytes. A sub-directory adds its relative path and
-    is walked in turn; a link to a directory is recorded and not followed.
-    Hidden entries count like any other, as a hidden file given as an input
-    does.
+    the SHA-256 of all its bytes. A sub-directory is walked in turn and adds
+    nothing of its own: it counts only through the files in it, so an empty
+    one is not seen. A checkpoint in object storage holds files only, and a
+    folder restored from it after a spot reclaim comes back without its empty
+    sub-directories; it keeps its fingerprint all the same. A link to a
+    directory is listed like a file and not followed. Hidden entries count
+    like any other, as a hidden file given as an input does.
 
     Modification times are not part of it: a folder downloaded again with the
     same bytes (a cloud run retried after its machine was reclaimed restores
     its inputs and its checkpoint that way) keeps its fingerprint, wherever it
     is mounted. An addition, removal, rename or change of size among the
-    listed entries changes it, and so does a change inside a sampled block of
+    listed files changes it, and so does a change inside a sampled block of
     a sampled file. In fast mode a change that keeps the size is not seen when
     it lies outside the sampled blocks or in a file the budgets left out.
 
-    Only the first ``DIRECTORY_MANIFEST_MAX_ENTRIES`` entries of the walk are
-    listed. The number of entries, counted up to ``DIRECTORY_COUNT_CEILING``,
-    is always part of the fingerprint.
+    Only the first ``DIRECTORY_MANIFEST_MAX_ENTRIES`` files of the walk are
+    listed. The number of files is always part of the fingerprint; the walk
+    stops after ``DIRECTORY_COUNT_CEILING`` entries, directories included.
     """
     digest = hashlib.sha256()
     listed = 0
     counted = 0
+    walked = 0
     sampled_files = 0
     sampled_bytes = 0
     pending = [("", path)]
-    while pending and counted < DIRECTORY_COUNT_CEILING:
+    while pending and walked < DIRECTORY_COUNT_CEILING:
         relative, directory = pending.pop()
         try:
             with os.scandir(directory) as scan:
@@ -189,9 +193,9 @@ def _fingerprint_directory(path: str, mode: str) -> str:
             continue
         children: list[tuple[str, str]] = []
         for entry in entries:
-            if counted >= DIRECTORY_COUNT_CEILING:
+            if walked >= DIRECTORY_COUNT_CEILING:
                 break
-            counted += 1
+            walked += 1
             name = f"{relative}/{entry.name}" if relative else entry.name
             try:
                 is_directory = entry.is_dir(follow_symlinks=False)
@@ -199,35 +203,34 @@ def _fingerprint_directory(path: str, mode: str) -> str:
                 is_directory = False
             if is_directory:
                 children.append((name, entry.path))
+                continue
+            counted += 1
             if listed >= DIRECTORY_MANIFEST_MAX_ENTRIES:
                 continue
             listed += 1
-            if is_directory:
-                line = f"dir {name}"
-            else:
-                try:
-                    status = entry.stat()
-                    size = status.st_size
-                    line = f"file {name} {size}"
-                    # Only a regular file is read: a pipe or a device would
-                    # block the walk or never end.
-                    if stat.S_ISREG(status.st_mode):
-                        if mode == "strong":
-                            line += f" {_sha256_file(entry.path)}"
-                        else:
-                            cost = min(size, 3 * _SAMPLE_BLOCK)
-                            if (
-                                sampled_files < DIRECTORY_SAMPLED_FILES
-                                and sampled_bytes + cost <= DIRECTORY_SAMPLED_BYTES
-                            ):
-                                sampled_files += 1
-                                sampled_bytes += cost
-                                line += f" {_sampled_digest(entry.path, size)}"
-                except OSError:
-                    line = f"unreadable {name}"
+            try:
+                status = entry.stat()
+                size = status.st_size
+                line = f"file {name} {size}"
+                # Only a regular file is read: a pipe or a device would
+                # block the walk or never end.
+                if stat.S_ISREG(status.st_mode):
+                    if mode == "strong":
+                        line += f" {_sha256_file(entry.path)}"
+                    else:
+                        cost = min(size, 3 * _SAMPLE_BLOCK)
+                        if (
+                            sampled_files < DIRECTORY_SAMPLED_FILES
+                            and sampled_bytes + cost <= DIRECTORY_SAMPLED_BYTES
+                        ):
+                            sampled_files += 1
+                            sampled_bytes += cost
+                            line += f" {_sampled_digest(entry.path, size)}"
+            except OSError:
+                line = f"unreadable {name}"
             digest.update(line.encode("utf-8", "surrogateescape") + b"\n")
         pending.extend(reversed(children))
-    total = f"{counted}+" if counted >= DIRECTORY_COUNT_CEILING else str(counted)
+    total = f"{counted}+" if walked >= DIRECTORY_COUNT_CEILING else str(counted)
     digest.update(f"entries {total}".encode("utf-8"))
     return f"dir:{digest.hexdigest()[:24]}"
 

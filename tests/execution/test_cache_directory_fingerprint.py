@@ -55,7 +55,7 @@ def test_a_directory_input_gets_a_fingerprint_that_an_untouched_directory_keeps(
 
 @pytest.mark.parametrize(
     "change",
-    ["rewrite", "grow", "add", "add_nested", "remove", "rename", "add_empty_folder", "hidden"],
+    ["rewrite", "grow", "add", "add_nested", "remove", "rename", "add_folder_with_a_file", "hidden"],
 )
 def test_any_change_inside_the_directory_changes_the_fingerprint(database: Path, change: str) -> None:
     before = _fingerprint(database)
@@ -77,8 +77,10 @@ def test_any_change_inside_the_directory_changes_the_fingerprint(database: Path,
         (database / "opts.k2d").unlink()
     elif change == "rename":
         (database / "opts.k2d").rename(database / "options.k2d")
-    elif change == "add_empty_folder":
+    elif change == "add_folder_with_a_file":
+        # An empty folder alone is not seen (a restore from storage drops it).
         (database / "library").mkdir()
+        (database / "library" / "added.fna").write_text(">s\nACGT\n", encoding="utf-8")
     elif change == "hidden":
         (database / ".hidden_marker").write_text("rebuilt twice", encoding="utf-8")
 
