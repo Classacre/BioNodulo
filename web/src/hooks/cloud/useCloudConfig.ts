@@ -14,7 +14,7 @@ import { getUserColor } from '../../collab';
 import { setAuthUser } from '../../collab/authStorage';
 import { configureWebsiteApi, getCurrentUser } from '../../api/website';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
-import { setSettingsEditorMode } from '../settings/useSettings';
+import { setSettingsEditorMode } from '../../settings/store';
 import { initDesktopOAuth } from './desktopOAuth';
 import { logError } from '../../state/logging';
 import type { ClerkIdentitySync } from './useClerkAuth';

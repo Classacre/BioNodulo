@@ -11,6 +11,7 @@ import ImageLightbox from './ImageLightbox';
 import HtmlPreviewModal from './HtmlPreviewModal';
 import CloudOutputPreviewModal from './CloudOutputPreviewModal';
 import GettingStartedModal from './GettingStartedModal';
+import { setSetting } from '../../settings/store';
 import {
   ShareDialog,
   CommentsPanel,
@@ -71,7 +72,6 @@ export interface ModalWorkflowContext {
   collabInviteToken: string | null;
   collabShareLink: string;
   onCreateCollabSession: () => Promise<void>;
-  set: (key: string, value: unknown) => void;
   handleImport: (wf: Workflow) => void;
   handleApplyWorkflow: (wf: Workflow) => void;
   handleBatchSheetSubmit: (runs: SampleSheetRun[]) => void;
@@ -120,7 +120,6 @@ export function Modals({ ctx }: { ctx: ModalWorkflowContext }) {
     collabInviteToken,
     collabShareLink,
     onCreateCollabSession,
-    set,
     handleImport,
     handleApplyWorkflow,
     handleBatchSheetSubmit,
@@ -259,7 +258,7 @@ export function Modals({ ctx }: { ctx: ModalWorkflowContext }) {
       {showGettingStarted && (
         <GettingStartedModal
           onClose={() => {
-            set('bionodulo.getting_started.dismissed', true);
+            setSetting('bionodulo.getting_started.dismissed', true);
             setShowGettingStarted(false);
           }}
           onOpenRecent={async (entry) => {

@@ -58,7 +58,7 @@ import {
 } from './canvasModel';
 import { NODE_HEADER_H, isInteractiveWidgetSpec, isInlineFileValueSpec, getPromotableParamKeys } from '../../utils/nodeLayout';
 import { dagreLayout } from '../../utils/dagreLayout';
-import { useSettings } from '../../hooks/settings';
+import { setSetting, useSetting } from '../../settings/store';
 import { useCommand } from '../../commands/useCommand';
 import { promptDialog } from '../ui';
 import { logError } from '../../state/logging';
@@ -333,31 +333,37 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const canRunNodes = useCommand('workflow.runSelected').visible;
 
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
-  const { getBool, getNumber, getString, set } = useSettings();
-  const showGrid = getBool('bionodulo.canvas.showGrid', true);
-  const gridSize = Math.min(200, Math.max(4, getNumber('bionodulo.canvas.gridSize', 20)));
-  const showDebugOverlay = getBool('bionodulo.canvas.debugOverlay', false);
-  const showComments = getBool('bionodulo.canvas.showComments', true);
-  const showControls = getBool('bionodulo.canvas.showControls', true);
-  // Appearance settings (see SettingsPanel → Canvas appearance).
-  const edgeType = getString('bionodulo.canvas.edgeType', 'bezier');            // bezier|smoothstep|step|straight
-  const edgeAnimated = getBool('bionodulo.canvas.edgeAnimated', false);
-  const edgeWidth = Math.min(8, Math.max(1, getNumber('bionodulo.canvas.edgeWidth', 2)));
-  const edgeArrows = getBool('bionodulo.canvas.edgeArrows', false);
+  // Each setting is its own subscription, so changing an unrelated setting
+  // does not re-render the canvas. Defaults and allowed values are in
+  // settings/schema.ts; the clamps guard values written by older versions.
+  const [showGrid] = useSetting('bionodulo.canvas.showGrid');
+  const [rawGridSize] = useSetting('bionodulo.canvas.gridSize');
+  const gridSize = Math.min(200, Math.max(4, rawGridSize));
+  const [showDebugOverlay] = useSetting('bionodulo.canvas.debugOverlay');
+  const [showComments] = useSetting('bionodulo.canvas.showComments');
+  const [showControls] = useSetting('bionodulo.canvas.showControls');
+  const [edgeType] = useSetting('bionodulo.canvas.edgeType');
+  const [edgeAnimated] = useSetting('bionodulo.canvas.edgeAnimated');
+  const [rawEdgeWidth] = useSetting('bionodulo.canvas.edgeWidth');
+  const edgeWidth = Math.min(8, Math.max(1, rawEdgeWidth));
+  const [edgeArrows] = useSetting('bionodulo.canvas.edgeArrows');
   // Let users drag an edge endpoint off its port; dropping on empty canvas
   // deletes it. On by default.
-  const edgeReconnectable = getBool('bionodulo.canvas.edgeReconnectable', true);
-  const defaultNodeShape = getString('bionodulo.canvas.nodeShape', 'round');     // round|box|card
-  const nodeRadius = Math.min(24, Math.max(0, getNumber('bionodulo.canvas.nodeRadius', 8)));
-  const nodeShadow = getBool('bionodulo.canvas.nodeShadow', true);
-  const connectionRadius = Math.min(80, Math.max(8, getNumber('bionodulo.canvas.connectionRadius', 28)));
-  const bgPatternSetting = getString('bionodulo.canvas.backgroundPattern', 'auto'); // auto|dots|lines|cross|none
-  const panOnScroll = getBool('bionodulo.canvas.panOnScroll', true);
-  const zoomOnDoubleClick = getBool('bionodulo.canvas.zoomOnDoubleClick', false);
-  const nodeFontSize = Math.min(18, Math.max(9, getNumber('bionodulo.canvas.nodeFontSize', 12)));
+  const [edgeReconnectable] = useSetting('bionodulo.canvas.edgeReconnectable');
+  const [defaultNodeShape] = useSetting('bionodulo.canvas.nodeShape');
+  const [rawNodeRadius] = useSetting('bionodulo.canvas.nodeRadius');
+  const nodeRadius = Math.min(24, Math.max(0, rawNodeRadius));
+  const [nodeShadow] = useSetting('bionodulo.canvas.nodeShadow');
+  const [rawConnectionRadius] = useSetting('bionodulo.canvas.connectionRadius');
+  const connectionRadius = Math.min(80, Math.max(8, rawConnectionRadius));
+  const [bgPatternSetting] = useSetting('bionodulo.canvas.backgroundPattern');
+  const [panOnScroll] = useSetting('bionodulo.canvas.panOnScroll');
+  const [zoomOnDoubleClick] = useSetting('bionodulo.canvas.zoomOnDoubleClick');
+  const [rawNodeFontSize] = useSetting('bionodulo.canvas.nodeFontSize');
+  const nodeFontSize = Math.min(18, Math.max(9, rawNodeFontSize));
   // When on, every widget param shows an input dot by default (still off unless
   // the user opts in). Per-node "Add input" toggles layer on top.
-  const allParamInputs = getBool('bionodulo.canvas.allParamInputs', false);
+  const [allParamInputs] = useSetting('bionodulo.canvas.allParamInputs');
   const { colorMode, pattern } = useCanvasChrome();
   const effectivePattern = bgPatternSetting === 'auto' ? pattern : bgPatternSetting;
   const bgVariant = effectivePattern === 'lines' || effectivePattern === 'grid' ? BackgroundVariant.Lines
@@ -1795,7 +1801,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
             onAddComment={onAddComment}
             onResolveComment={onResolveComment}
             onDeleteComment={onDeleteComment}
-            onHideComments={() => set('bionodulo.canvas.showComments', false)}
+            onHideComments={() => setSetting('bionodulo.canvas.showComments', false)}
           />
         )}
         {showDebugOverlay && <Devtools />}

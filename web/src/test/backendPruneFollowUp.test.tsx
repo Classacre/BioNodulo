@@ -81,7 +81,7 @@ describe('controls removed with their backend routes', () => {
 
   it('the Settings panel has no HPC section and finds no HPC rows', async () => {
     const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
-    const { getSettingValue } = await import('../hooks/settings/useSettings');
+    const { DEFAULT_SETTINGS } = await import('../settings/schema');
 
     render(<SettingsPanel onClose={() => undefined} />);
 
@@ -89,7 +89,7 @@ describe('controls removed with their backend routes', () => {
     expect(screen.queryByRole('button', { name: /HPC/i })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: 'slurm' } });
     expect(screen.getByText('No settings match "slurm"')).toBeInTheDocument();
-    expect(getSettingValue('bionodulo.hpc.enabled')).toBeUndefined();
+    expect(Object.keys(DEFAULT_SETTINGS).filter(key => key.startsWith('bionodulo.hpc.'))).toEqual([]);
   });
 
   it('the environment panel lists packages without a remove action', async () => {
