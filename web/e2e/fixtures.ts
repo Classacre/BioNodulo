@@ -22,15 +22,10 @@ export type ApiReply = ((request: Request) => unknown) | object | string | numbe
 /** Stubbed endpoints keyed by their path below /api, e.g. '/config' for /api/config. */
 export type ApiRoutes = Record<string, ApiReply>;
 
-const startupSettings = {
-  'bionodulo.getting_started.dismissed': true,
-  'bionodulo.getting_started.show_on_startup': false,
-};
-
 /** What a ready local host answers at boot. Any other /api path gets 200 {}. */
 export const defaultApi: ApiRoutes = {
   '/config': { cloudMode: false, editorMode: false },
-  '/settings': startupSettings,
+  '/settings': {},
   '/host_status': { ready: true, checks: {}, missing_required: [], missing_optional: [], message: 'ready' },
   '/object_info': catalog,
   '/workflow/validate': { valid: true, errors: [], warnings: [] },
@@ -53,16 +48,16 @@ export interface EditorHost {
 }
 
 /**
- * A browser-only editor host: English UI with the startup dialog dismissed,
- * every /api request answered from a route table, and /ws accepted but silent,
- * so a spec needs neither the Python backend nor network access.
+ * A browser-only editor host: English UI, every /api request answered from a
+ * route table, and /ws accepted but silent, so a spec needs neither the Python
+ * backend nor network access.
  */
 export const test = base.extend<{ editorHost: EditorHost }>({
   editorHost: async ({ context, page }, use) => {
-    await context.addInitScript(settings => {
+    await context.addInitScript(() => {
       localStorage.setItem('bionodulo.language', 'en');
-      localStorage.setItem('bionodulo.settings', JSON.stringify(settings));
-    }, startupSettings);
+      localStorage.setItem('bionodulo.settings', '{}');
+    });
 
     const routes: ApiRoutes = { ...defaultApi };
     await page.route(url => url.pathname.startsWith('/api/'), async route => {

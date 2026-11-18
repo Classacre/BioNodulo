@@ -17,6 +17,7 @@ import RunsDrawer from './RunsDrawer';
 import TopBar, { type TopBarProps } from './TopBar';
 import WorkflowTabs from './WorkflowTabs';
 import DynamicIsland from './status-island/DynamicIsland';
+import EmptyCanvasCard from '../canvas/EmptyCanvasCard';
 import TransferWindow from '../cloud/TransferWindow';
 import { CollabModals, type CollabModalContext } from '../modals/Modals';
 import { CommandPaletteHost, ConfirmDialogHost } from '../ui';
@@ -37,6 +38,8 @@ export interface EditorShellProps {
   banners: Omit<ComponentProps<typeof BannerStack>, 'onOpenConsole'>;
   /** The workflow canvas. */
   canvas: ReactNode;
+  /** The open workflow has no node yet: the canvas shows the ways to start. */
+  canvasEmpty: boolean;
   onCanvasDragOver: DragEventHandler<HTMLDivElement>;
   onCanvasDrop: DragEventHandler<HTMLDivElement>;
   console: Omit<ComponentProps<typeof BottomConsole>, 'onClose' | 'canvasHeight' | 'onChromeFitsChange' | 'statusSlotRef'>;
@@ -65,7 +68,7 @@ function FocusModeExit() {
 }
 
 export default function EditorShell({
-  topBar, tabs, runs, banners, canvas, onCanvasDragOver, onCanvasDrop, console: consoleProps,
+  topBar, tabs, runs, banners, canvas, canvasEmpty, onCanvasDragOver, onCanvasDrop, console: consoleProps,
   statusIsland, panelHost, modalShell, collabModals, overlays,
 }: EditorShellProps) {
   const { t } = useTranslation();
@@ -98,6 +101,7 @@ export default function EditorShell({
       <div className="main-canvas" onDragOver={onCanvasDragOver} onDrop={onCanvasDrop}>
         <BannerStack {...banners} onOpenConsole={showConsole} />
         {canvas}
+        <EmptyCanvasCard empty={canvasEmpty} />
         <DynamicIsland {...statusIsland} portalTarget={consoleOpen ? consoleStatusTarget : null} hidden={focusMode} />
         <PanelDock host={panelHost} />
         {focusMode && <FocusModeExit />}

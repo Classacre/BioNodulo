@@ -8,6 +8,7 @@ import {
 } from '@xyflow/react';
 import { readCachedViewport } from '../../../state/subgraphNav';
 import type { WorkflowNode } from '../../../types';
+import type { CanvasArea, FramePlacement, NodeBox } from '../canvasModel';
 import { DEFAULT_VIEWPORT, FIT_ALL, FIT_NODE, shouldFitOnOpen } from '../../../utils/cameraPolicy';
 import { builtFrom } from './useRfGraph';
 import type { SubgraphView } from './useSubgraphView';
@@ -19,6 +20,8 @@ interface FrameRequest {
   workflowId: string | null;
   /** The nodes the tab showed when the request was made: a frame waits until they are replaced. */
   staleNodes: WorkflowNode[] | null;
+  /** Chooses the camera instead of a fit of every node. */
+  place?: FramePlacement;
 }
 
 interface CameraInput {
@@ -40,11 +43,9 @@ export function useCanvasCamera({
   const { refs, path } = view;
   const workflowIdRef = useRef(workflowId ?? null); workflowIdRef.current = workflowId ?? null;
 
-  // The part of the canvas a fit may use: docked side panels, the banners at
-  // the top and the toast island at the bottom sit over the canvas, so a
-  // frame keeps clear of them. `ratio` is React Flow's padding share, added to
-  // each side on top of what covers it.
-  const framePadding = useCallback((ratio: number) => {
+  // What covers the canvas: docked side panels, the banners at the top and
+  // the toast island at the bottom sit over it, so a frame keeps clear of them.
+  const coverage = useCallback(() => {
     const host = hostRef.current;
     const box = host?.getBoundingClientRect();
     const style = host ? getComputedStyle(host) : null;
@@ -52,21 +53,43 @@ export function useCanvasCamera({
       const value = parseFloat(style?.getPropertyValue(name) ?? '');
       return Number.isFinite(value) && value > 0 ? value : 0;
     };
-    const width = box?.width || window.innerWidth;
-    const height = box?.height || window.innerHeight;
-    const share = (size: number) => Math.floor((size - size / (1 + ratio)) * 0.5);
     const clearance = (selector: string, edge: 'top' | 'bottom') => {
       const element = document.querySelector(selector)?.getBoundingClientRect();
       if (!box || !element || element.height <= 0) return 0;
       return (edge === 'top' ? Math.max(0, element.bottom - box.top) : Math.max(0, box.bottom - element.top)) + 12;
     };
     return {
-      top: `${Math.max(share(height), clearance('.banner-stack', 'top'))}px`,
-      bottom: `${Math.max(share(height), clearance('.island', 'bottom'))}px`,
-      left: `${share(width) + inset('--left-panel-inset')}px`,
-      right: `${share(width) + inset('--right-panel-inset')}px`,
-    } as const;
+      width: box?.width || window.innerWidth,
+      height: box?.height || window.innerHeight,
+      top: clearance('.banner-stack', 'top'),
+      bottom: clearance('.island', 'bottom'),
+      left: inset('--left-panel-inset'),
+      right: inset('--right-panel-inset'),
+    };
   }, [hostRef]);
+
+  // The padding of a fit: `ratio` is React Flow's padding share, added to
+  // each side on top of what covers it.
+  const framePadding = useCallback((ratio: number) => {
+    const covered = coverage();
+    const share = (size: number) => Math.floor((size - size / (1 + ratio)) * 0.5);
+    return {
+      top: `${Math.max(share(covered.height), covered.top)}px`,
+      bottom: `${Math.max(share(covered.height), covered.bottom)}px`,
+      left: `${share(covered.width) + covered.left}px`,
+      right: `${share(covered.width) + covered.right}px`,
+    } as const;
+  }, [coverage]);
+
+  const visibleArea = useCallback((): CanvasArea => {
+    const covered = coverage();
+    return {
+      left: covered.left,
+      top: covered.top,
+      width: Math.max(0, covered.width - covered.left - covered.right),
+      height: Math.max(0, covered.height - covered.top - covered.bottom),
+    };
+  }, [coverage]);
 
   // React Flow queues a fit requested while no node is measured and runs it
   // when the first node appears, so a fit on an empty level is dropped here
@@ -102,30 +125,37 @@ export function useCanvasCamera({
     // that node is the one in React Flow's store, and it has been measured.
     const state = store.getState();
     const built = new Map(rfNodesRef.current.map(node => [node.id, node]));
-    const shown: string[] = [];
+    const shown: NodeBox[] = [];
     for (const wn of levelNodes) {
       const node = built.get(wn.id);
       if (!node || builtFrom(node) !== wn) return;
       const internal = state.nodeLookup.get(wn.id);
       if (!internal || internal.internals.userNode !== node) return;
       if (internal.hidden) continue;
-      if (!internal.measured.width || !internal.measured.height) return;
-      shown.push(wn.id);
+      const { width, height } = internal.measured;
+      if (!width || !height) return;
+      const { x, y } = internal.internals.positionAbsolute;
+      shown.push({ id: wn.id, type: wn.type, x, y, width, height });
     }
     frameRequestRef.current = null;
     if (shown.length === 0) return;
+    const placed = request.place?.(shown, visibleArea());
+    if (placed) {
+      void rf.setViewport(placed);
+      return;
+    }
     const viewport = getViewportForBounds(
-      rf.getNodesBounds(shown), state.width, state.height, state.minZoom,
+      rf.getNodesBounds(shown.map(box => box.id)), state.width, state.height, state.minZoom,
       Math.min(state.maxZoom, FIT_ALL.maxZoom), framePadding(FIT_ALL.padding),
     );
     void rf.setViewport(viewport);
-  }, [rf, store, refs, rfNodesRef, framePadding]);
+  }, [rf, store, refs, rfNodesRef, framePadding, visibleArea]);
   const requestFrame = useCallback((request: FrameRequest) => {
     frameRequestRef.current = request;
     tryFrame();
   }, [tryFrame]);
-  const frameWorkflow = useCallback((id: string) => {
-    requestFrame({ workflowId: id, staleNodes: refs.root.current.nodes });
+  const frameWorkflow = useCallback((id: string, place?: FramePlacement) => {
+    requestFrame({ workflowId: id, staleNodes: refs.root.current.nodes, place });
   }, [requestFrame, refs]);
   // React Flow measures nodes in its store; a request is retried on every
   // store change and after every render until it lands.

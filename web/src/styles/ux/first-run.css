@@ -1,0 +1,352 @@
+/* First run: the card an empty canvas shows, the Help > Welcome dialog, the
+   requirement line of the templates gallery and the mouse and touchpad rows
+   of the shortcut sheet.
+
+   The layer spans the part of the canvas no docked panel or console covers.
+   Only the card's buttons take pointer events: a double-click, a drag, a
+   wheel or a drop anywhere else, the card's own text included, reaches the
+   canvas, so "double-click anywhere" holds on the card too. Above the canvas,
+   below the banners (40), the docked panels (42) and the status island (35). */
+.empty-canvas-layer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--left-panel-inset, 0px);
+  right: var(--right-panel-inset, 0px);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+}
+.app-shell.console-open .empty-canvas-layer {
+  bottom: var(--console-height, 280px);
+}
+.app-shell.focus-mode .empty-canvas-layer {
+  left: 0;
+  right: 0;
+}
+
+.empty-canvas-card {
+  width: min(380px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 18px 18px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  animation: emptyCanvasIn 150ms ease;
+  transition: opacity 150ms ease;
+}
+.empty-canvas-layer.is-leaving .empty-canvas-card {
+  opacity: 0;
+}
+.empty-canvas-layer.is-leaving .empty-canvas-row {
+  pointer-events: none;
+}
+@keyframes emptyCanvasIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.empty-canvas-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 20px;
+}
+
+.empty-canvas-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.empty-canvas-row {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.empty-canvas-row:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-3);
+}
+.empty-canvas-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.empty-canvas-row:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.empty-canvas-row-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--accent-dark);
+}
+.empty-canvas-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.empty-canvas-row-label {
+  font-weight: 600;
+  line-height: 18px;
+}
+.empty-canvas-row-hint {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 15px;
+}
+.empty-canvas-row-key {
+  flex: 0 0 auto;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.empty-canvas-hints {
+  margin: 12px 0 0;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.empty-canvas-hint {
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .empty-canvas-card {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Shortcut sheet: a gesture has no key to record, so its "how" is plain text
+   where a command row has its key button. */
+.bn-ui-gesture-how {
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Help > Welcome: one column. The body scrolls inside the dialog when the
+   recent list is long; the dialog itself stays inside the window. */
+.welcome-intro {
+  margin: 0 0 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.welcome-section + .welcome-section {
+  margin-top: 16px;
+}
+.welcome-section-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.welcome-steps {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.welcome-recents-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.welcome-recents-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.welcome-recents-filter .env-type-tab {
+  padding: 2px 8px;
+  font-size: 10px;
+}
+.welcome-recents {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.welcome-recent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.welcome-recent-thumb {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  object-fit: cover;
+}
+.welcome-recent-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.welcome-recent-name {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.welcome-recent-meta {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.welcome-recent-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 2px;
+}
+.welcome-recent-tag {
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: var(--accent-light);
+  color: var(--accent-dark);
+  font-size: 10px;
+}
+.welcome-recent-action {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  font-size: 11px;
+}
+.welcome-recent-tag-input {
+  flex: 0 0 auto;
+  width: 120px;
+  padding: 2px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.welcome-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.welcome-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.welcome-link-icon {
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.welcome-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  width: 100%;
+}
+.welcome-language {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.welcome-language .select-input {
+  /* .select-input's block padding would leave a 12px line in a 26px box and
+     cut the descenders off "English". */
+  height: 26px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 11px;
+}
+.welcome-version {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.welcome-footer .btn-primary {
+  margin-left: auto;
+}
+
+/* Templates gallery: the "Start here" and "Needs tools" headings, the line
+   that says what a template needs, and the card's one button, whose hit area
+   covers the whole card. */
+.template-section + .template-section {
+  margin-top: 16px;
+}
+.template-section-title {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.template-card {
+  position: relative;
+}
+.template-card-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.template-card-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.template-card-open:focus-visible {
+  outline: none;
+}
+.template-card:has(.template-card-open:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.template-needs {
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.template-needs.is-builtin {
+  color: var(--accent-dark);
+}

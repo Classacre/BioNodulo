@@ -39,7 +39,7 @@ describe('LeftRail', () => {
     expect(screen.getByRole('button', { name: 'Entorno (Ctrl+4)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Artefactos runtime' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^HPC/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ayuda y wiki (Ctrl+6)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ayuda' })).toHaveAttribute('aria-haspopup', 'menu');
     expect(screen.getByRole('button', { name: 'Consola (Ctrl+7)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ajustes (Ctrl+,)' })).toBeInTheDocument();
   });
@@ -53,7 +53,7 @@ describe('LeftRail', () => {
     expect(labels).toEqual([
       'Workspace', 'Nodes', 'Templates', '|',
       'Environment', 'Runtime artifacts', '|',
-      'Help & wiki', 'Console', '|',
+      'Help', 'Console', '|',
       'Cloud compute', 'Account', 'Settings',
     ]);
   });

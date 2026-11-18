@@ -1,5 +1,4 @@
 import { COMMAND_GROUPS } from '../../state/commandPalette';
-import { openDocs } from '../../utils/links';
 import { PANELS, railOrder, type PanelDescriptor } from '../../features/panels/panelRegistry';
 import type { Command } from '../registry';
 
@@ -17,8 +16,8 @@ export function panelToggleCommands(panels: readonly PanelDescriptor[]): Command
 
 const RAIL_PANELS = railOrder(PANELS);
 
-// Listed in rail order: the panels above the help and console buttons, those
-// buttons, then the account panels below them.
+// Listed in rail order: the panels above the console button, the console,
+// then the account panels below them. Help has its own definitions (help.ts).
 export const PANEL_COMMANDS: Command[] = [
   {
     id: 'nodes.search',
@@ -29,14 +28,6 @@ export const PANEL_COMMANDS: Command[] = [
     run: ctx => ctx.services.openNodeSearch(),
   },
   ...panelToggleCommands(RAIL_PANELS.filter(panel => panel.group !== 'account')),
-  {
-    // Help is the documentation site, not an in-app panel.
-    id: 'rail.help',
-    titleKey: 'commandPalette.commands.rail.help',
-    group: COMMAND_GROUPS.Panels,
-    defaultBinding: 'Mod+6',
-    run: () => openDocs(),
-  },
   {
     id: 'rail.console',
     titleKey: 'commandPalette.commands.rail.console',

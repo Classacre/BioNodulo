@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
+import '../../styles/ux/first-run.css';
 import { useCommandContext } from '../../commands/context';
+import { GESTURES, gestureHowKey, zoomModifierName } from '../../commands/gestures';
 import { commandDescription, commandTitle, isCommandVisible, useCommands } from '../../commands/registry';
 import { useKeybindings } from '../../hooks/ui';
+import { useSetting } from '../../settings/store';
 import { COMMAND_GROUP_LABELS, COMMAND_GROUP_ORDER, type CommandGroup } from '../../state/commandPalette';
 import {
   eventToKeybinding,
@@ -115,6 +118,20 @@ export function KeyboardShortcutsModal({ onClose, title }: KeyboardShortcutsModa
       .filter(([, items]) => items.length > 0);
   }, [query, rows]);
 
+  // Gestures cannot be rebound; they are listed after the commands so the
+  // sheet answers "how do I pan" as well as "which key runs".
+  const [panOnScroll] = useSetting('bionodulo.canvas.panOnScroll');
+  const gestureRows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return GESTURES
+      .map(gesture => ({
+        id: gesture.id,
+        label: t(gesture.labelKey),
+        how: t(gestureHowKey(gesture, panOnScroll), { mod: zoomModifierName() }),
+      }))
+      .filter(row => !needle || `${row.label} ${row.how}`.toLowerCase().includes(needle));
+  }, [panOnScroll, query, t]);
+
   useEffect(() => {
     if (!recordingId) return;
 
@@ -172,7 +189,7 @@ export function KeyboardShortcutsModal({ onClose, title }: KeyboardShortcutsModa
           {t('shortcuts.conflictSummary', { count: conflicts.length })}
         </div>
       ) : null}
-      {groupedRows.length ? groupedRows.map(([group, items]) => (
+      {groupedRows.length || gestureRows.length ? groupedRows.map(([group, items]) => (
         <section className="bn-ui-shortcut-section" key={group}>
           <div className="bn-ui-shortcut-section-title">{t(COMMAND_GROUP_LABELS[group])}</div>
           {items.map(({ record, label, description }) => {
@@ -210,6 +227,17 @@ export function KeyboardShortcutsModal({ onClose, title }: KeyboardShortcutsModa
         </section>
       )) : (
         <div className="bn-ui-empty">{t('shortcuts.empty')}</div>
+      )}
+      {gestureRows.length > 0 && (
+        <section className="bn-ui-shortcut-section bn-ui-gesture-section">
+          <div className="bn-ui-shortcut-section-title">{t('shortcuts.gesturesTitle')}</div>
+          {gestureRows.map(row => (
+            <div className="bn-ui-shortcut-row bn-ui-gesture-row" key={row.id}>
+              <div className="bn-ui-shortcut-label">{row.label}</div>
+              <div className="bn-ui-gesture-how">{row.how}</div>
+            </div>
+          ))}
+        </section>
       )}
     </Dialog>
   );

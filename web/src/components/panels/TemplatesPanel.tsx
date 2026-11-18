@@ -1,39 +1,38 @@
+import '../../styles/ux/first-run.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import Fuse from 'fuse.js';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import type { TemplateInfo } from '../../types';
+import type { ObjectInfo, TemplateInfo } from '../../types';
 import Icon from '../ui/Icon';
 import Dialog from '../ui/Dialog';
-import { listLocalTemplates } from '../../localTemplates';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
 import { getTemplateUsageMap, recordTemplateUse, subscribeTemplateUsage } from '../../state/templateUsage';
 import { getOrRenderTemplateThumbnail } from '../../state/templateThumbnails';
 import { apiGet } from '../../api/client';
 import { logError } from '../../state/logging';
+import { fetchTemplateList, type TemplateCardInfo } from '../../features/templates/templateList';
+import { templateNeeds, templateNeedsLabel, templateTagLabel, type TemplateNeeds } from '../../features/templates/templateRequirements';
 
 export type TemplateSortMode = 'ranked' | 'name' | 'category' | 'node_count' | 'recent';
-
-type TemplateCardInfo = TemplateInfo & {
-  thumbnail_url?: string;
-  thumbnail?: string;
-  preview_url?: string;
-  preview_steps?: string[];
-  updated_at?: string;
-  usage_count?: number;
-};
 
 interface TemplatesPanelProps {
   onClose: () => void;
   /** Loads the template. Returning (or resolving) false means the user kept the open workflow. */
   onLoadTemplate: (template: TemplateInfo) => void | boolean | Promise<void | boolean>;
+  /** The node catalogue: what each template's nodes need, and the names of tags that are node ids. */
+  objectInfo?: ObjectInfo;
 }
 
 interface RankedTemplate {
   template: TemplateCardInfo;
   score: number;
+  /** Null until the node catalogue has loaded. */
+  needs: TemplateNeeds | null;
 }
+
+const NO_CATALOGUE: ObjectInfo = {};
 
 const SORT_LABEL_KEYS: Record<TemplateSortMode, string> = {
   ranked: 'templates.sortBestMatch',
@@ -44,7 +43,6 @@ const SORT_LABEL_KEYS: Record<TemplateSortMode, string> = {
 };
 
 const ALL_CATEGORY = '__all__';
-const DEFAULT_OTHER_CATEGORY = 'Other';
 
 function templateThumbnailUrl(template: TemplateCardInfo): string | undefined {
   // The shared app can render thumbnails from workflow JSON without a second
@@ -149,6 +147,61 @@ function TemplateThumbnail({ template }: { template: TemplateCardInfo }) {
   );
 }
 
+interface TemplateCardProps {
+  template: TemplateCardInfo;
+  needs: TemplateNeeds | null;
+  objectInfo: ObjectInfo;
+  localUses: number;
+  onLoad: () => void;
+}
+
+// An article with one button, the name. The button's hit area covers the card
+// (first-run.css), so a click anywhere on the card loads the template without
+// putting the card's text inside a button.
+function TemplateCard({ template, needs, objectInfo, localUses, onLoad }: TemplateCardProps) {
+  const { t } = useTranslation();
+  return (
+    <article className="template-card">
+      <TemplateThumbnail template={template} />
+      <div className="template-card-content">
+        <div className="template-card-header">
+          <h4>
+            <button
+              type="button"
+              className="template-card-open"
+              onClick={onLoad}
+              title={t('templates.loadTemplate', { name: template.name })}
+            >
+              {template.name}
+            </button>
+          </h4>
+        </div>
+        <p>{templateSummary(template, t)}</p>
+        {needs && (
+          <div className={`template-needs${needs.builtinOnly ? ' is-builtin' : ''}`}>{templateNeedsLabel(needs, t)}</div>
+        )}
+        <div className="template-steps" aria-label={t('templates.workflowPreviewSteps')}>
+          {(template.preview_steps?.length ? template.preview_steps : template.tools).slice(0, 4).map(step => (
+            <span key={step}>{compactStep(step)}</span>
+          ))}
+        </div>
+        <div className="template-card-meta">
+          <span>{templateCategoryLabel(template.category, t)}</span>
+        </div>
+        <div className="tags">
+          {template.tags.slice(0, 2).map(tag => <span key={tag} className="template-tag">{templateTagLabel(tag, objectInfo)}</span>)}
+          <span className="template-tag template-tag-muted">{t('templates.nodeCount', { count: template.node_count })}</span>
+          {localUses > 0 && (
+            <span className="template-tag template-tag-used" title={t('templates.loadedBeforeTitle')}>
+              {t('templates.usedCount', { count: localUses })}
+            </span>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
 function TemplateSkeletons() {
   return (
     <div className="template-grid">
@@ -171,6 +224,7 @@ function TemplateSkeletons() {
 export default function TemplatesPanel({
   onClose,
   onLoadTemplate,
+  objectInfo = NO_CATALOGUE,
 }: TemplatesPanelProps) {
   const { t } = useTranslation();
   const [templates, setTemplates] = useState<TemplateCardInfo[]>([]);
@@ -194,34 +248,12 @@ export default function TemplatesPanel({
 
   useEffect(() => {
     let cancelled = false;
-    apiGet<{ templates?: unknown[] }>('/workflow_templates')
-      .then(data => {
-        if (cancelled) return;
-        const items: TemplateCardInfo[] = ((data.templates || []) as Record<string, unknown>[]).map((t: any) => ({
-          id: t.id || t.filename.replace('.json', ''),
-          name: t.name || t.filename.replace('.json', '').replace(/_/g, ' '),
-          description: t.description || '',
-          category: t.category || DEFAULT_OTHER_CATEGORY,
-          tags: t.tags || [],
-          tools: t.tools || [],
-          node_count: t.node_count || 0,
-          filename: t.filename,
-          thumbnail_url: t.thumbnail_url || t.thumbnail || t.preview_url,
-          updated_at: t.updated_at || t.modified_at || t.updatedAt,
-          usage_count: Number(t.usage_count || t.uses || 0),
-          preview_steps: Array.isArray(t.preview_steps) ? t.preview_steps : [],
-        }));
-        setTemplates(items);
-        setLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        logError('templates.load', err);
-        const localTemplates = listLocalTemplates() as TemplateCardInfo[];
-        setTemplates(localTemplates);
-        setError(localTemplates.length > 0 ? null : 'templates.loadFailed');
-        setLoading(false);
-      });
+    void fetchTemplateList().then(({ templates: items, failed }) => {
+      if (cancelled) return;
+      setTemplates(items);
+      setError(failed ? 'templates.loadFailed' : null);
+      setLoading(false);
+    });
     return () => { cancelled = true; };
   }, []);
 
@@ -243,22 +275,41 @@ export default function TemplatesPanel({
     ],
   }), [templates]);
 
+  // What a template needs is known once the catalogue is: until then the
+  // cards say nothing about it rather than something untrue.
+  const catalogueLoaded = Object.keys(objectInfo).length > 0;
   const rankedTemplates = useMemo(() => {
     const q = filter.trim();
     const localUsageFor = (id: string) => localUsageMap[id]?.count ?? 0;
+    const needsOf = (template: TemplateCardInfo) => (catalogueLoaded ? templateNeeds(template, objectInfo) : null);
     const base: RankedTemplate[] = q
       ? fuse.search(q).map((result, index) => ({
         template: result.item,
         score: scoreTemplate(result.item, result.score ?? 0, index, localUsageFor(result.item.id)),
+        needs: needsOf(result.item),
       }))
       : templates.map((template, index) => ({
         template,
         score: scoreTemplate(template, 0.18, index, localUsageFor(template.id)),
+        needs: needsOf(template),
       }));
 
     const categoryFiltered = base.filter(item => catFilter === ALL_CATEGORY || item.template.category === catFilter);
     return sortRankedTemplates(categoryFiltered, sortMode);
-  }, [sortMode, catFilter, filter, fuse, templates, localUsageMap]);
+  }, [sortMode, catFilter, filter, fuse, templates, localUsageMap, catalogueLoaded, objectInfo]);
+
+  // In the default order (best match, no search) the templates that run with
+  // the built-in nodes alone come first, under their own heading.
+  const sections = useMemo(() => {
+    if (sortMode !== 'ranked' || filter.trim() || !catalogueLoaded) {
+      return [{ key: 'all', titleKey: null, items: rankedTemplates }];
+    }
+    return [
+      { key: 'builtin', titleKey: 'templates.startHere', items: rankedTemplates.filter(item => item.needs?.builtinOnly) },
+      { key: 'tools', titleKey: 'templates.needsToolsHeading', items: rankedTemplates.filter(item => !item.needs?.builtinOnly) },
+    ].filter(section => section.items.length > 0);
+  }, [catalogueLoaded, filter, rankedTemplates, sortMode]);
+  const shownInOrder = useMemo(() => sections.flatMap(section => section.items), [sections]);
 
   const loadTemplate = (template: TemplateCardInfo) => {
     void Promise.resolve(onLoadTemplate(template)).then(loaded => {
@@ -274,7 +325,7 @@ export default function TemplatesPanel({
   // Enter loads the first card in the current order, like clicking it.
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-    const first = rankedTemplates[0];
+    const first = shownInOrder[0];
     if (loading || !first) return;
     event.preventDefault();
     loadTemplate(first.template);
@@ -338,47 +389,25 @@ export default function TemplatesPanel({
         </div>
         {loading && <TemplateSkeletons />}
         {error && <div className="template-error">{t('templates.errorPrefix', { message: t(error) })}</div>}
-        {!loading && !error && (
-          <div className="template-grid">
-            {rankedTemplates.map(({ template }) => {
-              const localUses = localUsageMap[template.id]?.count ?? 0;
-              return (
-              <button
-                key={template.id}
-                className="template-card"
-                type="button"
-                onClick={() => loadTemplate(template)}
-                title={t('templates.loadTemplate', { name: template.name })}
-              >
-                <TemplateThumbnail template={template} />
-                <div className="template-card-content">
-                  <div className="template-card-header">
-                    <h4>{template.name}</h4>
-                  </div>
-                  <p>{templateSummary(template, t)}</p>
-                  <div className="template-steps" aria-label={t('templates.workflowPreviewSteps')}>
-                    {(template.preview_steps?.length ? template.preview_steps : template.tools).slice(0, 4).map(step => (
-                      <span key={step}>{compactStep(step)}</span>
-                    ))}
-                  </div>
-                  <div className="template-card-meta">
-                    <span>{templateCategoryLabel(template.category, t)}</span>
-                  </div>
-                  <div className="tags">
-                    {template.tags.slice(0, 2).map(tag => <span key={tag} className="template-tag">{tag}</span>)}
-                    <span className="template-tag template-tag-muted">{t('templates.nodeCount', { count: template.node_count })}</span>
-                    {localUses > 0 && (
-                      <span className="template-tag template-tag-used" title={t('templates.loadedBeforeTitle')}>
-                        {t('templates.usedCount', { count: localUses })}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </button>
-              );
-            })}
-            {rankedTemplates.length === 0 && <div className="template-empty">{t('templates.noSearchMatches')}</div>}
-          </div>
+        {!loading && !error && sections.map(section => (
+          <section key={section.key} className="template-section" aria-label={section.titleKey ? t(section.titleKey) : undefined}>
+            {section.titleKey && <h3 className="template-section-title">{t(section.titleKey)}</h3>}
+            <div className="template-grid">
+              {section.items.map(({ template, needs }) => (
+                <TemplateCard
+                  key={template.id}
+                  template={template}
+                  needs={needs}
+                  objectInfo={objectInfo}
+                  localUses={localUsageMap[template.id]?.count ?? 0}
+                  onLoad={() => loadTemplate(template)}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+        {!loading && !error && rankedTemplates.length === 0 && (
+          <div className="template-empty">{t('templates.noSearchMatches')}</div>
         )}
       </div>
     </Dialog>
