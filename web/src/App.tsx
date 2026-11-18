@@ -3249,6 +3249,7 @@ export default function App() {
         workflow: activeWorkflow,
         objectInfo,
         consoleExclusive: consoleLayout.exclusive,
+        aiDrawerRef: editorLayout.aiDrawerRef,
         updateWorkflow: next => updateWorkflow(activeIndex, next),
         importWorkflow: handleImport,
         applyWorkflow: handleApplyWorkflow,

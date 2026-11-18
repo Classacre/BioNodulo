@@ -423,6 +423,11 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     recordNodeUsage(meta);
     onAddNode(meta);
   }, [rememberNode, recordNodeUsage, onAddNode]);
+  // The Atlas lives in the modal registry, which keeps what it was opened
+  // with: it adds through the panel's handler of the latest render, which acts
+  // on the workflow as it is now.
+  const chooseNodeRef = useRef(chooseNode);
+  useLayoutEffect(() => { chooseNodeRef.current = chooseNode; }, [chooseNode]);
   const toggleBookmark = useCallback((meta: NodeMetadata) => { toggleNodeBookmark(meta.id); }, []);
 
   const moveActive = (delta: number) => {
@@ -496,7 +501,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
       key: 'atlas',
       icon: 'map',
       label: t('toolAtlas.title'),
-      onClick: () => openModal('toolAtlas', { objectInfo, onAddNode: chooseNode }),
+      onClick: () => openModal('toolAtlas', { onAddNode: meta => chooseNodeRef.current(meta) }),
     },
     {
       key: 'registry',

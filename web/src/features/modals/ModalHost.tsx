@@ -28,6 +28,8 @@ export interface ModalShell {
   objectInfo: ObjectInfo;
   /** The console has the canvas to itself: the AI drawer stays mounted but out of sight. */
   consoleExclusive: boolean;
+  /** Receives the AI drawer's element while it is on screen, for the layout to measure. */
+  aiDrawerRef: (element: HTMLElement | null) => void;
   updateWorkflow: (next: Workflow) => void;
   importWorkflow: (workflow: Workflow) => void;
   applyWorkflow: (workflow: Workflow) => void;
@@ -119,7 +121,7 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
     case 'toolAtlas': {
       const Modal = MODALS.toolAtlas.component;
       const args = open.args as ModalArgs['toolAtlas'];
-      return <Modal objectInfo={args.objectInfo} onAddNode={args.onAddNode} onClose={close} />;
+      return <Modal objectInfo={shell.objectInfo} onAddNode={args.onAddNode} onClose={close} />;
     }
     case 'ai':
       return null;
@@ -174,6 +176,7 @@ export function ModalHost({ shell }: { shell: ModalShell }) {
           <Surface name={name} fallback={null}>
             <AIWorkflowModal
               presentationHidden={shell.consoleExclusive}
+              drawerRef={shell.aiDrawerRef}
               workflow={shell.workflow}
               onClose={() => closeModal('ai')}
               onApplyWorkflow={shell.applyWorkflow}

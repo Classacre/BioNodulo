@@ -22,6 +22,8 @@ import {
 
 interface AIWorkflowModalProps {
   presentationHidden?: boolean;
+  /** Receives the docked drawer's element while it is mounted (not the popped-out window). */
+  drawerRef?: (element: HTMLElement | null) => void;
   workflow: Workflow;
   onClose: () => void;
   onApplyWorkflow: (wf: Workflow) => void;
@@ -289,7 +291,7 @@ export default function AIWorkflowModal(props: AIWorkflowModalProps) {
   return <AIWorkflowSession key={storageKey || scope} {...props} storageKey={storageKey} mcpRuntime={mcpRuntime} />;
 }
 
-function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcpRuntime, presentationHidden = false }: AIWorkflowModalProps & {
+function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcpRuntime, presentationHidden = false, drawerRef }: AIWorkflowModalProps & {
   storageKey: string | null;
   mcpRuntime: ReturnType<typeof getMcpRuntime>;
 }) {
@@ -1152,6 +1154,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
 
   return (
     <div
+      ref={drawerRef}
       className={`ai-drawer ${isResizing ? 'ai-drawer-resizing' : ''}`}
       style={viewportWidth > DRAWER_FULL_WIDTH_BREAKPOINT ? { width: drawerWidth } : undefined}
       onClick={e => e.stopPropagation()}

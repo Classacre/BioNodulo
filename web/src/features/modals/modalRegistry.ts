@@ -8,7 +8,7 @@
 
 import { lazy } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
-import type { NodeMetadata, ObjectInfo } from '../../types';
+import type { NodeMetadata } from '../../types';
 
 export const MODALS = {
   export: { exclusive: true, component: lazy(() => import('../../components/modals/ExportModal')) },
@@ -30,7 +30,8 @@ export type ModalId = keyof typeof MODALS;
 export interface ModalArgs {
   /** The nodes to edit together: the selection when the dialog opened. */
   bulkParams: { nodeIds: readonly string[] };
-  toolAtlas: { objectInfo: ObjectInfo; onAddNode: (meta: NodeMetadata) => void };
+  /** How the Atlas adds a node; it shows the shell's catalogue. */
+  toolAtlas: { onAddNode: (meta: NodeMetadata) => void };
 }
 
 type ArgsOf<Id extends ModalId> = Id extends keyof ModalArgs ? ModalArgs[Id] : undefined;

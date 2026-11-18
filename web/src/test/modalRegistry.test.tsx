@@ -54,6 +54,7 @@ function shell(overrides: Partial<ModalShell> = {}): ModalShell {
     workflow,
     objectInfo: {},
     consoleExclusive: false,
+    aiDrawerRef: vi.fn(),
     updateWorkflow: vi.fn(),
     importWorkflow: vi.fn(),
     applyWorkflow: vi.fn(),
