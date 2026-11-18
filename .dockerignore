@@ -63,9 +63,7 @@ reports/
 notebooks/
 .worktrees/
 .superpowers/
-docs/*
-!docs/help/
-!docs/help/**
+docs/
 examples/*
 !examples/workflows/
 !examples/workflows/**

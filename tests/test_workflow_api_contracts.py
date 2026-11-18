@@ -149,7 +149,6 @@ def test_settings_routes_redact_secret_like_values(
             },
         )
         all_response = client.get("/api/settings")
-        single_response = client.get("/api/settings/bionodulo.llm.apiKey")
 
     assert save_response.status_code == 200
     assert all_response.status_code == 200
@@ -159,8 +158,6 @@ def test_settings_routes_redact_secret_like_values(
     assert payload["nested"]["password"] == "***"
     assert "secret-key" not in json.dumps(payload)
     assert "secret-password" not in json.dumps(payload)
-    assert single_response.status_code == 200
-    assert single_response.json()["bionodulo.llm.apiKey"] == "***"
 
 
 def test_checkpoint_manifest_endpoint_returns_empty_manifest_for_new_workspace(
@@ -360,155 +357,6 @@ def test_run_create_forwards_resolved_resume_checkpoint_to_queue(
     assert queue.submit_calls
     options = queue.submit_calls[0]["options"]
     assert options["resume_checkpoint"] == entry
-
-
-def test_hpc_submit_forwards_runtime_parameters_to_backend(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    from server import create_app
-
-    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
-
-    class RecordingHPC:
-        def __init__(self) -> None:
-            self.calls: list[dict[str, object]] = []
-
-        async def submit_workflow(self, **kwargs: object) -> str:
-            self.calls.append(kwargs)
-            return "remote-42"
-
-    backend = RecordingHPC()
-    with TestClient(create_app()) as client:
-        client.app.state.hpc_backend = backend
-        response = client.post(
-            "/api/hpc/submit",
-            json={
-                "workflow": {
-                    "id": "wf-1",
-                    "name": "Parameterized",
-                    "nodes": [],
-                    "edges": [],
-                    "parameters": [{"name": "sample_id", "type": "STRING"}],
-                },
-                "workflow_id": "wf-1",
-                "name": "Parameterized",
-                "parameters": {"sample_id": "S1"},
-            },
-        )
-
-    assert response.status_code == 200
-    assert response.json()["remote_job_id"] == "remote-42"
-    assert backend.calls[0]["parameters"] == {"sample_id": "S1"}
-
-
-def test_hpc_configure_wires_normalized_backend_into_run_queue_executor(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    from server import create_app
-
-    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
-
-    with TestClient(create_app()) as client:
-        executor = client.app.state.run_queue.executor
-        response = client.post(
-            "/api/hpc/configure",
-            json={
-                "backend": "pbs",
-                "partition": "batch",
-                "account": "research-project",
-                "default_cpus": 12,
-                "default_memory": "16G",
-                "default_walltime": "08:00:00",
-            },
-        )
-        backend = client.app.state.hpc_backend
-
-        assert response.status_code == 200
-        assert response.json() == {"configured": True, "backend": "pbs", "connected": True}
-        assert backend.scheduler == "pbs"
-        assert backend.queue == "batch"
-        assert backend.account == "research-project"
-        assert backend.default_cpus == 12
-        assert backend.default_memory_mb == 16 * 1024
-        assert backend.default_walltime == "08:00:00"
-        assert executor.hpc_backend is backend
-
-
-def test_hpc_submit_rejects_parameterized_run_when_backend_cannot_accept_parameters(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    from server import create_app
-
-    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
-
-    class FixedSignatureHPC:
-        async def submit_workflow(
-            self,
-            *,
-            workflow: dict[str, object],
-            name: str,
-            cpus: int | None,
-            memory: str | None,
-            walltime: str | None,
-            dependency_jobs: list[str],
-        ) -> str:
-            return "remote-42"
-
-    with TestClient(create_app()) as client:
-        client.app.state.hpc_backend = FixedSignatureHPC()
-        response = client.post(
-            "/api/hpc/submit",
-            json={
-                "workflow": {
-                    "id": "wf-1",
-                    "name": "Parameterized",
-                    "nodes": [],
-                    "edges": [],
-                    "parameters": [{"name": "sample_id", "type": "STRING"}],
-                },
-                "workflow_id": "wf-1",
-                "name": "Parameterized",
-                "parameters": {"sample_id": "S1"},
-            },
-        )
-
-    assert response.status_code == 501
-    assert response.json()["detail"] == "HPC backend submit_workflow does not support runtime parameters"
-
-
-def test_hpc_submit_rejects_backend_without_submit_workflow(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    from server import create_app
-
-    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
-
-    class JobOnlyHPC:
-        async def submit_job(self, script: str) -> str:
-            return f"job-{script}"
-
-    with TestClient(create_app()) as client:
-        client.app.state.hpc_backend = JobOnlyHPC()
-        response = client.post(
-            "/api/hpc/submit",
-            json={
-                "workflow": {
-                    "id": "wf-1",
-                    "name": "Workflow Submit",
-                    "nodes": [],
-                    "edges": [],
-                },
-                "workflow_id": "wf-1",
-                "name": "Workflow Submit",
-            },
-        )
-
-    assert response.status_code == 501
-    assert response.json()["detail"] == "HPC backend submit_workflow is not implemented"
 
 
 def test_run_create_dry_run_returns_preview_without_queue_submission(
@@ -1220,32 +1068,3 @@ def test_workflow_trigger_evaluate_advances_file_watch_baseline(
 
     saved = json.loads(watch_file.read_text(encoding="utf-8"))
     assert "new.fastq" in saved["baseline_snapshot"]
-
-
-def test_docs_endpoint_serves_getting_started_help_page() -> None:
-    from server import create_app
-
-    with TestClient(create_app()) as client:
-        response = client.get("/api/docs/getting-started")
-
-    assert response.status_code == 200
-    assert "BioNodulo" in response.text
-    assert "Getting Started" in response.text
-
-
-def test_docs_endpoint_serves_repo_custom_nodes_article_without_workspace_docs(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from server import create_app
-
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    monkeypatch.setenv("BIONODULO_ROOT", str(workspace))
-
-    with TestClient(create_app()) as client:
-        response = client.get("/api/docs/custom-nodes")
-
-    assert response.status_code == 200
-    assert "# Custom Nodes" in response.text
-    assert "CUSTOM_NODE_CLASS" in response.text
-    assert not (workspace / "docs" / "help" / "custom-nodes.md").exists()

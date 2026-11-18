@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 
 from bionodulo.api.app_state import app_state
-from bionodulo.api.schemas import SettingsSaveRequest, SettingsSetRequest
+from bionodulo.api.schemas import SettingsSaveRequest
 from bionodulo.core.credentials import redact_tree
 
 settings_router = APIRouter()
@@ -40,25 +40,3 @@ async def save_settings(request: Request, body: SettingsSaveRequest) -> dict[str
     sm = app_state(request).settings_manager
     sm.set_many(body.settings)
     return {"status": "saved"}
-
-
-@settings_router.get("/settings/{setting_id}")
-async def get_setting(request: Request, setting_id: str) -> Any:
-    """Get a specific user setting by ID."""
-    sm = app_state(request).settings_manager
-    value = sm.get(setting_id)
-    if value is None:
-        raise HTTPException(status_code=404, detail=f"Setting '{setting_id}' not found")
-    return {setting_id: redact_tree(value, parent_key=setting_id)}
-
-
-@settings_router.post("/settings/{setting_id}")
-async def set_setting(
-    request: Request,
-    setting_id: str,
-    body: SettingsSetRequest,
-) -> dict[str, str]:
-    """Set a specific user setting by ID."""
-    sm = app_state(request).settings_manager
-    sm.set(setting_id, body.value)
-    return {"status": "saved", "id": setting_id}

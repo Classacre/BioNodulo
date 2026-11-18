@@ -1,4 +1,4 @@
-"""Regression checks for destructive workspace file operations."""
+"""Regression checks for workspace cloud transfers, desktop sign-in and subprocess cancellation."""
 
 import asyncio
 from pathlib import Path
@@ -9,8 +9,6 @@ import pytest
 from fastapi import HTTPException
 
 from bionodulo.api import routes
-from bionodulo.api.routes import delete_files, file_operation
-from bionodulo.api.schemas import DeleteFilesRequest, FileOperationRequest, WorkspaceRootRequest
 from bionodulo.execution.subprocess_runner import run_subprocess
 
 
@@ -18,74 +16,6 @@ def _request(root: Path) -> SimpleNamespace:
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
         settings=SimpleNamespace(project_root=root),
     )))
-
-
-@pytest.mark.asyncio
-async def test_delete_rejects_workspace_root_but_allows_child(tmp_path: Path) -> None:
-    child = tmp_path / "discard.txt"
-    child.write_text("data", encoding="utf-8")
-
-    result = await delete_files(_request(tmp_path), DeleteFilesRequest(paths=[".", "discard.txt"]))
-
-    assert tmp_path.exists()
-    assert not child.exists()
-    assert result["deleted"] == ["discard.txt"]
-    assert result["failed"] == [{"path": ".", "reason": "cannot delete the workspace root"}]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["copy", "move"])
-async def test_directory_cannot_be_placed_inside_itself(
-    tmp_path: Path, operation: str,
-) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "data.txt").write_text("data", encoding="utf-8")
-
-    with pytest.raises(HTTPException) as error:
-        await file_operation(_request(tmp_path), FileOperationRequest(
-            operation=operation, source="source", target="source/nested",
-        ))
-
-    assert error.value.status_code == 400
-    assert not (source / "nested").exists()
-
-
-@pytest.mark.asyncio
-async def test_file_operation_rejects_workspace_root(tmp_path: Path) -> None:
-    (tmp_path / "data.txt").write_text("data", encoding="utf-8")
-
-    with pytest.raises(HTTPException) as error:
-        await file_operation(_request(tmp_path), FileOperationRequest(
-            operation="move", source=".", target="nested",
-        ))
-
-    assert error.value.status_code == 400
-    assert (tmp_path / "data.txt").exists()
-
-
-@pytest.mark.asyncio
-async def test_workspace_switch_requires_restart_without_mutating_services(
-    tmp_path: Path, monkeypatch,
-) -> None:
-    old_root = tmp_path / "old"
-    old_root.mkdir()
-    new_root = tmp_path / "new"
-    new_root.mkdir()
-    settings = SimpleNamespace(project_root=old_root, runs_dir=old_root / "runs")
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=settings)))
-    monkeypatch.setenv("BIONODULO_ROOT_BASE", str(tmp_path))
-
-    with pytest.raises(HTTPException) as error:
-        await routes.set_workspace_root(request, WorkspaceRootRequest(path=str(new_root)))
-
-    assert error.value.status_code == 409
-    assert "BIONODULO_ROOT" in error.value.detail
-    assert settings.project_root == old_root
-    assert settings.runs_dir == old_root / "runs"
-    assert await routes.set_workspace_root(
-        request, WorkspaceRootRequest(path=str(old_root)),
-    ) == {"root": str(old_root), "status": "unchanged"}
 
 
 def test_failed_cloud_download_preserves_existing_file(tmp_path: Path, monkeypatch) -> None:

@@ -21,12 +21,6 @@ from bionodulo.core.workspace import resolve_workspace_root
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_REGISTRIES: dict[str, str] = {
-    "bioconda": "https://api.anaconda.org/packages/bioconda/",
-    "galaxy_toolshed": "https://toolshed.g2.bx.psu.edu/api/",
-    "biocontainers": "https://api.biocontainers.pro/ga4gh/trs/v2/",
-}
-
 _CONFIG_FILE_NAMES = ("bionodulo.yaml", "bionodulo.yml", "bionodulo.json")
 
 
@@ -142,8 +136,6 @@ class Settings:
     project_root: Path = field(default_factory=resolve_workspace_root)
     cache_dir: Path = field(default_factory=lambda: Path("cache"))
     custom_nodes_dir: Path = field(default_factory=lambda: Path("custom_nodes"))
-    tool_paths: dict[str, str] = field(default_factory=dict)
-    registries: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_REGISTRIES))
     api_secrets: dict[str, str] = field(default_factory=dict)
     execution: ExecutionSettings = field(default_factory=ExecutionSettings)
     settings_file: Path = field(default_factory=lambda: Path("bionodulo.settings.json"))
@@ -206,7 +198,7 @@ class Settings:
 
         Every ``api_secrets`` value is masked, and so is any value under a key
         that looks secret (token/secret/password/key/credential). Used by
-        ``bionodulo --dump-config`` and ``GET /api/config/effective``.
+        ``bionodulo --dump-config``.
         """
         from bionodulo.core.credentials import REDACTED, redact_tree
 
@@ -397,15 +389,6 @@ class SettingsManager:
             "bionodulo.llm.apiKey": "",
             "bionodulo.llm.temperature": 0.2,
             "bionodulo.llm.maxTokens": 4096,
-            "bionodulo.hpc.enabled": False,
-            "bionodulo.hpc.backend": "slurm",
-            "bionodulo.hpc.partition": "",
-            "bionodulo.hpc.account": "",
-            "bionodulo.hpc.modules": [],
-            "bionodulo.hpc.container": "",
-            "bionodulo.hpc.walltime": "01:00:00",
-            "bionodulo.hpc.cpus_per_task": 4,
-            "bionodulo.hpc.mem_per_cpu": "4G",
             "bionodulo.collab.enabled": False,
         }
         self._settings: dict[str, Any] = {}

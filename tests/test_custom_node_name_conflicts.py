@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.nodes.registry import NodeRegistry, _package_name_conflict
+from bionodulo.nodes.custom_nodes import _package_name_conflict
+from bionodulo.nodes.registry import NodeRegistry
 
 
 def _node_package(root: Path, package: str, node_id: str, value: str) -> Path:

@@ -1,7 +1,7 @@
 """
 Abstract base for HPC backends.
 
-Defines the interface that all HPC backends (SLURM, PBS, SGE, Local) must
+Defines the interface that all HPC backends (SLURM, PBS, SGE) must
 implement, plus a shared job script generator.
 """
 

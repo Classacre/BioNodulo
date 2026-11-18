@@ -1,7 +1,7 @@
 """Compliance-grade audit logging for collaborative workflow editing.
 
 The AuditLogger writes immutable audit records to SQLite and supports
-async querying, CSV export, and summary statistics. Each entry captures
+async querying and CSV export. Each entry captures
 *who* performed *what action* on *which target* with before/after payload
 snapshots for compliance forensics.
 """
@@ -323,66 +323,3 @@ class AuditLogger:
                 conn.close()
 
         return await asyncio.to_thread(_export)
-
-    # ------------------------------------------------------------------
-    # Summary statistics
-    # ------------------------------------------------------------------
-
-    async def get_summary(self, workflow_id: str) -> dict[str, Any]:
-        """Get summary stats: action counts, most active user, date range."""
-
-        def _summary() -> dict[str, Any]:
-            conn = self._conn()
-            try:
-                # Action counts
-                action_rows = conn.execute(
-                    "SELECT action, COUNT(*) as cnt FROM audit_log WHERE workflow_id = ? GROUP BY action",
-                    (workflow_id,),
-                ).fetchall()
-                action_counts: dict[str, int] = {row["action"]: row["cnt"] for row in action_rows}
-
-                # Most active user
-                user_row = conn.execute(
-                    """
-                    SELECT user_id, user_name, COUNT(*) as cnt
-                    FROM audit_log
-                    WHERE workflow_id = ?
-                    GROUP BY user_id
-                    ORDER BY cnt DESC
-                    LIMIT 1
-                    """,
-                    (workflow_id,),
-                ).fetchone()
-                most_active_user: dict[str, Any] | None = None
-                if user_row:
-                    most_active_user = {
-                        "user_id": user_row["user_id"],
-                        "user_name": user_row["user_name"],
-                        "action_count": user_row["cnt"],
-                    }
-
-                # Date range
-                range_row = conn.execute(
-                    """
-                    SELECT MIN(performed_at) as first, MAX(performed_at) as last,
-                           COUNT(*) as total
-                    FROM audit_log
-                    WHERE workflow_id = ?
-                    """,
-                    (workflow_id,),
-                ).fetchone()
-
-                return {
-                    "workflow_id": workflow_id,
-                    "total_entries": range_row["total"] if range_row else 0,
-                    "action_counts": action_counts,
-                    "most_active_user": most_active_user,
-                    "date_range": {
-                        "first": range_row["first"] if range_row else None,
-                        "last": range_row["last"] if range_row else None,
-                    },
-                }
-            finally:
-                conn.close()
-
-        return await asyncio.to_thread(_summary)

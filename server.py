@@ -48,6 +48,7 @@ from bionodulo.nodes.registry import NodeRegistry
 logger = logging.getLogger(__name__)
 
 _IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+_CATCH_ALL_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
 
 class ImmutableStaticFiles(StaticFiles):
@@ -84,13 +85,6 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
                 await dependency_installer.shutdown()
             except Exception as exc:
                 logger.warning("Error shutting down dependency installer: %s", exc)
-
-        hpc_backend = getattr(app.state, "hpc_backend", None)
-        if hpc_backend is not None and hasattr(hpc_backend, "shutdown"):
-            try:
-                await hpc_backend.shutdown()
-            except Exception as exc:
-                logger.warning("Error shutting down HPC backend: %s", exc)
 
         tunnel_process = getattr(app.state, "collab_tunnel_process", None)
         if tunnel_process is not None and tunnel_process.returncode is None:
@@ -233,11 +227,12 @@ def create_app() -> FastAPI:
 
     # Node registry. In shared-editor mode we load BUILTINS ONLY — never load
     # arbitrary custom node code into the shared multi-tenant process.
-    # The eager load also decides what object_info serves: the prebuilt
-    # node_metadata.json stores every input section in sorted key order, but
-    # the editor lays out widgets and ports in the order nodes declare them.
+    # The build manifests let the registry serve the whole catalogue and import
+    # a node's module on first use, so nothing is imported here unless one of
+    # them is missing or BIONODULO_EAGER_BUILTINS=1 asks for every class.
     registry = NodeRegistry()
-    registry.load_builtin_nodes()
+    if not registry.has_index() or os.environ.get("BIONODULO_EAGER_BUILTINS") == "1":
+        registry.load_builtin_nodes()
     if not editor_mode:
         registry.load_custom_nodes(settings.custom_nodes_dir)
 
@@ -383,12 +378,16 @@ def create_app() -> FastAPI:
 
         dist_root = web_dist.resolve()
 
-        @app.get("/{path:path}")
+        # Registered for every method: a GET-only catch-all made any other
+        # request to an API path that no route serves answer 405, not 404.
+        @app.api_route("/{path:path}", methods=list(_CATCH_ALL_METHODS))
         async def serve_spa(request: Request, path: str) -> Response:
             # Every router is mounted under /api or /ws, so a path there that
-            # reached this catch-all matched no route.
+            # reached this catch-all matched no route (or none for this method).
             if path in ("api", "ws") or path.startswith(("api/", "ws/")):
                 raise HTTPException(status_code=404, detail="Not found")
+            if request.method not in ("GET", "HEAD"):
+                raise HTTPException(status_code=405, detail="Method Not Allowed", headers={"Allow": "GET, HEAD"})
             if path == "assets" or path.startswith("assets/"):
                 raise HTTPException(
                     status_code=404,

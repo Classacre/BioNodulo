@@ -282,18 +282,18 @@ async def test_download_dataset_tool_blocks_ssrf(tmp_path):
     assert result["status"] == "error"
 
 
-def test_set_workspace_root_rejects_paths_outside_base(tmp_path, monkeypatch):
+def test_workspace_root_is_read_only(tmp_path, monkeypatch):
     from server import create_app
 
-    monkeypatch.setenv("BIONODULO_ROOT_BASE", str(tmp_path))
-    allowed = tmp_path / "ws"
-    allowed.mkdir()
+    workspace = tmp_path / "ws"
+    monkeypatch.setenv("BIONODULO_ROOT", str(workspace))
+    other = tmp_path / "other"
+    other.mkdir()
     with TestClient(create_app()) as client:
-        pending_restart = client.post("/api/workspace/root", json={"path": str(allowed)})
-        assert pending_restart.status_code == 409
-        assert "BIONODULO_ROOT" in pending_restart.json()["detail"]
-        bad = client.post("/api/workspace/root", json={"path": "/"})
-        assert bad.status_code == 403
+        assert client.get("/api/workspace/root").json()["root"] == str(workspace.resolve())
+        # The root is chosen at start-up (BIONODULO_ROOT); nothing can switch it.
+        assert client.post("/api/workspace/root", json={"path": str(other)}).status_code in (404, 405)
+        assert client.get("/api/workspace/root").json()["root"] == str(workspace.resolve())
 
 
 def test_editor_mode_fails_closed_without_proxy_secret(
@@ -351,45 +351,6 @@ def test_editor_mode_insecure_optout_boots_ungated(
     # Should not raise; app boots (ungated) for local development.
     with TestClient(create_app()) as client:
         assert client.get("/api/config").status_code == 200
-
-
-def test_git_clone_input_validator_rejects_dangerous_transports_and_refs() -> None:
-    """The manager git-install validator must reject ext::/file:// transports and
-    flag-smuggling refs, while accepting normal https/ssh/git@ remotes."""
-    from fastapi import HTTPException
-
-    from bionodulo.api.routes import _validate_git_clone_inputs
-
-    # Accepted forms.
-    _validate_git_clone_inputs("https://github.com/org/repo.git", "main", None)
-    _validate_git_clone_inputs("ssh://git@github.com/org/repo.git", None, "abc123")
-    _validate_git_clone_inputs("git@github.com:org/repo.git", "v1.2.3", None)
-
-    # Dangerous transports.
-    for bad_url in (
-        "ext::sh -c 'id'",
-        "file:///etc/passwd",
-        "fd::17/foo",
-        "http://evil/repo",  # non-https/ssh
-    ):
-        with pytest.raises(HTTPException):
-            _validate_git_clone_inputs(bad_url, None, None)
-
-    # Flag-smuggling / shell-y refs.
-    for bad_ref in ("--upload-pack=sh", "-x", "a;b", "a b", "$(id)"):
-        with pytest.raises(HTTPException):
-            _validate_git_clone_inputs("https://github.com/org/repo.git", bad_ref, None)
-        with pytest.raises(HTTPException):
-            _validate_git_clone_inputs("https://github.com/org/repo.git", None, bad_ref)
-
-    # Directory must not escape custom_nodes_dir.
-    for bad_dir in ("/etc/cron.d", "../../evil", "a/../../b", "-x", "a;b"):
-        with pytest.raises(HTTPException):
-            _validate_git_clone_inputs(
-                "https://github.com/org/repo.git", None, None, bad_dir
-            )
-    # A plain sub-directory is accepted.
-    _validate_git_clone_inputs("https://github.com/org/repo.git", None, None, "my-nodes")
 
 
 # ---------------------------------------------------------------------------

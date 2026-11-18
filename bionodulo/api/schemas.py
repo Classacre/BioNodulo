@@ -1,7 +1,7 @@
 """Pydantic models for all API request/response schemas in BioNodulo.
 
 ValidationRequest, RunCreateRequest, AIChatRequest, workflow import/export,
-manager operations, HPC configuration, and settings management.
+environment manager requests, settings and collaboration.
 """
 
 from __future__ import annotations
@@ -117,44 +117,12 @@ class WorkflowExportRequest(BaseModel):
     name: str = Field("workflow", description="Output filename base")
 
 
-class WorkflowExtractRequest(BaseModel):
-    """Request body for extracting sub-workflow."""
-
-    workflow: dict[str, Any] = Field(..., description="Full workflow JSON")
-    node_ids: list[str] = Field(..., description="Node IDs to extract")
-    name: str = Field("extracted", description="Name for the extracted workflow")
-
-
 class ImportWorkflowRequest(BaseModel):
     """Request body for POST /workflow/import."""
 
     source: str = Field(..., description="Source format (snakemake, nextflow, cwl, galaxy)")
     content: str | None = Field(None, description="File content as string")
     file_path: str | None = Field(None, description="Path to uploaded file")
-
-
-# ---------------------------------------------------------------------------
-# Manager requests
-# ---------------------------------------------------------------------------
-
-class ManagerGitRequest(BaseModel):
-    """Request body for installing a custom node from a Git repository."""
-
-    url: str = Field(..., description="Git repository URL")
-    branch: str = Field("main", description="Git branch to checkout")
-    commit: str | None = Field(None, description="Specific commit hash")
-    directory: str | None = Field(None, description="Target directory name")
-
-
-class ManagerPackageRequest(BaseModel):
-    """Request body for manager update/remove operations on a package."""
-
-    name: str = Field(
-        ...,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
-        description="Installed package directory name (one path segment)",
-    )
-    version: str | None = Field(None, description="Target version")
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +142,7 @@ class AIChatFile(BaseModel):
 
 
 class AIChatRequest(BaseModel):
-    """Request body for POST /ai/chat."""
+    """Request body for POST /ai/chat/stream."""
 
     message: str = Field(..., max_length=AI_MAX_MESSAGE_CHARS, description="User message text")
     workflow: dict[str, Any] | None = Field(None, description="Current workflow context")
@@ -183,7 +151,6 @@ class AIChatRequest(BaseModel):
         default_factory=list,
         description=f"Previous conversation messages (only the last {AI_MAX_HISTORY_ITEMS} are kept)",
     )
-    stream: bool = Field(False, description="Whether to stream the response")
     provider: str | None = Field(None, description="LLM provider override")
     model: str | None = Field(None, description="Model name override")
     files: list[AIChatFile] = Field(default_factory=list, max_length=AI_MAX_FILES, description="Attached files")
@@ -198,21 +165,6 @@ class AIChatRequest(BaseModel):
         return value
 
 
-class AIChatResponseStep(BaseModel):
-    """An observable assistant activity event."""
-
-    type: str = Field(..., description="status, commentary, reply_delta, tool_call, tool_result, propose_changes, reply, error")
-    content: str = Field("", description="Visible status, assistant text, or error")
-    name: str = Field("", description="Tool name for tool_call/tool_result")
-    arguments: dict[str, Any] = Field(default_factory=dict, description="Tool arguments")
-    result: dict[str, Any] = Field(default_factory=dict, description="Tool execution result")
-    workflow: dict[str, Any] | None = Field(None, description="Proposed workflow")
-    description: str = Field("", description="Human-readable description of proposed changes")
-    id: str = Field("", description="Model attempt or tool call identifier")
-    status: str = Field("", description="running, completed, error, or cancelled")
-    duration_ms: int | None = Field(None, description="Tool duration in milliseconds")
-
-
 # ---------------------------------------------------------------------------
 # Settings requests
 # ---------------------------------------------------------------------------
@@ -223,74 +175,9 @@ class SettingsSaveRequest(BaseModel):
     settings: dict[str, Any] = Field(..., description="Settings key-value pairs to save")
 
 
-class SettingsSetRequest(BaseModel):
-    """Request body for POST /settings/{id} (single setting)."""
-
-    value: Any = Field(..., description="Setting value")
-
-
 # ---------------------------------------------------------------------------
-# Workspace requests
+# Environment manager requests
 # ---------------------------------------------------------------------------
-
-class WorkspaceRootRequest(BaseModel):
-    """Request body for POST /workspace/root."""
-
-    path: str = Field(..., description="New workspace root directory path")
-
-
-class FileOperationRequest(BaseModel):
-    """Request body for POST /workspace/file-operation."""
-
-    operation: Literal["copy", "move"] = Field(..., description="File operation type")
-    source: str = Field(..., description="Source file path")
-    target: str = Field(..., description="Target file path")
-
-
-class DeleteFilesRequest(BaseModel):
-    """Request body for POST /workspace/delete."""
-
-    paths: list[str] = Field(..., description="Paths to delete")
-
-
-# ---------------------------------------------------------------------------
-# HPC requests
-# ---------------------------------------------------------------------------
-
-class HPCConfigureRequest(BaseModel):
-    """Request body for POST /hpc/configure."""
-
-    backend: Literal["slurm", "pbs", "sge", "local"] = Field(
-        ..., description="HPC scheduler backend"
-    )
-    host: str | None = Field(None, description="Remote host address")
-    user: str | None = Field(None, description="SSH username")
-    key_path: str | None = Field(None, description="Path to SSH private key")
-    partition: str | None = Field(None, description="SLURM partition / PBS queue")
-    account: str | None = Field(None, description="Project account for billing")
-    default_cpus: int = Field(1, description="Default CPU count per job")
-    default_memory: str = Field("4G", description="Default memory per job")
-    default_walltime: str = Field("01:00:00", description="Default walltime limit")
-
-
-class HPCSubmitRequest(BaseModel):
-    """Request body for POST /hpc/submit."""
-
-    workflow: dict[str, Any] = Field(..., description="Workflow to submit")
-    workflow_id: str | None = Field(None, description="Collaborative workflow UUID, when applicable")
-    name: str = Field(..., description="Job name")
-    parameters: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Runtime workflow parameter overrides keyed by parameter name",
-    )
-    cpus: int | None = Field(None, description="CPU override")
-    memory: str | None = Field(None, description="Memory override")
-    walltime: str | None = Field(None, description="Walltime override")
-    dependency_jobs: list[str] = Field(
-        default_factory=list,
-        description="Job IDs this job depends on",
-    )
-
 
 class ManagerDiagnoseRequest(BaseModel):
     """Request body for POST /manager/diagnose."""
@@ -298,80 +185,10 @@ class ManagerDiagnoseRequest(BaseModel):
     workflow: dict[str, Any] = Field(..., description="Workflow to diagnose")
 
 
-class ManagerResolveRequest(BaseModel):
-    """Request body for POST /manager/resolve."""
-
-    workflow: dict[str, Any] = Field(..., description="Workflow to resolve dependencies for")
-
-
-# ---------------------------------------------------------------------------
-# Environment requests
-# ---------------------------------------------------------------------------
-
-class EnvironmentCreateRequest(BaseModel):
-    """Request body for POST /manager/environments."""
-
-    name: str = Field(..., description="Environment name")
-    packages: list[str] = Field(default_factory=list, description="Conda packages to install")
-    channels: list[str] = Field(
-        default_factory=lambda: ["bioconda", "conda-forge", "defaults"],
-        description="Conda channels",
-    )
-    pip_packages: list[str] = Field(default_factory=list, description="Pip packages to install")
-
-
-class EnvironmentInstallRequest(BaseModel):
-    """Request body for installing packages into an existing environment."""
-
-    packages: list[str] = Field(..., description="Conda packages to install")
-    channels: list[str] = Field(
-        default_factory=lambda: ["bioconda", "conda-forge", "defaults"],
-        description="Conda channels",
-    )
-
-
-class WorkflowEnvironmentRequest(BaseModel):
-    """Request body for setting a workflow's execution environment."""
-
-    workflow: dict[str, Any] = Field(..., description="Workflow JSON")
-    environment: dict[str, Any] = Field(..., description="Environment spec")
-
-
 class DependencyTreeRequest(BaseModel):
-    """Request body for POST /manager/dependency-tree."""
+    """Request body for POST /manager/resolve and /manager/ensure-workflow-env."""
 
     workflow: dict[str, Any] = Field(..., description="Workflow to analyze")
-
-
-# ---------------------------------------------------------------------------
-# Generic
-# ---------------------------------------------------------------------------
-
-class GenericMessageResponse(BaseModel):
-    """Simple message response wrapper."""
-
-    message: str = Field(..., description="Human-readable message")
-    success: bool = Field(True, description="Operation success indicator")
-
-
-# ---------------------------------------------------------------------------
-# Getting Started requests
-# ---------------------------------------------------------------------------
-
-class ExampleDataDownloadRequest(BaseModel):
-    """Request body for POST /getting-started/download."""
-
-    url: str | None = Field(
-        None,
-        description="Optional URL override. Defaults to the configured example-data release asset.",
-    )
-
-
-class ErrorResponse(BaseModel):
-    """Standardized error response."""
-
-    detail: str = Field(..., description="Error description")
-    error_code: str | None = Field(None, description="Machine-readable error code")
 
 
 # ---------------------------------------------------------------------------
@@ -448,16 +265,6 @@ class JoinCollabRoomResponse(BaseModel):
     joined_at: str = Field(..., description="ISO timestamp of the join")
 
 
-class RoomStatusResponse(BaseModel):
-    """Response for GET /api/collab/room/{workflow_id}."""
-
-    workflow_id: str = Field(..., description="Workflow UUID")
-    active: bool = Field(..., description="Whether the room is currently open")
-    users: list[dict[str, Any]] = Field(default_factory=list, description="Active users")
-    created_at: str | None = Field(None, description="Room creation ISO timestamp")
-    client_count: int = Field(0, description="Number of connected WebSocket clients")
-
-
 # ---------------------------------------------------------------------------
 # Authentication requests / responses
 # ---------------------------------------------------------------------------
@@ -497,13 +304,3 @@ class CreateVersionRequest(BaseModel):
     """Request body for POST /api/collab/workflows/{id}/versions."""
 
     name: str | None = Field(None, description="Version name; None for auto-generated")
-
-
-class CreateTemplateRequest(BaseModel):
-    """Request body for POST /api/collab/templates."""
-
-    workflow_id: str = Field(..., description="Source workflow UUID")
-    title: str = Field(..., min_length=1, max_length=200, description="Template title")
-    description: str = Field(default="", max_length=2000, description="Template description")
-    tags: str = Field(default="", max_length=500, description="Comma-separated tags")
-    is_public: bool = Field(default=False, description="Make template publicly visible")

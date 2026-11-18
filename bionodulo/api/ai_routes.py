@@ -120,53 +120,30 @@ def _llm_runtime_settings(request: Request, body: AIChatRequest) -> tuple[str, s
     return provider, model, api_key, api_base, temperature, max_tokens
 
 
-@ai_router.post("/ai/chat")
-@limiter.limit("20/minute")
-async def ai_chat(request: Request, body: AIChatRequest) -> dict[str, Any]:
-    """Send a message to the AI assistant and get a tool-aware response."""
+def _chat_kwargs(request: Request, body: AIChatRequest) -> dict[str, Any]:
+    """Arguments for one assistant turn: the request, its model settings and this app's services.
+
+    Resolved before the response starts streaming, so a missing key or sign-in
+    is answered with a 401 rather than an error inside the stream.
+    """
     state = app_state(request)
-    settings = state.settings
-    settings_manager = state.settings_manager
-    registry = _get_registry(request)
-
     provider, model, api_key, api_base, temperature, max_tokens = _llm_runtime_settings(request, body)
-
-    try:
-        response = await chat_with_tools(
-            user_message=body.message,
-            workflow=body.workflow,
-            workflow_id=body.workflow_id,
-            history=body.history,
-            provider=provider,
-            model=model,
-            api_key=api_key,
-            api_base=api_base,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            registry=registry,
-            settings=settings,
-            settings_manager=settings_manager,
-            files=[{"name": f.name, "mime_type": f.mime_type, "content": f.content} for f in body.files],
-            run_queue=_get_run_queue(request),
-        )
-    except Exception as exc:
-        # Hosted mode: never leak the upstream provider or model — translate
-        # quota exhaustion and outages into safe, actionable messages.
-        message = _chat_error(exc, api_base)
-        return {
-            "steps": [_step_payload(ChatStep(type="error", content=message, status="error"))],
-            "reply": "",
-            "error": message,
-            "model": model or provider,
-        }
-
     return {
-        "steps": [_step_payload(step) for step in response.steps],
-        "reply": response.reply,
-        "error": next((step.content for step in response.steps if step.type == "error"), None),
-        "proposed_workflow": response.proposed_workflow,
-        "proposed_description": response.proposed_description,
-        "model": model or provider,
+        "user_message": body.message,
+        "workflow": body.workflow,
+        "workflow_id": body.workflow_id,
+        "history": body.history,
+        "provider": provider,
+        "model": model,
+        "api_key": api_key,
+        "api_base": api_base,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "registry": _get_registry(request),
+        "settings": state.settings,
+        "settings_manager": state.settings_manager,
+        "files": [{"name": f.name, "mime_type": f.mime_type, "content": f.content} for f in body.files],
+        "run_queue": _get_run_queue(request),
     }
 
 
@@ -177,40 +154,18 @@ async def ai_chat_stream(request: Request, body: AIChatRequest) -> Any:
 
     The turn driver delivers steps into a queue while the request is running.
     """
-    state = app_state(request)
-    settings = state.settings
-    settings_manager = state.settings_manager
-    registry = _get_registry(request)
-
-    provider, model, api_key, api_base, temperature, max_tokens = _llm_runtime_settings(request, body)
+    chat_kwargs = _chat_kwargs(request, body)
 
     async def _stream() -> Any:
         queue: asyncio.Queue[ChatStep | None] = asyncio.Queue()
 
         async def _run_chat() -> None:
             try:
-                await chat_with_tools(
-                    user_message=body.message,
-                    workflow=body.workflow,
-                    workflow_id=body.workflow_id,
-                    history=body.history,
-                    provider=provider,
-                    model=model,
-                    api_key=api_key,
-                    api_base=api_base,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    registry=registry,
-                    settings=settings,
-                    settings_manager=settings_manager,
-                    files=[{"name": f.name, "mime_type": f.mime_type, "content": f.content} for f in body.files],
-                    run_queue=_get_run_queue(request),
-                    on_step=queue.put_nowait,
-                )
+                await chat_with_tools(**chat_kwargs, on_step=queue.put_nowait)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                queue.put_nowait(ChatStep(type="error", content=_chat_error(exc, api_base), status="error"))
+                queue.put_nowait(ChatStep(type="error", content=_chat_error(exc, chat_kwargs["api_base"]), status="error"))
             finally:
                 queue.put_nowait(None)
 
@@ -254,4 +209,3 @@ async def ai_skills(request: Request) -> dict[str, Any]:
     project_root = getattr(settings, "project_root", None)
     workspace = Path(project_root) if project_root else None
     return list_skills(workspace)
-

@@ -6,6 +6,7 @@ import pytest
 
 from bionodulo.manager.resolver import build_node_manifest
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.node_info import node_info
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -37,8 +38,8 @@ class VersionedLegacyNode(BaseNode):
         return (str(kwargs.get("value", "")),)
 
 
-def test_base_node_metadata_exposes_version_lifecycle_contract() -> None:
-    meta = VersionedLegacyNode.metadata()
+def test_node_info_exposes_version_lifecycle_contract() -> None:
+    meta = node_info(VersionedLegacyNode)
 
     assert meta["citation_dois"] == ["10.1093/bioinformatics/btx000"]
     assert meta["citation_urls"] == ["https://doi.org/10.1093/bioinformatics/btx000"]
@@ -71,17 +72,17 @@ def test_registry_object_info_exposes_version_lifecycle_contract() -> None:
     registry = NodeRegistry.create_isolated()
     registry.register(VersionedLegacyNode)
 
-    node_info = registry.object_info("versioned_legacy")
+    info = registry.object_info("versioned_legacy")
 
-    assert node_info["version"] == "2.1.0"
-    assert node_info["deprecated"] is True
-    assert node_info["lifecycle"]["status"] == "deprecated"
-    assert node_info["lifecycle"]["replaced_by"] == "versioned_modern"
-    assert node_info["versioning"]["previous"] == ["1.0.0", "2.0.0"]
-    assert node_info["versioning"]["migrations"][0]["from_version"] == "1.x"
-    assert node_info["citation_dois"] == ["10.1093/bioinformatics/btx000"]
-    assert node_info["citation_urls"] == ["https://doi.org/10.1093/bioinformatics/btx000"]
-    assert node_info["citation_text"] == "Example Bioinformatics methods paper."
+    assert info["version"] == "2.1.0"
+    assert info["deprecated"] is True
+    assert info["lifecycle"]["status"] == "deprecated"
+    assert info["lifecycle"]["replaced_by"] == "versioned_modern"
+    assert info["versioning"]["previous"] == ["1.0.0", "2.0.0"]
+    assert info["versioning"]["migrations"][0]["from_version"] == "1.x"
+    assert info["citation_dois"] == ["10.1093/bioinformatics/btx000"]
+    assert info["citation_urls"] == ["https://doi.org/10.1093/bioinformatics/btx000"]
+    assert info["citation_text"] == "Example Bioinformatics methods paper."
 
 
 def test_registry_rejects_malformed_migration_metadata() -> None:
