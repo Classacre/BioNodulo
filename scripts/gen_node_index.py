@@ -7,25 +7,33 @@ plus ``node_metadata.json`` (the editor palette payload). The registry uses the
 index to LAZILY import only the module holding a requested node (worker path),
 instead of eagerly importing all ~1k (soon 10k+) modules on every run.
 
+It also writes ``node_deferred_imports.json``: for each family (the package or
+module directly under ``bionodulo/nodes/builtin``), the builtin modules its
+code imports inside functions. The registry imports those along with the
+family, so node code running in a worker thread never imports a builtin module
+for the first time; the families those modules belong to are handled the same
+way when they are imported.
+
 This is a BUILD-TIME step: run it whenever builtin nodes change, then
 ``scripts/compile_catalog.py`` to refresh the catalog lock. A test
 (``tests/test_node_index.py``) asserts the committed index matches a live load,
 so it cannot silently drift.
 
-Usage:  python scripts/gen_node_index.py         # writes node_index.json + node_metadata.json
+Usage:  python scripts/gen_node_index.py         # writes node_index.json, node_metadata.json, node_deferred_imports.json
         python scripts/gen_node_index.py --check  # exit 1 if stale (CI)
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib
 import json
 import sys
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Iterator
 
 # Ensure the repo root is importable when run directly.
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -34,10 +42,13 @@ if str(_REPO_ROOT) not in sys.path:
 
 from bionodulo.nodes.base import BaseNode  # noqa: E402
 from bionodulo.nodes.node_info import node_info  # noqa: E402
-from bionodulo.nodes.registry import NodeRegistry, _node_classes_in  # noqa: E402
+from bionodulo.nodes.registry import NodeRegistry, _family, _node_classes_in  # noqa: E402
 
 INDEX_PATH = _REPO_ROOT / "bionodulo" / "nodes" / "node_index.json"
 METADATA_PATH = _REPO_ROOT / "bionodulo" / "nodes" / "node_metadata.json"
+DEFERRED_IMPORTS_PATH = _REPO_ROOT / "bionodulo" / "nodes" / "node_deferred_imports.json"
+BUILTIN_DIR = _REPO_ROOT / "bionodulo" / "nodes" / "builtin"
+BUILTIN_PACKAGE = "bionodulo.nodes.builtin"
 
 
 @dataclass(frozen=True)
@@ -137,6 +148,73 @@ def render_metadata(metadata: dict[str, object]) -> str:
     return json.dumps(metadata, separators=(",", ":")) + "\n"
 
 
+def builtin_module_files(builtin_dir: Path = BUILTIN_DIR) -> dict[str, Path]:
+    """Return ``{module name: file}`` for every module a walk of the builtin package imports."""
+    modules: dict[str, Path] = {}
+    pending = [(builtin_dir, BUILTIN_PACKAGE)]
+    while pending:
+        directory, package = pending.pop()
+        if not (directory / "__init__.py").is_file():
+            continue
+        for path in sorted(directory.iterdir()):
+            if path.name.startswith((".", "__pycache__")):
+                continue
+            if path.is_dir():
+                pending.append((path, f"{package}.{path.name}"))
+            elif path.suffix == ".py":
+                modules[package if path.name == "__init__.py" else f"{package}.{path.stem}"] = path
+    return modules
+
+
+def _function_level_imports(node: ast.AST, in_function: bool = False) -> Iterator[ast.Import | ast.ImportFrom]:
+    """Yield the import statements that run only when a function body runs."""
+    for child in ast.iter_child_nodes(node):
+        if in_function and isinstance(child, (ast.Import, ast.ImportFrom)):
+            yield child
+        nested = in_function or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+        yield from _function_level_imports(child, nested)
+
+
+def _imported_modules(
+    statement: ast.Import | ast.ImportFrom, importer: str, importer_is_package: bool, known: set[str]
+) -> set[str]:
+    """The modules an import statement makes Python import (submodules named in a ``from`` included)."""
+    if isinstance(statement, ast.Import):
+        return {alias.name for alias in statement.names}
+    if statement.level:
+        parts = importer.split(".") if importer_is_package else importer.split(".")[:-1]
+        parts = parts[: len(parts) - statement.level + 1]
+        base = ".".join([*parts, statement.module] if statement.module else parts)
+    else:
+        base = statement.module or ""
+    return {f"{base}.{alias.name}" if f"{base}.{alias.name}" in known else base for alias in statement.names}
+
+
+def build_deferred_imports(builtin_dir: Path = BUILTIN_DIR) -> dict[str, list[str]]:
+    """Return ``{family: [builtin modules its code imports inside functions]}``.
+
+    A family is the package or module directly under ``bionodulo.nodes.builtin``.
+    Read from the source, so nothing is imported. Modules a family imports at
+    the top of a file are left out: they are imported with the family anyway.
+    """
+    modules = builtin_module_files(builtin_dir)
+    known = {name for name in modules if name.startswith(BUILTIN_PACKAGE + ".")}
+    deferred: dict[str, set[str]] = {}
+    for importer in sorted(known):
+        path = modules[importer]
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for statement in _function_level_imports(tree):
+            for target in _imported_modules(statement, importer, path.name == "__init__.py", known):
+                if target in known and target != importer:
+                    deferred.setdefault(_family(importer), set()).add(target)
+    return {family: sorted(targets) for family, targets in sorted(deferred.items())}
+
+
+def render_deferred_imports(deferred: dict[str, list[str]]) -> str:
+    """Return the text of node_deferred_imports.json for ``deferred``."""
+    return json.dumps(deferred, indent=2, sort_keys=True) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="exit 1 if outputs are stale")
@@ -145,6 +223,7 @@ def main() -> int:
     index = build_index()
     index_payload = json.dumps(index, indent=2, sort_keys=True) + "\n"
     metadata_payload = render_metadata(build_metadata())
+    deferred_payload = render_deferred_imports(build_deferred_imports())
 
     if args.check:
         stale = []
@@ -152,19 +231,25 @@ def main() -> int:
             stale.append("node_index.json")
         if (METADATA_PATH.read_text() if METADATA_PATH.exists() else "") != metadata_payload:
             stale.append("node_metadata.json")
+        if (DEFERRED_IMPORTS_PATH.read_text() if DEFERRED_IMPORTS_PATH.exists() else "") != deferred_payload:
+            stale.append(DEFERRED_IMPORTS_PATH.name)
         if stale:
             print(
                 f"STALE: {', '.join(stale)}. Run: python scripts/gen_node_index.py",
                 file=sys.stderr,
             )
             return 1
-        print(f"node index + metadata are up to date ({len(index)} nodes).")
+        print(f"node index + metadata + deferred imports are up to date ({len(index)} nodes).")
         return 0
 
-    INDEX_PATH.write_text(index_payload)
     # Write LF on every host so a regeneration on Windows leaves no diff.
+    INDEX_PATH.write_text(index_payload, encoding="utf-8", newline="\n")
     METADATA_PATH.write_text(metadata_payload, encoding="utf-8", newline="\n")
-    print(f"Wrote {INDEX_PATH.name} ({len(index)} nodes) + {METADATA_PATH.name} ({len(metadata_payload) // 1024} KB).")
+    DEFERRED_IMPORTS_PATH.write_text(deferred_payload, encoding="utf-8", newline="\n")
+    print(
+        f"Wrote {INDEX_PATH.name} ({len(index)} nodes) + {METADATA_PATH.name} ({len(metadata_payload) // 1024} KB)"
+        f" + {DEFERRED_IMPORTS_PATH.name}."
+    )
     return 0
 
 
