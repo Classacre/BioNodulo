@@ -497,6 +497,119 @@ def test_app_start_checks_the_tree_only_on_the_lazy_path(
     assert checks == [True]
 
 
+# ── A CWL export or a job looks up only the nodes it needs ───────────────
+
+NORMALIZE_WIDGETS = {"method": "min_max", "id_columns": "gene", "axis": "columns", "output_type": "TSV"}
+
+
+def _normalize_workflow() -> dict[str, Any]:
+    return {
+        "nodes": [{
+            "id": "norm",
+            "type": "normalize_data",
+            "inputs": {"table": {"type": "FILE"}},
+            "widgets": NORMALIZE_WIDGETS,
+            "outputs": {"normalized_table": {"path": "results/norm/normalized.tsv"}},
+        }],
+        "edges": [],
+    }
+
+
+def test_cwl_export_and_its_node_runner_import_only_the_exported_family(tmp_path: Path) -> None:
+    table = tmp_path / "counts.tsv"
+    table.write_text("gene\ts1\ts2\nA\t10\t20\nB\t5\t5\n", encoding="utf-8")
+    output = tmp_path / "out"
+    output.mkdir()
+
+    result = _fresh_python(
+        f"""
+        import asyncio, json, sys
+        from pathlib import Path
+        from bionodulo.nodes.registry import NodeRegistry
+
+        def every_builtin(self, *args, **kwargs):
+            raise AssertionError("every builtin module was imported to look one node up")
+
+        NodeRegistry.load_builtin_nodes = every_builtin
+        from bionodulo.converter import cwl_node_runner
+        from bionodulo.converter.cwl_converter import export_to_cwl
+
+        def families():
+            return sorted({{name.split(".")[3] for name in sys.modules if name.startswith("bionodulo.nodes.builtin.")}})
+
+        exported = export_to_cwl({_normalize_workflow()!r})
+        after_export = families()
+        status = asyncio.run(cwl_node_runner._run(
+            "normalize_data", Path({str(output)!r}), {{"table": {str(table)!r}, **{NORMALIZE_WIDGETS!r}}},
+        ))
+        print(json.dumps({{
+            "files": sorted(exported),
+            "after_export": after_export,
+            "after_runner": families(),
+            "builtin_modules": sum(name.startswith("bionodulo.nodes.builtin.") for name in sys.modules),
+            "status": status,
+        }}))
+        """,
+        tmp_path,
+    )
+
+    assert result["files"] == ["bionodulo-roundtrip.json", "tools/norm.cwl", "workflow.cwl"]
+    # normalize_data's family and the shared helpers its module imports.
+    assert "data_transform_family" in result["after_export"]
+    assert result["after_runner"] == result["after_export"]
+    assert result["builtin_modules"] < 100
+    assert result["status"] == 0
+    assert (output / "normalized_table_output").read_text(encoding="utf-8").splitlines() == [
+        "gene\ts1\ts2", "A\t0\t1", "B\t0\t0",
+    ]
+
+
+class _NormalizeOverride(BaseNode):
+    NODE_ID = "normalize_data"
+    RETURN_TYPES = ("TABLE",)
+    RETURN_NAMES = ("normalized_table",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+        return {"required": {"table": ("TABLE", {}), "override_only": ("STRING", {"default": "x"})}}
+
+    async def run(self, **kwargs: Any) -> dict[str, Any]:
+        return {"outputs": {}}
+
+
+def test_cwl_export_looks_nodes_up_in_the_registry_it_is_given() -> None:
+    from bionodulo.workflow.export import export_workflow
+
+    registry = NodeRegistry.create_isolated()
+    exported = json.loads(export_workflow(_normalize_workflow(), "cwl", registry=registry))
+
+    assert registry._loaded == {NODE_INDEX["normalize_data"]}
+
+    # The exported step runs cwl_node_runner, which knows builtin nodes only:
+    # a custom node holding the id in this registry does not change the tool.
+    overridden = NodeRegistry.create_isolated()
+    overridden.register(_NormalizeOverride)
+    assert json.loads(export_workflow(_normalize_workflow(), "cwl", registry=overridden)) == exported
+    assert "override_only" not in exported["tools/norm.cwl"]
+
+
+def test_cwl_export_and_runner_name_a_node_type_they_cannot_find(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bionodulo.converter import cwl_node_runner
+    from bionodulo.converter.cwl_converter import export_to_cwl
+
+    def unindexed() -> NodeRegistry:
+        registry = NodeRegistry.create_isolated()
+        registry._node_index = {}
+        return registry
+
+    with pytest.raises(ValueError, match=r"\ACannot export unsupported node type 'normalize_data' to CWL\Z"):
+        export_to_cwl(_normalize_workflow(), registry=unindexed())
+
+    monkeypatch.setattr(cwl_node_runner, "NodeRegistry", SimpleNamespace(create_isolated=unindexed))
+    with pytest.raises(ValueError, match=r"\AUnknown BioNodulo node type: normalize_data\Z"):
+        asyncio.run(cwl_node_runner._run("normalize_data", Path("."), {}))
+
+
 # ── The manifest is the catalogue ────────────────────────────────────────
 
 

@@ -29,8 +29,8 @@ NODE_INDEX: dict[str, str] = json.loads((REPO_ROOT / "bionodulo/nodes/node_index
 SAMPLE_ID = "bwa_index"
 SAMPLE_MODULE = NODE_INDEX[SAMPLE_ID]
 NCBI_ADAPTER = "bionodulo.nodes.builtin.ncbi_family.adapter"
-# The delays between the start of the first run and the second one; the
-# collision window of the unprotected code lies among them on this hardware.
+# The delays between a node body starting its import on a worker thread and
+# the lookup, or the second run, that may collide with it.
 STAGGERED_DELAYS = [0.0, 0.005, 0.01, 0.02]
 
 
@@ -191,11 +191,34 @@ def test_node_body_import_and_family_lookup_at_once_both_succeed(tmp_path: Path,
 # ── Two runs started together on a fresh process ─────────────────────────
 
 _TWO_RUNS = """
-import asyncio, io, json, sys, urllib.request
+import asyncio, importlib.machinery, io, json, sys, threading, time, urllib.request
+from importlib.abc import MetaPathFinder
 from pathlib import Path
 
-delay, workspace = float(sys.argv[1]), Path(sys.argv[2])
+delay, workspace, pre_import = float(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == "pre-import"
 FASTA = b">stub\\nACGTACGT\\n"
+
+
+class SlowFamilyImport(MetaPathFinder):
+    # Importing the NCBI family takes a few milliseconds on a warm machine; a
+    # slow disk or a cold bytecode cache stretches it. Stretched here on worker
+    # threads only, so that a body importing it there always overlaps the
+    # second run's lookup instead of only now and then.
+    def find_spec(self, name, path, target=None):
+        if name != "bionodulo.nodes.builtin.ncbi_family" or threading.current_thread() is threading.main_thread():
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, path)
+        execute = spec.loader.exec_module
+
+        def slow_exec_module(module):
+            time.sleep(0.3)
+            execute(module)
+
+        spec.loader.exec_module = slow_exec_module
+        return spec
+
+
+sys.meta_path.insert(0, SlowFamilyImport())
 
 
 class StubResponse(io.BytesIO):
@@ -224,26 +247,47 @@ async def stub_send(self, request, **kwargs):
 
 httpx.AsyncClient.send = stub_send
 
+from bionodulo.nodes import registry as registry_module
+
+if not pre_import:
+    # What a custom node's body may do: import a builtin family that nothing
+    # imported ahead of it.
+    registry_module._deferred_imports = lambda: {}
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 
 registry = NodeRegistry.create_isolated()
 executor = WorkflowExecutor(workspace_dir=workspace, cache_dir=workspace / "cache", registry=registry)
 
+# The second run starts when the first one's body has begun on its worker
+# thread: that is where input_fasta, with source=ncbi, imports the NCBI family.
+fasta_class = registry.get("input_fasta")
+validate_inputs = fasta_class.VALIDATE_INPUTS.__func__
+body_started = threading.Event()
+
+
+def signalling_validate_inputs(cls, inputs):
+    if threading.current_thread() is not threading.main_thread():
+        body_started.set()
+    return validate_inputs(cls, inputs)
+
+
+fasta_class.VALIDATE_INPUTS = classmethod(signalling_validate_inputs)
+
 
 def single(node_id, node_type, params):
     return {"nodes": [{"id": node_id, "type": node_type, "position": [0, 0], "params": params}], "edges": []}
 
 
-# input_fasta's body runs in a worker thread and, with source=ncbi, imports the
-# NCBI family there; the second run's plan looks a node of that family up on
-# the event loop.
+# The second run's plan looks a node of the NCBI family up on the event loop.
 fasta = single("fasta", "input_fasta", {"reference": "NC_045512.2", "source": "ncbi", "email": "runner@example.org"})
 fetch = single("fetch", "ncbi_efetch", {"accessions": "NC_045512.2", "database": "nuccore", "email": "runner@example.org"})
 
 
 async def main():
     async def later():
+        while not body_started.is_set():
+            await asyncio.sleep(0.001)
         await asyncio.sleep(delay)
         return await executor.execute("fetch", fetch, force=True)
 
@@ -265,7 +309,7 @@ def summary(result):
 print(json.dumps({
     "fasta": summary(first),
     "fetch": summary(second),
-    "again": registry.get("sra_download") is not None,
+    "again": {node_id: registry.get(node_id) is not None for node_id in ("ncbi_efetch", "sra_download")},
     "import_errors": registry.import_errors,
 }))
 """
@@ -273,11 +317,21 @@ print(json.dumps({
 
 @pytest.mark.parametrize("delay", STAGGERED_DELAYS)
 def test_two_runs_started_together_both_resolve_and_run(tmp_path: Path, delay: float) -> None:
-    result = _fresh_python(_TWO_RUNS, tmp_path, str(delay), str(tmp_path))
+    result = _fresh_python(_TWO_RUNS, tmp_path, str(delay), str(tmp_path), "pre-import")
 
     assert result["fasta"] == {"status": "completed", "errors": [], "outputs": ["reference"]}
     assert result["fetch"] == {"status": "completed", "errors": [], "outputs": ["metadata", "records"]}
-    assert result["again"] is True
+    assert result["again"] == {"ncbi_efetch": True, "sra_download": True}
+    assert result["import_errors"] == {}
+
+
+def test_body_importing_a_family_beside_a_run_leaves_the_registry_working(tmp_path: Path) -> None:
+    result = _fresh_python(_TWO_RUNS, tmp_path, "0.005", str(tmp_path), "no-pre-import")
+
+    # Without the pre-import the first body's own import may fail; the
+    # second run and every later lookup of the family still work.
+    assert result["fetch"] == {"status": "completed", "errors": [], "outputs": ["metadata", "records"]}
+    assert result["again"] == {"ncbi_efetch": True, "sra_download": True}
     assert result["import_errors"] == {}
 
 
