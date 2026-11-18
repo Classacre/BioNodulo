@@ -145,9 +145,6 @@ export function useCanvasActions({
     }
   }, [refs, onNodesChange, onEdgesChange, onPushHistory]);
 
-  // Native pre-delete guard: pinned nodes are protected. Return a filtered set so
-  // React Flow deletes everything EXCEPT pinned nodes (and cancels entirely if the
-  // only thing selected was pinned).
   // The node chosen in Quick Add, at the level on screen: where it was asked
   // for and wired to the link it was opened from, node and link one undo step.
   const addFromQuickAdd = useCallback((meta: NodeMetadata, request: QuickAddRequest) => {
@@ -164,6 +161,9 @@ export function useCanvasActions({
     }
   }, [refs, emitView, onPushHistory]);
 
+  // Native pre-delete guard: pinned nodes are protected. Return a filtered set so
+  // React Flow deletes everything EXCEPT pinned nodes (and cancels entirely if the
+  // only thing selected was pinned).
   const onBeforeDelete = useCallback(async ({ nodes: delNodes, edges: delEdges }: { nodes: RFNode[]; edges: RFEdge[] }) => {
     const pinned = new Set(refs.nodes.current.filter(n => n.ui?.pinned).map(n => n.id));
     if (pinned.size === 0) return true;
