@@ -1,6 +1,8 @@
 // Node info + edit-properties modal, opened from the node context menu. Shows the
 // node's metadata (type / category / description / ports) and lets you rename it
 // and edit its parameter values, with the same parameter controls as the node.
+// A field applies its edit when it is left; Escape in a field with an edit
+// reverts that field, and closing the dialog applies the field still focused.
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../ui/Dialog';
@@ -26,6 +28,7 @@ export default function NodePropertiesDialog({ node, objectInfo, onRename, onPar
   const [title, setTitle] = useState(shownTitle);
   // Only a changed name is written: leaving the field as it was adds no step to the history.
   const titleEdited = useRef(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const visible = getVisibleInputSpecs(meta, node.params || {});
   const editable = [...Object.entries(visible.required), ...Object.entries(visible.optional)]
     .filter(([key, spec]) => isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec));
@@ -35,15 +38,36 @@ export default function NodePropertiesDialog({ node, objectInfo, onRename, onPar
       || isInlineFileValueSpec(meta, key, spec))
     .map(([key]) => key);
 
+  // Done, ×, the backdrop and an Escape with nothing to revert all close here.
+  // The focused field is blurred first, which applies its edit while it is
+  // still mounted: a field removed with the dialog never gets its blur. A
+  // field holding JSON that does not parse keeps the dialog open instead of
+  // losing what was typed.
+  const close = () => {
+    const body = bodyRef.current;
+    const focused = document.activeElement;
+    if (body && focused instanceof HTMLElement && body.contains(focused)) focused.blur();
+    const invalid = body
+      ? Array.from(body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea'))
+        .find(field => field.validity.customError)
+      : undefined;
+    if (invalid) {
+      invalid.focus();
+      invalid.reportValidity();
+      return;
+    }
+    onClose();
+  };
+
   return (
     <Dialog
       title={t('canvas.props.title')}
       width={480}
       className="bio-props-dialog"
-      onClose={onClose}
-      footer={<button type="button" className="bn-ui-button" onClick={onClose}>{t('common.done')}</button>}
+      onClose={close}
+      footer={<button type="button" className="bn-ui-button" onClick={close}>{t('common.done')}</button>}
     >
-      <div className="bio-props-body">
+      <div className="bio-props-body" ref={bodyRef}>
         <label className="bio-props-field">
           <span>{t('canvas.props.name')}</span>
           <input
@@ -53,6 +77,13 @@ export default function NodePropertiesDialog({ node, objectInfo, onRename, onPar
             onBlur={() => {
               if (titleEdited.current && title !== shownTitle) onRename(node.id, title);
               titleEdited.current = false;
+            }}
+            onKeyDown={e => {
+              if (e.key !== 'Escape' || !titleEdited.current || title === shownTitle) return;
+              // Claimed, so the dialog's Escape leaves it open (see state/dialogStack).
+              e.preventDefault();
+              titleEdited.current = false;
+              setTitle(shownTitle);
             }}
           />
         </label>

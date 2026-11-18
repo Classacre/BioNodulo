@@ -11,6 +11,7 @@ import {
   stripNodeTag,
 } from '../../utils/cloudRunStatus';
 import { CLOUD_RUN_POLL_HIDDEN_MS, CLOUD_RUN_POLL_VISIBLE_MS, startVisibilityAwarePolling } from '../../utils/pollingPolicy';
+import { runFeedback } from '../runFeedback/runFeedback';
 
 export type CloudRunPollContext = Partial<Pick<RunRecord, 'workflow_id' | 'workflow_name' | 'execution_plan' | 'start_time'>>;
 
@@ -24,6 +25,21 @@ export interface CloudRunPollerDeps {
   addLog: (entry: LogEntry) => void;
   t: TFunction;
   teamId: string | undefined;
+}
+
+/**
+ * Tell the run messages how a cloud run ended, as the event socket does for a
+ * local run: one toast that only moves forward. A run already over when it was
+ * first polled (a finished run whose results are fetched, a workflow loaded
+ * from an old run) is not news unless this editor submitted it.
+ */
+function reportCloudRunEnd(runId: string, status: string, errorMessage: string | null, sawActive: boolean): void {
+  if (!sawActive && runFeedback.phaseOf(runId) === undefined) return;
+  if (status === 'completed' || status === 'cancelled') {
+    runFeedback.onRunEvent('queue_finish', { run_id: runId, status });
+  } else {
+    runFeedback.onRunEvent('queue_error', { run_id: runId, error: errorMessage ?? '' });
+  }
 }
 
 /**
@@ -55,6 +71,8 @@ export function createCloudRunPoller({
     let unavailableAnnounced = false;
     let startupDelayAnnounced = false;
     let lastSuccessfulCheckAt: string | undefined;
+    // The run was seen queued or running, so its end happens while the editor watches.
+    let sawActive = false;
     const formatElapsed = () => {
       const seconds = Math.max(0, Math.round((Date.now() - submittedAt) / 1000));
       return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
@@ -170,6 +188,13 @@ export function createCloudRunPoller({
           ...(snap.creditsUsed !== null ? { credits_used: snap.creditsUsed } : {}),
           ...(snap.durationMs !== null ? { duration_ms: snap.durationMs } : {}),
         });
+        if (!isTerminalCloudStatus(snap.status)) {
+          sawActive = true;
+          // Only a run this editor submitted has a progress message to move on.
+          if (snap.status === 'running' && runFeedback.phaseOf(runId) !== undefined) {
+            runFeedback.onRunEvent('queue_start', { run_id: runId });
+          }
+        }
         if (isTerminalCloudStatus(snap.status)) {
           stopped = true;
           stopPolling?.();
@@ -213,6 +238,7 @@ export function createCloudRunPoller({
             detail: snap.errorMessage || undefined,
             timestamp: new Date().toISOString(),
           });
+          reportCloudRunEnd(runId, snap.status, snap.errorMessage, sawActive);
           return;
         }
       }

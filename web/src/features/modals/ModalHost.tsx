@@ -1,11 +1,12 @@
 // Mounts the modal that is open in the registry, the AI drawer, and the
 // full-window previews, each only while it is open. Their code arrives on
-// first use (React.lazy), and a modal that throws takes down only itself.
+// first use (React.lazy). A modal whose code does not arrive, or that throws,
+// takes down only itself: its error is a dialog that closes it.
 
-import { Suspense, lazy, type ReactNode } from 'react';
+import { lazy } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import ErrorBoundary from '../../components/layout/ErrorBoundary';
+import { LazySurface } from '../../components/layout/ErrorBoundary';
 import ConsolePanelSlot from '../../components/layout/ConsolePanelSlot';
 import { Spinner } from '../../components/ui/Spinner';
 import { useRuns } from '../../state/runs';
@@ -50,14 +51,6 @@ const LOADING_KEYS: Partial<Record<ModalId, string>> = {
 function Loading({ id }: { id: ModalId }) {
   const { t } = useTranslation();
   return <div className="modal-overlay"><Spinner size="lg" label={t(LOADING_KEYS[id] ?? 'common.loading')} /></div>;
-}
-
-function Surface({ name, fallback, children }: { name: string; fallback: ReactNode; children: ReactNode }) {
-  return (
-    <ErrorBoundary name={name} variant="overlay">
-      <Suspense fallback={fallback}>{children}</Suspense>
-    </ErrorBoundary>
-  );
 }
 
 /** Subscribes to the run list only while the comparison is open. */
@@ -131,25 +124,27 @@ function Previews() {
   const lightboxIndex = useAtomValue(lightboxIndexAtom);
   const setLightboxOpen = useSetAtom(lightboxOpenAtom);
   const [htmlPreview, setHtmlPreview] = useAtom(htmlPreviewStateAtom);
-  const cloudPreview = useAtomValue(cloudPreviewSelectionAtom);
+  const [cloudPreview, setCloudPreview] = useAtom(cloudPreviewSelectionAtom);
   const { t } = useTranslation();
   const name = t('errorBoundary.dialogName');
+  const closeLightbox = () => setLightboxOpen(false);
+  const closeHtmlPreview = () => setHtmlPreview(null);
   return (
     <>
       {lightboxOpen && lightboxImages.length > 0 && (
-        <Surface name={name} fallback={null}>
-          <ImageLightbox images={lightboxImages} initialIndex={lightboxIndex} onClose={() => setLightboxOpen(false)} />
-        </Surface>
+        <LazySurface name={name} onClose={closeLightbox}>
+          <ImageLightbox images={lightboxImages} initialIndex={lightboxIndex} onClose={closeLightbox} />
+        </LazySurface>
       )}
       {htmlPreview && (
-        <Surface name={name} fallback={null}>
-          <HtmlPreviewModal src={htmlPreview.src} filename={htmlPreview.filename} onClose={() => setHtmlPreview(null)} />
-        </Surface>
+        <LazySurface name={name} onClose={closeHtmlPreview}>
+          <HtmlPreviewModal src={htmlPreview.src} filename={htmlPreview.filename} onClose={closeHtmlPreview} />
+        </LazySurface>
       )}
       {cloudPreview && (
-        <Surface name={name} fallback={null}>
+        <LazySurface name={name} onClose={() => setCloudPreview(null)}>
           <CloudOutputPreviewModal />
-        </Surface>
+        </LazySurface>
       )}
     </>
   );
@@ -164,13 +159,13 @@ export function ModalHost({ shell }: { shell: ModalShell }) {
   return (
     <>
       {active && (
-        <Surface key={active.id} name={name} fallback={<Loading id={active.id} />}>
+        <LazySurface key={active.id} name={name} fallback={<Loading id={active.id} />} onClose={() => closeModal(active.id)}>
           <ExclusiveModal open={active} shell={shell} />
-        </Surface>
+        </LazySurface>
       )}
       {aiOpen && (
         <ConsolePanelSlot suspended={shell.consoleExclusive}>
-          <Surface name={name} fallback={null}>
+          <LazySurface name={name} onClose={() => closeModal('ai')}>
             <AIWorkflowModal
               presentationHidden={shell.consoleExclusive}
               drawerRef={shell.aiDrawerRef}
@@ -178,7 +173,7 @@ export function ModalHost({ shell }: { shell: ModalShell }) {
               onClose={() => closeModal('ai')}
               onApplyWorkflow={shell.applyWorkflow}
             />
-          </Surface>
+          </LazySurface>
         </ConsolePanelSlot>
       )}
       <Previews />

@@ -210,6 +210,8 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   const runsAhead = (runId: string): number => {
     const list = deps.runs();
     const index = list.findIndex(run => run.run_id === runId);
+    // A cloud run gets a worker of its own; it waits for no other run.
+    if (list[index]?.options?.cloud === true) return 0;
     // Newest first: everything after this run was submitted before it. A run
     // whose end was just heard of may not be marked ended in the list yet.
     return list.slice(index + 1).filter(run => run.options?.cloud !== true && isActiveRun(run)
@@ -276,6 +278,10 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     if (state.failedNodeId) {
       const nodeId = state.failedNodeId;
       actions.push({ label: t('runFeedback.showNode'), onClick: () => host.showNode(nodeId) });
+    } else {
+      // No node to point at (a cloud run that failed while setting up): the
+      // log is where the rest of the story is.
+      actions.push({ label: t('runFeedback.showLog'), onClick: () => host.showConsole() });
     }
     if (state.error) {
       const full = failureReason(state.error);

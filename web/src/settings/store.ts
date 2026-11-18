@@ -12,7 +12,10 @@ import {
 
 const STORAGE_KEY = 'bionodulo.settings';
 
-/** Changes made within this window go to the backend in one request. */
+/**
+ * A change goes to the backend at once; the changes that follow it within
+ * this window go together in one request at its end.
+ */
 export const REMOTE_WRITE_DELAY_MS = 400;
 
 /**
@@ -62,7 +65,12 @@ let ready = false;
 let fetchStarted = false;
 let pending: Record<string, unknown> = {};
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
-let pageHideHooked = false;
+let pageExitHooked = false;
+// Keys written in this page: newer than whatever the backend's copy says.
+const writtenHere = new Set<string>();
+// Requests not answered yet; sent again on the way out, since leaving the page
+// may cut them off.
+const unanswered = new Set<Record<string, unknown>>();
 
 const keyListeners = new Map<string, Set<Listener>>();
 const readyListeners = new Set<Listener>();
@@ -98,31 +106,69 @@ export function getSetting<K extends SettingKey>(key: K): SettingValue<K> {
   return (definition ? coerce(definition, values[key]) : values[key]) as SettingValue<K>;
 }
 
-/** Sends collected changes to the backend now. */
-function flushRemote(keepalive = false): void {
-  if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = null;
-  const body = pending;
-  pending = {};
+function send(body: Record<string, unknown>, keepalive: boolean): void {
   if (editorMode || Object.keys(body).length === 0) return;
+  unanswered.add(body);
   // Fire-and-forget: the UI already shows the new value and the editor must
   // keep working while the backend is unreachable.
-  void apiPost('/api/settings', { settings: body }, keepalive ? { keepalive: true } : {}).catch(() => { /* offline */ });
+  void apiPost('/api/settings', { settings: body }, keepalive ? { keepalive: true } : {})
+    .catch(() => { /* offline */ })
+    .finally(() => unanswered.delete(body));
+}
+
+function sendPending(): void {
+  const body = pending;
+  pending = {};
+  send(body, false);
+}
+
+// The page is going away or out of sight (a closed window, a hidden tab, an
+// app switched away from): send what is collected, and what is still on its
+// way, with keepalive so the request outlives the page.
+function flushOnExit(): void {
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = null;
+  const body: Record<string, unknown> = {};
+  for (const earlier of unanswered) Object.assign(body, earlier);
+  Object.assign(body, pending);
+  pending = {};
+  send(body, true);
+}
+
+function hookPageExit(): void {
+  if (pageExitHooked || typeof window === 'undefined') return;
+  pageExitHooked = true;
+  window.addEventListener('pagehide', flushOnExit);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushOnExit();
+  });
 }
 
 // The backend copy is what the engine and the AI routes read, and on the
 // desktop app it is also what survives a change of port (a new origin starts
-// with empty localStorage), so every stored setting is sent.
+// with empty localStorage), so every stored setting is sent. The first change
+// leaves at once, so a toggle followed by closing the window is already on
+// its way; the window after it batches a slider drag into a few requests.
 function queueRemote(partial: Record<string, unknown>): void {
   if (editorMode || Object.keys(partial).length === 0) return;
+  for (const key of Object.keys(partial)) writtenHere.add(key);
   Object.assign(pending, partial);
-  if (!pageHideHooked && typeof window !== 'undefined') {
-    pageHideHooked = true;
-    window.addEventListener('pagehide', () => flushRemote(true));
-  }
-  // A fixed window from the first change rather than a debounce: dragging a
-  // slider must not postpone the write for as long as the drag lasts.
-  flushTimer ??= setTimeout(() => flushRemote(), REMOTE_WRITE_DELAY_MS);
+  hookPageExit();
+  if (flushTimer) return;
+  sendPending();
+  openWriteWindow();
+}
+
+// A fixed window rather than a debounce: dragging a slider must not postpone
+// the write for as long as the drag lasts. A window that ends with changes
+// sends them and opens the next one.
+function openWriteWindow(): void {
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    if (Object.keys(pending).length === 0) return;
+    sendPending();
+    openWriteWindow();
+  }, REMOTE_WRITE_DELAY_MS);
 }
 
 function applyChanges(partial: Record<string, unknown>): void {
@@ -198,8 +244,8 @@ export function loadServerSettings(): void {
       const next = { ...values };
       const changed: string[] = [];
       for (const [key, raw] of Object.entries(data)) {
-        // A change the user made while the request was in flight is newer.
-        if (key in pending) continue;
+        // A change the user made in this page is newer.
+        if (writtenHere.has(key)) continue;
         let value = raw;
         if (SECRET_SETTING_KEYS.has(key)) value = typeof raw === 'string' && raw !== '' ? SECRET_IS_SET : '';
         else if (typeof raw === 'string' && MASKED.test(raw)) continue;

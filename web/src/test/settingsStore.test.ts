@@ -77,19 +77,45 @@ describe('settings store', () => {
     expect(renders).toBe(before + 1);
   });
 
-  it('sends quick successive changes to the backend in one request', async () => {
+  it('sends a change at once, and the quick changes after it in one request', async () => {
     vi.useFakeTimers();
     const store = await loadStore();
 
     store.setSetting('bionodulo.llm.model', 'g');
+    expect(settingsPosts()).toEqual([{ body: { 'bionodulo.llm.model': 'g' }, keepalive: false }]);
+
+    store.setSetting('bionodulo.llm.model', 'gp');
     store.setSetting('bionodulo.llm.model', 'gpt-5');
     store.setSetting('bionodulo.canvas.gridSize', 24);
-    expect(settingsPosts()).toHaveLength(0);
+    expect(settingsPosts()).toHaveLength(1);
 
     await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS);
     expect(settingsPosts()).toEqual([
+      { body: { 'bionodulo.llm.model': 'g' }, keepalive: false },
       { body: { 'bionodulo.llm.model': 'gpt-5', 'bionodulo.canvas.gridSize': 24 }, keepalive: false },
     ]);
+
+    // A window with nothing in it ends the batching: the next change goes at once again.
+    await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS * 2);
+    expect(settingsPosts()).toHaveLength(2);
+    store.setSetting('bionodulo.canvas.gridSize', 32);
+    expect(settingsPosts()).toHaveLength(3);
+    expect(settingsPosts()[2]).toEqual({ body: { 'bionodulo.canvas.gridSize': 32 }, keepalive: false });
+  });
+
+  it('sends one request per window while a value keeps changing', async () => {
+    vi.useFakeTimers();
+    const store = await loadStore();
+
+    for (let step = 0; step < 20; step += 1) {
+      store.setSetting('bionodulo.canvas.gridSize', 10 + step);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS);
+
+    const posts = settingsPosts();
+    expect(posts.length).toBeLessThanOrEqual(7);
+    expect(posts.at(-1)!.body).toEqual({ 'bionodulo.canvas.gridSize': 29 });
   });
 
   it('still sends a value the browser already had, without notifying anyone', async () => {
@@ -105,16 +131,47 @@ describe('settings store', () => {
     expect(settingsPosts()).toEqual([{ body: { 'bionodulo.collab.enabled': false }, keepalive: false }]);
   });
 
-  it('flushes pending changes when the page is hidden', async () => {
+  it('sends a change made just before the page goes away again with keepalive', async () => {
     vi.useFakeTimers();
     const store = await loadStore();
 
     store.setSetting('bionodulo.execution.maxWorkers', 8);
+    // The window closes while the first request may still be on its way.
     window.dispatchEvent(new Event('pagehide'));
 
-    expect(settingsPosts()).toEqual([{ body: { 'bionodulo.execution.maxWorkers': 8 }, keepalive: true }]);
+    expect(settingsPosts()).toEqual([
+      { body: { 'bionodulo.execution.maxWorkers': 8 }, keepalive: false },
+      { body: { 'bionodulo.execution.maxWorkers': 8 }, keepalive: true },
+    ]);
     await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS);
-    expect(settingsPosts()).toHaveLength(1);
+    expect(settingsPosts()).toHaveLength(2);
+  });
+
+  it('flushes collected changes with keepalive when the page becomes hidden', async () => {
+    vi.useFakeTimers();
+    const store = await loadStore();
+    let visibility: DocumentVisibilityState = 'visible';
+    const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    try {
+      store.setSetting('bionodulo.cacheEnabled', false);
+      await vi.advanceTimersByTimeAsync(0);
+      store.setSetting('bionodulo.execution.maxWorkers', 6);
+
+      // Coming back into view sends nothing early.
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(settingsPosts()).toHaveLength(1);
+
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(settingsPosts()).toEqual([
+        { body: { 'bionodulo.cacheEnabled': false }, keepalive: false },
+        { body: { 'bionodulo.execution.maxWorkers': 6 }, keepalive: true },
+      ]);
+      await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS);
+      expect(settingsPosts()).toHaveLength(2);
+    } finally {
+      visibilitySpy.mockRestore();
+    }
   });
 
   it('never keeps the API key in localStorage', async () => {
@@ -131,12 +188,15 @@ describe('settings store', () => {
     expect(store.getSetting('bionodulo.llm.apiKey')).toBe(store.SECRET_IS_SET);
 
     await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS);
-    expect(settingsPosts()[0].body).toEqual({ 'bionodulo.llm.apiKey': 'sk-test-only', 'bionodulo.llm.provider': 'anthropic' });
+    expect(settingsPosts().map(post => post.body)).toEqual([
+      { 'bionodulo.llm.apiKey': 'sk-test-only' },
+      { 'bionodulo.llm.provider': 'anthropic' },
+    ]);
 
+    await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS);
     store.setSetting('bionodulo.llm.apiKey', '');
     expect(store.getSetting('bionodulo.llm.apiKey')).toBe('');
-    await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS);
-    expect(settingsPosts()[1].body).toEqual({ 'bionodulo.llm.apiKey': '' });
+    expect(settingsPosts()[2].body).toEqual({ 'bionodulo.llm.apiKey': '' });
   });
 
   it('never sends the masked placeholder back as the key', async () => {

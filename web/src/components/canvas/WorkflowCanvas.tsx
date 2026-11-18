@@ -41,6 +41,7 @@ import SubgraphBreadcrumb from './SubgraphBreadcrumb';
 import CollabCursors from './CollabCursors';
 import NodeComments from './NodeComments';
 import ContextMenu from '../ui/ContextMenu';
+import ErrorBoundary, { LazySurface } from '../layout/ErrorBoundary';
 import { AnchoredNodeLogsPopover } from './NodeLogsPopover';
 import HelperLines from './HelperLines';
 import QuickAdd from './QuickAdd';
@@ -346,7 +347,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
             onHideComments={hideComments}
           />
         )}
-        {settings.showDebugOverlay && <Suspense fallback={null}><Devtools /></Suspense>}
+        {settings.showDebugOverlay && <ErrorBoundary name="Devtools" variant="inline"><Suspense fallback={null}><Devtools /></Suspense></ErrorBoundary>}
         <PendingLink />
       </ReactFlow>
       <QuickAdd objectInfo={objectInfo} hostRef={hostRef} onAdd={edits.addFromQuickAdd} />
@@ -377,7 +378,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         />
       )}
       {propsNode && (
-        <Suspense fallback={null}>
+        <LazySurface name={t('canvas.props.title')} onClose={() => setPropsNodeId(null)}>
         <NodePropertiesDialog
           node={propsNode}
           objectInfo={objectInfo}
@@ -385,7 +386,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           onParamChange={(id, key, value) => actions.setParam(id, key, value)}
           onClose={() => setPropsNodeId(null)}
         />
-        </Suspense>
+        </LazySurface>
       )}
       </div>
     </MultiSelectContext.Provider>

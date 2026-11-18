@@ -43,6 +43,12 @@ export function pickActiveRun(runs: readonly RunRecord[], workflowId: string | n
   return next;
 }
 
+/** Every pending or running run of a workflow, newest first: what Stop stops. */
+export function activeRunsOfWorkflow(runs: readonly RunRecord[], workflowId: string | null | undefined): RunRecord[] {
+  if (!workflowId) return [];
+  return runs.filter(run => run.workflow_id === workflowId && isActiveRun(run));
+}
+
 function nodeTitle(workflow: Workflow | null, nodeId: string): string {
   const shown = runFeedback.nodeTitle(nodeId);
   if (shown) return shown;
@@ -103,6 +109,24 @@ export const activeRunProgressAtom = selectAtom(
 );
 
 export const hasActiveRunAtom = selectAtom(activeRunAtom, run => run !== null);
+
+/** The open tab's other runs that Stop also stops: a batch, or runs queued on change. */
+export interface OtherActiveRuns {
+  queued: number;
+  /** Going at the same time as the active run (the engine may run a batch side by side). */
+  running: number;
+}
+
+export const otherActiveRunsAtom = selectAtom(
+  atom((get): OtherActiveRuns => {
+    const active = get(activeRunAtom);
+    const others = activeRunsOfWorkflow(get(runsAtom), get(canvasRunScopeAtom).workflow?.id).filter(run => run !== active);
+    const running = others.filter(run => run.status === 'running').length;
+    return { queued: others.length - running, running };
+  }),
+  counts => counts,
+  (a, b) => a.queued === b.queued && a.running === b.running,
+);
 
 /**
  * Every way of starting a run calls this once the run is submitted. The Runs
