@@ -119,6 +119,31 @@ describe('a modal dialog owns Escape and keyboard focus', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('lets copy and scroll keys aimed at the body keep their default action and leaves focus there', async () => {
+    const pageKey = vi.fn();
+    const onWindowKey = (event: KeyboardEvent) => pageKey(event.key);
+    window.addEventListener('keydown', onWindowKey);
+    try {
+      render(<Page />);
+      openDialog();
+      await flushTimers();
+      // A click on text inside the dialog leaves focus on the body.
+      (document.activeElement as HTMLElement).blur();
+      expect(document.body).toHaveFocus();
+
+      expect(fireEvent.keyDown(document.body, { key: 'Control', ctrlKey: true })).toBe(true);
+      expect(fireEvent.keyDown(document.body, { key: 'c', ctrlKey: true })).toBe(true);
+      expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(true);
+      expect(fireEvent.keyDown(document.body, { key: 'PageDown' })).toBe(true);
+
+      expect(document.body).toHaveFocus();
+      expect(screen.getByRole('dialog', { name: 'Atlas' })).toBeInTheDocument();
+      expect(pageKey).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', onWindowKey);
+    }
+  });
+
   it('moves focus into itself once it is open', async () => {
     render(<Page />);
     openDialog();

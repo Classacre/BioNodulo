@@ -7,8 +7,11 @@
 //     the other modals built on useFocusTrap). The newest layer owns the
 //     keyboard wherever focus happens to be: Escape closes it and only it, Tab
 //     cycles inside it, keys aimed at the page behind it never reach that page,
-//     and focus that lands behind it is brought back. When it closes, focus
-//     returns to where it was before it opened, or into the layer below.
+//     and focus that lands behind it is brought back. A key aimed at the body
+//     (focus lost, or a click on text inside the layer) is kept from the page
+//     too, but other than Escape and Tab it keeps its default action, so copy
+//     and keyboard scrolling work, and it does not move focus. When it closes,
+//     focus returns to where it was before it opened, or into the layer below.
 //
 // The store is intentionally module-scoped — there is exactly one active
 // dialog stack per app, and the Dialog component reads/writes it from its
@@ -155,7 +158,11 @@ function isComposing(event: KeyboardEvent): boolean {
 
 // Capture phase: a key aimed behind the top layer (focus left on the button
 // that opened it, or lost to the page body) belongs to the layer, before any
-// handler of the page behind can act on it.
+// handler of the page behind can act on it. Focus lands on the body also when
+// the user clicks text or an empty area inside the layer, so a key aimed at the
+// body other than Escape and Tab keeps its default action (copying the
+// selection, scrolling the clicked area) and does not move focus; only the
+// page's own listeners are kept from it.
 function onKeyDownCapture(event: KeyboardEvent): void {
   const layer = topLayer();
   if (!layer || !(event.target instanceof Element) || isComposing(event)) return;
@@ -165,6 +172,8 @@ function onKeyDownCapture(event: KeyboardEvent): void {
     cycleFocus(layer, event, true);
     return;
   }
+  const focusLost = event.target === document.body || event.target === document.documentElement;
+  if (focusLost && event.key !== 'Escape') return;
   event.preventDefault();
   const close = event.key === 'Escape' && !event.repeat ? layer.escape() : undefined;
   if (close) close();
