@@ -8,7 +8,9 @@
 // state and committed on blur or slider release, so a keystroke never rebuilds
 // the workflow; toggles and choices commit at once. Only a real edit commits:
 // focusing and leaving a field must not write a default the node does not store.
-import { useEffect, useRef, useState, type ChangeEvent, type FocusEvent, type ReactNode } from 'react';
+// In the dialog, Escape in a field with an edit puts the stored value back and
+// leaves the dialog open, as in Settings; on the node, Escape is the canvas's.
+import { useEffect, useRef, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { InputSpec } from '../../types';
 import {
   formatJsonWidgetValue, isColorParam, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
@@ -71,6 +73,14 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
     edited.current = false;
     onCommit(next);
   };
+  const revertOnEscape = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (event.key !== 'Escape' || variant === 'node' || !edited.current) return;
+    // Claimed, so the dialog's Escape leaves it open (see state/dialogStack).
+    event.preventDefault();
+    edited.current = false;
+    setLocal(external);
+    event.currentTarget.setCustomValidity('');
+  };
   const field = (control: ReactNode, modifier?: string, tooltip: string = spec.tooltip || label) => (
     <label className={modifier ? `${look.field} ${modifier}` : look.field} title={look.tooltips ? tooltip : undefined}>
       <span className={look.label}>{label}</span>
@@ -125,6 +135,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
           onChange={e => change(coerce(e.target.value))}
           onPointerUp={e => commit(coerce(e.currentTarget.value))}
           onBlur={e => commit(coerce(e.target.value))}
+          onKeyDown={revertOnEscape}
         />
         <output className={look.value}>{shown}</output>
       </>, look.slider);
@@ -140,6 +151,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
         placeholder={optional ? 'Use tool default' : undefined}
         onChange={e => change(coerce(e.target.value))}
         onBlur={e => commit(coerce(e.target.value))}
+        onKeyDown={revertOnEscape}
       />,
     );
   }
@@ -150,6 +162,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
         className={look.control}
         value={formatJsonWidgetValue(local)}
         onChange={e => change(e.target.value)}
+        onKeyDown={revertOnEscape}
         onBlur={e => {
           if (!edited.current) {
             e.target.setCustomValidity('');
@@ -177,6 +190,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
         value={toHexColor(local)}
         onChange={e => change(e.target.value)}
         onBlur={e => commit(e.target.value)}
+        onKeyDown={revertOnEscape}
       />,
       look.color,
     );
@@ -190,6 +204,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value),
     onBlur: (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       commit(optional && spec.default !== '' && e.target.value === '' ? undefined : e.target.value),
+    onKeyDown: revertOnEscape,
   };
   return field(
     spec.multiline ? <textarea {...stringProps} rows={3} /> : <input type="text" {...stringProps} />,
