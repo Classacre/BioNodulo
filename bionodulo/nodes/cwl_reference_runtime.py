@@ -813,10 +813,8 @@ def _build_job(
     for mapping in reference.input_mappings:
         value = inputs.get(mapping.port_id, _MISSING)
         if value is _MISSING or value is None:
-            if not mapping.nullable:
-                # Defaults are applied by cwltool; absence is valid when the
-                # corresponding ParameterSpec carries one.
-                continue
+            # Defaults are applied by cwltool; absence is valid when the
+            # corresponding ParameterSpec carries one.
             continue
         if mapping.kind not in {"file", "directory"}:
             parameter_value = _parameter_value(mapping, value)
@@ -1105,24 +1103,6 @@ class CwlReferenceNode(BaseNode, abc.ABC):
                 "inputs": json.loads(cls._serialize_inputs(inputs)),
             }
         )
-
-    @classmethod
-    def metadata(cls) -> dict[str, Any]:
-        metadata = super().metadata()
-        reference = _reference(cls.CONTRACT_SPEC)
-        metadata["runtime_descriptor"] = {
-            "profile": reference.profile,
-            "backend": reference.backend,
-            "contract_digest": cls.CONTRACT_DIGEST,
-            "source_uri": reference.source_uri,
-            "source_content_sha256": reference.source_content_sha256,
-            "source_size_bytes": reference.source_size_bytes,
-            "engine_version": reference.engine_version,
-            "primary_package": reference.primary_package,
-            "docker_hint_present": reference.docker_hint_present,
-            "unfulfilled_hints": list(reference.unfulfilled_hints),
-        }
-        return metadata
 
     async def run(self, **kwargs: Any) -> tuple[object, ...]:
         context = kwargs.pop("context", None)

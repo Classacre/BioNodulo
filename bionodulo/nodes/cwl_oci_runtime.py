@@ -354,24 +354,6 @@ class CwlOciNode(CwlReferenceNode):
     CONTRACT_SPEC: ClassVar[NodeSpec]
     EXECUTOR_CACHE_POLICY = "always_run"
 
-    @classmethod
-    def metadata(cls) -> dict[str, Any]:
-        from bionodulo.nodes.base import BaseNode
-
-        metadata = BaseNode.metadata.__func__(cls)  # type: ignore[attr-defined]
-        contract = cls.CONTRACT_SPEC.cwl_oci
-        assert contract is not None
-        metadata["runtime_descriptor"] = {
-            "profile": contract.profile,
-            "source_uri": contract.source_uri,
-            "source_sha256": contract.source_sha256,
-            "image_index": contract.image_index,
-            "image_platform": contract.image_platform,
-            "verification": contract.verification,
-            "contract_digest": cls.CONTRACT_DIGEST,
-        }
-        return metadata
-
     async def run(self, **kwargs: Any) -> tuple[object, ...]:
         context = kwargs.pop("context", None)
         explicit_output_dir = kwargs.pop("output_dir", None)

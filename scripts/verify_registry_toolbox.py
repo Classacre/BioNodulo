@@ -6,12 +6,12 @@ import asyncio
 import hashlib
 import json
 import os
-from contextlib import closing
 from pathlib import Path
 from time import perf_counter
 
 from bionodulo.nodes.generation.discovery import _verified_records
-from bionodulo.nodes.registry import NodeRegistry, _to_node_info
+from bionodulo.nodes.node_info import node_info
+from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.registry_catalog import (
     DEFAULT_CATALOG,
     RegistryCatalog,
@@ -36,7 +36,7 @@ async def verify(catalog: Path, snapshot: Path, manifest_path: Path) -> dict:
     refused = 0
     # One class at a time in this isolated verification process. The app lazily
     # creates only requested classes; don't retain 34k temporary verification classes.
-    with closing(reader._connect()) as db:
+    with reader._database() as db:
         for record in _verified_records(snapshot, manifest):
             node_id = generated_node_id(record["biotoolsID"])
             row = db.execute("SELECT definition FROM definitions WHERE node_id=?", (node_id,)).fetchone()
@@ -48,7 +48,7 @@ async def verify(catalog: Path, snapshot: Path, manifest_path: Path) -> dict:
             seen.add(node_id)
             source_verified += 1
             node_class = bind_registry_definition(definition)
-            info = _to_node_info(node_class)
+            info = node_info(node_class)
             workflow = {"nodes": [{"id": "generated", "type": node_id, "node_info": info}], "edges": []}
             if json.loads(json.dumps(workflow)) != workflow:
                 raise RegistryCatalogError("Node metadata does not round-trip through workflow JSON")

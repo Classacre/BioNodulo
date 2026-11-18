@@ -114,46 +114,6 @@ class BaseNode(abc.ABC):
         return paths
 
     @classmethod
-    def metadata(cls) -> dict[str, Any]:
-        """Return complete metadata dictionary for UI discovery."""
-        metadata = {
-            "node_id": cls.NODE_ID,
-            "display_name": cls.DISPLAY_NAME or cls.NODE_ID,
-            "category": cls.CATEGORY,
-            "description": cls.DESCRIPTION,
-            "search_aliases": cls.SEARCH_ALIASES,
-            "return_types": list(cls.RETURN_TYPES),
-            "return_names": list(cls.RETURN_NAMES),
-            "function": cls.FUNCTION,
-            "output_node": cls.OUTPUT_NODE,
-            "experimental": cls.EXPERIMENTAL,
-            "requires_external_tools": cls.REQUIRES_EXTERNAL_TOOLS,
-            "requires_gpu": cls.REQUIRES_GPU,
-            "required_executables": cls.REQUIRED_EXECUTABLES,
-            "required_conda_packages": cls.REQUIRED_CONDA_PACKAGES,
-            "required_r_packages": cls.REQUIRED_R_PACKAGES,
-            "documentation_url": cls.DOCUMENTATION_URL,
-            "citation_dois": list(cls.CITATION_DOIS),
-            "citation_urls": list(cls.CITATION_URLS),
-            "citation_text": cls.CITATION_TEXT,
-            "version": cls.VERSION,
-            "deprecated": cls.DEPRECATED,
-            "deprecation_message": cls.DEPRECATION_MESSAGE,
-            "replaced_by": cls.REPLACED_BY,
-            "lifecycle": cls.lifecycle_metadata(),
-            "versioning": cls.versioning_metadata(),
-            "environment": cls.ENVIRONMENT,
-            "git_url": cls.GIT_URL,
-            "git_commit": cls.GIT_COMMIT,
-            "input_types": cls.INPUT_TYPES(),
-        }
-        if cls.KNOWLEDGE is not None:
-            from bionodulo.nodes.knowledge import validate_knowledge
-
-            metadata["knowledge"] = validate_knowledge(cls.KNOWLEDGE, node_id=cls.NODE_ID)
-        return metadata
-
-    @classmethod
     def lifecycle_metadata(cls) -> dict[str, Any]:
         """Return version lifecycle hints for UI and workflow manifests."""
         status = "deprecated" if cls.DEPRECATED else "active"

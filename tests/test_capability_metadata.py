@@ -9,6 +9,7 @@ import pytest
 
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.node_info import node_info
 from bionodulo.nodes.registry import NodeRegistry
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -99,7 +100,7 @@ async def test_dry_run_requirements_report_gpu_false_without_gpu_nodes(tmp_path:
     }
 
 
-def test_base_node_metadata_exposes_requires_gpu_default_false() -> None:
+def test_node_info_exposes_requires_gpu_default_false() -> None:
     class PlainNode(BaseNode):
         NODE_ID = "plain"
         VERSION = "1.0.0"
@@ -111,8 +112,8 @@ def test_base_node_metadata_exposes_requires_gpu_default_false() -> None:
         NODE_ID = "accelerated"
         REQUIRES_GPU = True
 
-    assert PlainNode.metadata()["requires_gpu"] is False
-    assert AcceleratedNode.metadata()["requires_gpu"] is True
+    assert node_info(PlainNode)["requires_gpu"] is False
+    assert node_info(AcceleratedNode)["requires_gpu"] is True
 
 
 def test_registry_object_info_serves_requires_gpu() -> None:
