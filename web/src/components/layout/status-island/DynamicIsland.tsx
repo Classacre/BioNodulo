@@ -114,8 +114,8 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
       {showDoi && <DoiTelemetryPanel doi={doi} />}
       <NotificationFeed notifications={notifications} />
       <WorkflowStats stats={stats} />
-      {/* Only when the backend answers. */}
-      {system && (
+      {/* Only when the backend answers with the host's load. */}
+      {system?.system && (
         <SystemStats stats={system} separated={stats.nodes > 0 || showDoi || notifications.length > 0} />
       )}
     </div>,

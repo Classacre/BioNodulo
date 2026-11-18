@@ -114,6 +114,26 @@ describe('DynamicIsland', () => {
     expect(screen.getByRole('button').className).toContain('island-pill');
   });
 
+  it('shows the host load in the full panel only when the backend reports it', async () => {
+    // A host that answers /system_stats without the system block (a stub, an older backend).
+    apiMocks.apiGet.mockResolvedValue({});
+    const { unmount } = render(<DynamicIsland workflow={workflow} />);
+    await waitFor(() => expect(apiMocks.apiGet).toHaveBeenCalledWith('/system_stats'));
+    fireEvent.click(document.querySelector('.island-pill') as HTMLElement);
+    expect(document.querySelector('.island-full')).not.toBeNull();
+    expect(document.querySelector('.system-stats')).toBeNull();
+    unmount();
+
+    apiMocks.apiGet.mockResolvedValue({
+      system: { os: 'linux', cpu_count: 8, cpu_percent: 42, cpu_temp_c: null, ram_total: 16e9, ram_used: 8e9, ram_free: 8e9, ram_percent: 50 },
+      devices: [],
+    });
+    render(<DynamicIsland workflow={workflow} />);
+    await waitFor(() => expect(document.querySelector('.island-pill')?.textContent).toContain('42%'));
+    fireEvent.click(document.querySelector('.island-pill') as HTMLElement);
+    expect(document.querySelector('.system-stats')?.textContent).toContain('42%');
+  });
+
   it('keeps the user-pinned state: a click beats auto-peek/auto-fold', () => {
     vi.useFakeTimers();
     try {
