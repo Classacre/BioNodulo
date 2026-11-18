@@ -5079,25 +5079,19 @@ kbd {
   white-space: nowrap;
 }
 
-/* Pop-out chat window: large centered modal over a dimmed backdrop. */
-.ai-popout-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.ai-popout {
+/* Pop-out chat window: a large Dialog; the drawer header heads it and the
+   sessions and the chat fill the rest. */
+.modal-content.ai-popout {
   width: min(1100px, 92vw);
   height: min(760px, 88vh);
-  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.ai-popout > .modal-body {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  padding: 0;
   overflow: hidden;
 }
 .ai-popout-content {

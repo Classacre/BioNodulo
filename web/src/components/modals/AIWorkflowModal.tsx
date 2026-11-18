@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import { Dialog } from '../ui/Dialog';
 import type { Workflow } from '../../types';
 import { apiGet, ApiError } from '../../api/client';
 import { streamAIChat, type AIChatStep } from '../../api/aiChat';
@@ -423,21 +424,6 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
-
-  // Esc leaves pop-out mode (back to the drawer). Skill-dropdown Escape and
-  // session-rename Escape handle themselves first. Listening on the window
-  // lets a dialog opened over the window take its Escape first: the dialog
-  // stack stops a press that closed a dialog at the document.
-  useEffect(() => {
-    if (!isPoppedOut || presentationHidden) return;
-    function handleKey(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return;
-      if (renamingId !== null || skillQuery !== null) return;
-      setIsPoppedOut(false);
-    }
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [isPoppedOut, renamingId, skillQuery, presentationHidden]);
 
   // Close menu on outside click
   useEffect(() => {
@@ -887,7 +873,11 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
           onChange={e => setRenameValue(e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Enter') commitRename();
-            if (e.key === 'Escape') setRenamingId(null);
+            if (e.key === 'Escape') {
+              // Cancels the rename only: the popped-out window stays open.
+              e.preventDefault();
+              setRenamingId(null);
+            }
           }}
           onBlur={commitRename}
           autoFocus
@@ -1127,35 +1117,36 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     </div>
   );
 
-  if (isPoppedOut) {
+  // The popped-out window is a modal dialog: Escape or a click beside it puts
+  // the chat back in the drawer. While the console has the canvas to itself
+  // the chat waits, hidden, in the drawer and comes back popped out.
+  if (isPoppedOut && !presentationHidden) {
     return (
-      <div className="ai-popout-backdrop" onClick={() => setIsPoppedOut(false)}>
-        {!presentationHidden && <span data-overlay="true" hidden />}
-        <div
-          className="ai-popout"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('aiWorkflow.title')}
-          onClick={e => e.stopPropagation()}
-        >
-          {renderHeader(true)}
-          <div className="ai-popout-content">
-            <aside className="ai-popout-sidebar">
-              <div className="ai-session-menu-header">
-                <strong>{t('aiWorkflow.sessions.menuTitle')}</strong>
-                <button className="btn btn-primary btn-sm" onClick={createNewSession}>
-                  <Icon name="plus" size={12} /> {t('aiWorkflow.sessions.newSession')}
-                </button>
-              </div>
-              <div className="ai-session-list">{sessionItems}</div>
-            </aside>
-            <div className="ai-popout-main">
-              {chatBody}
-              {chatFooter}
+      <Dialog
+        title={t('aiWorkflow.title')}
+        hideTitle
+        className="ai-popout"
+        maxHeight="88vh"
+        initialFocus=".ai-input-row input[type='text']"
+        onClose={() => setIsPoppedOut(false)}
+      >
+        {renderHeader(true)}
+        <div className="ai-popout-content">
+          <aside className="ai-popout-sidebar">
+            <div className="ai-session-menu-header">
+              <strong>{t('aiWorkflow.sessions.menuTitle')}</strong>
+              <button className="btn btn-primary btn-sm" onClick={createNewSession}>
+                <Icon name="plus" size={12} /> {t('aiWorkflow.sessions.newSession')}
+              </button>
             </div>
+            <div className="ai-session-list">{sessionItems}</div>
+          </aside>
+          <div className="ai-popout-main">
+            {chatBody}
+            {chatFooter}
           </div>
         </div>
-      </div>
+      </Dialog>
     );
   }
 
