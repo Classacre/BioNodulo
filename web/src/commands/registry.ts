@@ -40,6 +40,12 @@ export interface Command {
   allowRepeat?: boolean;
   /** False keeps the command out of the palette; it stays bindable. */
   palette?: boolean;
+  /**
+   * False for a command that acts on a target only a menu or a button can
+   * pass in (a node, a link, a point): it gets no key binding and the
+   * shortcuts editor leaves it out.
+   */
+  bindable?: boolean;
   /** False hides the command everywhere and makes its bindings inert. */
   when?(ctx: CommandContext): boolean;
   enabled?(ctx: CommandContext): boolean;

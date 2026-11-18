@@ -1,7 +1,6 @@
 import type { NodeMetadata, WorkflowNode } from '../types';
 import type { FitViewOptions } from '@xyflow/react';
-import { NODE_NOTE_WIDTH, NODE_WIDTH } from '../components/canvas/canvasModel';
-import { getInteractiveWidgetEntries, NODE_HEADER_H, NODE_PIN_H } from './nodeLayout';
+import { getInteractiveWidgetEntries, NODE_HEADER_H, NODE_NOTE_WIDTH, NODE_PIN_H, NODE_WIDTH } from './nodeLayout';
 
 export interface PlacementRect { x: number; y: number; width: number; height: number }
 export interface PlacementSize { width: number; height: number }

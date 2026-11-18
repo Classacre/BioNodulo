@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
-import { createRef, forwardRef, type ComponentProps } from 'react';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRef, forwardRef, type ComponentProps, type RefObject } from 'react';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Edge as RFEdge, Node as RFNode } from '@xyflow/react';
 import { setLanguage } from '../i18n';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
@@ -9,6 +9,7 @@ import { getHelperLines } from '../components/canvas/helperLineCalc';
 import { nodeDownloadProgressAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
+import { installTestCommands } from './helpers/commands';
 import type { ObjectInfo, RunRecord, Workflow, WorkflowEdge, WorkflowNode } from '../types';
 
 vi.mock('../api/client', () => ({
@@ -122,6 +123,12 @@ function canvas({ nodes, edges = [], onNodesChange = stable.onNodesChange, onEdg
     onPushHistory={onPushHistory} onExecuteSelected={vi.fn()} snapToGrid={false} showMinimap={false} />;
 }
 
+// Context menu rows run commands, which act on the canvas the shell publishes.
+function installCommandsFor(canvasRef: RefObject<WorkflowCanvasRef | null>) {
+  const commands = installTestCommands({ get canvas() { return canvasRef.current; } });
+  onTestFinished(commands.dispose);
+}
+
 const rfNode = (id: string) => probe.nodes.find(candidate => candidate.id === id);
 const rfEdge = (id: string) => probe.edges.find(candidate => candidate.id === id);
 const nodeElement = (container: HTMLElement, id: string) => container.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`);
@@ -199,7 +206,9 @@ describe('canvas reconcile', () => {
     const onEdgesChange = vi.fn();
     const a = node('a', 0, 0);
     const b = node('b', 300, 0);
-    const view = render(canvas({ nodes: [a, b], edges: [edge], onNodesChange, onEdgesChange }));
+    const canvasRef = createRef<WorkflowCanvasRef>();
+    installCommandsFor(canvasRef);
+    const view = render(canvas({ nodes: [a, b], edges: [edge], onNodesChange, onEdgesChange, canvasRef }));
     await screen.findAllByText('Trim');
 
     fireEvent.contextMenu(view.container.querySelector('.react-flow__edge')!);
@@ -286,6 +295,7 @@ describe('canvas culling', () => {
 
   async function openLogsOfN0(count: number) {
     const canvasRef = createRef<WorkflowCanvasRef>();
+    installCommandsFor(canvasRef);
     const view = render(canvas({ nodes: [], canvasRef }));
     const nodes = grid(count);
     view.rerender(canvas({ nodes, canvasRef }));

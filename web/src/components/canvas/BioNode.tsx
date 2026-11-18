@@ -1,11 +1,13 @@
 // Native React Flow custom node for the BioNodulo workflow canvas.
 //
-// Full-rewrite clean core: a header (colour swatch, title, run status) plus
-// one row per input/output port, each carrying a native <Handle> whose id IS the
-// port name — so edges map 1:1 to WorkflowEdge.from.output / to.input. The on-
-// node action menu is React Flow's native <NodeToolbar>, shown while the node is
-// selected. Interactive params render as on-node widgets (NodeWidgets). No custom
-// overlays, previews, comments or collab cursors — those were removed in the rewrite.
+// A header (title, chips, cloud preview menu, run badge) plus one row per
+// input/output port, each carrying a native <Handle> whose id IS the port name —
+// so edges map 1:1 to WorkflowEdge.from.output / to.input. The on-node action
+// menu is React Flow's native <NodeToolbar>, shown while the node is selected.
+// The body holds the parameter controls (NodeWidgets), the run result and the
+// inline output preview; a remote-input download draws a bar along the top
+// edge. Comment pins and collaborator cursors are canvas overlays, not part of
+// the node.
 import { memo, useContext, useEffect, useRef } from 'react';
 import { Handle, Position, NodeToolbar, NodeResizer, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';

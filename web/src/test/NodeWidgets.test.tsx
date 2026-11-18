@@ -39,8 +39,7 @@ describe('generated option defaults', () => {
       const count = screen.getByLabelText('count');
       expect(count).toHaveValue(null);
       fireEvent.blur(count);
-      if (surface === 'canvas') expect(changed).not.toHaveBeenCalled();
-      else expect(latest()).toEqual(['n', 'count', undefined]);
+      expect(changed).not.toHaveBeenCalled();
       fireEvent.change(count, { target: { value: '0' } });
       fireEvent.blur(count);
       expect(latest()).toEqual(['n', 'count', 0]);
@@ -61,8 +60,7 @@ describe('generated option defaults', () => {
       expect(record).toBeValid();
       const callsBeforeFocus = changed.mock.calls.length;
       fireEvent.blur(screen.getByLabelText('text'));
-      if (surface === 'canvas') expect(changed).toHaveBeenCalledTimes(callsBeforeFocus);
-      else expect(latest()).toEqual(['n', 'text', undefined]);
+      expect(changed).toHaveBeenCalledTimes(callsBeforeFocus);
     });
   }
 
@@ -76,7 +74,47 @@ describe('generated option defaults', () => {
     expect(screen.getByLabelText('record')).toHaveValue('');
     expect(screen.getByLabelText('text')).toHaveValue('');
     fireEvent.blur(screen.getByLabelText('count'));
-    expect(changed).toHaveBeenLastCalledWith('n', 'count', undefined);
+    expect(changed).not.toHaveBeenCalled();
+  });
+});
+
+describe('node properties dialog', () => {
+  const tool: NodeMetadata = {
+    id: 'tool', display_name: 'Tool', category: 'Utility',
+    input_types: { optional: {
+      content: { type: 'STRING', default: '', multiline: true },
+      ratio: { type: 'FLOAT', default: 0.5, display: 'slider', min: 0, max: 1, step: 0.1 },
+    } },
+  };
+  function dialog(onRename = vi.fn(), onParamChange = vi.fn()) {
+    render(<NodePropertiesDialog node={{ id: 'n', type: 'tool', params: {} }} objectInfo={{ tool }}
+      onRename={onRename} onClose={vi.fn()} onParamChange={onParamChange} />);
+    return { onRename, onParamChange };
+  }
+
+  it('renames the node only when the name was changed', () => {
+    const { onRename } = dialog();
+    const name = screen.getByLabelText('canvas.props.name');
+    fireEvent.focus(name);
+    fireEvent.blur(name);
+    expect(onRename).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: 'Tool' } });
+    fireEvent.blur(name);
+    expect(onRename).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: 'Reads QC' } });
+    fireEvent.blur(name);
+    fireEvent.blur(name);
+    expect(onRename).toHaveBeenCalledExactlyOnceWith('n', 'Reads QC');
+  });
+
+  it('edits parameters with the controls of the node: a multiline box and a slider', () => {
+    const { onParamChange } = dialog();
+    const content = screen.getByLabelText('content');
+    expect(content.tagName).toBe('TEXTAREA');
+    expect(screen.getByLabelText('ratio')).toHaveAttribute('type', 'range');
+    fireEvent.change(content, { target: { value: 'first\nsecond' } });
+    fireEvent.blur(content);
+    expect(onParamChange).toHaveBeenCalledExactlyOnceWith('n', 'content', 'first\nsecond');
   });
 });
 

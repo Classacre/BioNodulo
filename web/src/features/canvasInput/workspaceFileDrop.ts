@@ -14,7 +14,7 @@ export interface WorkspaceFileDropEvent {
 
 export interface WorkspaceFileDropDeps {
   objectInfo: ObjectInfo;
-  canvasRef: { current: Pick<WorkflowCanvasRef, 'screenToFlowPosition'> | null };
+  canvasRef: { current: Pick<WorkflowCanvasRef, 'screenToFlow'> | null };
   activeWorkflowRef: { current: Pick<Workflow, 'nodes'> };
   commitHistoryPatch: (patch: Pick<Workflow, 'nodes'>) => boolean;
   appFileActionCopy: Pick<AppFileActionCopy, 'fileTypeFallback' | 'error' | 'toast'>;
@@ -52,7 +52,7 @@ export function createWorkspaceFileDrop({
       }
       // Native React Flow screen->flow projection places the node exactly
       // under the drop point at any pan/zoom (no manual viewport math).
-      const world = canvasRef.current?.screenToFlowPosition(e.clientX, e.clientY)
+      const world = canvasRef.current?.screenToFlow({ x: e.clientX, y: e.clientY })
         ?? { x: e.clientX, y: e.clientY };
       const fileName = filePath.split(/[\\/]/).pop() || appFileActionCopy.fileTypeFallback;
       const newNode: WorkflowNode = {

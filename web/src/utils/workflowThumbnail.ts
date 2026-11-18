@@ -3,7 +3,8 @@
 // preview without the React Flow canvas being mounted.
 //
 // The graph is drawn declaratively as an SVG string (matching the React Flow
-// DOM aesthetic) — there is NO Canvas2D node renderer here. For the paths that
+// DOM aesthetic, with the canvas's node colours and sizes from utils/nodeColor
+// and utils/nodeLayout) — there is NO Canvas2D node renderer here. For the paths that
 // need real PNG bytes (the export download + template drag-drop, which embed
 // the workflow JSON as a PNG tEXt chunk for the Python `workflow_embed.py`
 // interop), `rasterizeSvgToPng` converts the SVG to a PNG using an <img> +
@@ -11,55 +12,11 @@
 
 import type { Workflow, WorkflowNode } from '../types';
 import i18n from '../i18n';
+import { nodeColor } from './nodeColor';
+import { NODE_HEADER_H, NODE_PIN_H, NODE_WIDTH } from './nodeLayout';
 
-const NODE_WIDTH = 220;
-const NODE_HEADER_H = 32;
-const NODE_PIN_H = 18;
 const WIDGET_ROW_H = 24;
 const WIDGET_BLOCK_PAD = 8;
-
-const CATEGORY_COLORS: Array<[string, string]> = [
-  ['input', '#22c55e'],
-  ['qc', '#eab308'],
-  ['fastqc', '#eab308'],
-  ['trim', '#f97316'],
-  ['cutadapt', '#f97316'],
-  ['fastp', '#f97316'],
-  ['align', '#0ea5e9'],
-  ['bwa', '#0ea5e9'],
-  ['bowtie', '#0ea5e9'],
-  ['hisat', '#0ea5e9'],
-  ['star', '#0ea5e9'],
-  ['minimap', '#0ea5e9'],
-  ['count', '#a855f7'],
-  ['featurecounts', '#a855f7'],
-  ['kallisto', '#a855f7'],
-  ['salmon', '#a855f7'],
-  ['variant', '#ef4444'],
-  ['gatk', '#ef4444'],
-  ['freebayes', '#ef4444'],
-  ['bcftools', '#ef4444'],
-  ['assembly', '#14b8a6'],
-  ['spades', '#14b8a6'],
-  ['flye', '#14b8a6'],
-  ['canu', '#14b8a6'],
-  ['phylo', '#6366f1'],
-  ['mafft', '#6366f1'],
-  ['iqtree', '#6366f1'],
-  ['viz', '#ec4899'],
-  ['plot', '#ec4899'],
-  ['heatmap', '#ec4899'],
-  ['kraken', '#10b981'],
-  ['metag', '#10b981'],
-];
-
-function colorForType(nodeType: string): string {
-  const lower = (nodeType || '').toLowerCase();
-  for (const [key, color] of CATEGORY_COLORS) {
-    if (lower.includes(key)) return color;
-  }
-  return '#2dd4bf';
-}
 
 function isNote(node: WorkflowNode): boolean { return node.type === 'note'; }
 function isReroute(node: WorkflowNode): boolean { return node.type === 'reroute'; }
@@ -186,7 +143,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   // Nodes.
   for (const node of nodes) {
     const ui = node.ui || {};
-    const color = ui.color || colorForType(node.type);
+    const color = ui.color || nodeColor(node.node_info ?? { id: node.type });
     if (isReroute(node)) {
       const [cx, cy] = toScreen(node.position[0] + 20, node.position[1] + 10);
       const r = Math.max(3, 6 * scale);
