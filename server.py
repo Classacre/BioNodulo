@@ -48,6 +48,7 @@ from bionodulo.nodes.registry import NodeRegistry
 logger = logging.getLogger(__name__)
 
 _IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+_CATCH_ALL_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
 
 class ImmutableStaticFiles(StaticFiles):
@@ -377,12 +378,16 @@ def create_app() -> FastAPI:
 
         dist_root = web_dist.resolve()
 
-        @app.get("/{path:path}")
+        # Registered for every method: a GET-only catch-all made any other
+        # request to an API path that no route serves answer 405, not 404.
+        @app.api_route("/{path:path}", methods=list(_CATCH_ALL_METHODS))
         async def serve_spa(request: Request, path: str) -> Response:
             # Every router is mounted under /api or /ws, so a path there that
-            # reached this catch-all matched no route.
+            # reached this catch-all matched no route (or none for this method).
             if path in ("api", "ws") or path.startswith(("api/", "ws/")):
                 raise HTTPException(status_code=404, detail="Not found")
+            if request.method not in ("GET", "HEAD"):
+                raise HTTPException(status_code=405, detail="Method Not Allowed", headers={"Allow": "GET, HEAD"})
             if path == "assets" or path.startswith("assets/"):
                 raise HTTPException(
                     status_code=404,
