@@ -95,17 +95,15 @@ def test_tunnel_visitor_cannot_repoint_the_hosts_next_invite_link(app_client: tu
     app, client = app_client
     _start_tunnel(app)
     host = _host(client)
+    forged = {
+        **TUNNEL, "X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "https",
+        "X-Forwarded-Prefix": "/phish",
+    }
 
-    poisoned = client.get(
-        "/api/collab/tunnel",
-        headers={
-            **TUNNEL, "X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "https",
-            "X-Forwarded-Prefix": "/phish",
-        },
-    )
+    # Only the host may record the public URL, and nothing answers a GET for it.
+    assert client.post("/api/collab/tunnel", headers={**forged, **host}).status_code == 403
+    assert client.get("/api/collab/tunnel", headers=forged).status_code in (404, 405)
 
-    assert poisoned.status_code == 200
-    assert poisoned.json()["public_url"] == TUNNEL_URL
     assert app.state.collab_public_url == TUNNEL_URL
     assert _room(client, host, "wf-link")["public_url"] == TUNNEL_URL
 
@@ -128,6 +126,36 @@ def test_host_links_use_the_tunnel_address_even_if_a_stale_url_was_recorded(
     assert started.status_code == 200 and started.json()["public_url"] == TUNNEL_URL
 
 
+def test_a_tunnel_that_exited_is_replaced_instead_of_reused(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bionodulo.api import collab_runtime_routes
+
+    app, client = app_client
+    _start_tunnel(app)
+    app.state.collab_tunnel_process.returncode = 1  # cloudflared exited
+    host = _host(client)
+
+    # Links built now would lead nowhere: the dead tunnel's address is not offered.
+    assert _room(client, host, "wf-dead")["public_url"] is None
+    monkeypatch.setattr(collab_runtime_routes, "_resolve_cloudflared", lambda: None)
+    assert client.post("/api/collab/tunnel", headers=host).status_code == 503
+
+    fresh_url = "https://fresh-dawn.trycloudflare.com"
+
+    async def start_fresh_tunnel(request: Any) -> str:
+        _start_tunnel(app)
+        app.state.collab_public_url = app.state.collab_tunnel_url = fresh_url
+        return fresh_url
+
+    monkeypatch.setattr(collab_runtime_routes, "_start_cloudflare_tunnel", start_fresh_tunnel)
+    started = client.post("/api/collab/tunnel", headers=host)
+
+    assert started.status_code == 200
+    assert started.json()["public_url"] == fresh_url
+    assert _room(client, host, "wf-dead")["public_url"] == fresh_url
+
+
 def test_configured_public_url_still_wins_over_the_tunnel(
     app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -144,19 +172,21 @@ def test_reverse_proxy_without_an_app_tunnel_keeps_deriving_the_url_from_headers
     app, client = app_client
     proxied = {"X-Forwarded-Host": "shared.example.test", "X-Forwarded-Proto": "https", "X-Forwarded-Prefix": "/app"}
 
-    status = client.get("/api/collab/tunnel", headers=proxied)
-    room = _room(client, {**_host(client), **proxied}, "wf-proxied")
+    host = {**_host(client), **proxied}
+    room = _room(client, host, "wf-proxied")
 
-    assert status.json() == {
+    assert room["public_url"] == "https://shared.example.test/app"
+    # Creating a room reports the address; only the host's tunnel request records it.
+    assert app.state.collab_public_url is None
+    assert app.state.collab_tunnel_provider is None
+    started = client.post("/api/collab/tunnel", headers=host)
+    assert started.json() == {
         "public_url": "https://shared.example.test/app",
         "provider": "external",
         "status": "public",
         "message": "Public collaboration URL is available.",
     }
-    assert room["public_url"] == "https://shared.example.test/app"
-    # The unauthenticated status route reports; it no longer records anything.
-    assert app.state.collab_public_url is None
-    assert app.state.collab_tunnel_provider is None
+    assert app.state.collab_public_url == "https://shared.example.test/app"
 
 
 # --------------------------------------------------------------------------
@@ -217,17 +247,13 @@ def test_tunnel_guest_cannot_create_rooms_but_keeps_the_guest_surface(app_client
     assert squat.status_code == 403
     assert app.state.collab_store.list_shares("wf-fresh") == []
     assert client.post("/api/collab/tunnel", headers=guest).status_code == 403
-    assert client.post("/api/collab/templates/any-template/fork", headers=guest).status_code == 403
     # The host on loopback still can.
     assert _room(client, host, "wf-fresh")["created_by"] != guest_id
-    assert client.post("/api/collab/templates/any-template/fork", headers=host).status_code == 404
 
     # The guest surface still answers through the tunnel.
     assert client.get("/api/collab/workflows/wf-host/snapshot", headers=guest).status_code == 200
     assert client.get("/api/collab/presence", headers=guest).status_code == 200
     assert client.get("/api/collab/shares/wf-host", headers=guest).status_code == 200
-    assert client.get("/api/collab/room/wf-host", headers=guest).status_code == 200
-    assert client.get("/api/collab/tunnel", headers=TUNNEL).json()["public_url"] == TUNNEL_URL
     token = guest["Authorization"].removeprefix("Bearer ")
     with client.websocket_connect(f"/ws/collab/wf-host?token={token}&client=y-websocket", headers=TUNNEL) as ws:
         assert ws.receive_bytes()[:2] == bytes([0, 0])

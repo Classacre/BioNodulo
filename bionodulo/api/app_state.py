@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from bionodulo.collab.permissions import PermissionChecker
     from bionodulo.collab.presence import PresenceManager
     from bionodulo.collab.rate_limiter import RateLimiter
-    from bionodulo.collab.templates import TemplateManager
     from bionodulo.manager.installer import DependencyInstaller
 
 
@@ -98,18 +97,6 @@ class AppState:
             audit = AuditLogger(str(db_path))
             self.state.audit_logger = audit
         return audit
-
-    @property
-    def template_manager(self) -> TemplateManager:
-        manager = getattr(self.state, "template_manager", None)
-        if manager is None:
-            from bionodulo.collab.templates import TemplateManager
-
-            db_path = self.workspace_root / "collab.db"
-            db_path.parent.mkdir(parents=True, exist_ok=True)
-            manager = TemplateManager(str(db_path))
-            self.state.template_manager = manager
-        return manager
 
     @property
     def rate_limiter(self) -> RateLimiter:

@@ -60,7 +60,6 @@ COPY README.md LICENSE THIRD_PARTY_NOTICES.md ./
 COPY bionodulo/ ./bionodulo/
 COPY templates/ ./templates/
 COPY data/ ./data/
-COPY docs/help/ ./docs/help/
 COPY examples/workflows/ ./examples/workflows/
 COPY custom_nodes/example_node.py.example ./custom_nodes/
 

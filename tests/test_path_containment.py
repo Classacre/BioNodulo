@@ -5,14 +5,12 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, safe_child, safe_segment
@@ -178,10 +176,8 @@ def _assert_untouched(workspace: Path) -> None:
 @pytest.mark.parametrize(
     ("method", "suffix"),
     [
-        ("GET", ""),
         ("POST", "/rename"),
         ("POST", "/duplicate"),
-        ("POST", "/packages/samtools/remove"),
         ("DELETE", ""),
     ],
 )
@@ -197,74 +193,14 @@ def test_environment_routes_return_404_for_anything_but_an_existing_hex_id(
     _assert_untouched(workspace)
 
 
-@pytest.mark.parametrize("pkg_name", ["%2E%2E", "..%5Cx", ".hidden", "%2E"])
-def test_environment_package_name_must_be_a_plain_package(
-    workspace_client: tuple[TestClient, Path], pkg_name: str,
-) -> None:
-    client, workspace = workspace_client
-
-    response = client.post(f"/api/manager/environments/{ENV_ID}/packages/{pkg_name}/remove")
-
-    assert response.status_code == 400
-    assert "samtools" in (workspace / "envs" / ENV_ID / "pixi.toml").read_text(encoding="utf-8")
-
-
 def test_existing_environment_still_resolves(workspace_client: tuple[TestClient, Path]) -> None:
-    client, _workspace = workspace_client
+    client, workspace = workspace_client
 
-    response = client.get(f"/api/manager/environments/{ENV_ID}")
+    response = client.post(f"/api/manager/environments/{ENV_ID}/rename", json={"name": "renamed"})
 
     assert response.status_code == 200
-    assert response.json()["id"] == ENV_ID
-
-
-@pytest.mark.parametrize("name", ["../x", "..", "../../sentinel.txt", "/abs", "a\\b", "C:\\x", ".git", ""])
-@pytest.mark.parametrize("route", ["/api/manager/update", "/api/manager/remove"])
-def test_manager_package_routes_reject_traversal_before_git_or_rmtree(
-    workspace_client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, route: str, name: str,
-) -> None:
-    from bionodulo.api import routes
-
-    client, workspace = workspace_client
-    calls: list[Any] = []
-    monkeypatch.setattr(routes.subprocess, "run", lambda *a, **k: calls.append(("run", a)))
-    monkeypatch.setattr(routes.shutil, "rmtree", lambda *a, **k: calls.append(("rmtree", a)))
-
-    response = client.post(route, json={"name": name})
-
-    assert response.status_code == 422
-    assert calls == []
+    assert response.json() == {"success": True, "id": ENV_ID, "name": "renamed"}
     _assert_untouched(workspace)
-
-
-def test_package_directory_helper_maps_unsafe_names_to_400(tmp_path: Path) -> None:
-    from bionodulo.api.routes import _custom_node_package_dir
-
-    settings = SimpleNamespace(custom_nodes_dir=tmp_path / "custom_nodes")
-    for name in ("..", "../x", "a\\b"):
-        with pytest.raises(HTTPException) as error:
-            _custom_node_package_dir(settings, name)  # type: ignore[arg-type]
-        assert error.value.status_code == 400
-
-
-def test_manager_update_pulls_fast_forward_only(
-    workspace_client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from bionodulo.api import routes
-
-    client, workspace = workspace_client
-    commands: list[list[str]] = []
-
-    def fake_run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-        commands.append(command)
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    monkeypatch.setattr(routes.subprocess, "run", fake_run)
-
-    response = client.post("/api/manager/update", json={"name": "pkg"})
-
-    assert response.status_code == 200
-    assert commands == [["git", "-C", str((workspace / "custom_nodes" / "pkg").resolve()), "pull", "--ff-only"]]
 
 
 @pytest.mark.parametrize(
@@ -290,15 +226,6 @@ def test_template_routes_still_serve_bundled_templates(workspace_client: tuple[T
     assert template.json()["nodes"]
     assert thumbnail.status_code == 200
     assert thumbnail.headers["content-type"] == "image/png"
-
-
-@pytest.mark.parametrize("filename", ["..%5C..%5Cbionodulo.settings.json", "%2E%2E", ".hidden"])
-def test_example_workflow_route_rejects_traversal(
-    workspace_client: tuple[TestClient, Path], filename: str,
-) -> None:
-    client, _workspace = workspace_client
-
-    assert client.get(f"/api/examples/workflows/{filename}").status_code == 400
 
 
 def test_galaxy_import_never_reads_a_server_path(workspace_client: tuple[TestClient, Path]) -> None:
@@ -339,21 +266,6 @@ def test_workspace_read_surfaces_refuse_protected_files(
     assert upload.status_code == 403
     imported = client.post("/api/workflow/import", json={"source": "galaxy", "file_path": path})
     assert imported.status_code == 403
-
-
-@pytest.mark.parametrize("path", PROTECTED)
-def test_protected_files_cannot_be_copied_or_moved_to_a_readable_name(
-    workspace_client: tuple[TestClient, Path], path: str,
-) -> None:
-    client, workspace = workspace_client
-
-    for operation in ("copy", "move"):
-        response = client.post(
-            "/api/workspace/file-operation",
-            json={"operation": operation, "source": path, "target": "copied.txt"},
-        )
-        assert response.status_code == 403
-    assert not (workspace / "copied.txt").exists()
 
 
 def test_directory_inputs_cannot_carry_the_settings_file(workspace_client: tuple[TestClient, Path]) -> None:

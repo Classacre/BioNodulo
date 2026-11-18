@@ -943,79 +943,6 @@ def get_installed_versions(env_dir: str | Path) -> dict[str, str]:
         return {}
 
 
-def remove_package_from_env(env_dir: str | Path, package_name: str) -> tuple[bool, str]:
-    """Remove a package from an environment's pixi.toml.
-
-    Deletes the lockfile and marks the env as not-ready in meta.
-    Returns (success, message).
-    """
-    env_dir = Path(env_dir)
-    manifest = env_dir / "pixi.toml"
-    if not manifest.exists():
-        return False, "Manifest not found"
-
-    pkg_norm = package_name.strip().lower()
-    try:
-        import tomllib
-        with open(manifest, "rb") as f:
-            data = tomllib.load(f)
-    except Exception as exc:
-        return False, f"Failed to parse manifest: {exc}"
-
-    deps = data.get("dependencies", {})
-    if not isinstance(deps, dict):
-        return False, "Invalid manifest: dependencies section is not a table"
-
-    removed_key = None
-    for key in list(deps.keys()):
-        if key.lower() == pkg_norm:
-            removed_key = key
-            del deps[key]
-            break
-
-    if removed_key is None:
-        return False, f"Package '{package_name}' not found in dependencies"
-
-    # Regenerate manifest preserving workspace metadata
-    ws = data.get("workspace", {})
-    toml_lines = [
-        "[workspace]",
-        f'name = "{ws.get("name", "bionodulo-workflow")}"',
-    ]
-    if "version" in ws:
-        toml_lines.append(f'version = "{ws["version"]}"')
-    if "description" in ws:
-        toml_lines.append(f'description = "{ws["description"]}"')
-    toml_lines.extend([
-        'channels = ["conda-forge", "bioconda"]',
-        'platforms = ["linux-64"]',
-        "",
-        "[dependencies]",
-    ])
-    for key, val in sorted(deps.items()):
-        if isinstance(val, str):
-            toml_lines.append(f'{key} = "{val}"')
-        else:
-            toml_lines.append(f"{key} = {json.dumps(val)}")
-    toml_lines.append("")
-
-    manifest.write_text("\n".join(toml_lines) + "\n", encoding="utf-8")
-
-    # Delete lockfile so env must be re-resolved
-    lockfile = env_dir / "pixi.lock"
-    if lockfile.exists():
-        lockfile.unlink()
-
-    # Mark env as not ready
-    set_env_meta(
-        env_dir,
-        ready=False,
-        broken_reason=f"Package '{package_name}' was manually removed",
-    )
-
-    return True, f"Removed '{package_name}'"
-
-
 def list_all_envs(workspace_dir: str | Path) -> list[dict[str, Any]]:
     """List all environments in the workspace.
 
@@ -1141,10 +1068,3 @@ def _parse_manifest_packages(manifest: Path) -> list[str]:
             if in_deps and "=" in stripped:
                 packages.add(stripped.split("=", 1)[0].strip())
         return sorted(packages)
-
-
-def get_env_packages(env_dir: str | Path) -> list[dict[str, str]]:
-    """List packages in an environment by parsing pixi.toml."""
-    env_dir = Path(env_dir)
-    manifest = env_dir / "pixi.toml"
-    return [{"name": name, "version": "*"} for name in _parse_manifest_packages(manifest)]

@@ -1,23 +1,21 @@
-"""Example data download manager for workflow templates.
+"""Public sources of the example data that workflow templates read.
 
-Maps every file the templates expect under ``examples/data/`` to a REAL public
-source URL (nothing is committed to the repo). The input node materialises these
-on demand — downloading the URL (and decompressing when ``gunzip`` is set) — so a
-fresh clone fetches its example data from the internet instead of carrying it.
+Maps every file the templates expect under ``examples/data/`` to a public
+source URL; none of the data is committed to the repo. The input node fetches
+an entry the first time a run needs it (decompressing when ``gunzip`` is set),
+so a fresh clone downloads only the example data it actually uses.
 
 Directory inputs (e.g. a 10x ``visium_outs/`` or an ONT ``pod5/`` folder) are
 expressed as several entries whose ``filename`` includes the sub-path; the
 resolver materialises every entry under the referenced directory.
 
-Every entry is a real public URL — no synthetic data. (The spatial count/
-coordinate CSVs are derived at run time from the real Visium ``.h5`` by the
-``scanpy_spatial`` node, not generated here.)
+The spatial count and coordinate CSVs are not listed: the ``scanpy_spatial``
+node derives them at run time from the Visium ``.h5``.
 """
 
 from __future__ import annotations
 
 import gzip
-import logging
 import os
 import shutil
 import tempfile
@@ -27,9 +25,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Mapping
-from typing import Any, Callable
 
-logger = logging.getLogger(__name__)
 _DOWNLOAD_PROMOTION_LOCK = threading.Lock()
 
 
@@ -39,9 +35,8 @@ class DataFile:
 
     category: str
     filename: str
-    url: str | None = None
+    url: str
     gunzip: bool = False
-    generator: Callable[[Path], None] | None = None
     description: str = ""
     #: Member path to extract when ``url`` points at a tar archive. Some
     #: reference data is only distributed inside a package tarball (R/
@@ -55,78 +50,8 @@ class DataFile:
 
 
 # ---------------------------------------------------------------------------
-# Download orchestration
+# Download
 # ---------------------------------------------------------------------------
-
-def download_example_data(
-    project_root: Path,
-    emit: Callable[[str, str], None] | None = None,
-) -> dict[str, Any]:
-    """Download all example data files from public sources.
-
-    Returns a summary dict with downloaded, skipped, failed file lists.
-    """
-    data_root = project_root / "examples" / "data"
-    data_root.mkdir(parents=True, exist_ok=True)
-
-    downloaded: list[str] = []
-    skipped: list[str] = []
-    failed: list[str] = []
-    total = len(EXAMPLE_DATA_MANIFEST)
-
-    def _emit(msg: str, level: str = "info") -> None:
-        logger.info("[%s] %s", level, msg)
-        if emit:
-            emit(msg, level)
-
-    for idx, spec in enumerate(EXAMPLE_DATA_MANIFEST, start=1):
-        category_dir = data_root / spec.category
-        category_dir.mkdir(parents=True, exist_ok=True)
-        dest = category_dir / spec.filename
-        dest.parent.mkdir(parents=True, exist_ok=True)  # support nested filenames
-
-        _emit(f"[{idx}/{total}] {spec.category}/{spec.filename} — {spec.description}", "info")
-
-        if dest.exists():
-            skipped.append(str(dest.relative_to(project_root)))
-            _emit("  skipped (already exists)", "info")
-            continue
-
-        try:
-            if spec.url:
-                _download_url(
-                    spec.url,
-                    dest,
-                    gunzip=spec.gunzip,
-                    archive_member=spec.archive_member,
-                    rename_columns=spec.rename_columns,
-                )
-                downloaded.append(str(dest.relative_to(project_root)))
-                _emit("  downloaded OK", "success")
-            elif spec.generator is not None:
-                spec.generator(dest)
-                downloaded.append(str(dest.relative_to(project_root)))
-                _emit("  generated OK", "success")
-            else:
-                failed.append(str(dest.relative_to(project_root)))
-                _emit("  failed: no URL or generator", "error")
-        except Exception as exc:
-            failed.append(str(dest.relative_to(project_root)))
-            _emit(f"  failed: {exc}", "error")
-
-    summary = {
-        "total": total,
-        "downloaded": downloaded,
-        "skipped": skipped,
-        "failed": failed,
-        "success": len(failed) == 0,
-    }
-    _emit(
-        f"Example data complete: {len(downloaded)} downloaded, {len(skipped)} skipped, {len(failed)} failed",
-        "success" if len(failed) == 0 else "warn",
-    )
-    return summary
-
 
 def _extract_member(archive: Path, member: str, dest: Path) -> None:
     """Copy one member out of a tar archive to *dest*.

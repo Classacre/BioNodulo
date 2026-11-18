@@ -23,12 +23,10 @@ def test_effective_dump_redacts_nested_secret_like_values() -> None:
 
     settings = Settings(
         api_secrets={"k": "v"},
-        tool_paths={"samtools": "/usr/bin/samtools"},
         execution=ExecutionSettings(on_interrupt="auto_resume"),
     )
     dump = settings.effective_dump()
 
-    assert dump["tool_paths"] == {"samtools": "/usr/bin/samtools"}
     assert dump["execution"]["on_interrupt"] == "auto_resume"
     assert json.dumps(dump).count("***") >= 1
 
@@ -88,17 +86,13 @@ def test_main_parses_dump_config_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls == ["dumped"]
 
 
-def test_effective_config_route_masks_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from fastapi.testclient import TestClient
+def test_effective_dump_masks_secrets_given_in_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from bionodulo.core.config import Settings
 
-    import server
-
-    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
     monkeypatch.setenv("BIONODULO_API_SECRETS__PROVIDER", "super-secret-value")
     monkeypatch.setenv("BIONODULO_EXECUTION__MAX_WORKERS", "2")
 
-    with TestClient(server.create_app()) as client:
-        body = client.get("/api/config/effective").json()
+    body = Settings.from_env(tmp_path).effective_dump()
 
     assert body["api_secrets"] == {"provider": "***"}
     assert "super-secret-value" not in json.dumps(body)

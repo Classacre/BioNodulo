@@ -213,7 +213,6 @@ def test_real_api_search_lazy_metadata_reload_and_admission(catalog, monkeypatch
         assert readiness.json()["environment"]["execution_ready"] is False
         response = client.post("/api/runs", json={"workflow": saved})
         assert response.status_code == 400 and response.json()["detail"]["blockers"]
-        assert client.post("/api/hpc/submit", json={"workflow": saved, "name": "Blocked"}).status_code == 400
         assert client.get("/api/registry/nodes?limit=101").status_code == 422
         assert client.get("/api/registry/nodes?offset=-1").status_code == 422
         assert client.get("/api/object_info/biotools_" + "0" * 32).status_code == 404

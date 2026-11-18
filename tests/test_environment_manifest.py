@@ -311,10 +311,7 @@ def test_named_environment_manifest_drives_status_and_package_listing(tmp_path: 
 
     (tmp_path / ".pixi/envs/manta/bin").mkdir(parents=True)
     assert is_env_ready(tmp_path) is True
-    assert environment_manifest.get_env_packages(tmp_path) == [
-        {"name": "manta", "version": "*"},
-        {"name": "samtools", "version": "*"},
-    ]
+    assert environment_manifest._parse_manifest_packages(tmp_path / "pixi.toml") == ["manta", "samtools"]
 
 
 @pytest.mark.parametrize(
