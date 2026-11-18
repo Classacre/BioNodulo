@@ -2078,6 +2078,7 @@ class WorkflowExecutor:
             tool_version=self._node_cache_version(node_class),
             hash_mode=self._cache_hash_mode(),
             is_changed=is_changed,
+            node_class=node_class,
         )
 
     @staticmethod

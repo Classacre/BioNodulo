@@ -10,8 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Collection
 
 from diskcache import Cache as DiskCache
 
@@ -23,6 +24,17 @@ from bionodulo.core.credentials import redact_tree
 # work stays bounded on a directory of any size.
 DIRECTORY_MANIFEST_MAX_ENTRIES = 20_000
 DIRECTORY_COUNT_CEILING = 200_000
+# In fast mode the content of a listed file is sampled the way a single input
+# file is: its first, middle and last block. Files are sampled in walk order
+# while both budgets allow; a file a budget no longer covers is listed by name
+# and size only. The budgets bound the reads of one directory to
+# DIRECTORY_SAMPLED_BYTES and the file opens to DIRECTORY_SAMPLED_FILES: an
+# open is what costs (about 1.5 ms on Windows with on-access scanning), so the
+# file budget keeps a 20,000-file folder well under a second.
+DIRECTORY_SAMPLED_FILES = 256
+DIRECTORY_SAMPLED_BYTES = 32 * 1024 * 1024
+
+_SAMPLE_BLOCK = 1024 * 1024
 
 # Words in a parameter name that mark a directory the node writes to or
 # scratches in. Such a directory is not an input: its content changes with
@@ -37,6 +49,9 @@ _WRITTEN_DIRECTORY_WORDS = frozenset(
         "scratch",
         "work",
         "workdir",
+        "working",
+        "intermediate",
+        "download",
         "cache",
         "out",
         "outdir",
@@ -47,9 +62,60 @@ _WRITTEN_DIRECTORY_WORDS = frozenset(
     }
 )
 
+# Builtin nodes whose parameter name reads as a place to write although the
+# node reads that directory for its result. Each entry was checked in the
+# node's code; a node class says the same with READ_DIRECTORY_INPUTS.
+_READ_DIRECTORY_EXCEPTIONS: dict[str, frozenset[str]] = {
+    # The VEP cache is the annotation database, passed as --offline
+    # --full_cache_dir.
+    "vep": frozenset({"cache_dir"}),
+    "vep_annotate": frozenset({"cache_dir"}),
+    # The lineage datasets BUSCO scores against; the node runs it --offline
+    # by default, so it reads them from here and downloads nothing.
+    "busco": frozenset({"download_path"}),
+}
+
 
 def _names_written_directory(key: str) -> bool:
     return not _WRITTEN_DIRECTORY_WORDS.isdisjoint(key.lower().replace("-", "_").split("_"))
+
+
+def _declared_names(node_class: Any, attribute: str) -> frozenset[str]:
+    names = getattr(node_class, attribute, None) if node_class is not None else None
+    if isinstance(names, str):
+        return frozenset({names})
+    if isinstance(names, (set, frozenset, list, tuple, dict)):
+        return frozenset(str(name) for name in names)
+    return frozenset()
+
+
+def directory_input_roles(node_type: str, node_class: Any) -> tuple[frozenset[str], frozenset[str]]:
+    """Return the parameters of a node whose directory it writes to, and those it reads.
+
+    The name rule (:func:`_names_written_directory`) decides for every other
+    parameter. A node class corrects it where a name misleads with
+    ``WRITTEN_DIRECTORY_INPUTS`` and ``READ_DIRECTORY_INPUTS`` (collections of
+    parameter names; a name in both counts as written), and a few builtin
+    nodes are corrected by the exception table above.
+    """
+    written = _declared_names(node_class, "WRITTEN_DIRECTORY_INPUTS")
+    read = _declared_names(node_class, "READ_DIRECTORY_INPUTS") | _READ_DIRECTORY_EXCEPTIONS.get(
+        node_type, frozenset()
+    )
+    return written, read - written
+
+
+def _sampled_digest(path: str, size: int) -> str:
+    """Hash *size* and the first, middle and last block of the file at *path*."""
+    digest = hashlib.sha256()
+    digest.update(str(size).encode("utf-8"))
+    with open(path, "rb") as handle:
+        digest.update(handle.read(_SAMPLE_BLOCK))
+        handle.seek(max(0, size // 2))
+        digest.update(handle.read(_SAMPLE_BLOCK))
+        handle.seek(max(0, size - _SAMPLE_BLOCK))
+        digest.update(handle.read(_SAMPLE_BLOCK))
+    return digest.hexdigest()[:24]
 
 
 def _is_directory_input(value: str) -> bool:
@@ -72,13 +138,25 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     """Fingerprint a directory by a manifest of its content.
 
     The walk is sorted, so the result does not depend on the order the file
-    system lists entries in. A file adds its path relative to the directory,
-    its size and its modification time; in ``"strong"`` mode the SHA-256 of
-    its bytes replaces the time. A sub-directory adds its relative path and is
-    walked in turn; a link to a directory is recorded and not followed. Hidden
-    entries count like any other, as a hidden file given as an input does. A
-    change, addition, removal or rename anywhere inside therefore changes the
-    fingerprint, and an untouched directory keeps it wherever it is mounted.
+    system lists entries in. A file adds its path relative to the directory
+    and its size. In ``"fast"`` mode a regular file also adds a sampled hash
+    of its content (its first, middle and last 1 MiB block, as for a single
+    input file) while the budgets allow: files are sampled in walk order, at
+    most ``DIRECTORY_SAMPLED_FILES`` of them and ``DIRECTORY_SAMPLED_BYTES``
+    of sampled reads (up to 3 MiB a file); a file that does not fit is listed
+    by name and size only. In ``"strong"`` mode every listed regular file adds
+    the SHA-256 of all its bytes. A sub-directory adds its relative path and
+    is walked in turn; a link to a directory is recorded and not followed.
+    Hidden entries count like any other, as a hidden file given as an input
+    does.
+
+    Modification times are not part of it: a folder downloaded again with the
+    same bytes (a cloud run retried after its machine was reclaimed restores
+    its inputs and its checkpoint that way) keeps its fingerprint, wherever it
+    is mounted. An addition, removal, rename or change of size among the
+    listed entries changes it, and so does a change inside a sampled block of
+    a sampled file. In fast mode a change that keeps the size is not seen when
+    it lies outside the sampled blocks or in a file the budgets left out.
 
     Only the first ``DIRECTORY_MANIFEST_MAX_ENTRIES`` entries of the walk are
     listed. The number of entries, counted up to ``DIRECTORY_COUNT_CEILING``,
@@ -87,6 +165,8 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     digest = hashlib.sha256()
     listed = 0
     counted = 0
+    sampled_files = 0
+    sampled_bytes = 0
     pending = [("", path)]
     while pending and counted < DIRECTORY_COUNT_CEILING:
         relative, directory = pending.pop()
@@ -115,9 +195,23 @@ def _fingerprint_directory(path: str, mode: str) -> str:
                 line = f"dir {name}"
             else:
                 try:
-                    stat = entry.stat()
-                    stamp = _sha256_file(entry.path) if mode == "strong" else str(stat.st_mtime_ns)
-                    line = f"file {name} {stat.st_size} {stamp}"
+                    status = entry.stat()
+                    size = status.st_size
+                    line = f"file {name} {size}"
+                    # Only a regular file is read: a pipe or a device would
+                    # block the walk or never end.
+                    if stat.S_ISREG(status.st_mode):
+                        if mode == "strong":
+                            line += f" {_sha256_file(entry.path)}"
+                        else:
+                            cost = min(size, 3 * _SAMPLE_BLOCK)
+                            if (
+                                sampled_files < DIRECTORY_SAMPLED_FILES
+                                and sampled_bytes + cost <= DIRECTORY_SAMPLED_BYTES
+                            ):
+                                sampled_files += 1
+                                sampled_bytes += cost
+                                line += f" {_sampled_digest(entry.path, size)}"
                 except OSError:
                     line = f"unreadable {name}"
             digest.update(line.encode("utf-8", "surrogateescape") + b"\n")
@@ -161,6 +255,7 @@ class CacheStore:
         tool_version: str | None = None,
         hash_mode: str = "fast",
         is_changed: str | None = None,
+        node_class: Any = None,
     ) -> str:
         """Return the cache key for one node execution.
 
@@ -168,11 +263,13 @@ class CacheStore:
         :meth:`normalize_paths` and :meth:`cache_key_for_node`, but every input
         file is fingerprinted once even though it usually appears in both
         *inputs* and *params*. It reads files, so the executor calls it off the
-        event loop.
+        event loop. *node_class* may correct which of its directory parameters
+        are places it writes to (see :func:`directory_input_roles`).
         """
+        written, read = directory_input_roles(node_type, node_class)
         seen: dict[str, str | None] = {}
-        input_fingerprints = self.fingerprint_inputs(inputs, hash_mode, seen=seen)
-        param_fingerprints = self.fingerprint_inputs(params, hash_mode, seen=seen)
+        input_fingerprints = self.fingerprint_inputs(inputs, hash_mode, seen=seen, written=written, read=read)
+        param_fingerprints = self.fingerprint_inputs(params, hash_mode, seen=seen, written=written, read=read)
         return self.cache_key_for_node(
             node_id="",
             node_type=node_type,
@@ -258,12 +355,16 @@ class CacheStore:
         mode: str = "fast",
         *,
         seen: dict[str, str | None] | None = None,
+        written: Collection[str] = (),
+        read: Collection[str] = (),
     ) -> dict[str, str]:
         """Map any input value that resolves to an existing file or directory to a fingerprint.
 
         A directory is fingerprinted by a manifest of its content (see
         :func:`_fingerprint_directory`), unless the parameter it sits under is
-        named as a place the node writes to (``tmp_dir``, ``out_dir``, ...).
+        a place the node writes to: a name in *written*, or a name outside
+        *read* that reads as one (``tmp_dir``, ``out_dir``, ``working_dir``).
+        Such a directory is keyed by its path.
 
         ``mode`` selects the trade-off for files:
         - ``"fast"`` (default): sampled content hash (size + first/middle/last
@@ -290,31 +391,16 @@ class CacheStore:
 
         def _fingerprint(path: str) -> str | None:
             try:
-                stat = os.stat(path)
+                size = os.stat(path).st_size
             except OSError:
                 return None
-            if mode == "strong":
-                try:
-                    return f"sha256:{_sha256_file(path)}"
-                except OSError:
-                    return None
-            # Sampled content hash: size + three 1MB blocks. Fast for any
-            # file size (< 1s for a 467 GB POD5) and content-addressed so
-            # recovery from a re-download produces the same fingerprint.
             try:
-                digest = hashlib.sha256()
-                digest.update(str(stat.st_size).encode("utf-8"))
-                block = 1024 * 1024
-                with open(path, "rb") as handle:
-                    # First block
-                    digest.update(handle.read(block))
-                    # Middle block
-                    handle.seek(max(0, stat.st_size // 2))
-                    digest.update(handle.read(block))
-                    # Last block
-                    handle.seek(max(0, stat.st_size - block))
-                    digest.update(handle.read(block))
-                return f"sc:{digest.hexdigest()[:24]}"
+                if mode == "strong":
+                    return f"sha256:{_sha256_file(path)}"
+                # Sampled content hash: fast for any file size (< 1s for a
+                # 467 GB POD5) and content-addressed, so recovery from a
+                # re-download produces the same fingerprint.
+                return f"sc:{_sampled_digest(path, size)}"
             except OSError:
                 return None
 
@@ -349,8 +435,13 @@ class CacheStore:
                 for key, item in value.items():
                     _walk(f"{prefix}.{key}", item, directories)
 
+        def _written(key: str) -> bool:
+            if key in written:
+                return True
+            return key not in read and _names_written_directory(key)
+
         for key, value in values.items():
-            _walk(str(key), value, not _names_written_directory(str(key)))
+            _walk(str(key), value, not _written(str(key)))
         return result
 
     @classmethod
