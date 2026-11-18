@@ -143,10 +143,12 @@ function applyChanges(partial: Record<string, unknown>): void {
       }
       continue;
     }
+    // Sent even when unchanged here: the backend copy may differ (a write that
+    // failed while it was unreachable), and the engine reads that copy.
+    remote[key] = value;
     if (Object.is(next[key], value)) continue;
     next[key] = value;
     changed.push(key);
-    remote[key] = value;
   }
   if (changed.length > 0) {
     values = next;

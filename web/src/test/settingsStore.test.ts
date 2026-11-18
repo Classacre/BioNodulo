@@ -92,6 +92,19 @@ describe('settings store', () => {
     ]);
   });
 
+  it('still sends a value the browser already had, without notifying anyone', async () => {
+    vi.useFakeTimers();
+    const store = await loadStore();
+    const listener = vi.fn();
+    store.subscribeSetting('bionodulo.collab.enabled', listener);
+
+    store.setSetting('bionodulo.collab.enabled', false);
+    await vi.advanceTimersByTimeAsync(store.REMOTE_WRITE_DELAY_MS);
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(settingsPosts()).toEqual([{ body: { 'bionodulo.collab.enabled': false }, keepalive: false }]);
+  });
+
   it('flushes pending changes when the page is hidden', async () => {
     vi.useFakeTimers();
     const store = await loadStore();
