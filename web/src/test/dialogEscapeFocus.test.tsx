@@ -1,13 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { useRef, useState, type ReactNode } from 'react';
+import { StrictMode, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Dialog } from '../components/ui/Dialog';
 import { useFocusTrap } from '../hooks/ui/useFocusTrap';
 import { ConfirmDialogHost } from '../components/ui/ConfirmDialogHost';
+import { Tooltip } from '../components/ui/Tooltip';
 import ContextMenu from '../components/canvas/ContextMenu';
-import { confirmDialog } from '../state/dialogs';
+import AuthDialog from '../collab/AuthDialog';
+import ShareDialog from '../collab/ShareDialog';
+import { confirmDialog, promptDialog } from '../state/dialogs';
 import { hasOpenOverlay } from '../state/overlays';
+import '../i18n';
 
 // jsdom has no layout, so every element reports a null offsetParent and the
 // trap would see nothing it can focus. Report the parent instead.
@@ -388,5 +393,187 @@ describe('a modal dialog owns Escape and keyboard focus', () => {
     escape(document.body);
     expect(screen.queryByRole('dialog', { name: 'Preview' })).not.toBeInTheDocument();
     expect(hasOpenOverlay()).toBe(false);
+  });
+
+  describe('surfaces that take focus while a dialog is open', () => {
+    const zIndexOf = (dialog: HTMLElement) => Number((dialog.parentElement as HTMLElement).style.zIndex);
+
+    /** The share dialog asks a signed-out user to sign in, as App wires it. */
+    function ShareWhileSignedOut({ onLogin = () => undefined, blurOpener = false }: { onLogin?: (name: string) => void; blurOpener?: boolean }) {
+      const [share, setShare] = useState(true);
+      const [signIn, setSignIn] = useState(false);
+      const createRoom = async () => {
+        // A browser drops focus from a button that becomes disabled, as
+        // "Create link" does while it works.
+        if (blurOpener) (document.activeElement as HTMLElement | null)?.blur();
+        setSignIn(true);
+      };
+      return (
+        <>
+          <button type="button">Page button</button>
+          <ShareDialog workflowId={null} isOpen={share} onClose={() => setShare(false)} onCreateRoom={createRoom} />
+          <AuthDialog isOpen={signIn} cloud onLogin={onLogin} onClose={() => setSignIn(false)} />
+        </>
+      );
+    }
+
+    it('opens the sign-in dialog above the share dialog that asked for it, with a field that takes typing', async () => {
+      const user = userEvent.setup();
+      const onLogin = vi.fn();
+      render(<ShareWhileSignedOut onLogin={onLogin} />);
+      await flushTimers();
+      const share = screen.getByRole('dialog', { name: 'Share workflow' });
+      const createLink = screen.getByRole('button', { name: 'Create link' });
+
+      await user.click(createLink);
+      const signIn = await screen.findByRole('dialog', { name: 'Join Collaboration' });
+      await flushTimers();
+      expect(zIndexOf(signIn)).toBeGreaterThan(zIndexOf(share));
+      const field = screen.getByPlaceholderText('Your name');
+      expect(field).toHaveFocus();
+
+      await user.type(field, 'Ada');
+      expect(field).toHaveValue('Ada');
+      expect(field).toHaveFocus();
+
+      // Focus pushed back into the share dialog returns to the sign-in field.
+      createLink.focus();
+      expect(field).toHaveFocus();
+
+      await user.keyboard('{Enter}');
+      expect(onLogin).toHaveBeenCalledWith('Ada');
+    });
+
+    it('closes only the sign-in dialog on Escape and gives focus back to the button that asked', async () => {
+      const user = userEvent.setup();
+      render(<ShareWhileSignedOut />);
+      await flushTimers();
+      const createLink = screen.getByRole('button', { name: 'Create link' });
+      await user.click(createLink);
+      await screen.findByRole('dialog', { name: 'Join Collaboration' });
+      await flushTimers();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: 'Join Collaboration' })).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Share workflow' })).toBeInTheDocument();
+      expect(createLink).toHaveFocus();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: 'Share workflow' })).not.toBeInTheDocument();
+    });
+
+    it('gives focus back to the button that asked also when it lost focus while busy and effects ran twice', async () => {
+      const user = userEvent.setup();
+      render(<StrictMode><ShareWhileSignedOut blurOpener /></StrictMode>);
+      await flushTimers();
+      const createLink = screen.getByRole('button', { name: 'Create link' });
+      await user.click(createLink);
+      await screen.findByRole('dialog', { name: 'Join Collaboration' });
+      await flushTimers();
+      expect(screen.getByPlaceholderText('Your name')).toHaveFocus();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: 'Join Collaboration' })).not.toBeInTheDocument();
+      expect(createLink).toHaveFocus();
+    });
+
+    it('opens the sign-in dialog from the page with its field focused, and Escape returns focus to the opener', async () => {
+      const user = userEvent.setup();
+      function FromPage() {
+        const [open, setOpen] = useState(false);
+        return (
+          <>
+            <button type="button" onClick={() => setOpen(true)}>Sign in</button>
+            <AuthDialog isOpen={open} onLogin={() => undefined} onClose={() => setOpen(false)} />
+          </>
+        );
+      }
+      render(<FromPage />);
+      const opener = screen.getByRole('button', { name: 'Sign in' });
+      await user.click(opener);
+      await flushTimers();
+      const field = screen.getByPlaceholderText('Your name');
+      expect(field).toHaveFocus();
+      await user.type(field, 'Grace');
+      expect(field).toHaveValue('Grace');
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: 'Join Collaboration' })).not.toBeInTheDocument();
+      expect(opener).toHaveFocus();
+
+      // Opening it again starts with an empty field.
+      await user.click(opener);
+      await flushTimers();
+      expect(screen.getByPlaceholderText('Your name')).toHaveValue('');
+    });
+
+    it('lets a prompt above it take typing and Escape, then gives focus back', async () => {
+      const user = userEvent.setup();
+      let answer: Promise<string | null> | null = null;
+      render(
+        <>
+          <Page>
+            <button type="button" onClick={() => { answer = promptDialog('Name the tab'); }}>Rename</button>
+          </Page>
+          <ConfirmDialogHost />
+        </>,
+      );
+      openDialog();
+      await flushTimers();
+      const rename = screen.getByRole('button', { name: 'Rename' });
+      await user.click(rename);
+      await flushTimers();
+      const prompt = screen.getByRole('dialog', { name: 'Enter details' });
+      const field = prompt.querySelector('input') as HTMLInputElement;
+      expect(field).toHaveFocus();
+
+      await user.type(field, 'Run 2');
+      expect(field).toHaveValue('Run 2');
+
+      await user.keyboard('{Escape}');
+      await flushTimers();
+      await expect(answer).resolves.toBeNull();
+      expect(screen.getByRole('dialog', { name: 'Atlas' })).toBeInTheDocument();
+      expect(rename).toHaveFocus();
+    });
+
+    it('keeps a select inside it usable', async () => {
+      const user = userEvent.setup();
+      render(
+        <Page>
+          <select aria-label="Format" defaultValue="bam">
+            <option value="bam">BAM</option>
+            <option value="vcf">VCF</option>
+          </select>
+        </Page>,
+      );
+      openDialog();
+      await flushTimers();
+      const select = screen.getByLabelText('Format');
+      await user.selectOptions(select, 'vcf');
+      expect(select).toHaveValue('vcf');
+      expect(select).toHaveFocus();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: 'Atlas' })).not.toBeInTheDocument();
+    });
+
+    it('shows a tooltip for a control inside it without taking focus from it', async () => {
+      render(
+        <Page>
+          <Tooltip content="Runs every node" delay={0}><button type="button">Run all</button></Tooltip>
+        </Page>,
+      );
+      openDialog();
+      await flushTimers();
+      const runAll = screen.getByRole('button', { name: 'Run all' });
+      act(() => { runAll.focus(); });
+      await flushTimers();
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Runs every node');
+      expect(runAll).toHaveFocus();
+
+      escape(runAll);
+      expect(screen.queryByRole('dialog', { name: 'Atlas' })).not.toBeInTheDocument();
+    });
   });
 });

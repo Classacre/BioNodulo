@@ -41,6 +41,26 @@ export interface DialogProps {
   style?: CSSProperties;
 }
 
+/**
+ * Put a modal surface on the dialog stack while it is mounted. Returns its
+ * z-index, which ladders above every dialog mounted before it, and whether it
+ * is the top one; both stay live as dialogs open and close.
+ */
+export function useDialogStackPlace(): { zIndex: number; isTop: boolean } {
+  const id = useId();
+  const [, setStackVersion] = useState(0);
+
+  // Subscribe before registering so the initial push updates top/z-index state.
+  useEffect(() => subscribeDialogStack(() => setStackVersion(v => v + 1)), []);
+
+  useEffect(() => {
+    pushDialog(id);
+    return () => popDialog(id);
+  }, [id]);
+
+  return { zIndex: dialogZIndex(id), isTop: isTopDialog(id) };
+}
+
 export function Dialog({
   title,
   header,
@@ -57,21 +77,7 @@ export function Dialog({
 }: DialogProps) {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const [, setStackVersion] = useState(0);
-
-  // Subscribe before registering so the initial push updates top/z-index state.
-  useEffect(() => subscribeDialogStack(() => setStackVersion(v => v + 1)), []);
-
-  // Register with the stack on mount; pop on unmount.
-  useEffect(() => {
-    pushDialog(id);
-    return () => popDialog(id);
-  }, [id]);
-
-  // Re-render when stack changes so isTopDialog/dialogZIndex stay live.
-  const isTop = isTopDialog(id);
-  const zIndex = dialogZIndex(id);
+  const { zIndex, isTop } = useDialogStackPlace();
 
   // The trap makes this dialog a modal layer: Escape reaches only the topmost
   // layer, so a stack of modals closes one layer at a time.

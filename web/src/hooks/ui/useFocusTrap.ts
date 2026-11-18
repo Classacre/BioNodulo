@@ -25,15 +25,27 @@ export function useFocusTrap(
     escapeRef.current = onEscape;
   }, [onEscape]);
 
+  // What had focus when the trap became active. Kept until it is released:
+  // React may run the effect again while the dialog stays open (StrictMode
+  // does in development), and by then focus has passed through the layer
+  // below, which is not where it should return.
+  const returnFocusRef = useRef<HTMLElement | null | undefined>(undefined);
+
   // A layout effect registers the layer in the same commit that mounts the
   // dialog, before the browser can paint it: a key pressed the moment the
   // dialog appears (a lazily loaded one, opened from a menu) already reaches it.
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active) {
+      returnFocusRef.current = undefined;
+      return;
+    }
     const container = containerRef.current;
     if (!container) return;
-    const focused = document.activeElement;
-    const returnFocusTo = focused instanceof HTMLElement && !container.contains(focused) ? focused : null;
+    if (returnFocusRef.current === undefined) {
+      const focused = document.activeElement;
+      returnFocusRef.current = focused instanceof HTMLElement && !container.contains(focused) ? focused : null;
+    }
+    const returnFocusTo = returnFocusRef.current;
     const layer = openModalLayer(container, () => escapeRef.current);
 
     // Deferred so the dialog's own effects can place focus inside first.

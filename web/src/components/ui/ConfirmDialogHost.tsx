@@ -14,17 +14,20 @@ export function ConfirmDialogHost() {
   const [promptValue, setPromptValue] = useState('');
   const alertDialogRef = useRef<HTMLElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  // Escape answers No (also with focus outside the dialog); the key listener
-  // below does the same for a prompt, which is not trapped.
+  const promptInputRef = useRef<HTMLInputElement>(null);
+  // Escape answers No, or cancels a prompt, also with focus outside it.
   useFocusTrap(
     alertDialogRef,
-    dialog?.kind === 'alert' || dialog?.kind === 'confirm',
-    dialog ? () => resolveDialog(dialog.id, false) : undefined,
+    Boolean(dialog),
+    dialog ? () => resolveDialog(dialog.id, dialog.kind === 'prompt' ? null : false) : undefined,
   );
   // A confirmation starts on Cancel, so the Enter or click that opened it
-  // cannot also accept it, and focus returns to where it was when it closes.
+  // cannot also accept it; a prompt starts in its field. Both are focused in
+  // an effect, after the trap noted where focus was, so focus returns there
+  // when they close.
   useEffect(() => {
     if (dialog?.kind === 'confirm') cancelButtonRef.current?.focus({ preventScroll: true });
+    if (dialog?.kind === 'prompt') promptInputRef.current?.focus({ preventScroll: true });
   }, [dialog?.id, dialog?.kind]);
   const title = useMemo(() => {
     if (!dialog) return '';
@@ -56,10 +59,6 @@ export function ConfirmDialogHost() {
   useEffect(() => {
     if (!dialog) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        resolveDialog(dialog.id, dialog.kind === 'prompt' ? null : false);
-      }
       if (event.key === 'Enter' && dialog.kind === 'alert') {
         event.preventDefault();
         resolveDialog(dialog.id, true);
@@ -101,10 +100,10 @@ export function ConfirmDialogHost() {
             <label className="bn-ui-dialog-field">
               {dialog.inputLabel ? <span>{dialog.inputLabel}</span> : null}
               <input
-                autoFocus
                 className="bn-ui-dialog-input"
                 onChange={event => setPromptValue(event.target.value)}
                 placeholder={dialog.placeholder}
+                ref={promptInputRef}
                 value={promptValue}
               />
             </label>
