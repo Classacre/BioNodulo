@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal, flushSync } from 'react-dom';
-import type { KeyboardEvent, MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
+import type { KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useAtomValue } from 'jotai';
@@ -19,11 +19,11 @@ import Icon from '../ui/Icon';
 import VirtualList from '../ui/VirtualList';
 import { SkeletonList } from '../ui/Skeleton';
 import { Spinner } from '../ui';
-import ContextMenu, { type MenuItem } from '../canvas/ContextMenu';
+import { Menu, type MenuItem } from '../ui/Menu';
+import { openModal } from '../../features/modals/modalRegistry';
 import { nodeSearchFocusAtom } from '../../state/uiAtoms';
 
 const BiotoolsRegistryPanel = lazy(() => import('./BiotoolsRegistryPanel'));
-const ToolAtlas = lazy(() => import('../modals/ToolAtlas'));
 
 interface NodeLibraryPanelProps {
   objectInfo: ObjectInfo;
@@ -282,7 +282,6 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   // caret in the search box with any previous query selected, so typing
   // replaces it.
   const focusRequest = useAtomValue(nodeSearchFocusAtom);
-  const [showAtlas, setShowAtlas] = useState(false);
   const [showRegistry, setShowRegistry] = useState(false);
   useEffect(() => {
     if (showRegistry) return;
@@ -306,9 +305,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   // The "Browse more" menu and the registry size it shows, fetched the first
   // time the menu opens.
   const browseButtonRef = useRef<HTMLButtonElement | null>(null);
-  const browseMenuRef = useRef<HTMLDivElement | null>(null);
-  const [browseMenu, setBrowseMenu] = useState<{ x: number; y: number } | null>(null);
-  const browseMenuWasOpen = useRef(false);
+  const [browseMenu, setBrowseMenu] = useState(false);
   const [registryRequested, setRegistryRequested] = useState(false);
   const [registryTotal, setRegistryTotal] = useState<number | null>(null);
   useEffect(() => {
@@ -321,9 +318,6 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
       .catch(() => { /* The registry panel owns its retry and error state. */ });
     return () => controller.abort();
   }, [registryRequested]);
-  useEffect(() => {
-    if (browseMenu) browseMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [browseMenu]);
 
   // Active category filters: chips above the list that narrow every list to
   // those categories. The filter button on a category header toggles one.
@@ -493,32 +487,16 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     event.currentTarget.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
   };
 
-  // A press on the button while the menu is open closes it (the menu's own
-  // outside-press handler) and must not open it again on the click after.
-  const toggleBrowseMenu = (event: MouseEvent<HTMLButtonElement>) => {
-    const wasOpen = browseMenuWasOpen.current;
-    browseMenuWasOpen.current = false;
-    if (wasOpen) return;
-    if (browseMenu) { setBrowseMenu(null); return; }
-    const rect = event.currentTarget.getBoundingClientRect();
-    setRegistryRequested(true);
-    setBrowseMenu({ x: rect.left, y: rect.bottom + 4 });
+  const toggleBrowseMenu = () => {
+    if (!browseMenu) setRegistryRequested(true);
+    setBrowseMenu(open => !open);
   };
-  const closeBrowseMenu = useCallback(() => {
-    // Escape or a choice inside the menu hands focus back to its button.
-    if (browseMenuRef.current?.contains(document.activeElement)) browseButtonRef.current?.focus();
-    setBrowseMenu(null);
-  }, []);
   const browseItems: MenuItem[] = [
     {
       key: 'atlas',
       icon: 'map',
       label: t('toolAtlas.title'),
-      onClick: () => {
-        // The Atlas dialog returns focus to whatever had it when it opened.
-        browseButtonRef.current?.focus();
-        setShowAtlas(true);
-      },
+      onClick: () => openModal('toolAtlas', { objectInfo, onAddNode: chooseNode }),
     },
     {
       key: 'registry',
@@ -547,9 +525,6 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
 
   return (
     <div className="rail-panel node-library-panel">
-      {showAtlas && <Suspense fallback={<Spinner label={t('toolAtlas.loading')} />}>
-        <ToolAtlas objectInfo={objectInfo} onAddNode={chooseNode} onClose={() => setShowAtlas(false)} />
-      </Suspense>}
       <div className="rail-panel-header">
         <span>{t('nodeLibrary.title')}</span>
         <button className="btn btn-icon btn-sm" onClick={onClose} title={t('nodeLibrary.closeTitle')}>
@@ -584,21 +559,21 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
             type="button"
             className="btn btn-sm node-library-browse"
             aria-haspopup="menu"
-            aria-expanded={browseMenu !== null}
-            onPointerDown={() => { browseMenuWasOpen.current = browseMenu !== null; }}
+            aria-expanded={browseMenu}
             onClick={toggleBrowseMenu}
           >
             {t('nodeLibrary.browseMore')}
             <Icon name="chevronDown" size={12} />
           </button>
         </div>
-        {browseMenu && createPortal(
-          // The panel contains its layout (container queries), which would
-          // trap the fixed-position menu inside it; the menu lives in the body.
-          <div ref={browseMenuRef} className="node-library-browse-menu">
-            <ContextMenu x={browseMenu.x} y={browseMenu.y} items={browseItems} onClose={closeBrowseMenu} />
-          </div>,
-          document.body,
+        {browseMenu && (
+          <Menu
+            items={browseItems}
+            anchorRef={browseButtonRef}
+            label={t('nodeLibrary.browseMore')}
+            className="node-library-browse-menu"
+            onClose={() => setBrowseMenu(false)}
+          />
         )}
         {error && (
           <div role="alert" style={{ marginBottom: 8, overflowWrap: 'anywhere' }}>

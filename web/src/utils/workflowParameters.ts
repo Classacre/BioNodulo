@@ -108,7 +108,7 @@ export async function promptWorkflowRunParameters(
   parameters: WorkflowParameter[] | undefined,
   prompt: PromptFunction,
   copy: {
-    title?: ReactNode;
+    title?: string;
     message?: (parameter: WorkflowParameter) => ReactNode;
     confirmLabel?: string;
     cancelLabel?: string;

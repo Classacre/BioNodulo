@@ -29,8 +29,9 @@ const workflow: Workflow = {
   groups: [],
 };
 
-import { notify, dismissNotification, dismissAllNotifications, updateNotification } from '../state/notifications';
-import DynamicIsland, { EMPTY_DOI_TELEMETRY } from '../components/canvas/DynamicIsland';
+import { notify, dismissNotification, dismissAllNotifications, getNotificationsSnapshot, toast, updateNotification } from '../state/notifications';
+import DynamicIsland from '../components/layout/status-island/DynamicIsland';
+import { EMPTY_DOI_TELEMETRY } from '../components/layout/status-island/DoiTelemetryPanel';
 
 describe('DynamicIsland', () => {
   beforeEach(() => {
@@ -264,6 +265,63 @@ describe('DynamicIsland toasts', () => {
     act(() => { vi.advanceTimersByTime(6_000); });
     expect(document.querySelector('.island-badge')?.textContent).toBe('1');
     expect(document.querySelector('.island-peek')).toBeNull();
+  });
+});
+
+describe('toast service', () => {
+  beforeEach(() => {
+    apiMocks.apiGet.mockRejectedValue(new Error('no backend'));
+    dismissAllNotifications();
+  });
+  afterEach(() => {
+    act(() => dismissAllNotifications());
+    vi.useRealTimers();
+  });
+
+  it('updates a toast in place when it is shown again under the same id', () => {
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => {
+      toast.loading('Uploading reads.fastq', { id: 'upload' });
+      toast.info('Queued run 2');
+      toast.success('Uploaded reads.fastq', { id: 'upload', message: '12 MB' });
+    });
+    const shown = getNotificationsSnapshot();
+    expect(shown.map(n => n.id).filter(id => id === 'upload')).toHaveLength(1);
+    // Updated where it was: the newer toast stays in front of it.
+    expect(shown[0].title).toBe('Queued run 2');
+    expect(shown[1]).toMatchObject({ id: 'upload', title: 'Uploaded reads.fastq', tone: 'success', message: '12 MB' });
+    expect(document.querySelector('.island-badge')?.textContent).toBe('2');
+  });
+
+  it('keeps a toast with no duration until it is dismissed, also an error', () => {
+    vi.useFakeTimers();
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => {
+      toast.info('Waiting for a worker', { id: 'wait', duration: null });
+      toast.error('Run failed', { id: 'failed', duration: null });
+      toast.error('Timed failure', { id: 'timed' });
+    });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(getNotificationsSnapshot().map(n => n.id)).toEqual(['failed', 'wait']);
+    expect(getNotificationsSnapshot().every(n => n.expiresAt === null)).toBe(true);
+
+    // A timed toast can be made to stay, too.
+    act(() => { toast.info('Short', { id: 'short', duration: 1000 }); });
+    act(() => { updateNotification('short', { duration: null }); });
+    act(() => { vi.advanceTimersByTime(5_000); });
+    expect(getNotificationsSnapshot().map(n => n.id)).toContain('short');
+
+    act(() => { dismissNotification('wait'); });
+    expect(getNotificationsSnapshot().map(n => n.id)).not.toContain('wait');
+  });
+
+  it('shows the description under the title in the peek, in the element clamped to three lines', () => {
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    const description = 'Line one of a long description. '.repeat(12);
+    act(() => { toast.warning('Disk almost full', { message: description }); });
+    const message = document.querySelector('.island-peek-open .island-peek-line.is-message');
+    expect(message?.textContent).toBe(description);
+    expect(message?.previousElementSibling).toHaveClass('island-peek-title');
   });
 });
 

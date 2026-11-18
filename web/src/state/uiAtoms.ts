@@ -1,21 +1,8 @@
 import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 
-// Modal open flags — boolean atoms, default false.
-// Children use useSetAtom/useAtomValue to open/close without prop-drilling.
-export const showExportAtom = atom(false);
-export const showImportAtom = atom(false);
-export const showOutputDiffAtom = atom(false);
-export const showBulkParamAtom = atom(false);
-export const showDoctorAtom = atom(false);
-export const showAIAtom = atom(false);
-export const showBatchSheetAtom = atom(false);
-export const showGettingStartedAtom = atom(false);
-export const showShortcutsAtom = atom(false);
-// Cloud editor: pick a saved workflow to open as a tab (or create a new one).
-export const showOpenWorkflowAtom = atom(false);
-
-// Collab overlay flags
+// Collab overlay flags. Every other modal opens through the modal registry
+// (features/modals/modalRegistry).
 export const showInviteDialogAtom = atom(false);
 export const showShareDialogAtom = atom(false);
 export const showCommentsAtom = atom(false);

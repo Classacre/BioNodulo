@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodeMetadata, ObjectInfo } from '../types';
 import { apiGet } from '../api/client';
 import { toggleNodeBookmark } from '../state/nodeBookmarks';
+import { getDefaultStore } from 'jotai';
+import { activeModalAtom, closeModal } from '../features/modals/modalRegistry';
 
 vi.mock('../api/client', () => ({
   apiGet: vi.fn(() => Promise.resolve({ schema_version: 1, total: 34248 })),
@@ -235,7 +237,14 @@ describe('Nodes panel while browsing', () => {
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tool Atlas' }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    expect(await screen.findByRole('dialog', { name: 'Tool Atlas' })).toBeInTheDocument();
+    // The Atlas opens through the modal registry, with the panel's catalogue
+    // and its way of adding a node.
+    const open = getDefaultStore().get(activeModalAtom);
+    expect(open?.id).toBe('toolAtlas');
+    const args = open?.args as { objectInfo: ObjectInfo; onAddNode: (meta: NodeMetadata) => void };
+    expect(Object.keys(args.objectInfo).length).toBeGreaterThan(0);
+    expect(typeof args.onAddNode).toBe('function');
+    act(() => closeModal('toolAtlas'));
   });
 });
 

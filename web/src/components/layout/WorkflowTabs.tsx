@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import ContextMenu from '../ui/ContextMenu';
 import { isUntitledWorkflowName } from '../../utils/workflowNaming';
 
 export interface WorkflowTab {
@@ -69,16 +70,6 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     stripRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (!menu) return;
-      const target = e.target as HTMLElement;
-      if (!target.closest('.tab-context-menu')) setMenu(null);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [menu]);
-
   const handleRenameSubmit = () => {
     const index = renaming ? tabs.findIndex(tab => tab.id === renaming.id) : -1;
     if (renaming && onRename && index >= 0) {
@@ -90,7 +81,6 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
 
   const menuIndex = menu ? tabs.findIndex(tab => tab.id === menu.id) : -1;
   const closeMany = (ids: string[]) => {
-    setMenu(null);
     if (ids.length) onCloseMany(ids);
   };
 
@@ -204,17 +194,20 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
       )}
 
       {menu && menuIndex >= 0 && (
-        <div className="tab-context-menu context-menu" style={{ left: menu.x, top: menu.y, position: 'fixed', zIndex: 300 }}>
-          <div className="context-menu-body">
-            <div className="context-menu-item" onClick={() => { setRenaming({ id: menu.id, name: displayName(tabs[menuIndex].name) }); setMenu(null); }}>{t('workflowTabs.rename')}</div>
-            {onDuplicate && <div className="context-menu-item" onClick={() => { onDuplicate(menuIndex); setMenu(null); }}>{t('common.duplicate')}</div>}
-            <div className="context-menu-sep" />
-            <div className="context-menu-item" onClick={() => { onClose(menuIndex); setMenu(null); }}>{t('topbar.closeTab')}</div>
-            <div className="context-menu-item" onClick={() => closeMany(tabs.slice(0, menuIndex).map(tab => tab.id))}>{t('workflowTabs.closeTabsLeft')}</div>
-            <div className="context-menu-item" onClick={() => closeMany(tabs.slice(menuIndex + 1).map(tab => tab.id))}>{t('workflowTabs.closeTabsRight')}</div>
-            <div className="context-menu-item" onClick={() => closeMany(tabs.filter(tab => tab.id !== menu.id).map(tab => tab.id))}>{t('topbar.closeOtherTabs')}</div>
-          </div>
-        </div>
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            { key: 'rename', label: t('workflowTabs.rename'), onClick: () => setRenaming({ id: menu.id, name: displayName(tabs[menuIndex].name) }) },
+            ...(onDuplicate ? [{ key: 'duplicate', label: t('common.duplicate'), onClick: () => onDuplicate(menuIndex) }] : []),
+            { key: 'sep', kind: 'separator' },
+            { key: 'close', label: t('topbar.closeTab'), onClick: () => onClose(menuIndex) },
+            { key: 'close-left', label: t('workflowTabs.closeTabsLeft'), onClick: () => closeMany(tabs.slice(0, menuIndex).map(tab => tab.id)) },
+            { key: 'close-right', label: t('workflowTabs.closeTabsRight'), onClick: () => closeMany(tabs.slice(menuIndex + 1).map(tab => tab.id)) },
+            { key: 'close-others', label: t('topbar.closeOtherTabs'), onClick: () => closeMany(tabs.filter(tab => tab.id !== menu.id).map(tab => tab.id)) },
+          ]}
+        />
       )}
     </div>
   );

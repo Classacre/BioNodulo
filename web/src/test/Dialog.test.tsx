@@ -1,5 +1,23 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useRef, useState } from 'react';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+// jsdom has no layout, so every element reports a null offsetParent and the
+// focus trap would see nothing it can focus. Report the parent instead.
+const offsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent');
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+    configurable: true,
+    get(this: HTMLElement) { return this.parentElement; },
+  });
+});
+afterAll(() => {
+  if (offsetParent) Object.defineProperty(HTMLElement.prototype, 'offsetParent', offsetParent);
+});
+
+const flushTimers = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+/** The overlay's z-index is the modal token plus the dialog's depth on the stack. */
+const stackDepth = (dialog: HTMLElement) => Number(/\+ (\d+)\)$/.exec((dialog.parentElement as HTMLElement).style.zIndex)?.[1]);
 
 describe('Dialog primitive', () => {
   afterEach(async () => {
@@ -94,7 +112,8 @@ describe('Dialog primitive', () => {
     const parent = screen.getByRole('dialog', { name: 'Parent dialog' });
     const child = screen.getByRole('dialog', { name: 'Child dialog' });
 
-    expect(Number(child.parentElement?.style.zIndex)).toBeGreaterThan(Number(parent.parentElement?.style.zIndex));
+    expect(parent.parentElement?.style.zIndex).toBe('calc(var(--z-modal, 1000) + 0)');
+    expect(stackDepth(child)).toBeGreaterThan(stackDepth(parent));
 
     // The top dialog owns Escape wherever focus is, also inside the one below.
     fireEvent.keyDown(parent, { key: 'Escape' });
@@ -104,5 +123,96 @@ describe('Dialog primitive', () => {
     fireEvent.keyDown(child, { key: 'Escape' });
     expect(onParentClose).not.toHaveBeenCalled();
     expect(onChildClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders over the page in document.body, sized and placed by its props', async () => {
+    const { Dialog } = await import('../components/ui/Dialog');
+    const { container } = render(
+      <div className="panel-with-contained-layout">
+        <Dialog title="Palette" size="lg" placement="top" role="alertdialog" onClose={() => undefined}>
+          Body
+        </Dialog>
+      </div>,
+    );
+
+    const dialog = screen.getByRole('alertdialog', { name: 'Palette' });
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.parentElement?.parentElement).toBe(document.body);
+    expect(dialog).toHaveClass('modal-content', 'modal-size-lg');
+    expect(dialog.parentElement).toHaveClass('modal-overlay', 'modal-placement-top');
+  });
+
+  it('leaves out the title row on request but keeps the title as its name', async () => {
+    const { Dialog } = await import('../components/ui/Dialog');
+    render(<Dialog title="Command palette" hideTitle onClose={() => undefined}>Body</Dialog>);
+
+    const dialog = screen.getByRole('dialog', { name: 'Command palette' });
+    expect(dialog.querySelector('.modal-header')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+  });
+
+  it('starts on the element named by initialFocus, as a ref or a selector', async () => {
+    const { Dialog } = await import('../components/ui/Dialog');
+    function WithRef() {
+      const ref = useRef<HTMLInputElement>(null);
+      return (
+        <Dialog title="Rename" initialFocus={ref} onClose={() => undefined}>
+          <button type="button">First</button>
+          <input aria-label="Name" ref={ref} />
+        </Dialog>
+      );
+    }
+    render(<WithRef />);
+    await flushTimers();
+    expect(screen.getByLabelText('Name')).toHaveFocus();
+    cleanup();
+
+    render(
+      <Dialog title="Remove" initialFocus="[data-cancel]" onClose={() => undefined}>
+        <button type="button">Remove</button>
+        <button type="button" data-cancel>Cancel</button>
+      </Dialog>,
+    );
+    await flushTimers();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
+  it('gives focus back to what opened it when it closes', async () => {
+    const { Dialog } = await import('../components/ui/Dialog');
+    function Opener() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Open</button>
+          {open && <Dialog title="Settings" onClose={() => setOpen(false)}><button type="button">Inside</button></Dialog>}
+        </>
+      );
+    }
+    render(<Opener />);
+    const opener = screen.getByRole('button', { name: 'Open' });
+    opener.focus();
+    fireEvent.click(opener);
+    await flushTimers();
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toContainElement(document.activeElement as HTMLElement);
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
+  it('stays open when a press that started inside it ends on the backdrop', async () => {
+    const { Dialog } = await import('../components/ui/Dialog');
+    const onClose = vi.fn();
+    render(<Dialog title="Export" onClose={onClose}><p>Select this text</p></Dialog>);
+    const dialog = screen.getByRole('dialog', { name: 'Export' });
+    const overlay = dialog.parentElement as HTMLElement;
+
+    fireEvent.mouseDown(screen.getByText('Select this text'));
+    fireEvent.click(overlay);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(overlay);
+    fireEvent.click(overlay);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -8,7 +8,7 @@
 // widgets, collab cursors/comments) was deleted — this file is intentionally
 // small so there is far less bespoke canvas code to maintain.
 import {
-  useEffect, useRef, useCallback, useMemo, useReducer, useState, forwardRef, useImperativeHandle,
+  useEffect, useRef, useCallback, useMemo, useReducer, useState, forwardRef, useImperativeHandle, lazy, Suspense,
 } from 'react';
 import {
   ReactFlow,
@@ -83,8 +83,7 @@ import SubgraphBreadcrumb from './SubgraphBreadcrumb';
 import Devtools from './Devtools';
 import CollabCursors from './CollabCursors';
 import NodeComments from './NodeComments';
-import ContextMenu, { type MenuItem } from './ContextMenu';
-import NodePropertiesDialog from './NodePropertiesDialog';
+import ContextMenu, { type MenuItem } from '../ui/ContextMenu';
 import { AnchoredNodeLogsPopover } from './NodeLogsPopover';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { captureCanvasThumbnail } from '../../utils/canvasThumbnail';
@@ -95,6 +94,9 @@ import { getHelperLines } from './helperLineCalc';
 import { BioNodeActionsContext, MultiSelectContext, type BioNodeActions } from './bioNodeActions';
 
 export type { WorkflowCanvasRef };
+
+// Loaded when a node's properties are first opened.
+const NodePropertiesDialog = lazy(() => import('./NodePropertiesDialog'));
 
 const NODE_TYPES = { bio: BioNode, group: GroupNode, subgraphIO: SubgraphIONode };
 const GROUP_DEFAULT_COLOR = '#6366f1';
@@ -1590,7 +1592,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     if (m.kind === 'edge' && m.edgeId) {
       return [
         { key: 'reroute', label: t('canvas.menu.insertReroute'), icon: 'reroute', onClick: () => insertRerouteOnEdge(m.edgeId!, m.flow) },
-        { key: 'sep1', separator: true },
+        { key: 'sep1', kind: 'separator' },
         { key: 'delete', label: t('canvas.menu.deleteConnection'), icon: 'trash', danger: true, onClick: () => removeViewEdge(m.edgeId!) },
       ];
     }
@@ -1636,16 +1638,18 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
             {
               // "All": toggle every param's input dot at once.
               key: 'promote:__all__',
+              kind: 'checkbox',
               label: t('canvas.menu.addInputAll'),
               checked: allParamInputs || storedAll,
               disabled: allParamInputs,
               onClick: () => actions.setPromotedInputs(m.nodeId!, storedAll ? [] : promotable),
             },
-            { key: 'promote:__sep__', separator: true },
+            { key: 'promote:__sep__', kind: 'separator' },
             ...promotable.map(key => {
               const spec = meta?.input_types?.required?.[key] || meta?.input_types?.optional?.[key];
               return {
                 key: `promote:${key}`,
+                kind: 'checkbox' as const,
                 label: spec?.label || key,
                 checked: allParamInputs || promotedSet.has(key),
                 disabled: allParamInputs,
@@ -1655,14 +1659,14 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           ],
         });
       }
-      items.push({ key: 'sep1', separator: true });
+      items.push({ key: 'sep1', kind: 'separator' });
       items.push(
-        { key: 'mute', label: t('canvas.menu.muteNode'), icon: 'mute', checked: Boolean(ui.muted), onClick: () => actions.toggleFlag(m.nodeId!, 'muted') },
-        { key: 'bypass', label: t('canvas.menu.bypassNode'), icon: 'bypass', checked: Boolean(ui.bypassed), onClick: () => actions.toggleFlag(m.nodeId!, 'bypassed') },
-        { key: 'pin', label: t('canvas.menu.pinNode'), icon: 'lock', checked: Boolean(ui.pinned), onClick: () => actions.toggleFlag(m.nodeId!, 'pinned') },
-        { key: 'output', label: t('canvas.menu.setOutput'), icon: 'target', checked: Boolean(ui.output), onClick: () => actions.toggleFlag(m.nodeId!, 'output') },
+        { key: 'mute', kind: 'checkbox', label: t('canvas.menu.muteNode'), icon: 'mute', checked: Boolean(ui.muted), onClick: () => actions.toggleFlag(m.nodeId!, 'muted') },
+        { key: 'bypass', kind: 'checkbox', label: t('canvas.menu.bypassNode'), icon: 'bypass', checked: Boolean(ui.bypassed), onClick: () => actions.toggleFlag(m.nodeId!, 'bypassed') },
+        { key: 'pin', kind: 'checkbox', label: t('canvas.menu.pinNode'), icon: 'lock', checked: Boolean(ui.pinned), onClick: () => actions.toggleFlag(m.nodeId!, 'pinned') },
+        { key: 'output', kind: 'checkbox', label: t('canvas.menu.setOutput'), icon: 'target', checked: Boolean(ui.output), onClick: () => actions.toggleFlag(m.nodeId!, 'output') },
         { key: 'collapse', label: collapsed ? t('canvas.menu.expand') : t('canvas.menu.collapse'), icon: collapsed ? 'chevronDown' : 'chevronUp', onClick: () => actions.toggleCollapse(m.nodeId!) },
-        { key: 'sep2', separator: true },
+        { key: 'sep2', kind: 'separator' },
         { key: 'delete', label: t('canvas.menu.delete'), icon: 'trash', danger: true, disabled: Boolean(ui.pinned), onClick: () => actions.remove(m.nodeId!) },
       );
       return items;
@@ -1671,11 +1675,11 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     return [
       ...(onOpenNodeLibrary ? [{ key: 'add', label: t('canvas.menu.addNode'), icon: 'plus', onClick: onOpenNodeLibrary }] : []),
       { key: 'reroute', label: t('canvas.menu.addReroute'), icon: 'reroute', onClick: () => addRerouteAt(m.flow) },
-      { key: 'sep1', separator: true },
+      { key: 'sep1', kind: 'separator' },
       { key: 'fit', label: t('canvas.menu.fitView'), icon: 'fit', onClick: () => fitView() },
       { key: 'selectAll', label: t('canvas.menu.selectAll'), icon: 'grid', onClick: selectAll },
       { key: 'arrange', label: t('canvas.menu.arrangeNodes'), icon: 'layout', onClick: autoLayout },
-      { key: 'sep2', separator: true },
+      { key: 'sep2', kind: 'separator' },
       { key: 'thumb', label: t('canvas.menu.exportThumbnail'), icon: 'image', onClick: () => { void exportThumbnail(); } },
     ];
   }, [t, actions, removeViewEdge, insertRerouteOnEdge, objectInfo, allParamInputs, onAddComment, onOpenNodeLibrary, addRerouteAt, fitView, selectAll, autoLayout, exportThumbnail, enterSubgraphNode, unpackSubgraphNode, convertSelection, setLogsNodeId]);
@@ -1820,6 +1824,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         />
       )}
       {propsNode && (
+        <Suspense fallback={null}>
         <NodePropertiesDialog
           node={propsNode}
           objectInfo={objectInfo}
@@ -1827,6 +1832,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           onParamChange={(id, key, value) => actions.setParam(id, key, value)}
           onClose={() => setPropsNodeId(null)}
         />
+        </Suspense>
       )}
       </div>
     </MultiSelectContext.Provider>

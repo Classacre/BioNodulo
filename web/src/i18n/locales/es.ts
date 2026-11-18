@@ -2136,6 +2136,7 @@ const es = {
   },
   openWorkflow: {
     empty: 'Aún no hay flujos de trabajo guardados. Crea el primero.',
+    loadFailed: 'No se pudieron cargar tus flujos de trabajo guardados. Comprueba la conexión e inténtalo de nuevo.',
     new: 'Nuevo flujo de trabajo',
     title: 'Abrir flujo de trabajo',
   },

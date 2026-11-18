@@ -107,8 +107,14 @@ describe('the keybinding service', () => {
       );
       act(() => openCommandPalette());
 
-      expect(keydown(add)).toHaveLength(1);
-      expect(keydown(documentAdd)).toHaveLength(0);
+      // The key bindings stay one listener on the window. The open palette is
+      // a modal dialog, so the dialog stack, which every open modal shares,
+      // listens too while it is open: in the capture phase on the window and
+      // once on the document. No control adds a listener of its own.
+      const windowKeydown = keydown(add);
+      expect(windowKeydown.filter(([, , options]) => options !== true)).toHaveLength(1);
+      expect(windowKeydown.filter(([, , options]) => options === true)).toHaveLength(1);
+      expect(keydown(documentAdd)).toHaveLength(1);
     });
 
     it('stops dispatching once the commands are uninstalled', () => {

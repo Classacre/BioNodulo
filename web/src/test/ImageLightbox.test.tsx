@@ -19,7 +19,6 @@ describe('ImageLightbox i18n', () => {
       <ImageLightbox
         images={images}
         initialIndex={0}
-        isOpen
         onClose={onClose}
       />,
     );
@@ -38,7 +37,7 @@ describe('ImageLightbox i18n', () => {
     expect(screen.getByText('plot-b.png')).toBeInTheDocument();
     expect(screen.getByAltText('Plot B')).toBeInTheDocument();
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,8 +1,10 @@
 // Dialog stacking registry.
 //
 // Two lists, both in mount order:
-//   - the shared Dialog's ids, so z-index can ladder (each new dialog renders
-//     above the previous one)
+//   - the ids of the surfaces drawn with a backdrop (Dialog, FullscreenOverlay
+//     and the few modals that take a place with useDialogStackPlace), so their
+//     z-index can ladder up from the --z-modal token: each new one renders
+//     above the previous one
 //   - modal layers: every open surface that traps focus (the shared Dialog and
 //     the other modals built on useFocusTrap). The newest layer owns the
 //     keyboard wherever focus happens to be: Escape closes it and only it, Tab
@@ -16,9 +18,6 @@
 // The store is intentionally module-scoped — there is exactly one active
 // dialog stack per app, and the Dialog component reads/writes it from its
 // lifecycle hooks.
-
-const BASE_Z_INDEX = 1000;
-const Z_INDEX_STEP = 10;
 
 type Listener = () => void;
 const stack: string[] = [];
@@ -52,8 +51,9 @@ function dialogDepth(id: string): number {
   return index === -1 ? 0 : index;
 }
 
-export function dialogZIndex(id: string): number {
-  return BASE_Z_INDEX + dialogDepth(id) * Z_INDEX_STEP;
+/** A CSS z-index: the modal layer of the z-index tokens (index.css), plus the depth on the stack. */
+export function dialogZIndex(id: string): string {
+  return `calc(var(--z-modal, 1000) + ${dialogDepth(id)})`;
 }
 
 export function subscribeDialogStack(listener: Listener): () => void {

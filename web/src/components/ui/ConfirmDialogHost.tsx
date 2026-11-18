@@ -1,127 +1,94 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
-import { resolveDialog, useDialogQueue } from '../../state/dialogs';
-import { useFocusTrap } from '../../hooks/ui';
+import { resolveDialog, useDialogQueue, type DialogRequest } from '../../state/dialogs';
+import { Dialog } from './Dialog';
 import { useFoundationStyles } from './FoundationStyles';
 
+/**
+ * Shows the alert, confirm and prompt requests of state/dialogs, one at a time,
+ * through the shared Dialog: each joins the dialog stack above whatever opened
+ * it, traps focus, answers Escape (No, or no value) and gives focus back.
+ */
 export function ConfirmDialogHost() {
   useFoundationStyles();
-  const { t } = useTranslation();
   const queue = useDialogQueue();
   const dialog = queue[0];
-  const [promptValue, setPromptValue] = useState('');
-  const alertDialogRef = useRef<HTMLElement>(null);
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  const promptInputRef = useRef<HTMLInputElement>(null);
-  // Escape answers No, or cancels a prompt, also with focus outside it.
-  useFocusTrap(
-    alertDialogRef,
-    Boolean(dialog),
-    dialog ? () => resolveDialog(dialog.id, dialog.kind === 'prompt' ? null : false) : undefined,
-  );
-  // A confirmation starts on Cancel, so the Enter or click that opened it
-  // cannot also accept it; a prompt starts in its field. Both are focused in
-  // an effect, after the trap noted where focus was, so focus returns there
-  // when they close.
-  useEffect(() => {
-    if (dialog?.kind === 'confirm') cancelButtonRef.current?.focus({ preventScroll: true });
-    if (dialog?.kind === 'prompt') promptInputRef.current?.focus({ preventScroll: true });
-  }, [dialog?.id, dialog?.kind]);
-  const title = useMemo(() => {
-    if (!dialog) return '';
-    if (dialog.title) return dialog.title;
-    if (dialog.kind === 'alert') return t('dialogs.alertTitle');
-    if (dialog.kind === 'prompt') return t('dialogs.promptTitle');
-    return t('dialogs.confirmTitle');
-  }, [dialog, t]);
+  if (!dialog) return null;
+  // Keyed by request, so the next request in the queue starts fresh: its own
+  // first focus, its own prompt value.
+  return <ConfirmDialog key={dialog.id} dialog={dialog} />;
+}
 
-  useEffect(() => {
-    setPromptValue(dialog?.kind === 'prompt' ? dialog.defaultValue ?? '' : '');
-  }, [dialog?.id, dialog?.kind, dialog?.defaultValue]);
+function ConfirmDialog({ dialog }: { dialog: DialogRequest }) {
+  const { t } = useTranslation();
+  const [promptValue, setPromptValue] = useState(dialog.kind === 'prompt' ? dialog.defaultValue ?? '' : '');
+  const dismissValue = dialog.kind === 'prompt' ? null : false;
+  const dismiss = () => resolveDialog(dialog.id, dismissValue);
+  const accept = () => resolveDialog(dialog.id, dialog.kind === 'prompt' ? promptValue : true);
 
-  useEffect(() => {
-    if (!dialog || dialog.kind !== 'alert') return;
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => {
-      window.setTimeout(() => {
-        const dialogs = document.querySelectorAll<HTMLElement>('.modal-overlay [role="dialog"]');
-        const underlyingDialog = dialogs[dialogs.length - 1];
-        const fallbackFocus = underlyingDialog?.querySelector<HTMLElement>('textarea, input:not([disabled]), button:not([disabled])');
-        const target = previouslyFocused && previouslyFocused !== document.body && !previouslyFocused.hasAttribute('disabled')
-          ? previouslyFocused : fallbackFocus;
-        if (target && document.contains(target)) target.focus({ preventScroll: true });
-      }, 0);
-    };
-  }, [dialog]);
-
-  useEffect(() => {
-    if (!dialog) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Enter' && dialog.kind === 'alert') {
-        event.preventDefault();
-        resolveDialog(dialog.id, true);
-      }
-      if (event.key === 'Enter' && dialog.kind === 'prompt') {
-        event.preventDefault();
-        resolveDialog(dialog.id, promptValue);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dialog, promptValue]);
-
-  if (typeof document === 'undefined' || !dialog) return null;
-
+  const title = dialog.title
+    || (dialog.kind === 'alert' ? t('dialogs.alertTitle')
+      : dialog.kind === 'prompt' ? t('dialogs.promptTitle')
+        : t('dialogs.confirmTitle'));
   const confirmLabel = dialog.confirmLabel ?? (dialog.kind === 'alert' ? t('common.ok') : dialog.kind === 'prompt' ? t('common.save') : t('common.confirm'));
   const cancelLabel = dialog.cancelLabel ?? t('common.cancel');
   const primaryClass = dialog.tone === 'danger'
     ? 'bn-ui-button bn-ui-button-danger'
     : 'bn-ui-button bn-ui-button-primary';
+  const messageId = `bn-dialog-message-${dialog.id}`;
 
-  return createPortal(
-    <div className="bn-ui-overlay bn-ui-alert-overlay" role="presentation" onMouseDown={() => resolveDialog(dialog.id, dialog.kind === 'prompt' ? null : false)}>
-      <section
-        ref={alertDialogRef}
-        aria-describedby={`bn-dialog-message-${dialog.id}`}
-        aria-labelledby={`bn-dialog-title-${dialog.id}`}
-        aria-modal="true"
-        className="bn-ui-dialog"
-        onMouseDown={event => event.stopPropagation()}
-        role="dialog"
-      >
-        <header className="bn-ui-dialog-header">
-          <div className="bn-ui-dialog-title" id={`bn-dialog-title-${dialog.id}`}>{title}</div>
-        </header>
-        <div className="bn-ui-dialog-body" id={`bn-dialog-message-${dialog.id}`}>
-          {dialog.message}
-          {dialog.kind === 'prompt' ? (
-            <label className="bn-ui-dialog-field">
-              {dialog.inputLabel ? <span>{dialog.inputLabel}</span> : null}
-              <input
-                className="bn-ui-dialog-input"
-                onChange={event => setPromptValue(event.target.value)}
-                placeholder={dialog.placeholder}
-                ref={promptInputRef}
-                value={promptValue}
-              />
-            </label>
-          ) : null}
-        </div>
-        <footer className="bn-ui-dialog-footer">
+  // A confirmation starts on Cancel, so the Enter or click that opened it
+  // cannot also accept it; a prompt starts in its field; an alert on OK.
+  const initialFocus = dialog.kind === 'prompt' ? '[data-dialog-input]' : dialog.kind === 'alert' ? '[data-dialog-accept]' : '[data-dialog-cancel]';
+
+  // Enter in a prompt's field submits it; elsewhere Enter presses the focused button.
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    accept();
+  };
+
+  return (
+    <Dialog
+      title={title}
+      role={dialog.kind === 'alert' ? 'alertdialog' : 'dialog'}
+      size="sm"
+      className="confirm-dialog"
+      describedBy={messageId}
+      initialFocus={initialFocus}
+      hideCloseButton
+      onClose={dismiss}
+      footer={(
+        <>
           {dialog.kind !== 'alert' ? (
-            <button className="bn-ui-button" onClick={() => resolveDialog(dialog.id, dialog.kind === 'prompt' ? null : false)} ref={cancelButtonRef} type="button">
+            <button className="bn-ui-button" data-dialog-cancel onClick={dismiss} type="button">
               {cancelLabel}
             </button>
           ) : null}
-          <button className={primaryClass} onClick={() => resolveDialog(dialog.id, dialog.kind === 'prompt' ? promptValue : true)} type="button">
+          <button className={primaryClass} data-dialog-accept onClick={accept} type="button">
             {confirmLabel}
           </button>
-        </footer>
-      </section>
-    </div>,
-    document.body,
+        </>
+      )}
+    >
+      <div id={messageId}>
+        {dialog.message}
+        {dialog.kind === 'prompt' ? (
+          <form onSubmit={onSubmit}>
+            <label className="confirm-dialog-field">
+              {dialog.inputLabel ? <span>{dialog.inputLabel}</span> : null}
+              <input
+                className="confirm-dialog-input"
+                data-dialog-input
+                onChange={event => setPromptValue(event.target.value)}
+                placeholder={dialog.placeholder}
+                value={promptValue}
+              />
+            </label>
+          </form>
+        ) : null}
+      </div>
+    </Dialog>
   );
 }
 
