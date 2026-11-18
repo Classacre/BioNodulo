@@ -7,10 +7,10 @@ import { defaultsFor } from '../../utils';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { NODE_HEADER_H, NODE_PIN_H, isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { resolveNodeOutputs } from '../../utils/nodeOutputs';
-import { snippetNodeSize } from '../../utils/snippetPlacement';
 import { getSubgraphPorts } from '../../utils/subgraphView';
 import { typesCompatible } from '../../utils/typeCompat';
 import { createNodeFromMeta } from './createNode';
+import { newNodeSize } from './placement';
 
 /** Inputs take a link from an output; outputs give one to an input. */
 export type PortDirection = 'input' | 'output';
@@ -114,7 +114,7 @@ export function nodeForLink(
   const port = link ? pickPort(meta, params, direction, link.dataType) : null;
   let position = pointer;
   if (port) {
-    const { width } = snippetNodeSize({ id: '', type: meta.id, position: [0, 0], params }, meta);
+    const { width } = newNodeSize({ id: '', type: meta.id, position: [0, 0], params }, meta);
     position = { x: direction === 'input' ? pointer.x : pointer.x - width, y: pointer.y - portOffsetY(port) };
   }
   const made = createNodeFromMeta(meta, { position });

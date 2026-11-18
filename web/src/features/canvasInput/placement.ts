@@ -5,13 +5,52 @@
 // asked for, and then anywhere in view.
 import type { CanvasPlacementReader } from '../../state/canvasViewport';
 import type { FlowPoint } from '../../components/canvas/canvasModel';
-import type { WorkflowNode, ObjectInfo } from '../../types';
+import type { NodeMetadata, WorkflowNode, ObjectInfo } from '../../types';
+import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
+import { NODE_HEADER_H, NODE_PIN_H, NODE_WIDTH, getInteractiveWidgetEntries, isInlineFileValueSpec } from '../../utils/nodeLayout';
+import { resolveNodeOutputs } from '../../utils/nodeOutputs';
 import {
   findSnippetPlacement, placementOverlaps, snippetNodeSize, type PlacementRect, type PlacementSize,
 } from '../../utils/snippetPlacement';
 
 /** The space kept between two nodes, the same as snippet placement keeps. */
 export const NODE_GAP = 40;
+
+// What the node body draws (.bio-node-io and .bio-node-widgets in index.css),
+// rounded up: the padding above the port rows, a one-line field with its gap,
+// a text box of three lines (or a JSON box) with its gap, and the padding
+// under the fields.
+const PORTS_PAD = 2;
+const FIELD_H = 24;
+const TEXT_BOX_H = 56;
+const BODY_PAD = 18;
+
+/**
+ * The size of a node the canvas has not drawn yet: the header, its input and
+ * output rows side by side, and its fields. It is a little larger than the
+ * node turns out, so a node placed by it is never closer to its neighbours
+ * than the gap. (Snippet placement's estimate allows much more for a field, as
+ * it sizes whole groups of nodes; one node would be pushed far from where it
+ * was asked for.) Notes, reroutes, collapsed and resized nodes are sized as
+ * snippet placement sizes them.
+ */
+export function newNodeSize(node: WorkflowNode, meta: NodeMetadata | null | undefined): PlacementSize {
+  if (!meta || meta.visual_only || node.type === 'note' || node.type === 'reroute' || node.ui?.collapsed || node.ui?.height) {
+    return snippetNodeSize(node, meta ?? undefined);
+  }
+  const params = node.params ?? {};
+  const fields = getInteractiveWidgetEntries(meta, params);
+  const fieldKeys = new Set(fields.map(field => field.key));
+  const visible = getVisibleInputSpecs(meta, params);
+  const inputs = Object.entries({ ...visible.required, ...visible.optional })
+    .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(meta, key, spec)).length;
+  const outputs = resolveNodeOutputs(meta, params).length;
+  const fieldHeight = fields.reduce((sum, { spec }) => sum + (spec.multiline || spec.type === 'JSON' ? TEXT_BOX_H : FIELD_H), 0);
+  return {
+    width: node.ui?.width ?? NODE_WIDTH,
+    height: NODE_HEADER_H + PORTS_PAD + Math.max(inputs, outputs) * NODE_PIN_H + fieldHeight + BODY_PAD,
+  };
+}
 // Enough columns and rows to cover any canvas a node fits in more than once.
 const MAX_STEPS = 64;
 

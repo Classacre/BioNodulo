@@ -10,8 +10,7 @@ import type { FlowPoint } from '../../components/canvas/canvasModel';
 import { getCanvasPlacementReader, newNodePosition } from '../../state/canvasViewport';
 import type { NodeMetadata, Workflow, WorkflowEdge, WorkflowNode } from '../../types';
 import { defaultsFor } from '../../utils';
-import { snippetNodeSize } from '../../utils/snippetPlacement';
-import { findFreePosition } from './placement';
+import { findFreePosition, newNodeSize } from './placement';
 
 export interface CreateNodeOptions {
   /** Top-left corner in flow coordinates; the centre of the visible canvas when left out. */
@@ -42,7 +41,7 @@ export function createNodeFromMeta(meta: NodeMetadata, options: CreateNodeOption
     node_info: meta,
     ui: { title: options.title ?? meta.display_name },
   };
-  const size = snippetNodeSize(node, meta);
+  const size = newNodeSize(node, meta);
   let desired = options.position;
   if (!desired) {
     const [x, y] = newNodePosition();

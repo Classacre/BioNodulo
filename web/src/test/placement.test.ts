@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createCanvasPlacementReader, findFreePosition, NODE_GAP } from '../features/canvasInput/placement';
-import type { WorkflowNode } from '../types';
-import { placementOverlaps, type PlacementRect } from '../utils/snippetPlacement';
+import { createCanvasPlacementReader, findFreePosition, NODE_GAP, newNodeSize } from '../features/canvasInput/placement';
+import type { NodeMetadata, WorkflowNode } from '../types';
+import { NODE_HEADER_H, NODE_PIN_H, NODE_WIDTH } from '../utils/nodeLayout';
+import { placementOverlaps, snippetNodeSize, type PlacementRect } from '../utils/snippetPlacement';
 
 const size = { width: 220, height: 100 };
 const visible: PlacementRect = { x: 0, y: 0, width: 1200, height: 800 };
@@ -132,5 +133,35 @@ describe('the canvas placement reader', () => {
     expect(rects[1]).toMatchObject({ x: 400, y: 20, width: 220 });
     expect(reader.visibleRect()).toBeNull();
     expect(reader.snapGrid()).toBe(20);
+  });
+});
+
+describe('the size of a node not drawn yet', () => {
+  const debug = {
+    id: 'debug', display_name: 'Debug', category: 'utils',
+    input_types: {
+      required: { value: { type: '*' } },
+      optional: {
+        label: { type: 'STRING', default: '' },
+        log_level: { type: 'STRING', default: 'info', options: ['info', 'warn'] },
+        show_type: { type: 'BOOLEAN', default: true },
+        note: { type: 'STRING', default: '', multiline: true },
+      },
+    },
+    return_types: ['STRING'],
+  } as unknown as NodeMetadata;
+  const node = (meta: NodeMetadata, ui?: WorkflowNode['ui']): WorkflowNode => ({ id: 'n', type: meta.id, position: [0, 0], params: {}, ui });
+
+  it('counts the header, the port rows side by side, a line per field and a box per text field', () => {
+    // One input row beside one output row; three one-line fields and one text box.
+    const fields = 3 * 24 + 56;
+    expect(newNodeSize(node(debug), debug)).toEqual({ width: NODE_WIDTH, height: NODE_HEADER_H + 2 + NODE_PIN_H + fields + 18 });
+  });
+
+  it('is smaller than the allowance snippet placement makes for whole groups, and sized like it for notes and resized nodes', () => {
+    expect(newNodeSize(node(debug), debug).height).toBeLessThan(snippetNodeSize(node(debug), debug).height);
+    const note = { id: 'note', display_name: 'Note', category: 'utils', visual_only: true } as NodeMetadata;
+    expect(newNodeSize(node(note), note)).toEqual(snippetNodeSize(node(note), note));
+    expect(newNodeSize(node(debug, { width: 300, height: 500 }), debug)).toEqual({ width: 300, height: 500 });
   });
 });

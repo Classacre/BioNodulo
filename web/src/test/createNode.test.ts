@@ -8,7 +8,8 @@ import {
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { setCanvasPlacementReader, type CanvasPlacementReader } from '../state/canvasViewport';
 import type { NodeMetadata, Workflow } from '../types';
-import { placementOverlaps, snippetNodeSize, type PlacementRect } from '../utils/snippetPlacement';
+import { newNodeSize } from '../features/canvasInput/placement';
+import { placementOverlaps, type PlacementRect } from '../utils/snippetPlacement';
 
 const trim = {
   id: 'trim', display_name: 'Trim', category: 'trimming',
@@ -48,7 +49,7 @@ describe('createNodeFromMeta', () => {
   it('puts a node asked for nowhere in particular in the middle of the visible canvas', () => {
     setCanvasPlacementReader(canvas());
     const node = createNodeFromMeta(trim);
-    const { width } = snippetNodeSize(node, trim);
+    const { width } = newNodeSize(node, trim);
 
     expect(node.position[0] + width / 2).toBe(800);
     expect(node.position[1]).toBeLessThan(500);
@@ -60,7 +61,7 @@ describe('createNodeFromMeta', () => {
     setCanvasPlacementReader(canvas(occupied, 10));
     const placed = Array.from({ length: 3 }, () => {
       const node = createNodeFromMeta(trim, { position: { x: 203, y: 98 } });
-      const rect = { x: node.position[0], y: node.position[1], ...snippetNodeSize(node, trim) };
+      const rect = { x: node.position[0], y: node.position[1], ...newNodeSize(node, trim) };
       occupied.push(rect);
       return rect;
     });
