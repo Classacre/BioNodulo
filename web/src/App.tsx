@@ -95,7 +95,7 @@ import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { appendHistoryLogs, appendLog, setLogs } from './state/logs';
 import { canvasRunScopeAtom, getRuns, latestRunAtom, subscribeRuns } from './state/runs';
-import { runFeedback, type DryRunSummary } from './features/runFeedback/runFeedback';
+import { dryRunSummary, runFeedback, type DryRunSummary } from './features/runFeedback/runFeedback';
 import { workflowParamsHashes } from './features/runFeedback/runResults';
 import { maybeSuggestCloud } from './utils/cloudSuggestion';
 import { logTelemetry } from './state/telemetry';
@@ -169,24 +169,6 @@ function workflowExecutionPlan(workflow: Workflow, targetNodes?: string[]): stri
   if (!targetNodes || targetNodes.length === 0) return executable;
   const targets = new Set(targetNodes);
   return executable.filter(nodeId => targets.has(nodeId));
-}
-
-/**
- * What a dry run's plan says: nodes that would execute, and nodes whose result
- * is already in the cache. A node the plan lists with a status of its own
- * (muted, bypassed, skipped, resumed from a checkpoint) does neither. An
- * engine that sends no node list is counted by its execution order.
- */
-function summarizeDryRun(nodes: unknown, executionOrderLength: number): DryRunSummary {
-  if (!Array.isArray(nodes)) return { wouldRun: executionOrderLength, fromCache: 0 };
-  let wouldRun = 0;
-  let fromCache = 0;
-  for (const node of nodes as Array<{ status?: unknown; cache?: { hit?: unknown } } | null>) {
-    if (!node || typeof node !== 'object' || node.status !== undefined) continue;
-    if (node.cache?.hit === true) fromCache += 1;
-    else wouldRun += 1;
-  }
-  return { wouldRun, fromCache };
 }
 
 function nodeTypeSignature(nodes: WorkflowNode[]): string {
@@ -1800,7 +1782,7 @@ export default function App() {
             }), null, 2),
             timestamp: new Date().toISOString(),
           });
-          dryRun = summarizeDryRun(preview.nodes, executionOrder.length);
+          dryRun = dryRunSummary(preview.nodes, executionOrder.length);
           continue;
         }
         // Cloud editor: the run was submitted to the cloud dispatch runner and is

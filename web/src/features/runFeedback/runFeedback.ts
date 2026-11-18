@@ -64,6 +64,25 @@ export interface DryRunSummary {
   fromCache: number;
 }
 
+/**
+ * What a dry run's plan says, from the engine's list of planned nodes: a node
+ * that would execute, or one whose result is already in the cache. A node the
+ * plan lists with a status of its own (muted, bypassed, skipped, resumed from
+ * a checkpoint) is neither. Without a node list, every step of the execution
+ * order counts as one that would run.
+ */
+export function dryRunSummary(nodes: unknown, executionOrderLength: number): DryRunSummary {
+  if (!Array.isArray(nodes)) return { wouldRun: executionOrderLength, fromCache: 0 };
+  let wouldRun = 0;
+  let fromCache = 0;
+  for (const node of nodes as Array<{ status?: unknown; cache?: { hit?: unknown } } | null>) {
+    if (!node || typeof node !== 'object' || node.status !== undefined) continue;
+    if (node.cache?.hit === true) fromCache += 1;
+    else wouldRun += 1;
+  }
+  return { wouldRun, fromCache };
+}
+
 export interface RunFeedbackDeps {
   t: () => TFunction;
   now: () => number;

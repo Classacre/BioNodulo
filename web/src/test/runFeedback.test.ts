@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../i18n';
 import {
   createRunFeedback,
+  dryRunSummary,
   FINISHED_TOAST_MS,
   PROGRESS_DELAY_MS,
   runToastId,
@@ -393,6 +394,19 @@ describe('a dry run', () => {
     toasts[0].actions?.[0].onClick(toasts[0].id);
     expect(showConsole).toHaveBeenCalledOnce();
     expect(feedback.unfinishedRunIds()).toEqual([]);
+  });
+
+  it('counts the planned nodes that would execute and those that come from the cache', () => {
+    expect(dryRunSummary([
+      { node_id: 'a', cache: { hit: true } },
+      { node_id: 'b', cache: { hit: false } },
+      { node_id: 'c' },
+      { node_id: 'd', status: 'muted', cache: { hit: false } },
+      { node_id: 'e', status: 'resumed', cache: { hit: false } },
+      null,
+    ], 6)).toEqual({ wouldRun: 2, fromCache: 1 });
+    // An engine that lists no nodes: every step of its order would run.
+    expect(dryRunSummary(undefined, 4)).toEqual({ wouldRun: 4, fromCache: 0 });
   });
 
   it('counts nodes in Spanish too', async () => {

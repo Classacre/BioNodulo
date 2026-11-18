@@ -334,6 +334,33 @@ test.describe('Run and Stop', () => {
     await expect(consolePanel(page)).toContainText('Dry run preview');
   });
 
+  test('the canvas Run selected button waits, like Run, while a run is being sent', async ({ editorHost, page }) => {
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    editorHost.api({
+      '/runs': async (request: Request) => {
+        if (request.method() !== 'POST') return {};
+        await released;
+        return { run_id: 'r-held', status: 'queued', name: 'Run controls', workflow_name: 'Run controls' };
+      },
+    });
+    const ids = await openWorkflow(editorHost, page);
+    await page.locator(`.react-flow__node[data-id="${ids.str}"] .bio-node-header`).click();
+    await page.locator(`.react-flow__node[data-id="${ids.up}"] .bio-node-header`).click({ modifiers: ['Shift'] });
+    const runSelected = page.locator('.bio-node-toolbar').getByRole('button', { name: 'Run node', exact: true });
+    await expect(runSelected).toBeEnabled();
+
+    const posted = page.waitForRequest(request => request.url().endsWith('/api/runs') && request.method() === 'POST');
+    await runButton(page).click();
+    await posted;
+    await expect(runButton(page)).toBeDisabled();
+    await expect(runSelected).toBeDisabled();
+
+    release();
+    await expect(runButton(page)).toHaveText('Stop');
+    await expect(runSelected).toBeEnabled();
+  });
+
   test('the Runs panel opens at run start only with its setting on', async ({ editorHost, page }) => {
     editorHost.beforeLoad(p => p.addInitScript(() => {
       const settings = JSON.parse(localStorage.getItem('bionodulo.settings') || '{}');
