@@ -302,6 +302,12 @@ def test_write_custom_node_tool_writes_module(tmp_path):
     assert result["status"] == "ok"
     assert (tmp_path / "custom_nodes" / "my_tool.py").is_file()
     assert (tmp_path / "custom_nodes" / "my_tool.requirements.txt").read_text().strip() == "samtools"
+    # Custom nodes are imported only when the backend starts; there is no
+    # reload control the assistant could point the user at.
+    note = result["result"]["note"].lower()
+    assert "restart" in note
+    assert "node manager" not in note
+    assert "reload" not in note
 
 
 def test_read_workspace_file_tool_is_traversal_safe(tmp_path):

@@ -136,6 +136,11 @@ def _recorded_public_url(request: Request) -> str | None:
     """
     state = request.app.state
     if getattr(state, "collab_tunnel_provider", None) == "cloudflare" and _owned_tunnel_url(request) is None:
+        process = getattr(state, "collab_tunnel_process", None)
+        if process is not None and process.returncode is None:
+            # Still starting: cloudflared has not reported its address yet. The
+            # provider must survive, or this tunnel's death would go unnoticed.
+            return None
         state.collab_public_url = None
         state.collab_tunnel_provider = None
         return None

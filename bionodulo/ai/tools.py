@@ -1528,7 +1528,7 @@ def _write_custom_node(
 ) -> dict[str, Any]:
     """Write a Python custom-node module into the custom_nodes directory.
 
-    The module is imported on the next registry reload. ``requirements`` lists
+    The module is imported at the next backend start. ``requirements`` lists
     conda/pip packages the node needs; they are recorded next to the module so
     the dependency resolver can install them. Returns the written path.
     """
@@ -1559,7 +1559,7 @@ def _write_custom_node(
     return {
         "success": True,
         "written": written,
-        "note": "Reload the node manager (or restart) to register the new node.",
+        "note": "Restart BioNodulo to register the new node.",
     }
 
 
