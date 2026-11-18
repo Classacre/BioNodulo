@@ -214,6 +214,24 @@ def _same_any(types: frozenset[str]) -> frozenset[str]:
     return frozenset("ANY" if name in ANY_TYPES else name for name in types)
 
 
+def _rule_inputs(ports: BypassPorts, fed: set[str]) -> dict[str, frozenset[str]]:
+    """Return the inputs the rule weighs: the declared ones, then undeclared connections as ``ANY``."""
+    inputs = {name: _same_any(types) for name, types in ports.inputs.items()}
+    for name in sorted(fed.difference(inputs)):
+        inputs[name] = _same_any(ANY_TYPES)
+    return inputs
+
+
+def _main_input(ports: BypassPorts, inputs: dict[str, frozenset[str]], fed: set[str]) -> str | None:
+    """Return the main input of rule 3 of :func:`bypass_assignment`, or ``None`` when nothing is connected."""
+    order = list(inputs)
+    return min(
+        (name for name in order if name in fed),
+        key=lambda name: (name in ports.parameters, name not in ports.required, order.index(name)),
+        default=None,
+    )
+
+
 def bypass_assignment(ports: BypassPorts, connected: Iterable[str]) -> dict[str, str]:
     """Decide which incoming connection each output of a bypassed node passes on.
 
@@ -262,9 +280,7 @@ def bypass_assignment(ports: BypassPorts, connected: Iterable[str]) -> dict[str,
     if ports.control_flow:
         return {}
 
-    inputs = {name: _same_any(types) for name, types in ports.inputs.items()}
-    for name in sorted(fed.difference(inputs)):
-        inputs[name] = _same_any(ANY_TYPES)
+    inputs = _rule_inputs(ports, fed)
     outputs = [(name, _same_any(types)) for name, types in ports.outputs]
 
     assignment: dict[str, str] = {}
@@ -277,11 +293,7 @@ def bypass_assignment(ports: BypassPorts, connected: Iterable[str]) -> dict[str,
             del inputs[name]
 
     order = list(inputs)
-    main = min(
-        (name for name in order if name in fed),
-        key=lambda name: (name in ports.parameters, name not in ports.required, order.index(name)),
-        default=None,
-    )
+    main = _main_input(ports, inputs, fed)
     if main is not None and outputs and outputs[0][1] & inputs[main]:
         main_run = [main]
         following = [] if (inputs[main] | outputs[0][1]) & ROLELESS_TYPES else order[order.index(main) + 1 :]
@@ -298,3 +310,35 @@ def bypass_assignment(ports: BypassPorts, connected: Iterable[str]) -> dict[str,
                 break
             assignment[output] = source
     return {output: assignment[output] for output, _types in ports.outputs if output in assignment}
+
+
+def _type_names(types: frozenset[str]) -> str:
+    return "|".join(sorted(types))
+
+
+def why_bypass_passes_nothing(ports: BypassPorts, connected: Iterable[str]) -> str:
+    """Say why :func:`bypass_assignment` fills no output of these *ports*, for the run log.
+
+    Of the main path rule that is the input it took as the main one and the
+    type the first output asks for, for example
+    ``main input input_bed is BED, output clipped_bam needs BAM``.
+    """
+    fed = {str(name) for name in connected}
+    if ports.declared is not None:
+        named = sorted(set(ports.declared.values()))
+        if not named:
+            return "this kind of node passes nothing when bypassed"
+        return f"it passes on only {', '.join(named)}, and nothing is connected there"
+    if ports.control_flow:
+        return "a control-flow node passes nothing"
+    if not ports.outputs:
+        return "it has no outputs"
+    inputs = _rule_inputs(ports, fed)
+    main = _main_input(ports, inputs, fed)
+    if main is None:
+        return "no input carries a value"
+    output, output_types = ports.outputs[0]
+    source_part = f"is {_type_names(inputs[main])}" if inputs[main] else "has no type"
+    output_types = _same_any(output_types)
+    output_part = f"needs {_type_names(output_types)}" if output_types else "has no type"
+    return f"main input {main} {source_part}, output {output} {output_part}"

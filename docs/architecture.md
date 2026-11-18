@@ -101,9 +101,15 @@ Each bypassed node writes one line to the run log (level `info`) that names
 every filled output with the connection its data came from and the outputs it
 left empty, for example
 `Bypassed trim: trimmed_r1 carries reads.r1, trimmed_r2 carries reads.r2; left empty: report`.
+A node that passes nothing says why: which input was its main input and what
+the first output needs, for example
+`Bypassed clip: passed nothing on (main input input_bed is BED, output clipped_bam needs BAM); left empty: clipped_bam, primer_counts`
+(or that its class passes nothing, that it is a control-flow node, that it
+has no outputs, or that no input carries a value).
 The `node_bypass` event and the node's result carry the same map under
-`passed` (`{output: input}`), `run_metadata.json` keeps the lines under
-`bypassed`, and the dry run shows `passed` in the node's plan entry.
+`passed` (`{output: input}`), the event also the reason under
+`why_nothing_passed`, `run_metadata.json` keeps the lines under `bypassed`,
+and the dry run shows `passed` in the node's plan entry.
 
 A connection that carries nothing skips its consumer. A node with a connected
 input whose source was muted or skipped, or left that output empty, is skipped
@@ -112,15 +118,30 @@ runs on its own widget value, on a default or on an empty value instead. The
 rule is the same in the outer graph, inside a subgraph, and inside loop and
 try/catch bodies. A node class that sets `ALLOW_INACTIVE_INPUTS` (Merge) is
 the exception: it runs on the inputs that did arrive, and is skipped like any
-other node only when every connection it has carries nothing.
+other node only when every connection it has carries nothing. Its skip then
+names a connection that a mute or a bypass emptied, directly or through nodes
+skipped because of one, whatever the order of its edges; only when there is
+none does it name the first connection (a branch that was not taken).
 
 A loop or try/catch node whose body could never return a result is skipped as
 well. With an edge into its result input that is the case when every such
 edge carries nothing. Without one the body is judged by its sinks, the body
 nodes no other body node reads: the node is skipped only when none of them
-hands anything on, so a muted side step next to a working step does not stop
-the loop, and the body's result is then the output of the last sink that did
-hand something on. A body's nodes are ordered by the workflow's node list
+runs, so a muted side step next to a working step does not stop the loop. A
+bypassed sink that passes nothing on does not stop it either (the steps before
+it run for every item), unless something reads the outputs it leaves empty.
+When the sinks do stop it, the skip names a sink that a mute or a bypass
+stopped, and the warning names that step and every node skipped because of it.
+
+Without an edge into its result input, the body's result is the output of one
+sink, chosen once before the body starts and never per item: the last sink in
+the order the body runs, passing over the sinks that hand nothing on in any
+iteration (muted, kept from running by the enclosing scope, or bypassed
+without filling an output). An item for which that sink does not run, because
+an if/else in the body sent it elsewhere, contributes an empty mapping, never
+the output of another step such as a QC report beside the main one; with no
+such sink left every item contributes one. A try/catch branch hands back its
+result the same way. A body's nodes are ordered by the workflow's node list
 before they are sorted by their connections, never by the iteration order of
 a set, so a run does not change with Python's hash seed.
 

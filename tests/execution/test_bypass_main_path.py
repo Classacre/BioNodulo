@@ -20,7 +20,13 @@ from fastapi.testclient import TestClient
 
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
-from bionodulo.workflow.ui_nodes import CONTROL_FLOW_FLAGS, BypassPorts, bypass_assignment, bypass_ports
+from bionodulo.workflow.ui_nodes import (
+    CONTROL_FLOW_FLAGS,
+    BypassPorts,
+    bypass_assignment,
+    bypass_ports,
+    why_bypass_passes_nothing,
+)
 
 FASTQ, FASTA, BAM, BAI, HTML = (frozenset({name}) for name in ("FASTQ", "FASTA", "BAM", "BAI", "HTML"))
 VCF_GZ, VCF_INDEX, FILE, ANY = (frozenset({name}) for name in ("VCF_GZ", "VCF_INDEX", "FILE", "ANY"))
@@ -273,6 +279,34 @@ def test_a_subgraph_pairs_ports_of_the_same_name_first() -> None:
     assert assign(editor_made, ["in__t__reads", "in__t__adapters"]) == {"out__t__trimmed": "in__t__reads"}
 
 
+def test_a_bypass_that_passes_nothing_says_which_input_was_main_and_why_it_did_not_fit() -> None:
+    def why(node_class: type, connected: list[str]) -> str:
+        ports = bypass_ports({}, node_class, node_class.INPUT_TYPES())
+        # Only asked when the rule fills nothing.
+        assert bypass_assignment(ports, connected) == {}
+        return why_bypass_passes_nothing(ports, connected)
+
+    clip = _class({"input_bed": "BED", "input_bam": "BAM", "threads": "INT"}, [("clipped_bam", "BAM")])
+    assert why(clip, ["input_bed", "input_bam", "threads"]) == "main input input_bed is BED, output clipped_bam needs BAM"
+    # A parameter given a connection is not the main input while a port is connected.
+    sort = _class({"threads": "INT", "alignment": ("SAM|BAM", {})}, [("sorted", "CRAM")])
+    assert why(sort, ["threads", "alignment"]) == "main input alignment is BAM|SAM, output sorted needs CRAM"
+    assert why(_class({"value": "ANY"}, [("out", "BAM")]), ["value"]) == "main input value is ANY, output out needs BAM"
+    assert why(_class({"value": (["a", "b"], {})}, [("out", "BAM")]), ["value"]) == (
+        "main input value has no type, output out needs BAM"
+    )
+    assert why(clip, []) == "no input carries a value"
+    assert why(_class({"bam": "BAM"}, []), ["bam"]) == "it has no outputs"
+    assert why(_class({"value": "ANY"}, [("out", "ANY")], ROUTES_FLOW=True), ["value"]) == (
+        "a control-flow node passes nothing"
+    )
+    polish = _class({"reads": "FASTA", "draft": "FASTA"}, [("polished", "FASTA")], BYPASS={"polished": "draft"})
+    assert why(polish, ["reads"]) == "it passes on only draft, and nothing is connected there"
+    assert why(_class({"reads": "FASTA"}, [("polished", "FASTA")], BYPASS={}), ["reads"]) == (
+        "this kind of node passes nothing when bypassed"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Runs: stubs, the real classes of the catalogue, and what the run says
 # ---------------------------------------------------------------------------
@@ -281,9 +315,10 @@ def test_a_subgraph_pairs_ports_of_the_same_name_first() -> None:
 class Files:
     """One of every file a pipeline step is handed in these tests."""
 
-    RETURN_NAMES = ("r1", "r2", "bam", "bai", "fasta", "fai", "dict", "vcf_gz", "tbi", "gtf", "text")
+    RETURN_NAMES = ("r1", "r2", "bam", "bai", "fasta", "fai", "dict", "vcf_gz", "tbi", "gtf", "text", "bed")
     RETURN_TYPES = (
         "FASTQ", "FASTQ", "BAM", "BAI", "FASTA", "FASTA_INDEX", "SEQUENCE_DICTIONARY", "VCF_GZ", "VCF_INDEX", "GTF", "ANY",
+        "BED",
     )  # fmt: skip
     VALUES = {
         "r1": "sample_R1.fastq.gz",
@@ -297,6 +332,7 @@ class Files:
         "tbi": "dbsnp_156.vcf.gz.tbi",
         "gtf": "gencode.v44.gtf",
         "text": "paired",
+        "bed": "primers.bed",
     }
 
     @classmethod
@@ -438,6 +474,13 @@ WRONG_KIND: dict[str, tuple[str, dict[str, str], str]] = {
     "assembler with a reference annotation": ("stringtie", {"bam": "bam", "gtf": "gtf"}, "transcripts"),
     "switch with a selector and data": ("switch", {"value": "text", "passthrough_data": "bam"}, "output_1"),
 }
+# What the run log says about each of them.
+WHY_NOTHING_PASSED: dict[str, str] = {
+    "variant caller with known sites": "main input bam is BAM, output vcf needs VCF_GZ",
+    "somatic caller with a germline resource": "main input tumor_bam is BAM, output vcf needs VCF_GZ",
+    "assembler with a reference annotation": "main input bam is BAM|CRAM|SAM, output transcripts needs GTF",
+    "switch with a selector and data": "a control-flow node passes nothing",
+}
 
 
 @pytest.mark.asyncio
@@ -464,10 +507,10 @@ async def test_a_bypassed_step_of_another_kind_skips_what_reads_it(tmp_path: Pat
     assert warning["node_id"] == "step" and warning["cause"] == "bypassed"
     assert warning["empty_outputs"] == [read] and warning["skipped_nodes"] == [f"after_{read}"]
     assert _logs(events, "warn") == [{"run_id": "run", "node_id": "step", "level": "warn", "message": warning["message"]}]
-    # ... and the line every bypass writes.
+    # ... and the line every bypass writes, which says why nothing went through.
     (line,) = _logs(events, "info")
     assert line["node_id"] == "step"
-    assert line["message"].startswith("Bypassed step: passed nothing on; left empty: ")
+    assert line["message"].startswith(f"Bypassed step: passed nothing on ({WHY_NOTHING_PASSED[name]}); left empty: ")
     assert read in line["message"].split("left empty: ")[1].split(", ")
 
     # The dry run plans the same.
@@ -476,6 +519,95 @@ async def test_a_bypassed_step_of_another_kind_skips_what_reads_it(tmp_path: Pat
     assert planned["step"]["status"] == "bypassed" and planned["step"]["passed"] == {}
     assert read in planned["step"]["inactive_outputs"]
     assert {key: planned[f"after_{read}"][key] for key in ("status", "reason", "upstream")} == skipped
+
+
+@pytest.mark.asyncio
+async def test_the_line_of_a_bypass_that_passed_nothing_names_its_main_input(tmp_path: Path) -> None:
+    """The primer clipper declares its BED before its BAM, so by the rule the BED is its main input."""
+    workflow = _bypassed("clip", "samtools_ampliconclip", {"input_bed": "bed", "input_bam": "bam"}, ["clipped_bam"])
+
+    result, events = await _run(tmp_path, workflow)
+
+    why = "main input input_bed is BED, output clipped_bam needs BAM"
+    message = f"Bypassed clip: passed nothing on ({why}); left empty: clipped_bam, primer_counts"
+    assert _logs(events, "info") == [{"run_id": "run", "node_id": "clip", "level": "info", "message": message}]
+    (event,) = [data for name, data in events if name == "node_bypass"]
+    assert event["passed"] == {} and event["why_nothing_passed"] == why
+    # The node's result keeps its shape; the run record keeps the line.
+    assert result["node_results"]["clip"] == {"status": "bypassed", "outputs": {}, "passed": {}}
+    assert [note["message"] for note in result["metadata"]["bypassed"]] == [message]
+    assert result["node_results"]["after_clipped_bam"]["upstream"] == {"source_node": "clip", "source_output": "clipped_bam"}
+
+
+def _merge_behind_an_if_else(branch: str, *, untaken_first: bool) -> dict[str, Any]:
+    """``if`` takes its true branch, which ends in *branch*'s step, and not ``b``; both feed a Merge.
+
+    ``use`` reads what the Merge hands on. *untaken_first* lists the
+    connection from ``b`` into the Merge first.
+    """
+    taken_nodes, taken_edges, into_merge = {
+        "muted": ([_node("a", "sink", None, muted=True)], [_edge("if", "true", "a", "value")], ("a", "value")),
+        "bypassed and passing nothing": (
+            [_node("a", "polish", None, bypassed=True)],
+            [_edge("if", "true", "a", "reads")],
+            ("a", "polished"),
+        ),
+        "muted one step before the Merge": (
+            [_node("a", "sink", None, muted=True), _node("a2", "sink")],
+            [_edge("if", "true", "a", "value"), _edge("a", "value", "a2", "value")],
+            ("a2", "value"),
+        ),
+    }[branch]
+    from_taken, from_untaken = (
+        _edge(*into_merge, "m", "input_1" if untaken_first else "input_0"),
+        _edge("b", "value", "m", "input_0" if untaken_first else "input_1"),
+    )
+    return {
+        "nodes": [
+            _node("src", "files"),
+            _node("if", "if_condition", {"condition_mode": "not_empty", "compare_to": ""}),
+            *taken_nodes,
+            _node("b", "sink"),
+            _node("m", "merge", {"num_inputs": 2, "strategy": "first_valid"}),
+            _node("use", "sink"),
+        ],
+        "edges": [
+            _edge("src", "text", "if", "value"),
+            *taken_edges,
+            _edge("if", "false", "b", "value"),
+            *([from_untaken, from_taken] if untaken_first else [from_taken, from_untaken]),
+            _edge("m", "merged", "use", "value"),
+        ],
+    }
+
+
+# What the Merge names, and the nodes skipped because of ``a``.
+MERGE_CAUSES: dict[str, tuple[dict[str, str], list[str]]] = {
+    "muted": ({"source_node": "a", "source_output": "value"}, ["m", "use"]),
+    "bypassed and passing nothing": ({"source_node": "a", "source_output": "polished"}, ["m", "use"]),
+    "muted one step before the Merge": ({"source_node": "a2", "source_output": "value"}, ["a2", "m", "use"]),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("untaken_first", [False, True], ids=["taken-edge-first", "untaken-edge-first"])
+@pytest.mark.parametrize("branch", sorted(MERGE_CAUSES))
+async def test_a_merge_without_input_names_the_mute_or_bypass_whatever_the_edge_order(
+    tmp_path: Path, branch: str, untaken_first: bool
+) -> None:
+    """The branch an if/else did not take is ordinary control flow; the mute or bypass on the other one is the cause."""
+    named, skipped_because = MERGE_CAUSES[branch]
+    workflow = _merge_behind_an_if_else(branch, untaken_first=untaken_first)
+
+    result, events = await _run(tmp_path, workflow)
+
+    assert result["node_results"]["b"]["upstream"] == {"source_node": "if", "source_output": "false"}
+    assert result["node_results"]["m"] == {"status": "skipped", "reason": "inactive_branch", "upstream": named}
+    assert result["node_results"]["use"]["upstream"] == {"source_node": "m", "source_output": "merged"}
+    assert Sink.received == {}
+    (warning,) = result["metadata"]["warnings"]
+    assert warning["node_id"] == "a" and warning["skipped_nodes"] == skipped_because
+    assert [line["message"] for line in _logs(events, "warn")] == [warning["message"]]
 
 
 @pytest.mark.asyncio
