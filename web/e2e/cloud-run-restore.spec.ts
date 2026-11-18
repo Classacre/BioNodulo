@@ -254,3 +254,36 @@ test('timed-out admission reconciles the server run and never submits twice when
   await expect(page.locator('.runs-drawer .queue-run-card')).toHaveCount(1);
   expect(submissions).toBe(1);
 });
+
+test('a cloud run that fails before its first node ends with one failure toast that leads to the reason', async ({ editorHost, page }) => {
+  let submissions = 0;
+  editorHost.beforeLoad(target => target.route(url => url.pathname === '/api/runs', async route => {
+    if (route.request().method() !== 'POST') { await route.fallback(); return; }
+    submissions += 1;
+    await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ success: true, data: { runId: 'failing-run' } }) });
+  }));
+  editorHost.api({
+    ...signedIn,
+    '/workflow/validate': { valid: true, errors: [] },
+    '/runs': { success: true, data: [] },
+    '/runs/failing-run': {
+      id: 'failing-run', workflowId: focused.id, status: 'failed', logs: '',
+      workflowContext: { schemaVersion: 1, workflowName: 'Focused workflow', executionNodeIds: ['run-second'] },
+      errorMessage: 'Worker refused the release attestation', creditsUsed: null, durationMs: null,
+      completedAt: '2026-10-16T00:00:05Z',
+    },
+  });
+  await editorHost.open();
+  await waitForEditor(page);
+  await page.getByRole('button', { name: /^Run workflow/ }).click();
+  await expect.poll(() => submissions).toBe(1);
+
+  await expect(page.locator('.island-peek-title')).toContainText('Focused workflow failed: Worker refused the release attestation');
+  // Nothing opened by itself: the toast is the way to the reason.
+  await expect(page.locator('.bottom-console')).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
+  await expect(page.locator('button.run-split-main')).toHaveText('Run');
+  await page.locator('.island-notification-actions').getByRole('button', { name: 'Show log', exact: true }).click();
+  await expect(page.locator('.bottom-console')).toContainText('Worker refused the release attestation');
+  expect(submissions).toBe(1);
+});
