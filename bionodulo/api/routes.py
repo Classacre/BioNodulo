@@ -1332,6 +1332,18 @@ async def get_run_logs(
     }]
     for _started, _index, lines in sections:
         logs.extend(lines)
+    # What muted and bypassed nodes kept from running: a run that skipped its
+    # main step still ends "completed", so the log has to say it.
+    raw_warnings = meta.get("warnings")
+    for warning in raw_warnings if isinstance(raw_warnings, list) else []:
+        if isinstance(warning, dict) and warning.get("message"):
+            logs.append({
+                "node_id": str(warning.get("node_id") or "engine"),
+                "level": "warn",
+                "message": str(warning["message"]),
+                "timestamp": _iso_utc(run_finished if run_finished is not None else run_started),
+                "stream": "event",
+            })
     if run_finished is not None:
         logs.append({
             "node_id": "engine",

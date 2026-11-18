@@ -2,19 +2,22 @@
 
 The editor writes the toggles to ``node.ui`` and templates to ``node.meta``;
 the engine honours both. A bypassed node runs nothing and hands each output
-the first upstream-fed input of the same declared type; an output without one
-is inactive, so its consumers skip instead of receiving a made-up value.
+the first upstream-fed input of a compatible declared type that no earlier
+output took; an output without one is inactive, so its consumers skip instead
+of receiving a made-up value. The run then says what was left empty.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.workflow.ui_nodes import node_flag
+from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.ui_nodes import bypass_assignment, node_flag, port_types
 
 
 class Source:
@@ -102,9 +105,11 @@ def _edge(source: str, output: str, target: str, port: str) -> dict[str, Any]:
     return {"id": f"{source}-{target}-{port}", "from": {"node": source, "output": output}, "to": {"node": target, "input": port}}
 
 
-async def _run(tmp_path: Path, workflow: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
+async def _run(
+    tmp_path: Path, workflow: dict[str, Any], registry: Any = None
+) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
     events: list[tuple[str, dict[str, Any]]] = []
-    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=Registry())
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry or Registry())
     result = await executor.execute("run", workflow, force=True, emit=lambda event, data: events.append((event, data)))
     return result, events
 
@@ -171,7 +176,10 @@ async def test_a_bypassed_node_passes_its_fed_input_through_by_type(tmp_path: Pa
     assert result["status"] == "completed"
     assert Trim.calls == []
     assert result["node_results"]["trim"] == {"status": "bypassed", "outputs": {"trimmed": "S7.fastq"}}
-    assert ("node_bypass", {"run_id": "run", "node_id": "trim", "outputs": {"trimmed": "S7.fastq"}}) in events
+    assert (
+        "node_bypass",
+        {"run_id": "run", "node_id": "trim", "outputs": {"trimmed": "S7.fastq"}, "inactive_outputs": ["kept", "report"]},
+    ) in events
     assert Sink.received == {"reads_sink": "S7.fastq"}
     # No HTML or INT input is fed: the widget value 50 is not a count of
     # kept reads, so those consumers skip rather than receive it.
@@ -220,3 +228,399 @@ async def test_a_bypassed_node_without_fed_inputs_deactivates_its_outputs(tmp_pa
     assert result["node_results"]["trim"] == {"status": "bypassed", "outputs": {}}
     assert result["node_results"]["sink"]["status"] == "skipped"
     assert Sink.received == {}
+
+
+# ---------------------------------------------------------------------------
+# The bypass rule: one connection per output, by compatible declared type
+# ---------------------------------------------------------------------------
+
+
+def _stub(inputs: dict[str, Any], outputs: list[tuple[str, Any]], defaults: dict[str, Any] | None = None) -> type:
+    """A node class with the given typed inputs and ``(name, type)`` outputs; ``calls`` records its runs."""
+
+    class Stub:
+        RETURN_NAMES = tuple(name for name, _type in outputs)
+        RETURN_TYPES = tuple(port_type for _name, port_type in outputs)
+        calls: list[dict[str, Any]] = []
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {
+                "required": {},
+                "optional": {
+                    name: (port_type, {"default": (defaults or {})[name]} if name in (defaults or {}) else {})
+                    for name, port_type in inputs.items()
+                },
+                "hidden": {},
+            }
+
+        async def run(self, context: Any, **values: Any) -> dict[str, Any]:
+            type(self).calls.append({"node_id": context.node_id, **values})
+            return {"outputs": {name: f"{context.node_id}.{name}" for name in type(self).RETURN_NAMES}}
+
+    return Stub
+
+
+class Pair:
+    """Two read files and a list holding both, as a paired-end source gives them."""
+
+    RETURN_TYPES = ("FASTQ", "FASTQ", "FASTQ_LIST", "BAM", "VCF_INDEX")
+    RETURN_NAMES = ("r1", "r2", "both", "bam", "tbi")
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+        return {
+            "outputs": {
+                "r1": "sample_R1.fastq.gz",
+                "r2": "sample_R2.fastq.gz",
+                "both": ["sample_R1.fastq.gz", "sample_R2.fastq.gz"],
+                "bam": "sample.bam",
+                "tbi": "calls.vcf.gz.tbi",
+            }
+        }
+
+
+class _Classes:
+    """A registry of the module's stubs plus the classes a test adds; real node classes on request."""
+
+    def __init__(self, extra: dict[str, type] | None = None, real: tuple[str, ...] = ()) -> None:
+        self._classes: dict[str, type] = {"pair": Pair, "sink": Sink, "source": Source, **(extra or {})}
+        self._real = NodeRegistry.create_isolated() if real else None
+        self._real_types = real
+
+    def get(self, node_type: str) -> type | None:
+        if node_type in self._real_types and self._real is not None:
+            return self._real.get(node_type)
+        return self._classes.get(node_type)
+
+
+def _sinks(node_id: str, outputs: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """One sink per output of *node_id*, named after the output."""
+    return (
+        [_node(output, "sink") for output in outputs],
+        [_edge(node_id, output, output, "value") for output in outputs],
+    )
+
+
+def test_port_types_reads_single_types_and_unions() -> None:
+    assert port_types("fastq") == {"FASTQ"}
+    assert port_types(("SAM", "BAM")) == {"SAM", "BAM"}
+    assert port_types("SAM|BAM, cram") == {"SAM", "BAM", "CRAM"}
+    # A choice list is a widget, not a socket type.
+    assert port_types(["fast", "slow"]) == frozenset()
+    assert port_types(None) == frozenset()
+    assert port_types(("BAM", 3)) == frozenset()
+
+
+def test_bypass_assignment_uses_each_connection_once_in_declaration_order() -> None:
+    fastq, bam, anything = frozenset({"FASTQ"}), frozenset({"BAM"}), frozenset({"ANY"})
+
+    assert bypass_assignment(
+        [("o1", fastq), ("o2", fastq), ("o3", fastq)], [("a", fastq), ("b", fastq)]
+    ) == {"o1": "a", "o2": "b"}
+    # The order of the inputs decides, not the order the outputs happen to be consumed in.
+    assert bypass_assignment([("o1", fastq)], [("b", bam), ("a", fastq)]) == {"o1": "a"}
+    assert bypass_assignment([("o1", bam)], [("u", frozenset({"SAM", "BAM"}))]) == {"o1": "u"}
+    assert bypass_assignment([("o1", anything), ("o2", anything)], [("a", fastq), ("b", bam)]) == {"o1": "a", "o2": "b"}
+    assert bypass_assignment([("o1", bam)], [("a", anything)]) == {"o1": "a"}
+    assert bypass_assignment([("o1", frozenset({"*"}))], [("a", frozenset())]) == {"o1": "a"}
+
+
+def test_bypass_assignment_matches_nothing_wider_than_equal_union_or_any() -> None:
+    def single(name: str) -> frozenset[str]:
+        return frozenset({name})
+
+    # A list of T is not a T, and a T is not a list of T.
+    assert bypass_assignment([("o", single("FASTQ"))], [("reads", single("FASTQ_LIST"))]) == {}
+    assert bypass_assignment([("o", single("FASTQ_LIST"))], [("reads", single("FASTQ"))]) == {}
+    # A shared name prefix is not a shared type: the index of a VCF is not the VCF.
+    assert bypass_assignment([("vcf", single("VCF_GZ"))], [("index", single("VCF_INDEX"))]) == {}
+    assert bypass_assignment([("vcf", single("VCF_GZ"))], [("plain", single("VCF"))]) == {}
+    assert bypass_assignment([("index", single("FASTA_INDEX"))], [("reference", single("FASTA"))]) == {}
+    # An input without a declared type only fills an output that takes anything.
+    assert bypass_assignment([("o", single("BAM"))], [("mystery", frozenset())]) == {}
+
+
+@pytest.mark.asyncio
+async def test_bypass_pairs_the_second_output_with_the_second_input_of_a_type(tmp_path: Path) -> None:
+    dedupe = _stub({"a": "FASTQ", "b": "FASTQ"}, [("o1", "FASTQ"), ("o2", "FASTQ"), ("o3", "FASTQ")])
+    sinks, sink_edges = _sinks("dedupe", ["o1", "o2", "o3"])
+    workflow = {
+        "nodes": [_node("src", "pair"), _node("dedupe", "dedupe", bypassed=True), *sinks],
+        "edges": [_edge("src", "r1", "dedupe", "a"), _edge("src", "r2", "dedupe", "b"), *sink_edges],
+    }
+
+    result, _events = await _run(tmp_path, workflow, _Classes({"dedupe": dedupe}))
+
+    assert dedupe.calls == []
+    assert result["node_results"]["dedupe"]["outputs"] == {"o1": "sample_R1.fastq.gz", "o2": "sample_R2.fastq.gz"}
+    assert Sink.received == {"o1": "sample_R1.fastq.gz", "o2": "sample_R2.fastq.gz"}
+    assert result["node_results"]["o3"] == {
+        "status": "skipped",
+        "reason": "inactive_branch",
+        "upstream": {"source_node": "dedupe", "source_output": "o3"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_bypassed_bbduk_keeps_the_mates_apart(tmp_path: Path) -> None:
+    sinks, sink_edges = _sinks("bbduk", ["forward_unmatched", "reverse_unmatched", "forward_matched", "stats"])
+    workflow = {
+        "nodes": [_node("src", "pair"), _node("bbduk", "bbtools_bbduk", bypassed=True), *sinks],
+        "edges": [_edge("src", "r1", "bbduk", "read1"), _edge("src", "r2", "bbduk", "read2"), *sink_edges],
+    }
+
+    result, _events = await _run(tmp_path, workflow, _Classes(real=("bbtools_bbduk",)))
+
+    assert result["status"] == "completed"
+    assert result["node_results"]["bbduk"]["outputs"] == {
+        "forward_unmatched": "sample_R1.fastq.gz",
+        "reverse_unmatched": "sample_R2.fastq.gz",
+    }
+    # The reads that matched a contaminant are not "all reads", and the
+    # statistics table is not a read file: both carry nothing.
+    assert Sink.received == {"forward_unmatched": "sample_R1.fastq.gz", "reverse_unmatched": "sample_R2.fastq.gz"}
+    assert _statuses(result)["forward_matched"] == "skipped"
+    assert _statuses(result)["stats"] == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_bypassed_samtools_sort_passes_the_incoming_bam_on(tmp_path: Path) -> None:
+    workflow = {
+        "nodes": [_node("src", "pair"), _node("sort", "samtools_sort", bypassed=True), _node("sink", "sink")],
+        "edges": [_edge("src", "bam", "sort", "alignment"), _edge("sort", "sorted_bam", "sink", "value")],
+    }
+
+    result, _events = await _run(tmp_path, workflow, _Classes(real=("samtools_sort",)))
+
+    assert result["node_results"]["sort"] == {"status": "bypassed", "outputs": {"sorted_bam": "sample.bam"}}
+    assert Sink.received == {"sink": "sample.bam"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("union", [("SAM", "BAM"), "SAM|BAM"])
+async def test_bypass_passes_a_union_typed_input_on(tmp_path: Path, union: Any) -> None:
+    sort = _stub({"alignment": union}, [("sorted_bam", "BAM")])
+    workflow = {
+        "nodes": [_node("src", "pair"), _node("sort", "sort", bypassed=True), _node("sink", "sink")],
+        "edges": [_edge("src", "bam", "sort", "alignment"), _edge("sort", "sorted_bam", "sink", "value")],
+    }
+
+    result, _events = await _run(tmp_path, workflow, _Classes({"sort": sort}))
+
+    assert result["node_results"]["sort"]["outputs"] == {"sorted_bam": "sample.bam"}
+    assert Sink.received == {"sink": "sample.bam"}
+
+
+@pytest.mark.asyncio
+async def test_bypass_does_not_hand_a_list_or_an_index_to_a_single_file_output(tmp_path: Path) -> None:
+    trim = _stub({"reads": "FASTQ_LIST", "index": "VCF_INDEX"}, [("trimmed", "FASTQ"), ("vcf", "VCF_GZ")])
+    sinks, sink_edges = _sinks("trim", ["trimmed", "vcf"])
+    workflow = {
+        "nodes": [_node("src", "pair"), _node("trim", "trim", bypassed=True), *sinks],
+        "edges": [_edge("src", "both", "trim", "reads"), _edge("src", "tbi", "trim", "index"), *sink_edges],
+    }
+
+    result, _events = await _run(tmp_path, workflow, _Classes({"trim": trim}))
+
+    assert result["node_results"]["trim"] == {"status": "bypassed", "outputs": {}}
+    assert Sink.received == {}
+    assert _statuses(result) == {"src": "completed", "trim": "bypassed", "trimmed": "skipped", "vcf": "skipped"}
+
+
+@pytest.mark.asyncio
+async def test_an_edge_from_a_port_a_bypassed_node_does_not_declare_skips_its_consumer(tmp_path: Path) -> None:
+    """Nothing reads a bypassed node's output and finds it merely missing."""
+    workflow = {
+        "nodes": [
+            _node("src", "source"),
+            _node("trim", "trim", bypassed=True),
+            _node("known", "sink"),
+            _node("ghost", "sink", {"value": "the sink's own widget value"}),
+        ],
+        "edges": [
+            _edge("src", "reads", "trim", "reads"),
+            _edge("trim", "trimmed", "known", "value"),
+            _edge("trim", "renamed_long_ago", "ghost", "value"),
+        ],
+    }
+
+    result, _events = await _run(tmp_path, workflow)
+
+    assert Sink.received == {"known": "S1.fastq"}
+    assert result["node_results"]["ghost"] == {
+        "status": "skipped",
+        "reason": "inactive_branch",
+        "upstream": {"source_node": "trim", "source_output": "renamed_long_ago"},
+    }
+
+
+# ---------------------------------------------------------------------------
+# A bypassed subgraph
+# ---------------------------------------------------------------------------
+
+
+def _subgraph(node_id: str, inner: dict[str, Any], inputs: list[dict[str, Any]], outputs: list[dict[str, Any]], **ui: Any) -> dict[str, Any]:
+    return _node(node_id, "subgraph", {"workflow": inner, "input_ports": inputs, "output_ports": outputs}, **ui)
+
+
+def _port(name: str, inner_node: str, inner_slot: str, port_type: str | None = None) -> dict[str, Any]:
+    port = {"name": name, "innerNodeId": inner_node, "innerSlot": inner_slot}
+    if port_type is not None:
+        port["type"] = port_type
+    return port
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("port_type", ["FASTQ", None])
+async def test_a_bypassed_subgraph_passes_its_port_input_on(tmp_path: Path, port_type: str | None) -> None:
+    align = _stub({"reads": "STRING"}, [("bam", "BAM")], defaults={"reads": "demo/example_reads.fastq"})
+    workflow = {
+        "nodes": [
+            _node("src", "source", {"sample": "S9"}),
+            _subgraph(
+                "sub",
+                {"nodes": [_node("t", "trim")], "edges": []},
+                [_port("reads", "t", "reads", port_type)],
+                [_port("trimmed", "t", "trimmed", port_type)],
+                bypassed=True,
+            ),
+            _node("aln", "align", {"reads": "demo/example_reads.fastq"}),
+        ],
+        "edges": [_edge("src", "reads", "sub", "reads"), _edge("sub", "trimmed", "aln", "reads")],
+    }
+
+    result, _events = await _run(tmp_path, workflow, _Classes({"trim": Trim, "align": align}))
+
+    assert Trim.calls == []
+    assert result["node_results"]["sub"] == {"status": "bypassed", "outputs": {"trimmed": "S9.fastq"}}
+    assert [call["reads"] for call in align.calls] == ["S9.fastq"]
+
+
+@pytest.mark.asyncio
+async def test_a_bypassed_subgraph_output_without_a_matching_input_skips_its_consumer(tmp_path: Path) -> None:
+    align = _stub({"reads": "STRING"}, [("bam", "BAM")], defaults={"reads": "demo/example_reads.fastq"})
+    workflow = {
+        "nodes": [
+            _node("src", "source"),
+            _subgraph(
+                "sub",
+                {"nodes": [_node("t", "trim")], "edges": []},
+                [_port("reads", "t", "reads", "FASTQ")],
+                [_port("report", "t", "report", "HTML")],
+                bypassed=True,
+            ),
+            _node("aln", "align", {"reads": "demo/example_reads.fastq"}),
+            _node("where", "sink"),
+        ],
+        "edges": [
+            _edge("src", "reads", "sub", "reads"),
+            _edge("sub", "report", "aln", "reads"),
+            # A running subgraph also reports its directory; a bypassed one has none.
+            _edge("sub", "subgraph_dir", "where", "value"),
+        ],
+    }
+
+    result, _events = await _run(tmp_path, workflow, _Classes({"trim": Trim, "align": align}))
+
+    assert result["status"] == "completed"
+    # Not completed on its own saved widget value or its INPUT_TYPES default.
+    assert align.calls == []
+    assert result["node_results"]["aln"] == {
+        "status": "skipped",
+        "reason": "inactive_branch",
+        "upstream": {"source_node": "sub", "source_output": "report"},
+    }
+    assert _statuses(result)["where"] == "skipped"
+
+
+# ---------------------------------------------------------------------------
+# The run says what a mute or a bypass left empty
+# ---------------------------------------------------------------------------
+
+
+def _warnings(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {warning["node_id"]: warning for warning in result["metadata"].get("warnings", [])}
+
+
+def _warning_logs(events: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    return [data for event, data in events if event == "log" and data.get("level") == "warn"]
+
+
+@pytest.mark.asyncio
+async def test_a_mute_that_skips_later_steps_is_named_in_the_run(tmp_path: Path) -> None:
+    workflow = {
+        "nodes": [_node("src", "source", muted=True), _node("trim", "trim"), _node("sink", "sink")],
+        "edges": [_edge("src", "reads", "trim", "reads"), _edge("trim", "trimmed", "sink", "value")],
+    }
+
+    result, events = await _run(tmp_path, workflow)
+
+    assert result["status"] == "completed"
+    assert _statuses(result) == {"src": "muted", "trim": "skipped", "sink": "skipped"}
+    warning = _warnings(result)["src"]
+    assert warning["cause"] == "muted"
+    assert warning["empty_outputs"] == ["reads"]
+    assert warning["skipped_nodes"] == ["trim", "sink"]
+    assert warning["message"] == (
+        'Muted node "src" did not run: its output reads carries nothing.'
+        " 2 nodes were skipped because of it: trim, sink."
+    )
+    assert _warning_logs(events) == [
+        {"run_id": "run", "node_id": "src", "level": "warn", "message": warning["message"]}
+    ]
+    # The warning comes before the run reports that it is complete.
+    assert [event for event, _data in events][-2:] == ["log", "complete"]
+    stored = json.loads((tmp_path / "runs" / "run" / "run_metadata.json").read_text(encoding="utf-8"))
+    assert stored["warnings"] == [warning]
+
+
+@pytest.mark.asyncio
+async def test_a_bypass_that_leaves_connected_outputs_empty_is_named_in_the_run(tmp_path: Path) -> None:
+    workflow = {
+        "nodes": [
+            _node("src", "source"),
+            _node("trim", "trim", bypassed=True),
+            _node("reads_sink", "sink"),
+            _node("report_sink", "sink"),
+            _node("after_report", "sink"),
+        ],
+        "edges": [
+            _edge("src", "reads", "trim", "reads"),
+            _edge("trim", "trimmed", "reads_sink", "value"),
+            _edge("trim", "report", "report_sink", "value"),
+            _edge("report_sink", "value", "after_report", "value"),
+        ],
+    }
+
+    result, events = await _run(tmp_path, workflow)
+
+    warning = _warnings(result)["trim"]
+    assert warning["cause"] == "bypassed"
+    # "kept" is empty too, but nothing reads it.
+    assert warning["empty_outputs"] == ["report"]
+    assert warning["skipped_nodes"] == ["report_sink", "after_report"]
+    assert warning["message"] == (
+        'Bypassed node "trim" left its output report empty'
+        " (no unused connected input of a compatible type)."
+        " 2 nodes were skipped because of it: report_sink, after_report."
+    )
+    assert [data["node_id"] for data in _warning_logs(events)] == ["trim"]
+
+
+@pytest.mark.asyncio
+async def test_a_mute_or_bypass_that_costs_nothing_downstream_gives_no_warning(tmp_path: Path) -> None:
+    lonely = _node("lonely", "source", muted=True)
+    workflow = {
+        "nodes": [_node("src", "source"), _node("relabel", "relabel", bypassed=True), _node("sink", "sink"), lonely],
+        "edges": [_edge("src", "reads", "relabel", "data"), _edge("relabel", "result", "sink", "value")],
+    }
+
+    result, events = await _run(tmp_path, workflow)
+
+    assert Sink.received == {"sink": "S1.fastq"}
+    assert "warnings" not in result["metadata"]
+    assert _warning_logs(events) == []
