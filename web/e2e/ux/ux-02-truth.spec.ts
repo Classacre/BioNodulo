@@ -67,6 +67,8 @@ const resolveWithIssues = {
 const viewportTransform = (page: Page) => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
 const zoomOf = async (page: Page) => Number((await viewportTransform(page)).match(/scale\(([\d.]+)\)/)?.[1]);
 const searchNodes = (page: Page) => page.locator('input[placeholder="Search nodes..."]');
+// The canvas menu's Add node opens the node search at the pointer (Quick Add).
+const quickAddSearch = (page: Page) => page.getByRole('combobox', { name: 'Search for a node to add' });
 
 // Adds the top search hit from the Nodes panel and closes the panel again.
 async function addFromLibrary(page: Page, query: string) {
@@ -134,10 +136,9 @@ test.describe('the editor does not lie or jump', () => {
     const box = (await page.locator('.react-flow__pane').boundingBox())!;
     await page.mouse.click(box.x + 260, box.y + 160, { button: 'right' });
     await page.getByRole('menuitem', { name: 'Add node' }).click();
-    await expect(searchNodes(page)).toBeFocused();
+    await expect(quickAddSearch(page)).toBeFocused();
     await page.keyboard.type('string');
     await page.keyboard.press('Enter');
-    await page.keyboard.press('Escape');
     await expect(nodes).toHaveCount(3);
     expect(await viewportTransform(page)).toBe(start);
 
@@ -255,9 +256,9 @@ test.describe('the editor does not lie or jump', () => {
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
     await page.mouse.click(pane.x + 260, pane.y + 160, { button: 'right' });
     await page.getByRole('menuitem', { name: 'Add node' }).click();
-    await expect(searchNodes(page)).toBeFocused();
+    await expect(quickAddSearch(page)).toBeFocused();
     await page.keyboard.type('sleep');
-    await expect(searchNodes(page)).toHaveValue('sleep');
+    await expect(quickAddSearch(page)).toHaveValue('sleep');
   });
 
   test('the templates gallery is ready for typing and Enter loads the first card', async ({ editorHost, page }) => {
