@@ -387,12 +387,11 @@ function RunsDrawerBody({
     return next;
   }, [allRuns.length, historicalRuns, queue.length]);
   const queueStats = queue.reduce((stats, run) => {
-    stats.totalNodes += Math.max(run.execution_plan?.length || 0, run.node_statuses?.length || 0);
     if (run.status === 'running') stats.running += 1;
     else if (run.status === 'pending') stats.pending += 1;
     else if (run.status === 'error') stats.failed += 1;
     return stats;
-  }, { running: 0, pending: 0, failed: 0, totalNodes: 0 });
+  }, { running: 0, pending: 0, failed: 0 });
 
   const toggleHistoryBucket = (id: HistoryBucketId) => {
     setCollapsedHistoryBuckets(prev => {

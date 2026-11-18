@@ -650,6 +650,7 @@ const en = {
     settings: 'Settings',
     helpWiki: 'Help & wiki',
     console: 'Console',
+    morePanels: 'More panels',
     dockLeftDropzone: 'Dock left',
     dockRightDropzone: 'Dock right',
     dockToLeftSide: 'Dock to left side',

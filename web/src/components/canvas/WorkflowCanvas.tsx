@@ -9,7 +9,7 @@
 //   hooks/useCanvasActions   edits from the toolbars and menus, grouping, deletes
 //   hooks/useCanvasCamera    fits, framing, focus and screen-to-flow conversion
 //   hooks/useCanvasMenu      which context menu is open; canvasMenus builds its items from command ids
-import { useCallback, useRef, useState, forwardRef, useImperativeHandle, lazy, Suspense } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, forwardRef, useImperativeHandle, lazy, Suspense } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, MiniMap, NodeToolbar, Position, SelectionMode,
   useKeyPress, useReactFlow, type Node as RFNode,
@@ -22,6 +22,7 @@ import type { AwarenessState, Comment } from '../../collab/types';
 import { setSetting } from '../../settings/store';
 import { useCommand } from '../../commands/useCommand';
 import { logError } from '../../state/logging';
+import { canvasChromeAtom } from '../../state/layoutAtoms';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { DEFAULT_VIEWPORT } from '../../utils/cameraPolicy';
 import type { GraphNode, WorkflowCanvasRef } from './canvasModel';
@@ -125,6 +126,14 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const canRunNodes = useCommand('workflow.runSelected').visible;
   const settings = useCanvasSettings();
   const hostRef = useRef<HTMLDivElement>(null);
+  // The bottom console keeps the zoom controls and the minimap in view above
+  // it; it measures the ones registered here, as they come and go.
+  const setCanvasChrome = useSetAtom(canvasChromeAtom);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    setCanvasChrome(host ? Array.from(host.querySelectorAll<HTMLElement>('.react-flow__controls, .react-flow__minimap')) : []);
+  }, [setCanvasChrome, settings.showControls, showMinimap]);
+  useLayoutEffect(() => () => setCanvasChrome([]), [setCanvasChrome]);
   // Space is React Flow's pan key, but a drag that starts on a node or an edge
   // still moves or selects it. While Space is held the graph ignores the
   // pointer (see .is-space-panning), so the drag reaches the pane and pans from

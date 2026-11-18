@@ -1,8 +1,24 @@
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { openDocs } from '../../utils/links';
-import { hostOnly } from '../context';
+import { PANELS, railOrder, type PanelDescriptor } from '../../features/panels/panelRegistry';
 import type { Command } from '../registry';
 
+/** The command that toggles each panel, from its descriptor. */
+export function panelToggleCommands(panels: readonly PanelDescriptor[]): Command[] {
+  return panels.map(panel => ({
+    id: panel.commandId,
+    titleKey: panel.commandTitleKey,
+    group: COMMAND_GROUPS.Panels,
+    defaultBinding: panel.defaultBinding,
+    when: panel.when,
+    run: ctx => ctx.services.togglePanel(panel.id),
+  }));
+}
+
+const RAIL_PANELS = railOrder(PANELS);
+
+// Listed in rail order: the panels above the help and console buttons, those
+// buttons, then the account panels below them.
 export const PANEL_COMMANDS: Command[] = [
   {
     id: 'nodes.search',
@@ -12,44 +28,7 @@ export const PANEL_COMMANDS: Command[] = [
     defaultBinding: 'Mod+F',
     run: ctx => ctx.services.openNodeSearch(),
   },
-  {
-    id: 'rail.workspace',
-    titleKey: 'commandPalette.commands.rail.workspace',
-    group: COMMAND_GROUPS.Panels,
-    defaultBinding: 'Mod+1',
-    run: ctx => ctx.services.togglePanel('data'),
-  },
-  {
-    id: 'rail.nodes',
-    titleKey: 'commandPalette.commands.rail.nodes',
-    group: COMMAND_GROUPS.Panels,
-    defaultBinding: 'Mod+2',
-    run: ctx => ctx.services.togglePanel('nodes'),
-  },
-  {
-    id: 'rail.templates',
-    titleKey: 'commandPalette.commands.rail.templates',
-    group: COMMAND_GROUPS.Panels,
-    defaultBinding: 'Mod+3',
-    run: ctx => ctx.services.togglePanel('templates'),
-  },
-  {
-    // The environment manager and runtime artifacts are state of the local
-    // machine, which the cloud editor does not have.
-    id: 'rail.environment',
-    titleKey: 'commandPalette.commands.rail.environment',
-    group: COMMAND_GROUPS.Panels,
-    defaultBinding: 'Mod+4',
-    when: hostOnly,
-    run: ctx => ctx.services.togglePanel('environments'),
-  },
-  {
-    id: 'rail.runtimeArtifacts',
-    titleKey: 'commandPalette.commands.rail.runtimeArtifacts',
-    group: COMMAND_GROUPS.Panels,
-    when: hostOnly,
-    run: ctx => ctx.services.togglePanel('runtimeArtifacts'),
-  },
+  ...panelToggleCommands(RAIL_PANELS.filter(panel => panel.group !== 'account')),
   {
     // Help is the documentation site, not an in-app panel.
     id: 'rail.help',
@@ -78,26 +57,5 @@ export const PANEL_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Panels,
     run: ctx => ctx.services.toggleRunsDrawer(),
   },
-  {
-    // Cloud compute needs an account.
-    id: 'rail.compute',
-    titleKey: 'commandPalette.commands.rail.compute',
-    group: COMMAND_GROUPS.Panels,
-    when: ctx => ctx.signedIn,
-    run: ctx => ctx.services.togglePanel('compute'),
-  },
-  {
-    // Always available: this panel is where a local user signs in.
-    id: 'rail.account',
-    titleKey: 'commandPalette.commands.rail.account',
-    group: COMMAND_GROUPS.Panels,
-    run: ctx => ctx.services.togglePanel('user'),
-  },
-  {
-    id: 'settings.toggle',
-    titleKey: 'commandPalette.commands.settings.toggle',
-    group: COMMAND_GROUPS.Panels,
-    defaultBinding: 'Mod+,',
-    run: ctx => ctx.services.togglePanel('settings'),
-  },
+  ...panelToggleCommands(RAIL_PANELS.filter(panel => panel.group === 'account')),
 ];

@@ -1,16 +1,10 @@
 import { runDoiFlow, type DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
-import DynamicIsland from './components/layout/status-island/DynamicIsland';
 import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
-import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense, type ReactNode } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import TopBar from './components/layout/TopBar';
-import LeftRail, { type RailTab } from './components/layout/LeftRail';
-import WorkflowTabs from './components/layout/WorkflowTabs';
-import BottomConsole from './components/layout/BottomConsole';
-import ConsolePanelSlot from './components/layout/ConsolePanelSlot';
-import RunsDrawer from './components/layout/RunsDrawer';
+import EditorShell from './components/layout/EditorShell';
 import ErrorBoundary from './components/layout/ErrorBoundary';
 import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/WorkflowCanvas';
 
@@ -24,18 +18,7 @@ import { deriveCloudNodeOutputs, latestCloudRunForWorkflow, parseCloudPreviewGra
 // local FastAPI room/share backend to call.
 const CLOUD_COLLAB = !getMcpRuntime() && (import.meta.env.VITE_COLLAB_PROVIDER || '').trim() === 'durable-objects';
 
-const SettingsPanel = lazy(() => import('./components/panels/SettingsPanel'));
-const TemplatesPanel = lazy(() => import('./components/panels/TemplatesPanel'));
-const EnvironmentPanel = lazy(() => import('./components/panels/EnvironmentPanel'));
-const RuntimeArtifactsPanel = lazy(() => import('./components/panels/RuntimeArtifactsPanel'));
-const NodeLibraryPanel = lazy(() => import('./components/panels/NodeLibraryPanel'));
-const WorkspacePanel = lazy(() => import('./components/panels/WorkspacePanel'));
-const UserPanel = lazy(() => import('./components/panels/UserPanel'));
-const ComputePanel = lazy(() => import('./components/panels/ComputePanel'));
 import type { SampleSheetRun } from './components/modals/BatchSampleSheetModal';
-import BannerStack from './components/layout/BannerStack';
-import Icon from './components/ui/Icon';
-import TransferWindow from './components/cloud/TransferWindow';
 import { collectLocalInputArtifacts, baseName } from './utils/workflowFiles';
 import {
   localDirectorySize,
@@ -43,25 +26,14 @@ import {
   uploadWorkspaceDirectoryToCloud,
   uploadWorkspaceFileToCloud,
 } from './api/cloudFiles';
-import {
-  CommandPaletteHost,
-  ConfirmDialogHost,
-  Spinner,
-  confirmDialog,
-  promptDialog,
-  toast,
-} from './components/ui';
-import { setCommandContext, type CommandDialog, type CommandPanel, type CommandServices } from './commands/context';
+import { confirmDialog, promptDialog, toast } from './components/ui';
+import { setCommandContext, type CommandDialog, type CommandServices } from './commands/context';
 import { installAppCommands } from './commands/definitions';
-import { useCommand } from './commands/useCommand';
 import { getSetting, setSetting, useSetting, useSettingsReady } from './settings/store';
 import { newNodePosition } from './state/canvasViewport';
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
-import { usePanelLayout } from './hooks/usePanelLayout';
-import { useResponsiveEditorLayout } from './hooks/useResponsiveEditorLayout';
-import { activateConsolePanel, consoleHidesRailPanel, consolePanelLayout, fitDockedPanels, toggledRailPanel } from './utils/panelLayout';
 import { useAutoSave, useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
@@ -104,12 +76,24 @@ import {
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
 import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
-import { captureNodeSearchTyping } from './features/nodeSearch/typeahead';
+import {
+  openAIDrawer,
+  openNodeSearch,
+  openPanel,
+  setRunsDrawerOpen,
+  showConsole,
+  toggleComments,
+  toggleConsole,
+  toggleFocusMode,
+  togglePanel,
+  toggleRunsDrawer,
+} from './features/layout/layoutActions';
+import type { PanelHostContext } from './features/panels/panelRegistry';
 import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { appendHistoryLogs, appendLog, setLogs } from './state/logs';
-import { canvasRunScopeAtom, getRuns, latestRunAtom, queuedRunCountAtom, subscribeRuns } from './state/runs';
+import { canvasRunScopeAtom, getRuns, latestRunAtom, subscribeRuns } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
 import { workflowParamsHashes } from './features/runFeedback/runResults';
 import { maybeSuggestCloud } from './utils/cloudSuggestion';
@@ -158,43 +142,20 @@ import {
   cloudAccountAtom,
 } from './state/appAtoms';
 import { specToRunBody } from './utils/computeSpec';
-import {
-  showShareDialogAtom,
-  showInviteDialogAtom,
-  showCommentsAtom,
-  consoleVisibleAtom,
-  focusModeAtom,
-  nodeSearchFocusAtom,
-} from './state/uiAtoms';
+import { showShareDialogAtom, showInviteDialogAtom } from './state/uiAtoms';
+import { focusModeAtom } from './state/layoutAtoms';
 import {
   batchCountAtom,
   hostStatusAtom,
   isRunningAtom,
 } from './state/runAtoms';
-import { CollabModals } from './components/modals/Modals';
-import { ModalHost } from './features/modals/ModalHost';
-import { openModal, setModalOpen, useModalOpen } from './features/modals/modalRegistry';
+import { openModal } from './features/modals/modalRegistry';
 import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
 import { listCloudFiles } from './api/website';
-import type { Workflow, WorkflowNode, TemplateInfo, LogEntry, HostStatus, RunRecord } from './types';
+import type { Workflow, WorkflowNode, NodeMetadata, TemplateInfo, LogEntry, HostStatus, RunRecord } from './types';
 import type { Comment, LivePresenceUser } from './collab';
-
-type OpenPanelTab = Exclude<RailTab, null | 'console'>;
-const CENTER_MENU_TABS = new Set<OpenPanelTab>(['settings', 'templates']);
-const isCenterMenuTab = (tab: OpenPanelTab): boolean => CENTER_MENU_TABS.has(tab);
-const setAIDrawerOpen = (open: boolean | ((wasOpen: boolean) => boolean)) => setModalOpen('ai', open);
-const PANEL_LABEL_KEYS: Record<OpenPanelTab, string> = {
-  data: 'panels.workspace',
-  nodes: 'panels.nodes',
-  templates: 'panels.templates',
-  environments: 'panels.environment',
-  runtimeArtifacts: 'panels.runtimeArtifacts',
-  settings: 'panels.settings',
-  user: 'panels.account',
-  compute: 'panels.compute',
-};
 
 function workflowNameSignature(workflows: Workflow[]): string {
   return JSON.stringify(workflows.map(workflow => [workflow.id ?? '', workflow.name || 'Untitled']));
@@ -365,10 +326,6 @@ export default function App() {
   // Authentication state — extracted to useAuth.
   const [collabSetting] = useSetting('bionodulo.collab.enabled');
   const collabEnabled = !getMcpRuntime() && collabSetting;
-  // Off by default: someone assembling a pipeline usually adds several nodes in
-  // a row, and reopening the library each time is worse than the space it uses.
-  // Offered because the panel does crowd a small screen.
-  const [closeLibraryAfterAdd] = useSetting('bionodulo.nodeLibrary.closeAfterAdd');
 
   // Offer a new desktop version once per launch. No-op in the browser.
   //
@@ -756,10 +713,6 @@ export default function App() {
     onRemoteFill: frameRemoteFill,
   });
 
-  // Phase 3 collaboration panels — App reads showAI / showComments for shell
-  // class toggling.
-  const showComments = useAtomValue(showCommentsAtom);
-  const setShowComments = useSetAtom(showCommentsAtom);
   const [followingUserId, setFollowingUserId] = useState<string | null>(null);
   const [livePresenceUsers, setLivePresenceUsers] = useState<LivePresenceUser[]>([]);
 
@@ -1292,43 +1245,6 @@ export default function App() {
     },
   });
 
-  const consoleVisible = useAtomValue(consoleVisibleAtom);
-  const [consoleStatusTarget, setConsoleStatusTarget] = useState<HTMLDivElement | null>(null);
-  // Only whether the canvas controls still fit above the console reaches the
-  // shell; the console writes its own height to --console-height.
-  const [consoleChromeFits, setConsoleChromeFits] = useState(true);
-  const setConsoleVisible = useSetAtom(consoleVisibleAtom);
-  const [runsDrawerOpen, setRunsDrawerOpen] = useState(false);
-  const [railTab, setRailTabState] = useState<RailTab>(null);
-
-  // Panel layout state — extracted to usePanelLayout.
-  const {
-    openPanelTabs,
-    setOpenPanelTabs,
-    panelWidths,
-    setPanelWidth,
-    floatingPanels,
-    setFloatingPanel,
-    toggleFloatingPanel,
-    rightDockedPanels,
-    toggleRightDocked,
-  } = usePanelLayout();
-
-  // App reads whether the AI drawer is open for the shell class and the
-  // space the drawers take.
-  const showAI = useModalOpen('ai');
-  const editorLayout = useResponsiveEditorLayout(
-    { ai: showAI, runs: runsDrawerOpen, comments: showComments },
-    { ai: setAIDrawerOpen, runs: setRunsDrawerOpen, comments: setShowComments },
-  );
-  const reservedDrawerWidth = Math.min(editorLayout.width,
-    (runsDrawerOpen ? 380 : 0) + (showAI ? editorLayout.aiWidth : 0) + (showComments ? 320 : 0));
-  const fittedDockedPanels = fitDockedPanels(
-    openPanelTabs.filter(tab => !isCenterMenuTab(tab) && !floatingPanels[tab]).map(tab => ({
-      id: tab, width: panelWidths[tab] ?? 340, side: rightDockedPanels[tab] ? 'right' : 'left',
-    })),
-    editorLayout.width, reservedDrawerWidth,
-  );
   const [dryRunPreview, setDryRunPreview] = useState(false);
   const [resumeCheckpoint, setResumeCheckpoint] = useState<{
     label: string;
@@ -1357,142 +1273,10 @@ export default function App() {
     try { localStorage.setItem(VIEWPORT_STORE_KEY, JSON.stringify(viewportByWorkflowRef.current)); } catch { /* ignore */ }
   }, []);
   const focusMode = useAtomValue(focusModeAtom);
-  const setFocusMode = useSetAtom(focusModeAtom);
-  // Total pixel width of all panels currently docked to the RIGHT edge —
-  // exposed as `--right-panel-inset` so .minimap / .canvas-controls slide
-  // left to stay visible instead of being clipped by the panel.
-  const rightPanelInset = reservedDrawerWidth + fittedDockedPanels.filter(panel => panel.side === 'right')
-    .reduce((total, panel) => total + panel.width + 32, 0);
-  const leftPanelInset = fittedDockedPanels.filter(panel => panel.side === 'left')
-    .reduce((total, panel) => total + panel.width + 32, 0);
-  const consoleOpen = consoleVisible || railTab === 'console';
-  const consoleLayout = consolePanelLayout(consoleOpen, focusMode, editorLayout.width, leftPanelInset, rightPanelInset);
-  const canvasChromeWidth = consoleLayout.width;
-  const closeConsoleForPanel = useCallback(() => {
-    setConsoleVisible(false);
-    setRailTabState(current => current === 'console' ? null : current);
-  }, [setConsoleVisible]);
-  const handleOpenAI = useCallback(() => {
-    activateConsolePanel(consoleLayout.exclusive, setAIDrawerOpen, closeConsoleForPanel);
-  }, [consoleLayout.exclusive, closeConsoleForPanel]);
-  const handleToggleComments = useCallback(() => {
-    activateConsolePanel(consoleLayout.exclusive, setShowComments, closeConsoleForPanel, true);
-  }, [consoleLayout.exclusive, setShowComments, closeConsoleForPanel]);
-  const toggleFocusMode = useCallback(() => {
-    setFocusMode(prev => !prev);
-  }, [setFocusMode]);
   const [dirty, setDirty] = useState(false);
   const cloudUnsavedIds = useMemo(() => new Set(Object.keys(cloudSaveStates)), [cloudSaveStates]);
   const activeDirty = editorMode ? cloudUnsavedIds.has(activeWorkflow.id || '') : dirty;
   const hasUnsavedWorkflows = editorMode ? cloudUnsavedIds.size > 0 : dirty;
-
-  const startPanelResize = useCallback((tab: OpenPanelTab, startClientX: number, startWidth: number, isRight = false) => {
-    const sign = isRight ? -1 : 1;
-    const onMove = (event: MouseEvent | TouchEvent) => {
-      const clientX = 'touches' in event
-        ? event.touches[0]?.clientX ?? startClientX
-        : (event as MouseEvent).clientX;
-      setPanelWidth(tab, startWidth + sign * (clientX - startClientX));
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      window.removeEventListener('touchmove', onMove);
-      window.removeEventListener('touchend', onUp);
-      window.removeEventListener('touchcancel', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    window.addEventListener('touchmove', onMove, { passive: true });
-    window.addEventListener('touchend', onUp);
-    window.addEventListener('touchcancel', onUp);
-  }, [setPanelWidth]);
-
-  // Keyboard-driven panel resize so the separator can be focused and arrow-
-  // keys nudge the width. Step is 16px (1× snap grid).
-  const handlePanelResizeKey = useCallback((tab: OpenPanelTab, isRight: boolean, event: React.KeyboardEvent) => {
-    const step = event.shiftKey ? 64 : 16;
-    let delta: number;
-    if (event.key === 'ArrowLeft') delta = isRight ? step : -step;
-    else if (event.key === 'ArrowRight') delta = isRight ? -step : step;
-    else if (event.key === 'Home') {
-      event.preventDefault();
-      setPanelWidth(tab, 280);
-      return;
-    } else if (event.key === 'End') {
-      event.preventDefault();
-      setPanelWidth(tab, 560);
-      return;
-    } else {
-      return;
-    }
-    event.preventDefault();
-    const current = panelWidths[tab] ?? 340;
-    setPanelWidth(tab, current + delta);
-  }, [panelWidths, setPanelWidth]);
-
-  const [draggingPanelTab, setDraggingPanelTab] = useState<OpenPanelTab | null>(null);
-  const [panelDropZone, setPanelDropZone] = useState<'left' | 'right' | null>(null);
-  const startPanelDrag = useCallback((tab: OpenPanelTab, startClientX: number, startClientY: number, origin: { x: number; y: number }) => {
-    setDraggingPanelTab(tab);
-    document.body.classList.add('is-dragging-panel');
-    const detectZone = (clientX: number): 'left' | 'right' | null => {
-      // 80-pixel hot zones along each canvas edge act as dock targets.
-      const width = window.innerWidth;
-      if (clientX < 80) return 'left';
-      if (clientX > width - 80) return 'right';
-      return null;
-    };
-    const onMove = (event: MouseEvent) => {
-      setFloatingPanel(tab, {
-        x: origin.x + event.clientX - startClientX,
-        y: origin.y + event.clientY - startClientY,
-      });
-      setPanelDropZone(detectZone(event.clientX));
-    };
-    const onUp = (event: MouseEvent) => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      const zone = detectZone(event.clientX);
-      setPanelDropZone(null);
-      setDraggingPanelTab(null);
-      document.body.classList.remove('is-dragging-panel');
-      // Drop on an edge: snap-dock the panel to that side and clear the
-      // float position so it goes back into the docked stack.
-      if (zone) {
-        setFloatingPanel(tab, null);
-        if (zone === 'right' && !rightDockedPanels[tab]) {
-          toggleRightDocked(tab);
-        } else if (zone === 'left' && rightDockedPanels[tab]) {
-          toggleRightDocked(tab);
-        }
-      }
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }, [setFloatingPanel, rightDockedPanels, toggleRightDocked]);
-
-  const setRailTab = useCallback((next: RailTab | ((prev: RailTab) => RailTab)) => {
-    const intended = typeof next === 'function' ? next(railTab) : next;
-    if (intended && intended !== 'console' && consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, Boolean(floatingPanels[intended]))) {
-      setConsoleVisible(false);
-    }
-    setRailTabState(prev => {
-      const resolved = typeof next === 'function' ? next(prev) : next;
-      if (resolved && resolved !== 'console') {
-        setOpenPanelTabs(current => {
-          const tab = resolved as OpenPanelTab;
-          const withoutCenterMenus = current.filter(item => !isCenterMenuTab(item));
-          return [...withoutCenterMenus.filter(item => item !== tab), tab];
-        });
-      } else if (resolved === null && prev && prev !== 'console') {
-        setOpenPanelTabs(current => current.filter(tab => tab !== prev));
-      } else if (resolved === 'console') {
-        setConsoleVisible(true);
-      }
-      return resolved;
-    });
-  }, [consoleLayout.exclusive, consoleOpen, focusMode, floatingPanels, railTab, setConsoleVisible]);
 
   // Real-time run events. The cloud editor (editorMode) has no such socket —
   // it's served statically and the Lambda can't hold a WS — so it never
@@ -1519,8 +1303,6 @@ export default function App() {
       return () => clearTimeout(t);
     }
   }, []);
-
-  const queueCount = useAtomValue(queuedRunCountAtom);
 
   // Friendly name lookup for log lines: prefer the user-set node title, fall
   // back to the type. Built from every node across every open workflow tab so
@@ -1804,11 +1586,11 @@ export default function App() {
           snapshot.errorMessage, immutableContext?.executionNodeIds != null),
         node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true },
       });
-      setConsoleVisible(true);
+      showConsole();
       setRunsDrawerOpen(true);
       pollCloudRun(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
     });
-  }, [hostRun, activeWorkflow, addRun, pollCloudRun, setConsoleVisible, openCloudWorkflow, t]);
+  }, [hostRun, activeWorkflow, addRun, pollCloudRun, openCloudWorkflow, t]);
 
   const stageCloudRunInputs = useCallback(async (
     workflow: Workflow,
@@ -1939,8 +1721,7 @@ export default function App() {
               ? report.summary || t('resolveReport.bannerBody')
               : t('resolveReport.checkFailed'),
           });
-          setConsoleVisible(true);
-          setRailTab('console');
+          showConsole();
           setIsRunning(false);
           return;
         }
@@ -1997,8 +1778,7 @@ export default function App() {
             }), null, 2),
             timestamp: new Date().toISOString(),
           });
-          setConsoleVisible(true);
-          setRailTab('console');
+          showConsole();
           continue;
         }
         // Cloud editor: the run was submitted to the cloud dispatch runner and is
@@ -2013,8 +1793,7 @@ export default function App() {
             detail: cloudResult.dashboard_url || '',
             timestamp: new Date().toISOString(),
           });
-          setConsoleVisible(true);
-          setRailTab('console');
+          showConsole();
           // Register the cloud run in the drawer so it shows status + drives
           // canvas node coloring, then stream the worker's progress (dependency
           // install + node logs) into both the console and node statuses by
@@ -2102,11 +1881,10 @@ export default function App() {
         timestamp: new Date().toISOString(),
       });
       // Auto-open console so the user sees the error
-      setConsoleVisible(true);
-      setRailTab('console');
+      showConsole();
     }
     setIsRunning(false);
-  }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, setConsoleVisible, setRailTab, t, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
+  }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, t, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
   const handleRun = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runActiveWorkflow), [runActiveWorkflow]);
 
   const handleBatchSheetSubmit = useCallback(async (runs: SampleSheetRun[]) => {
@@ -2150,7 +1928,7 @@ export default function App() {
     } finally {
       setIsRunning(false);
     }
-  }, [activeWorkflow, addRun, cacheEnabled, editorMode, setRailTab, submitRun, t, validate]);
+  }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, t, validate]);
 
   // Local "Run on Cloud": send the current workflow to BioNodulo Cloud (persist
   // to the team DB + submit to the Batch runner) instead of running it on this
@@ -2162,7 +1940,7 @@ export default function App() {
     if (!signedIn) {
       if (clerk.clerkEnabled) clerk.openSignIn();
       else toast.info(t('console.actions.cloudSignInRequired'));
-      setRailTab('user');
+      openPanel('user');
       return;
     }
     if (!editorMode && !cloudConfig?.accountUrl) {
@@ -2198,8 +1976,7 @@ export default function App() {
         message: t('console.actions.cloudRunSubmitted'),
         detail: result.dashboard_url || '', timestamp: new Date().toISOString(),
       });
-      setConsoleVisible(true);
-      setRailTab('console');
+      showConsole();
       if (result.run_id) {
         cloudRunCanvasSources.current.set(result.run_id, cloudRunWorkflowKey(activeWorkflow));
         addRun({
@@ -2229,12 +2006,11 @@ export default function App() {
           ? `${t('console.actions.submissionUnknownTitle')}. ${t('console.actions.submissionUnknownMessage', { message: msg })}`
           : msg,
         timestamp: new Date().toISOString() });
-      setConsoleVisible(true);
-      setRailTab('console');
+      showConsole();
     } finally {
       setIsRunning(false);
     }
-  }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addRun, pollCloudRun, setConsoleVisible, setRailTab, setRunsDrawerOpen, setIsRunning, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
+  }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addRun, pollCloudRun, setIsRunning, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
 
   const runSelectedNodes = useCallback(async (nodeIds: string[]) => {
     if (nodeIds.length === 0) return;
@@ -2300,11 +2076,10 @@ export default function App() {
         message: t('console.actions.selectedRunFailedLog', { message: msg }),
         timestamp: new Date().toISOString(),
       });
-      setConsoleVisible(true);
-      setRailTab('console');
+      showConsole();
     }
     setIsRunning(false);
-  }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, validate, setRailTab, t]);
+  }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, validate, t]);
   const handleRunSelected = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runSelectedNodes), [runSelectedNodes]);
 
   const handleSaveSnippet = useCallback(async () => {
@@ -2369,10 +2144,6 @@ export default function App() {
   const handleClearHistory = useMemo(() => createClearHistoryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
 
   const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
-
-  const handleToggleQueue = useCallback(() => {
-    activateConsolePanel(consoleLayout.exclusive, setRunsDrawerOpen, closeConsoleForPanel, true);
-  }, [consoleLayout.exclusive, closeConsoleForPanel]);
 
   const confirmTemplateReplace = useConfirmTemplateReplace({
     collabSession: collabSessionActive,
@@ -2529,27 +2300,6 @@ export default function App() {
     closeTabs(closingWorkflows.map(wf => wf.id));
   }, [workflows, editorMode, cloudUnsavedIds, dirty, activeWorkflow.id, closeTabs, t]);
 
-  const togglePanel = useCallback((tab: CommandPanel) => {
-    if (tab === 'nodes') captureNodeSearchTyping();
-    const hidden = consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, Boolean(floatingPanels[tab]));
-    setRailTab(prev => toggledRailPanel<Exclude<RailTab, null>>(prev, tab, hidden));
-  }, [setRailTab, consoleLayout.exclusive, consoleOpen, focusMode, floatingPanels]);
-
-  const toggleConsole = useCallback(() => {
-    const isVisible = consoleVisible || railTab === 'console';
-    setConsoleVisible(!isVisible);
-    setRailTab(isVisible ? null : 'console');
-  }, [consoleVisible, railTab, setConsoleVisible, setRailTab]);
-
-  // Opens the Nodes panel, or keeps it open, with the caret in its search box,
-  // so typing right after Ctrl+F or "Add node" filters the list.
-  const requestNodeSearchFocus = useSetAtom(nodeSearchFocusAtom);
-  const openNodeSearch = useCallback(() => {
-    captureNodeSearchTyping();
-    setRailTab('nodes');
-    requestNodeSearchFocus(request => request + 1);
-  }, [setRailTab, requestNodeSearchFocus]);
-
   const openCommandDialog = (dialog: CommandDialog) => {
     if (dialog === 'bulkParams') openModal('bulkParams', { nodeIds: canvasRef.current?.getSelectedNodeIds() ?? [] });
     // The picker lists cloud workflows: there are none to list on a local host.
@@ -2569,11 +2319,13 @@ export default function App() {
     clearQueue: handleClearQueue,
     clearLogs,
     openDialog: openCommandDialog,
+    // The layout's own actions: the console and the runs drawer are atoms the
+    // shell renders from.
     togglePanel,
     openNodeSearch,
     toggleConsole,
-    toggleRunsDrawer: handleToggleQueue,
-    openAI: handleOpenAI,
+    toggleRunsDrawer,
+    openAI: openAIDrawer,
     toggleFocusMode,
     undo,
     redo,
@@ -2613,7 +2365,6 @@ export default function App() {
       setCommandContext(null);
     };
   }, []);
-  const focusModeShortcut = useCommand('view.focusMode').shortcut;
 
   const latestWorkflowRef = useRef(activeWorkflow);
   useEffect(() => {
@@ -2761,181 +2512,92 @@ export default function App() {
   const knownWorkflowNames = useMemo(() => Object.fromEntries(
     workflows.filter(workflow => workflow.id).map(workflow => [workflow.id!, workflow.name || t('common.untitled')]),
   ), [t, workflowNamesKey]);
-  const appShellClassName = useMemo(() => ([
-    'app-shell',
-    showAI ? 'ai-open' : '',
-    showComments ? 'comments-open' : '',
-    runsDrawerOpen ? 'runs-drawer-open' : '',
-    (consoleVisible || railTab === 'console') ? 'console-open' : '',
-    focusMode ? 'focus-mode' : '',
-  ].filter(Boolean).join(' ')), [consoleVisible, focusMode, railTab, runsDrawerOpen, showAI, showComments]);
-  // NOTE: The "Unsaved changes / Autosave" pill that used to live in the top
-  // bar was removed in Wave L. The amber dot on each workflow tab now carries
-  // the dirty signal, and pre-flight save state is still surfaced inline when
-  // it matters (e.g. close-tab confirm dialog), so a global pill became noise.
-
-  const closePanel = useCallback((tab: OpenPanelTab) => {
-    setOpenPanelTabs(current => current.filter(item => item !== tab));
-    setRailTabState(prev => (prev === tab ? null : prev));
-  }, []);
-
-  const getPanelLabel = useCallback((tab: OpenPanelTab) => t(PANEL_LABEL_KEYS[tab]), [t]);
-
-  const renderPanelContent = (tab: OpenPanelTab) => {
-    const wrap = (name: string, node: ReactNode): ReactNode => (
-      <ErrorBoundary name={name} variant="inline" resetKeys={[tab]}>{node}</ErrorBoundary>
-    );
-    if (tab === 'settings') {
-      return wrap('settings', (
-        <SettingsPanel
-          onClose={() => closePanel(tab)}
-          collabEnabled={collabEnabled}
-          collabConnected={collabConnected}
-          collabConnecting={collabConnecting}
-          collabShareLink={collabShareLink}
-          hasJoinLink={hasPendingJoinLink}
-          onCreateCollabSession={handleCreateCollabSession}
-          onJoinCollabSession={() => void handleJoinCollabSession(activeCollabJoinTarget)}
-          onLeaveCollabSession={handleLeaveCollabSession}
-        />
-      ));
-    }
-    if (tab === 'templates') {
-      return wrap('templates', (
-        <TemplatesPanel
-          onClose={() => closePanel(tab)}
-          onLoadTemplate={handleLoadTemplate}
-        />
-      ));
-    }
-    if (tab === 'environments') return wrap('environments', <EnvironmentPanel onClose={() => closePanel(tab)} />);
-    if (tab === 'runtimeArtifacts') return wrap('runtimeArtifacts', (
-      <RuntimeArtifactsPanel
-        onClose={() => closePanel(tab)}
-        onResumeCheckpointSelect={setResumeCheckpoint}
-      />
-    ));
-    if (tab === 'nodes') {
-      return wrap('nodes', (
-        <NodeLibraryPanel
-          objectInfo={objectInfo}
-          loading={objectInfoLoading}
-          error={objectInfoError ? t('objectInfo.loadErrorMessage') : null}
-          onRetry={() => { void refreshObjectInfo(); }}
-          onAddNode={(meta) => {
-            const newNode: WorkflowNode = {
-              id: `${meta.id}_${Date.now()}`,
-              type: meta.id,
-              // Where the user is looking, not the flow origin.
-              position: newNodePosition(),
-              params: defaultsFor(meta),
-              node_info: meta,
-              ui: { title: meta.display_name },
-            };
-            handleNodesChange([...activeWorkflow.nodes, newNode]);
-            pushHistory();
-            if (closeLibraryAfterAdd) closePanel(tab);
-          }}
-          onAddGeneratedNode={async (nodeId) => {
-            const meta = await registerNode(nodeId);
-            const newNode: WorkflowNode = {
-              id: `${meta.id}_${Date.now()}`,
-              type: meta.id,
-              position: newNodePosition(),
-              params: defaultsFor(meta),
-              node_info: meta,
-              ui: { title: meta.display_name },
-            };
-            handleNodesChange([...activeWorkflowRef.current.nodes, newNode]);
-            pushHistory();
-            if (closeLibraryAfterAdd) closePanel(tab);
-          }}
-          onClose={() => closePanel(tab)}
-        />
-      ));
-    }
-    if (tab === 'data') {
-      return wrap('data', (
-        <WorkspacePanel
-          onClose={() => closePanel(tab)}
-          onOpenSettings={() => setRailTab('settings')}
-          onImportWorkflow={handleImport}
-        />
-      ));
-    }
-    if (tab === 'user') {
-      return wrap('user', <UserPanel onClose={() => closePanel(tab)} clerkAuth={clerk} />);
-    }
-    if (tab === 'compute') {
-      return wrap('compute', (
-        <ComputePanel
-          onClose={() => closePanel(tab)}
-          nodes={activeWorkflow.nodes}
-          edges={activeWorkflow.edges}
-          objectInfo={objectInfo}
-        />
-      ));
-    }
-    return null;
+  // A node added from the Nodes panel goes where the user is looking, not at
+  // the flow origin.
+  const placedNode = (meta: NodeMetadata): WorkflowNode => ({
+    id: `${meta.id}_${Date.now()}`,
+    type: meta.id,
+    position: newNodePosition(),
+    params: defaultsFor(meta),
+    node_info: meta,
+    ui: { title: meta.display_name },
+  });
+  // What the rail panels show and act on.
+  const panelHost: PanelHostContext = {
+    objectInfo,
+    objectInfoLoading,
+    objectInfoError: objectInfoError ? t('objectInfo.loadErrorMessage') : null,
+    retryObjectInfo: () => { void refreshObjectInfo(); },
+    addNode: meta => {
+      handleNodesChange([...activeWorkflow.nodes, placedNode(meta)]);
+      pushHistory();
+    },
+    addGeneratedNode: async nodeId => {
+      const meta = await registerNode(nodeId);
+      handleNodesChange([...activeWorkflowRef.current.nodes, placedNode(meta)]);
+      pushHistory();
+    },
+    workflow: activeWorkflow,
+    loadTemplate: handleLoadTemplate,
+    importWorkflow: handleImport,
+    selectResumeCheckpoint: setResumeCheckpoint,
+    clerkAuth: clerk,
+    collab: {
+      collabEnabled,
+      collabConnected,
+      collabConnecting,
+      collabShareLink,
+      hasJoinLink: hasPendingJoinLink,
+      onCreateCollabSession: handleCreateCollabSession,
+      onJoinCollabSession: () => void handleJoinCollabSession(activeCollabJoinTarget),
+      onLeaveCollabSession: handleLeaveCollabSession,
+    },
   };
 
   return (
-    <div
-      className={`${appShellClassName}${canvasChromeWidth < 300 ? ' canvas-crowded' : ''}${consoleOpen && !focusMode && !consoleChromeFits ? ' console-chrome-hidden' : ''}`}
-      style={{
-        '--right-panel-inset': `${consoleLayout.rightInset}px`,
-        '--editor-content-top': `${editorLayout.top}px`,
-        '--ai-panel-width': `${editorLayout.aiWidth}px`,
-        '--left-panel-inset': `${consoleLayout.leftInset}px`,
-        '--canvas-chrome-center': `${consoleLayout.leftInset + canvasChromeWidth / 2}px`,
-        '--canvas-chrome-width': `${canvasChromeWidth}px`,
-      } as Record<string, string>}
-    >
-      <ConfirmDialogHost />
-      <CommandPaletteHost />
-      <TransferWindow />
-      {editorMode && <CloudLogPersistence storageKey={cloudLogsKey} />}
-      {doiUploadRequest && <DoiUploadOverlay request={doiUploadRequest} />}
-
-      {draggingPanelTab && (
+    <EditorShell
+      overlays={(
         <>
-          <div className={`panel-dropzone panel-dropzone-left ${panelDropZone === 'left' ? 'is-active' : ''}`}>
-            <Icon name="dockPanel" size={18} />
-            <span>{t('panels.dockLeftDropzone')}</span>
-          </div>
-          <div className={`panel-dropzone panel-dropzone-right ${panelDropZone === 'right' ? 'is-active' : ''}`}>
-            <Icon name="dockPanel" size={18} />
-            <span>{t('panels.dockRightDropzone')}</span>
-          </div>
+          {editorMode && <CloudLogPersistence storageKey={cloudLogsKey} />}
+          {doiUploadRequest && <DoiUploadOverlay request={doiUploadRequest} />}
+          <AuthDialog
+            isOpen={showAuthDialog || cloudInvitePromptOpen}
+            cloud={cloudInvitePromptOpen || editorMode}
+            onLogin={cloudInvitePromptOpen
+              ? (name) => { setCloudInvitePromptOpen(false); void completeCloudInvite(name); }
+              : handleAuthLogin}
+            onLoginWithAccount={clerk.clerkEnabled
+              ? () => {
+                  // In-page Clerk modal: after sign-in the session cookie is set and
+                  // redeeming the invite will classify the user as a team member.
+                  setCloudInvitePromptOpen(false);
+                  clerk.openSignIn();
+                  // The join retries once the Clerk session lands (see effect below).
+                  cloudInviteLoginPendingRef.current = true;
+                }
+              : undefined}
+            onClose={() => {
+              if (cloudInvitePromptOpen) setCloudInvitePromptOpen(false);
+              else handleCollabAuthClose();
+            }}
+          />
+          <InviteDialog />
         </>
       )}
-
-      <TopBar
-        onOpenAI={handleOpenAI}
-        runDisabled={collabViewerReadOnly}
-        validationValid={validation.valid}
-        validationErrors={validation.errors}
-        queueMode={queueMode}
-        onQueueModeChange={setQueueMode}
-        queueCount={queueCount}
-        onRunOnCloud={editorMode ? undefined : handleRunOnCloud}
-        dryRunPreview={dryRunPreview}
-        onDryRunPreviewChange={setDryRunPreview}
-        editorMode={editorMode}
-        onHostFullscreen={mcp?.host.canFullscreen?.() ? () => { void mcp.host.fullscreen?.().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); } : undefined}
-        resumeCheckpointLabel={resumeCheckpoint?.label ?? null}
-        onOpenRuntimeArtifacts={() => setRailTab('runtimeArtifacts')}
-        onResumeCheckpointClear={() => setResumeCheckpoint(null)}
-        cloudAccount={cloudMode && cloudConfig ? {
-          userName: cloudConfig.user?.name ?? '',
-          userEmail: cloudConfig.user?.email ?? '',
-          plan: cloudAccount?.plan ?? cloudConfig.plan,
-          creditsRemaining: cloudAccount?.credits.remaining ?? cloudConfig.credits?.remaining ?? null,
-          accountUrl: cloudConfig.accountUrl,
-        } : null}
-        collabControls={(
+      topBar={{
+        validationValid: validation.valid,
+        validationErrors: validation.errors,
+        queueMode,
+        onQueueModeChange: setQueueMode,
+        onRunOnCloud: editorMode ? undefined : handleRunOnCloud,
+        dryRunPreview,
+        onDryRunPreviewChange: setDryRunPreview,
+        onHostFullscreen: mcp?.host.canFullscreen?.() ? () => { void mcp.host.fullscreen?.().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); } : undefined,
+        resumeCheckpointLabel: resumeCheckpoint?.label ?? null,
+        onResumeCheckpointClear: () => setResumeCheckpoint(null),
+        collabControls: (
           <CollabBadge
-            onToggleComments={handleToggleComments}
+            onToggleComments={toggleComments}
             enabled={collabEnabled}
             connected={collabConnected}
             connecting={collabConnecting}
@@ -2947,7 +2609,7 @@ export default function App() {
             workflowNames={knownWorkflowNames}
             followingUserId={followingUserId}
             onFollow={followPresenceUser}
-            onOpenSettings={() => setRailTab('settings')}
+            onOpenSettings={() => openPanel('settings')}
             onCreateSession={handleCreateCollabSession}
             onJoinSession={() => void handleJoinCollabSession(activeCollabJoinTarget)}
             onLeaveSession={handleLeaveCollabSession}
@@ -2960,259 +2622,94 @@ export default function App() {
             credits={cloudAccount?.credits.remaining ?? null}
             canInvite={Boolean(authUser) && (editorMode || Boolean(cloudConfig?.accountUrl))}
           />
-        )}
-      />
-
-      <AuthDialog
-        isOpen={showAuthDialog || cloudInvitePromptOpen}
-        cloud={cloudInvitePromptOpen || editorMode}
-        onLogin={cloudInvitePromptOpen
-          ? (name) => { setCloudInvitePromptOpen(false); void completeCloudInvite(name); }
-          : handleAuthLogin}
-        onLoginWithAccount={clerk.clerkEnabled
-          ? () => {
-              // In-page Clerk modal: after sign-in the session cookie is set and
-              // redeeming the invite will classify the user as a team member.
-              setCloudInvitePromptOpen(false);
-              clerk.openSignIn();
-              // The join retries once the Clerk session lands (see effect below).
-              cloudInviteLoginPendingRef.current = true;
-            }
-          : undefined}
-        onClose={() => {
-          if (cloudInvitePromptOpen) setCloudInvitePromptOpen(false);
-          else handleCollabAuthClose();
-        }}
-      />
-
-      <InviteDialog />
-
-      <WorkflowTabs
-        tabs={workflowTabs}
-        active={activeIndex}
-        onChange={setActiveIndex}
-        onClose={index => { const id = workflows[index]?.id; if (id) void requestCloseTabs([id]); }}
-        onCloseMany={ids => { void requestCloseTabs(ids); }}
-        onAdd={createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab })}
-        onRename={handleRenameTab}
-        onDuplicate={handleDuplicateTab}
-        onReorder={handleReorderTabs}
-      />
-
-      <LeftRail active={railTab} />
-
-      <ConsolePanelSlot suspended={consoleLayout.exclusive}>
-      <RunsDrawer
-        open={runsDrawerOpen}
-        onClose={() => setRunsDrawerOpen(false)}
-        onCancelRun={handleCancelRun}
-        onRetryRun={handleRetryRun}
-        onLoadRunWorkflow={handleLoadRunWorkflow}
-        onDeleteHistoryEntry={editorMode ? undefined : handleDeleteHistoryEntry}
-        onMoveRun={editorMode ? undefined : handleMoveRun}
-        onClearQueue={editorMode ? undefined : handleClearQueue}
-        onClearHistory={editorMode ? undefined : handleClearHistory}
-        allowCompare={!editorMode}
-      />
-      </ConsolePanelSlot>
-
-      <div
-        className="main-canvas"
-        onDragOver={(e) => {
-          const types = e.dataTransfer.types;
-          if (
-            types.includes('application/bionodulo-workflow-path')
-            || types.includes('application/bionodulo-workspace-file')
-          ) {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'copy';
-          }
-        }}
-        onDrop={createWorkspaceFileDrop({
-          objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
-        })}
-      >
-        <BannerStack
-          hostStatus={!cloudMode && !editorMode && hostStatus && !hostStatus.ready ? hostStatus : null}
-          resolveReport={!editorMode || promptBeforeInstall ? resolveReport : null}
-          workflow={activeWorkflow}
-          onOpenConsole={() => { setConsoleVisible(true); setRailTab('console'); }}
-          onRecheckHost={async () => {
-            try {
-              const raw = await apiGet<unknown>('/api/host_status?refresh=true');
-              const result = safeValidateHostStatus(raw);
-              if (result.ok) setHostStatus(result.value as HostStatus);
-              else logError('host_status.recheck.validate', result.error);
-            } catch { /* offline */ }
-          }}
-          onResolve={() => { resolve(activeWorkflow); }}
-        />
-        {/* A node render bug costs the canvas, not the open tabs and their
-            unsaved edits; switching tabs retries. */}
+        ),
+      }}
+      tabs={{
+        tabs: workflowTabs,
+        active: activeIndex,
+        onChange: setActiveIndex,
+        onClose: index => { const id = workflows[index]?.id; if (id) void requestCloseTabs([id]); },
+        onCloseMany: ids => { void requestCloseTabs(ids); },
+        onAdd: createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab }),
+        onRename: handleRenameTab,
+        onDuplicate: handleDuplicateTab,
+        onReorder: handleReorderTabs,
+      }}
+      runs={{
+        onCancelRun: handleCancelRun,
+        onRetryRun: handleRetryRun,
+        onLoadRunWorkflow: handleLoadRunWorkflow,
+        onDeleteHistoryEntry: editorMode ? undefined : handleDeleteHistoryEntry,
+        onMoveRun: editorMode ? undefined : handleMoveRun,
+        onClearQueue: editorMode ? undefined : handleClearQueue,
+        onClearHistory: editorMode ? undefined : handleClearHistory,
+        allowCompare: !editorMode,
+      }}
+      banners={{
+        hostStatus: !cloudMode && !editorMode && hostStatus && !hostStatus.ready ? hostStatus : null,
+        resolveReport: !editorMode || promptBeforeInstall ? resolveReport : null,
+        workflow: activeWorkflow,
+        onRecheckHost: async () => {
+          try {
+            const raw = await apiGet<unknown>('/api/host_status?refresh=true');
+            const result = safeValidateHostStatus(raw);
+            if (result.ok) setHostStatus(result.value as HostStatus);
+            else logError('host_status.recheck.validate', result.error);
+          } catch { /* offline */ }
+        },
+        onResolve: () => { resolve(activeWorkflow); },
+      }}
+      onCanvasDragOver={(e) => {
+        const types = e.dataTransfer.types;
+        if (
+          types.includes('application/bionodulo-workflow-path')
+          || types.includes('application/bionodulo-workspace-file')
+        ) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onCanvasDrop={createWorkspaceFileDrop({
+        objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
+      })}
+      canvas={(
+        // A node render bug costs the canvas, not the open tabs and their
+        // unsaved edits; switching tabs retries.
         <ErrorBoundary name={t('errorBoundary.canvasName')} variant="panel" resetKeys={[activeWorkflowId]}>
-        <WorkflowCanvas
-          ref={canvasRef}
-          nodes={activeWorkflow.nodes}
-          edges={activeWorkflow.edges}
-          objectInfo={objectInfo}
-          workflowId={activeWorkflowId}
-          workflowName={activeWorkflow.name}
-          onNodesChange={handleNodesChange}
-          onEdgesChange={handleEdgesChange}
-          onPushHistory={pushHistory}
-          snapToGrid={snapToGrid}
-          showMinimap={showMinimap}
-          missingDependencyNodeIds={missingDependencyNodeIds}
-          onExecuteSelected={handleRunSelected}
-          collabSessionActive={collabSessionActive}
-          collabUsers={collabActiveUsers}
-          currentUserId={currentUser.id}
-          currentUserName={currentUser.name}
-          currentUserColor={currentUser.color}
-          onCollabCursor={collabSessionActive ? setCollabCursor : undefined}
-          onCollabSelection={collabSessionActive ? setCollabSelection : undefined}
-          nodeComments={workflowComments}
-          onAddComment={handleAddComment}
-          onResolveComment={handleResolveComment}
-          onDeleteComment={handleDeleteComment}
-          savedViewport={savedViewport}
-          onLeaveWorkflow={rememberViewport}
-        />
+          <WorkflowCanvas
+            ref={canvasRef}
+            nodes={activeWorkflow.nodes}
+            edges={activeWorkflow.edges}
+            objectInfo={objectInfo}
+            workflowId={activeWorkflowId}
+            workflowName={activeWorkflow.name}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onPushHistory={pushHistory}
+            snapToGrid={snapToGrid}
+            showMinimap={showMinimap}
+            missingDependencyNodeIds={missingDependencyNodeIds}
+            onExecuteSelected={handleRunSelected}
+            collabSessionActive={collabSessionActive}
+            collabUsers={collabActiveUsers}
+            currentUserId={currentUser.id}
+            currentUserName={currentUser.name}
+            currentUserColor={currentUser.color}
+            onCollabCursor={collabSessionActive ? setCollabCursor : undefined}
+            onCollabSelection={collabSessionActive ? setCollabSelection : undefined}
+            nodeComments={workflowComments}
+            onAddComment={handleAddComment}
+            onResolveComment={handleResolveComment}
+            onDeleteComment={handleDeleteComment}
+            savedViewport={savedViewport}
+            onLeaveWorkflow={rememberViewport}
+          />
         </ErrorBoundary>
-
-        {/* Restored after the native React Flow canvas rewrite dropped it. That
-            rewrite replaced its custom Minimap, SelectionToolbox and
-            GroupContextMenu with React Flow's MiniMap, NodeToolbar and a group
-            node -- but React Flow has no stats widget, so this one was deleted
-            with nothing put in its place. Its unit test went in the same
-            commit, and the e2e suite did not run in CI, so nothing reported
-            the loss. */}
-        <DynamicIsland
-          portalTarget={consoleOpen ? consoleStatusTarget : null}
-          workflow={activeWorkflow}
-          hidden={focusMode}
-          systemStats={hostFeaturesEnabled}
-          doi={doiTelemetry}
-        />
-
-        {/* Registered rail panels: docked panels stack from the left edge by
-            default, but each panel can be flipped to the right edge so two
-            related panels (e.g. node library + node info) can sit side by
-            side without the user having to float either of them. */}
-        {(() => {
-          const floatingTabs = openPanelTabs.filter(tab => !isCenterMenuTab(tab) && floatingPanels[tab]);
-          const renderPanel = (tab: OpenPanelTab, side: 'left' | 'right' | 'float', offset: number, fittedWidth?: number) => {
-            const index = openPanelTabs.indexOf(tab);
-            const width = fittedWidth ?? Math.min(panelWidths[tab] ?? 340, Math.max(0, editorLayout.width - reservedDrawerWidth));
-            const floating = floatingPanels[tab];
-            const isRight = side === 'right';
-            const panelLabel = getPanelLabel(tab);
-            const style = floating
-              ? { left: Math.max(0, Math.min(floating.x, editorLayout.width - reservedDrawerWidth - width)), top: Math.max(0, Math.min(floating.y, editorLayout.height - 180)), width }
-              : isRight
-                ? { right: offset, width }
-                : { left: offset, width };
-            return (
-              <ConsolePanelSlot key={tab} suspended={consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, side === 'float')}>
-              <div
-                className={`rail-panel-wrap ${floating ? 'floating' : ''} ${isRight ? 'docked-right' : ''} ${draggingPanelTab === tab ? 'is-dragging' : ''}`}
-                style={style}
-              >
-                {floating && (
-                  <div
-                    className="rail-panel-drag-handle"
-                    onMouseDown={event => startPanelDrag(tab, event.clientX, event.clientY, floating)}
-                    role="presentation"
-                  />
-                )}
-                {/* Toolbar + content share a single Suspense boundary so the
-                    float / dock buttons no longer flash onscreen before the
-                    lazy panel chunk has resolved. The fallback covers the
-                    full panel area until the real UI is ready. */}
-                <Suspense fallback={<div className="panel-suspense-fallback"><Spinner size="lg" label={t('panels.loadingPanel', { name: panelLabel })} /></div>}>
-                  <div className="rail-panel-toolbar">
-                    {!floating && (
-                      <button
-                        className="rail-panel-dock-side"
-                        onClick={() => toggleRightDocked(tab)}
-                        title={isRight ? t('panels.dockToLeftSide') : t('panels.dockToRightSide')}
-                        aria-label={isRight ? t('panels.moveToLeftSide') : t('panels.moveToRightSide')}
-                        type="button"
-                      >
-                        <Icon name={isRight ? 'chevronLeft' : 'chevronRight'} size={13} />
-                      </button>
-                    )}
-                    <button
-                      className="rail-panel-float"
-                      onClick={() => toggleFloatingPanel(tab, index)}
-                      title={floating ? t('panels.dockPanel') : t('panels.floatPanel')}
-                      type="button"
-                    >
-                      <Icon name={floating ? 'dockPanel' : 'floatPanel'} size={13} />
-                    </button>
-                  </div>
-                  {renderPanelContent(tab)}
-                </Suspense>
-                <div
-                  className={`rail-panel-resizer ${isRight ? 'on-left' : ''}`}
-                  role="separator"
-                  aria-label={t('panels.resizePanel', { name: panelLabel })}
-                  aria-orientation="vertical"
-                  aria-valuenow={width}
-                  aria-valuemin={280}
-                  aria-valuemax={560}
-                  tabIndex={0}
-                  onMouseDown={event => startPanelResize(tab, event.clientX, width, isRight)}
-                  onTouchStart={event => {
-                    const t = event.touches[0];
-                    if (t) startPanelResize(tab, t.clientX, width, isRight);
-                  }}
-                  onKeyDown={event => handlePanelResizeKey(tab, isRight, event)}
-                />
-              </div>
-              </ConsolePanelSlot>
-            );
-          };
-          const dockedRendered = fittedDockedPanels.map(panel => renderPanel(panel.id, panel.side, panel.offset, panel.width));
-          const floatingRendered = editorLayout.width - reservedDrawerWidth >= Math.min(280, editorLayout.width)
-            ? floatingTabs.map(tab => renderPanel(tab, 'float', 0)) : [];
-          return [...dockedRendered, ...floatingRendered];
-        })()}
-
-        {openPanelTabs.filter(isCenterMenuTab).map(tab => (
-          <Suspense key={`center-menu-${tab}`} fallback={<div className="modal-overlay"><Spinner size="lg" label={t('panels.loadingPanel', { name: getPanelLabel(tab) })} /></div>}>
-            {renderPanelContent(tab)}
-          </Suspense>
-        ))}
-
-        {focusMode && (
-          <button
-            type="button"
-            className="focus-mode-exit"
-            onClick={toggleFocusMode}
-            title={t('commandPalette.commands.view.exitFocusMode')}
-          >
-            {t('commandPalette.commands.view.exitFocusMode')} {focusModeShortcut && <kbd>{focusModeShortcut}</kbd>}
-          </button>
-        )}
-        {(consoleVisible || railTab === 'console') && (
-          <ErrorBoundary name="console" variant="inline" resetKeys={[railTab, consoleVisible]}>
-            <BottomConsole
-              onClose={() => { setConsoleVisible(false); if (railTab === 'console') setRailTab(null); }}
-              onClearLogs={clearLogs}
-              nodeIdToName={nodeIdToNameMap}
-              editorMode={editorMode}
-              canvasHeight={editorLayout.height}
-              onChromeFitsChange={setConsoleChromeFits}
-              statusSlotRef={setConsoleStatusTarget}
-            />
-          </ErrorBoundary>
-        )}
-      </div>
-
-      <ErrorBoundary name={t('errorBoundary.dialogName')} variant="overlay">
-      <CollabModals ctx={{
-        consoleExclusive: consoleLayout.exclusive,
+      )}
+      statusIsland={{ workflow: activeWorkflow, systemStats: hostFeaturesEnabled, doi: doiTelemetry }}
+      console={{ onClearLogs: clearLogs, nodeIdToName: nodeIdToNameMap, editorMode }}
+      panelHost={panelHost}
+      collabModals={{
         activeWorkflowId,
         activeWorkflowRef,
         updateWorkflow: next => updateWorkflow(activeIndex, next),
@@ -3228,13 +2725,10 @@ export default function App() {
         onAddComment: handleAddComment,
         onResolveComment: handleResolveComment,
         onDeleteComment: handleDeleteComment,
-      }} />
-      </ErrorBoundary>
-      <ModalHost shell={{
+      }}
+      modalShell={{
         workflow: activeWorkflow,
         objectInfo,
-        consoleExclusive: consoleLayout.exclusive,
-        aiDrawerRef: editorLayout.aiDrawerRef,
         updateWorkflow: next => updateWorkflow(activeIndex, next),
         importWorkflow: handleImport,
         applyWorkflow: handleApplyWorkflow,
@@ -3243,8 +2737,7 @@ export default function App() {
         openRecent: openRecentFromGettingStarted,
         openCloudWorkflow: id => { void openCloudWorkflow(id); },
         newCloudWorkflow: () => { void newCloudWorkflow(); },
-      }} />
-
-    </div>
+      }}
+    />
   );
 }

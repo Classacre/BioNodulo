@@ -10,9 +10,7 @@
 // that drives them.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import type { WorkflowNode, RunRecord } from '../../types';
-
-export type QueueMode = 'manual' | 'change' | 'instant';
+import type { QueueMode, WorkflowNode, RunRecord } from '../../types';
 
 const QUEUE_MODE_KEY = 'bionodulo.queueMode';
 
