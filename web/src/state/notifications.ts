@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useSyncExternalStore } from 'react';
-import { getSettingValue } from '../hooks/settings/useSettings';
+import { getSetting } from '../settings/store';
 
 export type NotificationTone = 'info' | 'success' | 'warning' | 'error' | 'loading';
 
@@ -48,8 +48,8 @@ function makeId() {
 function getDuration(options: NotificationOptions) {
   if (typeof options.duration === 'number') return Math.max(0, options.duration);
   if (options.tone === 'loading') return 0;
-  const configured = Number(getSettingValue('bionodulo.notifications.toastDuration', DEFAULT_DURATION));
-  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_DURATION;
+  const configured = getSetting('bionodulo.notifications.toastDuration');
+  return configured > 0 ? configured : DEFAULT_DURATION;
 }
 
 function scheduleDismiss(notification: NotificationRecord) {

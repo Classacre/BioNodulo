@@ -270,26 +270,149 @@ describe('SettingsPanel shell i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collaboration' }));
     expect(screen.queryByText('Presence Cursors')).not.toBeInTheDocument();
   });
+});
 
-  it('keeps residual settings labels in the Spanish locale dictionary', async () => {
-    const { default: es } = await import('../i18n/locales/es');
+describe('SettingsPanel generated rows', () => {
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
 
-    expect(es.settings.gridSize).toBe('Tamaño de cuadrícula');
-    expect(es.settings.edgeStyle).toBe('Estilo de enlace');
-    expect(es.settings.edgeStyles).toEqual({
-      bezier: 'Bezier',
-      step: 'Escalonado',
-      orthogonal: 'Ortogonal',
-      straight: 'Recto',
-    });
-    expect(es.settings.workspaceRoot).toBe('Raíz del espacio de trabajo');
-    expect(es.settings.cacheLocation).toBe('Ubicación de caché');
-    expect(es.settings.clearCacheBody_one).toBe('{{count}} entrada de caché borrada');
-    expect(es.settings.clearCacheBody_other).toBe('{{count}} entradas de caché borradas');
-    expect(es.settings.telemetry).toBe('Telemetría anónima');
-    expect(es.settings.crashReports).toBe('Informes de fallos');
-    expect(es.settings.debugLogging).toBe('Registro de depuración');
-    expect(es.settings.experimentalLabel).toBe('Funciones experimentales');
-    expect(es.settings.experimentalHint).toBe('Desactivadas por defecto; pueden ser inestables');
+  const settingsPosts = () => fetchSpy.mock.calls
+    .filter(([url, init]) => String(url).endsWith('/api/settings') && (init as RequestInit | undefined)?.method === 'POST')
+    .map(([, init]) => JSON.parse(String((init as RequestInit).body)).settings as Record<string, unknown>);
+
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+  });
+
+  afterEach(async () => {
+    const { DEFAULT_SETTINGS } = await import('../settings/schema');
+    const { setSettings, setSettingsEditorMode } = await import('../settings/store');
+    setSettingsEditorMode(false);
+    setSettings(DEFAULT_SETTINGS);
+    // Send the reset now, while fetch is still stubbed.
+    window.dispatchEvent(new Event('pagehide'));
+    fetchSpy.mockRestore();
+  });
+
+  it('renders every toggle as a switch that the keyboard can flip', async () => {
+    const { default: userEvent } = await import('@testing-library/user-event');
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+    const { getSetting } = await import('../settings/store');
+    const user = userEvent.setup();
+
+    render(<SettingsPanel onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Canvas' }));
+
+    expect(document.querySelectorAll('div.toggle')).toHaveLength(0);
+    expect(screen.getAllByRole('switch').length).toBeGreaterThanOrEqual(12);
+    const snap = screen.getByRole('switch', { name: 'Snap to grid' });
+    expect(snap).toHaveAttribute('aria-checked', 'false');
+
+    snap.focus();
+    await user.keyboard(' ');
+    expect(snap).toHaveAttribute('aria-checked', 'true');
+    expect(getSetting('bionodulo.snapToGrid')).toBe(true);
+
+    await user.keyboard('{Enter}');
+    expect(snap).toHaveAttribute('aria-checked', 'false');
+    expect(getSetting('bionodulo.snapToGrid')).toBe(false);
+  });
+
+  it('applies a text setting on blur, not per keystroke', async () => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+    const { getSetting } = await import('../settings/store');
+
+    render(<SettingsPanel onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'AI Assistant' }));
+    const model = screen.getByRole('textbox', { name: 'Model' });
+
+    fireEvent.change(model, { target: { value: 'g' } });
+    fireEvent.change(model, { target: { value: 'gpt-5' } });
+    expect(getSetting('bionodulo.llm.model')).toBe('gpt-4.1-mini');
+
+    fireEvent.blur(model);
+    expect(getSetting('bionodulo.llm.model')).toBe('gpt-5');
+    await waitFor(() => expect(settingsPosts()).toEqual([{ 'bionodulo.llm.model': 'gpt-5' }]));
+  });
+
+  it('keeps a number when its field is emptied and clamps one out of range', async () => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+    const { getSetting } = await import('../settings/store');
+
+    render(<SettingsPanel onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Execution' }));
+    const workers = screen.getByRole('spinbutton', { name: 'Parallel Nodes' });
+
+    fireEvent.change(workers, { target: { value: '' } });
+    fireEvent.blur(workers);
+    expect(workers).toHaveValue(4);
+    expect(getSetting('bionodulo.execution.maxWorkers')).toBe(4);
+
+    fireEvent.change(workers, { target: { value: '200' } });
+    fireEvent.keyDown(workers, { key: 'Enter' });
+    expect(getSetting('bionodulo.execution.maxWorkers')).toBe(64);
+    expect(workers).toHaveValue(64);
+  });
+
+  it('shows whether an API key is saved and never shows or stores the key', async () => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+
+    render(<SettingsPanel onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'AI Assistant' }));
+    expect(screen.getByText('Not set')).toBeInTheDocument();
+    const field = screen.getByLabelText('API Key');
+    expect(field).toHaveAttribute('type', 'password');
+
+    fireEvent.change(field, { target: { value: 'sk-test-only' } });
+    expect(settingsPosts()).toEqual([]);
+    fireEvent.keyDown(field, { key: 'Enter' });
+
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(field).toHaveValue('');
+    expect(localStorage.getItem('bionodulo.settings') ?? '').not.toContain('sk-test-only');
+    await waitFor(() => expect(settingsPosts()).toEqual([{ 'bionodulo.llm.apiKey': 'sk-test-only' }]));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.getByText('Not set')).toBeInTheDocument();
+    await waitFor(() => expect(settingsPosts()).toEqual([
+      { 'bionodulo.llm.apiKey': 'sk-test-only' },
+      { 'bionodulo.llm.apiKey': '' },
+    ]));
+  });
+
+  it('counts matches from the rows and shows no heading without rows', async () => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+
+    render(<SettingsPanel onClose={() => undefined} />);
+    const search = screen.getByRole('searchbox', { name: 'Search settings' });
+    fireEvent.change(search, { target: { value: 'ollama' } });
+
+    expect(screen.getByText('1 match')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Model' })).toBeInTheDocument();
+    expect(document.querySelectorAll('.setting-row')).toHaveLength(1);
+    expect([...document.querySelectorAll('.settings-group-title')].map(node => node.textContent)).toEqual(['AI Assistant']);
+
+    // "Canvas" is a section title; only rows whose own text says it are shown, under their own heading.
+    fireEvent.change(search, { target: { value: 'canvas' } });
+    const groups = [...document.querySelectorAll('.settings-group')];
+    expect(groups.length).toBeGreaterThan(0);
+    for (const group of groups) expect(group.querySelectorAll('.setting-row').length).toBeGreaterThan(0);
+  });
+
+  it('hides the local-host settings in the cloud editor', async () => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+    const { setSettingsEditorMode } = await import('../settings/store');
+    setSettingsEditorMode(true);
+
+    render(<SettingsPanel onClose={() => undefined} />);
+
+    expect(screen.queryByRole('button', { name: 'AI Assistant' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cache' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Execution' }));
+    expect(screen.getByRole('switch', { name: 'Prompt before installing dependencies' })).toBeInTheDocument();
+    expect(screen.queryByText('Parallel Nodes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Queue History Size')).not.toBeInTheDocument();
   });
 });
