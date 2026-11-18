@@ -286,7 +286,10 @@ fetch = single("fetch", "ncbi_efetch", {"accessions": "NC_045512.2", "database":
 
 async def main():
     async def later():
-        while not body_started.is_set():
+        # Bounded: a body that no longer ran on a worker thread would fail the
+        # test below rather than hang it.
+        deadline = time.monotonic() + 60
+        while not body_started.is_set() and time.monotonic() < deadline:
             await asyncio.sleep(0.001)
         await asyncio.sleep(delay)
         return await executor.execute("fetch", fetch, force=True)
@@ -307,6 +310,7 @@ def summary(result):
 
 
 print(json.dumps({
+    "body_on_worker_thread": body_started.is_set(),
     "fasta": summary(first),
     "fetch": summary(second),
     "again": {node_id: registry.get(node_id) is not None for node_id in ("ncbi_efetch", "sra_download")},
@@ -319,6 +323,7 @@ print(json.dumps({
 def test_two_runs_started_together_both_resolve_and_run(tmp_path: Path, delay: float) -> None:
     result = _fresh_python(_TWO_RUNS, tmp_path, str(delay), str(tmp_path), "pre-import")
 
+    assert result["body_on_worker_thread"] is True
     assert result["fasta"] == {"status": "completed", "errors": [], "outputs": ["reference"]}
     assert result["fetch"] == {"status": "completed", "errors": [], "outputs": ["metadata", "records"]}
     assert result["again"] == {"ncbi_efetch": True, "sra_download": True}
@@ -330,6 +335,7 @@ def test_body_importing_a_family_beside_a_run_leaves_the_registry_working(tmp_pa
 
     # Without the pre-import the first body's own import may fail; the
     # second run and every later lookup of the family still work.
+    assert result["body_on_worker_thread"] is True
     assert result["fetch"] == {"status": "completed", "errors": [], "outputs": ["metadata", "records"]}
     assert result["again"] == {"ncbi_efetch": True, "sra_download": True}
     assert result["import_errors"] == {}
