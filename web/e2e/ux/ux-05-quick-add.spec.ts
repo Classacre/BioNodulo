@@ -235,6 +235,30 @@ test('Add node in the canvas menu adds at the click point, and a library row dra
   await expect(nodesOf(page, 'sleep')).toHaveClass(/selected/);
 });
 
+test('a node added from the library or dragged onto the canvas marks the workflow unsaved', async ({ page }) => {
+  const unsaved = page.locator('.wf-tab.active .wf-tab-dirty');
+  await expect(page.locator('.wf-tab.active')).toHaveCount(1);
+  await expect(unsaved).toHaveCount(0);
+  await page.keyboard.press('Control+2');
+  const search = page.locator('input[placeholder="Search nodes..."]');
+  await search.fill('string');
+  await expect(page.locator('.node-library-results')).toHaveAttribute('aria-busy', 'false');
+  await search.press('Enter');
+  await expect(nodesOf(page, 'string_primitive')).toHaveCount(1);
+  await expect(unsaved).toHaveCount(1);
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('#bn-boot').waitFor({ state: 'detached' });
+  await expect(unsaved).toHaveCount(0);
+  if (!(await search.isVisible())) await page.keyboard.press('Control+2');
+  await search.fill('sleep');
+  const box = await paneBox(page);
+  const row = await libraryResult(page, 'sleep');
+  await row.dragTo(pane(page), { targetPosition: { x: Math.round(box.width * 0.6), y: 300 } });
+  await expect(nodesOf(page, 'sleep')).toHaveCount(1);
+  await expect(unsaved).toHaveCount(1);
+});
+
 test('three adds from the library land side by side, each selected and draggable by its header at once', async ({ page }) => {
   for (const size of VIEWPORTS) {
     await page.setViewportSize(size);

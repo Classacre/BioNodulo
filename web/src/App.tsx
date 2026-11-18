@@ -1348,6 +1348,15 @@ export default function App() {
     updateActive({ edges });
   }, [updateActive, queueHistoryPatch]);
 
+  // A node added from outside the canvas (library, palette, drop, paste) is
+  // committed straight to history; the canvas does not echo it back through
+  // handleNodesChange, so the add marks the workflow unsaved itself.
+  const commitNodeAdd = useCallback((patch: Partial<Pick<Workflow, 'nodes' | 'edges'>>) => {
+    if (!commitHistoryPatch(patch)) return false;
+    setDirty(true);
+    return true;
+  }, [commitHistoryPatch]);
+
   // Media paste: pasting a clipboard image / audio / generic file blob
   // (Ctrl+V outside any text input) uploads it to the workspace and spawns
   // an input_file node wired to the new path, in the middle of the view.
@@ -1388,7 +1397,7 @@ export default function App() {
           const newNode = createNodeFromMeta(meta, {
             select: true, title: data.original_name || meta.display_name, params: { file: data.path },
           });
-          if (!addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [newNode])) return;
+          if (!addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [newNode])) return;
           toast.success(appFileActionCopy.toast.pastedFileAdded, {
             message: `${data.original_name || file.name} (${data.content_type || appFileActionCopy.fileTypeFallback})`,
           });
@@ -1399,7 +1408,7 @@ export default function App() {
     };
     window.addEventListener('paste', handler);
     return () => window.removeEventListener('paste', handler);
-  }, [appFileActionCopy, commitHistoryPatch, objectInfo]);
+  }, [appFileActionCopy, commitNodeAdd, objectInfo]);
 
   // Cloud runs execute on dispatch workers; their progress is reported by the worker
   // to the website DB. Poll the run snapshot and stream newly-appended log lines
@@ -2323,7 +2332,7 @@ export default function App() {
     undo,
     redo,
     toggleSetting: key => setSetting(key, !getSetting(key)),
-    addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch })(),
+    addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch: commitNodeAdd })(),
     nodeCatalog: () => objectInfo,
     recentWorkflows: () => getRecentWorkflows(browserStorageScope),
     openRecentWorkflow: async entry => {
@@ -2512,11 +2521,11 @@ export default function App() {
     objectInfoError: objectInfoError ? t('objectInfo.loadErrorMessage') : null,
     retryObjectInfo: () => { void refreshObjectInfo(); },
     addNode: meta => {
-      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [createNodeFromMeta(meta, { select: true })]);
+      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [createNodeFromMeta(meta, { select: true })]);
     },
     addGeneratedNode: async nodeId => {
       const meta = await registerNode(nodeId);
-      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [createNodeFromMeta(meta, { select: true })]);
+      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [createNodeFromMeta(meta, { select: true })]);
     },
     workflow: activeWorkflow,
     loadTemplate: handleLoadTemplate,
@@ -2652,7 +2661,7 @@ export default function App() {
         }
       }}
       onCanvasDrop={createWorkspaceFileDrop({
-        objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
+        objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch: commitNodeAdd, appFileActionCopy, handleImport,
       })}
       canvas={(
         // A node render bug costs the canvas, not the open tabs and their
