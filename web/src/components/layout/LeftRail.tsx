@@ -8,7 +8,7 @@ import { useCommandContext } from '../../commands/context';
 import { isCommandVisible, useCommands } from '../../commands/registry';
 import { useCommand } from '../../commands/useCommand';
 import { useConsole } from '../../features/layout/layoutActions';
-import { PANEL_GROUPS, PANELS, railOrder, type PanelDescriptor } from '../../features/panels/panelRegistry';
+import { PANELS, railOrder, type PanelDescriptor, type PanelGroup } from '../../features/panels/panelRegistry';
 import { railTabAtom } from '../../state/layoutAtoms';
 
 interface RailButtonProps {
@@ -135,29 +135,29 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
   });
   const onRail = offered.filter(panel => panel.rail !== 'more');
   const inMenu = offered.filter(panel => panel.rail === 'more');
-  const group = (name: (typeof PANEL_GROUPS)[number]) => onRail
+  const group = (name: PanelGroup) => onRail
     .filter(panel => panel.group === name)
     .map(panel => <PanelButton key={panel.id} panel={panel} active={railTab === panel.id} />);
 
-  const sections: ReactNode[][] = [
-    group('workspace'),
-    group('host'),
-    [
+  const sections: [string, ReactNode[]][] = ([
+    ['workspace', group('workspace')],
+    ['host', group('host')],
+    ['tools', [
       <RailButton key="help" commandId="rail.help" active={false} icon="help" label={t('panels.helpWiki')} />,
       <RailButton key="console" commandId="rail.console" active={consoleOpen} icon="console" label={t('panels.console')} />,
-    ],
-    group('account'),
-    inMenu.length > 0
+    ]],
+    ['account', group('account')],
+    ['more', inMenu.length > 0
       ? [<MoreButton key="more" panels={inMenu} active={inMenu.some(panel => panel.id === railTab)} />]
-      : [],
-  ].filter(section => section.length > 0);
+      : []],
+  ] satisfies [string, ReactNode[]][]).filter(([, buttons]) => buttons.length > 0);
 
   return (
     <nav className="left-rail">
-      {sections.map((section, index) => (
-        <Fragment key={index}>
+      {sections.map(([name, buttons], index) => (
+        <Fragment key={name}>
           {index > 0 && <Separator />}
-          {section}
+          {buttons}
         </Fragment>
       ))}
     </nav>
