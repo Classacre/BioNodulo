@@ -1,7 +1,8 @@
 // Where a new node goes: the spot that was asked for when nothing is there,
 // otherwise the nearest free spot to its right, then a row further down. A
-// spot is free when it keeps the gap snippet placement keeps; when the visible
-// canvas has no free spot left, snippet placement chooses one.
+// spot is free when it keeps the gap snippet placement keeps. When stepping
+// finds nothing in view, snippet placement looks for a gap around the spot
+// asked for, and then anywhere in view.
 import type { CanvasPlacementReader } from '../../state/canvasViewport';
 import type { FlowPoint } from '../../components/canvas/canvasModel';
 import type { WorkflowNode, ObjectInfo } from '../../types';
@@ -52,9 +53,22 @@ export function findFreePosition(
     }
   }
   if (!visible) return start;
-  const fallback = findSnippetPlacement([...occupied], size, visible);
-  const snapped = { x: snap(fallback.x), y: snap(fallback.y) };
-  return isFree(snapped.x, snapped.y) ? snapped : { x: fallback.x, y: fallback.y };
+  const inView = (x: number, y: number) => x >= visible.x && y >= visible.y
+    && x + size.width <= visible.x + visible.width && y + size.height <= visible.y + visible.height;
+  const settle = (point: { x: number; y: number }) => {
+    const snapped = { x: snap(point.x), y: snap(point.y) };
+    return isFree(snapped.x, snapped.y) ? snapped : { x: Math.round(point.x), y: Math.round(point.y) };
+  };
+  // Snippet placement searches the gaps around the centre of the area it is
+  // given: centred on the spot asked for, that is the nearest gap to it.
+  const centre = { x: desired.x + size.width / 2, y: desired.y + size.height / 2 };
+  const halfWidth = Math.max(size.width / 2 + NODE_GAP, Math.min(centre.x - visible.x, visible.x + visible.width - centre.x));
+  const halfHeight = Math.max(size.height / 2 + NODE_GAP, Math.min(centre.y - visible.y, visible.y + visible.height - centre.y));
+  const near = settle(findSnippetPlacement([...occupied], size, {
+    x: centre.x - halfWidth, y: centre.y - halfHeight, width: halfWidth * 2, height: halfHeight * 2,
+  }));
+  if (isFree(near.x, near.y) && inView(near.x, near.y)) return near;
+  return settle(findSnippetPlacement([...occupied], size, visible));
 }
 
 interface PlacementReaderInput {

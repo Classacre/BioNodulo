@@ -61,6 +61,23 @@ describe('findFreePosition', () => {
     expect(placementOverlaps(rectAt(at), rectAt({ x: 100, y: 100 }))).toBe(false);
   });
 
+  it('finds the gap nearest the point when there is no room to the right or below in view', () => {
+    // The point is low in the view, right next to a node: no column to the
+    // right and no row below fits, but there is room just left of it.
+    const view: PlacementRect = { x: 0, y: 0, width: 1000, height: 700 };
+    const occupied = [
+      { x: 20, y: 120, width: 220, height: 120 },
+      { x: 720, y: 300, width: 220, height: 200 },
+    ];
+    const at = findFreePosition({ x: 600, y: 420 }, { width: 220, height: 230 }, occupied, view);
+    const rect = { ...at, width: 220, height: 230 };
+
+    expect(occupied.some(other => placementOverlaps(rect, other))).toBe(false);
+    expect(rect.x + rect.width).toBeLessThanOrEqual(view.width);
+    expect(rect.y + rect.height).toBeLessThanOrEqual(view.height);
+    expect(Math.hypot(at.x - 600, at.y - 420)).toBeLessThan(200);
+  });
+
   it('lets snippet placement choose when the view has no free spot left', () => {
     const small: PlacementRect = { x: 0, y: 0, width: 300, height: 160 };
     const occupied = [{ x: 0, y: 0, width: 300, height: 160 }];
