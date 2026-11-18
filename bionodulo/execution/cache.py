@@ -28,10 +28,10 @@ DIRECTORY_COUNT_CEILING = 200_000
 # file is: its first, middle and last block. Files are sampled in walk order
 # while both budgets allow; a file a budget no longer covers is listed by name
 # and size only. The budgets bound the reads of one directory to
-# DIRECTORY_SAMPLED_BYTES and the file opens to DIRECTORY_SAMPLED_FILES: an
-# open is what costs (about 1.5 ms on Windows with on-access scanning), so the
-# file budget keeps a 20,000-file folder well under a second.
-DIRECTORY_SAMPLED_FILES = 256
+# DIRECTORY_SAMPLED_BYTES and the file opens to DIRECTORY_SAMPLED_FILES. An
+# open costs about 0.2 ms on Windows with on-access scanning, so a folder of
+# 20,000 small files takes about 0.3 s instead of 0.06 s for the names alone.
+DIRECTORY_SAMPLED_FILES = 1_000
 DIRECTORY_SAMPLED_BYTES = 32 * 1024 * 1024
 
 _SAMPLE_BLOCK = 1024 * 1024
@@ -110,6 +110,17 @@ def _sampled_digest(path: str, size: int) -> str:
     digest = hashlib.sha256()
     digest.update(str(size).encode("utf-8"))
     with open(path, "rb") as handle:
+        if size <= _SAMPLE_BLOCK:
+            # The three blocks of a small file are all of it, its second half
+            # and all of it again: one read gives the same digest, and a
+            # folder of small files costs one read per file instead of three.
+            data = handle.read(size)
+            if len(data) == size:
+                digest.update(data)
+                digest.update(data[size // 2 :])
+                digest.update(data)
+                return digest.hexdigest()[:24]
+            handle.seek(0)
         digest.update(handle.read(_SAMPLE_BLOCK))
         handle.seek(max(0, size // 2))
         digest.update(handle.read(_SAMPLE_BLOCK))
