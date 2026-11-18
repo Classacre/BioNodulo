@@ -155,6 +155,45 @@ A branch that an if/else or switch did not take is ordinary control flow: its
 consumers are skipped with `inactive_branch` in the same way, inside a subgraph
 or outside it, and no warning is written.
 
+### Result cache keys
+
+A node's cache key (`CacheStore.compute_key` in
+`bionodulo/execution/cache.py`) covers its type, parameters, inputs, the keys
+of the nodes it reads from and what its input files and folders hold, never
+where they are or when they were written. A file is keyed by its size and a
+hash of its first, middle and last MiB (`fast`, the default) or of all its
+bytes (`strong`).
+
+A folder is keyed by a sorted manifest: the relative name and size of each
+file and the name of each sub-folder, the first 20,000 entries listed and the
+number of entries counted up to 200,000. In `fast` mode the first 1,000 files of
+the walk are also sampled like a single file, within 32 MiB of reads; in
+`strong` mode every listed file is hashed whole. Modification times are not
+used, so a folder downloaded again with the same bytes (a cloud run retried
+after its machine was reclaimed) keeps its key and the finished steps are
+cached. In `fast` mode a change that keeps a file's size is not seen when it
+lies outside the sampled blocks or in a file past the sampling budget, and
+nothing past the first 20,000 entries is seen but their number. Measured on
+Windows 11 with on-access scanning, warm: about 0.3 s for 20,000 small files
+and under 50 ms for five 2 GB files.
+
+A folder given under a parameter whose name says the node writes there
+(`tmp_dir`, `out_dir`, `working_dir`, `intermediate_results_dir`,
+`download_dir`, `cache_dir`, ...) is keyed by its path only: its content
+changes with every run. A node class corrects the name rule with
+`WRITTEN_DIRECTORY_INPUTS` or `READ_DIRECTORY_INPUTS` (sets of parameter
+names); a small table in `cache.py` does it for builtin nodes whose name
+misleads (the VEP `cache_dir` and the BUSCO `download_path` are databases the
+node reads).
+
+A failed node's reason in `run_metadata.json` is masked with
+`redact_error_text` (`bionodulo/core/credentials.py`): token shapes, basic
+authentication, a value after a secret keyword (`--password x`,
+`DB_PASSWORD=x`), URL user info and the query of a signed URL. Checksums,
+plain queries and paths stay readable. Output summaries use the broader
+`redact_secret_text`, which also masks every URL query and long
+random-looking runs.
+
 ## Node registry
 
 The server starts without importing the builtin node modules.

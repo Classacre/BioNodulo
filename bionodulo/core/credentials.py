@@ -105,9 +105,38 @@ _SECRET_SHAPE_RE = re.compile(
     """,
     re.VERBOSE | re.DOTALL,
 )
+# A value written right after a secret keyword: "--password hunter2",
+# "--db-password=tiger", "DB_PASSWORD=tiger123", "Password=tiger123;",
+# '"api_key": "..."'. The keyword is the last part of the name, so
+# "token_count=5" and "tokens: 12" are not one. A value after a plain space
+# counts only behind a command-line flag, and not when it is the next flag, so
+# "token count 5" and "--no-password --verbose" stay as they are; a value
+# without a letter or digit is no secret ("Unexpected token: '}'").
+_SECRET_KEYWORD = r"(?:password|passwd|pwd|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
+_KEYWORD_VALUE_RE = re.compile(
+    rf"""
+    (?<![A-Za-z0-9_-])
+    (
+        --?(?:[A-Za-z0-9]+[_-])*{_SECRET_KEYWORD}(?:=|\s+(?!-))
+      | (?:[A-Za-z0-9]+[_-])*{_SECRET_KEYWORD}["']?[ \t]*[=:][ \t]*
+    )
+    (
+        "(?=[^"\n]*[A-Za-z0-9])[^"\n]+
+      | '(?=[^'\n]*[A-Za-z0-9])[^'\n]+
+      | (?=[^\s;&'"]*[A-Za-z0-9])[^\s;&'"]+
+    )
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+# The payload of HTTP basic authentication is the user name and password,
+# base64 encoded: short, so no other rule recognises it.
+_BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+""", re.IGNORECASE)
 # scheme://, optional user info, host and path, optional query string. The
 # scheme is bounded so a long dotted word is not rescanned from every dot.
 _URL_RE = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{1,15}://)([^\s/?#@'"<>]*@)?([^\s?#'"<>]*)(\?[^\s#'"<>]*)?""")
+# Query parameters that sign or authorise a URL besides those
+# :func:`is_secret_key` knows: X-Amz-Signature, X-Goog-Signature, Azure's sig.
+_SIGNATURE_PARTS = frozenset({"sig", "signature"})
 # A long unbroken run of key-like characters is taken apart into its pieces
 # (a UUID, or letters and digits between separators). A piece that reads as
 # ordinary text is a word (camelCase included), an acronym or a number, each
@@ -125,6 +154,38 @@ _OPAQUE_MIN_CHARS = 20
 def _mask_url(match: re.Match[str]) -> str:
     scheme, user_info, location, query = match.groups()
     return f"{scheme}{f'{REDACTED}@' if user_info else ''}{location}{f'?{REDACTED}' if query else ''}"
+
+
+def _signs_a_url(name: str) -> bool:
+    return is_secret_key(name) or not _SIGNATURE_PARTS.isdisjoint(re.split(r"[-_.]", name.lower()))
+
+
+def _mask_signed_url(match: re.Match[str]) -> str:
+    """Mask the user info of a URL, and its whole query when a parameter signs or authorises it.
+
+    A signed URL carries its credential in several parameters (signature,
+    credential, security token), so the query goes as a whole; a plain query
+    such as ``?db=nuccore&id=1`` is what a failing request is debugged with.
+    """
+    scheme, user_info, location, query = match.groups()
+    signed = bool(query) and any(
+        _signs_a_url(parameter.split("=", 1)[0]) for parameter in re.split(r"[&;]", query[1:]) if parameter
+    )
+    return f"{scheme}{f'{REDACTED}@' if user_info else ''}{location}{f'?{REDACTED}' if signed else query or ''}"
+
+
+def _mask_secret_words(text: str) -> str:
+    """Mask known token shapes, basic authentication and values after a secret keyword."""
+    text = _SECRET_SHAPE_RE.sub(REDACTED, text)
+    text = _BASIC_AUTH_RE.sub(rf"\g<1>{REDACTED}", text)
+    return _KEYWORD_VALUE_RE.sub(_mask_keyword_value, text)
+
+
+def _mask_keyword_value(match: re.Match[str]) -> str:
+    name, value = match.groups()
+    # A quoted value is masked up to its closing quote, which stays.
+    quote = value[0] if value[0] in "\"'" else ""
+    return f"{name}{quote}{REDACTED}"
 
 
 def _mask_opaque_run(match: re.Match[str]) -> str:
@@ -161,14 +222,30 @@ def redact_secret_text(text: str) -> str:
     :func:`redact_tree` only knows a secret by the name of its key. Text that
     is stored or shown without one (an error message quoting a command line, a
     node output on a port called ``text``) is masked here instead: known token
-    shapes, the user info and the query string of a URL (where a signed URL
-    keeps its signature), and long random-looking runs such as hex digests and
-    base64 keys. File paths, sample names, sequences and UUIDs are left alone;
-    a random-looking part of a path is masked on its own.
+    shapes, the payload of basic authentication, a value written after a
+    secret keyword (``--password hunter2``, ``DB_PASSWORD=tiger123``), the
+    user info and the query string of a URL (where a signed URL keeps its
+    signature), and long random-looking runs such as hex digests and base64
+    keys. File paths, sample names, sequences and UUIDs are left alone; a
+    random-looking part of a path is masked on its own.
     """
-    text = _SECRET_SHAPE_RE.sub(REDACTED, text)
+    text = _mask_secret_words(text)
     text = _URL_RE.sub(_mask_url, text)
     return _OPAQUE_RUN_RE.sub(_mask_opaque_run, text)
+
+
+def redact_error_text(text: str) -> str:
+    """Mask the secrets in a failure reason, and keep what the user acts on.
+
+    A failure reason often quotes the command or the request that failed, so
+    it gets the rules of :func:`redact_secret_text` that recognise a secret
+    for certain: token shapes, basic authentication, a value after a secret
+    keyword, the user info of a URL and the query of a URL that a parameter
+    signs or authorises. It does not get the guesses: a checksum in "expected
+    <md5>, got <md5>", a plain query string, a hashed directory in a path or
+    an image digest is what the user needs to act on the failure.
+    """
+    return _URL_RE.sub(_mask_signed_url, _mask_secret_words(text))
 
 
 def merge_api_secrets(

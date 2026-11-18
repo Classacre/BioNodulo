@@ -35,7 +35,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, TypeVar, cast
 
-from bionodulo.core.credentials import merge_api_secrets, redact_secret_text, redact_tree
+from bionodulo.core.credentials import merge_api_secrets, redact_error_text, redact_secret_text, redact_tree
 from bionodulo.environments.manifest import (
     get_env_dir,
     get_environment_plan_id,
@@ -991,7 +991,7 @@ class WorkflowExecutor:
             }
             if isinstance(entry.get("error"), str):
                 # An error often quotes the command line that failed.
-                entry["error"] = redact_secret_text(entry["error"])
+                entry["error"] = redact_error_text(entry["error"])
             if started_at is not None:
                 entry["started_at"] = started_at
                 entry["finished_at"] = time.time()
@@ -2148,6 +2148,7 @@ class WorkflowExecutor:
             tool_version=self._node_cache_version(node_class),
             hash_mode=self._cache_hash_mode(),
             is_changed=is_changed,
+            node_class=node_class,
         )
 
     @staticmethod
