@@ -267,6 +267,12 @@ export interface RunRecord {
   duration_ms?: number;
 }
 
+/**
+ * When the editor submits a run by itself: never ('manual'), after an edit
+ * ('change'), or when the previous run of the open workflow completes ('instant').
+ */
+export type QueueMode = 'manual' | 'change' | 'instant';
+
 export interface CloudRunOutput {
   key: string;
   name: string;

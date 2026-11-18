@@ -48,7 +48,7 @@ describe('controls removed with their backend routes', () => {
     const commands = installTestCommands();
     onTestFinished(commands.dispose);
 
-    render(<Provider><LeftRail active={null} /></Provider>);
+    render(<Provider><LeftRail /></Provider>);
 
     expect(screen.getByRole('button', { name: /^Workspace/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /HPC/i })).not.toBeInTheDocument();

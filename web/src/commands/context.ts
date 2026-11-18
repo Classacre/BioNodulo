@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
-import type { RailTab } from '../components/layout/LeftRail';
+import type { PanelId } from '../features/panels/panelRegistry';
 import type { RecentWorkflow } from '../state/recentWorkflows';
 import type { NodeMetadata, ObjectInfo, Workflow } from '../types';
 
@@ -15,8 +15,6 @@ export type CommandDialog =
   | 'batchSheet'
   | 'gettingStarted';
 
-/** Rail panels a command can toggle. The console is not a panel: see `toggleConsole`. */
-export type CommandPanel = Exclude<RailTab, null | 'console'>;
 
 /** Boolean settings a command can flip. */
 export type CommandSetting =
@@ -42,7 +40,7 @@ export interface CommandServices {
   clearQueue(): void | Promise<void>;
   clearLogs(): void;
   openDialog(dialog: CommandDialog): void;
-  togglePanel(panel: CommandPanel): void;
+  togglePanel(panel: PanelId): void;
   /** Opens the Nodes panel with the caret in its search box. */
   openNodeSearch(): void;
   /** The bottom console (logs, terminal). */
