@@ -160,7 +160,7 @@ describe('ConfirmDialogHost', () => {
     );
     await ask();
 
-    const alert = screen.getByRole('alertdialog', { name: 'Share link' });
+    const alert = screen.getByRole('dialog', { name: 'Share link' });
     expect(screen.getByRole('button', { name: 'OK' })).toHaveFocus();
     expect(screen.queryByText('Then this?')).not.toBeInTheDocument();
 

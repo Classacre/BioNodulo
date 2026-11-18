@@ -51,7 +51,6 @@ function ConfirmDialog({ dialog }: { dialog: DialogRequest }) {
   return (
     <Dialog
       title={title}
-      role={dialog.kind === 'alert' ? 'alertdialog' : 'dialog'}
       size="sm"
       className="confirm-dialog"
       describedBy={messageId}
