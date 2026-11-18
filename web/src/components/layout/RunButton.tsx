@@ -8,7 +8,7 @@ import { Menu, type MenuItem } from '../ui/Menu';
 import { useCommandContext } from '../../commands/context';
 import { useCommand } from '../../commands/useCommand';
 import {
-  activeRunProgressAtom, progressPercent, queuedBehindActiveRunAtom, type RunProgress,
+  activeRunProgressAtom, otherActiveRunsAtom, progressPercent, type OtherActiveRuns, type RunProgress,
 } from '../../features/runs/runProgress';
 import { runSubmittingAtom } from '../../state/runAtoms';
 
@@ -16,15 +16,16 @@ function withShortcut(label: string, binding?: string | null): string {
   return binding ? `${label} (${binding})` : label;
 }
 
-/** "Running 3 of 12 · FastQC · 2 queued. Click to stop." Stop also stops the queued runs. */
-function stopTooltip(progress: RunProgress, queued: number, t: TFunction): string {
+/** "Running 3 of 12 · FastQC · 2 queued. Click to stop." Stop also stops the other runs it names. */
+function stopTooltip(progress: RunProgress, others: OtherActiveRuns, t: TFunction): string {
   const parts: string[] = [];
   if (progress.status === 'pending') parts.push(t('topbar.runWaiting'));
   else if (progress.total > 0) {
     parts.push(t('topbar.runStep', { index: Math.min(progress.completed + 1, progress.total), total: progress.total }));
   } else parts.push(t('topbar.runRunning'));
   if (progress.currentNodeTitle) parts.push(progress.currentNodeTitle);
-  if (queued > 0) parts.push(t('topbar.runQueued', { count: queued }));
+  if (others.running > 0) parts.push(t('topbar.runAlsoRunning', { count: others.running }));
+  if (others.queued > 0) parts.push(t('topbar.runQueued', { count: others.queued }));
   return t('topbar.clickToStop', { status: parts.join(' · ') });
 }
 
@@ -51,7 +52,7 @@ export default function RunButton({ menuItems, menuTitle, modes = [], blockedCou
   const { t } = useTranslation();
   const submitting = useAtomValue(runSubmittingAtom);
   const progress = useAtomValue(activeRunProgressAtom);
-  const queued = useAtomValue(queuedBehindActiveRunAtom);
+  const others = useAtomValue(otherActiveRunsAtom);
   const readOnly = Boolean(useCommandContext()?.readOnlyViewer);
   const runCommand = useCommand('workflow.run');
   const stopCommand = useCommand('run.stop');
@@ -65,7 +66,7 @@ export default function RunButton({ menuItems, menuTitle, modes = [], blockedCou
   const blocked = state === 'idle' && blockedCount > 0;
 
   let tooltip: string;
-  if (progress) tooltip = withShortcut(stopTooltip(progress, queued, t), stopCommand.shortcut);
+  if (progress) tooltip = withShortcut(stopTooltip(progress, others, t), stopCommand.shortcut);
   else if (submitting) tooltip = t('topbar.runSubmitting');
   else {
     const label = blocked

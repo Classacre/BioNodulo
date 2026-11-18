@@ -334,6 +334,8 @@ const en = {
     clickToStop: '{{status}}. Click to stop.',
     runQueued_one: '{{count}} queued',
     runQueued_other: '{{count}} queued',
+    runAlsoRunning_one: '{{count}} more running',
+    runAlsoRunning_other: '{{count}} more running',
     runBlocked_one: '{{count}} issue may stop this run',
     runBlocked_other: '{{count}} issues may stop this run',
     modeDryRun: 'Dry run',

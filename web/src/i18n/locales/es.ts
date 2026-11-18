@@ -333,6 +333,8 @@ const es = {
     clickToStop: '{{status}}. Haz clic para detener.',
     runQueued_one: '{{count}} en cola',
     runQueued_other: '{{count}} en cola',
+    runAlsoRunning_one: '{{count}} más en ejecución',
+    runAlsoRunning_other: '{{count}} más en ejecución',
     runBlocked_one: '{{count}} incidencia puede detener esta ejecución',
     runBlocked_other: '{{count}} incidencias pueden detener esta ejecución',
     modeDryRun: 'Vista previa',

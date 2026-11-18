@@ -162,6 +162,12 @@ describe('RunButton', () => {
       expect(main()).toHaveAccessibleName('Running 3 of 4 · Align · 2 queued. Click to stop. (Ctrl+Alt+Enter)');
     });
 
+    it('names runs of the batch that go side by side apart from the queued ones', () => {
+      render(<RunButton menuItems={[]} menuTitle="Run options" />);
+      act(() => setRuns([activeRun({ run_id: 'r3', status: 'pending', node_statuses: [] }), activeRun({ run_id: 'r2' }), activeRun({ run_id: 'r1' })]));
+      expect(main()).toHaveAccessibleName('Running 3 of 4 · Align · 1 more running · 1 queued. Click to stop. (Ctrl+Alt+Enter)');
+    });
+
     it('stops the queued runs first, then the running one, and leaves other workflows alone', async () => {
       render(<RunButton menuItems={[]} menuTitle="Run options" />);
       act(() => setRuns(batch()));

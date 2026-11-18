@@ -110,11 +110,23 @@ export const activeRunProgressAtom = selectAtom(
 
 export const hasActiveRunAtom = selectAtom(activeRunAtom, run => run !== null);
 
-/** Runs of the open tab waiting besides its active run (a batch, or runs queued on change). */
-export const queuedBehindActiveRunAtom = atom(get => Math.max(
-  0,
-  activeRunsOfWorkflow(get(runsAtom), get(canvasRunScopeAtom).workflow?.id).length - 1,
-));
+/** The open tab's other runs that Stop also stops: a batch, or runs queued on change. */
+export interface OtherActiveRuns {
+  queued: number;
+  /** Going at the same time as the active run (the engine may run a batch side by side). */
+  running: number;
+}
+
+export const otherActiveRunsAtom = selectAtom(
+  atom((get): OtherActiveRuns => {
+    const active = get(activeRunAtom);
+    const others = activeRunsOfWorkflow(get(runsAtom), get(canvasRunScopeAtom).workflow?.id).filter(run => run !== active);
+    const running = others.filter(run => run.status === 'running').length;
+    return { queued: others.length - running, running };
+  }),
+  counts => counts,
+  (a, b) => a.queued === b.queued && a.running === b.running,
+);
 
 /**
  * Every way of starting a run calls this once the run is submitted. The Runs
