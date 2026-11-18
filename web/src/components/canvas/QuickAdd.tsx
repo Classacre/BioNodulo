@@ -163,20 +163,23 @@ function QuickAddPopover({ request, objectInfo, hostRef, onAdd }: QuickAddProps 
   // The caret is in the search box from the start.
   useLayoutEffect(() => { inputRef.current?.focus({ preventScroll: true }); }, []);
 
-  // Beside the pointer, inside the canvas and off what covers it; placed again
-  // whenever the list changes height, so one opened upwards stays above the
-  // pointer.
+  // Beside the pointer, inside the canvas and off what covers it, as tall as
+  // its rows need up to MAX_HEIGHT; placed again whenever the list changes,
+  // so one opened upwards stays above the pointer.
   const anchor = request.screen ?? rf.flowToScreenPosition(request.flow);
   const [place, setPlace] = useState<{ x: number; y: number; maxHeight: number } | null>(null);
   const showChip = Boolean(chipType && filtered);
   useLayoutEffect(() => {
     const popover = popoverRef.current;
     if (!popover) return;
+    const list = listRef.current;
     const { area, covers } = canvasArea(hostRef.current);
-    const maxHeight = Math.max(160, Math.min(MAX_HEIGHT, area.bottom - area.top - EDGE_ROOM));
-    const height = Math.min(popover.getBoundingClientRect().height, maxHeight);
+    const wanted = popover.offsetHeight + (list ? list.scrollHeight - list.clientHeight : 0);
+    const height = Math.min(wanted, MAX_HEIGHT, Math.max(0, area.bottom - area.top - EDGE_ROOM));
     const at = quickAddPosition({ x: anchor.x, y: anchor.y }, { width: WIDTH, height }, area, covers);
-    if (!place || place.x !== at.x || place.y !== at.y || place.maxHeight !== maxHeight) setPlace({ ...at, maxHeight });
+    if (!place || place.x !== at.x || place.y !== at.y || place.maxHeight !== at.height) {
+      setPlace({ x: at.x, y: at.y, maxHeight: at.height });
+    }
   }, [anchor.x, anchor.y, rows.length, showChip, hostRef, place]);
 
   // A press anywhere else closes it; so does focus leaving it while the

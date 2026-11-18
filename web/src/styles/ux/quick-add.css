@@ -1,4 +1,6 @@
-/* Quick Add: the node search that opens at the pointer on the canvas. */
+/* Quick Add: the node search that opens at the pointer on the canvas. The
+   second line of a row is --text-2 rather than --muted, so it keeps 4.5:1 on
+   the active row too. */
 .quick-add {
   position: fixed;
   z-index: var(--z-popover);
@@ -112,7 +114,7 @@
   border-radius: 6px;
   cursor: pointer;
 }
-.quick-add-option.is-active { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.quick-add-option.is-active { background: var(--accent-light); }
 .quick-add-option-head {
   display: flex;
   align-items: center;
@@ -143,7 +145,7 @@
   padding: 0 6px;
   border-radius: 4px;
   background: var(--surface-2);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: 11px;
   line-height: 16px;
   overflow: hidden;
@@ -151,7 +153,7 @@
   white-space: nowrap;
 }
 .quick-add-option-desc {
-  color: var(--muted);
+  color: var(--text-2);
   font-size: 12px;
   line-height: 16px;
   overflow: hidden;

@@ -175,23 +175,28 @@ describe('where Quick Add opens', () => {
   const size = { width: 360, height: 300 };
 
   it('opens below and to the right of the pointer', () => {
-    expect(quickAddPosition({ x: 300, y: 100 }, size, area)).toEqual({ x: 304, y: 104 });
+    expect(quickAddPosition({ x: 300, y: 100 }, size, area)).toEqual({ x: 304, y: 104, height: 300 });
   });
 
   it('flips left and up near the right and bottom edges, and stays inside the canvas', () => {
     const at = quickAddPosition({ x: 1080, y: 630 }, size, area);
-    expect(at).toEqual({ x: 1080 - 4 - 360, y: 630 - 4 - 300 });
+    expect(at).toEqual({ x: 1080 - 4 - 360, y: 630 - 4 - 300, height: 300 });
+  });
 
-    const squeezed = quickAddPosition({ x: 120, y: 60 }, { width: 360, height: 580 }, area);
-    expect(squeezed.y).toBeGreaterThanOrEqual(area.top);
-    expect(squeezed.y + 580).toBeLessThanOrEqual(area.bottom);
-    expect(squeezed.x).toBeGreaterThanOrEqual(area.left);
+  it('where it fits neither below nor above the pointer, takes the side with more room and that much height', () => {
+    // 434 px below the pointer (minus the margin), 196 above.
+    const below = quickAddPosition({ x: 120, y: 200 }, { width: 360, height: 580 }, area);
+    expect(below).toEqual({ x: 124, y: 204, height: 650 - 8 - 204 });
+
+    const above = quickAddPosition({ x: 120, y: 500 }, { width: 360, height: 580 }, area);
+    expect(above).toEqual({ x: 124, y: 58, height: 500 - 4 - 58 });
+    expect(above.y + above.height).toBe(496);
   });
 
   it('moves off the minimap the shortest way that keeps it inside', () => {
     const minimap = { left: 880, top: 480, right: 1090, bottom: 640 };
     const at = quickAddPosition({ x: 1080, y: 630 }, size, area, [minimap]);
-    const box = { left: at.x, top: at.y, right: at.x + size.width, bottom: at.y + size.height };
+    const box = { left: at.x, top: at.y, right: at.x + size.width, bottom: at.y + at.height };
 
     expect(box.right <= minimap.left || box.bottom <= minimap.top).toBe(true);
     expect(box.left).toBeGreaterThanOrEqual(area.left);

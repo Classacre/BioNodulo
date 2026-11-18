@@ -51,41 +51,54 @@ export interface ScreenRect { left: number; top: number; right: number; bottom: 
 const MARGIN = 8;
 // The search opens just beside the pointer, so it does not hide what was pointed at.
 const OFFSET = 4;
+// Shorter than this, the list shows too few rows to choose from.
+const MIN_HEIGHT = 160;
 
 const intersects = (a: ScreenRect, b: ScreenRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 /**
- * The top-left corner of a `width` x `height` search opened at `anchor`: below
- * and to the right of it, flipped left or up where that would leave `area`,
- * and moved off any of `covers` (the minimap, the canvas controls) the least
- * distance that keeps it inside `area`.
+ * Where a search `size.width` wide, wanting to be `size.height` tall, opens at
+ * `anchor`: below and to the right of it, flipped left or up where that would
+ * leave `area`; where it fits neither below nor above, on the side with more
+ * room and only as tall as that room. Then it is moved off any of `covers`
+ * (the minimap, the canvas controls) the least distance that keeps it inside
+ * `area`. Returns its top-left corner and its height.
  */
 export function quickAddPosition(
   anchor: { x: number; y: number },
   size: { width: number; height: number },
   area: ScreenRect,
   covers: readonly ScreenRect[] = [],
-): { x: number; y: number } {
-  const clampX = (x: number) => Math.max(area.left + MARGIN, Math.min(area.right - MARGIN - size.width, x));
-  const clampY = (y: number) => Math.max(area.top + MARGIN, Math.min(area.bottom - MARGIN - size.height, y));
+): { x: number; y: number; height: number } {
+  const below = area.bottom - MARGIN - (anchor.y + OFFSET);
+  const above = anchor.y - OFFSET - (area.top + MARGIN);
+  let height = size.height;
+  let y: number;
+  if (height <= below) y = anchor.y + OFFSET;
+  else if (height <= above) y = anchor.y - OFFSET - height;
+  else if (below >= above) {
+    height = Math.max(MIN_HEIGHT, below);
+    y = anchor.y + OFFSET;
+  } else {
+    height = Math.max(MIN_HEIGHT, above);
+    y = anchor.y - OFFSET - height;
+  }
   let x = anchor.x + OFFSET;
   if (x + size.width > area.right - MARGIN) x = anchor.x - OFFSET - size.width;
-  let y = anchor.y + OFFSET;
-  if (y + size.height > area.bottom - MARGIN) y = anchor.y - OFFSET - size.height;
-  x = clampX(x);
-  y = clampY(y);
+  x = Math.max(area.left + MARGIN, Math.min(area.right - MARGIN - size.width, x));
+  y = Math.max(area.top + MARGIN, Math.min(area.bottom - MARGIN - height, y));
   for (const cover of covers) {
-    const box = { left: x, top: y, right: x + size.width, bottom: y + size.height };
+    const box = { left: x, top: y, right: x + size.width, bottom: y + height };
     if (!intersects(box, cover)) continue;
     const moves = [
-      { x, y: cover.top - MARGIN - size.height },
+      { x, y: cover.top - MARGIN - height },
       { x: cover.left - MARGIN - size.width, y },
       { x, y: cover.bottom + MARGIN },
       { x: cover.right + MARGIN, y },
     ].filter(move => move.x >= area.left + MARGIN - 0.5 && move.x + size.width <= area.right - MARGIN + 0.5
-      && move.y >= area.top + MARGIN - 0.5 && move.y + size.height <= area.bottom - MARGIN + 0.5);
+      && move.y >= area.top + MARGIN - 0.5 && move.y + height <= area.bottom - MARGIN + 0.5);
     moves.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
     if (moves[0]) ({ x, y } = moves[0]);
   }
-  return { x: Math.round(x), y: Math.round(y) };
+  return { x: Math.round(x), y: Math.round(y), height: Math.round(height) };
 }
