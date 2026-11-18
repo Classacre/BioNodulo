@@ -67,6 +67,27 @@ export interface CanvasActions extends BioNodeActions {
   exportThumbnail: () => void;
 }
 
+/** A node on screen, in flow coordinates, as a frame placement sees it. */
+export interface NodeBox {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The part of the canvas no docked panel, banner or toast covers, in pixels from its top-left corner. */
+export interface CanvasArea {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Where the camera goes for these nodes; null leaves it to the plain fit. */
+export type FramePlacement = (nodes: NodeBox[], area: CanvasArea) => { x: number; y: number; zoom: number } | null;
+
 /**
  * The canvas's imperative handle. The editor reaches the canvas only through
  * it: commands get it as `CommandContext.canvas`, the shell through a ref.
@@ -75,9 +96,10 @@ export interface WorkflowCanvasRef {
   fitView: (options?: FitViewOptions) => void;
   /**
    * Frame a workflow that is being opened into a tab, once the canvas shows
-   * its nodes measured; a saved camera of that tab does not apply.
+   * its nodes measured; a saved camera of that tab does not apply. `place`
+   * chooses the camera instead of fitting every node.
    */
-  frameWorkflow: (workflowId: string) => void;
+  frameWorkflow: (workflowId: string, place?: FramePlacement) => void;
   /** Select a node and frame it, keeping clear of the panels over the canvas. */
   focusNode: (nodeId: string) => void;
   setViewport: (viewport: { x: number; y: number; scale: number }) => void;

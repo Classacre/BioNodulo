@@ -155,7 +155,9 @@ export const PANELS: readonly PanelDescriptor[] = [
     commandId: 'rail.templates',
     defaultBinding: 'Mod+3',
     frame: 'dialog',
-    render: (host, frame) => <TemplatesPanel onClose={frame.close} onLoadTemplate={host.loadTemplate} />,
+    render: (host, frame) => (
+      <TemplatesPanel onClose={frame.close} onLoadTemplate={host.loadTemplate} objectInfo={host.objectInfo} />
+    ),
   },
   {
     // The environment manager and the runtime artifacts are state of the local

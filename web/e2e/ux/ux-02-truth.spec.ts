@@ -344,8 +344,6 @@ test.describe('the editor does not lie or jump', () => {
     ]);
     await context.addInitScript(() => {
       localStorage.setItem('bionodulo.settings', JSON.stringify({
-        'bionodulo.getting_started.dismissed': true,
-        'bionodulo.getting_started.show_on_startup': false,
         'bionodulo.collab.enabled': true,
       }));
       // A local session token: a JWT payload without expiry, checked against /auth/me below.
@@ -494,19 +492,15 @@ test.describe('the editor does not lie or jump', () => {
     editorHost.api({ '/object_info': smallCatalog });
     await editorHost.open();
     await page.keyboard.press('Control+K');
-    await page.getByRole('textbox', { name: 'Search commands' }).fill('Getting Started');
-    await page.getByRole('option', { name: /Open Getting Started/ }).first().click();
+    await page.getByRole('textbox', { name: 'Search commands' }).fill('Welcome');
+    await page.getByRole('option', { name: /Welcome/ }).first().click();
     const dialog = page.locator('.getting-started-modal');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
-    for (const tab of ['Welcome', 'Resources']) {
-      await dialog.getByRole('button', { name: tab, exact: true }).click();
-      const text = await dialog.innerText();
-      for (const lie of ['Double-click a node to configure', 'Ctrl+`', 'In-App Help', 'Hide on startup']) {
-        expect(text).not.toContain(lie);
-      }
+    const text = await dialog.innerText();
+    for (const lie of ['Double-click a node to configure', 'Ctrl+`', 'In-App Help', 'Hide on startup']) {
+      expect(text).not.toContain(lie);
     }
-    await dialog.getByRole('button', { name: 'Welcome', exact: true }).click();
     await expectTextNotClipped(dialog.getByRole('combobox', { name: 'Language' }));
     for (const item of await dialog.locator('li').all()) await expectInside(item, dialog);
     await look(page, PKG, 'welcome-dialog');

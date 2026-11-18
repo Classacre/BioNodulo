@@ -8,7 +8,6 @@ import { useTranslation } from 'react-i18next';
 import ErrorBoundary from '../../components/layout/ErrorBoundary';
 import ConsolePanelSlot from '../../components/layout/ConsolePanelSlot';
 import { Spinner } from '../../components/ui/Spinner';
-import { setSetting } from '../../settings/store';
 import { useRuns } from '../../state/runs';
 import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
 import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxIndexAtom, lightboxOpenAtom } from '../../state/lightboxAtoms';
@@ -106,9 +105,7 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
     }
     case 'gettingStarted': {
       const Modal = MODALS.gettingStarted.component;
-      // Closed once, it does not open by itself at the next start.
-      const dismiss = () => { setSetting('bionodulo.getting_started.dismissed', true); close(); };
-      return <Modal onClose={dismiss} onOpenRecent={shell.openRecent} />;
+      return <Modal onClose={close} onOpenRecent={shell.openRecent} />;
     }
     case 'shortcuts': {
       const Modal = MODALS.shortcuts.component;

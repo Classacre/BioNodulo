@@ -470,8 +470,6 @@ export const SETTINGS = [
   defineSetting({ key: 'bionodulo.showMinimap', type: 'boolean', default: true }),
   defineSetting({ key: 'bionodulo.linksHidden', type: 'boolean', default: false }),
   defineSetting({ key: 'bionodulo.collab.enabled', type: 'boolean', default: false }),
-  defineSetting({ key: 'bionodulo.getting_started.show_on_startup', type: 'boolean', default: true }),
-  defineSetting({ key: 'bionodulo.getting_started.dismissed', type: 'boolean', default: false }),
 ];
 
 /** One entry of the table, with its literal key and type. */
