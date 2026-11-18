@@ -2,6 +2,7 @@ import { startKeybindingService } from '../keybindingService';
 import { registerPaletteProvider } from '../paletteProviders';
 import { registerCommands, type Command } from '../registry';
 import { registerAppearanceCommands } from './appearance';
+import { CANVAS_COMMANDS } from './canvas';
 import { EDIT_COMMANDS } from './edit';
 import { PANEL_COMMANDS } from './panels';
 import { ADD_NODE_PROVIDER, RECENT_WORKFLOWS_PROVIDER } from './providers';
@@ -22,6 +23,7 @@ export const APP_COMMANDS: readonly Command[] = [
   ...VIEW_COMMANDS,
   ...PANEL_COMMANDS,
   ...TOOL_COMMANDS,
+  ...CANVAS_COMMANDS,
 ];
 
 /**

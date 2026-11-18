@@ -1,0 +1,241 @@
+// React Flow's nodes and edges for the level on screen, reconciled from the
+// workflow by identity. The node changes React Flow reports back (drags, helper
+// lines, nudges) are handled by useNodeChanges.
+import {
+  useCallback, useEffect, useMemo, useReducer, useRef, useState,
+  type Dispatch, type RefObject, type SetStateAction,
+} from 'react';
+import { applyEdgeChanges, type Edge as RFEdge, type EdgeChange, type Node as RFNode, type NodeChange } from '@xyflow/react';
+import { useTranslation } from 'react-i18next';
+import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
+import { boundaryEdgePort, isIOPanelNode, viewPrefix } from '../../../utils/subgraphView';
+import { NO_PORTS, ioPanelPorts, toGraphNode, type ConnectedPorts, type GraphNodeOptions, type NodeModel } from '../model/toGraphNode';
+import { edgeLookCache, toRfEdge, toRfNode } from '../model/rfElements';
+import type { CanvasSettings } from './useCanvasSettings';
+import { useNodeChanges, type HelperLineState } from './useNodeChanges';
+import type { SubgraphView } from './useSubgraphView';
+
+// What each React Flow node and edge was built from, keyed by its `data`
+// object: React Flow keeps that object when it copies a node or edge to set
+// its selection or measurement, so the reconcile can tell an untouched element
+// from one whose inputs changed.
+const nodeSources = new WeakMap<object, { wn: WorkflowNode; key: string; settings: object }>();
+const edgeSources = new WeakMap<object, { edge: WorkflowEdge; outType: string; settings: object }>();
+// The model of a workflow node depends on the node, the build options and
+// which of its own ports have an edge; an edit rebuilds only the nodes it touched.
+const modelCache = new WeakMap<WorkflowNode, { signature: string; options: object; model: NodeModel }>();
+
+/** The workflow node a React Flow node was last built from. */
+export function builtFrom(node: RFNode): WorkflowNode | undefined {
+  return nodeSources.get(node.data)?.wn;
+}
+
+interface RfGraphInput {
+  view: SubgraphView;
+  objectInfo: ObjectInfo;
+  settings: CanvasSettings;
+  missingDependencyNodeIds?: Set<string>;
+  snapToGrid: boolean;
+  workflowId?: string;
+  onPushHistory: () => void;
+}
+
+export interface RfGraph {
+  nodes: RFNode[];
+  edges: RFEdge[];
+  nodesRef: RefObject<RFNode[]>;
+  setNodes: Dispatch<SetStateAction<RFNode[]>>;
+  /** `${nodeId}:${handle}` to the data type of that output or input. */
+  outTypeByNodeOutput: ReadonlyMap<string, string>;
+  inTypeByNodeInput: ReadonlyMap<string, string>;
+  helperLines: HelperLineState;
+  onNodesChange: (changes: NodeChange[]) => void;
+  onEdgesChange: (changes: EdgeChange[]) => void;
+  onNodeDragStart: () => void;
+  onNodeDragStop: () => void;
+}
+
+export function useRfGraph({
+  view, objectInfo, settings, missingDependencyNodeIds, snapToGrid, workflowId, onPushHistory,
+}: RfGraphInput): RfGraph {
+  const { t, i18n } = useTranslation();
+  const tRef = useRef(t); tRef.current = t;
+  const language = i18n.language;
+  const { nodes: viewNodes, edges: viewEdges, path } = view;
+  const { defaultNodeShape, allParamInputs, edgeType, edgeAnimated, edgeWidth, edgeArrows } = settings;
+
+  // The connected input/output port keys once per edges change, so the node
+  // build is O(nodes) instead of scanning all edges per node. The per-node
+  // signature tells the reconcile whose ports an edge change touched.
+  const connected = useMemo(() => {
+    const inputs = new Set<string>();
+    const outputs = new Set<string>();
+    const portsByNode = new Map<string, string[]>();
+    const note = (nodeId: string, port: string) => {
+      const ports = portsByNode.get(nodeId);
+      if (ports) ports.push(port); else portsByNode.set(nodeId, [port]);
+    };
+    for (const e of viewEdges) {
+      inputs.add(`${e.to.node}:${e.to.input}`);
+      outputs.add(`${e.from.node}:${e.from.output}`);
+      note(e.to.node, `in:${e.to.input}`);
+      note(e.from.node, `out:${e.from.output}`);
+    }
+    const signatures = new Map<string, string>();
+    for (const [nodeId, ports] of portsByNode) signatures.set(nodeId, JSON.stringify(ports.sort()));
+    return { ports: { inputs, outputs } satisfies ConnectedPorts, signatures };
+  }, [viewEdges]);
+
+  // Inputs shared by every node of the reconcile. A new object means every
+  // node is rebuilt; the language is here so category labels and default
+  // group titles follow a language switch.
+  const fallbackTitle = t('canvas.nodeFallbackTitle');
+  const buildOptions = useMemo<GraphNodeOptions & { language: string }>(
+    () => ({ objectInfo, defaultShape: defaultNodeShape, allParamInputs, fallbackTitle, language }),
+    [objectInfo, defaultNodeShape, allParamInputs, fallbackTitle, language],
+  );
+
+  // Each tool node's model, and the port type maps derived from the same
+  // models, keyed on props (not node positions) so they do not churn during a drag.
+  const graphModel = useMemo(() => {
+    const models = new Map<string, NodeModel>();
+    const outTypeByNodeOutput = new Map<string, string>();
+    const inTypeByNodeInput = new Map<string, string>();
+    for (const wn of viewNodes) {
+      let ports = NO_PORTS;
+      if (isIOPanelNode(wn)) {
+        ports = ioPanelPorts(wn);
+      } else if (wn.type !== 'group') {
+        const signature = connected.signatures.get(wn.id) ?? '';
+        const cached = modelCache.get(wn);
+        let model = cached?.signature === signature && cached.options === buildOptions ? cached.model : null;
+        if (!model) {
+          model = toGraphNode(wn, connected.ports, buildOptions);
+          modelCache.set(wn, { signature, options: buildOptions, model });
+        }
+        models.set(wn.id, model);
+        ports = model.ports;
+      }
+      for (const [name, type] of ports.inputs) inTypeByNodeInput.set(`${wn.id}:${name}`, type);
+      for (const [name, type] of ports.outputs) outTypeByNodeOutput.set(`${wn.id}:${name}`, type);
+    }
+    return { models, outTypeByNodeOutput, inTypeByNodeInput };
+  }, [viewNodes, connected, buildOptions]);
+
+  const [rfNodes, setRfNodes] = useState<RFNode[]>([]);
+  const rfNodesRef = useRef(rfNodes); rfNodesRef.current = rfNodes;
+  const isDraggingRef = useRef(false);
+  // A reconcile skipped mid-drag is re-run on drag stop even when the drag
+  // moved nothing (and so emitted nothing that would re-run it).
+  const reconcileSkippedRef = useRef(false);
+  const [reconcileRequest, requestReconcile] = useReducer((n: number) => n + 1, 0);
+
+  // Reconcile React Flow node state from props. Skipped mid-drag so a parent
+  // re-render never stomps the in-flight drag position (React Flow owns
+  // positions during a drag; we commit them on drag stop).
+  //
+  // Structural sharing: a node whose inputs did not change keeps its previous
+  // React Flow object, so React Flow keeps its internal node and the memoized
+  // BioNode does not re-render. A rebuilt node carries React Flow's previous
+  // measurement: without it React Flow drops the handle bounds, hides the node
+  // and draws none of its edges until the DOM has been measured again.
+  //
+  // Grouping (native sub-flows): a group is a `type: 'group'` node; children
+  // reference it via `parentId`, and React Flow requires parents before children.
+  useEffect(() => {
+    if (isDraggingRef.current) {
+      reconcileSkippedRef.current = true;
+      return;
+    }
+    reconcileSkippedRef.current = false;
+    setRfNodes(prev => {
+      const prevById = new Map(prev.map(n => [n.id, n]));
+      const groupAbs = new Map<string, { x: number; y: number }>();
+      for (const wn of viewNodes) {
+        if (wn.type === 'group') groupAbs.set(wn.id, { x: wn.position[0], y: wn.position[1] });
+      }
+      const built: RFNode[] = viewNodes.map(wn => {
+        const parent = wn.parentId && groupAbs.has(wn.parentId) ? groupAbs.get(wn.parentId)! : null;
+        const missing = missingDependencyNodeIds?.has(wn.id) ?? false;
+        const key = JSON.stringify([missing, connected.signatures.get(wn.id) ?? '', parent && [parent.x, parent.y]]);
+        const previous = prevById.get(wn.id);
+        const source = previous && nodeSources.get(previous.data);
+        if (previous && source && source.wn === wn && source.key === key && source.settings === buildOptions) {
+          return previous;
+        }
+        const graph = graphModel.models.get(wn.id)?.graph ?? null;
+        const node = toRfNode(wn, graph, { parent, selected: previous?.selected ?? false, missing, t: tRef.current });
+        nodeSources.set(node.data, { wn, key, settings: buildOptions });
+        return previous?.measured ? { ...node, measured: previous.measured } : node;
+      });
+      // Parents (groups) must come before their children.
+      built.sort((a, b) => (a.type === 'group' ? 0 : 1) - (b.type === 'group' ? 0 : 1));
+      return built.length === prev.length && built.every((node, index) => node === prev[index]) ? prev : built;
+    });
+  }, [viewNodes, connected, buildOptions, graphModel, missingDependencyNodeIds, reconcileRequest]);
+
+  // Edges are local React Flow state (like nodes), reconciled from props but
+  // carrying their own `selected` flag — a controlled flow only surfaces edge
+  // select/remove via onEdgesChange, so a pure-derived array could never select
+  // (which would break elevateEdgesOnSelect and Delete on a selected edge).
+  const [rfEdges, setRfEdges] = useState<RFEdge[]>([]);
+  const edgePrefix = viewPrefix(path);
+  const edgeBuildSettings = useMemo(
+    () => ({ edgeType, edgeAnimated, edgeWidth, edgeArrows, prefix: edgePrefix }),
+    [edgeType, edgeAnimated, edgeWidth, edgeArrows, edgePrefix],
+  );
+  const edgeLooks = useMemo(() => edgeLookCache(edgeWidth, edgeArrows), [edgeWidth, edgeArrows]);
+  const { outTypeByNodeOutput } = graphModel;
+  useEffect(() => {
+    setRfEdges(prev => {
+      const prevById = new Map(prev.map(e => [e.id, e]));
+      const built = viewEdges.map(edge => {
+        const outType = outTypeByNodeOutput.get(`${edge.from.node}:${edge.from.output}`) || '';
+        const previous = prevById.get(edge.id);
+        const source = previous?.data && edgeSources.get(previous.data);
+        if (previous && source && source.edge === edge && source.outType === outType && source.settings === edgeBuildSettings) {
+          return previous;
+        }
+        const rfEdge = toRfEdge(edge, {
+          outType,
+          look: edgeLooks,
+          pathType: edgeType,
+          animated: edgeAnimated,
+          selected: previous?.selected ?? false,
+          // Derived boundary edges (IO panel <-> inner slot) are not draggable —
+          // they move by rewiring the port, and are deleted via select+Delete.
+          boundary: boundaryEdgePort(edge.id, edgeBuildSettings.prefix) !== null,
+        });
+        edgeSources.set(rfEdge.data!, { edge, outType, settings: edgeBuildSettings });
+        return rfEdge;
+      });
+      return built.length === prev.length && built.every((edge, index) => edge === prev[index]) ? prev : built;
+    });
+  }, [viewEdges, outTypeByNodeOutput, edgeBuildSettings, edgeLooks, edgeType, edgeAnimated]);
+
+  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
+    setRfEdges(prev => applyEdgeChanges(changes, prev));
+  }, []);
+
+  // A drag that moved nothing emits nothing, so a reconcile it held back is run now.
+  const onDragEndUnmoved = useCallback(() => {
+    if (reconcileSkippedRef.current) requestReconcile();
+  }, []);
+  const { helperLines, onNodesChange, onNodeDragStart, onNodeDragStop } = useNodeChanges({
+    view, workflowId, snapToGrid, setRfNodes, isDraggingRef, onDragEndUnmoved, onPushHistory,
+  });
+
+  return {
+    nodes: rfNodes,
+    edges: rfEdges,
+    nodesRef: rfNodesRef,
+    setNodes: setRfNodes,
+    outTypeByNodeOutput,
+    inTypeByNodeInput: graphModel.inTypeByNodeInput,
+    helperLines,
+    onNodesChange,
+    onEdgesChange,
+    onNodeDragStart,
+    onNodeDragStop,
+  };
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { connectionTypeWarning } from '../components/canvas/WorkflowCanvas';
+import { connectionTypeWarning } from '../components/canvas/model/connections';
 
 /**
  * Connections used to be refused silently: React Flow greyed the port out and

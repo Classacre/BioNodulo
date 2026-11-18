@@ -3,6 +3,7 @@
 // handle the editor uses to act on the canvas (WorkflowCanvasRef).
 import type { NodeMetadata, NodeStatus } from '../../types';
 import type { FitViewOptions } from '@xyflow/react';
+import type { BioNodeActions } from './bioNodeActions';
 
 export interface GraphNode {
   id: string;
@@ -33,6 +34,43 @@ export interface GraphNode {
   isSubgraph: boolean;
 }
 
+/** A point in flow (world) coordinates. */
+export interface FlowPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Everything the canvas can do to the workflow on screen. Nodes get the node
+ * actions through BioNodeActionsContext; the canvas menu commands reach all of
+ * them through `WorkflowCanvasRef.actions`, with the target the menu was
+ * opened on.
+ */
+export interface CanvasActions extends BioNodeActions {
+  openProperties: (nodeId: string) => void;
+  /** Open the node's comment thread (also to start one). */
+  openComments: (nodeId: string) => void;
+  /** Open the node's log beside it. */
+  openLogs: (nodeId: string) => void;
+  enterSubgraph: (nodeId: string) => void;
+  /** Dissolve a subgraph node back into its inner nodes. */
+  unpackSubgraph: (nodeId: string) => void;
+  /** Wrap the selected nodes in one subgraph node. */
+  convertSelectionToSubgraph: () => void;
+  /** Remove a link; a subgraph boundary link removes its port. */
+  removeEdge: (edgeId: string) => void;
+  /** Split a link with a reroute node at `at`. */
+  insertReroute: (edgeId: string, at: FlowPoint) => void;
+  addReroute: (at: FlowPoint) => void;
+  selectAll: () => void;
+  /** Download a PNG of the canvas as it is drawn. */
+  exportThumbnail: () => void;
+}
+
+/**
+ * The canvas's imperative handle. The editor reaches the canvas only through
+ * it: commands get it as `CommandContext.canvas`, the shell through a ref.
+ */
 export interface WorkflowCanvasRef {
   fitView: (options?: FitViewOptions) => void;
   /**
@@ -40,22 +78,26 @@ export interface WorkflowCanvasRef {
    * its nodes measured; a saved camera of that tab does not apply.
    */
   frameWorkflow: (workflowId: string) => void;
+  /** Select a node and frame it, keeping clear of the panels over the canvas. */
   focusNode: (nodeId: string) => void;
   setViewport: (viewport: { x: number; y: number; scale: number }) => void;
   getViewport: () => { x: number; y: number; scale: number };
   getSelectedNodeIds: () => string[];
   executeSelected: () => void;
-  /** Project a screen (client) coordinate to flow/world coordinates — native
-   *  React Flow projection, used e.g. by file-drop to place a node under the
-   *  cursor. */
-  screenToFlowPosition: (clientX: number, clientY: number) => { x: number; y: number };
+  /**
+   * Project a screen (client) point to flow coordinates, with React Flow's
+   * own projection: where a node dropped or created at the pointer goes.
+   */
+  screenToFlow: (point: { x: number; y: number }) => FlowPoint;
+  /** The flow rectangle the canvas shows, or null before it has a size. */
+  getViewportRect: () => { x: number; y: number; width: number; height: number } | null;
   /** Wrap the current selection in a native group node. */
   createGroupFromSelection: () => void;
   /** Dissolve every selected group, keeping its children. */
   ungroupSelection: () => void;
   /** Step out of the subgraph being viewed, one level. */
   exitSubgraph: () => void;
-  /** Topological auto-layout: lays out all nodes in horizontal columns based
-   *  on dependency depth. */
+  /** Lay out the top-level nodes left to right with dagre, then fit. */
   autoLayout: () => void;
+  actions: CanvasActions;
 }
