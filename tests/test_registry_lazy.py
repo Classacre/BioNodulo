@@ -13,6 +13,7 @@ import hashlib
 import importlib
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -1028,3 +1029,145 @@ def test_plain_sqlite_catalog_is_not_held_open(tmp_path: Path) -> None:
     replacement.write_bytes(plain.read_bytes())
     os.replace(replacement, plain)
     assert RegistryCatalog(plain).search()["total"] == 1
+
+
+def _expanded_file(expansion_dir: Path) -> Path:
+    (expanded,) = expansion_dir.glob("*.sqlite")
+    return expanded
+
+
+def test_expansion_is_on_disk_before_it_gets_its_name(
+    packed_catalog: tuple[Path, Path, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packed, _expansion_dir, records = packed_catalog
+    calls: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(registry_catalog.os, "fsync", lambda fd: calls.append("fsync") or real_fsync(fd))
+    monkeypatch.setattr(
+        registry_catalog.os, "replace", lambda source, target: calls.append("replace") or real_replace(source, target)
+    )
+
+    assert RegistryCatalog(packed).search()["total"] == len(records)
+
+    assert calls == ["fsync", "replace"]
+
+
+@pytest.mark.parametrize("keep", [0.5, 100, 0], ids=["half", "header-only", "empty"])
+def test_truncated_expansion_is_written_again_on_first_use(
+    packed_catalog: tuple[Path, Path, list[dict[str, Any]]], keep: float
+) -> None:
+    packed, expansion_dir, records = packed_catalog
+    RegistryCatalog(packed).search()
+    expanded = _expanded_file(expansion_dir)
+    whole = expanded.read_bytes()
+    _forget_expansion()
+    # What a crash shortly after the rename, or a cleaner, can leave behind.
+    expanded.write_bytes(whole[: int(len(whole) * keep) if keep < 1 else int(keep)])
+
+    assert RegistryCatalog(packed).search()["total"] == len(records)
+    assert expanded.read_bytes() == whole
+
+
+def _damage_schema_page(expanded: Path) -> None:
+    """Overwrite the schema on the first page; the header still names the full size."""
+    data = bytearray(expanded.read_bytes())
+    data[100:4096] = b"\xa5" * (4096 - 100)
+    expanded.write_bytes(bytes(data))
+
+
+def test_expansion_a_query_finds_damaged_is_rebuilt_once(
+    packed_catalog: tuple[Path, Path, list[dict[str, Any]]]
+) -> None:
+    packed, expansion_dir, records = packed_catalog
+    RegistryCatalog(packed).search()
+    expanded = _expanded_file(expansion_dir)
+    whole = expanded.read_bytes()
+    _forget_expansion()
+    _damage_schema_page(expanded)
+
+    node_id = generated_node_id(records[0]["biotoolsID"])
+    assert RegistryCatalog(packed).get(node_id)["node_id"] == node_id
+    assert expanded.read_bytes() == whole
+
+    # A second failure in the same process is reported as before.
+    _forget_expansion()
+    _damage_schema_page(expanded)
+    with pytest.raises(sqlite3.DatabaseError):
+        RegistryCatalog(packed).search()
+
+
+def test_damaged_expansion_held_open_elsewhere_is_replaced_by_a_private_copy(
+    packed_catalog: tuple[Path, Path, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packed, expansion_dir, records = packed_catalog
+    RegistryCatalog(packed).search()
+    expanded = _expanded_file(expansion_dir)
+    _forget_expansion()
+    _damage_schema_page(expanded)
+    damaged = expanded.read_bytes()
+    monkeypatch.setattr(registry_catalog, "_PRIVATE_EXPANSION_DIR", None)
+
+    real_unlink = Path.unlink
+
+    def unlink(path: Path, missing_ok: bool = False) -> None:
+        # On Windows another process holding the file open keeps it in place.
+        if path == expanded:
+            raise PermissionError("in use by another process")
+        real_unlink(path, missing_ok=missing_ok)
+
+    real_replace = os.replace
+
+    def replace(source: str | Path, target: str | Path) -> None:
+        if Path(target) == expanded:
+            raise PermissionError("in use by another process")
+        real_replace(source, target)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(registry_catalog.os, "replace", replace)
+
+    assert RegistryCatalog(packed).search()["total"] == len(records)
+
+    connection = registry_catalog._EXPANSION_CONNECTION
+    assert connection is not None
+    assert connection[0].parent == Path(registry_catalog._PRIVATE_EXPANSION_DIR.name)
+    assert expanded.read_bytes() == damaged
+    _forget_expansion()
+    registry_catalog._PRIVATE_EXPANSION_DIR.cleanup()
+
+
+@pytest.fixture
+def windows_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Pretend to run on Windows with ``tmp_path/profile`` as the user's profile."""
+    profile = tmp_path / "profile"
+    (profile / "AppData" / "Local").mkdir(parents=True)
+    monkeypatch.setattr(registry_catalog, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setenv("USERPROFILE", str(profile))
+    monkeypatch.setenv("LOCALAPPDATA", str(profile / "AppData" / "Local"))
+    monkeypatch.setattr(registry_catalog, "_PRIVATE_EXPANSION_DIR", None)
+    return profile
+
+
+def test_windows_cache_directory_outside_the_profile_is_not_shared(
+    windows_profile: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    data_drive = tmp_path / "data" / "cache"
+    data_drive.mkdir(parents=True)
+    monkeypatch.setenv("BIONODULO_CACHE_DIR", str(data_drive))
+
+    directory = registry_catalog._expansion_dir()
+
+    assert directory == Path(registry_catalog._PRIVATE_EXPANSION_DIR.name)
+    assert not directory.is_relative_to(data_drive)
+    registry_catalog._PRIVATE_EXPANSION_DIR.cleanup()
+
+
+@pytest.mark.parametrize("inside", ["cache", "AppData/Local/Temp"])
+def test_windows_cache_directory_inside_the_profile_is_shared(
+    windows_profile: Path, monkeypatch: pytest.MonkeyPatch, inside: str
+) -> None:
+    root = windows_profile / inside
+    root.mkdir(parents=True)
+    monkeypatch.setenv("BIONODULO_CACHE_DIR", str(root))
+
+    assert registry_catalog._expansion_dir() == root / "bionodulo-biotools"
+    assert registry_catalog._PRIVATE_EXPANSION_DIR is None
