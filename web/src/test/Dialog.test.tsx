@@ -216,3 +216,63 @@ describe('Dialog primitive', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('FullscreenOverlay', () => {
+  afterEach(() => cleanup());
+
+  it('is the dialog, closes on Escape and on its backdrop, and gives focus back', async () => {
+    const { FullscreenOverlay } = await import('../components/ui/FullscreenOverlay');
+    function Preview() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Open preview</button>
+          {open && (
+            <FullscreenOverlay label="plot.png" onClose={() => setOpen(false)}>
+              <button type="button">Save</button>
+            </FullscreenOverlay>
+          )}
+        </>
+      );
+    }
+    render(<Preview />);
+    const opener = screen.getByRole('button', { name: 'Open preview' });
+    opener.focus();
+    fireEvent.click(opener);
+    await flushTimers();
+    const overlay = screen.getByRole('dialog', { name: 'plot.png' });
+    expect(overlay).toHaveAttribute('aria-modal', 'true');
+    expect(overlay.parentElement).toBe(document.body);
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Save' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+
+    fireEvent.click(opener);
+    await flushTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('cycles Tab through fixed-position controls, which have no offsetParent', async () => {
+    const { FullscreenOverlay } = await import('../components/ui/FullscreenOverlay');
+    render(
+      <FullscreenOverlay label="plot.png" onClose={() => undefined}>
+        <button type="button">Close</button>
+        <button type="button">Save</button>
+      </FullscreenOverlay>,
+    );
+    const close = screen.getByRole('button', { name: 'Close' });
+    const save = screen.getByRole('button', { name: 'Save' });
+    // A position: fixed button: no offsetParent, but a box on screen.
+    Object.defineProperty(close, 'offsetParent', { configurable: true, get: () => null });
+    close.getClientRects = () => [{ width: 32, height: 32 }] as unknown as DOMRectList;
+    save.focus();
+
+    fireEvent.keyDown(save, { key: 'Tab' });
+    expect(close).toHaveFocus();
+  });
+});

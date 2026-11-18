@@ -84,9 +84,15 @@ const POPUP_SELECTOR = [
   '[data-overlay="true"]',
 ].join(',');
 
+// Rendered, so it can take focus. A fixed-position control (the close and
+// arrow buttons of a full-window preview) has no offsetParent, but it has a box.
+function isRendered(el: HTMLElement): boolean {
+  return el.offsetParent !== null || el.getClientRects().length > 0;
+}
+
 export function getFocusable(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-    .filter(el => !el.hasAttribute('inert') && el.offsetParent !== null);
+    .filter(el => !el.hasAttribute('inert') && isRendered(el));
 }
 
 export interface ModalLayer {
