@@ -10,7 +10,7 @@ import { ViewportPortal, useReactFlow } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import type { Comment } from '../../collab/types';
 import { markThreadRead, threadHasUnread } from '../../collab/commentReads';
-import { NODE_WIDTH } from './canvasModel';
+import { NODE_WIDTH } from '../../utils/nodeLayout';
 
 interface NodeCommentsProps {
   comments: Comment[];

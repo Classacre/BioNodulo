@@ -1,6 +1,10 @@
 import type { InputSpec, NodeMetadata } from '../types';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 
+// Node geometry shared by the canvas, snippet placement and workflow
+// thumbnails (scripts/relayout_templates.py mirrors these values).
+export const NODE_WIDTH = 220;
+export const NODE_NOTE_WIDTH = 260;
 export const NODE_HEADER_H = 32;
 export const NODE_PIN_H = 22;
 

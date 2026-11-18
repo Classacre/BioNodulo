@@ -22,8 +22,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = REPO_ROOT / "templates"
 
-# Sync with web/src/components/canvas/WorkflowCanvas.tsx constants so the
-# laid-out positions render cleanly in the browser canvas.
+# Sync with the node geometry in web/src/utils/nodeLayout.ts so the laid-out
+# positions render cleanly in the browser canvas.
 NODE_WIDTH = 220
 NODE_HEADER_H = 32
 NODE_PIN_H = 22
@@ -406,7 +406,7 @@ _CATEGORY_COLORS = {
 }
 
 # Lowercase substring rules — mirror COLOR_KEYWORD_RULES in
-# web/src/components/canvas/WorkflowCanvas.tsx. Order matters: first match
+# web/src/utils/nodeColor.ts. Order matters: first match
 # wins, so specific keywords come before generic ones.
 _KEYWORD_RULES: list[tuple[str, str]] = [
     ("input", "#0d9488"),

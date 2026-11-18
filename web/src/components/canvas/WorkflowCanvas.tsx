@@ -52,11 +52,11 @@ import { typesCompatible } from '../../utils/typeCompat';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { resolveNodeOutputs } from '../../utils/nodeOutputs';
 import { connectedImplicitPorts } from '../../utils/canvasImplicitPorts';
+import type { GraphNode, WorkflowCanvasRef } from './canvasModel';
+import { nodeColor } from '../../utils/nodeColor';
 import {
-  NODE_WIDTH, NODE_NOTE_WIDTH, nodeColor,
-  type GraphNode, type WorkflowCanvasRef,
-} from './canvasModel';
-import { NODE_HEADER_H, isInteractiveWidgetSpec, isInlineFileValueSpec, getPromotableParamKeys } from '../../utils/nodeLayout';
+  NODE_WIDTH, NODE_NOTE_WIDTH, NODE_HEADER_H, isInteractiveWidgetSpec, isInlineFileValueSpec, getPromotableParamKeys,
+} from '../../utils/nodeLayout';
 import { dagreLayout } from '../../utils/dagreLayout';
 import { setSetting, useSetting } from '../../settings/store';
 import { useCommand } from '../../commands/useCommand';
