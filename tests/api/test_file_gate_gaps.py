@@ -1,21 +1,19 @@
-"""Directory inputs, directory copies, install-git targets and the settings-file
-check refuse what the single-file gate refuses, and still serve ordinary data."""
+"""Directory inputs and the settings-file check refuse what the single-file
+gate refuses, and still serve ordinary data."""
 
 from __future__ import annotations
 
 import io
 import os
-import subprocess
 import tarfile
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from bionodulo.core.paths import holds_workspace_secret_file, is_sensitive_workspace_path, safe_run_dir
+from bionodulo.core.paths import is_sensitive_workspace_path, safe_run_dir
 
 # Project directory -> the non-hidden protected entry inside it, which the
 # refusal names.
@@ -135,68 +133,11 @@ def test_cloud_directory_info_caps_the_list_of_excluded_entries(
     ]
 
 
-def test_directory_copy_keeps_hidden_entries_and_their_protection(
-    workspace_client: tuple[TestClient, Path],
-) -> None:
-    client, workspace = workspace_client
-
-    response = client.post(
-        "/api/workspace/file-operation",
-        json={"operation": "copy", "source": "proj-env", "target": "copied"},
-    )
-
-    assert response.status_code == 200
-    assert (workspace / "copied" / ".env").read_text(encoding="utf-8") == "TOKEN=secret\n"
-    assert (workspace / "copied" / ".git" / "config").is_file()
-    for path in ("copied/.env", "copied/.git/config"):
-        assert client.get("/api/workspace/file", params={"path": path}).status_code == 403
-        assert client.get("/api/workspace/download", params={"path": path}).status_code == 403
-    assert client.get("/api/workspace/file", params={"path": "copied/reads.fq"}).status_code == 200
-
-
-@pytest.mark.parametrize("operation", ["copy", "move"])
-def test_directory_copy_and_move_refuse_a_directory_holding_the_settings_file(
-    workspace_client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, operation: str,
-) -> None:
-    client, workspace = workspace_client
-    conf = workspace / "conf"
-    conf.mkdir()
-    (conf / "ui.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(client.app.state.settings, "settings_file", conf / "ui.json")
-
-    response = client.post(
-        "/api/workspace/file-operation",
-        json={"operation": operation, "source": "conf", "target": "copied"},
-    )
-
-    assert response.status_code == 403
-    assert response.json()["detail"] == "This directory contains the BioNodulo settings or config file"
-    assert not (workspace / "copied").exists()
-    assert (conf / "ui.json").is_file()
-
-
-def test_directory_move_keeps_protected_files_protected(workspace_client: tuple[TestClient, Path]) -> None:
-    client, workspace = workspace_client
-    response = client.post(
-        "/api/workspace/file-operation",
-        json={"operation": "move", "source": "proj-env", "target": "moved"},
-    )
-
-    assert response.status_code == 200
-    assert (workspace / "moved" / ".git" / "config").is_file()
-    assert client.get("/api/workspace/file", params={"path": "moved/.git/config"}).status_code == 403
-    assert client.get("/api/workspace/file", params={"path": "moved/.env"}).status_code == 403
-
-
-def test_clean_directory_is_measured_archived_and_copied(workspace_client: tuple[TestClient, Path]) -> None:
-    client, workspace = workspace_client
+def test_clean_directory_is_measured_and_archived(workspace_client: tuple[TestClient, Path]) -> None:
+    client, _workspace = workspace_client
 
     info = client.post("/api/workspace/cloud-directory-info", json={"path": "clean"})
     archive = client.post("/api/workspace/cloud-directory-archive", json={"path": "clean"})
-    copy = client.post(
-        "/api/workspace/file-operation",
-        json={"operation": "copy", "source": "clean", "target": "clean-copy"},
-    )
 
     assert info.status_code == 200
     assert info.json()["entries"] == 5
@@ -204,8 +145,6 @@ def test_clean_directory_is_measured_archived_and_copied(workspace_client: tuple
     assert info.json()["excluded_paths"] == []
     assert archive.status_code == 200
     assert archive.json()["entries"] == 5
-    assert copy.status_code == 200
-    assert (workspace / "clean-copy" / "nested" / "ref.fa").read_text(encoding="utf-8") == ">r\nACGT\n"
     discarded = client.post(
         "/api/workspace/cloud-directory-archive/discard", json={"archive_id": archive.json()["archive_id"]},
     )
@@ -220,70 +159,6 @@ def test_clean_directory_archive_holds_exactly_the_directory(workspace_client: t
     assert _archive_names(response.json()["archive_id"]) == [
         "nested", "keys.txt", "nested/ref.fa", "notes.env.md", "reads.fq",
     ]
-
-
-# ---------------------------------------------------------------------------
-# install-git target directory
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"url": "https://git.example/a/C:evil.git"},
-        {"url": "https://git.example/a/.git"},
-        {"url": "https://git.example/"},
-        {"url": "https://git.example/a/repo.git", "directory": "nested/dir"},
-        {"url": "https://git.example/a/repo.git", "directory": ".git"},
-    ],
-)
-def test_install_git_refuses_an_unsafe_target_before_running_git(
-    workspace_client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, body: dict[str, str],
-) -> None:
-    from bionodulo.api import routes
-
-    client, workspace = workspace_client
-    calls: list[Any] = []
-    monkeypatch.setattr(routes.subprocess, "run", lambda *a, **k: calls.append(a))
-
-    response = client.post("/api/manager/install-git", json=body)
-
-    assert response.status_code == 400
-    assert calls == []
-    assert [path.name for path in (workspace / "custom_nodes").iterdir()] == []
-
-
-@pytest.mark.parametrize(
-    ("body", "expected"),
-    [
-        ({"url": "https://github.com/org/my-nodes.git"}, "my-nodes"),
-        ({"url": "git@github.com:org/other_nodes.git"}, "other_nodes"),
-        ({"url": "https://github.com/org/repo.git", "directory": "chosen"}, "chosen"),
-    ],
-)
-def test_install_git_clones_into_a_child_of_custom_nodes(
-    workspace_client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch,
-    body: dict[str, str], expected: str,
-) -> None:
-    from bionodulo.api import routes
-
-    client, workspace = workspace_client
-    commands: list[list[str]] = []
-
-    def fake_run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-        commands.append(command)
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    monkeypatch.setattr(routes.subprocess, "run", fake_run)
-
-    response = client.post("/api/manager/install-git", json=body)
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "installed", "directory": expected}
-    assert commands == [[
-        "git", "clone", "--depth", "1", "--branch", "main", "--", body["url"],
-        str((workspace / "custom_nodes" / expected).resolve()),
-    ]]
 
 
 # ---------------------------------------------------------------------------
@@ -326,17 +201,6 @@ def test_hard_link_to_the_settings_file_is_sensitive(tmp_path: Path) -> None:
 
     assert is_sensitive_workspace_path(alias, settings)
     assert not is_sensitive_workspace_path(ordinary, settings)
-
-
-def test_directory_holding_the_settings_file_is_found_in_any_letter_case(tmp_path: Path) -> None:
-    secret = tmp_path / "Conf" / "ui.json"
-    secret.parent.mkdir()
-    secret.write_text("{}", encoding="utf-8")
-    settings = SimpleNamespace(project_root=tmp_path, settings_file=secret)
-
-    assert holds_workspace_secret_file(tmp_path / "Conf", settings)
-    assert holds_workspace_secret_file(tmp_path / "conf", settings)
-    assert not holds_workspace_secret_file(tmp_path / "data", settings)
 
 
 # ---------------------------------------------------------------------------

@@ -19,36 +19,50 @@ def _editor_env(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     monkeypatch.setenv("BIONODULO_PROXY_SECRET", _PROXY_SECRET)
 
 
-def test_editor_serves_only_packaged_template_data_for_cloud_staging(
+def test_editor_never_serves_workspace_downloads(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     from server import create_app
 
     _editor_env(monkeypatch, tmp_path)
-    # Deliberately a packaged local file. This route exists to serve bundled
-    # data and to reject traversal; template *inputs* moved to public URLs, but
-    # that is a separate concern from what this endpoint may serve.
+    (tmp_path / "private.txt").write_text("private tenant content", encoding="utf-8")
+    # The hosted editor stages template inputs from public URLs; the shared
+    # process serves no file, packaged fixture or tenant scratch alike.
+    with TestClient(create_app(), headers=_HEADERS) as client:
+        for path in ("templates/data/smoke/paired_R1.fastq", "private.txt"):
+            for method in ("GET", "HEAD"):
+                response = client.request(method, "/api/workspace/download", params={"path": path})
+                assert response.status_code == 403, (method, path)
+
+
+def test_local_download_falls_back_to_packaged_template_data(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    monkeypatch.delenv("BIONODULO_EDITOR_MODE", raising=False)
     path = "templates/data/smoke/paired_R1.fastq"
     with TestClient(create_app()) as client:
-        response = client.get(
-            "/api/workspace/download", params={"path": path}, headers=_HEADERS
-        )
-        head = client.head(
-            "/api/workspace/download", params={"path": path}, headers=_HEADERS
-        )
+        response = client.get("/api/workspace/download", params={"path": path})
+        head = client.head("/api/workspace/download", params={"path": path})
         traversal = client.get(
-            "/api/workspace/download",
-            params={"path": "templates/data/../../pyproject.toml"},
-            headers=_HEADERS,
+            "/api/workspace/download", params={"path": "templates/data/../../pyproject.toml"},
         )
+        shadow = tmp_path / path
+        shadow.parent.mkdir(parents=True)
+        shadow.write_text("workspace copy", encoding="utf-8")
+        shadowed = client.get("/api/workspace/download", params={"path": path})
 
     assert response.status_code == 200
     assert response.content.startswith(b"@")
     assert head.status_code == 200
     assert int(head.headers["content-length"]) == len(response.content)
-    assert int(head.headers["x-bionodulo-file-size"]) == len(response.content)
     assert traversal.status_code == 400
+    # A workspace file of the same name is the user's own input and wins.
+    assert shadowed.content == b"workspace copy"
 
 
 def test_cloud_relay_accepts_production_r2_without_widening_ssrf_allowlist() -> None:
@@ -57,28 +71,6 @@ def test_cloud_relay_accepts_production_r2_without_widening_ssrf_allowlist() -> 
     _validate_s3_url(f"https://{_R2_HOST}/uploads/example")
     with pytest.raises(HTTPException):
         _validate_s3_url(f"https://{_R2_HOST}.example.com/uploads/example")
-
-
-def test_editor_download_never_reads_private_or_shadowed_workspace_files(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-) -> None:
-    from server import create_app
-
-    _editor_env(monkeypatch, tmp_path)
-    (tmp_path / "private.txt").write_text("private tenant content", encoding="utf-8")
-    path = "templates/data/smoke/paired_R1.fastq"
-    shadow = tmp_path / path
-    shadow.parent.mkdir(parents=True)
-    shadow.write_text("private shadow content", encoding="utf-8")
-
-    with TestClient(create_app(), headers=_HEADERS) as client:
-        for method in ("GET", "HEAD"):
-            assert client.request(method, "/api/workspace/download", params={"path": "private.txt"}).status_code == 403
-        response = client.get("/api/workspace/download", params={"path": path})
-
-    assert response.status_code == 200
-    assert response.content.startswith(b"@")
-    assert b"private shadow" not in response.content
 
 
 def test_cloud_upload_blocked_in_editor_mode_and_relays_in_full_mode(

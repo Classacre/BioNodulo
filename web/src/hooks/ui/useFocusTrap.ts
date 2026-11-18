@@ -1,28 +1,15 @@
-import { useEffect, useRef, type RefObject } from 'react';
-
-const FOCUSABLE_SELECTOR = [
-  'a[href]:not([tabindex="-1"])',
-  'button:not([disabled]):not([tabindex="-1"])',
-  'input:not([disabled]):not([type="hidden"]):not([tabindex="-1"])',
-  'select:not([disabled]):not([tabindex="-1"])',
-  'textarea:not([disabled]):not([tabindex="-1"])',
-  '[tabindex]:not([tabindex="-1"])',
-  '[contenteditable="true"]:not([tabindex="-1"])',
-].join(',');
-
-function getFocusable(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-    .filter(el => !el.hasAttribute('inert') && el.offsetParent !== null);
-}
+import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { closeModalLayer, focusModalLayer, openModalLayer } from '../../state/dialogStack';
 
 /**
- * Trap keyboard focus inside `containerRef` while `active` is true. On
- * activation, focus moves into the container (first focusable element, or the
- * container itself) unless the dialog already placed it inside, e.g. on its
- * search field or primary button. When the user reaches the end with Tab — or the start
- * with Shift+Tab — focus wraps to the other end. When the trap is released
- * (active flips to false or the component unmounts), focus is restored to
- * whichever element had it before.
+ * Make `containerRef` the top modal layer while `active` is true (see
+ * state/dialogStack): Escape calls `onEscape` wherever focus is, Tab and
+ * Shift+Tab wrap inside the container, and focus that strays behind it is
+ * brought back. On activation, focus moves into the container (first
+ * focusable element, or the container itself) unless the dialog already placed
+ * it inside, e.g. on its search field or primary button. When the trap is
+ * released (active flips to false or the component unmounts), focus is
+ * restored to whichever element had it before.
  */
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
@@ -34,66 +21,41 @@ export function useFocusTrap(
   // restores focus to whatever was focused before the dialog opened, which
   // used to steal focus from the dialog's inputs on every keystroke.
   const escapeRef = useRef(onEscape);
-  useEffect(() => {
+  useLayoutEffect(() => {
     escapeRef.current = onEscape;
   }, [onEscape]);
 
-  useEffect(() => {
-    if (!active) return;
+  // What had focus when the trap became active. Kept until it is released:
+  // React may run the effect again while the dialog stays open (StrictMode
+  // does in development), and by then focus has passed through the layer
+  // below, which is not where it should return.
+  const returnFocusRef = useRef<HTMLElement | null | undefined>(undefined);
+
+  // A layout effect registers the layer in the same commit that mounts the
+  // dialog, before the browser can paint it: a key pressed the moment the
+  // dialog appears (a lazily loaded one, opened from a menu) already reaches it.
+  useLayoutEffect(() => {
+    if (!active) {
+      returnFocusRef.current = undefined;
+      return;
+    }
     const container = containerRef.current;
     if (!container) return;
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (returnFocusRef.current === undefined) {
+      const focused = document.activeElement;
+      returnFocusRef.current = focused instanceof HTMLElement && !container.contains(focused) ? focused : null;
+    }
+    const returnFocusTo = returnFocusRef.current;
+    const layer = openModalLayer(container, () => escapeRef.current);
 
-    // Defer focus assignment so the modal has had a chance to mount fully.
+    // Deferred so the dialog's own effects can place focus inside first.
     const initialTimer = window.setTimeout(() => {
-      if (container.contains(document.activeElement)) return;
-      const focusable = getFocusable(container);
-      const target = focusable[0] ?? container;
-      if (target instanceof HTMLElement) {
-        if (!container.hasAttribute('tabindex') && target === container) {
-          container.setAttribute('tabindex', '-1');
-        }
-        target.focus({ preventScroll: false });
-      }
+      if (!container.contains(document.activeElement)) focusModalLayer(layer);
     }, 0);
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && escapeRef.current) {
-        event.stopPropagation();
-        event.preventDefault();
-        escapeRef.current();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const focusable = getFocusable(container);
-      if (focusable.length === 0) {
-        event.preventDefault();
-        container.focus();
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey) {
-        if (active === first || !container.contains(active)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else {
-        if (active === last || !container.contains(active)) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    container.addEventListener('keydown', onKeyDown);
     return () => {
       window.clearTimeout(initialTimer);
-      container.removeEventListener('keydown', onKeyDown);
-      if (previouslyFocused && document.body.contains(previouslyFocused)) {
-        previouslyFocused.focus({ preventScroll: true });
-      }
+      closeModalLayer(layer, returnFocusTo);
     };
   }, [active, containerRef]);
 }

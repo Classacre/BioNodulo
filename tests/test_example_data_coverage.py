@@ -1,10 +1,9 @@
 """Guarantee every example-data path referenced by a template is fetchable.
 
 Templates reference `examples/data/<category>/<file-or-dir>` paths that the input
-node materialises on demand from EXAMPLE_DATA_MANIFEST (download URL — or, for
-two spatial CSVs with no public source, a generator). This test fails if a
-template references example data with no manifest coverage, and asserts the
-"real URLs, not synthetic" contract: only the two spatial CSVs may be generators.
+node materialises on demand from EXAMPLE_DATA_MANIFEST by downloading each entry's
+public URL. This test fails if a template references example data with no manifest
+coverage, or if an entry is not fetched over HTTP(S).
 """
 
 from __future__ import annotations
@@ -47,9 +46,7 @@ def test_every_template_example_path_is_in_manifest() -> None:
 
 
 def test_manifest_is_all_real_urls_no_synthetic() -> None:
-    # Every example-data entry must be a real public URL — zero synthetic generators.
     for d in EXAMPLE_DATA_MANIFEST:
-        assert d.generator is None, f"{d.category}/{d.filename} uses a synthetic generator"
         assert d.url and d.url.startswith(("http://", "https://")), f"{d.category}/{d.filename} has no URL"
 
 

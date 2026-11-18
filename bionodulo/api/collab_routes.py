@@ -2,10 +2,9 @@
 
 Provides routes for:
 - Workflow versions (save, list, restore, diff, delete)
-- Audit logging (query, export CSV, summary)
-- Template gallery (list, create, fork, delete)
+- Audit logging (query, export CSV)
 
-All endpoints (except public template listing) require JWT authentication.
+All endpoints require JWT authentication.
 """
 
 from __future__ import annotations
@@ -20,11 +19,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from bionodulo.api.app_state import app_state
 from bionodulo.api.collab_dependencies import require_workflow_role
-from bionodulo.api.gates import is_tunnel_request
-from bionodulo.api.schemas import (
-    CreateTemplateRequest,
-    CreateVersionRequest,
-)
+from bionodulo.api.schemas import CreateVersionRequest
 from bionodulo.collab.audit import AuditLogger
 from bionodulo.collab.auth import validate_token
 from bionodulo.collab.doc_store import extract_flat_snapshot, get_or_create_doc_async, load_doc_from_db_async
@@ -78,11 +73,6 @@ def _get_collab_store(request: Request) -> Any:
 def _get_audit_logger(request: Request) -> AuditLogger:
     """Get or create the AuditLogger instance."""
     return app_state(request).audit_logger
-
-
-def _get_template_manager(request: Request) -> Any:
-    """Get or create the TemplateManager instance."""
-    return app_state(request).template_manager
 
 
 # ---------------------------------------------------------------------------
@@ -331,135 +321,4 @@ async def export_audit_csv(
         content=csv_data,
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="audit_{workflow_id}.csv"'},
-    )
-
-
-@collab_api_router.get("/workflows/{workflow_id}/audit/summary")
-async def audit_summary(
-    workflow_id: str,
-    request: Request,
-    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
-) -> dict[str, Any]:
-    """Get audit summary statistics."""
-    caller_id = token_payload.get("sub", "")
-    require_workflow_role(request, workflow_id, caller_id, "read")
-
-    audit_logger = _get_audit_logger(request)
-    return await audit_logger.get_summary(workflow_id)
-
-
-# ============================================================================
-# Templates
-# ============================================================================
-
-
-@collab_api_router.get("/templates")
-async def list_templates(
-    request: Request,
-    search: str | None = None,
-    tags: str | None = None,
-    limit: int = 50,
-) -> dict[str, Any]:
-    """List public templates. No auth required."""
-    manager = _get_template_manager(request)
-    templates = await manager.list_public(search=search, tags=tags, limit=limit)
-    return {"templates": [t.to_dict() for t in templates], "count": len(templates)}
-
-
-@collab_api_router.post("/templates", status_code=201)
-async def create_template(
-    body: CreateTemplateRequest,
-    request: Request,
-    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
-) -> dict[str, Any]:
-    """Save a workflow as a template."""
-    user_id = token_payload.get("sub", "")
-    require_workflow_role(request, body.workflow_id, user_id, "write")
-
-    manager = _get_template_manager(request)
-    template_id = await manager.create(
-        workflow_id=body.workflow_id,
-        user_id=user_id,
-        title=body.title,
-        description=body.description,
-        tags=body.tags,
-        doc=None,
-        is_public=body.is_public,
-    )
-
-    await _get_audit_logger(request).log(
-        workflow_id=body.workflow_id,
-        user_id=user_id,
-        user_name=token_payload.get("name", ""),
-        action="template_create",
-        target_type="workflow",
-        target_id=body.workflow_id,
-        payload={"template_id": template_id, "title": body.title, "is_public": body.is_public},
-    )
-
-    return {"template_id": template_id, "status": "created"}
-
-
-@collab_api_router.post("/templates/{template_id}/fork", status_code=201)
-async def fork_template(
-    template_id: str,
-    request: Request,
-    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
-) -> dict[str, Any]:
-    """Fork a template into a new workflow."""
-    if is_tunnel_request(request):
-        # Forking writes a new room document on the host; guests only join rooms.
-        raise HTTPException(status_code=403, detail="Only the host can fork templates")
-    manager = _get_template_manager(request)
-
-    user_id = token_payload.get("sub", "")
-    new_workflow_id = await manager.fork(template_id, user_id)
-    if new_workflow_id is None:
-        raise HTTPException(status_code=404, detail="Template not found")
-
-    await _get_audit_logger(request).log(
-        workflow_id=new_workflow_id,
-        user_id=user_id,
-        user_name=token_payload.get("name", ""),
-        action="template_fork",
-        target_type="workflow",
-        target_id=new_workflow_id,
-        payload={"template_id": template_id},
-    )
-
-    return {
-        "workflow_id": new_workflow_id,
-        "template_id": template_id,
-        "status": "forked",
-    }
-
-
-@collab_api_router.delete("/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
-async def delete_template(
-    template_id: str,
-    request: Request,
-    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
-) -> None:
-    """Delete a template (only by creator)."""
-    manager = _get_template_manager(request)
-
-    user_id = token_payload.get("sub", "")
-    template = await manager.get(template_id)
-    if template is None:
-        raise HTTPException(status_code=404, detail="Template not found")
-
-    if template.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Only the creator can delete this template")
-
-    success = await manager.delete(template_id, user_id)
-    if not success:
-        raise HTTPException(status_code=500, detail="Failed to delete template")
-
-    await _get_audit_logger(request).log(
-        workflow_id="",
-        user_id=user_id,
-        user_name=token_payload.get("name", ""),
-        action="template_delete",
-        target_type="workflow",
-        target_id=template_id,
     )

@@ -16,16 +16,13 @@ _READ_METHODS = frozenset({"GET", "HEAD"})
 # here; a denylist left newly added workspace, settings and collaboration routes
 # able to expose or mutate another caller's state. Keep methods explicit too.
 EDITOR_GET_PATHS = frozenset({
-    "/", "/api/health", "/api/config", "/api/i18n", "/api/host_status", "/api/ai/skills",
+    "/", "/api/health", "/api/config", "/api/ai/skills",
     "/api/registry/nodes",  # Read-only generated definitions from the packaged snapshot.
-    "/api/workspace/download",  # Route enforces packaged fixtures only in editor mode.
 })
-EDITOR_GET_PREFIXES = (
-    "/assets", "/api/object_info", "/api/workflow_templates", "/api/docs", "/api/examples/workflows",
-)
+EDITOR_GET_PREFIXES = ("/assets", "/api/object_info", "/api/workflow_templates")
 EDITOR_POST_PATHS = frozenset({
-    "/api/workflow/validate", "/api/workflow/import", "/api/workflow/export", "/api/workflow/extract",
-    "/api/manager/diagnose", "/api/manager/resolve", "/api/ai/chat", "/api/ai/chat/stream",
+    "/api/workflow/validate", "/api/workflow/import", "/api/workflow/export",
+    "/api/manager/diagnose", "/api/manager/resolve", "/api/ai/chat/stream",
 })
 
 

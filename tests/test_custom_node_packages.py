@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.manager.custom_nodes import list_installed_packages, load_package_manifest, registry_entries
+from bionodulo.manager.custom_nodes import load_package_manifest
 from bionodulo.manager.resolver import resolve_workflow
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
@@ -54,103 +54,6 @@ name = "missing-version"
 
     with pytest.raises(ValueError, match="version"):
         load_package_manifest(tmp_path)
-
-
-def test_list_installed_packages_includes_manifest_and_legacy_entries(tmp_path: Path) -> None:
-    manifest_pkg = tmp_path / "manifest_pkg"
-    manifest_pkg.mkdir()
-    (manifest_pkg / "bionodulo.toml").write_text(
-        """
-[package]
-name = "manifest-pkg"
-version = "1.2.0"
-entrypoints = ["nodes"]
-""".strip(),
-        encoding="utf-8",
-    )
-    legacy_pkg = tmp_path / "legacy_pkg"
-    legacy_pkg.mkdir()
-    (legacy_pkg / "__init__.py").write_text("", encoding="utf-8")
-    single_file = tmp_path / "single_file.py"
-    single_file.write_text("NODE_CLASS_MAPPINGS = {}\n", encoding="utf-8")
-
-    packages = list_installed_packages(tmp_path)
-
-    assert [pkg["name"] for pkg in packages] == ["legacy_pkg", "manifest-pkg", "single_file"]
-    assert packages[0] | {"manifest_path": ""} == {
-        "name": "legacy_pkg",
-        "version": "",
-        "description": "",
-        "repository": "",
-        "entrypoints": [],
-        "requirements": [],
-        "directory": "legacy_pkg",
-        "manifest_path": "",
-        "manifest_present": False,
-        "valid": True,
-        "errors": [],
-    }
-    assert packages[1]["version"] == "1.2.0"
-    assert packages[1]["entrypoints"] == ["nodes"]
-    assert packages[1]["manifest_present"] is True
-    assert packages[2]["directory"] == "single_file.py"
-
-
-def test_list_installed_packages_reports_invalid_manifest_without_hiding_valid_packages(tmp_path: Path) -> None:
-    invalid_pkg = tmp_path / "broken_pkg"
-    invalid_pkg.mkdir()
-    (invalid_pkg / "bionodulo.toml").write_text(
-        """
-[package]
-name = "broken-pkg"
-entrypoints = ["nodes"
-""".strip(),
-        encoding="utf-8",
-    )
-    valid_pkg = tmp_path / "valid_pkg"
-    valid_pkg.mkdir()
-    (valid_pkg / "bionodulo.toml").write_text(
-        """
-[package]
-name = "valid-pkg"
-version = "1.0.0"
-""".strip(),
-        encoding="utf-8",
-    )
-
-    packages = list_installed_packages(tmp_path)
-
-    assert [pkg["name"] for pkg in packages] == ["broken_pkg", "valid-pkg"]
-    assert packages[0]["directory"] == "broken_pkg"
-    assert packages[0]["manifest_path"] == str(invalid_pkg / "bionodulo.toml")
-    assert packages[0]["manifest_present"] is True
-    assert packages[0]["valid"] is False
-    assert packages[0]["errors"]
-    assert packages[1]["valid"] is True
-
-
-def test_registry_entries_marks_installed_packages_by_repository(tmp_path: Path) -> None:
-    installed_dir = tmp_path / "community_nodes"
-    installed_dir.mkdir()
-    (installed_dir / "bionodulo.toml").write_text(
-        """
-[package]
-name = "community-nodes"
-version = "0.1.0"
-repository = "https://github.com/bionodulo/community-nodes.git"
-""".strip(),
-        encoding="utf-8",
-    )
-
-    entries = registry_entries(tmp_path)
-
-    community = entries["bionodulo-community"]
-    assert community["installed"] is True
-    assert community["installed_package"]["name"] == "community-nodes"
-    assert community["install_status"] == "installed"
-    assert community["verified"] is True
-    assert community["compatibility"]["manifest_required"] is True
-    assert entries["bioconda-nodes"]["installed"] is False
 
 
 def test_node_registry_loads_manifest_declared_entrypoint_modules(tmp_path: Path) -> None:

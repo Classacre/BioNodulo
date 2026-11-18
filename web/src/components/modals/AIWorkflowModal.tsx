@@ -425,7 +425,9 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   }, []);
 
   // Esc leaves pop-out mode (back to the drawer). Skill-dropdown Escape and
-  // session-rename Escape handle themselves first.
+  // session-rename Escape handle themselves first. Listening on the window
+  // lets a dialog opened over the window take its Escape first: the dialog
+  // stack stops a press that closed a dialog at the document.
   useEffect(() => {
     if (!isPoppedOut || presentationHidden) return;
     function handleKey(e: KeyboardEvent) {
@@ -433,8 +435,8 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
       if (renamingId !== null || skillQuery !== null) return;
       setIsPoppedOut(false);
     }
-    document.addEventListener('keydown', handleKey);
-    return () => document.removeEventListener('keydown', handleKey);
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
   }, [isPoppedOut, renamingId, skillQuery, presentationHidden]);
 
   // Close menu on outside click

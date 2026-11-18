@@ -2,7 +2,8 @@
 
 Covers: the node catalogue keeps each node's declared input order,
 /api/system_stats never sleeps on the event loop, /api/host_status reuses a
-cached diagnosis, and the hashed frontend assets are served as immutable.
+cached diagnosis, the hashed frontend assets are served as immutable, and
+an API path no route serves answers 404 whatever the method.
 """
 from __future__ import annotations
 
@@ -232,3 +233,22 @@ def test_index_html_is_always_revalidated(built_frontend: Path) -> None:
         assert response.status_code == 200
         assert "index-abc123.js" in response.text
         assert response.headers["cache-control"] == "no-cache"
+
+
+def test_api_paths_without_a_route_answer_404_for_every_method(built_frontend: Path) -> None:
+    import server
+
+    with TestClient(server.create_app()) as client:
+        for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"):
+            for path in ("/api/no-such-route", "/api/hpc/submit", "/ws/no-such-socket"):
+                response = client.request(method, path)
+                assert response.status_code == 404, (method, path, response.status_code)
+        validated = client.post("/api/workflow/validate", json={"workflow": {"nodes": [], "edges": []}})
+        posted_page = client.post("/shared/some-id")
+        page_head = client.head("/shared/some-id")
+
+    # Real routes keep answering, and the editor shell is still only read.
+    assert validated.status_code == 200
+    assert posted_page.status_code == 405
+    assert posted_page.headers["allow"] == "GET, HEAD"
+    assert page_head.status_code == 200

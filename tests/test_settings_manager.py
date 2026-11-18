@@ -10,7 +10,7 @@ from bionodulo.api.settings_routes import settings_router
 from bionodulo.core.config import SettingsManager
 
 
-def test_single_setting_is_visible_to_bulk_reads_and_survives_restart(tmp_path: Path) -> None:
+def test_saved_setting_is_visible_to_reads_and_survives_restart(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     manager = SettingsManager(path)
     app = FastAPI()
@@ -18,15 +18,32 @@ def test_single_setting_is_visible_to_bulk_reads_and_survives_restart(tmp_path: 
     app.include_router(settings_router, prefix="/api")
 
     with TestClient(app) as client:
-        assert client.post("/api/settings/bionodulo.llm.provider", json={"value": "custom"}).status_code == 200
+        assert client.post("/api/settings", json={"settings": {"bionodulo.llm.provider": "custom"}}).status_code == 200
         assert client.get("/api/settings").json()["bionodulo.llm.provider"] == "custom"
-        assert client.get("/api/settings/bionodulo.llm.provider").json() == {"bionodulo.llm.provider": "custom"}
         assert client.post("/api/settings", json={"settings": {"bionodulo.llm.provider": "litellm"}}).status_code == 200
-        assert client.get("/api/settings/bionodulo.llm.provider").json() == {"bionodulo.llm.provider": "litellm"}
+        assert client.get("/api/settings").json()["bionodulo.llm.provider"] == "litellm"
 
     reloaded = SettingsManager(path)
     assert reloaded.get("bionodulo.llm.provider") == "litellm"
     assert reloaded.get_all()["bionodulo.llm.provider"] == "litellm"
+
+
+def test_bulk_read_masks_a_stored_secret_and_reports_an_empty_one_as_empty(tmp_path: Path) -> None:
+    manager = SettingsManager(tmp_path / "settings.json")
+    app = FastAPI()
+    app.state.settings_manager = manager
+    app.include_router(settings_router, prefix="/api")
+
+    with TestClient(app) as client:
+        assert client.get("/api/settings").json()["bionodulo.llm.apiKey"] == ""
+        assert client.post("/api/settings", json={"settings": {"bionodulo.llm.apiKey": "sk-test-value"}}).status_code == 200
+        payload = client.get("/api/settings").json()
+        assert payload["bionodulo.llm.apiKey"] == "***"
+        assert "sk-test-value" not in json.dumps(payload)
+        assert client.post("/api/settings", json={"settings": {"bionodulo.llm.apiKey": ""}}).status_code == 200
+        assert client.get("/api/settings").json()["bionodulo.llm.apiKey"] == ""
+
+    assert manager.get("bionodulo.llm.apiKey") == ""
 
 
 def test_legacy_nested_application_settings_are_migrated(tmp_path: Path) -> None:

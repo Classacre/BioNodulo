@@ -12,7 +12,7 @@ from bionodulo.api.collab_dependencies import ensure_open_room_access, require_w
 from bionodulo.api.collab_routes import _diff_snapshots
 from bionodulo.api.collab_runtime_routes import workflow_payload_to_flat_snapshot
 from bionodulo.collab.doc_store import extract_flat_snapshot
-from bionodulo.collab.models import CollabStore, WorkflowShare, WorkflowTemplate, WorkflowVersion
+from bionodulo.collab.models import CollabStore, WorkflowShare, WorkflowVersion
 from bionodulo.collab.permissions import PermissionChecker
 from bionodulo.collab.yjs_native_handler import _replace_flat_snapshot
 
@@ -25,7 +25,7 @@ def test_collab_routes_are_mounted_once() -> None:
     from bionodulo.api.collab_routes import collab_api_router
 
     router_paths = {getattr(route, "path", "") for route in collab_api_router.routes}
-    assert "/collab/templates/{template_id}/fork" in router_paths
+    assert "/collab/workflows/{workflow_id}/versions" in router_paths
 
     # When mounted under /api it must not be double-prefixed as /api/api/collab.
     from server import create_app
@@ -57,29 +57,6 @@ def test_proxy_prefix_middleware_strips_hosted_asset_api_and_ws_paths() -> None:
     assert ProxyPrefixMiddleware._normalise_path("/proxy/8000/api/object_info") == "/api/object_info"
     assert ProxyPrefixMiddleware._normalise_path("/proxy/8000/ws/collab/workflow-1") == "/ws/collab/workflow-1"
     assert ProxyPrefixMiddleware._normalise_path("/proxy/8000/") == "/proxy/8000/"
-
-
-def test_example_data_download_progress_crosses_worker_thread(monkeypatch) -> None:
-    from bionodulo.api import routes
-    from server import create_app
-
-    def fake_download(*, project_root, emit):
-        emit("threaded progress", "info")
-        return {
-            "total": 0,
-            "downloaded": [],
-            "skipped": [],
-            "failed": [],
-            "success": True,
-        }
-
-    monkeypatch.setattr(routes, "download_example_data", fake_download)
-
-    with TestClient(create_app()) as client:
-        response = client.post("/api/getting-started/download", json={})
-
-    assert response.status_code == 200
-    assert response.json()["download_result"]["success"] is True
 
 
 def test_comment_role_can_comment_but_cannot_write(tmp_path) -> None:
@@ -127,21 +104,10 @@ def test_collab_store_round_trips_phase3_dataclasses(tmp_path) -> None:
             name="First",
         )
     )
-    template = store.add_template(
-        WorkflowTemplate(
-            id="t1",
-            workflow_id="wf-1",
-            user_id="u1",
-            title="Template",
-            snapshot=snapshot,
-            is_public=True,
-        )
-    )
 
     assert version.node_count == 1
     assert version.edge_count == 1
     assert store.get_version("v1").snapshot == snapshot
-    assert store.get_template(template.id).snapshot == snapshot
 
 
 def test_version_diff_matches_frontend_contract() -> None:
@@ -235,44 +201,6 @@ def test_temporary_collab_invite_create_and_join_contract() -> None:
     assert created.json()["workflow_id"] == workflow_id
     assert joined.status_code == 200
     assert joined.json()["role"] == "editor"
-
-
-def test_room_status_reports_native_presence_only() -> None:
-    from server import create_app
-
-    workflow_id = f"wf-presence-{uuid.uuid4().hex}"
-    app = create_app()
-    with TestClient(app) as client:
-        token = client.post("/api/auth/token", json={"name": "Owner"}).json()["token"]
-        headers = {"Authorization": f"Bearer {token}"}
-        created = client.post(
-            "/api/collab/rooms",
-            json={"workflow_id": workflow_id, "role": "editor"},
-            headers=headers,
-        )
-        assert created.status_code == 200
-
-        empty = client.get(f"/api/collab/room/{workflow_id}", headers=headers)
-        assert empty.status_code == 200
-        assert empty.json()["active"] is False
-        assert empty.json()["client_count"] == 0
-
-        app.state.presence_manager.register(
-            workflow_id,
-            {
-                "session_id": "session-1",
-                "user_id": created.json()["created_by"],
-                "name": "Owner",
-                "color": "#3b82f6",
-                "role": "owner",
-            },
-        )
-        live = client.get(f"/api/collab/room/{workflow_id}", headers=headers)
-        assert live.status_code == 200
-        assert live.json()["active"] is True
-        assert live.json()["client_count"] == 1
-        assert live.json()["users"][0]["session_id"] == "session-1"
-        assert live.json()["created_at"] is not None
 
 
 def test_collab_tunnel_uses_existing_public_host() -> None:

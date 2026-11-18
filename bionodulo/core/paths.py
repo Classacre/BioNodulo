@@ -119,20 +119,6 @@ def _case_insensitive_key(path: Path) -> str:
     return os.path.normcase(str(path)).casefold()
 
 
-def holds_workspace_secret_file(directory: Path, settings: Any) -> bool:
-    """True when *directory* contains this install's settings or config file.
-
-    Moving such a directory would give the file a path the sensitive-file
-    check no longer recognises. Compared without regard to case for the same
-    reason as :func:`sensitive_path_check`.
-    """
-    folded = _case_insensitive_key(Path(directory))
-    return any(
-        secret.is_file() and any(_case_insensitive_key(parent) == folded for parent in secret.parents)
-        for secret in workspace_secret_files(settings)
-    )
-
-
 def sensitive_path_check(settings: Any, *, root: Path | None = None) -> Callable[[Path], bool]:
     """Build the :func:`is_sensitive_workspace_path` predicate once for many paths.
 

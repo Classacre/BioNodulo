@@ -12,8 +12,7 @@ from typing import Any
 import pytest
 
 from bionodulo.api.app_state import AppState
-from bionodulo.api.routes import _extract_workflow_subgraph
-from bionodulo.api.schemas import HPCSubmitRequest, RunCreateRequest, WorkflowExtractRequest
+from bionodulo.api.schemas import RunCreateRequest
 from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
@@ -2061,48 +2060,10 @@ def test_execution_request_schemas_accept_frontend_gap_fields() -> None:
         target_nodes=["report"],
         parameters={"sample_id": "S1"},
     )
-    hpc_request = HPCSubmitRequest(
-        workflow={"nodes": [], "edges": []},
-        name="QC job",
-        parameters={"sample_id": "S1"},
-    )
-    extract_request = WorkflowExtractRequest(
-        workflow={"nodes": [{"id": "qc"}], "edges": []},
-        node_ids=["qc"],
-        name="QC only",
-    )
 
     assert run_request.force_nodes == ["qc"]
     assert run_request.target_nodes == ["report"]
     assert run_request.parameters == {"sample_id": "S1"}
-    assert hpc_request.parameters == {"sample_id": "S1"}
-    assert extract_request.node_ids == ["qc"]
-
-
-def test_workflow_subgraph_extraction_keeps_only_internal_references() -> None:
-    workflow = {
-        "id": "wf",
-        "name": "Full",
-        "nodes": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
-        "edges": [
-            {"source_node": "a", "target_node": "b"},
-            {"source_node": "b", "target_node": "c"},
-            {"source_node": "a", "target_node": "c"},
-        ],
-        "groups": [{"id": "g", "node_ids": ["a", "c"]}],
-        "outputs": [
-            {"name": "keep", "node_id": "b", "output_name": "out"},
-            {"name": "drop", "node_id": "c", "output_name": "out"},
-        ],
-    }
-
-    extracted = _extract_workflow_subgraph(workflow, ["a", "b"], "Sub")
-
-    assert extracted["name"] == "Sub"
-    assert [node["id"] for node in extracted["nodes"]] == ["a", "b"]
-    assert extracted["edges"] == [{"source_node": "a", "target_node": "b"}]
-    assert extracted["groups"] == [{"id": "g", "node_ids": ["a"]}]
-    assert extracted["outputs"] == [{"name": "keep", "node_id": "b", "output_name": "out"}]
 
 
 def test_dependency_installer_is_app_scoped() -> None:

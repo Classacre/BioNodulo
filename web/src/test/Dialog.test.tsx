@@ -96,12 +96,13 @@ describe('Dialog primitive', () => {
 
     expect(Number(child.parentElement?.style.zIndex)).toBeGreaterThan(Number(parent.parentElement?.style.zIndex));
 
+    // The top dialog owns Escape wherever focus is, also inside the one below.
     fireEvent.keyDown(parent, { key: 'Escape' });
     expect(onParentClose).not.toHaveBeenCalled();
-    expect(onChildClose).not.toHaveBeenCalled();
+    expect(onChildClose).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(child, { key: 'Escape' });
     expect(onParentClose).not.toHaveBeenCalled();
-    expect(onChildClose).toHaveBeenCalledTimes(1);
+    expect(onChildClose).toHaveBeenCalledTimes(2);
   });
 });
