@@ -65,7 +65,7 @@ def is_reroute(node: dict[str, Any]) -> bool:
 
 
 def _is_interactive_spec(spec: Any) -> bool:
-    """Mirror isInteractiveWidgetSpec in WorkflowCanvas.tsx so heights match the UI.
+    """Mirror isInteractiveWidgetSpec in web/src/utils/nodeLayout.ts so heights match the UI.
 
     The registry returns node specs as ``(type, options_dict)`` tuples; the
     frontend normalizes those into flat dicts. We accept both.
@@ -127,7 +127,7 @@ def _node_meta(node_type: str) -> dict[str, Any]:
 
 
 def estimate_node_height(node: dict[str, Any]) -> int:
-    """Mirror calcNodeHeight in WorkflowCanvas.tsx for the laid-out positions."""
+    """Estimate the height the canvas draws a node at (it measures the DOM), for the laid-out positions."""
     if is_reroute(node):
         return 20
     if is_note(node):
