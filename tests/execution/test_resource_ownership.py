@@ -29,8 +29,11 @@ async def test_hpc_runner_closes_cache_after_success(
     cache = _Cache(tmp_path / "workspace" / "cache", events)
 
     class Registry:
+        def __init__(self) -> None:
+            events.append("registry")
+
         def load_builtin_nodes(self) -> None:
-            events.append("registry-load")
+            raise AssertionError("the job resolves its nodes on demand")
 
     class Executor:
         def __init__(self, **kwargs: Any) -> None:
@@ -62,7 +65,7 @@ async def test_hpc_runner_closes_cache_after_success(
 
     assert result == {"status": "completed"}
     assert cache.closed
-    assert events == ["registry-load", "executor-init", "execute", "cache-close"]
+    assert events == ["registry", "executor-init", "execute", "cache-close"]
 
 
 @pytest.mark.asyncio
@@ -74,8 +77,11 @@ async def test_hpc_runner_closes_cache_and_preserves_execution_failure(
     cache = _Cache(tmp_path / "workspace" / "cache", events)
 
     class Registry:
+        def __init__(self) -> None:
+            events.append("registry")
+
         def load_builtin_nodes(self) -> None:
-            events.append("registry-load")
+            raise AssertionError("the job resolves its nodes on demand")
 
     class Executor:
         def __init__(self, **_kwargs: Any) -> None:
@@ -105,4 +111,4 @@ async def test_hpc_runner_closes_cache_and_preserves_execution_failure(
         )
 
     assert cache.closed
-    assert events == ["registry-load", "executor-init", "execute", "cache-close"]
+    assert events == ["registry", "executor-init", "execute", "cache-close"]

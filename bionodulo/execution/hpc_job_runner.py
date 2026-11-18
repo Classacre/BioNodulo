@@ -25,12 +25,10 @@ async def _execute(args: argparse.Namespace) -> dict[str, Any]:
     if not isinstance(workflow, dict):
         raise ValueError("HPC workflow payload must be a JSON object")
     workspace = Path(args.workspace)
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
     executor = WorkflowExecutor(
         workspace_dir=workspace,
         cache_dir=workspace / "cache",
-        registry=registry,
+        registry=NodeRegistry.create_isolated(),
     )
     try:
         return await executor.execute(run_id=str(args.run_id), workflow=workflow)

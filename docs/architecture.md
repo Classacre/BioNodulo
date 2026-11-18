@@ -155,6 +155,28 @@ A branch that an if/else or switch did not take is ordinary control flow: its
 consumers are skipped with `inactive_branch` in the same way, inside a subgraph
 or outside it, and no warning is written.
 
+## Node registry
+
+The server starts without importing the builtin node modules.
+`bionodulo/nodes/node_index.json` names the module that defines each node and
+`node_metadata.json` holds what `/api/object_info` serves; a module is
+imported the first time one of its nodes is looked up. When either file is
+missing, cannot be read or leaves indexed nodes undescribed, the server logs
+it and imports every builtin module at start instead. In a source checkout it
+also warns once at start when node modules were added, removed or changed
+after the files were generated.
+
+Node bodies run in worker threads. Code of a node family may import another
+builtin module inside a function only because the registry imports those
+modules together with the family (`node_deferred_imports.json`), so a body
+never imports a builtin module for the first time while a lookup on another
+thread imports the same family. Backend code gets node classes through the
+registry rather than importing their modules. An import that fails because
+another thread was importing the same modules is retried; any other failure
+is kept and tried again on a lookup after a few seconds.
+`python scripts/gen_node_index.py` regenerates the three files and
+`--check` reports when they are stale.
+
 ## Catalogs and compatibility
 
 The runtime includes existing Python nodes, typed catalog definitions and

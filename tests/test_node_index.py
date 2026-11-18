@@ -279,6 +279,70 @@ def test_node_metadata_is_fresh():
     assert stale == [], "node_metadata.json is stale — run `python scripts/gen_node_index.py`"
 
 
+def test_deferred_imports_map_is_fresh():
+    """The committed node_deferred_imports.json matches the builtin source."""
+    committed = (_REPO_ROOT / "bionodulo/nodes/node_deferred_imports.json").read_text(encoding="utf-8")
+    live = gen_node_index.render_deferred_imports(gen_node_index.build_deferred_imports())
+    assert committed == live, "node_deferred_imports.json is stale — run `python scripts/gen_node_index.py`"
+    # The case that made the map necessary: input nodes fetch NCBI accessions.
+    assert "bionodulo.nodes.builtin.ncbi_family.adapter" in json.loads(committed)["bionodulo.nodes.builtin.input_family"]
+
+
+def test_deferred_imports_are_read_from_function_bodies_only(tmp_path):
+    builtin = tmp_path / "builtin"
+    files = {
+        "__init__.py": "",
+        "alpha_family/__init__.py": "from . import node\n",
+        "alpha_family/node.py": textwrap.dedent(
+            """
+            from typing import TYPE_CHECKING
+            from bionodulo.nodes.builtin.beta_family import helpers   # top level: imported with the family
+            if TYPE_CHECKING:
+                from bionodulo.nodes.builtin.gamma_family import typing_only
+
+            def run():
+                from bionodulo.nodes.builtin.beta_family.helpers import fetch
+                from ..gamma_family import tools
+                from . import lazy_sibling
+                import bionodulo.nodes.builtin.delta_family.deep.module
+                import json
+
+            class Node:
+                def body(self):
+                    def inner():
+                        from bionodulo.nodes.builtin import _shared
+                    return lambda: None
+            """
+        ),
+        "alpha_family/lazy_sibling.py": "",
+        "beta_family/__init__.py": "",
+        "beta_family/helpers.py": "def fetch():\n    from .. import alpha_family\n",
+        "gamma_family/__init__.py": "",
+        "gamma_family/tools.py": "",
+        "gamma_family/typing_only.py": "",
+        "delta_family/__init__.py": "",
+        "delta_family/deep/__init__.py": "",
+        "delta_family/deep/module.py": "",
+        "_shared.py": "",
+        "assets/not_a_module.py": "def f():\n    from bionodulo.nodes.builtin import gamma_family\n",
+    }
+    for name, text in files.items():
+        path = builtin / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    assert gen_node_index.build_deferred_imports(builtin) == {
+        "bionodulo.nodes.builtin.alpha_family": [
+            "bionodulo.nodes.builtin._shared",
+            "bionodulo.nodes.builtin.alpha_family.lazy_sibling",
+            "bionodulo.nodes.builtin.beta_family.helpers",
+            "bionodulo.nodes.builtin.delta_family.deep.module",
+            "bionodulo.nodes.builtin.gamma_family.tools",
+        ],
+        "bionodulo.nodes.builtin.beta_family": ["bionodulo.nodes.builtin.alpha_family"],
+    }
+
+
 def test_frontend_metadata_distinguishes_socket_unions_from_enum_options():
     socket_type, socket_config = to_frontend_input_spec(
         (("SAM", "BAM"), {"description": "Alignment input"})
