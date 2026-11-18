@@ -703,7 +703,7 @@ class NodeRegistry:
             )
         if problems:
             logger.warning(
-                "The builtin node index does not match bionodulo/nodes/builtin: %s. New or changed nodes are "
+                "The builtin node index does not match bionodulo/nodes/builtin: %s. New or changed nodes may be "
                 "missing or out of date until you run: python scripts/gen_node_index.py",
                 "; ".join(problems),
             )
