@@ -1,14 +1,18 @@
 // Every edit the canvas makes to the workflow on screen, outside of dragging
 // and linking: the node toolbar, the context menu commands, the multi-select
-// toolbar, grouping, reroutes, deletes and the arrange command. Each edit is
-// one history step.
+// toolbar, grouping, reroutes, deletes, the arrange command and the node
+// Quick Add adds. Each edit is one history step.
 import { useCallback, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { useReactFlow, type Edge as RFEdge, type Node as RFNode } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { requestNodeSelection } from '../../../features/canvasInput/createNode';
+import { nodeForLink } from '../../../features/canvasInput/connectNewNode';
+import type { QuickAddRequest } from '../../../features/canvasInput/quickAdd';
 import { nodeLogsTargetAtom } from '../../../features/runFeedback/runResults';
+import { toast } from '../../../state/notifications';
 import { promptDialog } from '../../ui';
-import type { WorkflowEdge, WorkflowNode } from '../../../types';
+import type { NodeMetadata, WorkflowEdge, WorkflowNode } from '../../../types';
 import { captureCanvasThumbnail } from '../../../utils/canvasThumbnail';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
@@ -140,6 +144,22 @@ export function useCanvasActions({
       onPushHistory();
     }
   }, [refs, onNodesChange, onEdgesChange, onPushHistory]);
+
+  // The node chosen in Quick Add, at the level on screen: where it was asked
+  // for and wired to the link it was opened from, node and link one undo step.
+  const addFromQuickAdd = useCallback((meta: NodeMetadata, request: QuickAddRequest) => {
+    const { node, edges, port } = nodeForLink(meta, request.flow, request.pending, {
+      prefix: viewPrefix(refs.path.current), edges: refs.edges.current,
+    });
+    // An edit still waiting for its own step must not share this one.
+    onPushHistory();
+    emitView([...refs.nodes.current, node], edges);
+    onPushHistory();
+    requestNodeSelection([node.id]);
+    if (request.pending && !port) {
+      toast.info(tRef.current('quickAdd.noPort', { title: meta.display_name, type: request.pending.dataType || '*' }));
+    }
+  }, [refs, emitView, onPushHistory]);
 
   // Native pre-delete guard: pinned nodes are protected. Return a filtered set so
   // React Flow deletes everything EXCEPT pinned nodes (and cancels entirely if the
@@ -310,5 +330,6 @@ export function useCanvasActions({
 
   return {
     actions, executeSelected, autoLayout, createGroupFromSelection, ungroupSelection, deleteSelected, onDelete, onBeforeDelete,
+    addFromQuickAdd,
   };
 }

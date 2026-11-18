@@ -33,10 +33,10 @@ test('lists the whole catalogue and adds a sample of it found by alias', async (
       await expect(result.locator('.node-search-result-title')).toHaveText(catalog[id].display_name);
       await result.click();
       await expect(page.locator('.bio-node')).toHaveCount(index + 1);
-      // Canvas ids are `<type>_<timestamp>`; compare the type exactly so a
-      // sampled type that is a prefix of another cannot satisfy the check.
+      // Canvas ids are `<type>_<8 hex characters>`; compare the type exactly so
+      // a sampled type that is a prefix of another cannot satisfy the check.
       await expect.poll(() => page.locator('.bio-node').evaluateAll((nodes, type) => nodes
-        .filter(node => node.getAttribute('data-node-id')?.replace(/_\d+$/, '') === type)
+        .filter(node => node.getAttribute('data-node-id')?.replace(/_[0-9a-f]{8}$/, '') === type)
         .map(node => node.querySelector('.bio-node-title')?.textContent?.trim()), id))
         .toEqual([catalog[id].display_name]);
     });
@@ -58,9 +58,11 @@ test('node info shows the citation of a builtin added from the canvas menu', asy
   await expect(pane).toBeVisible();
   const box = (await pane.boundingBox())!;
   await page.mouse.click(box.x + Math.min(320, box.width / 2), box.y + Math.min(220, box.height / 2), { button: 'right' });
-  await page.getByText('Add Node').click();
-  await page.getByRole('combobox', { name: 'Search nodes' }).fill('diamond blastx');
-  await page.getByTitle('Add DIAMOND Align', { exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Add node' }).click();
+  // The canvas menu's Add node opens the node search at the pointer (Quick Add).
+  const quickAdd = page.getByRole('dialog', { name: 'Add node' });
+  await quickAdd.getByRole('combobox', { name: 'Search for a node to add' }).fill('diamond blastx');
+  await quickAdd.getByRole('option').filter({ has: page.locator('.quick-add-option-title', { hasText: /^DIAMOND Align$/ }) }).click();
   await page.locator('.bio-node[data-node-id^="diamond_align_"]').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Node info', exact: true }).click();
   const info = page.locator('.bio-props-dialog');

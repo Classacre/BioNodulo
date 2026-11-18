@@ -3782,10 +3782,10 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* Drawn in the document body beside its row (NodeLibraryPanel places it), so
+   the scrolling list cannot cut it off. */
 .node-preview-tooltip {
-  position: absolute;
-  left: calc(100% + 6px);
-  top: 0;
+  position: fixed;
   width: 260px;
   max-height: 320px;
   overflow-y: auto;
@@ -3796,7 +3796,7 @@ kbd {
   box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.2));
   color: var(--text);
   font-size: 11px;
-  z-index: 60;
+  z-index: var(--z-tooltip);
   pointer-events: auto;
   animation: bnNodePreviewFade 140ms ease-out;
   text-align: left;
@@ -3850,16 +3850,6 @@ kbd {
 .node-preview-tooltip-tools {
   color: var(--text-2, var(--text));
   line-height: 1.4;
-}
-/* If the tooltip would overflow the right edge of the rail panel, the
-   parent .node-search-result-list lives inside a panel with overflow-y
-   auto. Pulling it left from the row keeps it on-screen for right-docked
-   panels. */
-@container (max-width: 360px) {
-  .node-preview-tooltip {
-    left: auto;
-    right: calc(100% + 6px);
-  }
 }
 .node-search-result-main {
   flex: 1;

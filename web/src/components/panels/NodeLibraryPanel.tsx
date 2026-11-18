@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
-import type { KeyboardEvent } from 'react';
+import { createPortal, flushSync } from 'react-dom';
+import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useAtomValue } from 'jotai';
@@ -13,6 +13,7 @@ import { useNodeSearch, useRecentNodes, useNodeUsageStats } from '../../utils/no
 import HighlightedText from '../../features/nodeSearch/HighlightedText';
 import type { MatchRange } from '../../features/nodeSearch/searchNodes';
 import { setNodeSearchMounted, takeNodeSearchTyping } from '../../features/nodeSearch/typeahead';
+import { startNodeDrag } from '../../features/canvasInput/nodeDrag';
 import { bookmarkedNodeIds, subscribeNodeBookmarks, toggleNodeBookmark } from '../../state/nodeBookmarks';
 import { formatKeybinding, normalizeKeybinding } from '../../state/keybindings';
 import Icon from '../ui/Icon';
@@ -119,6 +120,7 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
   usageCount,
   bookmarked,
   onChoose,
+  onDropped,
   onFocus,
   onToggleBookmark,
 }: {
@@ -132,6 +134,8 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
   usageCount?: number;
   bookmarked?: boolean;
   onChoose: (meta: NodeMetadata) => void;
+  /** The row was dragged onto the canvas, which added the node. */
+  onDropped: (meta: NodeMetadata) => void;
   onFocus: (id: string) => void;
   onToggleBookmark: (meta: NodeMetadata) => void;
 }) {
@@ -140,6 +144,7 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
   const domId = safeNodeDomId('node-library-result', meta.id);
   const [showPreview, setShowPreview] = useState(false);
   const hoverTimer = useRef<number | null>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
 
   // 350ms hover delay so the preview doesn't flash up while a user is
   // scanning the list. Cleared on leave / unmount.
@@ -166,10 +171,13 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
   // The row is an option of the list the search box drives. An option holds
   // no controls: a click anywhere on it adds the node, the star is a mouse
   // target with a key of its own (FAVOURITE_KEY) in the search box, and the
-  // plus only shows that a click adds. A press keeps the caret in the search
-  // box, so the keyboard carries on from the row that was clicked.
+  // plus only shows that a click adds. A click gives the caret back to the
+  // search box, so the keyboard carries on from the row that was clicked (a
+  // press cannot keep it there: that would stop the row from being dragged).
+  // Dragging the row onto the canvas adds the node where it is dropped.
   return (
     <div
+      ref={rowRef}
       id={domId}
       role="option"
       aria-selected={active}
@@ -178,7 +186,14 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
       aria-labelledby={`${domId}-name`}
       aria-describedby={bookmarked ? `${domId}-desc ${domId}-favourite` : `${domId}-desc`}
       className={`node-library-option${active ? ' is-active' : ''}`}
-      onMouseDown={event => event.preventDefault()}
+      draggable
+      onDragStart={event => {
+        cancelShow();
+        startNodeDrag(event.dataTransfer, meta.id);
+      }}
+      onDragEnd={event => {
+        if (event.dataTransfer.dropEffect !== 'none') onDropped(meta);
+      }}
       onClick={() => onChoose(meta)}
       onMouseEnter={() => { onFocus(meta.id); scheduleShow(); }}
       onMouseLeave={cancelShow}
@@ -206,6 +221,8 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
       <span
         aria-hidden="true"
         className={`node-bookmark-toggle ${bookmarked ? 'is-on' : ''}`}
+        // The star is no drag handle, and a press on it keeps the caret in the search box.
+        onMouseDown={event => event.preventDefault()}
         onClick={event => {
           event.stopPropagation();
           onToggleBookmark(meta);
@@ -220,7 +237,7 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
         <Icon name="plus" size={12} />
       </span>
       {showPreview && (
-        <div className="node-preview-tooltip" role="tooltip" onMouseEnter={cancelShow}>
+        <NodePreviewTooltip rowRef={rowRef} onMouseEnter={cancelShow}>
           <div className="node-preview-tooltip-title">{meta.display_name}</div>
           <div className="node-preview-tooltip-id">{meta.id}</div>
           {meta.description && (
@@ -254,11 +271,50 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
               <div className="node-preview-tooltip-tools">{tools.join(', ')}</div>
             </div>
           )}
-        </div>
+        </NodePreviewTooltip>
       )}
     </div>
   );
 });
+
+const PREVIEW_GAP = 6;
+const PREVIEW_MARGIN = 8;
+
+/**
+ * A node's preview card beside its row. It is drawn in the document body: the
+ * list scrolls, and a card inside it was cut off at the list's edge. It sits
+ * right of the row, or left of it where the window ends.
+ */
+function NodePreviewTooltip({ rowRef, onMouseEnter, children }: {
+  rowRef: RefObject<HTMLDivElement | null>;
+  onMouseEnter: () => void;
+  children: ReactNode;
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const row = rowRef.current?.getBoundingClientRect();
+    const card = cardRef.current?.getBoundingClientRect();
+    if (!row || !card) return;
+    const left = row.right + PREVIEW_GAP + card.width <= window.innerWidth - PREVIEW_MARGIN
+      ? row.right + PREVIEW_GAP
+      : Math.max(PREVIEW_MARGIN, row.left - PREVIEW_GAP - card.width);
+    const top = Math.max(PREVIEW_MARGIN, Math.min(row.top, window.innerHeight - PREVIEW_MARGIN - card.height));
+    setPlace({ left, top });
+  }, [rowRef]);
+  return createPortal(
+    <div
+      ref={cardRef}
+      className="node-preview-tooltip"
+      role="tooltip"
+      style={{ left: place?.left ?? 0, top: place?.top ?? 0, visibility: place ? undefined : 'hidden' }}
+      onMouseEnter={onMouseEnter}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
 
 export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, onAddNode, onAddGeneratedNode, onClose }: NodeLibraryPanelProps) {
   const { t } = useTranslation();
@@ -423,6 +479,15 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     recordNodeUsage(meta);
     onAddNode(meta);
   }, [rememberNode, recordNodeUsage, onAddNode]);
+  const clickNode = useCallback((meta: NodeMetadata) => {
+    chooseNode(meta);
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, [chooseNode]);
+  // A row dragged onto the canvas added its node: it counts like a click.
+  const droppedNode = useCallback((meta: NodeMetadata) => {
+    rememberNode(meta);
+    recordNodeUsage(meta);
+  }, [rememberNode, recordNodeUsage]);
   // The Atlas lives in the modal registry, which keeps what it was opened
   // with: it adds through the panel's handler of the latest render, which acts
   // on the workflow as it is now.
@@ -684,7 +749,8 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
                   showCategory={row.showCategory}
                   usageCount={row.usageCount}
                   bookmarked={bookmarkedIds.has(row.meta.id)}
-                  onChoose={chooseNode}
+                  onChoose={clickNode}
+                  onDropped={droppedNode}
                   onFocus={setActiveNodeId}
                   onToggleBookmark={toggleBookmark}
                 />

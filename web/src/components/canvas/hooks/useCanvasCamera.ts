@@ -6,7 +6,6 @@ import {
   getViewportForBounds, useReactFlow, useStoreApi,
   type FitViewOptions, type Node as RFNode, type Viewport,
 } from '@xyflow/react';
-import { setViewportCenterReader } from '../../../state/canvasViewport';
 import { readCachedViewport } from '../../../state/subgraphNav';
 import type { WorkflowNode } from '../../../types';
 import { DEFAULT_VIEWPORT, FIT_ALL, FIT_NODE, shouldFitOnOpen } from '../../../utils/cameraPolicy';
@@ -40,24 +39,6 @@ export function useCanvasCamera({
   const store = useStoreApi();
   const { refs, path } = view;
   const workflowIdRef = useRef(workflowId ?? null); workflowIdRef.current = workflowId ?? null;
-
-  // Publish where "the middle of what I'm looking at" is, so nodes added from
-  // the library land in view instead of near the flow origin.
-  useEffect(() => {
-    setViewportCenterReader(() => {
-      const bounds = hostRef.current?.getBoundingClientRect();
-      if (!bounds || !bounds.width || !bounds.height) return null;
-      // React Flow's own screen->flow conversion, rather than inverting the
-      // transform by hand: it accounts for the container's offset on the page
-      // and stays correct if the library changes how the viewport is applied.
-      const { x, y } = rf.screenToFlowPosition({
-        x: bounds.left + bounds.width / 2,
-        y: bounds.top + bounds.height / 2,
-      });
-      return [x, y];
-    });
-    return () => setViewportCenterReader(null);
-  }, [rf, hostRef]);
 
   // The part of the canvas a fit may use: docked side panels, the banners at
   // the top and the toast island at the bottom sit over the canvas, so a

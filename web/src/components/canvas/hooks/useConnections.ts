@@ -1,22 +1,39 @@
 // Making, checking and moving links. Inside a subgraph, a link that touches a
-// boundary panel edits the host node's ports instead of adding an edge.
+// boundary panel edits the host node's ports instead of adding an edge. A link
+// let go of on a node's body goes to the first free port of that node that
+// fits it; one let go of in empty canvas opens Quick Add for it.
 import { useCallback, useMemo, useRef } from 'react';
-import type { Connection, Edge as RFEdge } from '@xyflow/react';
+import type { Connection, FinalConnectionState, Edge as RFEdge } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
+import { choosePort, portsOfNode, type PortDirection } from '../../../features/canvasInput/connectNewNode';
+import { isEmptyCanvasTarget, openQuickAdd } from '../../../features/canvasInput/quickAdd';
 import { toast } from '../../../state/notifications';
-import type { WorkflowEdge } from '../../../types';
-import { ADD_PORT_HANDLE, IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, viewPrefix, wirePort } from '../../../utils/subgraphView';
+import type { ObjectInfo, WorkflowEdge } from '../../../types';
+import { ADD_PORT_HANDLE, IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, isIOPanelNode, isIOPanelNodeId, viewPrefix, wirePort } from '../../../utils/subgraphView';
+import type { FlowPoint } from '../canvasModel';
 import { adjacencyOf, connectionTypeWarning, wouldCreateCycle } from '../model/connections';
+import { nodeMeta } from '../model/toGraphNode';
 import type { SubgraphView } from './useSubgraphView';
 
 interface ConnectionsInput {
   view: SubgraphView;
+  objectInfo: ObjectInfo;
   outTypeByNodeOutput: ReadonlyMap<string, string>;
   inTypeByNodeInput: ReadonlyMap<string, string>;
+  screenToFlow: (point: { x: number; y: number }) => FlowPoint;
   onPushHistory: () => void;
 }
 
-export function useConnections({ view, outTypeByNodeOutput, inTypeByNodeInput, onPushHistory }: ConnectionsInput) {
+/** Where a mouse or touch gesture ended, in screen coordinates. */
+function pointerOf(event: MouseEvent | TouchEvent): { x: number; y: number } | null {
+  if ('changedTouches' in event) {
+    const touch = event.changedTouches[0];
+    return touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }
+  return { x: event.clientX, y: event.clientY };
+}
+
+export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeByNodeInput, screenToFlow, onPushHistory }: ConnectionsInput) {
   const { t } = useTranslation();
   const { edges: viewEdges, refs, emitEdges, emitRoot } = view;
 
@@ -121,7 +138,12 @@ export function useConnections({ view, outTypeByNodeOutput, inTypeByNodeInput, o
   // dropped on empty canvas, onReconnectEnd deletes the edge (React Flow's
   // "reconnect to nowhere = remove" pattern).
   const edgeReconnectSuccessful = useRef(true);
-  const onReconnectStart = useCallback(() => { edgeReconnectSuccessful.current = false; }, []);
+  // A link end being moved also ends in onConnectEnd, before onReconnectEnd.
+  const reconnecting = useRef(false);
+  const onReconnectStart = useCallback(() => {
+    edgeReconnectSuccessful.current = false;
+    reconnecting.current = true;
+  }, []);
   const onReconnect = useCallback((oldEdge: RFEdge, newConn: Connection) => {
     if (!newConn.source || !newConn.target || !newConn.sourceHandle || !newConn.targetHandle) return;
     edgeReconnectSuccessful.current = true;
@@ -141,7 +163,54 @@ export function useConnections({ view, outTypeByNodeOutput, inTypeByNodeInput, o
       onPushHistory();
     }
     edgeReconnectSuccessful.current = true;
+    reconnecting.current = false;
   }, [refs, emitEdges, onPushHistory]);
 
-  return { onConnect, isValidConnection, onReconnectStart, onReconnect, onReconnectEnd };
+  // A new link that did not reach a port. Links of a subgraph's boundary
+  // panels keep to their ports: those edit the host node's port list.
+  const onConnectEnd = useCallback((event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+    if (reconnecting.current || state.isValid || state.toHandle) return;
+    const { fromNode, fromHandle } = state;
+    if (!fromNode || !fromHandle?.id || fromHandle.id === ADD_PORT_HANDLE) return;
+    if (isIOPanelNodeId(fromNode.id, viewPrefix(refs.path.current))) return;
+    const point = pointerOf(event);
+    if (!point) return;
+    const fromOutput = fromHandle.type === 'source';
+    const key = `${fromNode.id}:${fromHandle.id}`;
+    const dataType = (fromOutput ? outTypeByNodeOutput.get(key) : inTypeByNodeInput.get(key)) ?? '';
+    const hit = document.elementFromPoint(point.x, point.y);
+    const nodeElement = hit?.closest<HTMLElement>('.react-flow__node');
+    if (nodeElement && !nodeElement.classList.contains('react-flow__node-group')) {
+      const targetId = nodeElement.dataset.id;
+      const target = refs.nodes.current.find(n => n.id === targetId);
+      if (!target || target.id === fromNode.id || isIOPanelNode(target)) return;
+      const direction: PortDirection = fromOutput ? 'input' : 'output';
+      const ports = portsOfNode(target, nodeMeta(target, objectInfo), direction);
+      const taken = new Set(fromOutput
+        ? refs.edges.current.filter(e => e.to.node === target.id).map(e => e.to.input)
+        : []);
+      const port = choosePort(ports, direction, dataType, taken);
+      if (!port) {
+        const title = target.ui?.title || nodeMeta(target, objectInfo)?.display_name || target.type;
+        const fits = choosePort(ports, direction, dataType) !== null;
+        toast.warning(t(!fromOutput ? 'quickAdd.noOutputOnNode' : fits ? 'quickAdd.noFreeInputOnNode' : 'quickAdd.noInputOnNode', {
+          title, type: dataType || '*',
+        }));
+        return;
+      }
+      const connection: Connection = fromOutput
+        ? { source: fromNode.id, sourceHandle: fromHandle.id, target: target.id, targetHandle: port.name }
+        : { source: target.id, sourceHandle: port.name, target: fromNode.id, targetHandle: fromHandle.id };
+      if (isValidConnection(connection)) onConnect(connection);
+      return;
+    }
+    if (!isEmptyCanvasTarget(hit)) return;
+    openQuickAdd({
+      screen: point,
+      flow: screenToFlow(point),
+      pending: { nodeId: fromNode.id, handleId: fromHandle.id, handleType: fromOutput ? 'source' : 'target', dataType },
+    });
+  }, [refs, objectInfo, outTypeByNodeOutput, inTypeByNodeInput, screenToFlow, isValidConnection, onConnect, t]);
+
+  return { onConnect, onConnectEnd, isValidConnection, onReconnectStart, onReconnect, onReconnectEnd };
 }

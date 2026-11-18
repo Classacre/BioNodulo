@@ -45,11 +45,11 @@ describe('canvas menu items', () => {
     ]);
   });
 
-  it('offers the empty canvas its actions with the menu labels, a reroute going to the pointer', () => {
+  it('offers the empty canvas its actions with the menu labels, a new node and a reroute going to the pointer', () => {
     const items = buildMenuItems({ kind: 'pane', at }, context(undefined));
 
     expect(items.map(({ key, commandId, label }) => [key, commandId, label])).toEqual([
-      ['add', 'nodes.search', 'canvas.menu.addNode'],
+      ['add', 'canvas.quickAdd', 'canvas.menu.addNode'],
       ['reroute', 'canvas.addReroute', undefined],
       ['sep1', undefined, undefined],
       ['fit', 'view.fitAll', 'canvas.menu.fitView'],
@@ -59,6 +59,7 @@ describe('canvas menu items', () => {
       ['thumb', 'canvas.exportThumbnail', undefined],
     ]);
     expect(item(items, 'reroute').args).toEqual({ at });
+    expect(item(items, 'add').args).toEqual({ at });
   });
 
   it('offers a node its actions, each with the node as argument and its flags as checks', () => {
@@ -153,7 +154,7 @@ describe('canvas menu commands', () => {
 
     for (const id of used) expect(getCommand(id), id).toBeDefined();
     expect(new Set(CANVAS_COMMANDS.map(command => command.id))).toEqual(
-      new Set([...used].filter(id => !['nodes.search', 'view.fitAll', 'edit.autoLayout'].includes(id))),
+      new Set([...used].filter(id => !['canvas.quickAdd', 'view.fitAll', 'edit.autoLayout'].includes(id))),
     );
     const bound = new Set(getKeybindingsSnapshot().map(record => record.id));
     for (const command of CANVAS_COMMANDS) {

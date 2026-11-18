@@ -1,0 +1,154 @@
+import { act, renderHook } from '@testing-library/react';
+import { useState } from 'react';
+import type { Node as RFNode } from '@xyflow/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  addNodesToActiveWorkflow, createNodeFromMeta, requestNodeSelection, useNodeSelectionRequest,
+} from '../features/canvasInput/createNode';
+import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
+import { setCanvasPlacementReader, type CanvasPlacementReader } from '../state/canvasViewport';
+import type { NodeMetadata, Workflow } from '../types';
+import { newNodeSize } from '../features/canvasInput/placement';
+import { placementOverlaps, type PlacementRect } from '../utils/snippetPlacement';
+
+const trim = {
+  id: 'trim', display_name: 'Trim', category: 'trimming',
+  input_types: {
+    required: { reads: { type: 'FASTQ' }, quality: { type: 'INT', default: 20 } },
+    optional: { adapter: { type: 'STRING', default: 'AGATCG' } },
+  },
+  return_names: ['trimmed'], return_types: ['FASTQ'],
+} as unknown as NodeMetadata;
+
+function canvas(occupied: PlacementRect[] = [], grid: number | null = null): CanvasPlacementReader {
+  return {
+    visibleRect: () => ({ x: 0, y: 0, width: 1600, height: 1000 }),
+    occupiedRects: () => occupied,
+    snapGrid: () => grid,
+  };
+}
+
+afterEach(() => {
+  setCanvasPlacementReader(null);
+  requestNodeSelection([]);
+});
+
+describe('createNodeFromMeta', () => {
+  it('makes the node with its defaults, the options over them, and an id of its type', () => {
+    const node = createNodeFromMeta(trim, { position: { x: 40, y: 60 }, title: 'Trim reads', params: { quality: 30 } });
+
+    expect(node).toMatchObject({
+      type: 'trim', position: [40, 60], node_info: trim, ui: { title: 'Trim reads' },
+      params: { reads: '', quality: 30, adapter: 'AGATCG' },
+    });
+    expect(node.id).toMatch(/^trim_[0-9a-z]{8}$/);
+    expect(createNodeFromMeta(trim).id).not.toBe(createNodeFromMeta(trim).id);
+    expect(createNodeFromMeta(trim).ui).toEqual({ title: 'Trim' });
+  });
+
+  it('puts a node asked for nowhere in particular in the middle of the visible canvas', () => {
+    setCanvasPlacementReader(canvas());
+    const node = createNodeFromMeta(trim);
+    const { width } = newNodeSize(node, trim);
+
+    expect(node.position[0] + width / 2).toBe(800);
+    expect(node.position[1]).toBeLessThan(500);
+    expect(node.position[1]).toBeGreaterThanOrEqual(500 - 80);
+  });
+
+  it('moves a node off the nodes already there, and snaps it to the grid', () => {
+    const occupied: PlacementRect[] = [];
+    setCanvasPlacementReader(canvas(occupied, 10));
+    const placed = Array.from({ length: 3 }, () => {
+      const node = createNodeFromMeta(trim, { position: { x: 203, y: 98 } });
+      const rect = { x: node.position[0], y: node.position[1], ...newNodeSize(node, trim) };
+      occupied.push(rect);
+      return rect;
+    });
+
+    expect(placed[0]).toMatchObject({ x: 200, y: 100 });
+    for (const rect of placed) expect([rect.x % 10, rect.y % 10]).toEqual([0, 0]);
+    expect(placementOverlaps(placed[0], placed[1])).toBe(false);
+    expect(placementOverlaps(placed[1], placed[2])).toBe(false);
+    expect(placementOverlaps(placed[0], placed[2])).toBe(false);
+  });
+});
+
+describe('selecting a new node', () => {
+  const rfNode = (id: string, selected = false): RFNode => ({ id, position: { x: 0, y: 0 }, data: {}, selected });
+
+  function useCanvasNodes(initial: RFNode[]) {
+    const [nodes, setNodes] = useState(initial);
+    useNodeSelectionRequest(nodes, setNodes);
+    return { nodes, setNodes };
+  }
+
+  it('makes it the only selected node once the canvas shows it', () => {
+    const { result } = renderHook(() => useCanvasNodes([rfNode('old', true), rfNode('other')]));
+    let made = '';
+    act(() => { made = createNodeFromMeta(trim, { select: true }).id; });
+    // Not on the canvas yet: nothing changes.
+    expect(result.current.nodes.map(node => node.selected)).toEqual([true, false]);
+
+    act(() => result.current.setNodes(nodes => [...nodes, rfNode(made)]));
+    expect(result.current.nodes.map(node => [node.id, node.selected])).toEqual([['old', false], ['other', false], [made, true]]);
+
+    // The request is used up: selecting something else afterwards sticks.
+    act(() => result.current.setNodes(nodes => nodes.map(node => ({ ...node, selected: node.id === 'other' }))));
+    expect(result.current.nodes.filter(node => node.selected).map(node => node.id)).toEqual(['other']);
+  });
+
+  it('leaves the selection alone for a node made without asking', () => {
+    const { result } = renderHook(() => useCanvasNodes([rfNode('old', true)]));
+    let made = '';
+    act(() => { made = createNodeFromMeta(trim).id; });
+    act(() => result.current.setNodes(nodes => [...nodes, rfNode(made)]));
+
+    expect(result.current.nodes.map(node => node.selected)).toEqual([true, false]);
+  });
+});
+
+describe('addNodesToActiveWorkflow', () => {
+  function graph(): Workflow {
+    return {
+      id: 'wf', name: 'Adds', app: 'bionodulo', version: '2.0', groups: [], outputs: {},
+      nodes: [{ id: 'reads', type: 'input_fastq', position: [0, 0], params: {} }],
+      edges: [],
+    };
+  }
+
+  it('adds the nodes and their edges as one undo step', () => {
+    const { result } = renderHook(() => {
+      const [workflow, setWorkflow] = useState(graph);
+      const history = useOwnedWorkflowHistory({
+        owner: 'owner', documentId: 'wf', workflow, getViewport: () => undefined,
+        apply: patch => setWorkflow(current => ({ ...current, ...patch })),
+      });
+      return { workflow, history };
+    });
+    const node = createNodeFromMeta(trim, { position: { x: 400, y: 0 } });
+    const edge = { id: 'e1', from: { node: 'reads', output: 'reads' }, to: { node: node.id, input: 'reads' } };
+
+    act(() => {
+      const added = addNodesToActiveWorkflow({
+        activeWorkflowRef: { current: result.current.workflow },
+        commitHistoryPatch: result.current.history.commitPatch,
+      }, [node], [edge]);
+      expect(added).toBe(true);
+    });
+    expect(result.current.workflow.nodes.map(n => n.id)).toEqual(['reads', node.id]);
+    expect(result.current.workflow.edges).toEqual([edge]);
+
+    act(() => result.current.history.undo());
+    expect(result.current.workflow.nodes.map(n => n.id)).toEqual(['reads']);
+    expect(result.current.workflow.edges).toEqual([]);
+  });
+
+  it('reports a document that is no longer open', () => {
+    const added = addNodesToActiveWorkflow({
+      activeWorkflowRef: { current: graph() }, commitHistoryPatch: () => false,
+    }, [createNodeFromMeta(trim)]);
+
+    expect(added).toBe(false);
+  });
+});

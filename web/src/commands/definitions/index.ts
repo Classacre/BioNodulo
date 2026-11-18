@@ -6,6 +6,7 @@ import { CANVAS_COMMANDS } from './canvas';
 import { EDIT_COMMANDS } from './edit';
 import { PANEL_COMMANDS } from './panels';
 import { ADD_NODE_PROVIDER, RECENT_WORKFLOWS_PROVIDER } from './providers';
+import { QUICK_ADD_COMMANDS } from './quickAdd';
 import { RUN_COMMANDS, RUN_SUPPORT_COMMANDS } from './run';
 import { RUN_CONTROL_COMMANDS } from './runControl';
 import { TOOL_COMMANDS } from './tools';
@@ -22,6 +23,7 @@ export const APP_COMMANDS: readonly Command[] = [
   ...WORKFLOW_COMMANDS,
   ...RUN_SUPPORT_COMMANDS,
   ...EDIT_COMMANDS,
+  ...QUICK_ADD_COMMANDS,
   ...VIEW_COMMANDS,
   ...PANEL_COMMANDS,
   ...TOOL_COMMANDS,

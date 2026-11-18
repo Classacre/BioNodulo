@@ -9,7 +9,8 @@
 //   hooks/useCanvasActions   edits from the toolbars and menus, grouping, deletes
 //   hooks/useCanvasCamera    fits, framing, focus and screen-to-flow conversion
 //   hooks/useCanvasMenu      which context menu is open; canvasMenus builds its items from command ids
-import { useCallback, useLayoutEffect, useRef, useState, forwardRef, useImperativeHandle, lazy, Suspense } from 'react';
+//   QuickAdd, PendingLink    the node search opened at the pointer, and the link it was opened from
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, forwardRef, useImperativeHandle, lazy, Suspense } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, MiniMap, NodeToolbar, Position, SelectionMode,
   useKeyPress, useReactFlow, type Node as RFNode,
@@ -22,8 +23,12 @@ import type { AwarenessState, Comment } from '../../collab/types';
 import { setSetting } from '../../settings/store';
 import { useCommand } from '../../commands/useCommand';
 import { logError } from '../../state/logging';
+import { setCanvasPlacementReader } from '../../state/canvasViewport';
 import { canvasChromeAtom } from '../../state/layoutAtoms';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
+import { useNodeSelectionRequest } from '../../features/canvasInput/createNode';
+import { createCanvasPlacementReader } from '../../features/canvasInput/placement';
+import { closeQuickAdd, isEmptyCanvasTarget, openQuickAdd } from '../../features/canvasInput/quickAdd';
 import { DEFAULT_VIEWPORT } from '../../utils/cameraPolicy';
 import type { GraphNode, WorkflowCanvasRef } from './canvasModel';
 import { buildMenuItems } from './canvasMenus';
@@ -38,6 +43,8 @@ import NodeComments from './NodeComments';
 import ContextMenu from '../ui/ContextMenu';
 import { AnchoredNodeLogsPopover } from './NodeLogsPopover';
 import HelperLines from './HelperLines';
+import QuickAdd from './QuickAdd';
+import PendingLink from './PendingLink';
 import { BioNodeActionsContext, MultiSelectContext } from './bioNodeActions';
 import { useCanvasSettings } from './hooks/useCanvasSettings';
 import { useSubgraphView } from './hooks/useSubgraphView';
@@ -147,13 +154,51 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const { selectedIds, selectedIdsRef, onSelectionChange } = useCanvasSelection(onCollabSelection);
   const cursor = useCursorBroadcast(onCollabCursor);
   const graph = useRfGraph({ view, objectInfo, settings, missingDependencyNodeIds, snapToGrid, workflowId, onPushHistory });
-  const connections = useConnections({
-    view, outTypeByNodeOutput: graph.outTypeByNodeOutput, inTypeByNodeInput: graph.inTypeByNodeInput, onPushHistory,
-  });
   const camera = useCanvasCamera({
     hostRef, view, rfNodesRef: graph.nodesRef, setRfNodes: graph.setNodes, workflowId, savedViewport, onLeaveWorkflow,
   });
   const { fitView, frameWorkflow, focusNode, setViewport, getViewport, screenToFlow, getViewportRect } = camera;
+  const connections = useConnections({
+    view, objectInfo, outTypeByNodeOutput: graph.outTypeByNodeOutput, inTypeByNodeInput: graph.inTypeByNodeInput,
+    screenToFlow, onPushHistory,
+  });
+  useNodeSelectionRequest(graph.nodes, graph.setNodes);
+
+  // Where nodes added from outside the canvas can go: what is in view, what
+  // is taken, and the grid they snap to.
+  const objectInfoRef = useRef(objectInfo); objectInfoRef.current = objectInfo;
+  const snapGridRef = useRef<number | null>(null); snapGridRef.current = snapToGrid ? settings.gridSize : null;
+  useEffect(() => {
+    setCanvasPlacementReader(createCanvasPlacementReader({
+      host: () => hostRef.current,
+      screenToFlow: point => rf.screenToFlowPosition(point),
+      nodes: () => view.refs.nodes.current,
+      objectInfo: () => objectInfoRef.current,
+      measured: id => {
+        const size = rf.getNode(id)?.measured;
+        return size?.width && size.height ? { width: size.width, height: size.height } : undefined;
+      },
+      snapGrid: () => snapGridRef.current,
+    }));
+    return () => setCanvasPlacementReader(null);
+  }, [rf, view.refs]);
+
+  // Quick Add belongs to the level it was opened on: it closes when the tab or
+  // the level changes, and when the user starts to pan or zoom.
+  const levelKey = `${workflowId ?? ''}::${view.path.join('.')}`;
+  useEffect(() => () => closeQuickAdd(), [levelKey]);
+  const { dropFrameOnUserMove } = camera;
+  const onMoveStart = useCallback((event: MouseEvent | TouchEvent | null) => {
+    dropFrameOnUserMove(event);
+    closeQuickAdd();
+  }, [dropFrameOnUserMove]);
+  // A double-click on empty canvas (or inside a group frame) opens Quick Add
+  // there; React Flow's zoom on double-click is off, as one gesture cannot mean both.
+  const onHostDoubleClick = useCallback((event: React.MouseEvent) => {
+    if (!isEmptyCanvasTarget(event.target)) return;
+    const screen = { x: event.clientX, y: event.clientY };
+    openQuickAdd({ screen, flow: screenToFlow(screen) });
+  }, [screenToFlow]);
 
   const { menu, onNodeContextMenu, onEdgeContextMenu, onPaneContextMenu, close: closeMenu } = useCanvasMenu();
   const [propsNodeId, setPropsNodeId] = useState<string | null>(null);
@@ -210,6 +255,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         style={settings.hostStyle}
         onMouseMove={collabSessionActive ? cursor.onMouseMove : undefined}
         onMouseLeave={collabSessionActive ? cursor.onMouseLeave : undefined}
+        onDoubleClick={onHostDoubleClick}
       >
       <ReactFlow
         nodes={graph.nodes}
@@ -221,6 +267,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         onNodeDragStart={graph.onNodeDragStart}
         onNodeDragStop={graph.onNodeDragStop}
         onConnect={connections.onConnect}
+        onConnectEnd={connections.onConnectEnd}
         edgesReconnectable={settings.edgeReconnectable}
         onReconnectStart={settings.edgeReconnectable ? connections.onReconnectStart : undefined}
         onReconnect={settings.edgeReconnectable ? connections.onReconnect : undefined}
@@ -249,9 +296,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         panActivationKeyCode="Space"
         panOnScroll={settings.panOnScroll}
         zoomOnScroll={!settings.panOnScroll}
-        zoomOnDoubleClick={settings.zoomOnDoubleClick}
+        zoomOnDoubleClick={false}
         onlyRenderVisibleElements={view.nodes.length > CULL_NODE_THRESHOLD}
-        onMoveStart={camera.dropFrameOnUserMove}
+        onMoveStart={onMoveStart}
         defaultViewport={DEFAULT_VIEWPORT}
         minZoom={0.1}
         maxZoom={4}
@@ -300,7 +347,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           />
         )}
         {settings.showDebugOverlay && <Suspense fallback={null}><Devtools /></Suspense>}
+        <PendingLink />
       </ReactFlow>
+      <QuickAdd objectInfo={objectInfo} hostRef={hostRef} onAdd={edits.addFromQuickAdd} />
       {/* Subgraph drill-down breadcrumb — only visible inside a subgraph. */}
       <SubgraphBreadcrumb
         rootTitle={workflowName || t('canvas.subgraphWorkflowFallbackName')}

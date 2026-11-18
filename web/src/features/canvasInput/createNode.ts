@@ -1,0 +1,102 @@
+// The one way a node is made from the catalogue, whatever asked for it: the
+// Nodes panel, the command palette, Quick Add, a drop on the canvas, a pasted
+// file. It lands at the point asked for (the centre of the visible canvas when
+// none is), moved aside to the nearest free spot so it never covers another
+// node, and it can ask to become the selected node once the canvas shows it.
+import { useLayoutEffect, type Dispatch, type SetStateAction } from 'react';
+import { atom, getDefaultStore, useAtomValue } from 'jotai';
+import type { Node as RFNode } from '@xyflow/react';
+import type { FlowPoint } from '../../components/canvas/canvasModel';
+import { getCanvasPlacementReader, newNodePosition } from '../../state/canvasViewport';
+import type { NodeMetadata, Workflow, WorkflowEdge, WorkflowNode } from '../../types';
+import { defaultsFor } from '../../utils';
+import { findFreePosition, newNodeSize } from './placement';
+
+export interface CreateNodeOptions {
+  /** Top-left corner in flow coordinates; the centre of the visible canvas when left out. */
+  position?: FlowPoint;
+  /** Make it the only selected node once the canvas shows it. */
+  select?: boolean;
+  /** The title on its header; the node's display name when left out. */
+  title?: string;
+  /** Parameter values over the node's defaults. */
+  params?: Record<string, unknown>;
+}
+
+// A node taller than this is placed with its top this far above the centre,
+// so a long node starts in view rather than above it.
+const CENTRE_LIFT = 80;
+
+function shortId(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID().slice(0, 8);
+  return Math.random().toString(16).slice(2, 10).padEnd(8, '0');
+}
+
+export function createNodeFromMeta(meta: NodeMetadata, options: CreateNodeOptions = {}): WorkflowNode {
+  const node: WorkflowNode = {
+    id: `${meta.id}_${shortId()}`,
+    type: meta.id,
+    position: [0, 0],
+    params: { ...defaultsFor(meta), ...options.params },
+    node_info: meta,
+    ui: { title: options.title ?? meta.display_name },
+  };
+  const size = newNodeSize(node, meta);
+  let desired = options.position;
+  if (!desired) {
+    const [x, y] = newNodePosition();
+    desired = { x: x - size.width / 2, y: y - Math.min(size.height / 2, CENTRE_LIFT) };
+  }
+  const reader = getCanvasPlacementReader();
+  const placed = reader
+    ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid() })
+    : { x: Math.round(desired.x), y: Math.round(desired.y) };
+  node.position = [placed.x, placed.y];
+  if (options.select) requestNodeSelection([node.id]);
+  return node;
+}
+
+/** What adding to the open workflow needs from the shell. */
+export interface ActiveWorkflowTarget {
+  activeWorkflowRef: { current: Pick<Workflow, 'nodes' | 'edges'> };
+  /** One undo step; false when the document it was meant for is no longer open. */
+  commitHistoryPatch: (patch: Partial<Pick<Workflow, 'nodes' | 'edges'>>) => boolean;
+}
+
+/** Adds nodes (and the edges between them and the graph) to the open workflow as one undo step. */
+export function addNodesToActiveWorkflow(
+  target: ActiveWorkflowTarget,
+  nodes: readonly WorkflowNode[],
+  edges: readonly WorkflowEdge[] = [],
+): boolean {
+  const current = target.activeWorkflowRef.current;
+  return target.commitHistoryPatch(edges.length
+    ? { nodes: [...current.nodes, ...nodes], edges: [...current.edges, ...edges] }
+    : { nodes: [...current.nodes, ...nodes] });
+}
+
+// The nodes the latest add asked to select. The canvas applies the request
+// when it shows every one of them; a later request replaces an earlier one.
+const selectionRequestAtom = atom<readonly string[] | null>(null);
+
+export function requestNodeSelection(ids: readonly string[]): void {
+  getDefaultStore().set(selectionRequestAtom, ids.length ? [...ids] : null);
+}
+
+/**
+ * Selects the requested nodes, and only them, in the render that first shows
+ * them, before it is painted. React Flow draws selected nodes above the rest.
+ */
+export function useNodeSelectionRequest(nodes: readonly RFNode[], setNodes: Dispatch<SetStateAction<RFNode[]>>): void {
+  const request = useAtomValue(selectionRequestAtom);
+  useLayoutEffect(() => {
+    if (!request) return;
+    const shown = new Set(nodes.map(node => node.id));
+    if (!request.every(id => shown.has(id))) return;
+    getDefaultStore().set(selectionRequestAtom, null);
+    const wanted = new Set(request);
+    setNodes(current => current.map(node => (
+      (node.selected ?? false) === wanted.has(node.id) ? node : { ...node, selected: wanted.has(node.id) }
+    )));
+  }, [request, nodes, setNodes]);
+}

@@ -2,9 +2,10 @@ import { act, renderHook } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeMetadata, Workflow } from '../types';
+import { NODE_WIDTH } from '../utils/nodeLayout';
 import { createAddNodeFromPalette } from '../features/canvasInput/addNodeFromPalette';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
-import { setViewportCenterReader } from '../state/canvasViewport';
+import { setCanvasPlacementReader } from '../state/canvasViewport';
 
 function graph(): Workflow {
   return { id: 'owned', name: 'Synthetic palette audit', app: 'bionodulo', version: '2.0',
@@ -42,7 +43,7 @@ function setup() {
 
 afterEach(() => {
   vi.useRealTimers();
-  setViewportCenterReader(null);
+  setCanvasPlacementReader(null);
 });
 
 describe('command palette node insertion', () => {
@@ -71,13 +72,19 @@ describe('command palette node insertion', () => {
   });
 
   it('drops the node where the canvas is looking', () => {
-    setViewportCenterReader(() => [1200, -640]);
+    // The canvas shows the flow from (1000, -900) to (1400, -380): its centre is (1200, -640).
+    setCanvasPlacementReader({
+      visibleRect: () => ({ x: 1000, y: -900, width: 400, height: 520 }),
+      occupiedRects: () => [],
+      snapGrid: () => null,
+    });
     const { result } = setup();
     act(() => result.current.insert());
     const [x, y] = result.current.workflow.nodes[3].position;
-    // The visible centre, within the jitter that keeps repeated additions apart.
-    expect(Math.abs(x - 1200)).toBeLessThanOrEqual(20);
-    expect(Math.abs(y + 640)).toBeLessThanOrEqual(20);
+    // Centred across, its top a little above the centre so a tall node starts in view.
+    expect(x + NODE_WIDTH / 2).toBe(1200);
+    expect(y).toBeLessThan(-640);
+    expect(y).toBeGreaterThanOrEqual(-640 - 80);
     expect([x, y].every(Number.isInteger)).toBe(true);
   });
 

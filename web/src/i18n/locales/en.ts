@@ -69,6 +69,10 @@ const en = {
     openRecentWorkflow: 'Open recent: {{name}}',
     recentWorkflowFallback: 'recent workflow',
     commands: {
+      canvas: {
+        quickAdd: 'Add node…',
+        quickAddDescription: 'Search for a node and add it in the middle of the canvas',
+      },
       ai: {
         open: 'Open AI workflow builder',
       },
@@ -1057,8 +1061,6 @@ const en = {
       nodeFontSizeDescription: 'Text size inside nodes',
       panOnScroll: 'Scroll to pan',
       panOnScrollDescription: 'Scroll wheel pans the canvas (off = scroll zooms)',
-      zoomOnDoubleClick: 'Double-click to zoom',
-      zoomOnDoubleClickDescription: 'Zoom in when double-clicking empty canvas',
       allParamInputs: 'Show all parameter inputs',
       allParamInputsDescription: 'Give every widget parameter a connectable input dot by default (off by default; you can still toggle inputs per node)',
       edgeReconnectable: 'Draggable connections',
@@ -2215,6 +2217,25 @@ const en = {
     dryRun_one: 'Dry run: {{count}} node would run, {{cached}} from cache',
     dryRun_other: 'Dry run: {{count}} nodes would run, {{cached}} from cache',
     showPlan: 'Show plan',
+  },
+  quickAdd: {
+    title: 'Add node',
+    placeholder: 'Search for a node…',
+    searchAria: 'Search for a node to add',
+    resultsAria: 'Nodes',
+    recent: 'Recent',
+    favourites: 'Favourites',
+    fits: 'Nodes that fit',
+    accepts: 'accepts {{type}}',
+    produces: 'produces {{type}}',
+    removeFilter: 'Remove filter: {{filter}}',
+    noMatches: 'No nodes match "{{query}}"',
+    typeToSearch: 'Type to search for a node.',
+    hint: 'Enter to add · Esc to close',
+    noPort: '{{title}} was added but has no port for {{type}}',
+    noInputOnNode: 'No input on {{title}} accepts {{type}}',
+    noFreeInputOnNode: 'No free input on {{title}} accepts {{type}}',
+    noOutputOnNode: 'No output of {{title}} fits {{type}}',
   },
 };
 

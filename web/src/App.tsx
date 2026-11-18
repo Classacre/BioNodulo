@@ -30,7 +30,6 @@ import { confirmDialog, promptDialog, toast } from './components/ui';
 import { setCommandContext, type CommandDialog, type CommandServices } from './commands/context';
 import { installAppCommands } from './commands/definitions';
 import { getSetting, setSetting, useSetting, useSettingsReady } from './settings/store';
-import { newNodePosition } from './state/canvasViewport';
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
@@ -75,6 +74,8 @@ import {
   runRecordsFromQueueAndHistory,
 } from './features/runs/runActions';
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
+import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasInput/createNode';
+import { NODE_DRAG_TYPE } from './features/canvasInput/nodeDrag';
 import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import {
@@ -122,7 +123,7 @@ import {
 import { collabErrorMessage, recoverAndReprompt } from './collab/collabAuthRecovery';
 import { setCollabRemoteBase } from './collab/remoteBase';
 import { resolveTunnelBase } from './collab/tunnelBase';
-import { defaultsFor, valuesFromUnknownRecord } from './utils';
+import { valuesFromUnknownRecord } from './utils';
 import { apiGet, apiPost, ApiError } from './api/client';
 import { getCloudRun, getCloudCredits, type CloudRunInputs } from './api/website';
 import { createCloudWorkflow, saveCloudWorkflow, listCloudRunSummaries, CloudRunSubmissionError, type CloudRunSummary } from './api/website';
@@ -155,7 +156,7 @@ import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
 import { listCloudFiles } from './api/website';
-import type { Workflow, WorkflowNode, NodeMetadata, TemplateInfo, LogEntry, HostStatus, RunRecord } from './types';
+import type { Workflow, WorkflowNode, TemplateInfo, LogEntry, HostStatus, RunRecord } from './types';
 import type { Comment, LivePresenceUser } from './collab';
 
 function workflowNameSignature(workflows: Workflow[]): string {
@@ -1348,9 +1349,18 @@ export default function App() {
     updateActive({ edges });
   }, [updateActive, queueHistoryPatch]);
 
+  // A node added from outside the canvas (library, palette, drop, paste) is
+  // committed straight to history; the canvas does not echo it back through
+  // handleNodesChange, so the add marks the workflow unsaved itself.
+  const commitNodeAdd = useCallback((patch: Partial<Pick<Workflow, 'nodes' | 'edges'>>) => {
+    if (!commitHistoryPatch(patch)) return false;
+    setDirty(true);
+    return true;
+  }, [commitHistoryPatch]);
+
   // Media paste: pasting a clipboard image / audio / generic file blob
   // (Ctrl+V outside any text input) uploads it to the workspace and spawns
-  // an input_file node wired to the new path.
+  // an input_file node wired to the new path, in the middle of the view.
   useEffect(() => {
     const handler = async (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -1385,18 +1395,10 @@ export default function App() {
             { body: form },
           );
           if (!data.path) throw new Error(appFileActionCopy.error.uploadResponseMissingPath);
-          const baseX = 200 + Math.random() * 40;
-          const baseY = 200 + i * 120;
-          const newNode: WorkflowNode = {
-            id: `${meta.id}_${Date.now()}_${i}`,
-            type: meta.id,
-            position: [baseX, baseY],
-            params: { ...defaultsFor(meta), file: data.path },
-            node_info: meta,
-            ui: { title: data.original_name || meta.display_name },
-          };
-          handleNodesChange([...activeWorkflowRef.current.nodes, newNode]);
-          pushHistory();
+          const newNode = createNodeFromMeta(meta, {
+            select: true, title: data.original_name || meta.display_name, params: { file: data.path },
+          });
+          if (!addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [newNode])) return;
           toast.success(appFileActionCopy.toast.pastedFileAdded, {
             message: `${data.original_name || file.name} (${data.content_type || appFileActionCopy.fileTypeFallback})`,
           });
@@ -1407,7 +1409,7 @@ export default function App() {
     };
     window.addEventListener('paste', handler);
     return () => window.removeEventListener('paste', handler);
-  }, [appFileActionCopy, handleNodesChange, objectInfo, pushHistory]);
+  }, [appFileActionCopy, commitNodeAdd, objectInfo]);
 
   // Cloud runs execute on dispatch workers; their progress is reported by the worker
   // to the website DB. Poll the run snapshot and stream newly-appended log lines
@@ -2330,7 +2332,7 @@ export default function App() {
     undo,
     redo,
     toggleSetting: key => setSetting(key, !getSetting(key)),
-    addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch })(),
+    addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch: commitNodeAdd })(),
     nodeCatalog: () => objectInfo,
     recentWorkflows: () => getRecentWorkflows(browserStorageScope),
     openRecentWorkflow: async entry => {
@@ -2513,16 +2515,6 @@ export default function App() {
   const knownWorkflowNames = useMemo(() => Object.fromEntries(
     workflows.filter(workflow => workflow.id).map(workflow => [workflow.id!, workflow.name || t('common.untitled')]),
   ), [t, workflowNamesKey]);
-  // A node added from the Nodes panel goes where the user is looking, not at
-  // the flow origin.
-  const placedNode = (meta: NodeMetadata): WorkflowNode => ({
-    id: `${meta.id}_${Date.now()}`,
-    type: meta.id,
-    position: newNodePosition(),
-    params: defaultsFor(meta),
-    node_info: meta,
-    ui: { title: meta.display_name },
-  });
   // What the rail panels show and act on.
   const panelHost: PanelHostContext = {
     objectInfo,
@@ -2530,13 +2522,11 @@ export default function App() {
     objectInfoError: objectInfoError ? t('objectInfo.loadErrorMessage') : null,
     retryObjectInfo: () => { void refreshObjectInfo(); },
     addNode: meta => {
-      handleNodesChange([...activeWorkflow.nodes, placedNode(meta)]);
-      pushHistory();
+      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [createNodeFromMeta(meta, { select: true })]);
     },
     addGeneratedNode: async nodeId => {
       const meta = await registerNode(nodeId);
-      handleNodesChange([...activeWorkflowRef.current.nodes, placedNode(meta)]);
-      pushHistory();
+      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [createNodeFromMeta(meta, { select: true })]);
     },
     workflow: activeWorkflow,
     loadTemplate: handleLoadTemplate,
@@ -2665,13 +2655,14 @@ export default function App() {
         if (
           types.includes('application/bionodulo-workflow-path')
           || types.includes('application/bionodulo-workspace-file')
+          || types.includes(NODE_DRAG_TYPE)
         ) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
         }
       }}
       onCanvasDrop={createWorkspaceFileDrop({
-        objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
+        objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch: commitNodeAdd, appFileActionCopy, handleImport,
       })}
       canvas={(
         // A node render bug costs the canvas, not the open tabs and their
