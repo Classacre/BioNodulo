@@ -274,6 +274,15 @@ describe('dock panel fitting', () => {
     const result = fitDockedPanels(requests, 1384, 760);
     expect(result).toEqual([{ ...requests[2], offset: 760 }]);
   });
+  it.each([334, 200])('keeps the latest panel and its controls inside a narrow %spx canvas', width => {
+    const result = fitDockedPanels(requests, width);
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe('environment');
+    expect(result[0].width + result[0].offset).toBeLessThanOrEqual(width);
+  });
+  it('collapses docks while a drawer fills the canvas', () => {
+    expect(fitDockedPanels(requests, 334, 334)).toEqual([]);
+  });
 });
 
 describe('layout actions', () => {
