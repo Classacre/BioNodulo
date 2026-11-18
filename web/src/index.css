@@ -203,18 +203,24 @@ body {
 .island-pill:hover { border-color: var(--accent, #2dd4bf); }
 .island-stats { font-variant-numeric: tabular-nums; }
 .island-badge {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
   border-radius: 999px;
+  border: 1px solid var(--accent-dark, #0f766e);
   background: var(--accent, #2dd4bf);
   color: var(--bg, #0b0f14);
+  font: inherit;
   font-size: 10px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
+  cursor: pointer;
+  box-shadow: var(--shadow);
 }
+.island-badge:hover { background: var(--accent-dark, #0f766e); color: var(--surface); }
 .island-spinner {
   width: 8px;
   height: 8px;

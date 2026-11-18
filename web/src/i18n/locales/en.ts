@@ -393,6 +393,8 @@ const en = {
     island: {
       expandTitle: 'Activity, notifications & stats',
       notificationsTitle: 'Notifications',
+      showNotifications_one: 'Show {{count}} notification',
+      showNotifications_other: 'Show {{count}} notifications',
       dismissAria: 'Dismiss',
     },
   workflowStats: {
@@ -402,8 +404,8 @@ const en = {
     nodesLabel: 'nodes',
     edgesLabel: 'edges',
     groupsLabel: 'groups',
-    compactNodeSuffix: 'n',
-    compactEdgeSuffix: 'e',
+    nodeCount_one: '{{count}} node',
+    nodeCount_other: '{{count}} nodes',
     cpuLabel: 'CPU',
     ramLabel: 'RAM',
     gpuLabel: 'GPU',
@@ -983,6 +985,8 @@ const en = {
       languageDescription: 'Interface language',
       toastDuration: 'Notification Duration (s)',
       toastDurationDescription: 'How long pop-up notifications stay on screen',
+      showSystemStats: 'Show CPU and memory use',
+      showSystemStatsDescription: "Show this computer's CPU and memory load in the status pill. While it is off, the editor does not ask the engine for it.",
       paletteDescription: 'Switch color palette',
       exportPalette: 'Export Palette',
       importPalette: 'Import Palette',

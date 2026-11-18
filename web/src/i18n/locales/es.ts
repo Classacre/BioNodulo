@@ -392,6 +392,8 @@ const es = {
     island: {
       expandTitle: 'Actividad, notificaciones y estadísticas',
       notificationsTitle: 'Notificaciones',
+      showNotifications_one: 'Mostrar {{count}} notificación',
+      showNotifications_other: 'Mostrar {{count}} notificaciones',
       dismissAria: 'Descartar',
     },
   workflowStats: {
@@ -401,8 +403,8 @@ const es = {
     nodesLabel: 'nodos',
     edgesLabel: 'enlaces',
     groupsLabel: 'grupos',
-    compactNodeSuffix: 'n',
-    compactEdgeSuffix: 'e',
+    nodeCount_one: '{{count}} nodo',
+    nodeCount_other: '{{count}} nodos',
     cpuLabel: 'CPU',
     ramLabel: 'RAM',
     gpuLabel: 'GPU',
@@ -982,6 +984,8 @@ const es = {
       languageDescription: 'Idioma de la interfaz',
       toastDuration: 'Duración de notificaciones (s)',
       toastDurationDescription: 'Cuánto permanecen en pantalla las notificaciones emergentes',
+      showSystemStats: 'Mostrar el uso de CPU y memoria',
+      showSystemStatsDescription: 'Mostrar la carga de CPU y memoria de este equipo en la píldora de estado. Mientras está desactivado, el editor no se la pide al motor.',
       paletteDescription: 'Cambiar paleta de colores',
       exportPalette: 'Exportar paleta',
       importPalette: 'Importar paleta',
