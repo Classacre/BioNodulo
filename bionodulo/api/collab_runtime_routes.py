@@ -1,7 +1,7 @@
 """Runtime collaboration REST routes.
 
 These endpoints handle live-room permissions, presence, and CRDT snapshots.
-Comments, versions, and templates live in :mod:`bionodulo.api.collab_routes`.
+Versions and the audit log live in :mod:`bionodulo.api.collab_routes`.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ from bionodulo.api.schemas import (
     CreateCollabRoomResponse,
     JoinCollabRoomRequest,
     JoinCollabRoomResponse,
-    RoomStatusResponse,
     ShareWorkflowRequest,
     ShareWorkflowResponse,
 )
@@ -259,32 +258,6 @@ async def close_yjs_user_sessions(request: Request, workflow_id: str, user_id: s
             await socket.close(code=4403, reason="Collaboration access changed")
         except Exception:
             pass
-
-
-@collab_runtime_router.get("/collab/tunnel", response_model=CollabTunnelResponse)
-async def collab_tunnel_status(request: Request) -> dict[str, Any]:
-    """Return the current public app URL, if requests already arrive through one.
-
-    Read-only: this route needs no token and is reachable through the tunnel,
-    so only the authenticated POST may record the public URL that invite links
-    are built from.
-    """
-    public_url = _same_origin_public_url(
-        _public_base_from_request(request) or getattr(request.app.state, "collab_public_url", None)
-    )
-    if public_url:
-        return {
-            "public_url": public_url,
-            "provider": getattr(request.app.state, "collab_tunnel_provider", None) or "external",
-            "status": "public",
-            "message": "Public collaboration URL is available.",
-        }
-    return {
-        "public_url": None,
-        "provider": None,
-        "status": "local",
-        "message": "No public tunnel is active; generated links will only work on this machine or LAN.",
-    }
 
 
 @collab_runtime_router.post("/collab/tunnel", response_model=CollabTunnelResponse)
@@ -546,15 +519,3 @@ async def collab_revoke_share(
         _revoked_invitees(request).add((share.workflow_id, share.user_id))
         await close_yjs_user_sessions(request, share.workflow_id, share.user_id)
     return {"status": "revoked" if success else "not_found"}
-
-
-@collab_runtime_router.get("/collab/room/{workflow_id}", response_model=RoomStatusResponse)
-async def collab_room_status(
-    request: Request,
-    workflow_id: str,
-) -> dict[str, Any]:
-    """Get the current collaboration room status for a workflow."""
-    payload = require_auth_payload(request)
-    caller_id = payload["sub"]
-    require_workflow_role(request, workflow_id, caller_id, "read")
-    return app_state(request).presence_manager.room_status(workflow_id)

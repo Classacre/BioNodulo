@@ -195,7 +195,6 @@ def test_open_rooms_give_a_tunnel_guest_no_role_anywhere(
     for workflow_id in ("wf-unowned", "wf-private"):
         assert client.get(f"/api/collab/workflows/{workflow_id}/snapshot", headers=guest).status_code == 403
         assert client.get(f"/api/collab/shares/{workflow_id}", headers=guest).status_code == 403
-        assert client.get(f"/api/collab/room/{workflow_id}", headers=guest).status_code == 403
         assert client.post(
             f"/api/collab/workflows/{workflow_id}/snapshot", headers=guest, json={"snapshot": {"nodes": {}}},
         ).status_code == 403

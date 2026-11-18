@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-import inspect
 import json
 import logging
 import os
 import re
-import shutil
 import stat as stat_module
-import subprocess
 import tarfile
 import tempfile
 import uuid
@@ -29,24 +26,14 @@ from bionodulo.api.system_stats import router as system_stats_router
 from bionodulo.api.previews import router as previews_router
 from bionodulo.api.rate_limits import limiter
 from bionodulo.api.schemas import (
-    DeleteFilesRequest,
     DependencyTreeRequest,
-    ExampleDataDownloadRequest,
-    FileOperationRequest,
-    HPCConfigureRequest,
-    HPCSubmitRequest,
     ImportWorkflowRequest,
     ManagerDiagnoseRequest,
-    ManagerGitRequest,
-    ManagerPackageRequest,
     PauseRequestResolveRequest,
     QueueReorderRequest,
     RunCreateRequest,
     ValidationRequest,
-    WorkspaceRootRequest,
-    WorkflowEnvironmentRequest,
     WorkflowExportRequest,
-    WorkflowExtractRequest,
     WorkflowTriggerEvaluateRequest,
 )
 from bionodulo.core.config import Settings
@@ -54,7 +41,6 @@ from bionodulo.core.credentials import redact_tree
 from bionodulo.core.events import EventHub
 from bionodulo.core.paths import (
     ensure_within,
-    holds_workspace_secret_file,
     is_sensitive_workspace_path,
     run_id_stem,
     safe_child,
@@ -68,20 +54,12 @@ from bionodulo.environments.manifest import (
     delete_env_dir,
     duplicate_env_dir,
     get_env_dir,
-    get_env_meta,
-    get_env_packages,
-    is_env_ready,
     list_all_envs,
-    remove_package_from_env,
     set_env_meta,
 )
 from bionodulo.manager.diagnostics import host_diagnostics, invalidate_host_diagnostics
-from bionodulo.manager.example_data import download_example_data
-from bionodulo.hpc.base import HPCBackend
 from bionodulo.nodes.builtin.workflow_enhancement import CheckpointNode, PauseResumeNode
 from bionodulo.manager.resolver import _resolve_workflow_async
-from bionodulo.manager.custom_nodes import list_installed_packages, registry_entries
-from bionodulo.workflow.graph import edge_source, edge_target
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import validate_workflow
 
@@ -126,20 +104,6 @@ def _schedule_event_emit_threadsafe(
         _schedule_event_emit(event_hub, event_type, payload, source=source)
 
     loop.call_soon_threadsafe(_schedule)
-
-
-def _callable_accepts_keyword(callable_obj: Any, keyword: str) -> bool:
-    """Return whether a callable can receive the named keyword argument."""
-
-    try:
-        signature = inspect.signature(callable_obj)
-    except (TypeError, ValueError):
-        return False
-
-    return any(
-        parameter.kind == inspect.Parameter.VAR_KEYWORD or name == keyword
-        for name, parameter in signature.parameters.items()
-    )
 
 
 def _derive_category(name: str, description: str, tools: list[str]) -> str:
@@ -293,26 +257,17 @@ def _reject_sensitive_workspace_path(target: Path, settings: Settings) -> None:
         raise HTTPException(status_code=403, detail="This workspace file is not accessible")
 
 
-def _reject_directory_with_secret_files(target: Path, settings: Settings) -> None:
-    """403 when copying or moving a directory would carry the settings or config file along."""
-    if holds_workspace_secret_file(target, settings):
-        raise HTTPException(
-            status_code=403,
-            detail="This directory contains the BioNodulo settings or config file",
-        )
-
-
 _BUNDLED_TEMPLATE_DATA_ROOT = (REPO_ROOT / "templates" / "data").resolve()
 
 
 def _safe_cloud_input_source(path_str: str, settings: Settings) -> Path:
     """Resolve a workspace input or a read-only bundled template fixture.
 
-    Shared-editor Lambdas keep their writable workspace under ``/tmp`` while
-    official template fixtures are packaged under ``REPO_ROOT/templates/data``.
-    Only that public fixture subtree may fall back outside the workspace; all
-    other paths retain the normal workspace-containment contract, and
-    sensitive workspace files are refused with 403.
+    Templates name their bundled inputs ``templates/data/...``, which a desktop
+    install keeps next to the code under ``REPO_ROOT`` rather than in the
+    workspace. Only that public fixture subtree may fall back outside the
+    workspace; all other paths keep the normal workspace-containment contract,
+    and sensitive workspace files are refused with 403.
     """
     workspace_target = _safe_path(path_str, settings.project_root)
     _reject_sensitive_workspace_path(workspace_target, settings)
@@ -499,105 +454,6 @@ def _resolve_pause_request_path(settings: Settings, body: PauseRequestResolveReq
     if not candidate.exists():
         raise HTTPException(status_code=404, detail=f"Pause request not found: {candidate.name}")
     return candidate
-
-
-def _workflow_node_id(node: Any, fallback: str | None = None) -> str:
-    if isinstance(node, dict):
-        node_id = node.get("id", fallback)
-    else:
-        node_id = getattr(node, "id", fallback)
-    return str(node_id) if node_id is not None else ""
-
-
-def _workflow_node_as_dict(node: Any, node_id: str) -> dict[str, Any]:
-    if isinstance(node, dict):
-        data = dict(node)
-    elif hasattr(node, "model_dump"):
-        data = node.model_dump()
-    else:
-        data = dict(getattr(node, "__dict__", {}))
-    data.setdefault("id", node_id)
-    return data
-
-
-def _object_as_dict(value: Any) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return dict(value)
-    if hasattr(value, "model_dump"):
-        return value.model_dump()
-    return dict(getattr(value, "__dict__", {}))
-
-
-def _extract_workflow_subgraph(
-    workflow: dict[str, Any],
-    node_ids: list[str],
-    name: str,
-) -> dict[str, Any]:
-    selected = {
-        str(nid).strip()
-        for nid in node_ids
-        if nid is not None and str(nid).strip()
-    }
-    if not selected:
-        raise ValueError("At least one node_id is required")
-
-    raw_nodes = workflow.get("nodes", [])
-    node_map: dict[str, dict[str, Any]] = {}
-    if isinstance(raw_nodes, dict):
-        for node_id, node in raw_nodes.items():
-            nid = _workflow_node_id(node, str(node_id))
-            if nid:
-                node_map[nid] = _workflow_node_as_dict(node, nid)
-    else:
-        for node in raw_nodes or []:
-            nid = _workflow_node_id(node)
-            if nid:
-                node_map[nid] = _workflow_node_as_dict(node, nid)
-
-    missing = sorted(selected - set(node_map))
-    if missing:
-        raise KeyError(", ".join(missing))
-
-    extracted_nodes = [node_map[nid] for nid in node_map if nid in selected]
-    extracted_edges = [
-        edge
-        for edge in workflow.get("edges", [])
-        if edge_source(edge) in selected and edge_target(edge) in selected
-    ]
-    extracted_groups: list[dict[str, Any]] = []
-    for group in workflow.get("groups", []) or []:
-        group_data = _object_as_dict(group)
-        group_node_ids = [
-            str(node_id)
-            for node_id in group_data.get("node_ids", [])
-            if str(node_id) in selected
-        ]
-        if group_node_ids:
-            group_data["node_ids"] = group_node_ids
-            extracted_groups.append(group_data)
-
-    extracted_outputs: list[dict[str, Any]] = []
-    for output in workflow.get("outputs", []) or []:
-        output_data = _object_as_dict(output)
-        if str(output_data.get("node_id", "")) in selected:
-            extracted_outputs.append(output_data)
-
-    extracted: dict[str, Any] = {
-        key: value
-        for key, value in workflow.items()
-        if key not in {"id", "name", "nodes", "edges", "groups", "outputs"}
-    }
-    extracted.update(
-        {
-            "id": f"subgraph_{uuid.uuid4().hex[:12]}",
-            "name": name,
-            "nodes": extracted_nodes,
-            "edges": extracted_edges,
-            "groups": extracted_groups,
-            "outputs": extracted_outputs,
-        }
-    )
-    return extracted
 
 
 # ---------------------------------------------------------------------------
@@ -1590,17 +1446,6 @@ async def clear_cache(request: Request) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Config
-# ---------------------------------------------------------------------------
-
-@router.get("/config/effective")
-async def get_effective_config(request: Request) -> dict[str, Any]:
-    """Get the effective configuration (settings merged with defaults), secrets masked."""
-    settings = _get_settings(request)
-    return settings.effective_dump()
-
-
-# ---------------------------------------------------------------------------
 # Workspace
 # ---------------------------------------------------------------------------
 
@@ -1644,72 +1489,6 @@ async def get_workspace_root(request: Request) -> dict[str, str]:
         "root": str(settings.project_root),
         "runs_dir": str(settings.runs_dir),
         "cache_dir": str(settings.cache_dir),
-    }
-
-
-@router.post("/workspace/root")
-async def set_workspace_root(
-    request: Request, body: WorkspaceRootRequest
-) -> dict[str, str]:
-    """Validate a workspace root request without mixing live workspace state.
-
-    The executor, run store, custom-node registry, settings manager, and
-    collaboration stores are initialized at startup. Switching only the
-    displayed root would leave those services writing to the old workspace.
-    """
-    new_root = Path(body.path).resolve()
-    if not new_root.exists():
-        raise HTTPException(
-            status_code=400, detail=f"Directory does not exist: \\\'{body.path}\\\'"
-        )
-    if not new_root.is_dir():
-        raise HTTPException(status_code=400, detail=f"Not a directory: \\\'{body.path}\\\'")
-
-    allowed_base = Path(os.environ.get("BIONODULO_ROOT_BASE", str(Path.home()))).resolve()
-    try:
-        new_root.relative_to(allowed_base)
-    except ValueError:
-        raise HTTPException(
-            status_code=403,
-            detail=f"Workspace root must be inside {allowed_base}",
-        )
-
-    settings = _get_settings(request)
-    if new_root != settings.project_root.resolve():
-        raise HTTPException(
-            status_code=409,
-            detail="Workspace changes require setting BIONODULO_ROOT and restarting BioNodulo",
-        )
-    return {"root": str(new_root), "status": "unchanged"}
-
-
-@router.get("/workspace/directories")
-async def browse_directories(request: Request, path: str = "") -> dict[str, Any]:
-    """Browse directories only (for directory picker UI)."""
-    settings = _get_settings(request)
-    try:
-        target = _safe_path(path, settings.project_root)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if not target.exists() or not target.is_dir():
-        raise HTTPException(status_code=404, detail=f"Directory not found: \\\'{path}\\\'")
-
-    directories: list[dict[str, str]] = []
-    try:
-        for entry in sorted(target.iterdir()):
-            if entry.is_dir():
-                directories.append({
-                    "name": entry.name,
-                    "path": str(entry.relative_to(settings.project_root)),
-                })
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=f"Permission denied: \\\'{path}\\\'") from exc
-
-    return {
-        "path": str(target.relative_to(settings.project_root)),
-        "absolute": str(target),
-        "directories": directories,
     }
 
 
@@ -1759,27 +1538,12 @@ async def download_file(request: Request, path: str) -> FileResponse:
     """
     settings = _get_settings(request)
     try:
-        if app_state(request).cloud_settings.editor_mode:
-            prefix = "templates/data/"
-            if "\\" in path or not path.startswith(prefix):
-                raise HTTPException(status_code=403, detail="Only packaged template data is available in editor mode")
-            # Ignore the writable workspace, including files shadowing public
-            # fixture paths. It is shared by unrelated editor callers.
-            target = ensure_within(Path(path[len(prefix):]), _BUNDLED_TEMPLATE_DATA_ROOT)
-        else:
-            target = _safe_cloud_input_source(path, settings)
+        target = _safe_cloud_input_source(path, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: '{path}'")
-    return FileResponse(
-        target,
-        filename=target.name,
-        # The Lambda adapter correctly emits a zero Content-Length for the empty HEAD
-        # body. Preserve the selected file representation's actual size in
-        # explicit metadata so the website proxy can forward it unchanged.
-        headers={"X-Bionodulo-File-Size": str(target.stat().st_size)},
-    )
+    return FileResponse(target, filename=target.name)
 
 
 # --- Cloud transfer relay -----------------------------------------------------
@@ -2153,15 +1917,10 @@ async def cloud_upload(request: Request) -> dict[str, Any]:
         "direction": "upload", "name": target.name, "loaded": 0,
         "total": actual_size, "status": "active", "error": None,
     }
-    if request.app.state.cloud_settings.editor_mode:
-        # Lambda may freeze immediately after returning a response, so a shared
-        # editor must finish its tiny bundled-fixture upload in this invocation.
-        await asyncio.to_thread(_sync_s3_put, tid, target, url, content_type)
-    else:
-        task = asyncio.create_task(
-            asyncio.to_thread(_sync_s3_put, tid, target, url, content_type)
-        )
-        _track_background_task(task, f"cloud upload {tid}")
+    task = asyncio.create_task(
+        asyncio.to_thread(_sync_s3_put, tid, target, url, content_type)
+    )
+    _track_background_task(task, f"cloud upload {tid}")
     transfer = _CLOUD_TRANSFERS[tid]
     return {
         "transfer_id": tid,
@@ -2284,11 +2043,8 @@ async def cloud_upload_directory(request: Request) -> dict[str, Any]:
         content_type,
         remove_after=True,
     )
-    if request.app.state.cloud_settings.editor_mode:
-        await upload
-    else:
-        task = asyncio.create_task(upload)
-        _track_background_task(task, f"cloud directory upload {tid}")
+    task = asyncio.create_task(upload)
+    _track_background_task(task, f"cloud directory upload {tid}")
     transfer = _CLOUD_TRANSFERS[tid]
     return {
         "transfer_id": tid,
@@ -2461,9 +2217,9 @@ async def upload_file(
     """
     settings = _get_settings(request)
     safe_subdir = subdir.strip().strip('/').replace('..', '_') or 'uploads'
-    # C2 (audit): resolve + contain the target so a crafted subdir can never land
-    # a file inside custom_nodes_dir (an uploaded .py there becomes loadable code
-    # via /manager/reload -> exec_module) or otherwise escape the workspace.
+    # Resolve and contain the target so a crafted subdir can never land a file
+    # inside custom_nodes_dir (an uploaded .py there becomes loadable code at
+    # the next start) or otherwise escape the workspace.
     try:
         target_dir = ensure_within(Path(safe_subdir), settings.project_root)
     except ValueError as exc:
@@ -2508,298 +2264,9 @@ async def upload_file(
     }
 
 
-@router.post("/workspace/file-operation")
-async def file_operation(
-    request: Request, body: FileOperationRequest
-) -> dict[str, str]:
-    """Copy or move files within the workspace."""
-    settings = _get_settings(request)
-    try:
-        source = _safe_path(body.source, settings.project_root)
-        target = _safe_path(body.target, settings.project_root)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    workspace_root = settings.project_root.resolve()
-    if source == workspace_root or target == workspace_root:
-        raise HTTPException(status_code=400, detail="Cannot copy or move the workspace root")
-    if source == target:
-        raise HTTPException(status_code=400, detail="Source and target must differ")
-    if source.is_dir() and source in target.parents:
-        raise HTTPException(status_code=400, detail="Cannot copy or move a directory into itself")
-    # A copy or move to an ordinary name would make a protected file readable.
-    _reject_sensitive_workspace_path(source, settings)
-    if source.is_dir():
-        # Names inside the copied or moved directory keep their protection
-        # under the single-file gate (.env, .git, *.pem stay refused at the new
-        # path); only the settings/config file is matched by path, not name.
-        _reject_directory_with_secret_files(source, settings)
-
-    if not source.exists():
-        raise HTTPException(status_code=404, detail=f"Source not found: \\\'{body.source}\\\'")
-
-    if body.operation == "copy":
-        if source.is_file():
-            shutil.copy2(source, target)
-        else:
-            shutil.copytree(source, target, dirs_exist_ok=True)
-    elif body.operation == "move":
-        shutil.move(str(source), str(target))
-    else:
-        raise HTTPException(status_code=400, detail=f"Unknown operation: \\\'{body.operation}\\\'")
-
-    return {"status": "ok", "operation": body.operation}
-
-
-@router.post("/workspace/delete")
-async def delete_files(request: Request, body: DeleteFilesRequest) -> dict[str, Any]:
-    """Delete files or directories from the workspace."""
-    settings = _get_settings(request)
-    deleted: list[str] = []
-    failed: list[dict[str, str]] = []
-
-    for path_str in body.paths:
-        try:
-            target = _safe_path(path_str, settings.project_root)
-            if target == settings.project_root.resolve():
-                failed.append({"path": path_str, "reason": "cannot delete the workspace root"})
-                continue
-            if not target.exists():
-                failed.append({"path": path_str, "reason": "not found"})
-                continue
-            if target.is_file():
-                target.unlink()
-            else:
-                shutil.rmtree(target)
-            deleted.append(path_str)
-        except (ValueError, PermissionError, OSError) as exc:
-            failed.append({"path": path_str, "reason": str(exc)})
-
-    return {"deleted": deleted, "failed": failed}
-
-
 # ---------------------------------------------------------------------------
 # Manager
 # ---------------------------------------------------------------------------
-
-@router.get("/manager/status")
-async def manager_status(request: Request) -> dict[str, Any]:
-    """Get manager status (installed nodes, available updates)."""
-    registry = _get_registry(request)
-    installed: list[dict[str, Any]] = []
-    for node_id, meta in registry.object_info().items():
-        installed.append({
-            "name": node_id,
-            "version": meta.get("version", "unknown"),
-            "category": meta.get("category", "unknown"),
-            "builtin": meta.get("builtin", False),
-        })
-    return {
-        "installed_nodes": installed,
-        "custom_nodes_dir": str(_get_settings(request).custom_nodes_dir),
-        "total": len(installed),
-    }
-
-
-@router.get("/manager/registry")
-async def manager_registry(request: Request) -> dict[str, Any]:
-    """Get known registry entries for node discovery."""
-    settings = _get_settings(request)
-    installed_packages = list_installed_packages(settings.custom_nodes_dir)
-    return {
-        "registries": settings.registries,
-        "tool_paths": settings.tool_paths,
-        "custom_node_registries": registry_entries(settings.custom_nodes_dir),
-        "installed_packages": installed_packages,
-    }
-
-
-def _validate_git_clone_inputs(
-    url: str, branch: str | None, commit: str | None, directory: str | None = None
-) -> None:
-    """Guard `git clone` against transport/argument-injection abuse.
-
-    `git clone` uses an argument list (no shell), so classic injection is out,
-    but a `url` like `ext::sh -c ...` or `file://` can execute code or read the
-    filesystem, and a `branch`/`commit` starting with `-` can smuggle git flags.
-    Restrict the URL to https/ssh git remotes and refs to safe characters. The
-    `directory` (used to build the clone target under custom_nodes_dir) must not
-    escape it via absolute paths or `..` segments.
-    """
-    from urllib.parse import urlparse
-
-    u = (url or "").strip()
-    if u.startswith("git@") and ":" in u:  # scp-like SSH form: git@host:org/repo
-        pass
-    else:
-        scheme = urlparse(u).scheme.lower()
-        if scheme not in ("https", "ssh"):
-            raise HTTPException(
-                status_code=400,
-                detail="Repository URL must be an https:// or ssh:// (or git@host:) git remote.",
-            )
-    for label, ref in (("branch", branch), ("commit", commit)):
-        if ref and (ref.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._/-]+", ref)):
-            raise HTTPException(status_code=400, detail=f"Invalid git {label}: {ref!r}")
-    if directory is not None and directory != "":
-        d = str(directory)
-        if (
-            d.startswith("/")
-            or d.startswith("-")
-            or ".." in Path(d).parts
-            or not re.fullmatch(r"[A-Za-z0-9._/-]+", d)
-        ):
-            raise HTTPException(status_code=400, detail=f"Invalid directory: {directory!r}")
-
-
-@router.post("/manager/install-git")
-async def manager_install_git(
-    request: Request, body: ManagerGitRequest
-) -> dict[str, str]:
-    """Install a custom node from a Git repository."""
-    _validate_git_clone_inputs(body.url, body.branch, body.commit, body.directory)
-    settings = _get_settings(request)
-    if body.directory:
-        name = body.directory
-    else:
-        from urllib.parse import urlparse
-
-        name = Path(urlparse(body.url).path).stem
-    # The name derived from the URL is as untrusted as the URL: 'C:evil' would
-    # be drive-relative on Windows and '.git' or '' would not be a package.
-    try:
-        target_dir = safe_child(settings.custom_nodes_dir, name)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid package directory name: {name!r}") from exc
-
-    if target_dir.exists():
-        raise HTTPException(
-            status_code=409,
-            detail=f"Directory already exists: \\\'{target_dir.name}\\\'",
-        )
-
-    try:
-        cmd = ["git", "clone", "--depth", "1", "--branch", body.branch, "--", body.url, str(target_dir)]
-        if body.commit:
-            # Full clone for specific commit
-            cmd = ["git", "clone", "--", body.url, str(target_dir)]
-        await asyncio.to_thread(
-            subprocess.run,
-            cmd,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if body.commit:
-            await asyncio.to_thread(
-                subprocess.run,
-                ["git", "-C", str(target_dir), "checkout", body.commit],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-    except subprocess.CalledProcessError as exc:
-        raise HTTPException(status_code=500, detail=f"Git clone failed: {exc.stderr}") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise HTTPException(status_code=504, detail="Git clone timed out") from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=500, detail="Git not found on system") from exc
-
-    # Reload custom nodes
-    registry = _get_registry(request)
-    if hasattr(registry, "load_custom_nodes"):
-        await asyncio.to_thread(registry.load_custom_nodes, settings.custom_nodes_dir)
-
-    return {"status": "installed", "directory": str(target_dir.name)}
-
-
-def _custom_node_package_dir(settings: Settings, name: str) -> Path:
-    """Resolve one installed package directory; 400 for anything but a plain name."""
-    try:
-        return safe_child(settings.custom_nodes_dir, name)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid package name") from exc
-
-
-@router.post("/manager/update")
-async def manager_update(
-    request: Request, body: ManagerPackageRequest
-) -> dict[str, str]:
-    """Update an installed package."""
-    settings = _get_settings(request)
-    node_dir = _custom_node_package_dir(settings, body.name)
-    if not node_dir.exists():
-        raise HTTPException(
-            status_code=404, detail=f"Package \\\'{body.name}\\\' not found"
-        )
-
-    try:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            ["git", "-C", str(node_dir), "pull", "--ff-only"],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if result.returncode != 0:
-            raise HTTPException(
-                status_code=500, detail=f"Git pull failed: {result.stderr}"
-            )
-    except subprocess.TimeoutExpired as exc:
-        raise HTTPException(status_code=504, detail="Git pull timed out") from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=500, detail="Git not found") from exc
-
-    # Reload
-    registry = _get_registry(request)
-    if hasattr(registry, "load_custom_nodes"):
-        await asyncio.to_thread(registry.load_custom_nodes, settings.custom_nodes_dir)
-
-    return {"status": "updated", "package": body.name}
-
-
-@router.post("/manager/remove")
-async def manager_remove(
-    request: Request, body: ManagerPackageRequest
-) -> dict[str, str]:
-    """Remove an installed package."""
-    settings = _get_settings(request)
-    node_dir = _custom_node_package_dir(settings, body.name)
-    if not node_dir.exists():
-        raise HTTPException(
-            status_code=404, detail=f"Package \\\'{body.name}\\\' not found"
-        )
-
-    await asyncio.to_thread(shutil.rmtree, node_dir)
-
-    # Reload
-    registry = _get_registry(request)
-    if hasattr(registry, "load_custom_nodes"):
-        await asyncio.to_thread(registry.load_custom_nodes, settings.custom_nodes_dir)
-
-    return {"status": "removed", "package": body.name}
-
-
-@router.post("/manager/reload")
-async def manager_reload(request: Request) -> dict[str, str]:
-    """Reload all custom nodes."""
-    settings = _get_settings(request)
-    registry = _get_registry(request)
-
-    def reload_nodes() -> None:
-        # Builtin modules are imported when first looked up. One whose import
-        # failed (a missing optional dependency, say) gets another try after a
-        # reload, since the user may have installed what it needed.
-        if hasattr(registry, "retry_failed_imports"):
-            registry.retry_failed_imports()
-        if hasattr(registry, "load_custom_nodes"):
-            registry.load_custom_nodes(settings.custom_nodes_dir)
-
-    await asyncio.to_thread(reload_nodes)
-    return {"status": "reloaded"}
-
 
 @router.get("/host_status")
 async def api_host_status(refresh: bool = False) -> dict[str, Any]:
@@ -2946,14 +2413,6 @@ async def manager_ensure_workflow_env(
     return {"job_id": job_id, "status": "started"}
 
 
-@router.post("/manager/create-workflow-env")
-async def manager_create_workflow_env(
-    request: Request, body: WorkflowEnvironmentRequest
-) -> dict[str, Any]:
-    """Legacy alias for /manager/ensure-workflow-env."""
-    return await manager_ensure_workflow_env(request, DependencyTreeRequest(workflow=body.workflow))
-
-
 @router.get("/manager/environments")
 async def list_environments(request: Request) -> dict[str, Any]:
     """List all workflow environments."""
@@ -2982,23 +2441,6 @@ def _env_dir_or_404(settings: Settings, env_id: str) -> Path:
     return env_dir
 
 
-@router.get("/manager/environments/{env_id}")
-async def get_environment(env_id: str, request: Request) -> dict[str, Any]:
-    """Get details for a specific environment including installed packages."""
-    env_dir = _env_dir_or_404(_get_settings(request), env_id)
-    meta, packages, ready = await asyncio.to_thread(
-        lambda: (get_env_meta(env_dir), get_env_packages(env_dir), is_env_ready(env_dir))
-    )
-    return {
-        "id": env_id,
-        "name": meta.get("name") or f"Env {env_id[:8]}",
-        "path": str(env_dir),
-        "packages": packages,
-        "package_count": len(packages),
-        "ready": ready,
-    }
-
-
 @router.post("/manager/environments/{env_id}/rename")
 async def rename_environment(env_id: str, request: Request, body: dict[str, Any]) -> dict[str, Any]:
     """Rename an environment (display name only — ID cannot change)."""
@@ -3019,18 +2461,6 @@ async def duplicate_environment(env_id: str, request: Request) -> dict[str, Any]
     if not success:
         raise HTTPException(status_code=500, detail=message)
     return {"success": True, "message": message, "new_id": new_id}
-
-
-@router.post("/manager/environments/{env_id}/packages/{pkg_name}/remove")
-async def remove_environment_package(env_id: str, pkg_name: str, request: Request) -> dict[str, Any]:
-    """Remove a single package from an environment's manifest."""
-    env_dir = _env_dir_or_404(_get_settings(request), env_id)
-    if not _ENV_PACKAGE_NAME_RE.fullmatch(pkg_name):
-        raise HTTPException(status_code=400, detail="Invalid package name")
-    success, message = await asyncio.to_thread(remove_package_from_env, env_dir, pkg_name)
-    if not success:
-        raise HTTPException(status_code=400, detail=message)
-    return {"success": True, "message": message}
 
 
 @router.delete("/manager/environments/{env_id}")
@@ -3192,58 +2622,8 @@ async def get_workflow_template_thumbnail(request: Request, filename: str) -> Fi
 
 
 # ---------------------------------------------------------------------------
-# i18n / Translations
-# ---------------------------------------------------------------------------
-
-@router.get("/i18n")
-async def get_translations(locale: str = "en") -> dict[str, Any]:
-    """Get translation strings for the given locale."""
-    # Fallback: return English defaults
-    translations: dict[str, str] = {
-        "app.title": "BioNodulo",
-        "app.subtitle": "Visual Bioinformatics Workbench",
-        "menu.file": "File",
-        "menu.edit": "Edit",
-        "menu.view": "View",
-        "menu.run": "Run",
-        "menu.help": "Help",
-        "node.search": "Search nodes...",
-        "run.start": "Start",
-        "run.queue": "Queue",
-        "run.clear": "Clear Queue",
-        "settings.title": "Settings",
-        "workspace.title": "Workspace",
-        "panel.nodes": "Node Library",
-        "panel.queue": "Queue",
-        "panel.console": "Console",
-        "panel.properties": "Properties",
-        "dialog.confirm": "Confirm",
-        "dialog.cancel": "Cancel",
-        "dialog.delete": "Delete",
-        "status.ready": "Ready",
-        "status.running": "Running...",
-        "status.completed": "Completed",
-        "status.error": "Error",
-    }
-    return {"locale": locale, "strings": translations}
-
-
-# ---------------------------------------------------------------------------
 # Workflow Export
 # ---------------------------------------------------------------------------
-
-@router.post("/workflow/extract")
-async def workflow_extract(request: Request, body: WorkflowExtractRequest) -> dict[str, Any]:
-    """Extract a workflow containing selected nodes and internal edges."""
-    del request
-    try:
-        workflow = _extract_workflow_subgraph(body.workflow, body.node_ids, body.name)
-    except KeyError as exc:
-        raise HTTPException(status_code=400, detail=f"Unknown node_id(s): {exc}") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"workflow": workflow, "node_ids": body.node_ids, "extracted": True}
-
 
 @router.post("/workflow/export")
 async def workflow_export(request: Request, body: WorkflowExportRequest) -> Any:
@@ -3364,326 +2744,3 @@ async def workflow_import(request: Request, body: ImportWorkflowRequest) -> dict
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Import failed: {exc}") from exc
-
-
-# ---------------------------------------------------------------------------
-# HPC
-# ---------------------------------------------------------------------------
-
-_HPC_MEMORY_SIZE = re.compile(r"([1-9]\d*(?:\.\d+)?)([KMGT])(?:i?B)?", re.IGNORECASE)
-
-
-def _hpc_memory_mb(value: str) -> int:
-    match = _HPC_MEMORY_SIZE.fullmatch(str(value or "").strip())
-    if match is None:
-        raise ValueError("HPC default_memory must be a positive size such as 4096M or 32G")
-    factor = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}[
-        match.group(2).upper()
-    ]
-    return max(1, int(float(match.group(1)) * factor))
-
-@router.get("/hpc/status")
-async def hpc_status(request: Request) -> dict[str, Any]:
-    """Get HPC connection and job status.
-
-    Returns a 'status' field for frontend badge: 'off', 'error', or 'on'.
-    """
-    hpc = getattr(request.app.state, "hpc_backend", None)
-    config = getattr(request.app.state, "hpc_config", None)
-
-    if hpc is not None and hasattr(hpc, "status"):
-        try:
-            result = await hpc.status()
-            # Normalize status badge
-            if result.get("connected"):
-                result["status"] = "on"
-            else:
-                result["status"] = "error"
-            return result
-        except Exception as exc:
-            return {
-                "status": "error",
-                "connected": False,
-                "backend": config.get("backend") if config else None,
-                "pending_jobs": 0,
-                "running_jobs": 0,
-                "message": f"HPC status check failed: {exc}",
-            }
-
-    return {
-        "status": "off",
-        "connected": False,
-        "backend": config.get("backend") if config else None,
-        "pending_jobs": 0,
-        "running_jobs": 0,
-        "message": "HPC backend not configured",
-    }
-
-
-@router.post("/hpc/configure")
-async def hpc_configure(
-    request: Request, body: HPCConfigureRequest
-) -> dict[str, Any]:
-    """Configure the HPC backend connection."""
-    config_data = {
-        "backend": body.backend,
-        "host": body.host,
-        "user": body.user,
-        "key_path": body.key_path,
-        "partition": body.partition,
-        "account": body.account,
-        "default_cpus": body.default_cpus,
-        "default_memory": body.default_memory,
-        "default_walltime": body.default_walltime,
-    }
-
-    # Store on app state
-    request.app.state.hpc_config = config_data
-
-    # Try to initialize backend
-    try:
-        backend_class: type[HPCBackend] | None = None
-        if body.backend == "slurm":
-            from bionodulo.hpc.slurm import SLURMBackend
-            backend_class = SLURMBackend
-        elif body.backend == "pbs":
-            from bionodulo.hpc.pbs import PBSBackend
-            backend_class = PBSBackend
-        elif body.backend == "sge":
-            from bionodulo.hpc.sge import SGEBackend
-            backend_class = SGEBackend
-        elif body.backend == "local":
-            from bionodulo.hpc.local import LocalBackend
-            backend_class = LocalBackend
-
-        if backend_class:
-            backend_config = {k: v for k, v in config_data.items() if v is not None}
-            backend_config["default_memory_mb"] = _hpc_memory_mb(body.default_memory)
-            backend_config.pop("default_memory", None)
-            if body.backend in {"pbs", "sge"} and body.partition:
-                backend_config["queue"] = body.partition
-            backend = backend_class(backend_config)
-            if hasattr(backend, "connect"):
-                await backend.connect()
-            request.app.state.hpc_backend = backend
-            queue = getattr(request.app.state, "run_queue", None)
-            executor = getattr(queue, "executor", None)
-            if executor is not None and hasattr(executor, "hpc_backend"):
-                executor.hpc_backend = backend
-            elif executor is not None:
-                logger.warning(
-                    "Configured HPC backend is unavailable to run-queue executor %s",
-                    type(executor).__name__,
-                )
-            return {"configured": True, "backend": body.backend, "connected": True}
-
-    except ImportError as exc:
-        logger.warning("HPC backend module not available: %s", exc)
-    except Exception as exc:
-        logger.warning("HPC backend initialization failed: %s", exc)
-
-    return {
-        "configured": True,
-        "backend": body.backend,
-        "connected": False,
-        "message": "Configuration saved but backend not connected",
-    }
-
-
-@router.post("/hpc/submit")
-async def hpc_submit(request: Request, body: HPCSubmitRequest) -> dict[str, Any]:
-    """Submit a workflow as an HPC job."""
-    _require_execute_permission(request, body.workflow_id or body.workflow.get("id"))
-    from bionodulo.nodes.registry_catalog import registry_execution_blockers
-
-    blockers = registry_execution_blockers(body.workflow)
-    if blockers:
-        raise HTTPException(status_code=400, detail={
-            "message": "Generated registry definitions require an executable binding before running",
-            "blockers": blockers,
-        })
-    hpc = getattr(request.app.state, "hpc_backend", None)
-    if hpc is None:
-        raise HTTPException(status_code=503, detail="HPC backend not configured")
-
-    job_id = str(uuid.uuid4())
-    try:
-        if hasattr(hpc, "submit_workflow"):
-            submit_workflow = hpc.submit_workflow
-            submit_kwargs = {
-                "workflow": body.workflow,
-                "name": body.name,
-                "cpus": body.cpus,
-                "memory": body.memory,
-                "walltime": body.walltime,
-                "dependency_jobs": body.dependency_jobs,
-            }
-            if body.parameters:
-                if not _callable_accepts_keyword(submit_workflow, "parameters"):
-                    raise HTTPException(
-                        status_code=501,
-                        detail="HPC backend submit_workflow does not support runtime parameters",
-                    )
-                submit_kwargs["parameters"] = body.parameters
-            remote_job_id = await submit_workflow(**submit_kwargs)
-            return {"job_id": job_id, "remote_job_id": remote_job_id, "status": "submitted"}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.warning("HPC submit failed: %s", exc)
-        raise HTTPException(status_code=500, detail="HPC submit failed") from exc
-
-    raise HTTPException(status_code=501, detail="HPC backend submit_workflow is not implemented")
-
-
-@router.get("/hpc/jobs/{job_id}")
-async def hpc_job_status(request: Request, job_id: str) -> dict[str, Any]:
-    """Check the status of an HPC job."""
-    hpc = getattr(request.app.state, "hpc_backend", None)
-    if hpc is not None and hasattr(hpc, "job_status"):
-        try:
-            return await hpc.job_status(job_id)
-        except Exception as exc:
-            logger.warning("Failed to get HPC job status for %s: %s", job_id, exc)
-            raise HTTPException(status_code=500, detail="Failed to get job status") from exc
-
-    return {
-        "job_id": job_id,
-        "status": "unknown",
-        "connected": hpc is not None,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Documentation
-# ---------------------------------------------------------------------------
-
-@router.get("/docs/{page}")
-async def get_docs(request: Request, page: str) -> Any:
-    """Serve help documentation pages."""
-    # Security: only allow alphanumeric page names with hyphens
-    import re
-    if not re.match(r"^[a-zA-Z0-9\\-]+$", page):
-        raise HTTPException(status_code=400, detail="Invalid page name")
-
-    settings = _get_settings(request)
-    docs_dirs = [
-        settings.project_root / "docs" / "help",
-        REPO_ROOT / "docs" / "help",
-    ]
-    for docs_dir in docs_dirs:
-        html_file = docs_dir / f"{page}.html"
-        md_file = docs_dir / f"{page}.md"
-
-        if html_file.exists():
-            return FileResponse(html_file)
-        if md_file.exists():
-            content = await asyncio.to_thread(md_file.read_text, encoding="utf-8")
-            return PlainTextResponse(content)
-
-    raise HTTPException(status_code=404, detail=f"Documentation page \\\'{page}\\\' not found")
-
-
-@router.get("/examples/workflows/{filename}")
-async def get_example_workflow(request: Request, filename: str) -> Any:
-    """Serve example workflow files."""
-    settings = _get_settings(request)
-    examples_dir = settings.project_root / "examples" / "workflows"
-    try:
-        safe_path = safe_child(examples_dir, filename)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid filename") from exc
-
-    if not safe_path.exists():
-        raise HTTPException(status_code=404, detail=f"Example \\\'{filename}\\\' not found")
-
-    return FileResponse(safe_path)
-
-
-# ---------------------------------------------------------------------------
-# Getting Started
-# ---------------------------------------------------------------------------
-
-@router.get("/getting-started/status")
-async def getting_started_status(request: Request) -> dict[str, Any]:
-    """Check whether example data is present locally."""
-    settings = _get_settings(request)
-    data_dir = settings.project_root / "examples" / "data"
-
-    has_data = False
-    total_size = 0
-    categories: list[str] = []
-    files_per_category: dict[str, int] = {}
-
-    if data_dir.exists() and data_dir.is_dir():
-        for subdir in data_dir.iterdir():
-            if subdir.is_dir():
-                categories.append(subdir.name)
-                file_count = 0
-                for f in subdir.rglob("*"):
-                    if f.is_file():
-                        total_size += f.stat().st_size
-                        file_count += 1
-                files_per_category[subdir.name] = file_count
-        has_data = len(categories) > 0 and total_size > 0
-
-    return {
-        "has_example_data": has_data,
-        "categories": sorted(categories),
-        "files_per_category": files_per_category,
-        "total_size_bytes": total_size,
-        "total_size_mb": round(total_size / (1024 * 1024), 1),
-    }
-
-
-@router.post("/getting-started/download")
-async def getting_started_download(
-    request: Request, body: ExampleDataDownloadRequest
-) -> dict[str, Any]:
-    """Download example data files individually from public sources.
-
-    Streams per-file progress via WebSocket (install.progress events) so the
-    frontend console can show what is happening.  Files that already exist are
-    skipped.  Synthetic / generated files are created on-the-fly.
-    """
-    settings = _get_settings(request)
-    event_hub = _get_event_hub(request)
-
-    # Worker-thread download progress must return to the request loop before
-    # emitting into the async EventHub.
-    loop = asyncio.get_running_loop()
-
-    def emit_progress(message: str, level: str = "info") -> None:
-        payload = {
-            "job_id": "example-data-download",
-            "message": message,
-            "level": level,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-        _schedule_event_emit_threadsafe(
-            loop,
-            event_hub,
-            "install.progress",
-            payload,
-            source="example-data",
-        )
-
-    emit_progress("Starting example data download from public sources ...", "info")
-
-    # Run download in a thread pool so the event loop stays responsive
-    result = await asyncio.to_thread(
-        download_example_data,
-        project_root=settings.project_root,
-        emit=emit_progress,
-    )
-
-    if not result.get("success"):
-        raise HTTPException(
-            status_code=500,
-            detail=f"Example data download incomplete: {len(result.get('failed', []))} file(s) failed",
-        )
-
-    # Return refreshed status
-    status = await getting_started_status(request)
-    status["download_result"] = result
-    return status

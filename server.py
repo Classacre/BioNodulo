@@ -85,13 +85,6 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
             except Exception as exc:
                 logger.warning("Error shutting down dependency installer: %s", exc)
 
-        hpc_backend = getattr(app.state, "hpc_backend", None)
-        if hpc_backend is not None and hasattr(hpc_backend, "shutdown"):
-            try:
-                await hpc_backend.shutdown()
-            except Exception as exc:
-                logger.warning("Error shutting down HPC backend: %s", exc)
-
         tunnel_process = getattr(app.state, "collab_tunnel_process", None)
         if tunnel_process is not None and tunnel_process.returncode is None:
             tunnel_process.terminate()

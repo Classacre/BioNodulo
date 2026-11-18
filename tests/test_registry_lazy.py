@@ -303,15 +303,6 @@ def test_registry_without_the_metadata_manifest_reports_it(monkeypatch: pytest.M
     assert registry.get(SAMPLE_ID) is not None
 
 
-def test_manager_reload_does_not_walk_the_builtin_tree(startup_loads: list[bool]) -> None:
-    import server
-
-    with TestClient(server.create_app()) as client:
-        assert client.post("/api/manager/reload").json() == {"status": "reloaded"}
-
-    assert startup_loads == []
-
-
 # ── The manifest is the catalogue ────────────────────────────────────────
 
 

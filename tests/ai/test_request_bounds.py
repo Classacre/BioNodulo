@@ -39,7 +39,6 @@ def client(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
             yield test_client
 
 
-@pytest.mark.parametrize("route", ["/api/ai/chat", "/api/ai/chat/stream"])
 @pytest.mark.parametrize(
     "body",
     [
@@ -52,9 +51,9 @@ def client(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TestClient]:
     ids=["message", "history-item", "file-count", "file-size", "file-name"],
 )
 def test_oversized_chat_requests_are_rejected_before_any_model_call(
-    client: TestClient, route: str, body: dict[str, Any],
+    client: TestClient, body: dict[str, Any],
 ) -> None:
-    assert client.post(route, json=body).status_code == 422
+    assert client.post("/api/ai/chat/stream", json=body).status_code == 422
 
 
 def test_a_full_five_megabyte_attachment_from_the_editor_fits() -> None:

@@ -71,7 +71,7 @@ class SGEBackend(HPCBackend):
     def _validate_arg(value: str) -> str:
         """Validate a caller-supplied qsub arg (dependency / extra_args element).
 
-        These flow from the /hpc/submit API body, so constrain them to safe
+        These flow from workflow node parameters, so constrain them to safe
         characters and reject leading dashes that could smuggle extra options.
         """
         text = str(value)
@@ -177,27 +177,3 @@ class SGEBackend(HPCBackend):
             "d": "CANCELLED", "z": "COMPLETED",
         }
         return state_map.get(state, "UNKNOWN")
-
-    def generate_sge_script(
-        self,
-        commands: list[str],
-        job_name: str = "bionodulo_job",
-        output_dir: str | Path = ".",
-        walltime: str | None = None,
-        cpus: int | None = None,
-        memory_mb: int | None = None,
-        queue: str | None = None,
-        email: str | None = None,
-        env_setup: list[str] | None = None,
-        modules: list[str] | None = None,
-        nodes: int | None = None,
-        account: str | None = None,
-    ) -> str:
-        """Generate an SGE batch job script."""
-        return self.generate_job_script(
-            commands=commands, job_name=job_name, output_dir=output_dir,
-            walltime=walltime or self.default_walltime, cpus=cpus or self.default_cpus,
-            memory_mb=memory_mb or self.default_memory_mb, queue=queue or self.queue,
-            email=email, env_setup=env_setup, modules=modules, scheduler="sge",
-            nodes=nodes, account=account or self.account,
-        )

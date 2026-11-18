@@ -124,7 +124,7 @@ def test_package_with_relative_and_absolute_self_imports_loads_and_reloads(custo
     assert node_class is not None
     assert node_class.VALUE == "first/first"
 
-    # A reload (as after /manager/update) must execute the edited submodule,
+    # Loading the directory again must execute the edited submodule,
     # not reuse the copy left in sys.modules by the previous load.
     (package_dir / "helpers.py").write_text('VALUE = "second"\n', encoding="utf-8")
     assert registry.load_custom_nodes(custom_nodes_dir) == 1

@@ -10,7 +10,7 @@ from bionodulo.api.settings_routes import settings_router
 from bionodulo.core.config import SettingsManager
 
 
-def test_single_setting_is_visible_to_bulk_reads_and_survives_restart(tmp_path: Path) -> None:
+def test_saved_setting_is_visible_to_reads_and_survives_restart(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     manager = SettingsManager(path)
     app = FastAPI()
@@ -18,11 +18,10 @@ def test_single_setting_is_visible_to_bulk_reads_and_survives_restart(tmp_path: 
     app.include_router(settings_router, prefix="/api")
 
     with TestClient(app) as client:
-        assert client.post("/api/settings/bionodulo.llm.provider", json={"value": "custom"}).status_code == 200
+        assert client.post("/api/settings", json={"settings": {"bionodulo.llm.provider": "custom"}}).status_code == 200
         assert client.get("/api/settings").json()["bionodulo.llm.provider"] == "custom"
-        assert client.get("/api/settings/bionodulo.llm.provider").json() == {"bionodulo.llm.provider": "custom"}
         assert client.post("/api/settings", json={"settings": {"bionodulo.llm.provider": "litellm"}}).status_code == 200
-        assert client.get("/api/settings/bionodulo.llm.provider").json() == {"bionodulo.llm.provider": "litellm"}
+        assert client.get("/api/settings").json()["bionodulo.llm.provider"] == "litellm"
 
     reloaded = SettingsManager(path)
     assert reloaded.get("bionodulo.llm.provider") == "litellm"

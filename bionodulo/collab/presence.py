@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -46,7 +45,6 @@ class PresenceManager:
 
     def __init__(self) -> None:
         self._sessions: dict[str, dict[str, LivePresence]] = {}
-        self._created_at: dict[str, str] = {}
 
     def register(
         self,
@@ -61,7 +59,6 @@ class PresenceManager:
         if not session_id:
             raise ValueError("presence session_id is required")
         room = self._sessions.setdefault(workflow_id, {})
-        self._created_at.setdefault(workflow_id, datetime.now(timezone.utc).isoformat())
         previous = room.get(session_id)
         session = LivePresence(
             workflow_id=workflow_id,
@@ -85,7 +82,6 @@ class PresenceManager:
         removed = room.pop(session_id, None)
         if not room:
             self._sessions.pop(workflow_id, None)
-            self._created_at.pop(workflow_id, None)
         return removed
 
     def users(self, workflow_id: str | None = None) -> list[dict[str, Any]]:
@@ -104,14 +100,3 @@ class PresenceManager:
             for session in self._sessions.get(workflow_id, {}).values()
             if session.user_id == user_id and session.socket is not None
         ]
-
-    def room_status(self, workflow_id: str) -> dict[str, Any]:
-        """Return a RoomStatusResponse-compatible live-room summary."""
-        users = self.users(workflow_id)
-        return {
-            "workflow_id": workflow_id,
-            "active": bool(users),
-            "users": users,
-            "created_at": self._created_at.get(workflow_id),
-            "client_count": len(users),
-        }

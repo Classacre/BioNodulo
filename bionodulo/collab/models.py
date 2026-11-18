@@ -16,10 +16,8 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
-    Text,
     create_engine,
     delete,
-    or_,
     select,
 )
 from sqlalchemy.engine import Engine
@@ -88,35 +86,6 @@ class WorkflowVersion:
         }
 
 
-@dataclass
-class WorkflowTemplate:
-    """Represents a shareable workflow template."""
-
-    id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    workflow_id: str = ""
-    user_id: str = ""
-    title: str = ""
-    description: str = ""
-    tags: str = ""
-    snapshot: dict[str, Any] | bytes = field(default_factory=dict)
-    is_public: bool = False
-    fork_count: int = 0
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "workflow_id": self.workflow_id,
-            "user_id": self.user_id,
-            "title": self.title,
-            "description": self.description,
-            "tags": self.tags,
-            "is_public": self.is_public,
-            "fork_count": self.fork_count,
-            "created_at": self.created_at,
-        }
-
-
 # ---------------------------------------------------------------------------
 # SQLAlchemy ORM rows
 # ---------------------------------------------------------------------------
@@ -159,22 +128,6 @@ class WorkflowVersionRow(Base):
     auto_save: Mapped[bool] = mapped_column(Boolean, default=True)
     node_count: Mapped[int] = mapped_column(Integer, default=0)
     edge_count: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[str] = mapped_column(String, nullable=False)
-
-
-class WorkflowTemplateRow(Base):
-    __tablename__ = "workflow_templates"
-    __table_args__ = (Index("idx_templates_public", "is_public"),)
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    workflow_id: Mapped[str | None] = mapped_column(String)
-    user_id: Mapped[str] = mapped_column(String, nullable=False)
-    title: Mapped[str] = mapped_column(String, nullable=False)
-    description: Mapped[str | None] = mapped_column(Text)
-    tags: Mapped[str | None] = mapped_column(Text)
-    snapshot: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
-    is_public: Mapped[bool] = mapped_column(Boolean, default=False)
-    fork_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[str] = mapped_column(String, nullable=False)
 
 
@@ -325,82 +278,6 @@ class CollabStore:
             session.commit()
             return (result.rowcount or 0) > 0
 
-    # ---- Templates ----
-
-    def add_template(self, template: WorkflowTemplate) -> WorkflowTemplate:
-        with self._session() as session:
-            session.add(
-                WorkflowTemplateRow(
-                    id=template.id,
-                    workflow_id=template.workflow_id,
-                    user_id=template.user_id,
-                    title=template.title,
-                    description=template.description,
-                    tags=template.tags,
-                    snapshot=self._encode_snapshot(template.snapshot),
-                    is_public=template.is_public,
-                    fork_count=template.fork_count,
-                    created_at=template.created_at,
-                )
-            )
-            session.commit()
-        return template
-
-    def get_template(self, template_id: str) -> WorkflowTemplate | None:
-        with self._session() as session:
-            row = session.get(WorkflowTemplateRow, template_id)
-            return self._row_to_template(row) if row else None
-
-    def list_public_templates(
-        self,
-        search: str | None = None,
-        tags: str | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> list[WorkflowTemplate]:
-        with self._session() as session:
-            stmt = select(WorkflowTemplateRow).where(WorkflowTemplateRow.is_public.is_(True))
-            if search:
-                like = f"%{search}%"
-                stmt = stmt.where(
-                    or_(
-                        WorkflowTemplateRow.title.like(like),
-                        WorkflowTemplateRow.description.like(like),
-                    )
-                )
-            if tags:
-                stmt = stmt.where(WorkflowTemplateRow.tags.like(f"%{tags}%"))
-            rows = session.scalars(
-                stmt.order_by(WorkflowTemplateRow.created_at.desc()).limit(limit).offset(offset)
-            ).all()
-            return [self._row_to_template(row) for row in rows]
-
-    def list_user_templates(self, user_id: str, limit: int = 50) -> list[WorkflowTemplate]:
-        with self._session() as session:
-            rows = session.scalars(
-                select(WorkflowTemplateRow)
-                .where(WorkflowTemplateRow.user_id == user_id)
-                .order_by(WorkflowTemplateRow.created_at.desc())
-                .limit(limit)
-            ).all()
-            return [self._row_to_template(row) for row in rows]
-
-    def delete_template(self, template_id: str, user_id: str | None = None) -> bool:
-        with self._session() as session:
-            stmt = delete(WorkflowTemplateRow).where(WorkflowTemplateRow.id == template_id)
-            if user_id is not None:
-                stmt = stmt.where(WorkflowTemplateRow.user_id == user_id)
-            result = session.execute(stmt)
-            session.commit()
-            return (result.rowcount or 0) > 0
-
-    def increment_template_forks(self, template_id: str) -> None:
-        with self._session() as session:
-            row = session.get(WorkflowTemplateRow, template_id)
-            if row is not None:
-                row.fork_count = (row.fork_count or 0) + 1
-                session.commit()
-
     @staticmethod
     def _row_to_share(row: WorkflowShareRow) -> WorkflowShare:
         return WorkflowShare(
@@ -450,20 +327,6 @@ class CollabStore:
             auto_save=bool(row.auto_save),
             node_count=row.node_count or 0,
             edge_count=row.edge_count or 0,
-            created_at=row.created_at,
-        )
-
-    def _row_to_template(self, row: WorkflowTemplateRow) -> WorkflowTemplate:
-        return WorkflowTemplate(
-            id=row.id,
-            workflow_id=row.workflow_id or "",
-            user_id=row.user_id,
-            title=row.title,
-            description=row.description or "",
-            tags=row.tags or "",
-            snapshot=self._decode_snapshot(row.snapshot),
-            is_public=bool(row.is_public),
-            fork_count=row.fork_count or 0,
             created_at=row.created_at,
         )
 

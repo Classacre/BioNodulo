@@ -95,17 +95,15 @@ def test_tunnel_visitor_cannot_repoint_the_hosts_next_invite_link(app_client: tu
     app, client = app_client
     _start_tunnel(app)
     host = _host(client)
+    forged = {
+        **TUNNEL, "X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "https",
+        "X-Forwarded-Prefix": "/phish",
+    }
 
-    poisoned = client.get(
-        "/api/collab/tunnel",
-        headers={
-            **TUNNEL, "X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "https",
-            "X-Forwarded-Prefix": "/phish",
-        },
-    )
+    # Only the host may record the public URL, and nothing answers a GET for it.
+    assert client.post("/api/collab/tunnel", headers={**forged, **host}).status_code == 403
+    assert client.get("/api/collab/tunnel", headers=forged).status_code in (404, 405)
 
-    assert poisoned.status_code == 200
-    assert poisoned.json()["public_url"] == TUNNEL_URL
     assert app.state.collab_public_url == TUNNEL_URL
     assert _room(client, host, "wf-link")["public_url"] == TUNNEL_URL
 
@@ -144,19 +142,21 @@ def test_reverse_proxy_without_an_app_tunnel_keeps_deriving_the_url_from_headers
     app, client = app_client
     proxied = {"X-Forwarded-Host": "shared.example.test", "X-Forwarded-Proto": "https", "X-Forwarded-Prefix": "/app"}
 
-    status = client.get("/api/collab/tunnel", headers=proxied)
-    room = _room(client, {**_host(client), **proxied}, "wf-proxied")
+    host = {**_host(client), **proxied}
+    room = _room(client, host, "wf-proxied")
 
-    assert status.json() == {
+    assert room["public_url"] == "https://shared.example.test/app"
+    # Creating a room reports the address; only the host's tunnel request records it.
+    assert app.state.collab_public_url is None
+    assert app.state.collab_tunnel_provider is None
+    started = client.post("/api/collab/tunnel", headers=host)
+    assert started.json() == {
         "public_url": "https://shared.example.test/app",
         "provider": "external",
         "status": "public",
         "message": "Public collaboration URL is available.",
     }
-    assert room["public_url"] == "https://shared.example.test/app"
-    # The unauthenticated status route reports; it no longer records anything.
-    assert app.state.collab_public_url is None
-    assert app.state.collab_tunnel_provider is None
+    assert app.state.collab_public_url == "https://shared.example.test/app"
 
 
 # --------------------------------------------------------------------------
@@ -217,17 +217,13 @@ def test_tunnel_guest_cannot_create_rooms_but_keeps_the_guest_surface(app_client
     assert squat.status_code == 403
     assert app.state.collab_store.list_shares("wf-fresh") == []
     assert client.post("/api/collab/tunnel", headers=guest).status_code == 403
-    assert client.post("/api/collab/templates/any-template/fork", headers=guest).status_code == 403
     # The host on loopback still can.
     assert _room(client, host, "wf-fresh")["created_by"] != guest_id
-    assert client.post("/api/collab/templates/any-template/fork", headers=host).status_code == 404
 
     # The guest surface still answers through the tunnel.
     assert client.get("/api/collab/workflows/wf-host/snapshot", headers=guest).status_code == 200
     assert client.get("/api/collab/presence", headers=guest).status_code == 200
     assert client.get("/api/collab/shares/wf-host", headers=guest).status_code == 200
-    assert client.get("/api/collab/room/wf-host", headers=guest).status_code == 200
-    assert client.get("/api/collab/tunnel", headers=TUNNEL).json()["public_url"] == TUNNEL_URL
     token = guest["Authorization"].removeprefix("Bearer ")
     with client.websocket_connect(f"/ws/collab/wf-host?token={token}&client=y-websocket", headers=TUNNEL) as ws:
         assert ws.receive_bytes()[:2] == bytes([0, 0])
