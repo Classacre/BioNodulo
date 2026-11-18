@@ -1,0 +1,800 @@
+"""A connection that carries nothing skips its consumer, everywhere.
+
+A muted node, a bypassed node's unfilled output and a skipped node hand
+nothing on. Whatever is connected to them is skipped with ``inactive_branch``;
+it never runs on its own default in place of the connection. These tests pin
+that rule inside subgraphs and inside loop and try/catch bodies, and that the
+dry run and the semantic check take the same decisions as the run. They also
+cover what a run records for later: no secret in ``run_metadata.json``, and
+``INPUT_TYPES`` asked again for every run.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bionodulo.core.credentials import redact_secret_text
+from bionodulo.execution import executor as executor_module
+from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.nodes.registry import NodeRegistry
+
+DEFAULT_REFERENCE = "builtin_phiX.fa"
+
+
+class Const:
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("value",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"value": ("STRING", {"default": "hg38"})}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any, value: str, **_: Any) -> dict[str, Any]:
+        return {"outputs": {"value": value}}
+
+
+class Ref:
+    """A reference genome: the input a muted provider withholds in these tests."""
+
+    RETURN_TYPES = ("FASTA",)
+    RETURN_NAMES = ("fasta",)
+    calls: list[str] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"build": ("STRING", {"default": "hg38"})}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any, build: str, **_: Any) -> dict[str, Any]:
+        Ref.calls.append(context.node_id)
+        return {"outputs": {"fasta": f"{build}.fa"}}
+
+
+class Align:
+    """Runs on a default reference when nothing is connected: the substitute that must not happen."""
+
+    RETURN_TYPES = ("ANY", "INT")
+    RETURN_NAMES = ("out", "count")
+    REQUIRED_EXECUTABLES = ["bwa"]
+    REQUIRES_GPU = True
+    calls: list[tuple[str, Any, Any]] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {
+            "required": {"value": ("ANY", {})},
+            "optional": {"reference": ("FASTA", {"default": DEFAULT_REFERENCE})},
+            "hidden": {},
+        }
+
+    async def run(self, context: Any, value: Any = None, reference: Any = None, **_: Any) -> dict[str, Any]:
+        Align.calls.append((context.node_id, value, reference))
+        return {"outputs": {"out": f"aligned({value} vs {reference})", "count": len(Align.calls)}}
+
+
+class Fail:
+    RETURN_TYPES = ("ANY",)
+    RETURN_NAMES = ("out",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"value": ("ANY", {})}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+        raise RuntimeError("the tool exploded")
+
+
+class Trim:
+    RETURN_TYPES = ("FASTQ", "HTML")
+    RETURN_NAMES = ("trimmed", "report")
+    REQUIRED_EXECUTABLES = ["fastp"]
+    calls: list[str] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"reads": ("FASTQ", {})}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any, reads: Any = None, **_: Any) -> dict[str, Any]:
+        Trim.calls.append(context.node_id)
+        return {"outputs": {"trimmed": f"trimmed({reads})", "report": "report.html"}}
+
+
+class Call:
+    RETURN_TYPES = ("VCF",)
+    RETURN_NAMES = ("vcf",)
+    REQUIRED_EXECUTABLES = ["bcftools"]
+    calls: list[dict[str, Any]] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"reads": ("FASTQ", {})}, "optional": {"known_sites": ("FASTQ", {})}, "hidden": {}}
+
+    async def run(self, context: Any, reads: Any = None, known_sites: Any = None, **_: Any) -> dict[str, Any]:
+        Call.calls.append({"reads": reads, "known_sites": known_sites})
+        return {"outputs": {"vcf": f"called({reads}, known_sites={known_sites})"}}
+
+
+class Reads:
+    RETURN_TYPES = ("FASTQ",)
+    RETURN_NAMES = ("reads",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {}, "hidden": {}}
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: Path) -> dict[str, Path]:
+        return {"reads": output_dir / "sample_R1.fastq"}
+
+    async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+        return {"outputs": {"reads": "sample_R1.fastq"}}
+
+
+STUBS: dict[str, type] = {
+    "const": Const,
+    "ref": Ref,
+    "align": Align,
+    "fail": Fail,
+    "trim": Trim,
+    "call": Call,
+    "reads": Reads,
+}
+
+
+class Registry:
+    """The stubs above, plus the real flow-control and alignment classes by name."""
+
+    def __init__(self, extra: dict[str, type] | None = None) -> None:
+        self._stubs = {**STUBS, **(extra or {})}
+        self._real = NodeRegistry.create_isolated()
+
+    def get(self, node_type: str) -> type | None:
+        return self._stubs.get(node_type) or self._real.get(node_type)
+
+
+@pytest.fixture(autouse=True)
+def _reset_calls() -> None:
+    Ref.calls = []
+    Align.calls = []
+    Trim.calls = []
+    Call.calls = []
+
+
+def _node(node_id: str, node_type: str, params: dict[str, Any] | None = None, **ui: Any) -> dict[str, Any]:
+    """A node as the editor saves it."""
+    node: dict[str, Any] = {"id": node_id, "type": node_type, "position": [0, 0], "params": params or {}}
+    if ui:
+        node["ui"] = ui
+    return node
+
+
+def _edge(source: str, output: str, target: str, port: str) -> dict[str, Any]:
+    return {"id": f"{source}.{output}-{target}.{port}", "from": {"node": source, "output": output}, "to": {"node": target, "input": port}}
+
+
+def _executor(tmp_path: Path, extra: dict[str, type] | None = None) -> WorkflowExecutor:
+    return WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=Registry(extra))
+
+
+async def _run(
+    tmp_path: Path, workflow: dict[str, Any], extra: dict[str, type] | None = None, **options: Any
+) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
+    events: list[tuple[str, dict[str, Any]]] = []
+    result = await _executor(tmp_path, extra).execute(
+        "run", workflow, force=True, options=options or None, emit=lambda event, data: events.append((event, data))
+    )
+    return result, events
+
+
+def _statuses(result: dict[str, Any]) -> dict[str, str]:
+    return {node_id: entry["status"] for node_id, entry in result["node_results"].items()}
+
+
+def _skips(events: list[tuple[str, dict[str, Any]]], node_id: str) -> list[dict[str, Any]]:
+    return [data for event, data in events if event == "node_skip" and data["node_id"] == node_id]
+
+
+# ---------------------------------------------------------------------------
+# Inside a subgraph
+# ---------------------------------------------------------------------------
+
+
+def _subgraph_workflow(**inner_ui: Any) -> dict[str, Any]:
+    port = {"innerNodeId": "t", "type": "FASTQ"}
+    subgraph = _node(
+        "sub",
+        "subgraph",
+        {
+            "workflow": {"nodes": [_node("t", "trim", None, **inner_ui)], "edges": []},
+            "input_ports": [{"name": "reads", "innerSlot": "reads", **port}],
+            "output_ports": [{"name": "trimmed", "innerSlot": "trimmed", **port}],
+        },
+    )
+    return {
+        "nodes": [_node("src", "reads"), subgraph, _node("call", "call")],
+        "edges": [
+            _edge("src", "reads", "call", "reads"),
+            _edge("src", "reads", "sub", "reads"),
+            _edge("sub", "trimmed", "call", "known_sites"),
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_muted_node_inside_a_subgraph_skips_the_consumer_of_the_exported_port(tmp_path: Path) -> None:
+    result, events = await _run(tmp_path, _subgraph_workflow(muted=True))
+
+    assert result["status"] == "completed"
+    # The optional input was connected; running without it would be a
+    # different analysis that looks the same.
+    assert Call.calls == []
+    assert Trim.calls == []
+    assert "trimmed" not in result["node_results"]["sub"]["outputs"]
+    assert result["node_results"]["call"] == {
+        "status": "skipped",
+        "reason": "inactive_branch",
+        "upstream": {"source_node": "sub", "source_output": "trimmed"},
+    }
+    warning = result["metadata"]["warnings"][0]
+    assert warning["node_id"] == "sub" and warning["cause"] == "subgraph"
+    assert warning["message"] == (
+        'Subgraph "sub" left its output trimmed empty (inner node "t" was muted).'
+        " 1 node was skipped because of it: call."
+    )
+    assert ("log", {"run_id": "run", "node_id": "sub", "level": "warn", "message": warning["message"]}) in events
+
+
+@pytest.mark.asyncio
+async def test_a_subgraph_with_all_inner_nodes_active_still_exports_the_value(tmp_path: Path) -> None:
+    result, _events = await _run(tmp_path, _subgraph_workflow())
+
+    assert Call.calls == [{"reads": "sample_R1.fastq", "known_sites": "trimmed(sample_R1.fastq)"}]
+    assert "warnings" not in result["metadata"]
+
+
+@pytest.mark.asyncio
+async def test_a_bypassed_node_inside_a_subgraph_exports_what_it_passes_on(tmp_path: Path) -> None:
+    result, _events = await _run(tmp_path, _subgraph_workflow(bypassed=True))
+
+    assert Trim.calls == []
+    assert Call.calls == [{"reads": "sample_R1.fastq", "known_sites": "sample_R1.fastq"}]
+    assert _statuses(result) == {"src": "completed", "sub": "completed", "call": "completed"}
+
+
+# ---------------------------------------------------------------------------
+# Inside loop and try/catch bodies
+# ---------------------------------------------------------------------------
+
+# For each control node: its type, its saved inputs, the port its body result
+# returns to, the output of the body node wired back, and the output a later
+# node reads.
+BODIES: dict[str, tuple[str, dict[str, Any], str, str, str]] = {
+    "try_catch": (
+        "try",
+        {"try_input": "sample.bam", "max_retries": 0, "retry_delay": 0, "catch_errors": ""},
+        "_try_result",
+        "out",
+        "output",
+    ),
+    "foreach": ("iteration", {"items": ["S1", "S2"]}, "body_result", "out", "results"),
+    "parallel_for": ("iteration", {"items": ["S1", "S2"]}, "_parallel_results", "out", "results"),
+    "while_loop": (
+        "iteration",
+        {"condition_mode": "numeric_less", "value": 0, "compare_to": "2", "max_iterations": 5},
+        "value",
+        "count",
+        "results",
+    ),
+}
+
+
+def _body_workflow(kind: str, *, provider_is_source: bool, **provider_ui: Any) -> dict[str, Any]:
+    """``ref`` feeds the reference of ``aln``, which sits in the body of a *kind* node.
+
+    A foreach, parallel_for or while pulls a provider without inputs into its
+    body and reads any other provider from outside; both ways are covered.
+    """
+    body_port, control_inputs, return_port, returned, read_by_after = BODIES[kind]
+    nodes = [
+        _node("ref", "ref", None, **provider_ui),
+        {"id": "control", "type": kind, "inputs": {name: {"value": value} for name, value in control_inputs.items()}},
+        _node("aln", "align"),
+        _node("after", "align"),
+    ]
+    edges = [
+        _edge("control", body_port, "aln", "value"),
+        _edge("ref", "fasta", "aln", "reference"),
+        _edge("aln", returned, "control", return_port),
+        _edge("control", read_by_after, "after", "value"),
+    ]
+    if not provider_is_source:
+        nodes.append(_node("build", "const", {"value": "hg38"}))
+        edges.append(_edge("build", "value", "ref", "build"))
+    return {"nodes": nodes, "edges": edges}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(BODIES))
+@pytest.mark.parametrize("provider_is_source", [True, False])
+async def test_a_body_node_reads_the_connected_provider_not_its_default(
+    tmp_path: Path, kind: str, provider_is_source: bool
+) -> None:
+    result, _events = await _run(tmp_path, _body_workflow(kind, provider_is_source=provider_is_source))
+
+    assert result["status"] == "completed"
+    body_calls = [call for call in Align.calls if call[0] == "aln"]
+    assert body_calls and {reference for _node_id, _value, reference in body_calls} == {"hg38.fa"}
+    assert _statuses(result)["control"] == "completed"
+    assert "warnings" not in result["metadata"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(BODIES))
+@pytest.mark.parametrize("provider_is_source", [True, False])
+@pytest.mark.parametrize("flag", ["muted", "bypassed"])
+async def test_a_provider_that_carries_nothing_skips_the_body_node_and_what_depends_on_it(
+    tmp_path: Path, kind: str, provider_is_source: bool, flag: str
+) -> None:
+    workflow = _body_workflow(kind, provider_is_source=provider_is_source, **{flag: True})
+    if flag == "bypassed" and not provider_is_source:
+        # A bypassed ref with a connected build would have an input to offer;
+        # a STRING is not a FASTA, so its output is empty either way.
+        assert Ref.RETURN_TYPES == ("FASTA",)
+
+    result, events = await _run(tmp_path, workflow)
+
+    assert result["status"] == "completed"
+    # Neither the body node nor the node behind the control node ran, least
+    # of all on the default reference.
+    assert Align.calls == []
+    assert Ref.calls == []
+    assert _skips(events, "aln")[0]["reason"] == "inactive_branch"
+    assert _skips(events, "aln")[0]["upstream"] == {"source_node": "ref", "source_output": "fasta"}
+    assert result["node_results"]["control"] == {
+        "status": "skipped",
+        "reason": "inactive_branch",
+        "upstream": {"source_node": "aln", "source_output": BODIES[kind][3]},
+    }
+    assert result["node_results"]["after"]["status"] == "skipped"
+    assert result["node_results"]["after"]["upstream"]["source_node"] == "control"
+    warning = result["metadata"]["warnings"][0]
+    assert (warning["node_id"], warning["cause"]) == ("ref", flag)
+    assert warning["empty_outputs"] == ["fasta"]
+    assert warning["skipped_nodes"] == ["aln", "control", "after"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["foreach", "parallel_for"])
+async def test_a_side_branch_without_input_is_skipped_while_the_body_still_returns(tmp_path: Path, kind: str) -> None:
+    body_port, control_inputs, return_port, returned, _read_by_after = BODIES[kind]
+    workflow = {
+        "nodes": [
+            _node("build", "const"),
+            _node("ref", "ref", None, muted=True),
+            {"id": "control", "type": kind, "inputs": {name: {"value": value} for name, value in control_inputs.items()}},
+            _node("main", "align", {"reference": "chosen.fa"}),
+            _node("side", "align"),
+        ],
+        "edges": [
+            _edge("build", "value", "ref", "build"),
+            _edge("control", body_port, "main", "value"),
+            _edge("main", returned, "control", return_port),
+            _edge("main", "out", "side", "value"),
+            _edge("ref", "fasta", "side", "reference"),
+        ],
+    }
+
+    result, events = await _run(tmp_path, workflow)
+
+    assert _statuses(result)["control"] == "completed"
+    assert {node_id for node_id, _value, _reference in Align.calls} == {"main"}
+    skips = _skips(events, "side")
+    assert skips and all(skip["reason"] == "inactive_branch" for skip in skips)
+    assert all(skip["upstream"] == {"source_node": "ref", "source_output": "fasta"} for skip in skips)
+    assert all(skip["loop_parent"] == "control" and skip["iteration"] in (1, 2) for skip in skips)
+    assert result["metadata"]["warnings"][0]["skipped_nodes"] == ["side"]
+
+
+@pytest.mark.asyncio
+async def test_a_muted_node_in_a_loop_body_is_not_run(tmp_path: Path) -> None:
+    workflow = {
+        "nodes": [
+            {"id": "control", "type": "foreach", "inputs": {"items": {"value": ["S1", "S2"]}}},
+            _node("first", "align", {"reference": "chosen.fa"}),
+            _node("second", "align", {"reference": "chosen.fa"}, muted=True),
+        ],
+        "edges": [
+            _edge("control", "iteration", "first", "value"),
+            _edge("first", "out", "second", "value"),
+            _edge("second", "out", "control", "body_result"),
+        ],
+    }
+
+    result, events = await _run(tmp_path, workflow)
+
+    assert Align.calls == []
+    assert _skips(events, "second")[0]["reason"] == "muted"
+    assert result["node_results"]["control"]["upstream"] == {"source_node": "second", "source_output": "out"}
+
+
+@pytest.mark.asyncio
+async def test_a_catch_branch_that_cannot_run_leaves_the_failure_standing(tmp_path: Path) -> None:
+    workflow = {
+        "nodes": [
+            _node("ref", "ref", None, muted=True),
+            {
+                "id": "guard",
+                "type": "try_catch",
+                "inputs": {
+                    "try_input": {"value": "sample.bam"},
+                    "max_retries": {"value": 0},
+                    "retry_delay": {"value": 0},
+                    "catch_errors": {"value": ""},
+                },
+            },
+            _node("risky", "fail"),
+            _node("rescue", "align"),
+        ],
+        "edges": [
+            _edge("guard", "try", "risky", "value"),
+            _edge("risky", "out", "guard", "_try_result"),
+            _edge("guard", "catch", "rescue", "value"),
+            _edge("ref", "fasta", "rescue", "reference"),
+            _edge("rescue", "out", "guard", "_catch_result"),
+        ],
+    }
+
+    result, _events = await _run(tmp_path, workflow)
+
+    # The handler never ran on the default reference, and the node does not
+    # report a made-up empty catch result as a success.
+    assert Align.calls == []
+    assert result["status"] == "failed"
+    assert "the tool exploded" in result["node_results"]["guard"]["error"]
+    assert "catch branch cannot run" in result["node_results"]["guard"]["error"]
+
+
+# ---------------------------------------------------------------------------
+# The dry run plans what the run does
+# ---------------------------------------------------------------------------
+
+
+def _plan_statuses(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The planned outer nodes that will not run, as the run records them."""
+    return {
+        entry["node_id"]: {key: entry[key] for key in ("status", "reason", "upstream") if key in entry}
+        for entry in plan["nodes"]
+        if entry.get("status") in ("muted", "skipped", "bypassed") and "subgraph_path" not in entry
+    }
+
+
+def _run_statuses(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        node_id: {key: entry[key] for key in ("status", "reason", "upstream") if key in entry}
+        for node_id, entry in result["node_results"].items()
+        if entry["status"] in ("muted", "skipped", "bypassed")
+    }
+
+
+DRY_RUN_WORKFLOWS: dict[str, dict[str, Any]] = {
+    "muted in the middle": {
+        "nodes": [_node("src", "reads"), _node("trim", "trim", None, muted=True), _node("aln", "align"), _node("call", "call")],
+        "edges": [
+            _edge("src", "reads", "trim", "reads"),
+            _edge("trim", "trimmed", "aln", "value"),
+            _edge("src", "reads", "call", "reads"),
+        ],
+    },
+    "bypassed with an empty output": {
+        "nodes": [_node("src", "reads"), _node("trim", "trim", None, bypassed=True), _node("aln", "align"), _node("qc", "align")],
+        "edges": [
+            _edge("src", "reads", "trim", "reads"),
+            _edge("trim", "trimmed", "aln", "value"),
+            _edge("trim", "report", "qc", "value"),
+        ],
+    },
+    "muted inside a subgraph": _subgraph_workflow(muted=True),
+    "loop whose body gets no input": _body_workflow("foreach", provider_is_source=False, muted=True),
+    "try whose body gets no input": _body_workflow("try_catch", provider_is_source=True, bypassed=True),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", sorted(DRY_RUN_WORKFLOWS))
+async def test_the_dry_run_lists_the_nodes_the_run_does_not_execute(tmp_path: Path, name: str) -> None:
+    workflow = DRY_RUN_WORKFLOWS[name]
+    executor = _executor(tmp_path)
+
+    plan = await executor.dry_run("plan", workflow)
+    result = await executor.execute("run", workflow, force=True)
+
+    assert plan["status"] == "dry_run"
+    assert _plan_statuses(plan) == _run_statuses(result)
+    assert _plan_statuses(plan), "every case has at least one node that does not run"
+
+
+@pytest.mark.asyncio
+async def test_the_dry_run_leaves_nodes_that_do_not_run_out_of_the_requirements(tmp_path: Path) -> None:
+    plan = await _executor(tmp_path).dry_run("plan", DRY_RUN_WORKFLOWS["muted in the middle"])
+
+    entries = {entry["node_id"]: entry for entry in plan["nodes"]}
+    for node_id in ("trim", "aln"):
+        entry = entries[node_id]
+        assert entry["command"] is None
+        assert entry["required_executables"] == [] and entry["requires_gpu"] is False
+        assert entry["cache"] == {"key": None, "hit": False, "forced": False}
+    # Only the variant caller still runs: fastp, bwa and the GPU are not needed.
+    assert plan["requirements"] == {"gpu": False, "gpu_nodes": [], "executables": ["bcftools"]}
+    assert "status" not in entries["call"]
+
+
+@pytest.mark.asyncio
+async def test_the_dry_run_plans_what_a_bypassed_node_passes_on(tmp_path: Path) -> None:
+    plan = await _executor(tmp_path).dry_run("plan", DRY_RUN_WORKFLOWS["bypassed with an empty output"])
+
+    entries = {entry["node_id"]: entry for entry in plan["nodes"]}
+    assert entries["trim"]["status"] == "bypassed"
+    assert entries["trim"]["command"] is None
+    assert entries["trim"]["inactive_outputs"] == ["report"]
+    # The planned path of the read file upstream is what the bypass hands on.
+    assert entries["trim"]["planned_outputs"] == {"trimmed": entries["src"]["planned_outputs"]["reads"]}
+    assert entries["trim"]["planned_outputs"]["trimmed"].endswith("sample_R1.fastq")
+    # The aligner behind the filled output is planned as running.
+    assert "status" not in entries["aln"]
+    assert plan["requirements"]["executables"] == ["bwa"]
+    assert plan["requirements"]["gpu_nodes"] == ["aln"]
+
+
+# ---------------------------------------------------------------------------
+# The semantic check follows a bypass like the run does
+# ---------------------------------------------------------------------------
+
+
+def _alignment_chain(**sort_ui: Any) -> dict[str, Any]:
+    """An aligner's unsorted output, a sort step, and a consumer that needs coordinate order."""
+    return {
+        "nodes": [_node("align", "hisat2_align"), _node("sort", "samtools_sort", None, **sort_ui), _node("index", "samtools_index")],
+        "edges": [
+            _edge("align", "alignment", "sort", "alignment"),
+            _edge("sort", "sorted_bam", "index", "bam"),
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_run_is_blocked_when_bypassing_a_step_exposes_a_contract_violation(tmp_path: Path) -> None:
+    executor = _executor(tmp_path)
+
+    direct = executor.check_semantics(
+        {
+            "nodes": [_node("align", "hisat2_align"), _node("index", "samtools_index")],
+            "edges": [_edge("align", "alignment", "index", "bam")],
+        }
+    )
+    active = executor.check_semantics(_alignment_chain())
+    bypassed = executor.check_semantics(_alignment_chain(bypassed=True))
+    muted = executor.check_semantics(_alignment_chain(muted=True))
+
+    # Bypassing the sort hands the aligner's unsorted output to the indexer,
+    # which is exactly the direct connection.
+    assert not direct.ok and not bypassed.ok
+    assert [(v.dimension, v.observed_value, v.required_value) for v in bypassed.violations] == [
+        (v.dimension, v.observed_value, v.required_value) for v in direct.violations
+    ]
+    assert bypassed.violations[0].dimension == "sort_order"
+    assert active.ok
+    # A muted sort passes nothing on: the indexer will be skipped, not fed.
+    assert muted.ok
+
+    result = await executor.execute("run", _alignment_chain(bypassed=True), force=True)
+    assert result["status"] == "failed"
+    assert "sort_order" in result["error"]
+
+
+# ---------------------------------------------------------------------------
+# What a run records: no secrets, and INPUT_TYPES of this run
+# ---------------------------------------------------------------------------
+
+TOKEN = "sk-" + "Zx9Qw7Er5Ty3Ui1Op0As2Df4"
+SIGNED_URL = "https://bucket.s3.amazonaws.com/reads/s1.fastq.gz?X-Amz-Signature=0a1b2c3d4e5f&X-Amz-Credential=AKIAEXAMPLE"
+HEX_KEY = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+
+
+def test_secret_shapes_are_masked_and_ordinary_text_is_kept() -> None:
+    assert redact_secret_text(TOKEN) == "***"
+    assert redact_secret_text(SIGNED_URL) == "https://bucket.s3.amazonaws.com/reads/s1.fastq.gz?***"
+    assert redact_secret_text("postgres://admin:hunter2@db.internal:5432/app") == "postgres://***@db.internal:5432/app"
+    assert redact_secret_text(HEX_KEY) == "***"
+    assert redact_secret_text("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY") == "***"
+    assert redact_secret_text("curl -H 'Authorization: Bearer abcdef0123456789' https://api.example") == (
+        "curl -H 'Authorization: ***' https://api.example"
+    )
+    for ordinary in (
+        "S7.fastq",
+        "trimmed(sample_R1.fastq)",
+        "/data/runs/run_ab12cd34ef56/fastp_1794978112908_k3j9x/sample_R1_001_trimmed_paired.fastq.gz",
+        "D:\\\\AI\\\\workspace\\\\runs\\\\run_ab12cd34ef56\\\\aln\\\\out.bam",
+        "/workspace/runs/123e4567-e89b-12d3-a456-426614174000/aln/out.bam",
+        "GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.gz",
+        "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV",
+        "ACGT" * 40,
+        "https://ftp.ensembl.org/pub/release-110/fasta/homo_sapiens/dna/",
+    ):
+        assert redact_secret_text(ordinary) == ordinary
+    # Only the random-looking part of a path goes.
+    assert redact_secret_text(f"/cache/{HEX_KEY}/out.bam") == "/cache/***/out.bam"
+
+
+@pytest.mark.asyncio
+async def test_run_metadata_holds_no_secret_from_a_node_output_or_error(tmp_path: Path) -> None:
+    class ReadToken:
+        RETURN_TYPES = ("STRING", "STRING", "STRING", "STRING", "INT")
+        RETURN_NAMES = ("text", "signed_url", "digest", "label", "count")
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {}, "hidden": {}}
+
+        async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            return {
+                "outputs": {
+                    "text": TOKEN,
+                    "signed_url": SIGNED_URL,
+                    "digest": f"padding {HEX_KEY} " + "x" * 400,
+                    "label": "sample_R1",
+                    "count": 3,
+                }
+            }
+
+    class Upload:
+        RETURN_TYPES = ("STRING",)
+        RETURN_NAMES = ("out",)
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {"text": ("STRING", {})}, "optional": {}, "hidden": {}}
+
+        async def run(self, context: Any, text: str = "", **_: Any) -> dict[str, Any]:
+            raise RuntimeError(f"Command failed: curl -H 'Authorization: Bearer {text}' {SIGNED_URL}")
+
+    workflow = {
+        "nodes": [_node("tok", "read_token"), {**_node("up", "upload"), "continueOnFail": True}],
+        "edges": [_edge("tok", "text", "up", "text")],
+    }
+
+    result, _events = await _run(tmp_path, workflow, {"read_token": ReadToken, "upload": Upload}, stop_on_error=False)
+
+    stored_text = (tmp_path / "runs" / "run" / "run_metadata.json").read_text(encoding="utf-8")
+    for secret in (TOKEN, "X-Amz-Signature", "0a1b2c3d4e5f", HEX_KEY):
+        assert secret not in stored_text
+    stored = json.loads(stored_text)["nodes"]
+    summary = stored["tok"]["output_summary"]
+    assert summary["text"] == "***"
+    assert summary["signed_url"] == "https://bucket.s3.amazonaws.com/reads/s1.fastq.gz?***"
+    assert summary["digest"].startswith("padding *** xxxx") and len(summary["digest"]) == 200
+    assert summary["label"] == "sample_R1" and summary["count"] == 3
+    assert stored["up"]["status"] == "failed"
+    assert "Command failed: curl -H 'Authorization: ***'" in stored["up"]["error"]
+    # The run's own result is not rewritten: the consumer got the real value.
+    assert result["node_results"]["tok"]["outputs"]["text"] == TOKEN
+
+
+def test_a_key_cut_by_the_summary_window_is_not_kept_in_part() -> None:
+    window = executor_module.OUTPUT_SUMMARY_SCAN_CHARS
+    # Everything before the token is masked or short, so the summary is not
+    # full when it reaches the token, which starts ten characters before the
+    # end of the searched window: too little of it to be recognised.
+    masked = (HEX_KEY + " ") * 30
+    value = masked + "k " * ((window - 10 - len(masked)) // 2) + TOKEN + " and the rest of a long output"
+    assert value[:window].endswith(TOKEN[:10])
+
+    summary = WorkflowExecutor._output_summary({"text": value})["text"]
+
+    assert summary.startswith("*** *** ") and summary.rstrip().endswith("k")
+    assert TOKEN[:6] not in summary
+    assert len(summary) < executor_module.OUTPUT_SUMMARY_MAX_CHARS
+
+
+LATEST_MODEL = "model_v1"
+
+
+class NewestModel:
+    """A custom node whose default is looked up when INPUT_TYPES is called."""
+
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("out",)
+    evaluations = 0
+    seen: list[str] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        cls.evaluations += 1
+        return {"required": {}, "optional": {"model": ("STRING", {"default": LATEST_MODEL})}, "hidden": {}}
+
+    async def run(self, context: Any, model: str = "", **_: Any) -> dict[str, Any]:
+        NewestModel.seen.append(model)
+        return {"outputs": {"out": model}}
+
+
+@pytest.mark.asyncio
+async def test_an_input_types_default_follows_a_change_between_two_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    NewestModel.evaluations = 0
+    NewestModel.seen = []
+    executor = _executor(tmp_path, {"newest_model": NewestModel})
+    workflow = {
+        "nodes": [_node("a", "newest_model"), _node("b", "newest_model"), _node("c", "newest_model")],
+        "edges": [],
+    }
+
+    first = await executor.execute("first", workflow, force=True)
+    after_first = NewestModel.evaluations
+    monkeypatch.setattr(f"{__name__}.LATEST_MODEL", "model_v2")
+    second = await executor.execute("second", workflow, force=True)
+
+    assert first["status"] == second["status"] == "completed"
+    assert NewestModel.seen == ["model_v1"] * 3 + ["model_v2"] * 3
+    # Three nodes of the class, yet one evaluation per run: the saving is
+    # inside a run, and nothing is kept for the next one.
+    assert after_first == 1
+    assert NewestModel.evaluations == 2
+    assert executor_module._RUN_INPUT_TYPES.get() is None
+
+
+@pytest.mark.asyncio
+async def test_the_dry_run_also_asks_input_types_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    NewestModel.evaluations = 0
+    executor = _executor(tmp_path, {"newest_model": NewestModel})
+    workflow = {"nodes": [_node("a", "newest_model"), _node("b", "newest_model")], "edges": []}
+
+    first = await executor.dry_run("first", workflow)
+    monkeypatch.setattr(f"{__name__}.LATEST_MODEL", "model_v3")
+    second = await executor.dry_run("second", workflow)
+
+    assert [entry["params"]["model"] for entry in first["nodes"]] == ["model_v1", "model_v1"]
+    assert [entry["params"]["model"] for entry in second["nodes"]] == ["model_v3", "model_v3"]
+    assert NewestModel.evaluations == 2
+
+
+# ---------------------------------------------------------------------------
+# The stored run log
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_run_log_of_a_finished_run_shows_the_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    workflow = {
+        "nodes": [_node("src", "reads"), _node("trim", "trim", None, muted=True), _node("aln", "align")],
+        "edges": [_edge("src", "reads", "trim", "reads"), _edge("trim", "trimmed", "aln", "value")],
+    }
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=Registry())
+    result = await executor.execute("run_muted", workflow, force=True)
+    assert result["status"] == "completed"
+
+    with TestClient(create_app()) as client:
+        body = client.get("/api/runs/run_muted/logs").json()
+
+    warnings = [line for line in body["logs"] if line["level"] == "warn"]
+    assert warnings == [
+        {
+            "node_id": "trim",
+            "level": "warn",
+            "message": (
+                'Muted node "trim" did not run: its output trimmed carries nothing.'
+                " 1 node was skipped because of it: aln."
+            ),
+            "timestamp": body["finished_at"],
+            "stream": "event",
+        }
+    ]
+    # It sits before the line that says the run completed.
+    assert body["logs"][-1]["message"] == "Workflow completed"
+    assert body["logs"][-2] == warnings[0]

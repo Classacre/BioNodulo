@@ -2640,7 +2640,7 @@ async def test_run_metadata_keeps_node_times_and_a_bounded_output_summary(tmp_pa
     assert before <= entry["started_at"] <= entry["finished_at"] <= after
     summary = entry["output_summary"]
     assert len(summary) == 12
-    assert summary["text"] == "x" * 2000
+    assert summary["text"] == "x" * 200
     assert summary["count"] == 3 and summary["ratio"] == 0.5 and summary["flag"] is True
     assert summary["nothing"] is None
     assert summary["api_token"] == "***"

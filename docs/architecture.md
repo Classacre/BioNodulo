@@ -42,6 +42,39 @@ Local execution, HPC submission and cloud workers have different runtime
 requirements. The shared editor mode serves catalog and editing endpoints
 without creating a local execution queue or loading user custom-node code.
 
+### Mute and Bypass
+
+The editor saves the two toggles under `node.ui` and templates under
+`node.meta`; `node_flag` in `bionodulo/workflow/ui_nodes.py` reads both.
+
+A muted node does not run and none of its outputs carries anything.
+
+A bypassed node does not run either; it passes its incoming connections on.
+The bypass rule (`bypass_assignment` in the same module, used by the run, the
+dry run and the semantic check): outputs are filled in declaration order, each
+from the first incoming connection, in input declaration order, that is not
+used yet and whose declared type is compatible. A connection is used at most
+once, so with two read files in, the second output of that type gets the
+second file. Compatible means the declared types are equal, the output type is
+a member of the input's union, or either side is `ANY`. A list of T does not
+fill a T output and a type that only shares a name prefix does not either (an
+index is not the file it indexes). A value typed into a widget is never passed
+on. An output that finds no connection carries nothing.
+
+A connection that carries nothing skips its consumer. A node with a connected
+input whose source was muted or skipped, or left that output empty, is skipped
+with the reason `inactive_branch` and the connection that caused it. It never
+runs on its own widget value, on a default or on an empty value instead. The
+rule is the same in the outer graph, inside a subgraph, and inside loop and
+try/catch bodies; a loop or try/catch node whose body could never return a
+result is skipped as well. A node class that sets `ALLOW_INACTIVE_INPUTS`
+(Merge) is the exception: it runs on the inputs that did arrive.
+
+The run still ends `completed`, so it says what happened: each skipped node
+carries its reason, and the run log and `run_metadata.json` (`warnings`) hold
+one line per muted or bypassed node that names the outputs it left empty and
+the nodes that were skipped because of it.
+
 ## Catalogs and compatibility
 
 The runtime includes existing Python nodes, typed catalog definitions and
