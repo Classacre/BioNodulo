@@ -2,9 +2,11 @@ import { getDefaultStore } from 'jotai';
 import type { TFunction } from 'i18next';
 import i18n from '../../i18n';
 import { createCancelRunHandler } from '../../features/runs/runActions';
-import { activeRunAtom } from '../../features/runs/runProgress';
+import { activeRunAtom, activeRunsOfWorkflow } from '../../features/runs/runProgress';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
-import { updateRun } from '../../state/runs';
+import { confirmDialog } from '../../state/dialogs';
+import { getRuns, updateRun } from '../../state/runs';
+import type { RunRecord } from '../../types';
 import { makeConsoleActionCopy } from '../../utils/consoleActionCopy';
 import { canSubmitRun, getCommandContext, type CommandContext } from '../context';
 import type { Command } from '../registry';
@@ -48,17 +50,29 @@ export async function runWorkflowCommittingFields(ctx: CommandContext): Promise<
   if (latest && canSubmitRun(latest)) await latest.services.runWorkflow();
 }
 
+function runningLong(run: RunRecord, now: number): boolean {
+  const startedAt = run.start_time ? Date.parse(run.start_time) : NaN;
+  return run.status === 'running' && Number.isFinite(startedAt) && now - startedAt > CONFIRM_STOP_AFTER_MS;
+}
+
 /**
- * Cancel the open tab's run through the same action as the Runs panel's
- * cancel button. Only a run that has been going for over a minute asks first.
+ * Stop the open workflow: every run of it that is waiting or going, through
+ * the same action as the Runs panel's cancel button. The waiting runs go
+ * first, so none of them starts when the running one ends. Only a run that has
+ * been going for over a minute asks, and it asks before anything is cancelled:
+ * declining leaves the whole batch as it was.
  */
 export async function stopActiveRun(now: number = Date.now()): Promise<void> {
-  const run = store.get(activeRunAtom);
-  if (!run) return;
-  const startedAt = run.start_time ? Date.parse(run.start_time) : NaN;
-  const confirm = run.status === 'running' && Number.isFinite(startedAt) && now - startedAt > CONFIRM_STOP_AFTER_MS;
-  const cancel = createCancelRunHandler({ consoleActionCopy: makeConsoleActionCopy(i18n.t.bind(i18n) as TFunction), updateRun });
-  await cancel(run, { confirm });
+  const active = store.get(activeRunAtom);
+  if (!active) return;
+  const runs = activeRunsOfWorkflow(getRuns(), active.workflow_id);
+  const copy = makeConsoleActionCopy(i18n.t.bind(i18n) as TFunction);
+  const asking = runs.find(run => runningLong(run, now));
+  if (asking && !await confirmDialog(copy.cancelRunDialog(asking))) return;
+  const cancel = createCancelRunHandler({ consoleActionCopy: copy, updateRun });
+  const waiting = runs.filter(run => run.status !== 'running');
+  const going = runs.filter(run => run.status === 'running');
+  for (const run of [...waiting, ...going]) await cancel(run, { confirm: false });
 }
 
 export const RUN_CONTROL_COMMANDS: Command[] = [

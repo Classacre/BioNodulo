@@ -147,6 +147,55 @@ describe('RunButton', () => {
     expect(main()).toHaveTextContent(/^Stop$/);
   });
 
+  describe('with runs queued behind the running one', () => {
+    const batch = (patch: Partial<RunRecord> = {}) => [
+      activeRun({ run_id: 'r3', status: 'pending', node_statuses: [] }),
+      activeRun({ run_id: 'r2', status: 'pending', node_statuses: [] }),
+      activeRun({ run_id: 'r1', ...patch }),
+      activeRun({ run_id: 'other', workflow_id: 'wf-other', status: 'pending', node_statuses: [] }),
+    ];
+    const cancelled = () => mocks.apiPost.mock.calls.map(([path]) => path);
+
+    it('names the queued runs in the tooltip', () => {
+      render(<RunButton menuItems={[]} menuTitle="Run options" />);
+      act(() => setRuns(batch()));
+      expect(main()).toHaveAccessibleName('Running 3 of 4 · Align · 2 queued. Click to stop. (Ctrl+Alt+Enter)');
+    });
+
+    it('stops the queued runs first, then the running one, and leaves other workflows alone', async () => {
+      render(<RunButton menuItems={[]} menuTitle="Run options" />);
+      act(() => setRuns(batch()));
+
+      await act(async () => { fireEvent.click(main()); });
+
+      expect(mocks.confirmDialog).not.toHaveBeenCalled();
+      expect(cancelled()).toEqual(['/api/queue/r3/cancel', '/api/queue/r2/cancel', '/api/queue/r1/cancel']);
+      expect(getRuns().map(run => [run.run_id, run.status])).toEqual([
+        ['r3', 'cancelled'], ['r2', 'cancelled'], ['r1', 'cancelled'], ['other', 'pending'],
+      ]);
+      expect(main()).toHaveTextContent(/^Run$/);
+    });
+
+    it('asks once before stopping a long run, and cancels nothing when declined', async () => {
+      render(<RunButton menuItems={[]} menuTitle="Run options" />);
+      const started = new Date(Date.now() - CONFIRM_STOP_AFTER_MS - 5_000).toISOString();
+      act(() => setRuns(batch({ start_time: started })));
+      mocks.confirmDialog.mockResolvedValue(false);
+
+      await act(async () => { fireEvent.click(main()); });
+
+      expect(mocks.confirmDialog).toHaveBeenCalledOnce();
+      expect(mocks.apiPost).not.toHaveBeenCalled();
+      expect(getRuns().filter(run => run.status === 'pending').map(run => run.run_id)).toEqual(['r3', 'r2', 'other']);
+      expect(main()).toHaveTextContent(/^Stop$/);
+
+      mocks.confirmDialog.mockResolvedValue(true);
+      await act(async () => { fireEvent.click(main()); });
+      expect(mocks.confirmDialog).toHaveBeenCalledTimes(2);
+      expect(cancelled()).toEqual(['/api/queue/r3/cancel', '/api/queue/r2/cancel', '/api/queue/r1/cancel']);
+    });
+  });
+
   it('cannot stop a run for a view-only guest', () => {
     render(<RunButton menuItems={[]} menuTitle="Run options" />);
     act(() => {
