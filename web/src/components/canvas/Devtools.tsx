@@ -1,6 +1,6 @@
-// React Flow devtools — a dev-only debugging overlay adapted from the official
-// @xyflow devtools example. Rendered ONLY when import.meta.env.DEV is true, so it
-// costs nothing in the production editor bundle.
+// React Flow devtools — a debugging overlay adapted from the official @xyflow
+// devtools example. Shown while the Debug overlay setting is on; the canvas
+// loads this module the first time it is.
 //
 // - NodeInspector: draws each node's id / position / size next to it, in a
 //   <ViewportPortal> so the labels pan & zoom with the graph.

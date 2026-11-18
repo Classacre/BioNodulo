@@ -1,7 +1,7 @@
 // On-node comment pins + popover, rendered the React Flow way. A pin badge for
 // each commented node is drawn in a <ViewportPortal> (flow coords, so it pans/
-// zooms with the graph and sits at the node's top-right). Clicking a pin (or the
-// node toolbar's comment button) opens a popover — also a viewport-portalled
+// zooms with the graph and sits at the node's top-right). Clicking a pin (or
+// "Add comment" in the node's context menu) opens a popover — also a viewport-portalled
 // element in flow coords — to read the thread, resolve, and reply. Threading and
 // persistence are handled upstream (the workflow's comments sync through the yjs
 // collab doc); this component is pure presentation + dispatch.
@@ -17,7 +17,7 @@ interface NodeCommentsProps {
   currentUserId: string;
   currentUserName: string;
   currentUserColor: string;
-  /** Controlled open thread (set by clicking a pin or the node toolbar). */
+  /** Controlled open thread (set by clicking a pin or the node's context menu). */
   openNodeId: string | null;
   onOpenChange: (nodeId: string | null) => void;
   onAddComment: (content: string, nodeId: string | null, parentId: string | null) => void;

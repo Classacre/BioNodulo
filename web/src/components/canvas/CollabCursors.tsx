@@ -2,7 +2,7 @@
 // using FLOW (world) coordinates, so each remote cursor pans and zooms with the
 // graph instead of being pinned to a screen pixel. Positions come from the collab
 // awareness state (cursor.worldX / worldY), published by the local client on
-// pointer move (see WorkflowCanvas.onPaneMouseMove).
+// pointer move (see useCursorBroadcast in hooks/useCanvasPresence).
 import { ViewportPortal, useReactFlow } from '@xyflow/react';
 import type { AwarenessState } from '../../collab/types';
 
