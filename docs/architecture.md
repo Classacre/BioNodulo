@@ -49,26 +49,80 @@ The editor saves the two toggles under `node.ui` and templates under
 
 A muted node does not run and none of its outputs carries anything.
 
-A bypassed node does not run either; it passes its incoming connections on.
-The bypass rule (`bypass_assignment` in the same module, used by the run, the
-dry run and the semantic check): outputs are filled in declaration order, each
-from the first incoming connection, in input declaration order, that is not
-used yet and whose declared type is compatible. A connection is used at most
-once, so with two read files in, the second output of that type gets the
-second file. Compatible means the declared types are equal, the output type is
-a member of the input's union, or either side is `ANY`. A list of T does not
-fill a T output and a type that only shares a name prefix does not either (an
-index is not the file it indexes). A value typed into a widget is never passed
-on. An output that finds no connection carries nothing.
+A bypassed node does not run either; it passes on what flows along its main
+path and nothing else. The bypass rule is written once, in `bypass_assignment`
+in the same module, and used by the run, the dry run and the semantic check:
+
+1. A node class that declares `BYPASS = {output: input}` is bypassed exactly
+   by that map: an output is filled when the input it names is connected. An
+   empty map means the node passes nothing. An entry that names a port the
+   node does not have is ignored and reported once in the server log.
+2. A control-flow node (if/else, switch, gate, merge, the loop and try/catch
+   nodes: a class that sets `ROUTES_FLOW`, `ALLOW_INACTIVE_INPUTS`,
+   `EXECUTES_LOOP_BODY` or `EXECUTES_TRY_CATCH_BRANCHES`) passes nothing. Where
+   its data would have gone is only decided when it runs.
+3. Otherwise the main input is the first connected required port in
+   declaration order, or the first connected port when no required one is
+   connected. A parameter that was given a connection (a thread count, a
+   sample name: an input the editor draws as a widget) is the main input only
+   when no port is connected. The first output is filled from the main input
+   when their declared types are compatible: equal, or the output type is a
+   member of the input's union. `ANY` is a type of its own, so an `ANY` input
+   fills only an `ANY` output. A list of T does not fill a T output and a type
+   that only shares a name prefix does not either (an index is not the file it
+   indexes). When the two are not compatible the node passes nothing at all.
+4. Paired data: the inputs that directly follow the main input, are connected
+   and declare exactly the main input's types continue the main run, and
+   output k is filled from the k-th input of that run for as long as it
+   declares exactly the first output's types. With two read files in, the
+   first output carries R1 and the second R2. The run ends at a connected
+   input of another type and at an unconnected input of the same type, so no
+   output takes the input of another position. `FILE` and `ANY` ports and
+   parameters are never paired this way: those types say nothing about what a
+   port holds.
+5. No other output is filled. A reference, an index, a database or a list of
+   known sites connected beside the main input is never handed on as the
+   result, and neither is a value typed into a widget.
+
+The rule reads declarations, not meaning. A node whose first required port is
+not its data path, or whose first output is not what its main input turns
+into, says so with `BYPASS` (an empty map when nothing should pass).
+
+A subgraph node has no class: its ports are the rule's ports, every input
+port counts as required, and an output is first paired with the connected
+input of the same name before 3 to 5 apply to the ports that are left.
+
+Every output that is not filled carries nothing. Bypassing a step whose
+output is another kind of data than its input (a variant caller, an aligner)
+therefore skips the steps behind it, visibly, instead of handing them the
+input under the output's name.
+
+Each bypassed node writes one line to the run log (level `info`) that names
+every filled output with the connection its data came from and the outputs it
+left empty, for example
+`Bypassed trim: trimmed_r1 carries reads.r1, trimmed_r2 carries reads.r2; left empty: report`.
+The `node_bypass` event and the node's result carry the same map under
+`passed` (`{output: input}`), `run_metadata.json` keeps the lines under
+`bypassed`, and the dry run shows `passed` in the node's plan entry.
 
 A connection that carries nothing skips its consumer. A node with a connected
 input whose source was muted or skipped, or left that output empty, is skipped
 with the reason `inactive_branch` and the connection that caused it. It never
 runs on its own widget value, on a default or on an empty value instead. The
 rule is the same in the outer graph, inside a subgraph, and inside loop and
-try/catch bodies; a loop or try/catch node whose body could never return a
-result is skipped as well. A node class that sets `ALLOW_INACTIVE_INPUTS`
-(Merge) is the exception: it runs on the inputs that did arrive.
+try/catch bodies. A node class that sets `ALLOW_INACTIVE_INPUTS` (Merge) is
+the exception: it runs on the inputs that did arrive, and is skipped like any
+other node only when every connection it has carries nothing.
+
+A loop or try/catch node whose body could never return a result is skipped as
+well. With an edge into its result input that is the case when every such
+edge carries nothing. Without one the body is judged by its sinks, the body
+nodes no other body node reads: the node is skipped only when none of them
+hands anything on, so a muted side step next to a working step does not stop
+the loop, and the body's result is then the output of the last sink that did
+hand something on. A body's nodes are ordered by the workflow's node list
+before they are sorted by their connections, never by the iteration order of
+a set, so a run does not change with Python's hash seed.
 
 A subgraph's exported port carries nothing when the inner node behind it did
 not run, or ran and left that output empty: a branch an inner if/else did not
@@ -87,9 +141,13 @@ is not known before the run, so the plan names no value for it.
 
 The run still ends `completed`, so it says what happened. Each skipped node
 carries its reason and the connection that caused it. A warning is written
-only when a mute or bypass is the cause: the run log and `run_metadata.json`
-(`warnings`) hold one line per muted or bypassed node that names the outputs
-it left empty and the nodes that were skipped because of it. A subgraph gets
+only when a mute or bypass kept something from running: the run log and
+`run_metadata.json` (`warnings`) hold one line per muted or bypassed node that
+names the outputs it left empty and the nodes that were skipped because of it.
+A node gets that line when a node was skipped because of it, or when an output
+it left empty is read by a node that is not muted itself (a Merge that ran on
+its other inputs). A muted node whose outputs are read by muted nodes only
+writes nothing, so a chain that is muted on purpose stays quiet. A subgraph gets
 such a line for the ports a muted or bypassed node inside it left empty,
 directly or through inner nodes skipped because of one, at any depth; its
 result lists those ports under `withheld_outputs` next to `inactive_outputs`.

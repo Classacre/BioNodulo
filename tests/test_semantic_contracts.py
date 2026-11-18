@@ -496,7 +496,7 @@ def test_bypass_carries_each_state_to_the_output_the_engine_fills() -> None:
 
         @classmethod
         def INPUT_TYPES(cls) -> dict:
-            return {"required": {"a": ("BAM", {}), "b": (("SAM", "BAM"), {})}, "optional": {}}
+            return {"required": {"a": ("BAM", {}), "b": ("BAM", {})}, "optional": {}}
 
     workflow = _workflow(
         [
