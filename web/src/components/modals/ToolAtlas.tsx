@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import type { NodeMetadata, ObjectInfo } from '../../types';
@@ -129,7 +128,7 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
     <button type="button" className="btn btn-sm" onClick={() => focusNode(neighborId(r, focusId!))}>{t('toolAtlas.explore')}</button>
   </li>;
 
-  return createPortal(<Dialog title={t('toolAtlas.title')} onClose={onClose} width={1440} maxHeight="94vh" className="tool-atlas" dismissOnBackdrop={false}>
+  return (<Dialog title={t('toolAtlas.title')} onClose={onClose} width={1440} maxHeight="94vh" className="tool-atlas" dismissOnBackdrop={false}>
     <div className="atlas-intro">
       <div><p>{t('toolAtlas.subtitle')}</p><div className="atlas-counts" aria-label={t('toolAtlas.coverage')}>
         <span><b>{coverage.nodes.toLocaleString()}</b> {t('toolAtlas.builtins')}</span>
@@ -223,5 +222,5 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
         </>}
       </main>
     </div>
-  </Dialog>, document.body);
+  </Dialog>);
 }

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { alertDialog } from '../ui';
 import Dialog from '../ui/Dialog';
-import ContextMenu, { type MenuItem } from '../canvas/ContextMenu';
+import ContextMenu, { type MenuItem } from '../ui/ContextMenu';
 import { apiGet, apiGetText, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
 import { useSetting } from '../../settings/store';

@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import { Menu, type MenuItem } from '../ui/Menu';
 import { CommandButton } from '../../commands/CommandButton';
 import { useCommand } from '../../commands/useCommand';
 import { batchCountAtom, isRunningAtom } from '../../state/runAtoms';
-import { showAIAtom, showBatchSheetAtom, showExportAtom } from '../../state/uiAtoms';
+import { openModal } from '../../features/modals/modalRegistry';
 
 export type QueueMode = 'manual' | 'change' | 'instant';
 
@@ -89,9 +90,6 @@ export default function TopBar({
 }: TopBarProps) {
   const isRunning = useAtomValue(isRunningAtom);
   const [batchCount, setBatchCount] = useAtom(batchCountAtom);
-  const setShowExport = useSetAtom(showExportAtom);
-  const setShowAI = useSetAtom(showAIAtom);
-  const setShowBatchSheet = useSetAtom(showBatchSheetAtom);
   const { t } = useTranslation();
   const runCommand = useCommand('workflow.run');
   const runShortcut = runCommand.shortcut;
@@ -99,96 +97,119 @@ export default function TopBar({
   const aiShortcut = useCommand('ai.open').shortcut;
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
 
-  // Split-button menu next to Run: queue mode radios + sheet action.
-  const [runMenuOpen, setRunMenuOpen] = useState(false);
-  const runMenuRef = useRef<HTMLDivElement | null>(null);
+  // Split-button menu next to Run: batch count, preview and checkpoint
+  // options, queue mode radios, the sheet action.
+  const [runMenu, setRunMenu] = useState<{ focus: 'first' | 'last' } | null>(null);
   const runToggleRef = useRef<HTMLButtonElement | null>(null);
-  const pendingRunMenuFocusRef = useRef<'first' | 'last' | null>(null);
-
-  const focusRunMenuControl = (position: 'first' | 'last') => {
-    const menu = runMenuRef.current?.querySelector<HTMLElement>('.run-split-menu');
-    if (!menu) return;
-    const controls = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
-    const target = position === 'first' ? controls[0] : controls[controls.length - 1];
-    target?.focus();
-  };
-
-  const moveRunMenuFocus = (event: ReactKeyboardEvent<HTMLElement>, direction: 'next' | 'previous' | 'first' | 'last') => {
-    const menu = runMenuRef.current?.querySelector<HTMLElement>('.run-split-menu');
-    if (!menu) return;
-    const controls = Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
-    if (controls.length === 0) return;
-    event.preventDefault();
-    if (direction === 'first') {
-      controls[0].focus();
-      return;
-    }
-    if (direction === 'last') {
-      controls[controls.length - 1].focus();
-      return;
-    }
-    const currentIndex = controls.findIndex(control => control === document.activeElement);
-    const startIndex = currentIndex >= 0 ? currentIndex : 0;
-    const offset = direction === 'next' ? 1 : -1;
-    const nextIndex = (startIndex + offset + controls.length) % controls.length;
-    controls[nextIndex].focus();
-  };
-
-  const closeRunMenu = (restoreFocus = false) => {
-    pendingRunMenuFocusRef.current = null;
-    setRunMenuOpen(false);
-    if (restoreFocus) runToggleRef.current?.focus();
-  };
-
-  useEffect(() => {
-    if (!runMenuOpen || !pendingRunMenuFocusRef.current) return;
-    focusRunMenuControl(pendingRunMenuFocusRef.current);
-    pendingRunMenuFocusRef.current = null;
-  }, [runMenuOpen]);
-
-  useEffect(() => {
-    if (!runMenuOpen) return;
-    const onDocClick = (event: MouseEvent) => {
-      if (!runMenuRef.current) return;
-      if (!runMenuRef.current.contains(event.target as Node)) closeRunMenu();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeRunMenu(true);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [runMenuOpen]);
-
-  const openRunMenuFromKeyboard = (position: 'first' | 'last') => {
-    pendingRunMenuFocusRef.current = position;
-    setRunMenuOpen(true);
-  };
 
   const handleRunToggleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      openRunMenuFromKeyboard('first');
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      openRunMenuFromKeyboard('last');
+      setRunMenu({ focus: event.key === 'ArrowDown' ? 'first' : 'last' });
     }
-  };
-
-  const handleRunMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'ArrowDown') moveRunMenuFocus(event, 'next');
-    else if (event.key === 'ArrowUp') moveRunMenuFocus(event, 'previous');
-    else if (event.key === 'Home') moveRunMenuFocus(event, 'first');
-    else if (event.key === 'End') moveRunMenuFocus(event, 'last');
   };
 
   const clampedCount = Math.max(1, Math.min(99, batchCount));
   const updateBatchCount = (count: number) => {
     setBatchCount(Math.max(1, Math.min(99, count)));
   };
+
+  const runMenuItems: MenuItem[] = [
+    ...(onRunOnCloud ? [
+      { key: 'cloud', icon: 'server', label: t('topbar.runOnCloud'), disabled: isRunning, onClick: onRunOnCloud },
+      { key: 'cloud-sep', kind: 'separator' },
+    ] satisfies MenuItem[] : []),
+    { key: 'batch-label', kind: 'label', label: t('topbar.batchCount') },
+    {
+      key: 'batch',
+      kind: 'custom',
+      render: () => (
+        <div className="run-split-menu-batch">
+          <button
+            type="button"
+            className="run-split-menu-batch-btn"
+            aria-label={t('topbar.decreaseBatchCount')}
+            title={t('topbar.decreaseBatchCount')}
+            disabled={clampedCount <= 1 || isRunning}
+            onClick={() => updateBatchCount(clampedCount - 1)}
+          >
+            <Icon name="minus" size={12} />
+          </button>
+          <span className="run-split-menu-batch-value" aria-label={t('topbar.batchCount')}>
+            {clampedCount}
+          </span>
+          <button
+            type="button"
+            className="run-split-menu-batch-btn"
+            aria-label={t('topbar.increaseBatchCount')}
+            title={t('topbar.increaseBatchCount')}
+            disabled={clampedCount >= 99 || isRunning}
+            onClick={() => updateBatchCount(clampedCount + 1)}
+          >
+            <Icon name="plus" size={12} />
+          </button>
+          <span className="run-split-menu-batch-suffix">
+            {t('topbar.batchRuns', { count: clampedCount })}
+          </span>
+        </div>
+      ),
+    },
+    // Host-only: previews, checkpoints and the queue mode belong to the local
+    // execution queue; the cloud run API rejects resume_checkpoint.
+    ...(!editorMode ? [
+      { key: 'preview-sep', kind: 'separator' },
+      { key: 'preview-label', kind: 'label', label: t('topbar.preview') },
+      {
+        key: 'dry-run',
+        kind: 'checkbox',
+        label: t('topbar.dryRunPreview'),
+        checked: dryRunPreview,
+        keepOpen: true,
+        disabled: isRunning || !onDryRunPreviewChange,
+        onClick: () => onDryRunPreviewChange?.(!dryRunPreview),
+      },
+      {
+        key: 'checkpoint',
+        kind: 'custom',
+        render: () => (
+          <div className="run-split-menu-checkpoint">
+            <span className="run-split-menu-checkpoint-label">{t('topbar.resumeCheckpoint')}</span>
+            <span
+              className="run-split-menu-checkpoint-value"
+              title={resumeCheckpointLabel ?? t('topbar.noResumeCheckpoint')}
+            >
+              {resumeCheckpointLabel ?? t('topbar.noResumeCheckpoint')}
+            </span>
+          </div>
+        ),
+      },
+      {
+        key: 'choose-checkpoint',
+        icon: 'template',
+        label: t('topbar.chooseCheckpoint'),
+        disabled: isRunning || !onOpenRuntimeArtifacts,
+        onClick: onOpenRuntimeArtifacts,
+      },
+      ...(resumeCheckpointLabel ? [{
+        key: 'clear-checkpoint',
+        icon: 'close',
+        label: t('topbar.clearResumeCheckpoint'),
+        disabled: isRunning || !onResumeCheckpointClear,
+        onClick: onResumeCheckpointClear,
+      }] : []),
+      { key: 'queue-sep', kind: 'separator' },
+      { key: 'queue-label', kind: 'label', label: t('topbar.queueMode') },
+      ...(['manual', 'change', 'instant'] as QueueMode[]).map(mode => ({
+        key: `queue-${mode}`,
+        kind: 'radio',
+        label: t(QUEUE_MODE_KEYS[mode]),
+        checked: queueMode === mode,
+        onClick: () => onQueueModeChange?.(mode),
+      }) satisfies MenuItem),
+    ] satisfies MenuItem[] : []),
+    { key: 'sheet-sep', kind: 'separator' },
+    { key: 'sheet', commandId: 'workflow.batchSheet', icon: 'template', label: t('topbar.batchFromSheet') },
+  ];
 
   return (
     <header className="topbar">
@@ -250,7 +271,7 @@ export default function TopBar({
             a single border / background so they read as one control with a
             thin `|` separator. Batch count lives inside the menu now so it
             doesn't crowd the top bar. */}
-        <div className="run-split-button" ref={runMenuRef}>
+        <div className="run-split-button">
           <button
             className="btn btn-primary btn-sm run-split-main"
             onClick={() => { void runCommand.run(); }}
@@ -269,151 +290,26 @@ export default function TopBar({
           <button
             ref={runToggleRef}
             type="button"
-            className={`btn btn-primary btn-sm run-split-toggle ${runMenuOpen ? 'is-open' : ''}`}
-            onClick={() => setRunMenuOpen(open => !open)}
+            className={`btn btn-primary btn-sm run-split-toggle ${runMenu ? 'is-open' : ''}`}
+            onClick={() => setRunMenu(open => (open ? null : { focus: 'first' }))}
             onKeyDown={handleRunToggleKeyDown}
             aria-haspopup="menu"
-            aria-expanded={runMenuOpen}
+            aria-expanded={runMenu !== null}
             aria-label={t('topbar.runOptions')}
             title={t('topbar.runOptionsTitle', { count: clampedCount, mode: queueModeLabel })}
           >
             <Icon name="chevronDown" size={12} />
           </button>
 
-          {runMenuOpen && (
-            <div className="run-split-menu" role="menu" onKeyDown={handleRunMenuKeyDown}>
-              {onRunOnCloud && (
-                <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="run-split-menu-item"
-                    onClick={() => { onRunOnCloud(); setRunMenuOpen(false); }}
-                    disabled={isRunning}
-                  >
-                    <Icon name="server" size={12} /> {t('topbar.runOnCloud')}
-                  </button>
-                  <div className="run-split-menu-divider" />
-                </>
-              )}
-              <div className="run-split-menu-header">{t('topbar.batchCount')}</div>
-              <div className="run-split-menu-batch">
-                <button
-                  type="button"
-                  className="run-split-menu-batch-btn"
-                  aria-label={t('topbar.decreaseBatchCount')}
-                  title={t('topbar.decreaseBatchCount')}
-                  disabled={clampedCount <= 1 || isRunning}
-                  onClick={() => updateBatchCount(clampedCount - 1)}
-                >
-                  <Icon name="minus" size={12} />
-                </button>
-                <span className="run-split-menu-batch-value" aria-label={t('topbar.batchCount')}>
-                  {clampedCount}
-                </span>
-                <button
-                  type="button"
-                  className="run-split-menu-batch-btn"
-                  aria-label={t('topbar.increaseBatchCount')}
-                  title={t('topbar.increaseBatchCount')}
-                  disabled={clampedCount >= 99 || isRunning}
-                  onClick={() => updateBatchCount(clampedCount + 1)}
-                >
-                  <Icon name="plus" size={12} />
-                </button>
-                <span className="run-split-menu-batch-suffix">
-                  {t('topbar.batchRuns', { count: clampedCount })}
-                </span>
-              </div>
-              {!editorMode && (<>
-              <div className="run-split-menu-divider" />
-              <div className="run-split-menu-header">{t('topbar.preview')}</div>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={dryRunPreview}
-                className={`run-split-menu-item ${dryRunPreview ? 'is-active' : ''}`}
-                onClick={() => onDryRunPreviewChange?.(!dryRunPreview)}
-                disabled={isRunning || !onDryRunPreviewChange}
-              >
-                <span className="run-split-menu-radio">{dryRunPreview ? '●' : '○'}</span>
-                {t('topbar.dryRunPreview')}
-              </button>
-              </>)}
-              {/* Host-only: the cloud run API rejects resume_checkpoint, so
-                  offering it in the cloud editor would only ever fail. */}
-              {!editorMode && (<>
-              <div className="run-split-menu-checkpoint">
-                <span className="run-split-menu-checkpoint-label">{t('topbar.resumeCheckpoint')}</span>
-                <span
-                  className="run-split-menu-checkpoint-value"
-                  title={resumeCheckpointLabel ?? t('topbar.noResumeCheckpoint')}
-                >
-                  {resumeCheckpointLabel ?? t('topbar.noResumeCheckpoint')}
-                </span>
-              </div>
-              <button
-                type="button"
-                role="menuitem"
-                className="run-split-menu-item"
-                onClick={() => {
-                  onOpenRuntimeArtifacts?.();
-                  setRunMenuOpen(false);
-                }}
-                disabled={isRunning || !onOpenRuntimeArtifacts}
-              >
-                <Icon name="template" size={12} /> {t('topbar.chooseCheckpoint')}
-              </button>
-              {resumeCheckpointLabel && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="run-split-menu-item"
-                  onClick={() => {
-                    onResumeCheckpointClear?.();
-                    setRunMenuOpen(false);
-                  }}
-                  disabled={isRunning || !onResumeCheckpointClear}
-                >
-                  <Icon name="close" size={12} /> {t('topbar.clearResumeCheckpoint')}
-                </button>
-              )}
-              </>)}
-              {/* Host-only: queue mode governs the local execution queue. */}
-              {!editorMode && (<>
-              <div className="run-split-menu-divider" />
-              <div className="run-split-menu-header">{t('topbar.queueMode')}</div>
-              {(['manual', 'change', 'instant'] as QueueMode[]).map(mode => (
-                <button
-                  key={mode}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={queueMode === mode}
-                  className={`run-split-menu-item ${queueMode === mode ? 'is-active' : ''}`}
-                  onClick={() => {
-                    onQueueModeChange?.(mode);
-                    setRunMenuOpen(false);
-                  }}
-                >
-                  <span className="run-split-menu-radio">{queueMode === mode ? '●' : '○'}</span>
-                  {t(QUEUE_MODE_KEYS[mode])}
-                </button>
-              ))}
-              </>)}
-              <div className="run-split-menu-divider" />
-              <button
-                type="button"
-                role="menuitem"
-                className="run-split-menu-item"
-                onClick={() => {
-                  setShowBatchSheet(true);
-                  setRunMenuOpen(false);
-                }}
-                disabled={isRunning}
-              >
-                <Icon name="template" size={12} /> {t('topbar.batchFromSheet')}
-              </button>
-            </div>
+          {runMenu && (
+            <Menu
+              items={runMenuItems}
+              anchorRef={runToggleRef}
+              align="end"
+              initialFocus={runMenu.focus}
+              label={t('topbar.runOptions')}
+              onClose={() => setRunMenu(null)}
+            />
           )}
         </div>
 
@@ -422,7 +318,7 @@ export default function TopBar({
             visually match its action (out-of-app). */}
         <button
           className="btn btn-sm"
-          onClick={() => setShowExport(true)}
+          onClick={() => openModal('export')}
           title={withShortcut(t('topbar.exportWorkflow'), exportShortcut)}
           aria-label={withShortcut(t('topbar.exportWorkflow'), exportShortcut)}
         >
@@ -430,7 +326,7 @@ export default function TopBar({
         </button>
         <button
           className="btn btn-ai btn-sm"
-          onClick={() => onOpenAI ? onOpenAI() : setShowAI(true)}
+          onClick={() => onOpenAI ? onOpenAI() : openModal('ai')}
           title={withShortcut(t('topbar.aiAssistant'), aiShortcut)}
           aria-label={withShortcut(t('topbar.openAiAssistant'), aiShortcut)}
         >

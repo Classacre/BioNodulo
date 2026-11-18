@@ -11,11 +11,14 @@ export interface NotificationAction {
 }
 
 export interface NotificationOptions {
+  /** Showing a toast again under the id of one still shown updates that toast in place. */
   id?: string;
   title: ReactNode;
+  /** The description under the title; the peek shows three lines of it at most. */
   message?: ReactNode;
   tone?: NotificationTone;
-  duration?: number;
+  /** Milliseconds on screen; null (or 0) keeps the toast until it is dismissed. */
+  duration?: number | null;
   progress?: number | null;
   dismissible?: boolean;
   actions?: NotificationAction[];
@@ -24,6 +27,7 @@ export interface NotificationOptions {
 export interface NotificationRecord extends Required<Pick<NotificationOptions, 'id' | 'tone' | 'dismissible'>> {
   title: ReactNode;
   message?: ReactNode;
+  /** 0 when the toast stays until dismissed (expiresAt is then null). */
   duration: number;
   progress: number | null;
   actions: NotificationAction[];
@@ -46,6 +50,7 @@ function makeId() {
 }
 
 function getDuration(options: NotificationOptions) {
+  if (options.duration === null) return 0;
   if (typeof options.duration === 'number') return Math.max(0, options.duration);
   if (options.tone === 'loading') return 0;
   const configured = getSetting('bionodulo.notifications.toastDuration');
@@ -105,7 +110,8 @@ export function updateNotification(id: string, patch: Partial<Omit<NotificationO
   if (index < 0) return;
 
   const previous = notifications[index];
-  const duration = typeof patch.duration === 'number' ? Math.max(0, patch.duration) : previous.duration;
+  const durationChanged = patch.duration !== undefined;
+  const duration = patch.duration === null ? 0 : typeof patch.duration === 'number' ? Math.max(0, patch.duration) : previous.duration;
   const now = Date.now();
   const next: NotificationRecord = {
     ...previous,
@@ -116,13 +122,13 @@ export function updateNotification(id: string, patch: Partial<Omit<NotificationO
     progress: typeof patch.progress === 'number' ? patch.progress : patch.progress === null ? null : previous.progress,
     dismissible: patch.dismissible ?? previous.dismissible,
     actions: patch.actions ?? previous.actions,
-    expiresAt: typeof patch.duration === 'number' ? (duration > 0 ? now + duration : null) : previous.expiresAt,
+    expiresAt: durationChanged ? (duration > 0 ? now + duration : null) : previous.expiresAt,
   };
 
   notifications = turnedIntoFailure(previous, next)
     ? [next, ...notifications.filter(item => item.id !== id)]
     : notifications.map(item => item.id === id ? next : item);
-  if (typeof patch.duration === 'number') scheduleDismiss(next);
+  if (durationChanged) scheduleDismiss(next);
   emit();
 }
 
@@ -166,7 +172,7 @@ export const toast = {
   warning: (title: ReactNode, options: Omit<NotificationOptions, 'title' | 'tone'> = {}) =>
     notify({ ...options, title, tone: 'warning' }),
   error: (title: ReactNode, options: Omit<NotificationOptions, 'title' | 'tone'> = {}) =>
-    notify({ ...options, title, tone: 'error', duration: options.duration ?? 8000 }),
+    notify({ ...options, title, tone: 'error', duration: options.duration === undefined ? 8000 : options.duration }),
   loading: (title: ReactNode, options: Omit<NotificationOptions, 'title' | 'tone' | 'duration'> = {}) =>
     notify({ ...options, title, tone: 'loading', duration: 0, progress: options.progress ?? 0 }),
   update: updateNotification,

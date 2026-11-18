@@ -312,7 +312,7 @@ def _bypassed_output_states(
             input_types = node_class.INPUT_TYPES()
         except Exception:
             input_types = None
-    outputs, declared = bypass_ports(node, node_class, input_types if isinstance(input_types, dict) else None)
+    ports = bypass_ports(node, node_class, input_types if isinstance(input_types, dict) else None)
 
     fed: dict[str, dict[str, str]] = {}
     for edge, state in incoming:
@@ -327,12 +327,7 @@ def _bypassed_output_states(
             if port in fed
             else dict(state)
         )
-    connections = [
-        (name, declared.get(name, frozenset()))
-        for name in [*declared, *sorted(set(fed) - set(declared))]
-        if name in fed
-    ]
-    return {output: dict(fed[source]) for output, source in bypass_assignment(outputs, connections).items()}
+    return {output: dict(fed[source]) for output, source in bypass_assignment(ports, fed).items()}
 
 
 def check_workflow_semantics(

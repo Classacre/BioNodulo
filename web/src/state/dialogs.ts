@@ -5,7 +5,8 @@ export type DialogTone = 'default' | 'danger' | 'warning' | 'success';
 export type DialogKind = 'alert' | 'confirm' | 'prompt';
 
 export interface DialogOptions {
-  title?: ReactNode;
+  /** Plain text: it also names the dialog for assistive technology. */
+  title?: string;
   message: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -21,7 +22,7 @@ export interface PromptDialogOptions extends DialogOptions {
 export interface DialogRequest extends Required<Pick<DialogOptions, 'message'>> {
   id: string;
   kind: DialogKind;
-  title?: ReactNode;
+  title?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   defaultValue?: string;

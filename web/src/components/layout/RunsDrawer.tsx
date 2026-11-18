@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { RunRecord, CloudRunOutput } from '../../types';
 import { batchCountAtom } from '../../state/runAtoms';
-import { showOutputDiffAtom } from '../../state/uiAtoms';
+import { openModal } from '../../features/modals/modalRegistry';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
@@ -348,7 +348,6 @@ function RunsDrawerBody({
   const history = useRuns();
   const queue = useMemo(() => history.filter(isActiveRun), [history]);
   const batchCount = useAtomValue(batchCountAtom);
-  const setShowOutputDiff = useSetAtom(showOutputDiffAtom);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<RunStatusFilter>('all');
   const [collapsedHistoryBuckets, setCollapsedHistoryBuckets] = useState<Set<HistoryBucketId>>(new Set());
@@ -459,7 +458,7 @@ function RunsDrawerBody({
         {allowCompare && <button
           type="button"
           className="btn btn-sm btn-ghost"
-          onClick={() => setShowOutputDiff(true)}
+          onClick={() => openModal('outputDiff')}
           disabled={!historicalRuns.some(run => run.options?.cloud !== true)}
           title={t('console.compareRunsTitle')}
         >

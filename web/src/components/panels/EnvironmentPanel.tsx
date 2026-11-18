@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import { Menu } from '../ui/Menu';
 import { confirmDialog } from '../ui';
 import { ApiError, apiDelete, apiGet, apiPost } from '../../api/client';
 import { logError } from '../../state/logging';
@@ -54,7 +55,8 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
-  const menuRef = useRef<HTMLDivElement>(null);
+  // The options button of the environment whose menu is open.
+  const menuAnchorRef = useRef<HTMLButtonElement | null>(null);
 
   const fetchEnvs = useCallback(async () => {
     setLoading(true);
@@ -71,17 +73,6 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
   useEffect(() => {
     fetchEnvs();
   }, [fetchEnvs]);
-
-  // Close menu on outside click
-  useEffect(() => {
-    function onClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpenId(null);
-      }
-    }
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
-  }, []);
 
   const handleRename = async (id: string) => {
     if (!renameValue.trim()) {
@@ -224,42 +215,32 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
               </button>
 
               {/* Burger menu */}
-              <div style={{ display: 'flex', alignItems: 'center', position: 'relative', flexShrink: 0 }} ref={menuOpenId === env.id ? menuRef : undefined}>
-                <button
-                  className="btn btn-icon btn-sm"
-                  style={{ padding: 4 }}
-                  onClick={() => setMenuOpenId(menuOpenId === env.id ? null : env.id)}
-                  title={t('common.options')}
-                >
-                  <Icon name="menu" size={14} />
-                </button>
-
-                {menuOpenId === env.id && (
-                  <div className="dropdown-menu" style={{ right: 0, top: '100%', marginTop: 4, minWidth: 140, zIndex: 10 }}>
-                    <div
-                      className="dropdown-item"
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', fontSize: 12 }}
-                      onClick={() => startRename(env)}
-                    >
-                      <Icon name="edit" size={12} /> {t('environment.renameAction')}
-                    </div>
-                    <div
-                      className="dropdown-item"
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', fontSize: 12 }}
-                      onClick={() => handleDuplicate(env)}
-                    >
-                      <Icon name="copy" size={12} /> {t('common.duplicate')}
-                    </div>
-                    <div
-                      className="dropdown-item"
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', fontSize: 12, color: 'var(--danger)' }}
-                      onClick={() => handleDelete(env)}
-                    >
-                      <Icon name="trash" size={12} /> {t('common.delete')}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <button
+                className="btn btn-icon btn-sm"
+                style={{ padding: 4, flexShrink: 0 }}
+                onClick={event => {
+                  menuAnchorRef.current = event.currentTarget;
+                  setMenuOpenId(menuOpenId === env.id ? null : env.id);
+                }}
+                title={t('common.options')}
+                aria-haspopup="menu"
+                aria-expanded={menuOpenId === env.id}
+              >
+                <Icon name="menu" size={14} />
+              </button>
+              {menuOpenId === env.id && (
+                <Menu
+                  anchorRef={menuAnchorRef}
+                  align="end"
+                  label={t('common.options')}
+                  onClose={() => setMenuOpenId(null)}
+                  items={[
+                    { key: 'rename', icon: 'edit', label: t('environment.renameAction'), onClick: () => startRename(env) },
+                    { key: 'duplicate', icon: 'copy', label: t('common.duplicate'), onClick: () => { void handleDuplicate(env); } },
+                    { key: 'delete', icon: 'trash', label: t('common.delete'), danger: true, onClick: () => { void handleDelete(env); } },
+                  ]}
+                />
+              )}
             </div>
 
             {/* Expanded packages */}

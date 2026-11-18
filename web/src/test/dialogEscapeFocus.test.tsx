@@ -7,7 +7,7 @@ import { Dialog } from '../components/ui/Dialog';
 import { useFocusTrap } from '../hooks/ui/useFocusTrap';
 import { ConfirmDialogHost } from '../components/ui/ConfirmDialogHost';
 import { Tooltip } from '../components/ui/Tooltip';
-import ContextMenu from '../components/canvas/ContextMenu';
+import ContextMenu from '../components/ui/ContextMenu';
 import AuthDialog from '../collab/AuthDialog';
 import ShareDialog from '../collab/ShareDialog';
 import { confirmDialog, promptDialog } from '../state/dialogs';
@@ -421,7 +421,8 @@ describe('a modal dialog owns Escape and keyboard focus', () => {
   });
 
   describe('surfaces that take focus while a dialog is open', () => {
-    const zIndexOf = (dialog: HTMLElement) => Number((dialog.parentElement as HTMLElement).style.zIndex);
+    // The overlay's z-index is the modal token plus the dialog's depth on the stack.
+    const zIndexOf = (dialog: HTMLElement) => Number(/\+ (\d+)\)$/.exec((dialog.parentElement as HTMLElement).style.zIndex)?.[1]);
 
     /** The share dialog asks a signed-out user to sign in, as App wires it. */
     function ShareWhileSignedOut({ onLogin = () => undefined, blurOpener = false }: { onLogin?: (name: string) => void; blurOpener?: boolean }) {
