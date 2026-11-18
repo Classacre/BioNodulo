@@ -112,7 +112,7 @@ _SECRET_SHAPE_RE = re.compile(
 # counts only behind a command-line flag, and not when it is the next flag, so
 # "token count 5" and "--no-password --verbose" stay as they are; a value
 # without a letter or digit is no secret ("Unexpected token: '}'").
-_SECRET_KEYWORD = r"(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
+_SECRET_KEYWORD = r"(?:password|passwd|pwd|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
 _KEYWORD_VALUE_RE = re.compile(
     rf"""
     (?<![A-Za-z0-9_-])
