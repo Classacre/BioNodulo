@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { createStore, getDefaultStore } from 'jotai';
+import { Provider, createStore, getDefaultStore } from 'jotai';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import BottomConsole from '../components/layout/BottomConsole';
 import ConsolePanelSlot from '../components/layout/ConsolePanelSlot';
 import {
@@ -26,6 +27,7 @@ import PanelDock from '../features/panels/PanelDock';
 import type { PanelHostContext } from '../features/panels/panelRegistry';
 import {
   aiDrawerWidthAtom,
+  canvasChromeAtom,
   consoleOpenAtom,
   editorBoundsAtom,
   floatingPanelsAtom,
@@ -61,6 +63,12 @@ vi.mock('../components/panels/TemplatesPanel', () => ({
   default: ({ onClose }: { onClose: () => void }) => (
     <div role="dialog" aria-label="Templates"><button type="button" onClick={onClose}>Close templates</button></div>
   ),
+}));
+
+vi.mock('../api/client', () => ({
+  apiGet: vi.fn().mockRejectedValue(new Error('offline')),
+  apiGetText: vi.fn().mockRejectedValue(new Error('offline')),
+  apiPost: vi.fn().mockRejectedValue(new Error('offline')),
 }));
 
 const store = getDefaultStore();
@@ -193,6 +201,47 @@ describe('console allocation and retained panel presentation', () => {
     act(() => view.rerender(<Harness open width={334} />));
     expect(view.container.querySelector('.bottom-console')).toHaveFocus();
     expect(mounted).toHaveBeenCalledOnce(); expect(unmounted).not.toHaveBeenCalled();
+  });
+
+  it('keeps in view the canvas controls the canvas registers, also ones that appear while the console is open', () => {
+    // jsdom lays nothing out: an element is as tall as its inline style says.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const height = parseFloat(this.style.height) || 0;
+      return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: height, width: 0, height, toJSON: () => ({}) } as DOMRect;
+    });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    const fresh = createStore();
+    const onFits = vi.fn();
+    render(<Provider store={fresh}><BottomConsole canvasHeight={700} onClose={() => undefined} onChromeFitsChange={onFits} /></Provider>);
+    expect(onFits).toHaveBeenLastCalledWith(true);
+
+    // A tall minimap switched on while the console is open no longer fits above it.
+    const minimap = document.createElement('div');
+    minimap.style.height = '420px';
+    act(() => fresh.set(canvasChromeAtom, [minimap]));
+    expect(onFits).toHaveBeenLastCalledWith(false);
+    act(() => fresh.set(canvasChromeAtom, []));
+    expect(onFits).toHaveBeenLastCalledWith(true);
+  });
+
+  it('has the canvas register its zoom controls and minimap as they come and go', async () => {
+    const fresh = createStore();
+    const canvas = (showMinimap: boolean) => (
+      <Provider store={fresh}>
+        <WorkflowCanvas nodes={[]} edges={[]} objectInfo={{}} workflowId="chrome" workflowName="Chrome"
+          onNodesChange={vi.fn()} onEdgesChange={vi.fn()} onPushHistory={vi.fn()} snapToGrid={false} showMinimap={showMinimap} />
+      </Provider>
+    );
+    const classes = () => fresh.get(canvasChromeAtom).map(element => element.classList.contains('react-flow__minimap') ? 'minimap' : 'controls');
+    const view = render(canvas(false));
+    expect(classes()).toEqual(['controls']);
+
+    act(() => view.rerender(canvas(true)));
+    expect(classes()).toEqual(['controls', 'minimap']);
+    expect(fresh.get(canvasChromeAtom).every(element => element.isConnected)).toBe(true);
+
+    view.unmount();
+    expect(fresh.get(canvasChromeAtom)).toEqual([]);
   });
 
   it('hides unfittable bottom chrome when a tall console leaves too little canvas, and restores after resize', () => {

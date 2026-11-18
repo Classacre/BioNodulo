@@ -7,8 +7,9 @@ import { Menu } from '../ui/Menu';
 import { useCommandContext } from '../../commands/context';
 import { isCommandVisible, useCommands } from '../../commands/registry';
 import { useCommand } from '../../commands/useCommand';
+import { useConsole } from '../../features/layout/layoutActions';
 import { PANEL_GROUPS, PANELS, railOrder, type PanelDescriptor } from '../../features/panels/panelRegistry';
-import { consoleOpenAtom, railTabAtom } from '../../state/layoutAtoms';
+import { railTabAtom } from '../../state/layoutAtoms';
 
 interface RailButtonProps {
   /** The command the button runs; a command hidden in this editor renders no button. */
@@ -122,7 +123,7 @@ const Separator = () => <div className="rail-sep" />;
 export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
   const { t } = useTranslation();
   const railTab = useAtomValue(railTabAtom);
-  const consoleOpen = useAtomValue(consoleOpenAtom);
+  const { open: consoleOpen } = useConsole();
   const ctx = useCommandContext();
   const commands = useCommands();
 
