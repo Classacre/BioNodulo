@@ -306,6 +306,9 @@ test('with the Nodes panel open, Quick Add opens clear of it', async ({ page }) 
     await page.keyboard.press('Control+2');
     const panel = page.locator('.rail-panel-wrap');
     await expect(panel).toBeVisible();
+    // The panel body loads lazily and takes the caret when it mounts; act once
+    // it has, as a person does who sees the panel, not on its empty frame.
+    await expect(page.locator('input[placeholder="Search nodes..."]')).toBeFocused();
     const panelBox = (await panel.boundingBox())!;
     const box = await paneBox(page);
     // Just right of the panel, where a popover opened leftwards would slide under it.
