@@ -150,6 +150,14 @@ export const SETTINGS = [
     aliases: ['notification', 'toast', 'duration', 'timeout'],
   }),
   defineSetting({
+    // Off by default: the readout was noise for most people and the poll a
+    // steady request to the engine. The cloud editor has no host to measure.
+    key: 'bionodulo.ui.showSystemStats', section: 'appearance', type: 'boolean', default: false,
+    labelKey: 'settings.appearance.showSystemStats', descriptionKey: 'settings.appearance.showSystemStatsDescription',
+    aliases: ['cpu', 'memory', 'ram', 'gpu', 'system', 'stats', 'load', 'status'],
+    when: hostOnly,
+  }),
+  defineSetting({
     key: 'appearance.palette', section: 'appearance', type: 'custom', row: 'palette',
     labelKey: 'settings.palette', descriptionKey: 'settings.appearance.paletteDescription',
     aliases: ['theme', 'color', 'swatch', 'dark', 'light', 'export', 'import'],
@@ -384,6 +392,11 @@ export const SETTINGS = [
     labelKey: 'settings.execution.queueHistorySize', descriptionKey: 'settings.execution.queueHistorySizeDescription',
     aliases: ['queue', 'history'],
     when: hostOnly,
+  }),
+  defineSetting({
+    key: 'bionodulo.runs.openOnRun', section: 'execution', type: 'boolean', default: false,
+    labelKey: 'settings.execution.openRunsOnRun', descriptionKey: 'settings.execution.openRunsOnRunDescription',
+    aliases: ['runs', 'queue', 'history', 'drawer', 'panel', 'open', 'start'],
   }),
   defineSetting({
     key: 'bionodulo.dependencies.promptBeforeInstall', section: 'execution', type: 'boolean', default: false,

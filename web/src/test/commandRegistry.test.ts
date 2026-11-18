@@ -203,7 +203,6 @@ describe('commands', () => {
       ['shortcuts.open', 'Ctrl+Shift+/', 'global'],
       ['view.focusMode', 'Ctrl+.', 'global'],
       ['nodes.search', 'Ctrl+F', 'global'],
-      ['workflow.run', 'Ctrl+R', 'global'],
       ['workflow.export', 'Ctrl+E', 'global'],
       ['workflow.import', 'Ctrl+I', 'global'],
       ['settings.toggle', 'Ctrl+,', 'global'],
@@ -244,6 +243,31 @@ describe('commands', () => {
 
       for (const [id, binding, scope] of REBINDABLE_BEFORE) {
         expect(records.get(id), id).toMatchObject({ defaultBinding: binding, binding, scope });
+      }
+    });
+
+    it('run on Ctrl+Enter, stop on Ctrl+Alt+Enter and toggle the runs panel on Ctrl+Shift+`', () => {
+      install();
+      const records = new Map(getKeybindingsSnapshot().map(record => [record.id, record]));
+
+      // Ctrl+R reloads a browser tab, so the browser editor no longer claims it.
+      expect(records.get('workflow.run')).toMatchObject({ defaultBinding: 'Ctrl+Enter', bindings: ['Ctrl+Enter'] });
+      expect(records.get('run.stop')).toMatchObject({ defaultBinding: 'Ctrl+Alt+Enter', scope: 'global' });
+      expect(records.get('runs.toggle')).toMatchObject({ defaultBinding: 'Ctrl+Shift+`' });
+    });
+
+    it('keep Ctrl+R for Run in the desktop app, unless the person rebound Run', () => {
+      const tauri = window as unknown as { __TAURI__?: unknown };
+      tauri.__TAURI__ = { core: { invoke: vi.fn() } };
+      try {
+        install();
+        const run = () => getKeybindingsSnapshot().find(record => record.id === 'workflow.run');
+        expect(run()).toMatchObject({ defaultBinding: 'Ctrl+Enter', bindings: ['Ctrl+Enter', 'Ctrl+R'] });
+
+        act(() => setKeybinding('workflow.run', 'Alt+R'));
+        expect(run()?.bindings).toEqual(['Alt+R']);
+      } finally {
+        delete tauri.__TAURI__;
       }
     });
 

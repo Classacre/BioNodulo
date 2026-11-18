@@ -39,7 +39,7 @@ function setup() {
     useLayoutEffect(() => {
       setCommandContext({
         editorMode: false, isDesktop: false, signedIn: false, focusMode: false,
-        isRunning: false, readOnlyViewer: false, activeWorkflowId: documentId,
+        submittingRun: false, readOnlyViewer: false, activeWorkflowId: documentId,
         hasSelection: false, canvas: null,
         services: stubCommandServices({ undo: history.undo, redo: history.redo }),
       });

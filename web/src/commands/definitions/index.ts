@@ -7,6 +7,7 @@ import { EDIT_COMMANDS } from './edit';
 import { PANEL_COMMANDS } from './panels';
 import { ADD_NODE_PROVIDER, RECENT_WORKFLOWS_PROVIDER } from './providers';
 import { RUN_COMMANDS, RUN_SUPPORT_COMMANDS } from './run';
+import { RUN_CONTROL_COMMANDS } from './runControl';
 import { TOOL_COMMANDS } from './tools';
 import { VIEW_COMMANDS } from './view';
 import { WORKFLOW_COMMANDS } from './workflow';
@@ -17,6 +18,7 @@ import { WORKFLOW_COMMANDS } from './workflow';
  */
 export const APP_COMMANDS: readonly Command[] = [
   ...RUN_COMMANDS,
+  ...RUN_CONTROL_COMMANDS,
   ...WORKFLOW_COMMANDS,
   ...RUN_SUPPORT_COMMANDS,
   ...EDIT_COMMANDS,

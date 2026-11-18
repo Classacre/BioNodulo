@@ -23,6 +23,7 @@ import { CommandPaletteHost, ConfirmDialogHost } from '../ui';
 import { useCommand } from '../../commands/useCommand';
 import { hideConsole, setRunsDrawerOpen, showConsole } from '../../features/layout/layoutActions';
 import { useShellLayout } from '../../features/layout/useShellLayout';
+import { useWindowTitle } from '../../features/layout/useWindowTitle';
 import { ModalHost, type ModalShell } from '../../features/modals/ModalHost';
 import PanelDock from '../../features/panels/PanelDock';
 import type { PanelHostContext } from '../../features/panels/panelRegistry';
@@ -76,6 +77,8 @@ export default function EditorShell({
   const runsDrawerOpen = useAtomValue(runsDrawerOpenAtom);
   const focusMode = useAtomValue(focusModeAtom);
   const { open: consoleOpen, exclusive: consoleExclusive } = layout.console;
+  const activeTab = tabs.tabs[tabs.active];
+  useWindowTitle(activeTab?.name ?? t('common.untitled'), Boolean(activeTab?.dirty));
 
   return (
     <div className={className} style={style}>

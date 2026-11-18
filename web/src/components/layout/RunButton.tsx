@@ -1,0 +1,152 @@
+import '../../styles/ux/run-button.css';
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useAtomValue } from 'jotai';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import Icon from '../ui/Icon';
+import { Menu, type MenuItem } from '../ui/Menu';
+import { useCommandContext } from '../../commands/context';
+import { useCommand } from '../../commands/useCommand';
+import { activeRunProgressAtom, progressPercent, type RunProgress } from '../../features/runs/runProgress';
+import { runSubmittingAtom } from '../../state/runAtoms';
+
+function withShortcut(label: string, binding?: string | null): string {
+  return binding ? `${label} (${binding})` : label;
+}
+
+/** "Running 3 of 12 · FastQC. Click to stop." */
+function stopTooltip(progress: RunProgress, t: TFunction): string {
+  const parts: string[] = [];
+  if (progress.status === 'pending') parts.push(t('topbar.runWaiting'));
+  else if (progress.total > 0) {
+    parts.push(t('topbar.runStep', { index: Math.min(progress.completed + 1, progress.total), total: progress.total }));
+  } else parts.push(t('topbar.runRunning'));
+  if (progress.currentNodeTitle) parts.push(progress.currentNodeTitle);
+  return t('topbar.clickToStop', { status: parts.join(' · ') });
+}
+
+export type RunButtonState = 'idle' | 'submitting' | 'running';
+
+export interface RunButtonProps {
+  /** The run menu under the chevron (and the mode chip). */
+  menuItems: MenuItem[];
+  /** Tooltip of the chevron. */
+  menuTitle: string;
+  /** Names of the modes that change what Run does, such as a dry run or a queue mode. */
+  modes?: readonly string[];
+  /** How many problems would stop a run; shown as a warning mark when above 0. */
+  blockedCount?: number;
+}
+
+/**
+ * The split Run button. It answers one question for the whole run: idle it
+ * runs the workflow; while the request is out it waits; while the open
+ * workflow has a pending or running run it is Stop, with the run's progress
+ * along its bottom edge.
+ */
+export default function RunButton({ menuItems, menuTitle, modes = [], blockedCount = 0 }: RunButtonProps) {
+  const { t } = useTranslation();
+  const submitting = useAtomValue(runSubmittingAtom);
+  const progress = useAtomValue(activeRunProgressAtom);
+  const readOnly = Boolean(useCommandContext()?.readOnlyViewer);
+  const runCommand = useCommand('workflow.run');
+  const stopCommand = useCommand('run.stop');
+  const [menu, setMenu] = useState<{ focus: 'first' | 'last' } | null>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  // A press on the chip closes an open menu before the chip's click lands; the
+  // click must then leave it closed instead of opening it again.
+  const menuOpenAtPress = useRef(false);
+
+  const state: RunButtonState = progress ? 'running' : submitting ? 'submitting' : 'idle';
+  const blocked = state === 'idle' && blockedCount > 0;
+
+  let tooltip: string;
+  if (progress) tooltip = withShortcut(stopTooltip(progress, t), stopCommand.shortcut);
+  else if (submitting) tooltip = t('topbar.runSubmitting');
+  else {
+    const label = blocked
+      ? `${t('topbar.runWorkflow')}. ${t('topbar.runBlocked', { count: blockedCount })}`
+      : t('topbar.runWorkflow');
+    tooltip = withShortcut(label, runCommand.shortcut);
+  }
+
+  const onToggleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setMenu({ focus: event.key === 'ArrowDown' ? 'first' : 'last' });
+    }
+  };
+  const percent = progress ? progressPercent(progress) : 0;
+
+  return (
+    <div className={`run-split-button${progress ? ' is-running' : ''}`} data-state={state}>
+      <button
+        type="button"
+        className={`btn btn-sm run-split-main${progress ? ' is-stop' : ' btn-primary'}`}
+        onClick={() => { void (progress ? stopCommand.run() : runCommand.run()); }}
+        disabled={progress ? readOnly : !runCommand.enabled}
+        title={tooltip}
+        aria-label={tooltip}
+      >
+        {progress
+          ? <Icon name="stop" size={14} />
+          : submitting ? <Icon name="spinner" size={14} /> : <Icon name="play" size={14} />}
+        <span className="run-split-label">{progress ? t('topbar.stop') : t('topbar.run')}</span>
+        {blocked && (
+          <span className="run-blocked-mark" aria-hidden>
+            <Icon name="warning" size={12} />
+            {blockedCount}
+          </span>
+        )}
+        {progress && (
+          <span className={`run-progress${progress.total > 0 ? '' : ' is-indeterminate'}`} aria-hidden>
+            <span style={progress.total > 0 ? { width: `${percent}%` } : undefined} />
+          </span>
+        )}
+      </button>
+      {modes.length > 0 && (
+        <button
+          type="button"
+          className="btn btn-sm run-mode-chip"
+          onMouseDown={() => { menuOpenAtPress.current = menu !== null; }}
+          onClick={() => {
+            if (menuOpenAtPress.current) {
+              menuOpenAtPress.current = false;
+              return;
+            }
+            setMenu({ focus: 'first' });
+          }}
+          aria-haspopup="menu"
+          title={t('topbar.modeChipTitle', { mode: modes.join(' · ') })}
+        >
+          <span className="run-mode-chip-label">{modes.join(' · ')}</span>
+        </button>
+      )}
+      {/* Always rendered: without it the Run half keeps its flat inner edge
+          and reads as a button that has been cut off. */}
+      <button
+        ref={toggleRef}
+        type="button"
+        className={`btn btn-sm run-split-toggle${progress ? '' : ' btn-primary'}${menu ? ' is-open' : ''}`}
+        onClick={() => setMenu(open => (open ? null : { focus: 'first' }))}
+        onKeyDown={onToggleKeyDown}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        aria-label={t('topbar.runOptions')}
+        title={menuTitle}
+      >
+        <Icon name="chevronDown" size={12} />
+      </button>
+      {menu && (
+        <Menu
+          items={menuItems}
+          anchorRef={toggleRef}
+          align="end"
+          initialFocus={menu.focus}
+          label={t('topbar.runOptions')}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </div>
+  );
+}

@@ -3,14 +3,16 @@ import { hasOpenOverlay } from '../state/overlays';
 import { getCommandContext } from './context';
 import { executeCommand, getCommand, isCommandVisible } from './registry';
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+/** The text field a key press was aimed at, or null when it was not aimed at one. */
+function editableTarget(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof HTMLElement)) return null;
   const tag = target.tagName.toLowerCase();
-  return tag === 'input'
+  const editable = tag === 'input'
     || tag === 'textarea'
     || tag === 'select'
     || target.isContentEditable
     || target.closest('[contenteditable="true"]') !== null;
+  return editable ? target : null;
 }
 
 let indexedSnapshot: KeybindingRecord[] | null = null;
@@ -44,23 +46,23 @@ function bindingIndex(): Map<string, string[]> {
 /**
  * The command a key press should run, or null. A binding is skipped, and the
  * key left to the browser, when its command is hidden in this context, when a
- * text field has focus (unless the command opted in), or when its scope does
- * not match: modal bindings need an open overlay, everything else needs none,
- * so a shortcut never acts on the editor underneath a dialog.
+ * text field has focus (unless the command opted in for that field), or when
+ * its scope does not match: modal bindings need an open overlay, everything
+ * else needs none, so a shortcut never acts on the editor underneath a dialog.
  */
 function resolveCommand(event: KeyboardEvent): string | null {
   const ctx = getCommandContext();
   if (!ctx) return null;
   const bindings = bindingIndex();
-  let editable: boolean | undefined;
+  let field: HTMLElement | null | undefined;
   let overlayOpen: boolean | undefined;
   for (const form of eventKeybindingForms(event)) {
     for (const id of bindings.get(form) ?? []) {
       const command = getCommand(id);
       if (!command || !isCommandVisible(command, ctx)) continue;
-      if (!command.allowInInputs) {
-        editable ??= isEditableTarget(event.target);
-        if (editable) continue;
+      if (command.allowInInputs !== true) {
+        if (field === undefined) field = editableTarget(event.target);
+        if (field && !(command.allowInInputs && command.allowInInputs(field))) continue;
       }
       overlayOpen ??= hasOpenOverlay();
       if ((command.scope === 'modal') !== overlayOpen) continue;

@@ -17,7 +17,8 @@ const QUEUE_MODE_KEY = 'bionodulo.queueMode';
 export interface UseQueueModeArgs {
   enabled?: boolean;
   dirty: boolean;
-  isRunning: boolean;
+  /** A run submission request from this editor is in flight. */
+  submitting: boolean;
   activeNodes: WorkflowNode[];
   /** The newest run, which may be any client's. */
   latestRun: Pick<RunRecord, 'run_id' | 'status' | 'options'> | undefined;
@@ -39,7 +40,7 @@ export interface UseQueueModeResult {
 export function useQueueMode({
   enabled = true,
   dirty,
-  isRunning,
+  submitting,
   activeNodes,
   latestRun,
   activeWorkflowId,
@@ -78,7 +79,7 @@ export function useQueueMode({
   // trigger a backend run.
   useEffect(() => {
     if (!enabled || queueMode !== 'change') return;
-    if (!dirty || isRunning) return;
+    if (!dirty || submitting) return;
     const realNodes = (activeNodes || []).filter(
       n => n.type !== 'note' && n.type !== 'reroute',
     );
@@ -87,7 +88,7 @@ export function useQueueMode({
       void triggerRunRef.current();
     }, 1500);
     return () => clearTimeout(timer);
-  }, [enabled, queueMode, dirty, isRunning, activeNodes]);
+  }, [enabled, queueMode, dirty, submitting, activeNodes]);
 
   // 'instant' mode: re-run the open workflow as soon as a run this editor
   // submitted for it finishes successfully. The run list also holds other
@@ -97,8 +98,8 @@ export function useQueueMode({
   const instantActive = enabled && queueMode === 'instant';
   const lastInstantRunRef = useRef<string | null>(null);
   const instantTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isRunningRef = useRef(isRunning);
-  isRunningRef.current = isRunning;
+  const submittingRef = useRef(submitting);
+  submittingRef.current = submitting;
   const activeWorkflowIdRef = useRef(activeWorkflowId);
   activeWorkflowIdRef.current = activeWorkflowId;
   const latestRunRef = useRef(latestRun);
@@ -111,8 +112,8 @@ export function useQueueMode({
   useEffect(() => {
     if (!instantActive) return;
     // While a submission is in flight its run can complete before it is
-    // registered as this editor's; it is looked at again once isRunning clears.
-    if (isRunning) return;
+    // registered as this editor's; it is looked at again once the submission ends.
+    if (submitting) return;
     if (!latestRun) return;
     if (latestRun.status !== 'completed') return;
     if (lastInstantRunRef.current === latestRun.run_id) return;
@@ -127,10 +128,10 @@ export function useQueueMode({
     // would drop the re-run because the run id is already recorded.
     instantTimerRef.current = setTimeout(() => {
       instantTimerRef.current = null;
-      if (isRunningRef.current || activeWorkflowIdRef.current !== workflowId) return;
+      if (submittingRef.current || activeWorkflowIdRef.current !== workflowId) return;
       void triggerRunRef.current();
     }, 250);
-  }, [instantActive, isRunning, latestRun, activeWorkflowId, submittedWorkflowOf]);
+  }, [instantActive, submitting, latestRun, activeWorkflowId, submittedWorkflowOf]);
 
   useEffect(() => () => {
     if (instantTimerRef.current) clearTimeout(instantTimerRef.current);

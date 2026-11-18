@@ -115,11 +115,21 @@ test('does not poll host-only endpoints in editor mode', async ({ editorHost, pa
     const p = new URL(req.url()).pathname;
     if (/\/api\/(system_stats|host_status|queue|history)$/.test(p)) hostCalls.push(p);
   });
+  // Settings a desktop user may carry over: neither may reach a host here.
+  editorHost.beforeLoad(target => target.addInitScript(() => {
+    const settings = JSON.parse(localStorage.getItem('bionodulo.settings') || '{}');
+    localStorage.setItem('bionodulo.settings', JSON.stringify({ ...settings, 'bionodulo.ui.showSystemStats': true }));
+    localStorage.setItem('bionodulo.queueMode', 'instant');
+  }));
 
   await editorHost.open();
   // Give the boot effects + a couple of overlay poll intervals time to fire.
   await page.waitForTimeout(5000);
   expect(hostCalls, `unexpected host-only polls: ${hostCalls.join(', ')}`).toHaveLength(0);
+  // There is no event socket to lose and no local queue mode to name.
+  await expect(page.locator('.connection-chip')).toHaveCount(0);
+  await expect(page.locator('.run-mode-chip')).toHaveCount(0);
+  await expect(page.locator('.island-pill')).not.toContainText('CPU');
 });
 
 test('runs a workflow in the cloud editor while the local cache setting is off', async ({ editorHost, page }) => {
@@ -153,4 +163,9 @@ test('runs a workflow in the cloud editor while the local cache setting is off',
   await expect.poll(() => submissions.length).toBe(1);
   expect(submissions[0]).toMatchObject({ workflowId: 'wf-cache-off' });
   await expect(page.getByText(/do not yet support/)).toHaveCount(0);
+  // The run is followed on the Runs button; neither the Runs panel nor the
+  // console opens by itself.
+  await expect(page.getByRole('button', { name: /^Runs/ })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
+  await expect(page.locator('.bottom-console')).toHaveCount(0);
 });

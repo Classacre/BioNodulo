@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { apiGet } from '../../../api/client';
+import { useSetting } from '../../../settings/store';
 import {
   SYSTEM_STATS_POLL_HIDDEN_MS,
   SYSTEM_STATS_POLL_VISIBLE_MS,
@@ -32,13 +33,16 @@ export interface SystemStatsResponse {
 }
 
 /**
- * Host CPU, RAM and GPU load from `/system_stats`, polled while `enabled`
- * (more slowly while the page is hidden). `errored` is true after a failed
- * poll until the next one succeeds.
+ * Host CPU, RAM and GPU load from `/system_stats`, polled while the host can
+ * answer (`available`) and the person asked to see it (more slowly while the
+ * page is hidden). `errored` is true after a failed poll until the next one
+ * succeeds.
  */
-export function useSystemStats(enabled: boolean): { stats: SystemStatsResponse | null; errored: boolean } {
+export function useSystemStats(available: boolean): { stats: SystemStatsResponse | null; errored: boolean } {
   const [stats, setStats] = useState<SystemStatsResponse | null>(null);
   const [errored, setErrored] = useState(false);
+  const [wanted] = useSetting('bionodulo.ui.showSystemStats');
+  const enabled = available && wanted;
 
   useEffect(() => {
     if (!enabled) {

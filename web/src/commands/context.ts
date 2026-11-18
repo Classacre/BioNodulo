@@ -69,8 +69,8 @@ export interface CommandContext {
   isDesktop: boolean;
   signedIn: boolean;
   focusMode: boolean;
-  /** A run is being submitted from this editor (the Run button shows Running). */
-  isRunning: boolean;
+  /** A run submission request from this editor is in flight (the Run button waits for it). */
+  submittingRun: boolean;
   /** A collaboration guest who may only view the open workflow. */
   readOnlyViewer: boolean;
   activeWorkflowId: string | null;
@@ -93,7 +93,7 @@ export function hostOnly(ctx: CommandContext): boolean {
  * button's: not while a submission is in flight, never for a view-only guest.
  */
 export function canSubmitRun(ctx: CommandContext): boolean {
-  return !ctx.isRunning && !ctx.readOnlyViewer;
+  return !ctx.submittingRun && !ctx.readOnlyViewer;
 }
 
 let current: CommandContext | null = null;
@@ -104,7 +104,7 @@ function sameFlags(a: CommandContext, b: CommandContext): boolean {
     && a.isDesktop === b.isDesktop
     && a.signedIn === b.signedIn
     && a.focusMode === b.focusMode
-    && a.isRunning === b.isRunning
+    && a.submittingRun === b.submittingRun
     && a.readOnlyViewer === b.readOnlyViewer
     && a.activeWorkflowId === b.activeWorkflowId;
 }

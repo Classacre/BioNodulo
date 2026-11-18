@@ -250,7 +250,9 @@ test.describe('run feedback on the node', () => {
     await look(page, PKG, 'failed-branch');
 
     // "Show node" selects the failed node and frames it clear of the toast,
-    // which stays, and of the runs drawer.
+    // which stays, and of the Runs panel, which no longer opens by itself.
+    await page.getByRole('button', { name: /^Runs/ }).click();
+    await expect(drawer(page)).toBeVisible();
     await lookAtEachSize(page, 'failed-node-shown', async () => {
       await page.locator('.island > .island-peek').getByRole('button', { name: 'Show node' }).click();
       await page.waitForTimeout(500);
@@ -293,6 +295,9 @@ test.describe('run feedback on the node', () => {
       ]);
 
       const popover = page.getByRole('dialog', { name: 'Node logs' });
+      // The log must also clear the Runs panel when that is open.
+      await page.getByRole('button', { name: /^Runs/ }).click();
+      await expect(drawer(page)).toBeVisible();
       // From the failure toast to the node, then to its log.
       await lookAtEachSize(page, `log-popover-${palette}`, async () => {
         await page.keyboard.press('Escape');
@@ -354,8 +359,10 @@ test.describe('run feedback on the node', () => {
     socket.send(failing.slice(0, 3));
     await expect(toastTitle(page)).toHaveText(/Running Run feedback · 1 of 2 · Math/);
 
+    // While the first run goes the Run button is Stop; the Run key queues another.
     response = submitted();
-    await run(page);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Control+Enter');
     await response;
     socket.send([{ type: 'queue_submit', data: { run_id: 'r-second', status: 'pending' } }]);
     await expect(toastTitle(page)).toHaveText(/Queued \(1 ahead\)/);

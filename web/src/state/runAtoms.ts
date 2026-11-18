@@ -1,7 +1,11 @@
 import { atom } from 'jotai';
 import type { HostStatus } from '../types';
 
-export const isRunningAtom = atom(false);
+/**
+ * A run submission request from this editor is in flight. Only the submit
+ * path writes it; whether a run is pending or running is in the runs store.
+ */
+export const runSubmittingAtom = atom(false);
 export const batchCountAtom = atom(1);
 export const hostStatusAtom = atom<HostStatus | null>(null);
 

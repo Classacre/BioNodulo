@@ -1,14 +1,22 @@
-import { act } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand } from '../commands/registry';
+import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import { oneSubmissionAtATime } from '../features/runs/oneSubmissionAtATime';
 import { installTestCommands, type TestCommands, type TestContext } from './helpers/commands';
 
-const RUN_KEY = { key: 'r', code: 'KeyR', ctrlKey: true } satisfies KeyboardEventInit;
+const apiMocks = vi.hoisted(() => ({ apiPost: vi.fn() }));
+vi.mock('../api/client', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/client')>(),
+  apiPost: apiMocks.apiPost,
+}));
 
-function press(init: KeyboardEventInit): KeyboardEvent {
+const RUN_KEY = { key: 'Enter', code: 'Enter', ctrlKey: true } satisfies KeyboardEventInit;
+
+function press(init: KeyboardEventInit, target: EventTarget = document.body): KeyboardEvent {
   const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
-  act(() => { document.body.dispatchEvent(event); });
+  act(() => { target.dispatchEvent(event); });
   return event;
 }
 
@@ -29,7 +37,7 @@ describe('commands that submit a run', () => {
 
     press(RUN_KEY);
     for (let i = 0; i < 5; i += 1) {
-      // The key stays claimed, so the browser does not reload the page instead.
+      // The key stays claimed by Run, so nothing else acts on it meanwhile.
       expect(press({ ...RUN_KEY, repeat: true }).defaultPrevented).toBe(true);
     }
 
@@ -37,13 +45,13 @@ describe('commands that submit a run', () => {
   });
 
   it('does not submit while a submission is in flight, from the key or the palette', async () => {
-    const { services } = install({ isRunning: true });
+    const { services } = install({ submittingRun: true });
 
     expect(press(RUN_KEY).defaultPrevented).toBe(true);
     await expect(executeCommand('workflow.run')).resolves.toBe(false);
     expect(services.runWorkflow).not.toHaveBeenCalled();
 
-    act(() => commands!.setContext({ isRunning: false }));
+    act(() => commands!.setContext({ submittingRun: false }));
     await expect(executeCommand('workflow.run')).resolves.toBe(true);
     expect(services.runWorkflow).toHaveBeenCalledOnce();
   });
@@ -62,14 +70,14 @@ describe('commands that submit a run', () => {
 
   it('gives Run selected and the batch sheet the same guards as Run', async () => {
     const executeSelected = vi.fn();
-    const { services } = install({ isRunning: true, canvas: { executeSelected } as never });
+    const { services } = install({ submittingRun: true, canvas: { executeSelected } as never });
 
     await expect(executeCommand('workflow.runSelected')).resolves.toBe(false);
     await expect(executeCommand('workflow.batchSheet')).resolves.toBe(false);
     expect(executeSelected).not.toHaveBeenCalled();
     expect(services.openDialog).not.toHaveBeenCalled();
 
-    act(() => commands!.setContext({ isRunning: false }));
+    act(() => commands!.setContext({ submittingRun: false }));
     await expect(executeCommand('workflow.runSelected')).resolves.toBe(true);
     await expect(executeCommand('workflow.batchSheet')).resolves.toBe(true);
     expect(executeSelected).toHaveBeenCalledOnce();
@@ -119,5 +127,67 @@ describe('oneSubmissionAtATime', () => {
     await run();
 
     expect(submit).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the Run and Stop keys inside a field', () => {
+  let commands: TestCommands | undefined;
+  const store = getDefaultStore();
+  afterEach(() => {
+    commands?.dispose();
+    commands = undefined;
+    setRuns([]);
+    store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
+  });
+
+  it('runs from a node field once the field has handed over its value', async () => {
+    commands = installTestCommands();
+    const first = commands.services.runWorkflow;
+    const next = vi.fn();
+    // A field of a node commits on blur, and the editor publishes the run
+    // handler of the workflow with the new value.
+    render(
+      <div className="react-flow__node">
+        <input aria-label="threads" onBlur={() => commands!.setContext({ services: { ...commands!.services, runWorkflow: next } } as never)} />
+      </div>,
+    );
+    const field = screen.getByLabelText('threads');
+    field.focus();
+
+    expect(press({ ...RUN_KEY }, field).defaultPrevented).toBe(true);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+
+    expect(field).not.toHaveFocus();
+    expect(first).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('leaves Ctrl+Enter to fields outside the canvas, such as the assistant chat', () => {
+    commands = installTestCommands();
+    render(<input aria-label="chat" />);
+    const chat = screen.getByLabelText('chat');
+    chat.focus();
+
+    expect(press({ ...RUN_KEY }, chat).defaultPrevented).toBe(false);
+    expect(commands.services.runWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('stops the open workflow\'s run on Ctrl+Alt+Enter, also from a node field', async () => {
+    commands = installTestCommands();
+    apiMocks.apiPost.mockReset().mockResolvedValue({});
+    // Nothing to stop: the command is disabled.
+    await expect(executeCommand('run.stop')).resolves.toBe(false);
+
+    store.set(canvasRunScopeAtom, { workflow: { id: 'wf-test', nodes: [] } as never, editorMode: false, cloudSources: new Map() });
+    setRuns([{ run_id: 'r1', workflow_id: 'wf-test', status: 'running', workflow_name: 'Flow', node_statuses: [],
+      node_outputs: {}, execution_plan: [], previews: {}, artifacts: {}, start_time: new Date().toISOString() }]);
+    render(<div className="react-flow__node"><input aria-label="threads" /></div>);
+    const field = screen.getByLabelText('threads');
+    field.focus();
+
+    expect(press({ key: 'Enter', code: 'Enter', ctrlKey: true, altKey: true }, field).defaultPrevented).toBe(true);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(apiMocks.apiPost).toHaveBeenCalledExactlyOnceWith('/api/queue/r1/cancel');
+    expect(commands.services.runWorkflow).not.toHaveBeenCalled();
   });
 });

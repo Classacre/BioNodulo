@@ -317,7 +317,7 @@ test.describe('the editor does not lie or jump', () => {
 
     await searchNodes(page).press('Escape');
     await expect(searchNodes(page)).toHaveCount(0);
-    await page.getByRole('button', { name: /^Queue: \d+$/ }).click();
+    await page.getByRole('button', { name: /^Runs/ }).click();
     const runsHeader = page.locator('.runs-drawer-header');
     await expect(runsHeader).toBeVisible();
     await page.setViewportSize({ width: 1024, height: 700 });

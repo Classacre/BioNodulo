@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Workflow } from '../types';
 import '../i18n';
 import en from '../i18n/locales/en';
@@ -7,6 +7,7 @@ import es from '../i18n/locales/es';
 
 const apiMocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
+  apiPost: vi.fn(() => Promise.resolve({})),
 }));
 
 vi.mock('../api/client', () => apiMocks);
@@ -30,6 +31,7 @@ const workflow: Workflow = {
 };
 
 import { notify, dismissNotification, dismissAllNotifications, getNotificationsSnapshot, toast, updateNotification } from '../state/notifications';
+import { setSetting } from '../settings/store';
 import DynamicIsland from '../components/layout/status-island/DynamicIsland';
 import { EMPTY_DOI_TELEMETRY } from '../components/layout/status-island/DoiTelemetryPanel';
 
@@ -45,7 +47,7 @@ describe('DynamicIsland', () => {
     render(<DynamicIsland workflow={workflow} systemStats={false} />);
     const pill = screen.getByRole('button');
     expect(pill.className).toContain('island-pill');
-    expect(pill.textContent).toContain('1');
+    expect(pill.textContent).toBe('1 node');
     // No peek card, no full panel in the default state.
     expect(document.querySelector('.island-peek')).toBeNull();
     expect(document.querySelector('.island-full')).toBeNull();
@@ -114,7 +116,28 @@ describe('DynamicIsland', () => {
     expect(screen.getByRole('button').className).toContain('island-pill');
   });
 
+  it('asks the host for its load only while the setting to show it is on', async () => {
+    apiMocks.apiGet.mockResolvedValue({
+      system: { os: 'linux', cpu_count: 8, cpu_percent: 42, cpu_temp_c: null, ram_total: 16e9, ram_used: 8e9, ram_free: 8e9, ram_percent: 50 },
+      devices: [],
+    });
+    render(<DynamicIsland workflow={workflow} />);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(apiMocks.apiGet).not.toHaveBeenCalledWith('/system_stats');
+    expect(document.querySelector('.island-pill')?.textContent).toBe('1 node');
+
+    act(() => setSetting('bionodulo.ui.showSystemStats', true));
+    try {
+      await waitFor(() => expect(document.querySelector('.island-pill')?.textContent).toBe('1 node · 42% CPU · 50% RAM'));
+    } finally {
+      act(() => setSetting('bionodulo.ui.showSystemStats', false));
+    }
+    await waitFor(() => expect(document.querySelector('.island-pill')?.textContent).toBe('1 node'));
+  });
+
   it('shows the host load in the full panel only when the backend reports it', async () => {
+    setSetting('bionodulo.ui.showSystemStats', true);
+    onTestFinished(() => setSetting('bionodulo.ui.showSystemStats', false));
     // A host that answers /system_stats without the system block (a stub, an older backend).
     apiMocks.apiGet.mockResolvedValue({});
     const { unmount } = render(<DynamicIsland workflow={workflow} />);
@@ -183,6 +206,26 @@ describe('DynamicIsland', () => {
     const dismiss = screen.getByRole('button', { name: /dismiss/i });
     fireEvent.click(dismiss);
     await waitFor(() => expect(screen.queryByText('Run finished')).toBeNull());
+  });
+
+  it('opens the notification list, not the statistics, from the count beside the pill', () => {
+    onTestFinished(() => dismissAllNotifications());
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => {
+      notify({ title: 'Run finished', tone: 'success' });
+      notify({ title: 'Saved', tone: 'info' });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 notifications' }));
+    expect(document.querySelector('.island-full')).not.toBeNull();
+    expect(document.querySelector('.island-notifications')?.textContent).toContain('Run finished');
+    expect(document.querySelector('.workflow-stats-row')).toBeNull();
+
+    // The pill itself still opens everything.
+    fireEvent.click(screen.getByRole('button', { name: /collapse/i }));
+    fireEvent.click(document.querySelector('.island-pill') as HTMLElement);
+    expect(document.querySelector('.workflow-stats-row')).not.toBeNull();
+    expect(document.querySelector('.island-notifications')).not.toBeNull();
   });
 });
 
