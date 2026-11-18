@@ -289,4 +289,81 @@ describe('TemplatesPanel i18n', () => {
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('templates.loadTemplate', loadError));
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  describe('what each template needs', () => {
+    const catalog = {
+      string_primitive: { id: 'string_primitive', display_name: 'String', category: 'utility', requires_external_tools: [] },
+      fastqc: { id: 'fastqc', display_name: 'FastQC', category: 'qc', requires_external_tools: ['fastqc'] },
+      multiqc: { id: 'multiqc', display_name: 'MultiQC', category: 'qc', requires_external_tools: ['multiqc'] },
+      bp_blast: { id: 'bp_blast', display_name: 'BLAST Search', category: 'alignment', requires_external_tools: [] },
+    };
+
+    beforeEach(() => {
+      templatesPayload = {
+        templates: [
+          { ...defaultTemplatesPayload.templates[0] },
+          {
+            id: 'strings', name: 'String basics', description: 'Built-in string steps', category: 'Utility',
+            tags: ['bp_blast', 'text_tools'], tools: ['string_primitive'], node_count: 2, filename: 'strings.json',
+          },
+        ],
+      };
+    });
+
+    async function renderGallery(objectInfo?: Record<string, unknown>) {
+      const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
+      const { setLanguage } = await import('../i18n');
+      await setLanguage('en');
+      const onLoadTemplate = vi.fn();
+      render(<TemplatesPanel onClose={() => undefined} onLoadTemplate={onLoadTemplate} objectInfo={objectInfo as never} />);
+      await waitFor(() => expect(screen.getByText('String basics')).toBeInTheDocument());
+      return onLoadTemplate;
+    }
+
+    const cardNames = (container: ParentNode) =>
+      [...container.querySelectorAll('.template-card-open')].map(button => button.textContent);
+
+    it('lists the templates that need no tool first, under Start here, and says what the others need', async () => {
+      await renderGallery(catalog);
+      const startHere = screen.getByRole('region', { name: 'Start here' });
+      const needsTools = screen.getByRole('region', { name: 'Needs tools' });
+      expect(cardNames(startHere)).toEqual(['String basics']);
+      expect(cardNames(needsTools)).toEqual(['RNA QC']);
+      expect(startHere.compareDocumentPosition(needsTools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(startHere.querySelector('.template-needs')).toHaveTextContent('Built-in nodes only');
+      expect(needsTools.querySelector('.template-needs')).toHaveTextContent('Needs fastqc, multiqc');
+    });
+
+    it('shows tags by name, not by node id', async () => {
+      await renderGallery(catalog);
+      const tags = [...screen.getByRole('region', { name: 'Start here' }).querySelectorAll('.template-tag:not(.template-tag-muted)')];
+      expect(tags.map(tag => tag.textContent)).toEqual(['BLAST Search', 'text tools']);
+    });
+
+    it('drops the headings for a search or another order, and loads the first card shown on Enter', async () => {
+      const onLoadTemplate = await renderGallery(catalog);
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search templates' }), { target: { value: 'qc' } });
+      expect(screen.queryByRole('region', { name: 'Start here' })).not.toBeInTheDocument();
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search templates' }), { target: { value: '' } });
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search templates' }), { key: 'Enter' });
+      await waitFor(() => expect(onLoadTemplate).toHaveBeenCalledWith(expect.objectContaining({ id: 'strings' })));
+      fireEvent.change(screen.getByRole('combobox', { name: 'Sort templates' }), { target: { value: 'name' } });
+      expect(screen.queryByRole('region', { name: 'Needs tools' })).not.toBeInTheDocument();
+    });
+
+    it('says nothing about needs until the catalogue has loaded', async () => {
+      await renderGallery();
+      expect(document.querySelector('.template-needs')).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Start here' })).not.toBeInTheDocument();
+    });
+
+    it('makes each card an article whose one button loads it', async () => {
+      const onLoadTemplate = await renderGallery(catalog);
+      const card = screen.getByText('String basics').closest('article')!;
+      expect(card).toHaveClass('template-card');
+      expect(card.querySelectorAll('button, a, input, select')).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: 'String basics' }));
+      await waitFor(() => expect(onLoadTemplate).toHaveBeenCalledWith(expect.objectContaining({ id: 'strings' })));
+    });
+  });
 });

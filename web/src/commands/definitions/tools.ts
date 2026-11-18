@@ -31,16 +31,4 @@ export const TOOL_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Tools,
     run: ctx => ctx.services.clearLogs(),
   },
-  {
-    id: 'help.gettingStarted',
-    titleKey: 'commandPalette.commands.help.gettingStarted',
-    group: COMMAND_GROUPS.Tools,
-    run: ctx => ctx.services.openDialog('gettingStarted'),
-  },
-  {
-    id: 'help.shortcuts',
-    titleKey: 'commandPalette.commands.help.shortcutsAlias',
-    group: COMMAND_GROUPS.Tools,
-    run: ctx => ctx.services.openDialog('shortcuts'),
-  },
 ];

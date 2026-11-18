@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Tooltip } from '../ui';
+import HelpMenu from './HelpMenu';
 import { Menu } from '../ui/Menu';
 import { useCommandContext } from '../../commands/context';
 import { isCommandVisible, useCommands } from '../../commands/registry';
@@ -143,7 +144,7 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
     ['workspace', group('workspace')],
     ['host', group('host')],
     ['tools', [
-      <RailButton key="help" commandId="rail.help" active={false} icon="help" label={t('panels.helpWiki')} />,
+      <HelpMenu key="help" />,
       <RailButton key="console" commandId="rail.console" active={consoleOpen} icon="console" label={t('panels.console')} />,
     ]],
     ['account', group('account')],

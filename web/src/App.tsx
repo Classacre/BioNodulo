@@ -152,6 +152,8 @@ import {
   runSubmittingAtom,
 } from './state/runAtoms';
 import { openModal } from './features/modals/modalRegistry';
+import { landingViewport } from './features/templates/templateLanding';
+import { useTemplateDeepLink } from './features/templates/templateDeepLink';
 import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
@@ -1295,17 +1297,6 @@ export default function App() {
     return closeEvents;
   }, [authUserId, hostFeaturesEnabled]);
 
-  // Getting Started modal visibility
-  useEffect(() => {
-    const dismissed = getSetting('bionodulo.getting_started.dismissed');
-    const showOnStartup = getSetting('bionodulo.getting_started.show_on_startup');
-    if (!dismissed && showOnStartup) {
-      // Small delay so the app shell renders first
-      const t = setTimeout(() => openModal('gettingStarted'), 400);
-      return () => clearTimeout(t);
-    }
-  }, []);
-
   // Friendly name lookup for log lines: prefer the user-set node title, fall
   // back to the type. Built from every node across every open workflow tab so
   // logs from a historic run still resolve names from whichever tab still has
@@ -2188,10 +2179,15 @@ export default function App() {
       thumbnailUrl: (template as { thumbnail_url?: string }).thumbnail_url || renderRecentThumbnail(wf),
       nodeCount: wf.nodes?.length ?? 0,
     }, browserStorageScope);
-    canvasRef.current?.frameWorkflow(openedId);
+    // A template opens on its note at a readable zoom, not on the whole graph.
+    canvasRef.current?.frameWorkflow(openedId, landingViewport);
     // Resolve is auto-triggered by the activeWorkflow useEffect
     return true;
   }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, confirmTemplateReplace, editorMode, publishCollabWorkflowSnapshot, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
+
+  // ?template=<id> opens that template the way the gallery would, once the
+  // open tabs are restored.
+  useTemplateDeepLink(settingsReady && configResolved && (!editorMode || cloudRestored), handleLoadTemplate);
 
   // Getting started lists recent workflows: a template loads into a tab, a
   // shared workflow is joined when collaboration is on.
@@ -2664,6 +2660,7 @@ export default function App() {
       onCanvasDrop={createWorkspaceFileDrop({
         objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch: commitNodeAdd, appFileActionCopy, handleImport,
       })}
+      canvasEmpty={activeWorkflow.nodes.length === 0 && configResolved && (!editorMode || cloudRestored)}
       canvas={(
         // A node render bug costs the canvas, not the open tabs and their
         // unsaved edits; switching tabs retries.
