@@ -71,7 +71,7 @@ class SGEBackend(HPCBackend):
     def _validate_arg(value: str) -> str:
         """Validate a caller-supplied qsub arg (dependency / extra_args element).
 
-        These flow from workflow node parameters, so constrain them to safe
+        These reach the qsub command line as the caller gave them, so constrain them to safe
         characters and reject leading dashes that could smuggle extra options.
         """
         text = str(value)
