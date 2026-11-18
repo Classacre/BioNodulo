@@ -316,6 +316,11 @@ class _EmptyOutputs:
     steps from running, so the run has to say so: :meth:`warnings` gives one
     line per such node. It is fed with the run's own node events, which also
     covers nodes inside loop and try/catch bodies.
+
+    A branch that a flow-control node did not take is ordinary control flow
+    and writes no warning, at any depth: a subgraph is added only for the
+    ports a muted or bypassed node inside it left empty, and a skipped node is
+    counted only when the connection it names goes back to such a node.
     """
 
     def __init__(self, edges: list[dict[str, Any]]) -> None:
@@ -352,11 +357,25 @@ class _EmptyOutputs:
             self.add(node_id, "muted")
         elif data.get("reason") == "inactive_branch":
             upstream = data.get("upstream")
-            source = str(upstream.get("source_node", "")) if isinstance(upstream, dict) else ""
-            cause = source if source in self._sources else self._cause_of_skip.get(source)
+            upstream = upstream if isinstance(upstream, dict) else {}
+            source = str(upstream.get("source_node", ""))
+            if self._withholds(source, upstream.get("source_output")):
+                cause: str | None = source
+            else:
+                cause = self._cause_of_skip.get(source)
             if cause is not None and node_id not in self._cause_of_skip:
                 self._cause_of_skip[node_id] = cause
                 self._sources[cause]["skipped_nodes"].append(node_id)
+
+    def _withholds(self, node_id: str, port: Any) -> bool:
+        """Whether a skip that names *port* of *node_id* goes back to a mute or bypass.
+
+        Every output a muted or bypassed node leaves empty does. A subgraph
+        can also leave a port empty because a branch inside it was not taken,
+        so of a subgraph only the ports it was added for count.
+        """
+        source = self._sources.get(node_id)
+        return source is not None and (source["cause"] != "subgraph" or port in source["outputs"])
 
     def warnings(self) -> list[dict[str, Any]]:
         """One entry per node that left a connected output empty or caused a skip."""
@@ -844,6 +863,7 @@ class WorkflowExecutor:
         node_cache_keys: dict[str, str | None] = {}
         node_outputs: dict[str, dict[str, str]] = {}
         node_inactive_outputs: dict[str, set[str]] = {}
+        node_withheld_outputs: dict[str, list[str]] = {}
         failed_nodes: set[str] = set()
         skipped_nodes: set[str] = set()
         previews: list[dict[str, Any]] = []
@@ -887,10 +907,15 @@ class WorkflowExecutor:
             The result of a node that ran and left outputs without a value (a
             branch not taken, a subgraph's empty port) lists them under
             ``inactive_outputs``: a subgraph around this run reads them there.
+            Those of a subgraph that go back to a muted or bypassed node inside
+            it are also listed under ``withheld_outputs``, because only they
+            are worth a warning.
             """
             inactive = node_inactive_outputs.get(node_id)
             if inactive:
                 result["inactive_outputs"] = sorted(inactive)
+            if node_id in node_withheld_outputs:
+                result["withheld_outputs"] = node_withheld_outputs[node_id]
             node_results[node_id] = result
             entry: dict[str, Any] = {
                 "type": nodes.get(node_id, {}).get("type", "unknown"),
@@ -1297,12 +1322,16 @@ class WorkflowExecutor:
                     )
                     if inactive_outputs:
                         node_inactive_outputs[node_id] = inactive_outputs
-                        if is_subgraph:
+                        # A port left empty by a branch not taken skips its
+                        # consumers like any other, without a warning.
+                        withheld = list(result.get("withheld_outputs") or ()) if is_subgraph else []
+                        if withheld:
+                            node_withheld_outputs[node_id] = withheld
                             empty_outputs.add(
                                 node_id,
                                 "subgraph",
-                                inactive_outputs,
-                                "; ".join(result["subgraph"]["empty_outputs"].values()),
+                                withheld,
+                                "; ".join(result["subgraph"]["empty_outputs"][port] for port in withheld),
                             )
                     skip_downstream = self._apply_skip_downstream(
                         run_id,
@@ -1574,6 +1603,8 @@ class WorkflowExecutor:
         force_nodes: set[str] | None = None,
         options: dict[str, Any] | None = None,
         _nested: bool = False,
+        _fed_slots: dict[str, set[str]] | None = None,
+        _read_slots: dict[str, set[str]] | None = None,
     ) -> dict[str, Any]:
         """Return a no-execute preview of node commands, outputs, cache, and environments.
 
@@ -1583,9 +1614,18 @@ class WorkflowExecutor:
         requirements. Both take that decision from :meth:`_skip_decision` and
         :meth:`_bypass_outputs`. What a flow-control node routes at run time is
         not known here, so branches it would leave inactive are still planned.
+
+        The plan of a subgraph's inner workflow is told which connections
+        cross the subgraph's border, because the inner graph has no edge for
+        them: *_fed_slots* holds, per inner node, the inputs the subgraph's
+        input ports feed, and *_read_slots* the outputs its output ports read.
+        A bypassed inner node passes a fed input on and leaves a read output
+        empty exactly as it does for an edge.
         """
         options = options or {}
         force_nodes = force_nodes or set()
+        fed_slots = _fed_slots or {}
+        read_slots = _read_slots or {}
         try:
             semantics = self.check_semantics(workflow, options)
         except ValueError as exc:
@@ -1676,16 +1716,20 @@ class WorkflowExecutor:
                     plan_nodes.append(not_run(node_id, node_type, node_class, skip))
                     continue
                 if node_flag(node, "bypassed"):
+                    # What a subgraph port will feed is not known before the
+                    # run: the input counts as connected, without a value.
+                    port_fed: dict[str, dict[str, Any]] = {node_id: dict.fromkeys(fed_slots.get(node_id, ()))}
                     bypass_outputs, bypass_inactive = self._bypass_outputs(
                         node_id,
                         node,
                         edge_map,
                         node_outputs,
-                        self._resolve_inputs(node_id, node, edge_map, node_outputs, workflow_parameters),
-                        None,
+                        self._resolve_inputs(node_id, node, edge_map, node_outputs, workflow_parameters, port_fed),
+                        port_fed,
                         graph["edges"],
                         planned=True,
                     )
+                    bypass_inactive.update(read_slots.get(node_id, set()).difference(bypass_outputs))
                     # A value is only planned when the node upstream plans its outputs.
                     bypass_outputs = {port: value for port, value in bypass_outputs.items() if value is not None}
                     node_outputs[node_id] = bypass_outputs
@@ -1806,6 +1850,13 @@ class WorkflowExecutor:
             plan_nodes.append(plan_entry)
 
             if is_subgraph:
+                # The ports the run would hand a value: one with a connection
+                # (an edge that carried nothing has skipped the node above),
+                # one this node's own subgraph port feeds, or one with a value
+                # set on the node.
+                fed_ports = {edge_target_port(edge) for edge in edge_map.get(node_id, [])}
+                fed_ports.update(fed_slots.get(node_id, ()))
+                fed_ports.update(name for name, value in resolved_inputs.items() if value is not None)
                 inner_preview = await self._dry_run_subgraph(
                     node=node,
                     run_id=run_id,
@@ -1813,6 +1864,7 @@ class WorkflowExecutor:
                     force_nodes=force_nodes,
                     options=options,
                     workflow_parameters=workflow_parameters,
+                    fed_ports=fed_ports,
                 )
                 plan_entry["inner_node_count"] = inner_preview["node_count"]
                 if inner_preview["error"]:
@@ -1850,6 +1902,7 @@ class WorkflowExecutor:
         force_nodes: set[str],
         options: dict[str, Any],
         workflow_parameters: dict[str, Any],
+        fed_ports: set[str],
     ) -> dict[str, Any]:
         """Plan a subgraph node's embedded workflow for dry_run.
 
@@ -1857,7 +1910,8 @@ class WorkflowExecutor:
         ids (nested subgraphs compose the prefix), their planned output paths
         are re-rooted under the subgraph's run directory, and the inner
         executables/GPU requirements are aggregated for the caller to merge
-        into the workflow-level ``requirements``.
+        into the workflow-level ``requirements``. *fed_ports* names the input
+        ports the run would hand a value; the ``seed`` port always gets one.
         """
         empty: dict[str, Any] = {
             "nodes": [],
@@ -1884,6 +1938,15 @@ class WorkflowExecutor:
         inner_parameters["subgraph_seed"] = inner_seed
         inner_options["parameters"] = inner_parameters
 
+        output_ports = self._subgraph_ports(params.get("output_ports"))
+        fed_slots: dict[str, set[str]] = {}
+        for port in self._subgraph_ports(params.get("input_ports")):
+            if port["name"] in fed_ports or port["name"] == "seed":
+                fed_slots.setdefault(port["inner_node_id"], set()).add(port["inner_slot"])
+        read_slots: dict[str, set[str]] = {}
+        for port in output_ports:
+            read_slots.setdefault(port["inner_node_id"], set()).add(port["inner_slot"])
+
         preview = await self.dry_run(
             run_id=run_id,
             workflow=copy.deepcopy(inner_workflow),
@@ -1891,29 +1954,27 @@ class WorkflowExecutor:
             force_nodes=force_nodes,
             options=inner_options,
             _nested=True,
+            _fed_slots=fed_slots,
+            _read_slots=read_slots,
         )
         if preview.get("status") == "failed":
             return {**empty, "error": str(preview.get("error", ""))}
 
         # An exported port whose inner node will not run, or will pass nothing
         # to that slot, carries nothing in the run; plan its consumers the same.
-        # An inner node that will run names the outputs it will leave empty
-        # itself: a nested subgraph does, for the ports its own inner nodes
-        # leave empty, so the rule holds at any depth.
+        # An inner node that is bypassed or will run names the outputs it will
+        # leave empty itself: a nested subgraph does, for the ports its own
+        # inner nodes leave empty, so the rule holds at any depth. Whether a
+        # value is planned for a slot says nothing: a bypassed node passes on
+        # what it is fed, also from a node that plans no outputs.
         inner_entries = {
             entry.get("node_id"): entry for entry in preview.get("nodes", []) if isinstance(entry, dict)
         }
         inactive_outputs: set[str] = set()
-        for port in self._subgraph_ports(params.get("output_ports")):
+        for port in output_ports:
             inner_entry = inner_entries.get(port["inner_node_id"], {})
-            inner_status = inner_entry.get("status")
-            if (
-                inner_status in ("muted", "skipped")
-                or port["inner_slot"] in (inner_entry.get("inactive_outputs") or ())
-                or (
-                    inner_status == "bypassed"
-                    and port["inner_slot"] not in (inner_entry.get("planned_outputs") or {})
-                )
+            if inner_entry.get("status") in ("muted", "skipped") or port["inner_slot"] in (
+                inner_entry.get("inactive_outputs") or ()
             ):
                 inactive_outputs.add(port["name"])
 
@@ -4411,8 +4472,18 @@ class WorkflowExecutor:
             detail = str(inner_result.get("error") or "; ".join(failures) or inner_status)
             raise RuntimeError(f"Subgraph '{ctx.node_id}' failed: {detail[:500]}")
 
+        # Why a port is empty decides whether the run warns about it: a muted
+        # or bypassed node behind it does, a branch that was not taken does
+        # not. The inner run has already named the nodes it skipped because of
+        # a mute or bypass, in its own warnings.
+        inner_metadata = inner_result.get("metadata")
+        inner_warnings = inner_metadata.get("warnings", ()) if isinstance(inner_metadata, dict) else ()
+        skipped_for_a_mute_or_bypass = {
+            str(node_id) for warning in inner_warnings for node_id in warning["skipped_nodes"]
+        }
         outputs: dict[str, Any] = {}
         empty_outputs: dict[str, str] = {}
+        withheld_outputs: list[str] = []
         for port in output_ports:
             node_result = inner_node_results.get(port["inner_node_id"], {})
             port_outputs = node_result.get("outputs", {}) if isinstance(node_result, dict) else {}
@@ -4426,6 +4497,8 @@ class WorkflowExecutor:
                 empty_outputs[port["name"]] = (
                     f'inner node "{port["inner_node_id"]}" left {port["inner_slot"]} empty'
                 )
+                if port["inner_slot"] in (node_result.get("withheld_outputs") or ()):
+                    withheld_outputs.append(port["name"])
             elif port["inner_slot"] in port_outputs:
                 outputs[port["name"]] = port_outputs[port["inner_slot"]]
             elif "default" not in port_outputs and producer_status in ("muted", "bypassed", "skipped"):
@@ -4433,6 +4506,8 @@ class WorkflowExecutor:
                 # the exported port carries nothing, so its consumers skip
                 # instead of receiving a made-up None.
                 empty_outputs[port["name"]] = f'inner node "{port["inner_node_id"]}" was {producer_status}'
+                if producer_status != "skipped" or port["inner_node_id"] in skipped_for_a_mute_or_bypass:
+                    withheld_outputs.append(port["name"])
             else:
                 outputs[port["name"]] = port_outputs.get("default")
         outputs["subgraph_dir"] = str(ctx.node_dir.resolve())
@@ -4440,6 +4515,7 @@ class WorkflowExecutor:
         return {
             "outputs": outputs,
             "inactive_outputs": sorted(empty_outputs),
+            "withheld_outputs": sorted(withheld_outputs),
             "subgraph": {
                 "status": inner_status,
                 "subgraph_path": child_path,
@@ -5102,8 +5178,9 @@ class WorkflowExecutor:
 
         Before a run the values are not known yet. With *planned*, every
         incoming edge counts as a connection (the caller has already ruled out
-        the ones that carry nothing) and a filled output holds the planned
-        value, or ``None`` when there is none.
+        the ones that carry nothing), and so does every input named in
+        *input_overrides*, whatever value it holds there. A filled output
+        holds the planned value, or ``None`` when there is none.
         """
         node_class = self._node_class_for(node)
         ports, declared_inputs = bypass_ports(node, node_class, _input_types(node_class))

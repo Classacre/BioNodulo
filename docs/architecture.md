@@ -77,10 +77,25 @@ that ran and left outputs empty lists them under `inactive_outputs` in its
 result, and the dry run does the same in its plan entry; the subgraph around
 it reads them there.
 
-The run still ends `completed`, so it says what happened: each skipped node
-carries its reason, and the run log and `run_metadata.json` (`warnings`) hold
-one line per muted or bypassed node that names the outputs it left empty and
-the nodes that were skipped because of it.
+A subgraph's ports are connections for the nodes inside it. A bypassed inner
+node passes on what an input port feeds it, and an output port reads its
+output like an edge does. The dry run plans this like the run: it tells the
+plan of the inner workflow which inner inputs the subgraph's input ports feed
+(a port with a connection, with a value set on the subgraph node, or named
+`seed`) and which inner outputs its output ports read. What a port will carry
+is not known before the run, so the plan names no value for it.
+
+The run still ends `completed`, so it says what happened. Each skipped node
+carries its reason and the connection that caused it. A warning is written
+only when a mute or bypass is the cause: the run log and `run_metadata.json`
+(`warnings`) hold one line per muted or bypassed node that names the outputs
+it left empty and the nodes that were skipped because of it. A subgraph gets
+such a line for the ports a muted or bypassed node inside it left empty,
+directly or through inner nodes skipped because of one, at any depth; its
+result lists those ports under `withheld_outputs` next to `inactive_outputs`.
+A branch that an if/else or switch did not take is ordinary control flow: its
+consumers are skipped with `inactive_branch` in the same way, inside a subgraph
+or outside it, and no warning is written.
 
 ## Catalogs and compatibility
 
