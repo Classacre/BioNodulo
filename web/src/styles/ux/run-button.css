@@ -9,6 +9,12 @@
   min-width: 70px;
 }
 
+/* Only colours ease: the outline Stop gains must not animate the layout of the
+   split button and move the controls beside it. */
+.run-split-button > .btn {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
 /* Stop: the same place as Run, outlined in the danger colour so a click there
    is never mistaken for starting another run. */
 .run-split-button.is-running .run-split-main {
