@@ -1,9 +1,17 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { expectInside, expectNoOverlap, expectTextNotClipped, look, VIEWPORTS } from './look';
 
 const PKG = 'UX-06';
+const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
+
+/** A screenshot of a state at the current window size, for a person to look at. */
+async function shoot(page: Page, state: string) {
+  const size = page.viewportSize()!;
+  await page.screenshot({ path: `${OUT}${state}-${size.width}x${size.height}.png` });
+}
 
 // The shipped templates, summarised the way the host's /workflow_templates
 // does, so the gallery and the landing camera are checked on real content.
@@ -178,7 +186,7 @@ test('Help opens a menu; ? opens the shortcut sheet with the mouse and touchpad 
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(size.width);
     expect(box.y + box.height).toBeLessThanOrEqual(size.height);
-    await page.screenshot({ path: `test-results/ux/${PKG}/2-help-menu-${size.width}x${size.height}.png` });
+    await shoot(page, '2-help-menu');
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
   }
@@ -283,7 +291,7 @@ test('a large template opens on its Notes node, readable', async ({ editorHost, 
     await page.setViewportSize(size);
     await loadFromGallery(page, String(largestWithNotes.summary.name));
     await expectLandedOnNote(page, 'Notes');
-    await page.screenshot({ path: `test-results/ux/${PKG}/5-template-landed-${size.width}x${size.height}.png` });
+    await shoot(page, '5-template-landed');
   }
 });
 
@@ -294,7 +302,7 @@ test('the largest template opens on its overview note at 0.75', async ({ editorH
   await page.setViewportSize(VIEWPORTS[0]);
   await loadFromGallery(page, String(largest.summary.name));
   await expectLandedOnNote(page, 'Phase Map');
-  await page.screenshot({ path: `test-results/ux/${PKG}/5-largest-landed-${VIEWPORTS[0].width}x${VIEWPORTS[0].height}.png` });
+  await shoot(page, '5-largest-landed');
 
   await page.setViewportSize(VIEWPORTS[1]);
   await loadFromGallery(page, String(largest.summary.name));
@@ -303,7 +311,7 @@ test('the largest template opens on its overview note at 0.75', async ({ editorH
     const [box, area] = [await note.boundingBox(), await openCanvas(page)];
     return box ? [Math.round(box.x - area.x), Math.round(box.y - area.y), await zoomOf(page)] : null;
   }).toEqual([24, 24, 0.75]);
-  await page.screenshot({ path: `test-results/ux/${PKG}/5-largest-landed-${VIEWPORTS[1].width}x${VIEWPORTS[1].height}.png` });
+  await shoot(page, '5-largest-landed');
 });
 
 test('?template= opens that template in a new tab and leaves the address bar clean', async ({ editorHost, page }) => {
