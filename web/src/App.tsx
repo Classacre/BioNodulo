@@ -1425,6 +1425,9 @@ export default function App() {
     const reconcileTimers = cloudRunReconcileTimers.current;
     return () => {
       cloudRunPollGeneration.current += 1;
+      // The editor stops following these runs, so their messages go quietly
+      // instead of waiting for an end they will never hear of.
+      runFeedback.onCleared(runFeedback.unfinishedRunIds().filter(runId => pollers.has(runId)));
       for (const stop of pollers.values()) stop();
       pollers.clear();
       canvasSources.clear();
@@ -1557,8 +1560,9 @@ export default function App() {
   useEffect(() => {
     if (!hostRun || (hostRun.workflowId && activeWorkflow.id !== hostRun.workflowId) || monitoredHostRuns.current.has(hostRun.id)) return;
     monitoredHostRuns.current.add(hostRun.id);
+    const notFound = () => { monitoredHostRuns.current.delete(hostRun.id); toast.error(t('mcpHost.cloudRunLoadFailed')); };
     void getCloudRun(hostRun.id).then(snapshot => {
-      if (!snapshot) { monitoredHostRuns.current.delete(hostRun.id); toast.error(t('mcpHost.cloudRunLoadFailed')); return; }
+      if (!snapshot) { notFound(); return; }
       if (snapshot.workflowId && snapshot.workflowId !== activeWorkflow.id) {
         monitoredHostRuns.current.delete(hostRun.id);
         void openCloudWorkflow(snapshot.workflowId).then(opened => {
@@ -1580,8 +1584,12 @@ export default function App() {
           snapshot.errorMessage, immutableContext?.executionNodeIds != null),
         node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true },
       });
-      revealRunsOnStart();
+      // The host asked to see this run, so it is shown whatever its state.
+      setRunsDrawerOpen(true);
       pollCloudRun(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
+    }, error => {
+      logError('mcp.hostRun', error);
+      notFound();
     });
   }, [hostRun, activeWorkflow, addRun, pollCloudRun, openCloudWorkflow, t]);
 
@@ -1723,7 +1731,6 @@ export default function App() {
         ? await stageCloudRunInputs(activeWorkflow, parameterOverrides)
         : undefined;
       const count = dryRunPreview ? 1 : Math.max(1, Math.min(99, batchCount));
-      let cloudRuns = 0;
       let dryRun: DryRunSummary | null = null;
       for (let index = 0; index < count; index += 1) {
         const workflowFallbackName = activeWorkflow.name || t('common.untitled');
@@ -1810,9 +1817,11 @@ export default function App() {
               options: { cloud: true, dashboard_url: cloudResult.dashboard_url },
               cloud_preview_graph: parseCloudPreviewGraph(activeWorkflow),
             });
+            // Its end is reported from the polled snapshot, the way a local
+            // run's events report it.
+            runFeedback.onSubmitted(result.run_id, result.workflow_name || batchName);
             pollCloudRun(result.run_id, { workflow_id: activeWorkflow.id, workflow_name: activeWorkflow.name, execution_plan: workflowExecutionPlan(activeWorkflow) });
           }
-          cloudRuns += 1;
           continue;
         }
         submittedRunWorkflows.current.set(result.run_id, activeWorkflow.id);
@@ -1832,18 +1841,8 @@ export default function App() {
         // A local run reports itself through its events: no toast at submit.
         runFeedback.onSubmitted(result.run_id, result.workflow_name || batchName);
       }
-      if (dryRun) {
-        runFeedback.onDryRun(dryRun);
-      } else {
-        // Cloud runs are followed by polling, not by run events, so their
-        // submission is still confirmed here.
-        if (cloudRuns > 0) {
-          toast.success(cloudRuns > 1
-            ? t('console.actions.runsQueued', { count: cloudRuns })
-            : t('console.actions.runQueued'));
-        }
-        revealRunsOnStart();
-      }
+      if (dryRun) runFeedback.onDryRun(dryRun);
+      else revealRunsOnStart();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const unknownSubmission = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
@@ -1982,6 +1981,7 @@ export default function App() {
           options: { cloud: true, dashboard_url: result.dashboard_url },
           cloud_preview_graph: parseCloudPreviewGraph(activeWorkflow),
         });
+        runFeedback.onSubmitted(result.run_id, result.workflow_name || activeWorkflow.name);
         pollCloudRun(result.run_id, { workflow_id: activeWorkflow.id, workflow_name: activeWorkflow.name, execution_plan: workflowExecutionPlan(activeWorkflow) });
         revealRunsOnStart();
       }

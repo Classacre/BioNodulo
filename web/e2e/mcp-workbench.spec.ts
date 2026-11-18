@@ -319,9 +319,7 @@ test('initial host run context resumes the saved run without a new submission', 
   const runId = '55555555-5555-4555-8555-555555555555';
   const f = await fixture(page, { initialRunId: runId });
   await expect.poll(() => f.requests.filter(request => request.path === `/api/runs/${runId}`).length).toBeGreaterThan(0);
-  // The Runs panel does not open by itself; the run is one click away.
-  await expect(f.app.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
-  await f.app.locator('.topbar').getByRole('button', { name: /^Runs/ }).click();
+  // The host asked to see this run, so the Runs panel opens with it.
   await expect(f.app.getByRole('complementary', { name: 'Runs' })).toBeVisible();
   // This legacy run has no immutable name or tagged node observations. Today's
   // saved Counts workflow must not silently become its historical source.
