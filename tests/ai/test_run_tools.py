@@ -176,9 +176,14 @@ async def test_assistant_queues_reads_the_failure_fixes_and_queues_again(tmp_pat
 
 
 class _FakeQueue:
-    def __init__(self, history: list[dict[str, Any]], records: dict[str, dict[str, Any]]) -> None:
+    def __init__(self, history: list[dict[str, Any]], records: dict[str, dict[str, Any]],
+                 active: list[dict[str, Any]] | None = None) -> None:
         self._history = history
         self._records = records
+        self._active = active or []
+
+    def list_runs(self) -> list[dict[str, Any]]:
+        return list(self._active)
 
     def list_history(self) -> list[dict[str, Any]]:
         return list(self._history)
@@ -241,6 +246,22 @@ async def test_explain_last_failure_reads_cancelled_and_queue_level_failures(tmp
     assert explained["run_error"] == "executor crashed"
     assert explained["failing_node"]["id"] == "slow"
     assert explained["log_tail"] == []
+
+
+@pytest.mark.asyncio
+async def test_explain_last_failure_sees_a_stopped_run_that_is_still_winding_down(tmp_path: Path) -> None:
+    queue = _FakeQueue(
+        history=[{"run_id": "old", "workflow_name": "Older", "status": "failed", "node_statuses": []}],
+        records={"stopped": {"run_id": "stopped", "status": "cancelled", "result": None}},
+        active=[{"run_id": "stopped", "workflow_name": "Long", "status": "cancelled", "node_statuses": []}],
+    )
+    ctx = ToolContext(workflow={}, settings=SimpleNamespace(project_root=tmp_path), run_queue=queue)
+
+    result = await aexecute_tool("explain_last_failure", {}, ctx)
+
+    assert result["result"]["run_id"] == "stopped"
+    assert result["result"]["run_status"] == "cancelled"
+    assert result["result"]["failing_node"] is None
 
 
 @pytest.mark.asyncio

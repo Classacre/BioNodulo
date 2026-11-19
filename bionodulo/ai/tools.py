@@ -271,8 +271,11 @@ async def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, An
     queue = ctx.run_queue
     if queue is None or not hasattr(queue, "list_history"):
         return {"error": "No run history is available in this context."}
-    history = queue.list_history()
-    failed = next((entry for entry in history if entry.get("status") in _UNSUCCESSFUL_RUN_STATUSES), None)
+    # A stopped run stays among the active runs until its current node ends,
+    # and active runs are newer than any finished one.
+    active = queue.list_runs() if hasattr(queue, "list_runs") else []
+    runs = [*active, *queue.list_history()]
+    failed = next((entry for entry in runs if entry.get("status") in _UNSUCCESSFUL_RUN_STATUSES), None)
     if failed is None:
         return {"failed_run": None, "message": "No failed, cancelled or interrupted runs in history."}
     run_id = str(failed.get("run_id"))
