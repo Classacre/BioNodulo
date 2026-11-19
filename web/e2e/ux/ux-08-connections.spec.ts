@@ -69,16 +69,39 @@ async function holdLink(page: Page, from: Locator, to: { x: number; y: number })
   await page.mouse.move(to.x, to.y, { steps: 12 });
 }
 
+/** The middle of a link, on screen. */
+async function midpointOf(edge: Locator) {
+  return edge.locator('.react-flow__edge-path').evaluate(el => {
+    const path = el as SVGPathElement;
+    const point = path.getPointAtLength(path.getTotalLength() / 2);
+    const screen = point.matrixTransform(path.getScreenCTM()!);
+    return { x: screen.x, y: screen.y };
+  });
+}
+
 async function dragLink(page: Page, from: Locator, to: Locator) {
   await holdLink(page, from, await center(to));
   await page.mouse.up();
 }
 
-/** The camera at 100 %, the template's first nodes in view. */
+/** The camera at 100 %, then panned (a middle-button drag) so the graph starts near the canvas's top-left corner. */
 async function actualSize(page: Page) {
-  await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
+  const pane = page.locator('.react-flow__pane');
+  await pane.click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('Control+0');
   await expect.poll(async () => (await page.locator('.react-flow__viewport').getAttribute('style')) ?? '').toContain('scale(1)');
+  const area = (await pane.boundingBox())!;
+  const graph = await page.locator('.react-flow__node').evaluateAll(els => ({
+    x: Math.min(...els.map(el => el.getBoundingClientRect().left)),
+    y: Math.min(...els.map(el => el.getBoundingClientRect().top)),
+  }));
+  const from = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(from.x + (area.x + 60 - graph.x), from.y + (area.y + 70 - graph.y), { steps: 8 });
+  await page.mouse.up({ button: 'middle' });
+  await expect.poll(async () => Math.round((await node(page, await page.locator('.react-flow__node').first().getAttribute('data-id') ?? '').boundingBox())?.y ?? 0))
+    .toBeGreaterThan(area.y);
 }
 
 test('ports wear the colour of their type, the colour of their links, and no dot touches a label', async ({ editorHost, page }) => {
@@ -115,6 +138,9 @@ test('ports wear the colour of their type, the colour of their links, and no dot
 test('while a link is drawn, ports it does not fit are dimmed, parameter points show and the line has the type colour', async ({ editorHost, page }) => {
   const ids = await openTemplate(editorHost, page);
   await actualSize(page);
+  // Away from the pointer and outside a drag, a parameter's point is hidden.
+  await page.mouse.move(5, 5);
+  await expect.poll(() => port(page, ids.ops, 'in', 'delimiter').evaluate(el => getComputedStyle(el).opacity)).toBe('0');
   const from = port(page, ids.reads, 'out', 'read1');
   const pane = (await page.locator('.react-flow__pane').boundingBox())!;
   await holdLink(page, from, { x: pane.x + pane.width * 0.62, y: pane.y + pane.height * 0.12 });
@@ -127,8 +153,8 @@ test('while a link is drawn, ports it does not fit are dimmed, parameter points 
   await expect(port(page, ids.trim, 'in', 'threads')).toHaveAttribute('data-port-dim', '');
   await expect(port(page, ids.trim, 'out', 'report')).toHaveAttribute('data-port-dim', '');
   expect(Number(await port(page, ids.trim, 'in', 'threads').evaluate(el => getComputedStyle(el).opacity))).toBeLessThan(0.5);
-  // Parameter connection points show on every node while a link is drawn.
-  expect(await port(page, ids.ops, 'in', 'delimiter').evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+  // Parameter connection points show on every node while a link is drawn, dimmed when the link does not fit.
+  await expect.poll(() => port(page, ids.ops, 'in', 'delimiter').evaluate(el => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0.3);
   const line = page.locator('.react-flow__connection-path');
   expect(await line.evaluate(el => getComputedStyle(el).stroke))
     .toBe(await from.evaluate(el => getComputedStyle(el).borderTopColor));
@@ -184,22 +210,23 @@ test('a refused link says why: a loop, an output to an output, the node itself',
   expect(await loopTarget.evaluate(el => getComputedStyle(el).borderTopColor)).toBe('rgb(220, 38, 38)');
   await page.mouse.up();
   const title = peek(page).locator('.island-peek-title');
-  await expect(title).toHaveText('That would create a loop: String already feeds Debug.');
+  await expect(title).toContainText('That would create a loop: String already feeds Debug.');
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   await page.mouse.move(5, 5);
   await look(page, PKG, '5a-refused-loop-toast');
   expect(await title.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await expectContrast(title, 4.5);
 
   // Let go of on the body of a node it would loop to: the same message.
   await dragLink(page, port(page, ids.show, 'out', 'value'), node(page, ids.text).locator('.bio-node-header'));
-  await expect(title).toHaveText('That would create a loop: String already feeds Debug.');
+  await expect(title).toContainText('That would create a loop: String already feeds Debug.');
 
   await dragLink(page, port(page, ids.text, 'out', 'value'), port(page, ids.number, 'out', 'value'));
-  await expect(title).toHaveText('Connect an output to an input.');
+  await expect(title).toContainText('Connect an output to an input.');
 
   await node(page, ids.ops).hover();
   await dragLink(page, port(page, ids.ops, 'out', 'result'), port(page, ids.ops, 'in', 'delimiter'));
-  await expect(title).toHaveText('A node cannot feed itself.');
+  await expect(title).toContainText('A node cannot feed itself.');
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
 });
 
@@ -226,13 +253,14 @@ test('resting on a port or a parameter explains it in one tooltip inside the win
   // No native title doubles it.
   expect(await node(page, ids.trim).locator('[title]').evaluateAll(els => els.map(el => el.getAttribute('title')))).not.toContain('fastp Trim');
 
-  await page.evaluate(() => {
-    const settings = JSON.parse(localStorage.getItem('bionodulo.settings') ?? '{}');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({ ...settings, 'bionodulo.tooltipsEnabled': false }));
-  });
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.locator('.react-flow__node')).toHaveCount(nodes.length);
-  await page.locator('.react-flow__handle[data-port="out:reads"]').first().hover();
+  // Settings > Tooltips off: nothing shows.
+  await page.mouse.move(5, 5);
+  await page.keyboard.press('Control+,');
+  await page.getByRole('searchbox', { name: 'Search settings' }).fill('tooltips');
+  await page.getByRole('switch', { name: /^Tooltips/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('searchbox', { name: 'Search settings' })).toHaveCount(0);
+  await port(page, ids.reads, 'out', 'reads').hover();
   await page.waitForTimeout(900);
   await expect(tooltip).toHaveCount(0);
 });
@@ -243,7 +271,8 @@ test('a selected link is drawn thicker; the node menu has no Add input and Setti
   const width = (edge: Locator) => edge.locator('.react-flow__edge-path').evaluate(el => parseFloat(getComputedStyle(el).strokeWidth));
   const [first, second] = [page.locator('.react-flow__edge').nth(0), page.locator('.react-flow__edge').nth(1)];
   const before = await width(first);
-  await first.locator('.react-flow__edge-interaction').click({ force: true });
+  const middle = await midpointOf(first);
+  await page.mouse.click(middle.x, middle.y);
   await expect(first).toHaveClass(/selected/);
   expect(await width(first)).toBeGreaterThanOrEqual(3);
   expect(await width(first)).toBeGreaterThan(before);

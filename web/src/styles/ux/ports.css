@@ -4,8 +4,8 @@
    filled states and the 14 px gutters of the rows are in index.css with the
    rest of the node body. */
 
-/* A 10 px dot: a ring in the type colour while free (the handle keeps React
-   Flow's surface fill), filled once linked (index.css). */
+/* A 10 px dot: a ring in the type colour while free, hollow on the node's own
+   background in either theme; filled once linked (index.css). */
 .workflow-canvas-host .react-flow__handle.bio-handle {
   width: 10px;
   height: 10px;
@@ -15,6 +15,9 @@
   border: 2px solid var(--port-color, var(--muted));
   border-radius: 50%;
   transition: scale 80ms ease-out, opacity 80ms ease-out;
+}
+.workflow-canvas-host .react-flow__handle.bio-handle:not(.connected):not(.connectingfrom) {
+  background: var(--xy-node-background-color, var(--xy-node-background-color-default));
 }
 /* A 24 px target around the dot. The dot's own box is what React Flow
    measures for the link's end, so the larger area is a pseudo-element: a
