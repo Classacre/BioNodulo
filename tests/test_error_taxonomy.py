@@ -99,6 +99,14 @@ def test_looks_like_oom_matches_exit_codes_and_patterns() -> None:
     assert looks_like_oom(2, "process OOM-killed (Killed)")
     assert looks_like_oom(1, "step 4 of 9\nKilled\n")
     assert looks_like_oom(1, "  killed\r\n")
+    # bash's job report for a SIGKILLed step that is not the command's last one
+    assert looks_like_oom(1, "/bin/bash: line 1:  5145 Killed                     bwa mem ref.fa reads.fq\n")
+    assert looks_like_oom(
+        1,
+        "/bin/bash: line 1:  5145 Killed   bwa mem ref.fa reads.fq > out.sam\n"
+        "[E::bam_hdr_read] invalid BAM binary header\n",
+    )
+    assert looks_like_oom(1, "/tmp/step.sh: line 12: 801 Killed                  samtools sort in.bam\n")
     assert not looks_like_oom(1, "Killed 3 duplicate reads\nfile not found")
     assert not looks_like_oom(1, "worker killed by the user")
     assert not looks_like_oom(3, "file not found")

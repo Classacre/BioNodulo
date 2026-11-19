@@ -18,9 +18,16 @@ OOM_STDERR_PATTERNS = (
     "cuda out of memory",
     "oom-kill",
 )
-# The shell's report of a SIGKILLed child is a line of its own. "Killed" inside
-# other text ("Killed 3 duplicate reads") is a tool's ordinary output.
-_SHELL_KILLED_LINE = re.compile(r"^\s*killed\s*$", re.MULTILINE)
+# How a shell reports a SIGKILLed child (the kernel OOM killer's signal):
+# - a line that is just "Killed" (an interactive shell or a wrapper script
+#   printing the signal name);
+# - bash's job report "<shell>: line <n>: <pid> Killed <command>", e.g.
+#   "/bin/bash: line 1:  5145 Killed   bwa mem ref.fa reads.fq > out.sam".
+#   run_subprocess runs string commands with /bin/bash, so a multi-step command
+#   whose killed step is not the last one exits non-137 with only this line.
+# "Killed" inside other text ("Killed 3 duplicate reads") is a tool's ordinary
+# output and does not match. Applied to the lowered stderr.
+_SHELL_KILLED_LINE = re.compile(r"^\s*killed\s*$|^.*\bline \d+:\s+\d+\s+killed\b", re.MULTILINE)
 OOM_EXIT_CODES = frozenset({137, -9})
 
 
