@@ -101,11 +101,11 @@ describe('run progress', () => {
     }), workflow);
     expect(progress).toEqual({
       runId: 'r1', status: 'running', completed: 1, total: 4,
-      currentNodeId: 'qc', currentNodeTitle: 'FastQC', startedAt: Date.parse('2026-11-19T10:00:00.000Z'),
+      currentNodeId: 'qc', currentNodeTitle: 'FastQC', otherRunningSteps: 1, startedAt: Date.parse('2026-11-19T10:00:00.000Z'),
     });
     // Failed and skipped steps have ended too.
     expect(runProgress(run({ run_id: 'r2', node_statuses: statuses({ reads: 'completed', qc: 'error', trim: 'skipped' }) }), workflow))
-      .toMatchObject({ completed: 3, currentNodeId: null, currentNodeTitle: null });
+      .toMatchObject({ completed: 3, currentNodeId: null, currentNodeTitle: null, otherRunningSteps: 0 });
   });
 
   it('names a node as the canvas does: its title, its catalogue name, then its type', () => {

@@ -16,14 +16,16 @@ function withShortcut(label: string, binding?: string | null): string {
   return binding ? `${label} (${binding})` : label;
 }
 
-/** "Running 3 of 12 · FastQC · 2 queued. Click to stop." Stop also stops the other runs it names. */
+/** "Running 3 of 12 · FastQC +1 · 2 queued. Click to stop." "+1" is one more step running beside the named one; Stop also stops the other runs it names. */
 function stopTooltip(progress: RunProgress, others: OtherActiveRuns, t: TFunction): string {
   const parts: string[] = [];
   if (progress.status === 'pending') parts.push(t('topbar.runWaiting'));
   else if (progress.total > 0) {
     parts.push(t('topbar.runStep', { index: Math.min(progress.completed + 1, progress.total), total: progress.total }));
   } else parts.push(t('topbar.runRunning'));
-  if (progress.currentNodeTitle) parts.push(progress.currentNodeTitle);
+  if (progress.currentNodeTitle) {
+    parts.push(progress.otherRunningSteps > 0 ? `${progress.currentNodeTitle} +${progress.otherRunningSteps}` : progress.currentNodeTitle);
+  }
   if (others.running > 0) parts.push(t('topbar.runAlsoRunning', { count: others.running }));
   if (others.queued > 0) parts.push(t('topbar.runQueued', { count: others.queued }));
   return t('topbar.clickToStop', { status: parts.join(' · ') });
