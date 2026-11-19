@@ -7,10 +7,11 @@ outside that set and otherwise dead-end with nothing to show on the canvas.
 
 This module renders a *small, truncated* HTML preview for such outputs:
 
-* Text-like / UTF-8-decodable files get the first ~N lines inside a ``<pre>``
-  (escaped), capped at ~64 KB so huge files never blow memory.
-* Binary files get a compact "file info" card (name, human size, type) — the
-  raw bytes are never dumped.
+* Files whose first ~64 KB are UTF-8 text get the first ~N lines inside a
+  ``<pre>`` (escaped), so huge files never blow memory.
+* Binary files (a known binary extension, bytes that are not UTF-8, or a NUL
+  byte) get a compact "file info" card (name, human size, type) — the raw
+  bytes are never dumped.
 
 The HTML styling mirrors ``TextPreviewNode`` / ``_write_summary_preview`` so
 auto previews look identical to the manual preview nodes.
@@ -18,6 +19,7 @@ auto previews look identical to the manual preview nodes.
 
 from __future__ import annotations
 
+import codecs
 import logging
 from html import escape
 from pathlib import Path
@@ -40,15 +42,6 @@ BINARY_EXTENSIONS = frozenset({
     ".bam", ".cram", ".bai", ".crai", ".bcf", ".gz", ".bgz", ".zip",
     ".bw", ".bigwig", ".2bit", ".pdf", ".bgzf", ".tbi", ".csi", ".db",
     ".sqlite", ".h5", ".hdf5", ".npy", ".npz", ".pkl", ".parquet",
-})
-
-# Extensions we positively know are text — used as a hint, but any file that
-# decodes as UTF-8 is also treated as text regardless of extension.
-TEXT_EXTENSIONS = frozenset({
-    ".fasta", ".fa", ".fna", ".faa", ".fastq", ".fq", ".vcf", ".gff",
-    ".gff3", ".gtf", ".bed", ".sam", ".txt", ".tsv", ".csv", ".json",
-    ".xml", ".gb", ".gbk", ".genbank", ".embl", ".log", ".md", ".nwk",
-    ".newick", ".fai", ".tab", ".yaml", ".yml", ".aln", ".phy", ".dnd",
 })
 
 _STYLE = (
@@ -90,8 +83,13 @@ def _render_text_head(src: Path, *, max_lines: int, max_bytes: int) -> str | Non
         logger.debug("head preview: cannot read %s: %s", src, exc)
         return None
 
+    if b"\x00" in raw_bytes:
+        return None
+    # The read stops at a byte count, which can fall inside a multi-byte
+    # character; only the end of the file has to end on a whole one.
+    decoder = codecs.getincrementaldecoder("utf-8")()
     try:
-        text = raw_bytes.decode("utf-8")
+        text = decoder.decode(raw_bytes, final=size <= max_bytes)
     except UnicodeDecodeError:
         return None
 
@@ -161,19 +159,11 @@ def write_head_preview(
         if should_skip_extension(src):
             return None
 
-        ext = src.suffix.lower()
         html: str | None = None
-        if ext in BINARY_EXTENSIONS:
-            html = _render_info_card(src)
-        else:
-            # Try a text head first (covers known text exts and any
-            # UTF-8-decodable file); fall back to an info card on binary bytes.
+        if src.suffix.lower() not in BINARY_EXTENSIONS:
             html = _render_text_head(src, max_lines=max_lines, max_bytes=max_bytes)
-            if html is None:
-                html = _render_info_card(src)
-
         if html is None:
-            return None
+            html = _render_info_card(src)
 
         out_dir_path = Path(out_dir)
         out_dir_path.mkdir(parents=True, exist_ok=True)

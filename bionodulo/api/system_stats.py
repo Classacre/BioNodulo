@@ -4,6 +4,7 @@ Provides CPU, memory, GPU, and VRAM information for the frontend monitor.
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 import os
@@ -113,19 +114,25 @@ def _detect_gpu_info() -> list[dict[str, Any]]:
     return gpus
 
 
+def _cached_gpu_info() -> list[dict[str, Any]] | None:
+    """GPU stats when they need no detection (disabled, or cached within the TTL), else None."""
+    if not _env_flag("BIONODULO_ENABLE_GPU_STATS", True):
+        return []
+    if _GPU_INFO_CACHE is not None:
+        cached_at, devices = _GPU_INFO_CACHE
+        if time.monotonic() - cached_at < _gpu_stats_ttl_seconds():
+            return copy.deepcopy(devices)
+    return None
+
+
 def _get_gpu_info() -> list[dict[str, Any]]:
     """Return GPU stats with a short TTL to avoid repeated NVML initialization."""
     global _GPU_INFO_CACHE
-    if not _env_flag("BIONODULO_ENABLE_GPU_STATS", True):
-        return []
+    cached = _cached_gpu_info()
+    if cached is not None:
+        return cached
 
-    ttl = _gpu_stats_ttl_seconds()
     now = time.monotonic()
-    if _GPU_INFO_CACHE is not None:
-        cached_at, devices = _GPU_INFO_CACHE
-        if now - cached_at < ttl:
-            return copy.deepcopy(devices)
-
     devices = _detect_gpu_info()
     _GPU_INFO_CACHE = (now, copy.deepcopy(devices))
     return devices
@@ -169,7 +176,10 @@ async def system_stats() -> dict[str, Any]:
     cpu_percent = psutil.cpu_percent(interval=None)
     mem = psutil.virtual_memory()
     cpu_temp = _get_cpu_temp()
-    gpus = _get_gpu_info()
+    gpus = _cached_gpu_info()
+    if gpus is None:
+        # Initialising NVML can take hundreds of milliseconds.
+        gpus = await asyncio.to_thread(_get_gpu_info)
 
     result: dict[str, Any] = {
         "system": {
