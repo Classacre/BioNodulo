@@ -31,7 +31,9 @@ export interface CloudRunPollerDeps {
  * Tell the run messages how a cloud run ended, as the event socket does for a
  * local run: one toast that only moves forward. A run already over when it was
  * first polled (a finished run whose results are fetched, a workflow loaded
- * from an old run) is not news unless this editor submitted it.
+ * from an old run) is not news unless this editor submitted it. The end of a
+ * run someone else started (a teammate's run restored with the team's run
+ * list) reaches the run messages too, which keep it to the Runs panel.
  */
 function reportCloudRunEnd(runId: string, status: string, errorMessage: string | null, sawActive: boolean): void {
   if (!sawActive && runFeedback.phaseOf(runId) === undefined) return;

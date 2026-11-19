@@ -1,6 +1,7 @@
-// The run of the open tab, as the Run button, the window title and the stop
-// command see it: whether one is pending or running, and how far it got. All
-// of it is derived from the runs store, so a node event re-renders these
+// The open tab's own run, as the Run button, the window title and the stop
+// command see it: whether one is pending or running, and how far it got. A run
+// of the same workflow that someone else started is left to the Runs panel.
+// All of it is derived from the runs store, so a node event re-renders these
 // readers only when one of their numbers changes.
 
 import { atom } from 'jotai';
@@ -10,6 +11,7 @@ import { canvasRunScopeAtom, isActiveRun, runsAtom } from '../../state/runs';
 import type { NodeStatus, RunRecord, Workflow } from '../../types';
 import { setRunsDrawerOpen } from '../layout/layoutActions';
 import { runFeedback } from '../runFeedback/runFeedback';
+import { isOwnRun, ownRunIdsAtom } from './runOwnership';
 
 /** Node statuses a step of the plan does not leave again. */
 const ENDED: ReadonlySet<NodeStatus['status']> = new Set(['completed', 'cached', 'error', 'skipped']);
@@ -29,24 +31,32 @@ export interface RunProgress {
 }
 
 /**
- * The open workflow's active run: the one that is running, otherwise the
+ * The open workflow's active own run: the one that is running, otherwise the
  * pending one that will start first. Runs are listed newest first.
  */
-export function pickActiveRun(runs: readonly RunRecord[], workflowId: string | null | undefined): RunRecord | null {
+export function pickActiveRun(
+  runs: readonly RunRecord[],
+  workflowId: string | null | undefined,
+  own: ReadonlySet<string>,
+): RunRecord | null {
   if (!workflowId) return null;
   let next: RunRecord | null = null;
   for (const run of runs) {
-    if (run.workflow_id !== workflowId || !isActiveRun(run)) continue;
+    if (run.workflow_id !== workflowId || !isActiveRun(run) || !isOwnRun(run, own)) continue;
     if (run.status === 'running') return run;
     next = run;
   }
   return next;
 }
 
-/** Every pending or running run of a workflow, newest first: what Stop stops. */
-export function activeRunsOfWorkflow(runs: readonly RunRecord[], workflowId: string | null | undefined): RunRecord[] {
+/** Every pending or running own run of a workflow, newest first: what Stop stops. */
+export function activeRunsOfWorkflow(
+  runs: readonly RunRecord[],
+  workflowId: string | null | undefined,
+  own: ReadonlySet<string>,
+): RunRecord[] {
   if (!workflowId) return [];
-  return runs.filter(run => run.workflow_id === workflowId && isActiveRun(run));
+  return runs.filter(run => run.workflow_id === workflowId && isActiveRun(run) && isOwnRun(run, own));
 }
 
 function nodeTitle(workflow: Workflow | null, nodeId: string): string {
@@ -95,8 +105,10 @@ function sameProgress(a: RunProgress | null, b: RunProgress | null): boolean {
     && a.currentNodeId === b.currentNodeId && a.currentNodeTitle === b.currentNodeTitle && a.startedAt === b.startedAt;
 }
 
-/** The pending or running run of the open workflow tab, or null. Changes with every update of that run. */
-export const activeRunAtom = atom<RunRecord | null>(get => pickActiveRun(get(runsAtom), get(canvasRunScopeAtom).workflow?.id));
+/** The pending or running own run of the open workflow tab, or null. Changes with every update of that run. */
+export const activeRunAtom = atom<RunRecord | null>(get => pickActiveRun(
+  get(runsAtom), get(canvasRunScopeAtom).workflow?.id, get(ownRunIdsAtom),
+));
 
 /** How far the open tab's run is; re-published only when a number or the current node changes. */
 export const activeRunProgressAtom = selectAtom(
@@ -110,7 +122,7 @@ export const activeRunProgressAtom = selectAtom(
 
 export const hasActiveRunAtom = selectAtom(activeRunAtom, run => run !== null);
 
-/** The open tab's other runs that Stop also stops: a batch, or runs queued on change. */
+/** The open tab's other own runs that Stop also stops: a batch, or runs queued on change. */
 export interface OtherActiveRuns {
   queued: number;
   /** Going at the same time as the active run (the engine may run a batch side by side). */
@@ -120,7 +132,8 @@ export interface OtherActiveRuns {
 export const otherActiveRunsAtom = selectAtom(
   atom((get): OtherActiveRuns => {
     const active = get(activeRunAtom);
-    const others = activeRunsOfWorkflow(get(runsAtom), get(canvasRunScopeAtom).workflow?.id).filter(run => run !== active);
+    const others = activeRunsOfWorkflow(get(runsAtom), get(canvasRunScopeAtom).workflow?.id, get(ownRunIdsAtom))
+      .filter(run => run !== active);
     const running = others.filter(run => run.status === 'running').length;
     return { queued: others.length - running, running };
   }),

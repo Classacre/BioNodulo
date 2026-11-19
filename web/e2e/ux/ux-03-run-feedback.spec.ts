@@ -224,12 +224,13 @@ test.describe('run feedback on the node', () => {
     });
     await run(page);
     await submission.seen;
-    // The failure reaches the editor before the submit response does.
+    // The failure reaches the editor before the submit response does. Only
+    // that response says the run is this editor's, so the toast follows it.
     socket.send(failureFrames('r-fail', ids));
-    await expect(toastTitle(page)).toHaveText(/Math failed: float division by zero/);
     const submitted = page.waitForResponse(response => response.url().endsWith('/api/runs') && response.request().method() === 'POST');
     submission.release();
     await submitted;
+    await expect(toastTitle(page)).toHaveText(/Math failed: float division by zero/);
     await expect(page.locator('.island > .island-peek .island-peek-line')).toHaveText('Run feedback');
 
     const math = node(page, ids.math);

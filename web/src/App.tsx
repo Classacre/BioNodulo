@@ -61,6 +61,7 @@ import { promptWorkflowRunParameters } from './utils/workflowParameters';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
 import { createCloudRunPoller } from './features/runs/pollCloudRun';
 import { revealRunsOnStart } from './features/runs/runProgress';
+import { lostSubmissionRun, rememberOwnRun, useOwnRunStorage } from './features/runs/runOwnership';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
 import { oneSubmissionAtATime } from './features/runs/oneSubmissionAtATime';
 import {
@@ -642,6 +643,7 @@ export default function App() {
     cloudInviteSession && !cloudInviteSession.member ? cloudInviteSession : null);
   const browserStorageScopeRef = useRef(browserStorageOwnership);
   browserStorageScopeRef.current = browserStorageOwnership;
+  useOwnRunStorage(browserStorageScope.storageSuffix);
   const setCloudInviteSessionAtom = useSetAtom(cloudInviteSessionAtom);
   const guestSessionForWorkflow = (
     cloudInviteSession
@@ -1483,19 +1485,31 @@ export default function App() {
     }
   }, [addRun, pollCloudRun]);
 
-  const reconcileCloudRunSubmission = useCallback(() => {
+  // `lostWorkflowId`: the workflow of a submission whose outcome is unknown.
+  const reconcileCloudRunSubmission = useCallback((lostWorkflowId?: string) => {
     if (!cloudConfig?.user?.id || !cloudConfig.team?.id
       || (cloudInviteSession && !cloudInviteSession.member)) return;
     const generation = cloudRunPollGeneration.current;
     for (const timer of cloudRunReconcileTimers.current) clearTimeout(timer);
     cloudRunReconcileTimers.current.clear();
+    // The run that submission may have started is this person's own; it is
+    // recognised only when nothing else could be it.
+    let lost = lostWorkflowId
+      ? { workflowId: lostWorkflowId, knownRunIds: new Set(getRuns().map(run => run.run_id)), givenUpAt: Date.now() }
+      : null;
     // A timed-out request can finish on the server later. Reconcile bounded
     // metadata without guessing an ID from a mutable name or submitting again.
     for (const delay of [0, 15_000, 60_000, 120_000]) {
       const timer = setTimeout(() => {
         cloudRunReconcileTimers.current.delete(timer);
         void listCloudRunSummaries().then(summaries => {
-          if (generation === cloudRunPollGeneration.current) registerCloudRunSummaries(summaries);
+          if (generation !== cloudRunPollGeneration.current) return;
+          const ownRun = lost ? lostSubmissionRun(summaries, lost) : null;
+          if (ownRun) {
+            rememberOwnRun(ownRun);
+            lost = null;
+          }
+          registerCloudRunSummaries(summaries);
         }).catch(error => logError('cloud.runs.reconcile', error));
       }, delay);
       cloudRunReconcileTimers.current.add(timer);
@@ -1802,6 +1816,7 @@ export default function App() {
           // install + node logs) into both the console and node statuses by
           // polling the run snapshot until it reaches a terminal state.
           if (result.run_id) {
+            rememberOwnRun(result.run_id);
             cloudRunCanvasSources.current.set(result.run_id, cloudRunWorkflowKey(activeWorkflow));
             addRun({
               run_id: result.run_id,
@@ -1824,6 +1839,7 @@ export default function App() {
           }
           continue;
         }
+        rememberOwnRun(result.run_id);
         submittedRunWorkflows.current.set(result.run_id, activeWorkflow.id);
         addRun({
           run_id: result.run_id,
@@ -1846,7 +1862,7 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const unknownSubmission = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
-      if (err instanceof CloudRunSubmissionError) reconcileCloudRunSubmission();
+      if (err instanceof CloudRunSubmissionError) reconcileCloudRunSubmission(unknownSubmission ? activeWorkflow.id : undefined);
       if (runSubmitted) {
         toast.warning(t('console.actions.runQueued'), {
           message: t('console.actions.runSubmittedButFollowUpFailed', { message: msg }),
@@ -1891,6 +1907,7 @@ export default function App() {
           name: sampleRun.name,
           parameters: sampleRun.parameters,
         });
+        rememberOwnRun(result.run_id);
         addRun({
           run_id: result.run_id,
           workflow_id: sampleRun.workflow.id,
@@ -1970,6 +1987,7 @@ export default function App() {
         detail: result.dashboard_url || '', timestamp: new Date().toISOString(),
       });
       if (result.run_id) {
+        rememberOwnRun(result.run_id);
         cloudRunCanvasSources.current.set(result.run_id, cloudRunWorkflowKey(activeWorkflow));
         addRun({
           run_id: result.run_id, status: 'pending',
@@ -2045,6 +2063,7 @@ export default function App() {
         parameters: parameterOverrides,
       });
       const selectionName = result.workflow_name || `${activeWorkflow.name || t('common.untitled')} (${t('workflowNaming.selectionSuffix')})`;
+      rememberOwnRun(result.run_id);
       addRun({
         run_id: result.run_id,
         workflow_id: activeWorkflow.id,

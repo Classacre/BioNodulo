@@ -4,6 +4,7 @@ import type { RunRecord } from '../types';
 import type { ConsoleActionCopy } from '../utils/consoleActionCopy';
 import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../state/notifications';
 import { runFeedback } from '../features/runFeedback/runFeedback';
+import { isOwnRunId } from '../features/runs/runOwnership';
 import {
   createCancelRunHandler,
   createClearHistoryHandler,
@@ -99,7 +100,7 @@ describe('startup queue and history', () => {
     expect(runs.map(item => [item.run_id, item.workflow_id])).toEqual([['waiting', 'wf-open'], ['agent', undefined]]);
   });
 
-  it('gives a retried run the workflow of the run it repeats', async () => {
+  it('gives a retried run the workflow of the run it repeats, as a run of this person', async () => {
     const addRun = vi.fn();
     mocks.apiPost.mockResolvedValue({ run_id: 'again' });
     const retry = createRetryRunHandler({
@@ -107,6 +108,9 @@ describe('startup queue and history', () => {
     });
     await retry(run({ run_id: 'first', workflow_id: 'wf-open', status: 'error' }));
     expect(addRun).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'again', workflow_id: 'wf-open', status: 'pending' }));
+    // Retried here, so Stop and the run messages treat it as own, whoever ran the first one.
+    expect(isOwnRunId('again')).toBe(true);
+    expect(runFeedback.phaseOf('again')).toBe('queued');
   });
 
   it('drops a payload that fails validation instead of mapping it', () => {

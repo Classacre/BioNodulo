@@ -2,6 +2,7 @@ import { getDefaultStore } from 'jotai';
 import type { TFunction } from 'i18next';
 import i18n from '../../i18n';
 import { createCancelRunHandler } from '../../features/runs/runActions';
+import { ownRunIdsAtom } from '../../features/runs/runOwnership';
 import { activeRunAtom, activeRunsOfWorkflow } from '../../features/runs/runProgress';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { confirmDialog } from '../../state/dialogs';
@@ -56,8 +57,9 @@ function runningLong(run: RunRecord, now: number): boolean {
 }
 
 /**
- * Stop the open workflow: every run of it that is waiting or going, through
- * the same action as the Runs panel's cancel button. The waiting runs go
+ * Stop the open workflow: every run of it that this person started and that is
+ * waiting or going, through the same action as the Runs panel's cancel button.
+ * Someone else's run is cancelled in the Runs panel only. The waiting runs go
  * first, so none of them starts when the running one ends. Only a run that has
  * been going for over a minute asks, and it asks before anything is cancelled:
  * declining leaves the whole batch as it was.
@@ -65,7 +67,7 @@ function runningLong(run: RunRecord, now: number): boolean {
 export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   const active = store.get(activeRunAtom);
   if (!active) return;
-  const runs = activeRunsOfWorkflow(getRuns(), active.workflow_id);
+  const runs = activeRunsOfWorkflow(getRuns(), active.workflow_id, store.get(ownRunIdsAtom));
   const copy = makeConsoleActionCopy(i18n.t.bind(i18n) as TFunction);
   const asking = runs.find(run => runningLong(run, now));
   if (asking && !await confirmDialog(copy.cancelRunDialog(asking))) return;

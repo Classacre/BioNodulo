@@ -78,6 +78,8 @@ describe('Workflow message copy i18n', () => {
     expect(i18n.t('console.actions.workflowFallback')).not.toBe('Workflow');
 
     const handler = await mountMessages([{ ...runningRun, run_id: 'run-es' }]);
+    // This editor submitted the run, so its failure is announced.
+    (await import('../features/runs/runOwnership')).rememberOwnRun('run-es');
     act(() => {
       handler?.({ type: 'node_error', data: { run_id: 'run-es', node_id: 'align', error: 'Execution failed for align: index missing' } });
       handler?.({ type: 'queue_finish', data: { run_id: 'run-es', status: 'failed' } });

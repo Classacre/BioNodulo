@@ -54,6 +54,8 @@ let runs: RunRecord[];
 let copied: string[];
 let feedback: RunFeedback;
 let showConsole: ReturnType<typeof vi.fn>;
+/** Runs this person started that reach this editor without its own submit response (another window, a reload). */
+let own: Set<string>;
 
 function record(patch: Partial<RunRecord> & Pick<RunRecord, 'run_id'>): RunRecord {
   return { workflow_name: 'Workflow', status: 'pending', node_statuses: [], node_outputs: {},
@@ -68,6 +70,7 @@ beforeEach(async () => {
   runs = [];
   copied = [];
   showConsole = vi.fn();
+  own = new Set();
   feedback = createRunFeedback({
     t: () => i18n.t.bind(i18n) as TFunction,
     now: () => now,
@@ -75,6 +78,7 @@ beforeEach(async () => {
     clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
     toasts: box.service,
     runs: () => runs,
+    isOwn: runId => own.has(runId),
     copy: text => { copied.push(text); },
   });
   feedback.setHost({
@@ -225,7 +229,8 @@ describe('one message per run', () => {
     expect(box.history).toEqual([]);
   });
 
-  it('reports a failure of a run it never saw start, but not a finish', () => {
+  it('reports a failure of an own run it never saw start, but not a finish', () => {
+    own.add('other').add('broken');
     event('queue_finish', { run_id: 'other', status: 'completed' });
     expect(box.shown.size).toBe(0);
     event('queue_error', { run_id: 'broken', error: 'Executor crashed\nat line 3' });
@@ -255,6 +260,53 @@ describe('one message per run', () => {
   });
 });
 
+describe('a run someone else started', () => {
+  it('gets no progress toast and no outcome, but is followed to its end', () => {
+    runs = [record({ run_id: 'theirs', status: 'running' })];
+    event('queue_submit', { run_id: 'theirs' });
+    event('queue_start', { run_id: 'theirs' });
+    event('node_start', { run_id: 'theirs', node_id: 'math', node_type: 'math', progress: '1/2' });
+    advance(PROGRESS_DELAY_MS * 2);
+    expect(feedback.phaseOf('theirs')).toBe('running');
+    event('node_error', { run_id: 'theirs', node_id: 'math', error: 'Division by zero' });
+    event('queue_finish', { run_id: 'theirs', status: 'failed' });
+    event('queue_finish', { run_id: 'done', status: 'completed' });
+    event('queue_cancel', { run_id: 'stopped' });
+
+    expect(feedback.phaseOf('theirs')).toBe('failed');
+    expect(box.history).toEqual([]);
+    expect(feedback.unfinishedRunIds()).toEqual([]);
+  });
+
+  it('gets its outcome once a late submit response says this editor started it', () => {
+    event('queue_start', { run_id: 'r1' });
+    event('queue_finish', { run_id: 'r1', status: 'completed' });
+    expect(box.history).toEqual([]);
+    feedback.onSubmitted('r1', 'Strings');
+    expect(box.history).toHaveLength(1);
+    expect(box.shown.get('run:r1')).toMatchObject({ tone: 'success', message: 'Strings' });
+    // Said once: the response repeated adds nothing.
+    feedback.onSubmitted('r1', 'Strings');
+    expect(box.history).toHaveLength(1);
+  });
+
+  it('is announced as cancelled when the person cancels it here', () => {
+    event('queue_start', { run_id: 'theirs' });
+    feedback.onCancelled('theirs', 'Their workflow');
+    expect(box.history).toEqual([expect.objectContaining({ tone: 'info', title: 'Run cancelled', message: 'Their workflow' })]);
+  });
+
+  it('starts getting messages once it is known as own, as when another window of the profile submitted it', () => {
+    event('queue_start', { run_id: 'r1' });
+    advance(PROGRESS_DELAY_MS);
+    expect(box.shown.size).toBe(0);
+    own.add('r1');
+    event('node_start', { run_id: 'r1', node_id: 'math', node_type: 'math', progress: '1/2' });
+    advance(PROGRESS_DELAY_MS);
+    expect(box.shown.get('run:r1')).toMatchObject({ tone: 'loading', title: 'Running Workflow · 1 of 2 · Math' });
+  });
+});
+
 describe('a failure behind a newer message', () => {
   afterEach(() => dismissAllNotifications());
 
@@ -272,6 +324,7 @@ describe('a failure behind a newer message', () => {
         isShown: id => getNotificationsSnapshot().some(item => item.id === id),
       },
       runs: () => runs,
+      isOwn: () => false,
       copy: () => {},
     });
     real.setHost({ nodeTitle: nodeId => (nodeId === 'math' ? 'Math' : undefined), showNode: vi.fn(), showResults: vi.fn(), showConsole: vi.fn() });

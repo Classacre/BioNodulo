@@ -10,6 +10,7 @@ import {
   runProgress,
 } from '../features/runs/runProgress';
 import { runFeedback } from '../features/runFeedback/runFeedback';
+import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { setSetting } from '../settings/store';
 import { runsDrawerOpenAtom } from '../state/layoutAtoms';
 import { canvasRunScopeAtom, setRuns, updateRun } from '../state/runs';
@@ -44,6 +45,7 @@ const statuses = (entries: Record<string, NodeStatus['status']>): NodeStatus[] =
 
 afterEach(() => {
   setRuns([]);
+  store.set(ownRunIdsAtom, new Set<string>());
   store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
   store.set(runsDrawerOpenAtom, false);
   setSetting('bionodulo.runs.openOnRun', false);
@@ -51,6 +53,8 @@ afterEach(() => {
 });
 
 describe('the active run of the open tab', () => {
+  const own = new Set(['newest-pending', 'other-tab', 'older-pending', 'done', 'going', 'x', 'y']);
+
   it('is the running run, else the pending run that starts first, of the open workflow only', () => {
     const runs = [
       run({ run_id: 'newest-pending', status: 'pending' }),
@@ -58,16 +62,23 @@ describe('the active run of the open tab', () => {
       run({ run_id: 'older-pending', status: 'pending' }),
       run({ run_id: 'done', status: 'completed' }),
     ];
-    expect(pickActiveRun(runs, 'wf-open')?.run_id).toBe('older-pending');
-    expect(pickActiveRun([...runs, run({ run_id: 'going' })], 'wf-open')?.run_id).toBe('going');
-    expect(pickActiveRun(runs, 'wf-none')).toBeNull();
-    expect(pickActiveRun(runs, undefined)).toBeNull();
+    expect(pickActiveRun(runs, 'wf-open', own)?.run_id).toBe('older-pending');
+    expect(pickActiveRun([...runs, run({ run_id: 'going' })], 'wf-open', own)?.run_id).toBe('going');
+    expect(pickActiveRun(runs, 'wf-none', own)).toBeNull();
+    expect(pickActiveRun(runs, undefined, own)).toBeNull();
     // A run that ended is not active, whatever else it says.
-    expect(pickActiveRun([run({ run_id: 'x', status: 'cancelled' }), run({ run_id: 'y', status: 'error' })], 'wf-open')).toBeNull();
+    expect(pickActiveRun([run({ run_id: 'x', status: 'cancelled' }), run({ run_id: 'y', status: 'error' })], 'wf-open', own)).toBeNull();
   });
 
-  it('follows the open workflow and the run list', () => {
-    setRuns([run({ run_id: 'r1', status: 'pending' })]);
+  it('is never a run of the open workflow that someone else started', () => {
+    const runs = [run({ run_id: 'teammate' }), run({ run_id: 'older-pending', status: 'pending' })];
+    expect(pickActiveRun(runs, 'wf-open', own)?.run_id).toBe('older-pending');
+    expect(pickActiveRun([run({ run_id: 'teammate' })], 'wf-open', own)).toBeNull();
+  });
+
+  it('follows the open workflow, the run list and the runs this person started', () => {
+    rememberOwnRun('r1');
+    setRuns([run({ run_id: 'r1', status: 'pending' }), run({ run_id: 'theirs', status: 'pending' })]);
     expect(store.get(activeRunAtom)).toBeNull();
     store.set(canvasRunScopeAtom, { workflow, editorMode: false, cloudSources: new Map() });
     expect(store.get(activeRunAtom)?.run_id).toBe('r1');
@@ -75,6 +86,9 @@ describe('the active run of the open tab', () => {
     updateRun('r1', { status: 'completed' });
     expect(store.get(activeRunAtom)).toBeNull();
     expect(store.get(hasActiveRunAtom)).toBe(false);
+    // Their run became this person's: another window of the profile submitted it.
+    store.set(ownRunIdsAtom, new Set(['r1', 'theirs']));
+    expect(store.get(activeRunAtom)?.run_id).toBe('theirs');
   });
 });
 
@@ -115,6 +129,7 @@ describe('run progress', () => {
 
   it('is re-published only when one of its numbers or the current node changes', () => {
     store.set(canvasRunScopeAtom, { workflow, editorMode: false, cloudSources: new Map() });
+    rememberOwnRun('r1');
     setRuns([run({ run_id: 'r1', node_statuses: statuses({ reads: 'running' }) })]);
     const seen: unknown[] = [];
     const unsubscribe = store.sub(activeRunProgressAtom, () => seen.push(store.get(activeRunProgressAtom)));
