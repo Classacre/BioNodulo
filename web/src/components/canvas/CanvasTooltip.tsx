@@ -105,7 +105,10 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
     : undefined;
   return (
     <div className="canvas-tip">
-      <div className="canvas-tip-head"><span>{spec?.label || key}</span><span className="canvas-tip-key">{key}</span></div>
+      <div className="canvas-tip-head">
+        {/* The raw name, for a parameter whose label is not the name itself. */}
+        {spec?.label && spec.label !== key ? <><span>{spec.label}</span><span className="canvas-tip-key">{key}</span></> : <span className="canvas-tip-key">{key}</span>}
+      </div>
       {description && <div className="canvas-tip-line">{description}</div>}
       {fallback !== undefined && <div className="canvas-tip-meta">{t('canvas.tooltip.defaultValue', { value: fallback })}</div>}
       {range && <div className="canvas-tip-meta">{range}</div>}

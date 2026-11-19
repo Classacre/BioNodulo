@@ -22,7 +22,9 @@ const TYPE_COLORS: Record<string, string> = {
   HTML_REPORT: '#f97316', PDF: '#f97316', PNG: '#fb7185', IMAGE: '#fb7185',
   CSV: '#a855f7', TSV: '#a855f7', COUNT_MATRIX: '#a855f7', SAMPLE_SHEET: '#a855f7',
   DIRECTORY: '#64748b', OUTPUT_DIR: '#475569', FILE: '#94a3b8',
-  STRING: '#334155', INT: '#6366f1', FLOAT: '#f43f5e', BOOLEAN: '#eab308',
+  // STRING ports are on most nodes, so their mid slate keeps a 3:1 contrast on
+  // the light and the dark node surface alike; a dark slate vanishes on the latter.
+  STRING: '#7a8aa6', INT: '#6366f1', FLOAT: '#f43f5e', BOOLEAN: '#eab308',
 };
 
 const FALLBACK_PALETTE = [

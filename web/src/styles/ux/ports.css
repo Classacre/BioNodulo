@@ -4,7 +4,8 @@
    filled states and the 14 px gutters of the rows are in index.css with the
    rest of the node body. */
 
-/* A 10 px dot: a ring in the type colour while free, filled once linked. */
+/* A 10 px dot: a ring in the type colour while free (the handle keeps React
+   Flow's surface fill), filled once linked (index.css). */
 .workflow-canvas-host .react-flow__handle.bio-handle {
   width: 10px;
   height: 10px;
@@ -13,7 +14,6 @@
   box-sizing: border-box;
   border: 2px solid var(--port-color, var(--muted));
   border-radius: 50%;
-  background: var(--xy-node-background-color-default);
   transition: scale 80ms ease-out, opacity 80ms ease-out;
 }
 /* A 24 px target around the dot. The dot's own box is what React Flow
@@ -66,7 +66,7 @@
   stroke-width: 2;
 }
 .workflow-canvas-host:has(.react-flow__handle.connectingto[data-port-dim]) .react-flow__connection-path { stroke: var(--warning); }
-.workflow-canvas-host .react-flow__connection.invalid .react-flow__connection-path { stroke: var(--danger); }
+.workflow-canvas-host:has(.react-flow__handle.connectingto:not(.valid)) .react-flow__connection-path { stroke: var(--danger); }
 
 /* A parameter fed by a link: its label and "linked" where the field was. */
 .bio-widget-linked { min-height: 18px; }
@@ -121,6 +121,8 @@
 .canvas-tip { display: flex; flex-direction: column; gap: 3px; }
 .canvas-tip-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
 .canvas-tip-type {
+  /* Set apart from the tooltip's own background, whatever the type's colour. */
+  outline: 1px solid color-mix(in srgb, var(--surface) 40%, transparent);
   padding: 0 6px;
   border-radius: 4px;
   font-size: 10px;
