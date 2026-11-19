@@ -11,6 +11,7 @@ operator opts in.
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from typing import TYPE_CHECKING, Any, Callable, Coroutine
@@ -44,32 +45,20 @@ def _ip_is_blocked(ip: str, allow_private: bool) -> bool:
     return False
 
 
-def assert_safe_url(url: str, *, allow_private: bool | None = None) -> None:
-    """Raise ``ValueError`` if *url* resolves to a non-public address.
-
-    Validates the URL's immediate host. (httpx-followed redirects are not
-    re-validated here; callers that follow untrusted redirects should disable
-    auto-redirects or re-check each hop.)
-    """
-    if allow_private is None:
-        allow_private = _private_egress_allowed()
-
+def _target(url: str) -> tuple[str, int]:
+    """The host and port *url* connects to; ``ValueError`` if it is not http(s)."""
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError(f"Refusing non-http(s) URL: {url!r}")
     host = parsed.hostname
     if not host:
         raise ValueError(f"URL has no host: {url!r}")
+    return host, parsed.port or (443 if parsed.scheme == "https" else 80)
 
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    try:
-        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
-    except socket.gaierror:
-        # A host that does not resolve cannot be an SSRF target — the real
-        # connection would simply fail — so allow it through and let the actual
-        # request surface the connection error.
-        return
 
+def _check_addresses(host: str, infos: list[Any], allow_private: bool | None) -> None:
+    if allow_private is None:
+        allow_private = _private_egress_allowed()
     for info in infos:
         ip = info[4][0]
         if _ip_is_blocked(ip, allow_private):
@@ -79,11 +68,40 @@ def assert_safe_url(url: str, *, allow_private: bool | None = None) -> None:
             )
 
 
+def assert_safe_url(url: str, *, allow_private: bool | None = None) -> None:
+    """Raise ``ValueError`` if *url* resolves to a non-public address.
+
+    Validates the URL's immediate host. (httpx-followed redirects are not
+    re-validated here; callers that follow untrusted redirects should disable
+    auto-redirects or re-check each hop.) Resolving blocks, so code on an event
+    loop uses :func:`assert_safe_url_async`.
+    """
+    host, port = _target(url)
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        # A host that does not resolve cannot be an SSRF target — the real
+        # connection would simply fail — so allow it through and let the actual
+        # request surface the connection error.
+        return
+    _check_addresses(host, infos, allow_private)
+
+
+async def assert_safe_url_async(url: str, *, allow_private: bool | None = None) -> None:
+    """:func:`assert_safe_url` with the name lookup done by the running loop."""
+    host, port = _target(url)
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        return
+    _check_addresses(host, infos, allow_private)
+
+
 def safe_request_event_hook(
     *, allow_private: bool | None = None
 ) -> Callable[["httpx.Request"], Coroutine[Any, Any, None]]:
     """Return an httpx 'request' event hook that validates EVERY outgoing
-    request — including redirect hops — with :func:`assert_safe_url`.
+    request — including redirect hops — with :func:`assert_safe_url_async`.
 
     httpx fires request hooks for each redirect it follows, so attaching this
     closes the redirect-SSRF gap (an allowed first host that 30x-bounces to
@@ -91,6 +109,6 @@ def safe_request_event_hook(
     """
 
     async def _hook(request: "httpx.Request") -> None:
-        assert_safe_url(str(request.url), allow_private=allow_private)
+        await assert_safe_url_async(str(request.url), allow_private=allow_private)
 
     return _hook

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import stat as stat_module
 import tarfile
 import tempfile
@@ -15,7 +16,7 @@ import uuid
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
@@ -550,14 +551,37 @@ async def list_registry_nodes(
         result = await asyncio.to_thread(RegistryCatalog().search, q, offset=offset, limit=limit)
     except (RegistryCatalogError, sqlite3.Error) as error:
         raise HTTPException(status_code=503, detail="Generated bio.tools catalog is unavailable") from error
+    links = _accession_links(_get_registry(request))
+    for entry in result["entries"]:
+        entry["linked_node_ids"] = list(links.get(entry["accession"].casefold(), ()))
+    return result
+
+
+# The catalogue the map was built from, and the map. The registry replaces its
+# catalogue dict whenever what it holds changes and never mutates it, so the
+# same dict means the same registry generation.
+_ACCESSION_LINKS: tuple[dict[str, Any], dict[str, tuple[str, ...]]] | None = None
+
+
+def _accession_links(registry: Any) -> dict[str, tuple[str, ...]]:
+    """Map each bio.tools accession (casefolded) to the sorted ids of the nodes declaring it."""
+    global _ACCESSION_LINKS
+    catalogue = registry.object_info()
+    cached = _ACCESSION_LINKS
+    if cached is not None and cached[0] is catalogue:
+        return cached[1]
+    links = _build_accession_links(catalogue)
+    _ACCESSION_LINKS = (catalogue, links)
+    return links
+
+
+def _build_accession_links(catalogue: dict[str, Any]) -> dict[str, tuple[str, ...]]:
     links: dict[str, list[str]] = {}
-    for node_id, metadata in _get_registry(request).object_info().items():
+    for node_id, metadata in catalogue.items():
         accession = metadata.get("declarative_runtime", {}).get("biotools_accession")
         if isinstance(accession, str):
             links.setdefault(accession.casefold(), []).append(node_id)
-    for entry in result["entries"]:
-        entry["linked_node_ids"] = sorted(links.get(entry["accession"].casefold(), []))
-    return result
+    return {accession: tuple(sorted(ids)) for accession, ids in links.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -620,15 +644,20 @@ def _environment_readiness(workflow: dict[str, Any], registry: Any) -> dict[str,
 @router.post("/workflow/validate")
 async def workflow_validate(request: Request, body: ValidationRequest) -> dict[str, Any]:
     """Validate a workflow for structural correctness."""
-    registry = _get_registry(request)
-    result = validate_workflow(body.workflow, registry)
+    # Readiness may fetch a lock bundle from object storage, and validation may
+    # import node modules: both stay off the event loop.
+    return await asyncio.to_thread(_validate_with_readiness, body.workflow, _get_registry(request))
+
+
+def _validate_with_readiness(workflow: dict[str, Any], registry: Any) -> dict[str, Any]:
+    result = validate_workflow(workflow, registry)
     return {
         "valid": result.valid,
         "errors": result.errors,
         "warnings": result.warnings,
         "sorted_node_order": result.sorted_node_order,
         "semantics": result.semantics,
-        "environment": _environment_readiness(body.workflow, registry),
+        "environment": _environment_readiness(workflow, registry),
     }
 
 
@@ -1492,16 +1521,8 @@ async def list_workspace_files(request: Request, path: str = "") -> dict[str, An
     if not target.exists():
         raise HTTPException(status_code=404, detail=f"Path not found: \\\'{path}\\\'")
 
-    entries: list[dict[str, Any]] = []
     try:
-        for entry in sorted(target.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())):
-            stat = entry.stat()
-            entries.append({
-                "name": entry.name,
-                "path": str(entry.relative_to(settings.project_root)),
-                "type": "directory" if entry.is_dir() else "file",
-                "size": stat.st_size if entry.is_file() else None,
-            })
+        entries = await asyncio.to_thread(_list_directory, target, settings.project_root)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=f"Permission denied: \\\'{path}\\\'") from exc
 
@@ -1510,6 +1531,20 @@ async def list_workspace_files(request: Request, path: str = "") -> dict[str, An
         "absolute": str(target),
         "entries": entries,
     }
+
+
+def _list_directory(target: Path, root: Path) -> list[dict[str, Any]]:
+    """Directories first, then files, each by case-insensitive name."""
+    entries: list[dict[str, Any]] = []
+    for entry in sorted(target.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())):
+        stat = entry.stat()
+        entries.append({
+            "name": entry.name,
+            "path": str(entry.relative_to(root)),
+            "type": "directory" if entry.is_dir() else "file",
+            "size": stat.st_size if entry.is_file() else None,
+        })
+    return entries
 
 
 @router.get("/workspace/root")
@@ -1975,7 +2010,7 @@ async def cloud_directory_info(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: '{path}'")
-    snapshot = _scan_cloud_directory(target, settings)
+    snapshot = await asyncio.to_thread(_scan_cloud_directory, target, settings)
     return {"bytes": snapshot["bytes"], "entries": snapshot["entries"], **_cloud_directory_exclusions(snapshot)}
 
 
@@ -1994,6 +2029,24 @@ async def cloud_directory_archive(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Directory not found: '{path}'")
+    # Scanning and writing up to 5 GB of tar happen in a worker thread.
+    archive_id, snapshot = await asyncio.to_thread(_prepare_cloud_directory_archive, target, settings)
+    record = _CLOUD_DIRECTORY_ARCHIVES[archive_id]
+    return {
+        "archive_id": archive_id,
+        "size": record["size"],
+        "entries": snapshot["entries"],
+        "name": record["name"],
+        **_cloud_directory_exclusions(snapshot),
+    }
+
+
+def _prepare_cloud_directory_archive(target: Path, settings: Settings) -> tuple[str, dict[str, Any]]:
+    """Archive *target* and record it; returns the archive id and the scan snapshot.
+
+    The record is made here rather than by the request handler, so an archive
+    finished after its request went away still expires with the others.
+    """
     snapshot = _scan_cloud_directory(target, settings)
     descriptor, temporary_name = tempfile.mkstemp(prefix="bionodulo-cloud-input-", suffix=".tar")
     os.close(descriptor)
@@ -2007,13 +2060,7 @@ async def cloud_directory_archive(request: Request) -> dict[str, Any]:
         "created_at": time.time(),
         "name": f"{target.name or 'directory'}.tar",
     }
-    return {
-        "archive_id": archive_id,
-        "size": size,
-        "entries": snapshot["entries"],
-        "name": _CLOUD_DIRECTORY_ARCHIVES[archive_id]["name"],
-        **_cloud_directory_exclusions(snapshot),
-    }
+    return archive_id, snapshot
 
 
 @router.post("/workspace/cloud-directory-archive/discard")
@@ -2234,6 +2281,11 @@ async def desktop_auth_token(request: Request) -> Any:
     return JSONResponse(payload, status_code=resp.status_code)
 
 
+def _save_upload(source: BinaryIO, destination: Path) -> None:
+    with open(destination, 'wb') as fh:
+        shutil.copyfileobj(source, fh, 1024 * 1024)
+
+
 @router.post("/workspace/upload")
 async def upload_file(
     request: Request,
@@ -2275,12 +2327,9 @@ async def upload_file(
     out_path = target_dir / final_name
 
     try:
-        with open(out_path, 'wb') as fh:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                fh.write(chunk)
+        # The parsed upload is already in a local spooled file; copying it out
+        # is plain disk work, done in a worker thread.
+        await asyncio.to_thread(_save_upload, file.file, out_path)
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Could not write upload: {exc}") from exc
 
