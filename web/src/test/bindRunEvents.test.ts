@@ -4,7 +4,9 @@ import i18n from '../i18n';
 import { ApiError } from '../api/client';
 import { runFeedback, PROGRESS_DELAY_MS } from '../features/runFeedback/runFeedback';
 import { handleRunEvent, reconcileActiveRuns } from '../features/runs/bindRunEvents';
+import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { getDefaultStore } from 'jotai';
 import { getRuns, setRuns } from '../state/runs';
 import type { RunRecord } from '../types';
 
@@ -47,6 +49,7 @@ beforeEach(async () => {
 afterEach(() => {
   runFeedback.reset();
   dismissAllNotifications();
+  getDefaultStore().set(ownRunIdsAtom, new Set<string>());
   vi.useRealTimers();
 });
 
@@ -75,14 +78,16 @@ describe('a queue cleared by another client', () => {
   });
 
   it('also ends a waiting run it knows only from its events', async () => {
-    send('queue_submit', { run_id: 'agent-run', status: 'pending' });
+    // Submitted from this profile before the page was reloaded.
+    rememberOwnRun('earlier-run');
+    send('queue_submit', { run_id: 'earlier-run', status: 'pending' });
     await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
-    expect(runToast('agent-run')).toMatchObject({ tone: 'loading' });
+    expect(runToast('earlier-run')).toMatchObject({ tone: 'loading' });
 
-    mocks.apiGet.mockResolvedValue({ run_id: 'agent-run', status: 'cancelled' });
+    mocks.apiGet.mockResolvedValue({ run_id: 'earlier-run', status: 'cancelled' });
     send('queue_clear', { cleared: 1 });
 
-    await vi.waitFor(() => expect(runToast('agent-run')).toBeUndefined());
+    await vi.waitFor(() => expect(runToast('earlier-run')).toBeUndefined());
     expect(runFeedback.unfinishedRunIds()).toEqual([]);
   });
 
@@ -99,19 +104,40 @@ describe('a queue cleared by another client', () => {
   });
 });
 
-describe('after a reconnect', () => {
-  it('ends the message of a run seen only through its events', async () => {
+describe('a run another client started', () => {
+  it('is followed in the run list, but neither its progress nor its failure raises a message', async () => {
     send('queue_submit', { run_id: 'agent-run', status: 'pending' });
     send('queue_start', { run_id: 'agent-run' });
+    send('node_start', { run_id: 'agent-run', node_id: 'math', node_type: 'math', progress: '1/1' });
     await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
-    expect(runToast('agent-run')).toMatchObject({ tone: 'loading', expiresAt: null });
+    expect(getRuns().find(run => run.run_id === 'agent-run')?.status).toBe('running');
+
+    mocks.apiGet.mockResolvedValue({ run_id: 'agent-run', status: 'failed', node_statuses: [], execution_plan: [] });
+    send('node_error', { run_id: 'agent-run', node_id: 'math', error: 'Execution failed for math: Division by zero' });
+    send('queue_error', { run_id: 'agent-run', error: 'Workflow failed' });
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+
+    expect(getRuns().find(run => run.run_id === 'agent-run')?.status).toBe('error');
+    expect(runFeedback.phaseOf('agent-run')).toBe('failed');
+    expect(runToasts()).toEqual([]);
+  });
+});
+
+describe('after a reconnect', () => {
+  it('ends the message of a run seen only through its events', async () => {
+    // Submitted from this profile before the page was reloaded.
+    rememberOwnRun('earlier-run');
+    send('queue_submit', { run_id: 'earlier-run', status: 'pending' });
+    send('queue_start', { run_id: 'earlier-run' });
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+    expect(runToast('earlier-run')).toMatchObject({ tone: 'loading', expiresAt: null });
     // queue_start made a record; a run that never started has none.
     setRuns([]);
 
-    mocks.apiGet.mockResolvedValue({ run_id: 'agent-run', status: 'completed', finished_at: 1_762_905_600 });
+    mocks.apiGet.mockResolvedValue({ run_id: 'earlier-run', status: 'completed', finished_at: 1_762_905_600 });
     reconcileActiveRuns();
 
-    await vi.waitFor(() => expect(runToast('agent-run')?.tone).toBe('success'));
+    await vi.waitFor(() => expect(runToast('earlier-run')?.tone).toBe('success'));
     expect(runToasts()).toHaveLength(1);
     expect(getRuns()).toEqual([]);
   });

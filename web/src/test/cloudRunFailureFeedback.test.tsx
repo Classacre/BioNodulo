@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CloudRunSnapshot } from '../api/website';
 import { PROGRESS_DELAY_MS, runFeedback, runToastId, type RunFeedbackHost } from '../features/runFeedback/runFeedback';
 import { createCloudRunPoller } from '../features/runs/pollCloudRun';
+import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import i18n from '../i18n';
 import { consoleOpenAtom, runsDrawerOpenAtom } from '../state/layoutAtoms';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
-import { setRuns, updateRun as updateStoredRun } from '../state/runs';
+import { getRuns, setRuns, updateRun as updateStoredRun } from '../state/runs';
 import type { RunRecord } from '../types';
 
 const { getCloudRunForPolling, call } = vi.hoisted(() => ({ getCloudRunForPolling: vi.fn(), call: vi.fn() }));
@@ -71,6 +72,7 @@ afterEach(() => {
   runFeedback.reset();
   dismissAllNotifications();
   setRuns([]);
+  store.set(ownRunIdsAtom, new Set<string>());
   vi.clearAllTimers();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -171,8 +173,10 @@ describe('a cloud run reports its end like a local run', () => {
     stop();
   });
 
-  it('reports the failure of a run it watched going, though another page submitted it', async () => {
+  it('reports the failure of an own run it watched going, though another page submitted it', async () => {
     const { poll, stop } = setup();
+    // Another page of this browser profile submitted it before this one restored the team's runs.
+    rememberOwnRun('run-restored');
     setRuns([cloudRun('run-restored')]);
     getCloudRunForPolling.mockResolvedValue(snapshot('run-restored', { status: 'running', logs: 'Worker callback received' }));
     poll('run-restored');
@@ -185,6 +189,23 @@ describe('a cloud run reports its end like a local run', () => {
     const [toast] = toastsOf('run-restored');
     expect(toast.tone).toBe('error');
     expect(toast.title).toBe('Cloud QC failed: Out of memory');
+    stop();
+  });
+
+  it('says nothing when a teammate\'s restored run fails, and the run list still shows it', async () => {
+    const { poll, stop } = setup();
+    setRuns([cloudRun('run-teammate')]);
+    getCloudRunForPolling.mockResolvedValue(snapshot('run-teammate', { status: 'running', logs: 'Worker callback received' }));
+    poll('run-teammate');
+    await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
+
+    getCloudRunForPolling.mockResolvedValue(snapshot('run-teammate', { status: 'failed', errorMessage: 'Out of memory' }));
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(getRuns()[0]).toMatchObject({ run_id: 'run-teammate', status: 'error', error: 'Out of memory' });
+    expect(toastsOf('run-teammate')).toEqual([]);
+    expect(getNotificationsSnapshot()).toEqual([]);
+    expect(store.get(consoleOpenAtom)).toBe(false);
     stop();
   });
 });

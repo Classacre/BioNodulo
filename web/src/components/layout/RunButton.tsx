@@ -45,8 +45,9 @@ export interface RunButtonProps {
 /**
  * The split Run button. It answers one question for the whole run: idle it
  * runs the workflow; while the request is out it waits; while the open
- * workflow has a pending or running run it is Stop, with the run's progress
- * along its bottom edge.
+ * workflow has a pending or running run this person started it is Stop, with
+ * the run's progress along its bottom edge. Someone else's run of the same
+ * workflow leaves it on Run.
  */
 export default function RunButton({ menuItems, menuTitle, modes = [], blockedCount = 0 }: RunButtonProps) {
   const { t } = useTranslation();

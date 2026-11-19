@@ -2,11 +2,11 @@
 // website's gallery) can link into the editor. The local app and the hosted
 // editor serve the same template list, so a link works in both.
 
+import { atom, getDefaultStore } from 'jotai';
 import { useEffect, useRef } from 'react';
-import i18n from '../../i18n';
 import { openPanel } from '../layout/layoutActions';
+import { openPanelsAtom } from '../../state/layoutAtoms';
 import { logError } from '../../state/logging';
-import { toast } from '../../state/notifications';
 import { recordTemplateUse } from '../../state/templateUsage';
 import type { TemplateInfo } from '../../types';
 import { fetchTemplateList } from './templateList';
@@ -51,10 +51,23 @@ export async function openTemplateDeepLink(id: string, actions: TemplateDeepLink
   return 'loaded';
 }
 
-/** An unknown id says so and opens the gallery, where the user can pick another. */
+/**
+ * The template a link named that does not exist. The gallery that link opened
+ * says so at its top: a toast would sit under the gallery's backdrop.
+ */
+export const missingTemplateAtom = atom<string | null>(null);
+
+/** An unknown id opens the gallery, which says so, and where the user can pick another. */
 function templateNotFound(id: string): void {
-  toast.warning(i18n.t('templates.notFound', { id }));
+  const store = getDefaultStore();
+  store.set(missingTemplateAtom, id);
   openPanel('templates');
+  // The notice is about this link only: the gallery opened later has none.
+  const unsubscribe = store.sub(openPanelsAtom, () => {
+    if (store.get(openPanelsAtom).includes('templates')) return;
+    unsubscribe();
+    store.set(missingTemplateAtom, null);
+  });
 }
 
 /**

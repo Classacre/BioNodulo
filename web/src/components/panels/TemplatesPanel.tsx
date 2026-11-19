@@ -2,6 +2,7 @@ import '../../styles/ux/first-run.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import Fuse from 'fuse.js';
+import { useAtomValue } from 'jotai';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { ObjectInfo, TemplateInfo } from '../../types';
@@ -12,6 +13,7 @@ import { getTemplateUsageMap, recordTemplateUse, subscribeTemplateUsage } from '
 import { getOrRenderTemplateThumbnail } from '../../state/templateThumbnails';
 import { apiGet } from '../../api/client';
 import { logError } from '../../state/logging';
+import { missingTemplateAtom } from '../../features/templates/templateDeepLink';
 import { fetchTemplateList, type TemplateCardInfo } from '../../features/templates/templateList';
 import { templateNeeds, templateNeedsLabel, templateTagLabel, type TemplateNeeds } from '../../features/templates/templateRequirements';
 
@@ -233,6 +235,7 @@ export default function TemplatesPanel({
   const [filter, setFilter] = useState('');
   const [catFilter, setCatFilter] = useState<string>(ALL_CATEGORY);
   const [sortMode, setSortMode] = useState<TemplateSortMode>('ranked');
+  const missingTemplate = useAtomValue(missingTemplateAtom);
   // The gallery opens ready for typing: focus starts in the search field, not
   // on Close, where the first Space of a query would dismiss the dialog.
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -342,6 +345,9 @@ export default function TemplatesPanel({
       className="templates-menu-dialog templates-panel"
     >
       <div className="templates-menu-body">
+        {missingTemplate && (
+          <div className="template-error" role="alert">{t('templates.notFound', { id: missingTemplate })}</div>
+        )}
         <div className="template-toolbar">
           <div className="node-search-wrap template-search-wrap">
             <input

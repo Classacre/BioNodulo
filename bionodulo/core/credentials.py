@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from typing import Any, Mapping
 
 REDACTED = "***"
@@ -138,14 +139,23 @@ _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0
 # and -p mean something else to most tools (samtools -u, bwa -p, mkdir -p,
 # ssh -p 22). The user name stays; a quoted password is masked up to its
 # closing quote.
-_COMMAND_PASSWORD_RE = re.compile(
-    r"""
-      (?P<curl>\bcurl\b[^\n|;&]*?\s(?:-[A-Za-z]*u|--user)(?:=|[ \t]*)(?P<curl_quote>["'])?[^\s:"']*:)
-      (?(curl_quote)[^"'\n]+|[^\s"']+)
-    | (?P<sshpass>\bsshpass(?:\s+-(?:[fdP][ \t]*\S+|[ehvV]\S*))*\s+-p[ \t]*(?P<sshpass_quote>["'])?)
-      (?(sshpass_quote)[^"'\n]+|[^\s"']+)
-    """,
-    re.VERBOSE,
+#
+# Masking stays linear in the length of the text: no part of it is read again
+# from each "curl" or "sshpass" in front of it.
+_CURL_WORD_RE = re.compile(r"\bcurl\b")
+_COMMAND_END_RE = re.compile(r"[\n|;&]")
+# The user flag, the user name and its colon, then the password. Letters in
+# front of the "u" are other short options run together with it; they exclude
+# "u", so the first "u" is the flag and nothing is tried twice.
+_CURL_USER_RE = re.compile(
+    r"""\s(?:-[A-Za-tv-z]*u|--user)(?:=|[ \t]*)(?P<quote>["'])?[^\s:"']*:(?P<password>(?(quote)[^"'\n]+|[^\s"']+))"""
+)
+# sshpass and the options it takes before -p, each read once, then -p and the
+# password. Without a -p the match still takes the options, so a long run of
+# them is not read again from the next "sshpass" among them.
+_SSHPASS_RE = re.compile(
+    r"""\bsshpass(?:\s+-(?:[fdP][ \t]*\S+|[ehvV]\S*))*"""
+    r"""(?:\s+-p[ \t]*(?P<quote>["'])?(?P<password>(?(quote)[^"'\n]+|[^\s"']+)))?"""
 )
 # scheme://, optional user info, host and path, optional query string. The
 # scheme is bounded so a long dotted word is not rescanned from every dot.
@@ -194,8 +204,39 @@ def _mask_secret_words(text: str) -> str:
     """Mask known token shapes, basic authentication, command passwords and values after a secret keyword."""
     text = _SECRET_SHAPE_RE.sub(REDACTED, text)
     text = _BASIC_AUTH_RE.sub(rf"\g<1>{REDACTED}", text)
-    text = _COMMAND_PASSWORD_RE.sub(lambda match: f"{match['curl'] or match['sshpass']}{REDACTED}", text)
+    text = _mask_curl_passwords(text)
+    text = _SSHPASS_RE.sub(_mask_sshpass_password, text)
     return _KEYWORD_VALUE_RE.sub(_mask_keyword_value, text)
+
+
+def _mask_curl_passwords(text: str) -> str:
+    """Mask the password of each user flag that follows "curl" in the same command."""
+    curls = [match.start() for match in _CURL_WORD_RE.finditer(text)]
+    if not curls:
+        return text
+    ends = [match.start() for match in _COMMAND_END_RE.finditer(text)]
+    pieces: list[str] = []
+    copied = position = 0
+    while flag := _CURL_USER_RE.search(text, position):
+        # The command holding the flag starts after the last separator in
+        # front of the blank before the flag.
+        separators_before = bisect_left(ends, flag.start())
+        command_start = ends[separators_before - 1] + 1 if separators_before else 0
+        first_curl = bisect_left(curls, command_start)
+        if first_curl < len(curls) and curls[first_curl] < flag.start():
+            pieces += (text[copied:flag.start("password")], REDACTED)
+            copied = position = flag.end()
+        else:
+            # Not a flag of curl; one of curl's may still start inside it.
+            position = flag.start() + 1
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
+def _mask_sshpass_password(match: re.Match[str]) -> str:
+    if match["password"] is None:
+        return match.group(0)
+    return f"{match.string[match.start():match.start('password')]}{REDACTED}"
 
 
 def _mask_keyword_value(match: re.Match[str]) -> str:

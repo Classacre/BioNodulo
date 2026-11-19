@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand } from '../commands/registry';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import { oneSubmissionAtATime } from '../features/runs/oneSubmissionAtATime';
+import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { installTestCommands, type TestCommands, type TestContext } from './helpers/commands';
 
 const apiMocks = vi.hoisted(() => ({ apiPost: vi.fn() }));
@@ -138,6 +139,7 @@ describe('the Run and Stop keys inside a field', () => {
     commands = undefined;
     setRuns([]);
     store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
+    store.set(ownRunIdsAtom, new Set<string>());
   });
 
   it('runs from a node field once the field has handed over its value', async () => {
@@ -179,6 +181,7 @@ describe('the Run and Stop keys inside a field', () => {
     await expect(executeCommand('run.stop')).resolves.toBe(false);
 
     store.set(canvasRunScopeAtom, { workflow: { id: 'wf-test', nodes: [] } as never, editorMode: false, cloudSources: new Map() });
+    rememberOwnRun('r1');
     setRuns([{ run_id: 'r1', workflow_id: 'wf-test', status: 'running', workflow_name: 'Flow', node_statuses: [],
       node_outputs: {}, execution_plan: [], previews: {}, artifacts: {}, start_time: new Date().toISOString() }]);
     render(<div className="react-flow__node"><input aria-label="threads" /></div>);
