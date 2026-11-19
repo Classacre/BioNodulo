@@ -94,6 +94,20 @@ describe('the selection toolbar', () => {
     expect(within(menu).getByRole('menuitem', { name: /^Select contents/ })).toBeInTheDocument();
   });
 
+  it('leaves a lone reroute dot alone, which has nothing to rename, run or collapse', async () => {
+    const commands = installTestCommands({});
+    onTestFinished(commands.dispose);
+    const reroute = { id: 'r', type: 'reroute', position: [300, 40] as [number, number], params: {}, ui: { title: '' } };
+    const view = render(<CanvasHarness nodes={[trimNode('a', 0, 0), reroute]} edges={[]} />);
+    await waitFor(() => expect(view.container.querySelectorAll('.react-flow__node')).toHaveLength(2));
+
+    act(() => requestNodeSelection(['r']));
+    await waitFor(() => expect(view.container.querySelector('.react-flow__node[data-id="r"]')).toHaveClass('selected'));
+    expect(toolbars()).toHaveLength(0);
+    await select(['a', 'r']);
+    expect(buttonNames()).toContain('Duplicate');
+  });
+
   it('runs its commands on the selection: Bypass presses, Rename edits the title in place', async () => {
     const { view, harness } = await mount();
     await select(['a']);

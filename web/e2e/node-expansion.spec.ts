@@ -61,7 +61,8 @@ for (const family of families) {
           await node.screenshot({ path: `test-results/expanded-canvas-${id}.png`, animations: 'disabled' });
         }
         await node.locator('.bio-node-header').click({ button: 'right' });
-        await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+        // The row shows the Delete command's key beside its title.
+        await page.getByRole('menuitem', { name: /^Delete/ }).click();
         await expect(node).toHaveCount(0);
       });
     }

@@ -95,10 +95,12 @@ function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionT
   const firstType = useStore(useCallback((state: ReactFlowState) => (firstId ? state.nodeLookup.get(firstId)?.type : undefined), [firstId]));
   const firstData = useStore(useCallback((state: ReactFlowState) => (firstId ? state.nodeLookup.get(firstId)?.data : undefined), [firstId]));
   const moreRef = useRef<HTMLButtonElement>(null);
-  if (!selectedIds.length) return null;
+  const g = (firstData as { g?: GraphNode } | undefined)?.g;
+  // A lone reroute dot has nothing to rename, run or collapse; Delete and the
+  // context menu serve it.
+  if (!selectedIds.length || (selectedIds.length === 1 && g?.type === 'reroute')) return null;
 
   const group = selectedIds.length === 1 && firstType === 'group';
-  const g = (firstData as { g?: GraphNode } | undefined)?.g;
   const colour = (group ? (firstData as { color?: string } | undefined)?.color : g?.color) ?? '#64748b';
   const referenceOnly = Boolean(g && (isGeneratedRegistryNodeId(g.type) || g.meta?.registry_origin?.execution_status === 'definition_only'));
   const more = (

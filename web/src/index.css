@@ -1354,7 +1354,9 @@ body.is-dragging-panel {
   font-weight: 600;
   border-radius: 7px 7px 0 0;
 }
-.bio-node-title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* As wide as its text: a double-click on it renames the node, one on the rest
+   of the header expands a collapsed node or enters a subgraph. */
+.bio-node-title { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bio-node-flag { display: inline-flex; align-items: center; flex: none; }
 
 .bio-node-io { display: flex; justify-content: space-between; padding-top: 2px; gap: 8px; }

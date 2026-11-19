@@ -810,7 +810,7 @@ const es = {
     insertCommandLabel: 'Insertar snippet...',
     insertedTitle: 'Snippet insertado',
     saveCommandDescription: 'Captura los nodos seleccionados y sus interconexiones en la biblioteca de snippets',
-    insertCommandDescription: 'Elige un snippet guardado e insértalo en el puntero',
+    insertCommandDescription: 'Elige un snippet guardado e insértalo donde está el puntero',
     group: 'Snippets',
     searchPlaceholder: 'Buscar snippets...',
     noMatch: 'Ningún snippet coincide',

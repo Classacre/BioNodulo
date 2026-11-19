@@ -272,6 +272,19 @@ describe('canvas editing commands', () => {
     expect(harness.current.nodes().map(node => node.id)).toEqual(['e']);
   });
 
+  it('a double-click on the header of a collapsed node, beside its title, expands it; on the title it renames', async () => {
+    const { view, harness } = await mount([trimNode('a', 0, 0, { ui: { collapsed: true } }), trimNode('b', 400, 0)]);
+    const header = nodeEl(view.container, 'a')!.querySelector<HTMLElement>('.bio-node-header')!;
+
+    fireEvent.doubleClick(header.querySelector('.bio-node-title')!);
+    expect(await screen.findByRole('textbox', { name: 'Title' })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Title' }), { key: 'Escape' });
+    expect(harness.current.nodes()[0].ui?.collapsed).toBe(true);
+
+    fireEvent.doubleClick(header);
+    await waitFor(() => expect(harness.current.nodes()[0].ui?.collapsed).toBe(false));
+  });
+
   it('F2 renames the one selected node in place; Enter keeps the title', async () => {
     const { view, harness } = await mount(three());
     await select(view.container, ['b']);
