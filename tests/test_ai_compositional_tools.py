@@ -455,5 +455,5 @@ def test_compositional_tools_are_registered_with_expected_flags() -> None:
             assert tool.mutates is True, name
     save_tool = get_tool("save_as_template")
     assert save_tool is not None
-    assert save_tool.action is True
+    assert save_tool.requires_opt_in is False
     assert save_tool.mutates is False

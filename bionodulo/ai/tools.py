@@ -1,15 +1,19 @@
 """Tool registry and executor for the BioNodulo AI assistant."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import functools
+import importlib.util
 import inspect
 import json
 import logging
 import os
 import re
+import sys
 import uuid
-from pathlib import Path
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from bionodulo.ai.research_tools import RESEARCH_TOOLS
@@ -18,7 +22,7 @@ from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
 from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
 from bionodulo.core.credentials import REDACTED, is_secret_key, redact_tree
-from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, safe_run_dir
+from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, run_id_stem, safe_run_dir
 
 logger = logging.getLogger(__name__)
 
@@ -201,16 +205,11 @@ def _load_template_file(path: Path) -> dict[str, Any]:
     return _normalize_workflow(data)
 
 
-def _get_current_workflow(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    return {"workflow": ctx.workflow}
+def _get_workflow_summary(ctx: ToolContext, full: bool | None = False, **kwargs: Any) -> dict[str, Any]:
+    """Compact summary of the active workflow, plus its full JSON when ``full``.
 
-
-def _get_workflow_summary(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    """Compact summary of the active workflow.
-
-    Returned in place of the full JSON when the assistant only needs to know
-    *what* is on the canvas, not every parameter. Roughly 10-50x smaller than
-    `get_current_workflow` on a realistic graph; preferable as a first call.
+    The summary says *what* is on the canvas; it is roughly 10-50x smaller
+    than the full graph with every parameter, so it is the cheap first call.
     """
     wf = ctx.workflow or {}
     nodes = wf.get("nodes") or []
@@ -230,7 +229,7 @@ def _get_workflow_summary(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
         for n in nodes
         if isinstance(n, dict)
     ]
-    return {
+    summary: dict[str, Any] = {
         "name": wf.get("name", "Untitled"),
         "description": wf.get("description", ""),
         "node_count": len(nodes),
@@ -239,44 +238,57 @@ def _get_workflow_summary(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
         "node_type_counts": node_types,
         "nodes": node_list,
     }
+    if full:
+        summary["workflow"] = wf
+    return summary
 
 
-def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    """Return diagnostic info from the most recent failed run.
+_UNSUCCESSFUL_RUN_STATUSES = frozenset({"failed", "cancelled", "interrupted"})
 
-    Reads `RunQueue.history()` when available and extracts the first failing
-    node's error message + the tail of the run log. Saves the assistant from
-    chasing the user for screenshots when something blew up.
-    """
-    queue = getattr(ctx.settings, "_run_queue", None)
-    if queue is None:
-        return {"error": "No run history available in this request context."}
-    try:
-        history = list(queue.history())
-    except Exception as exc:
-        return {"error": f"Could not read run history: {exc}"}
-    failed = next((r for r in history if r.get("status") in ("error", "failed", "cancelled")), None)
-    if failed is None:
-        return {"status": "ok", "message": "No failed runs in history."}
-    result = failed.get("result") or {}
-    error_message = result.get("error") or failed.get("error") or ""
-    failing_node = None
+
+def _failing_node(result: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The first node that failed, from the run's node results or its history entry."""
     for node_id, node_result in (result.get("node_results") or {}).items():
         if isinstance(node_result, dict) and node_result.get("status") in ("error", "failed"):
-            failing_node = {
+            return {
                 "id": node_id,
-                "error": node_result.get("error", ""),
+                "error": str(node_result.get("error", ""))[:1000],
                 "command": node_result.get("command", ""),
             }
-            break
-    log_tail = (result.get("logs") or [])[-50:]
+    for status in entry.get("node_statuses") or []:
+        if isinstance(status, dict) and status.get("status") in ("error", "failed"):
+            return {"id": status.get("node_id"), "error": str(status.get("error", ""))[:1000], "command": ""}
+    return None
+
+
+async def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
+    """Return diagnostic info from the most recent unsuccessful run.
+
+    History entries carry no node results or logs, so the run record supplies
+    the failing node and error and the run's log files supply the tail. Saves
+    the assistant from chasing the user for screenshots when something blew up.
+    """
+    queue = ctx.run_queue
+    if queue is None or not hasattr(queue, "list_history"):
+        return {"error": "No run history is available in this context."}
+    history = queue.list_history()
+    failed = next((entry for entry in history if entry.get("status") in _UNSUCCESSFUL_RUN_STATUSES), None)
+    if failed is None:
+        return {"failed_run": None, "message": "No failed, cancelled or interrupted runs in history."}
+    run_id = str(failed.get("run_id"))
+    record = queue.get_run(run_id) if hasattr(queue, "get_run") else None
+    result = (record or {}).get("result") or {}
+    logs = await asyncio.to_thread(_read_run_logs, ctx, run_id, tail=50)
+    # run_status and run_error, not status and error: the run's failure is
+    # this tool's data, not a failure of the tool itself.
     return {
-        "run_id": failed.get("run_id"),
-        "workflow_name": failed.get("name"),
-        "status": failed.get("status"),
-        "error": str(error_message)[:1000],
-        "failing_node": failing_node,
-        "log_tail": log_tail,
+        "run_id": run_id,
+        "workflow_name": failed.get("workflow_name"),
+        "run_status": failed.get("status"),
+        "run_error": str(result.get("error") or "")[:1000],
+        "failing_node": _failing_node(result, failed),
+        "log_tail": logs.get("log_tail", []),
+        **({"log_note": logs["error"]} if logs.get("error") else {}),
     }
 
 
@@ -426,12 +438,18 @@ def input_helpers_for_contracts(ctx: ToolContext, contracts: list[dict[str, Any]
     return helpers
 
 
-def _get_dependency_report(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
+async def _get_dependency_report(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
     from bionodulo.manager.resolver import resolve_workflow
 
     if not ctx.registry:
         return {"error": "Node registry not available"}
-    report = resolve_workflow(ctx.workflow, ctx.registry)
+    # The resolver imports node modules, reads files and probes executables.
+    # A worker thread keeps that off the event loop and gives the resolver's
+    # own event loop a thread where none is running.
+    env_isolation = getattr(getattr(ctx.settings, "execution", None), "env_isolation", "auto")
+    report = await asyncio.to_thread(
+        resolve_workflow, ctx.workflow, ctx.registry, _workspace_root(ctx), env_isolation=env_isolation,
+    )
     return report.to_dict()
 
 
@@ -1219,36 +1237,14 @@ def _list_flow_control_nodes(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
     }
 
 
-def _resolve_dependencies(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    return _get_dependency_report(ctx)
-
-
 def _get_settings(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
     return {"settings": redact_tree(_settings_dict(ctx))}
-
-
-def _update_setting(ctx: ToolContext, key: str, value: Any, **kwargs: Any) -> dict[str, Any]:
-    return {
-        "setting_key": key,
-        "setting_value": value,
-        "note": "Settings changes require user confirmation and should be made through the Settings panel.",
-    }
 
 
 def _list_environments(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
     from bionodulo.environments.manifest import list_all_envs
 
     return {"environments": list_all_envs(_workspace_root(ctx))}
-
-
-def _ensure_workflow_environment(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    return {
-        "success": False,
-        "message": (
-            "Environment creation is handled by the app's dependency resolver and "
-            "/api/manager/ensure-workflow-env so the user can review the install plan first."
-        ),
-    }
 
 
 def _get_system_stats(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
@@ -1275,7 +1271,7 @@ def _get_system_stats(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
     }
 
 
-def _get_run_history(ctx: ToolContext, limit: int | None = 10, **kwargs: Any) -> dict[str, Any]:
+async def _get_run_history(ctx: ToolContext, limit: int | None = 10, **kwargs: Any) -> dict[str, Any]:
     """Recent run records (most recent first) from the live run queue."""
     queue = ctx.run_queue
     if queue is None or not hasattr(queue, "list_history"):
@@ -1291,12 +1287,35 @@ def _get_run_history(ctx: ToolContext, limit: int | None = 10, **kwargs: Any) ->
     runs = [
         {
             "run_id": r.get("run_id"),
-            "name": r.get("name"),
+            "name": r.get("workflow_name"),
             "status": r.get("status"),
         }
         for r in history[: max(1, count)]
     ]
     return {"runs": runs, "count": len(runs)}
+
+
+def _run_readiness(ctx: ToolContext, workflow: dict[str, Any], options: dict[str, Any]) -> dict[str, Any] | None:
+    """Why the workflow cannot be queued, or None. The same checks as a run started from the editor."""
+    from bionodulo.nodes.registry_catalog import registry_execution_blockers
+    from bionodulo.workflow.validation import validate_workflow
+
+    validation = validate_workflow(workflow, ctx.registry)
+    if not validation.valid:
+        return {"error": "Workflow is invalid; fix these before running.", "validation_errors": validation.errors}
+    blockers = registry_execution_blockers(workflow)
+    if blockers:
+        return {"error": "Generated registry definitions need an executable binding before running.",
+                "blockers": blockers}
+    check_semantics = getattr(ctx.executor, "check_semantics", None)
+    if check_semantics is not None:
+        try:
+            semantics = check_semantics(workflow, options)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        if not semantics.ok:
+            return {"error": "Workflow violates semantic contracts.", "semantics": semantics.to_dict()}
+    return None
 
 
 async def _run_workflow(
@@ -1305,53 +1324,41 @@ async def _run_workflow(
     target_nodes: list[str] | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Execute the current workflow and return a status summary.
+    """Queue the current workflow and return its run id at once.
 
-    Runs synchronously through the workflow executor and waits for completion,
-    so the assistant can inspect per-node results and drive a debug loop.
+    The run goes through the same queue as a run started from the editor, so
+    it shows in the run list, can be stopped there, and keeps running after
+    the chat turn ends. Its progress is read with get_run_status and
+    read_run_logs.
     """
-    executor = ctx.executor
-    if executor is None or not hasattr(executor, "execute"):
-        return {"error": "No execution backend is available in this context."}
-    from bionodulo.workflow.validation import validate_workflow
-
-    validation = validate_workflow(ctx.workflow, ctx.registry)
-    if not validation.valid:
-        return {
-            "error": "Workflow is invalid; fix these before running.",
-            "validation_errors": validation.errors,
-        }
-    run_id = _new_id("airun")
-    options: dict[str, Any] = {}
-    if target_nodes:
-        options["target_nodes"] = list(target_nodes)
-    try:
-        result = await executor.execute(
-            run_id=run_id,
-            workflow=ctx.workflow,
-            options=options,
-            force=bool(force),
-        )
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.exception("AI run_workflow failed")
-        return {"run_id": run_id, "status": "failed", "error": str(exc)}
-    node_results = result.get("node_results", {}) if isinstance(result, dict) else {}
-    node_statuses = {nid: nr.get("status") for nid, nr in node_results.items() if isinstance(nr, dict)}
-    failed_nodes = {
-        nid: str(nr.get("error", ""))[:500]
-        for nid, nr in node_results.items()
-        if isinstance(nr, dict) and nr.get("status") in ("failed", "error")
-    }
+    queue = ctx.run_queue
+    if queue is None or not hasattr(queue, "submit"):
+        return {"error": "No run queue is available in this context."}
+    workflow = copy.deepcopy(ctx.workflow)
+    options: dict[str, Any] = {"target_nodes": [str(node) for node in target_nodes]} if target_nodes else {}
+    # Validation may import node modules: keep it off the event loop.
+    refusal = await asyncio.to_thread(_run_readiness, ctx, workflow, options)
+    if refusal is not None:
+        return refusal
+    name = str(workflow.get("name") or "Untitled")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    run_id = f"{run_id_stem(name)}_{stamp}_{uuid.uuid4().hex[:6]}"
+    await queue.submit(
+        workflow=workflow,
+        run_id=run_id,
+        options=options,
+        force=bool(force),
+        metadata={"name": name, "target_nodes": options.get("target_nodes", []), "force_nodes": []},
+    )
     return {
         "run_id": run_id,
-        "status": result.get("status") if isinstance(result, dict) else "unknown",
-        "node_statuses": node_statuses,
-        "failed_nodes": failed_nodes,
-        "error": result.get("error") if isinstance(result, dict) else None,
+        "status": "queued",
+        "note": ("The run is in the queue and continues after this reply. Check it with get_run_status or "
+                 "read_run_logs; a long run may still be going, so tell the user rather than waiting."),
     }
 
 
-def _get_run_status(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, Any]:
+async def _get_run_status(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, Any]:
     """Status and per-node results for a run id."""
     queue = ctx.run_queue
     if queue is None or not hasattr(queue, "get_run"):
@@ -1421,102 +1428,24 @@ async def _retry_run(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, 
     return {"retried_from": run_id, "run_id": new_run_id}
 
 
-async def _search_literature(
-    ctx: ToolContext,
-    query: str,
-    max_results: int | None = 5,
-    **kwargs: Any,
-) -> dict[str, Any]:
-    """Search PubMed (NCBI E-utilities) for papers matching a query.
+def _custom_node_name_refusal(stem: str, folder: Path) -> str | None:
+    """Why a custom-node module may not take this name, or None.
 
-    Keyless. Grounds method choices in the literature. Returns title, authors,
-    journal, year, PMID, DOI, abstract (via efetch), and free full-text links
-    (PubMed Central) where available, so the assistant can extract current
-    best practices -- and know when a paper is inaccessible and must be
-    requested from the user.
+    The module is imported under its file name, so a name Python can already
+    import would shadow a standard or installed module, and an existing file
+    holds someone's node.
     """
-    import xml.etree.ElementTree as ET
-
-    import httpx
-
+    if stem in sys.stdlib_module_names:
+        return f"'{stem}' is a Python standard-library module name; choose another name."
     try:
-        count = max(1, min(int(max_results) if max_results is not None else 5, 20))
-    except (TypeError, ValueError):
-        count = 5
-    base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
-    params_search: dict[str, str | int] = {"db": "pubmed", "term": query, "retmax": count, "retmode": "json"}
-    try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            search = await client.get(f"{base}/esearch.fcgi", params=params_search)
-            search.raise_for_status()
-            ids = (search.json().get("esearchresult", {}) or {}).get("idlist", []) or []
-            if not ids:
-                return {"query": query, "results": [], "count": 0}
-            summary = await client.get(
-                f"{base}/esummary.fcgi",
-                params={"db": "pubmed", "id": ",".join(ids), "retmode": "json"},
-            )
-            summary.raise_for_status()
-            payload = summary.json().get("result", {}) or {}
-            # Abstracts come from efetch as XML; one request for all ids.
-            abstracts: dict[str, str] = {}
-            fetched = await client.get(
-                f"{base}/efetch.fcgi",
-                params={"db": "pubmed", "id": ",".join(ids), "rettype": "abstract", "retmode": "xml"},
-            )
-            fetched.raise_for_status()
-            root = ET.fromstring(fetched.text)
-            for article in root.iter("PubmedArticle"):
-                pmid_el = article.find("./MedlineCitation/PMID")
-                if pmid_el is None or not (pmid_el.text or "").strip():
-                    continue
-                parts = []
-                for abstext in article.findall("./MedlineCitation/Article/Abstract/AbstractText"):
-                    text = "".join(abstext.itertext()).strip()
-                    if not text:
-                        continue
-                    label = abstext.get("Label")
-                    parts.append(f"{label}: {text}" if label else text)
-                abstract = "\n".join(parts).strip()
-                if abstract and pmid_el.text:
-                    abstracts[pmid_el.text.strip()] = abstract[:2000]
-    except Exception as exc:
-        return {"error": f"Literature search failed: {exc}", "query": query}
-
-    results = []
-    for pmid in ids:
-        entry = payload.get(pmid) or {}
-        doi = ""
-        pmc = ""
-        for article_id in entry.get("articleids", []) or []:
-            idtype = article_id.get("idtype")
-            if idtype == "doi" and not doi:
-                doi = article_id.get("value", "")
-            elif idtype == "pmc" and not pmc:
-                pmc = article_id.get("value", "")
-        abstract = abstracts.get(pmid, "")
-        result = {
-            "pmid": pmid,
-            "title": entry.get("title", ""),
-            "authors": [a.get("name", "") for a in (entry.get("authors") or [])][:6],
-            "journal": entry.get("fulljournalname") or entry.get("source", ""),
-            "year": (entry.get("pubdate", "") or "")[:4],
-            "doi": doi,
-            "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
-            "doi_url": f"https://doi.org/{doi}" if doi else "",
-            "abstract": abstract,
-        }
-        if pmc:
-            # PubMed Central id means a free full text exists.
-            result["free_full_text_url"] = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmc}/"
-        if not abstract and not pmc:
-            result["access_note"] = (
-                "No abstract or free full text available — the paper is likely "
-                "paywalled. Ask the user to upload the PDF or paste the relevant "
-                "sections before relying on it."
-            )
-        results.append(result)
-    return {"query": query, "results": results, "count": len(results)}
+        importable = importlib.util.find_spec(stem) is not None
+    except (ImportError, ValueError):
+        importable = True
+    if importable:
+        return f"'{stem}' is already an importable Python module; choose another name."
+    if (folder / f"{stem}.py").exists() or (folder / f"{stem}.requirements.txt").exists():
+        return f"A custom node named '{stem}' already exists; choose another name."
+    return None
 
 
 def _write_custom_node(
@@ -1546,14 +1475,22 @@ def _write_custom_node(
     base.mkdir(parents=True, exist_ok=True)
 
     safe_stem = "".join(ch if ch.isalnum() or ch in ("_",) else "_" for ch in Path(name).stem) or "custom_node"
+    refusal = _custom_node_name_refusal(safe_stem, base)
+    if refusal:
+        return {"error": refusal}
     module_path = base / f"{safe_stem}.py"
+    req_path = base / f"{safe_stem}.requirements.txt"
     try:
-        module_path.write_text(code, encoding="utf-8")
+        # "x" never replaces a file another write put there in the meantime.
+        with module_path.open("x", encoding="utf-8") as handle:
+            handle.write(code)
         written = [str(module_path)]
         if requirements:
-            req_path = base / f"{safe_stem}.requirements.txt"
-            req_path.write_text("\n".join(str(r) for r in requirements) + "\n", encoding="utf-8")
+            with req_path.open("x", encoding="utf-8") as handle:
+                handle.write("\n".join(str(r) for r in requirements) + "\n")
             written.append(str(req_path))
+    except FileExistsError:
+        return {"error": f"A custom node named '{safe_stem}' already exists; choose another name."}
     except OSError as exc:
         return {"error": f"Could not write custom node: {exc}"}
     return {
@@ -1731,6 +1668,26 @@ def _redact_secret_line(body: str) -> tuple[str, bool]:
     return "".join(parts), False
 
 
+def _url_file_name(url: str) -> str:
+    return url.rstrip("/").split("/")[-1] or "download.dat"
+
+
+def _numbered_file_name(dest_name: str | None, url: str, index: int, count: int) -> str | None:
+    """The local name for file ``index`` of ``count``; None keeps the source's name.
+
+    One file takes ``dest_name`` as given. Several share it as a prefix, so
+    paired reads cannot overwrite each other: ``sample`` becomes
+    ``sample_1.fastq.gz`` and ``sample_2.fastq.gz``.
+    """
+    if not dest_name:
+        return None
+    if count == 1:
+        return dest_name
+    suffix = "".join(PurePosixPath(_url_file_name(url)).suffixes)
+    prefix = dest_name[: -len(suffix)] if suffix and dest_name.endswith(suffix) else dest_name
+    return f"{prefix}_{index}{suffix}"
+
+
 async def _download_dataset(
     ctx: ToolContext,
     source: str,
@@ -1754,7 +1711,11 @@ async def _download_dataset(
     except (TypeError, ValueError):
         cap_bytes = 2048 * 1024 * 1024
 
-    async def _download_url(url: str) -> dict[str, Any]:
+    # One budget for the whole call: an accession can list several files.
+    used = 0
+
+    async def _download_url(url: str, name: str | None = None) -> dict[str, Any]:
+        nonlocal used
         if not url.startswith(("http://", "https://", "ftp://")):
             return {"error": f"Unsupported URL scheme: {url}"}
         fetch_url = url.replace("ftp://", "https://", 1) if url.startswith("ftp://") else url
@@ -1764,7 +1725,7 @@ async def _download_dataset(
             await assert_safe_url_async(fetch_url)  # SSRF guard
         except ValueError as exc:
             return {"error": str(exc)}
-        name = dest_name or fetch_url.rstrip("/").split("/")[-1] or "download.dat"
+        name = name or _url_file_name(fetch_url)
         safe_name = "".join(ch if ch.isalnum() or ch in ("_", "-", ".") else "_" for ch in name)
         target = data_dir / safe_name
         written = 0
@@ -1780,18 +1741,20 @@ async def _download_dataset(
                     with open(target, "wb") as handle:
                         async for chunk in resp.aiter_bytes(1024 * 256):
                             written += len(chunk)
-                            if written > cap_bytes:
+                            if used + written > cap_bytes:
                                 handle.close()
                                 target.unlink(missing_ok=True)
-                                return {"error": f"Download exceeded {max_mb} MB cap."}
+                                return {"error": f"Downloads exceeded the {max_mb} MB limit of this request."}
                             handle.write(chunk)
         except Exception as exc:
             return {"error": f"Download failed for {url}: {exc}"}
+        finally:
+            used += written
         return {"path": str(target), "bytes": written}
 
     accession = source.strip()
     if accession.startswith(("http://", "https://", "ftp://")):
-        result = await _download_url(accession)
+        result = await _download_url(accession, dest_name)
         if "error" in result:
             return {"source": source, **result}
         return {"source": source, "downloaded": [result]}
@@ -1817,9 +1780,11 @@ async def _download_dataset(
         if not ftp_links:
             return {"error": f"No FASTQ files found for accession {accession}", "source": source}
         downloaded = []
-        for link in ftp_links:
-            url = link if link.startswith(("http", "ftp")) else f"https://{link}"
-            res = await _download_url(url)
+        for index, link in enumerate(ftp_links, start=1):
+            # ENA lists links without a scheme ("ftp.sra.ebi.ac.uk/..."): only a
+            # real scheme counts, not a host name that starts with "ftp".
+            url = link if link.startswith(("http://", "https://", "ftp://")) else f"https://{link}"
+            res = await _download_url(url, _numbered_file_name(dest_name, url, index, len(ftp_links)))
             downloaded.append(res)
         return {"source": source, "accession": accession, "downloaded": downloaded}
 
@@ -1832,27 +1797,16 @@ async def _download_dataset(
     }
 
 
-def _get_collaboration_status(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    settings = _settings_dict(ctx)
-    enabled = bool(settings.get("bionodulo.collab.enabled", False))
-    return {
-        "enabled": enabled,
-        "mode": "collaboration" if enabled else "local",
-        "workflow_id": ctx.workflow_id,
-    }
-
-
-ALL_TOOLS: list[ToolDefinition] = [
-    ToolDefinition("get_current_workflow", "Get the full JSON of the active workflow.", [], _get_current_workflow),
+_WORKFLOW_TOOLS: list[ToolDefinition] = [
     ToolDefinition(
         "get_workflow_summary",
-        "Get a compact summary of the workflow (node + edge counts, node types, ids/titles). Prefer this over get_current_workflow when you only need to know what's on the canvas, not full parameter values.",
-        [],
+        "Get a compact summary of the workflow (node + edge counts, node types, ids/titles). Pass full=true only when you need every node's parameter values: the full workflow JSON is then included.",
+        [ToolParameter("full", "boolean", "Also return the full workflow JSON", required=False, default=False)],
         _get_workflow_summary,
     ),
     ToolDefinition(
         "explain_last_failure",
-        "Summarize the most recent failed run: status, error message, first failing node, and a tail of the run log. Use when the user asks what went wrong or why a run failed.",
+        "Summarize the most recent failed, cancelled or interrupted run: its status, error, first failing node, and a tail of the run log. Use when the user asks what went wrong or why a run failed.",
         [],
         _explain_last_failure,
     ),
@@ -1874,7 +1828,6 @@ ALL_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition("validate_workflow", "Validate the current workflow graph.", [], _validate_workflow),
     ToolDefinition("get_dependency_report", "Resolve missing tools and packages for the current workflow.", [], _get_dependency_report),
-    ToolDefinition("resolve_dependencies", "Alias for get_dependency_report.", [], _resolve_dependencies),
     ToolDefinition("list_environments", "List existing local workflow environments from the workspace envs directory.", [], _list_environments),
     ToolDefinition("list_workflow_templates", "List built-in local workflow templates available without collaboration.", [], _list_workflow_templates),
     ToolDefinition("get_settings", "Get current application settings.", [], _get_settings),
@@ -1887,13 +1840,12 @@ ALL_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "run_workflow",
-        "Execute the current workflow and wait for it to finish, returning the overall status and per-node statuses/errors. Use this to test a workflow or to drive an autonomous debug loop. Validates the graph first.",
+        "Validate the current workflow and put it in the run queue, like the Run button. Returns the run id at once; the run keeps going after your reply. Follow it with get_run_status and read_run_logs.",
         [
             ToolParameter("force", "boolean", "Ignore the cache and re-run every node", required=False, default=False),
             ToolParameter("target_nodes", "array", "Only run up to these node IDs (and their upstreams)", required=False, default=None),
         ],
         _run_workflow,
-        action=True,
     ),
     ToolDefinition(
         "get_run_status",
@@ -1916,27 +1868,17 @@ ALL_TOOLS: list[ToolDefinition] = [
         "Re-submit a previous run to the execution queue.",
         [ToolParameter("run_id", "string", "Run identifier to retry")],
         _retry_run,
-        action=True,
-    ),
-    ToolDefinition(
-        "search_literature",
-        "Research the current literature: search PubMed for papers matching a query and return titles, authors, journal, year, PMID, DOI, abstracts, and free full-text links where available. ALWAYS use this before designing a new workflow from scratch, before choosing tools/nodes for an analysis, and whenever the user brainstorms an approach or asks about best practices or research. If a key paper has no abstract and no free full text, ask the user to upload it (give the link) before relying on it.",
-        [
-            ToolParameter("query", "string", "PubMed search query"),
-            ToolParameter("max_results", "integer", "Maximum papers to return (<=20)", required=False, default=5),
-        ],
-        _search_literature,
     ),
     ToolDefinition(
         "write_custom_node",
-        "Write a Python custom-node module into the custom_nodes directory so a tool not covered by the built-in nodes can be used. Provide the full module source and any conda/pip requirements.",
+        "Write a new Python custom-node module into the custom_nodes directory so a tool not covered by the built-in nodes can be used; it loads at the next start. Provide the full module source and any conda/pip requirements. The name must be new and must not be an importable Python module.",
         [
             ToolParameter("name", "string", "Module/file name (without extension)"),
             ToolParameter("code", "string", "Full Python source for the custom node module"),
             ToolParameter("requirements", "array", "conda/pip packages the node needs", required=False, default=None),
         ],
         _write_custom_node,
-        action=True,
+        requires_opt_in=True,
     ),
     ToolDefinition(
         "read_workspace_file",
@@ -1952,13 +1894,11 @@ ALL_TOOLS: list[ToolDefinition] = [
         "Download a dataset into the workspace data directory from a direct URL or an ENA/SRA run accession (SRR/ERR/DRR...). Use to fetch a paper's referenced sequencing data.",
         [
             ToolParameter("source", "string", "A download URL or an ENA/SRA run accession"),
-            ToolParameter("dest_name", "string", "Optional local filename", required=False, default=None),
-            ToolParameter("max_mb", "integer", "Maximum download size in MB", required=False, default=2048),
+            ToolParameter("dest_name", "string", "Optional local filename; with several files, a prefix numbered _1, _2, ...", required=False, default=None),
+            ToolParameter("max_mb", "integer", "Maximum total download size in MB for all files", required=False, default=2048),
         ],
         _download_dataset,
-        action=True,
     ),
-    ToolDefinition("get_collaboration_status", "Report whether the app is in local mode or collaboration mode.", [], _get_collaboration_status),
     ToolDefinition(
         "add_node",
         "Add a registry-backed node to the workflow with safe unique IDs and default parameters.",
@@ -2030,7 +1970,6 @@ ALL_TOOLS: list[ToolDefinition] = [
             ToolParameter("tags", "array", "Search tags", required=False, default=None),
         ],
         _save_as_template,
-        action=True,
     ),
     ToolDefinition(
         "extract_subgraph",
@@ -2067,67 +2006,77 @@ ALL_TOOLS: list[ToolDefinition] = [
         [],
         _list_flow_control_nodes,
     ),
-    ToolDefinition(
-        "ensure_workflow_environment",
-        "Explain how the app creates workflow-scoped environments through the resolver review flow.",
-        [],
-        _ensure_workflow_environment,
-        mutates=False,
-    ),
-    ToolDefinition(
-        "update_setting",
-        "Draft a settings change for user confirmation rather than applying it silently.",
-        [ToolParameter("key", "string", "Setting key"), ToolParameter("value", "any", "New value")],
-        _update_setting,
-        mutates=True,
-    ),
 ]
 
 
-# Research tools (OpenAlex / PubMed / arXiv) and skill packs (list/load/import
-# plus the optional feynman CLI bridge) live in their own modules to keep this
-# file focused on workflow editing.
-ALL_TOOLS = ALL_TOOLS + RESEARCH_TOOLS + SKILL_TOOLS
+# Research tools (literature search, paper and citation lookup) and skill packs
+# (list/load/import plus the optional feynman CLI bridge) live in their own
+# modules to keep this file focused on workflow editing.
+ALL_TOOLS: list[ToolDefinition] = [*_WORKFLOW_TOOLS, *RESEARCH_TOOLS, *SKILL_TOOLS]
+_TOOLS_BY_NAME: dict[str, ToolDefinition] = {tool.name: tool for tool in ALL_TOOLS}
 
 
 # These tools only inspect the request's graph, draft graph changes, read
 # bundled metadata, or query public literature. Shared editor workers must
 # never read/write tenant files, execute commands, or access global settings.
 _EDITOR_TOOLS = frozenset({
-    "get_current_workflow", "get_workflow_summary", "list_available_nodes", "get_node_info",
-    "validate_workflow", "get_dependency_report", "resolve_dependencies", "list_workflow_templates",
+    "get_workflow_summary", "list_available_nodes", "get_node_info",
+    "validate_workflow", "get_dependency_report", "list_workflow_templates",
     "add_node", "update_node", "remove_node", "add_edge", "remove_edge", "load_template",
     "set_workflow_name", "set_workflow_description", "add_group", "add_note", "extract_subgraph",
-    "add_subgraph_instance", "list_flow_control_nodes", "search_literature", "literature_search",
-    "pubmed_search", "arxiv_search", "europepmc_search", "clinicaltrials_search", "get_paper",
+    "add_subgraph_instance", "list_flow_control_nodes", "search_literature", "get_paper",
     "citation_lookup", "list_skills", "load_skill",
 })
 
+#: User setting that lets the assistant use tools that plant code or run
+#: external programs (``ToolDefinition.requires_opt_in``). Off by default.
+ALLOW_CODE_TOOLS_SETTING = "bionodulo.ai.allowCodeTools"
 
-def tool_available(name: str) -> bool:
+
+def code_tools_allowed(ctx: ToolContext) -> bool:
+    """Whether the user switched on the code-writing and program-running tools."""
+    getter = getattr(ctx.settings_manager, "get", None)
+    if getter is None:
+        return False
+    try:
+        return getter(ALLOW_CODE_TOOLS_SETTING, False) is True
+    except Exception:
+        return False
+
+
+def _unavailable_reason(tool: ToolDefinition, ctx: ToolContext) -> str | None:
+    if editor_mode_from_env() and tool.name not in _EDITOR_TOOLS:
+        return f"Tool '{tool.name}' is disabled in shared editor mode"
+    if tool.requires_opt_in and not code_tools_allowed(ctx):
+        return (f"Tool '{tool.name}' writes code or runs external programs and is turned off. "
+                f"The user can allow it with the setting {ALLOW_CODE_TOOLS_SETTING}.")
+    return None
+
+
+def tool_available(name: str, ctx: ToolContext) -> bool:
     """Apply the same boundary when advertising and dispatching a tool."""
-    return not editor_mode_from_env() or name in _EDITOR_TOOLS
+    tool = get_tool(name)
+    return tool is not None and _unavailable_reason(tool, ctx) is None
 
 
 def get_tool(name: str) -> ToolDefinition | None:
     """Get a tool by name."""
-    for tool in ALL_TOOLS:
-        if tool.name == name:
-            return tool
-    return None
+    return _TOOLS_BY_NAME.get(name)
 
 
 def execute_tool(name: str, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """Execute a synchronous tool by name with the given arguments.
+    """Execute a synchronous tool by name with the given arguments, on the calling thread.
 
-    For async tools, prefer :func:`aexecute_tool`; calling this on an async tool
-    returns an error rather than an un-awaited coroutine.
+    For async tools, and from the event loop, prefer :func:`aexecute_tool`;
+    calling this on an async tool returns an error rather than an un-awaited
+    coroutine.
     """
     tool = get_tool(name)
     if not tool:
         return {"status": "error", "error": f"Tool '{name}' not found"}
-    if not tool_available(name):
-        return {"status": "error", "error": f"Tool '{name}' is disabled in shared editor mode"}
+    refusal = _unavailable_reason(tool, ctx)
+    if refusal:
+        return {"status": "error", "error": refusal}
     try:
         result = tool.execute(ctx, **arguments)
         if inspect.isawaitable(result):
@@ -2145,16 +2094,25 @@ def execute_tool(name: str, arguments: dict[str, Any], ctx: ToolContext) -> dict
 
 
 async def aexecute_tool(name: str, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """Execute a tool by name, awaiting it when the tool is asynchronous."""
+    """Execute a tool by name: a coroutine tool on the event loop, any other in a worker thread.
+
+    A synchronous tool may block (file reads, imports, subprocesses); in a
+    thread it cannot stall other requests, and the caller's timeout can stop
+    waiting for it. Tools run one at a time, so the shared context is safe.
+    """
     tool = get_tool(name)
     if not tool:
         return {"status": "error", "error": f"Tool '{name}' not found"}
-    if not tool_available(name):
-        return {"status": "error", "error": f"Tool '{name}' is disabled in shared editor mode"}
+    refusal = _unavailable_reason(tool, ctx)
+    if refusal:
+        return {"status": "error", "error": refusal}
     try:
-        result = tool.execute(ctx, **arguments)
-        if inspect.isawaitable(result):
-            result = await result
+        if inspect.iscoroutinefunction(tool.execute):
+            result = await tool.execute(ctx, **arguments)
+        else:
+            result = await asyncio.to_thread(tool.execute, ctx, **arguments)
+            if inspect.isawaitable(result):
+                result = await result
         if isinstance(result, dict) and result.get("error"):
             return {"status": "error", "error": result["error"], "result": result}
         return {"status": "ok", "result": result, "mutates": tool.mutates}

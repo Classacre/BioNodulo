@@ -389,6 +389,9 @@ class SettingsManager:
             "bionodulo.llm.apiKey": "",
             "bionodulo.llm.temperature": 0.2,
             "bionodulo.llm.maxTokens": 4096,
+            # Lets the assistant write custom-node code, import skill folders
+            # and run the Feynman CLI.
+            "bionodulo.ai.allowCodeTools": False,
             "bionodulo.collab.enabled": False,
         }
         self._settings: dict[str, Any] = {}

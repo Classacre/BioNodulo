@@ -1,8 +1,10 @@
-"""Research tools resolve papers across OpenAlex, PubMed, and arXiv.
+"""Research tools search and resolve papers across five keyless indexes.
 
 The assistant grounds workflow designs in the literature without any API keys,
-so these tools must parse three different response shapes (OpenAlex JSON,
-NCBI JSON + XML, arXiv Atom XML) and route identifiers to the right backend.
+so these tools must parse each index's response shape (OpenAlex JSON, NCBI
+JSON + XML, arXiv Atom XML, Europe PMC and ClinicalTrials.gov JSON) and route
+identifiers to the right backend. One ``search_literature`` tool picks the
+index with its ``source`` argument.
 Network access is replaced with ``httpx.MockTransport`` and the per-host
 throttle sleep is stubbed out, keeping the suite hermetic and fast.
 """
@@ -10,6 +12,10 @@ throttle sleep is stubbed out, keeping the suite hermetic and fast.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -102,9 +108,12 @@ async def test_literature_search_happy_path(monkeypatch: pytest.MonkeyPatch) -> 
 
     _install_transport(monkeypatch, handler)
 
-    result = await research_tools._literature_search(ToolContext(), query="deseq2", max_results=5, year_from=2020)
+    result = await research_tools._search_literature(
+        ToolContext(), query="deseq2", source="openalex", max_results=5, year_from=2020)
 
     assert result["count"] == 1
+    assert result["source"] == "openalex"
+    assert result["year_from"] == 2020
     paper = result["results"][0]
     assert paper["title"].startswith("Moderated estimation")
     assert paper["authors"] == ["Michael I Love", "Wolfgang Huber", "Simon Anders"]  # first 3 only
@@ -119,11 +128,11 @@ async def test_literature_search_happy_path(monkeypatch: pytest.MonkeyPatch) -> 
 @pytest.mark.asyncio
 async def test_literature_search_empty_and_error(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_transport(monkeypatch, lambda request: _json_response({"results": []}))
-    result = await research_tools._literature_search(ToolContext(), query="nothing")
-    assert result == {"query": "nothing", "year_from": None, "results": [], "count": 0}
+    result = await research_tools._search_literature(ToolContext(), query="nothing", source="openalex")
+    assert result == {"source": "openalex", "query": "nothing", "results": [], "count": 0}
 
     _install_transport(monkeypatch, lambda request: httpx.Response(500, text="boom"))
-    result = await research_tools._literature_search(ToolContext(), query="deseq2")
+    result = await research_tools._search_literature(ToolContext(), query="deseq2", source="openalex")
     assert "error" in result
     assert "OpenAlex search failed" in result["error"]
 
@@ -156,11 +165,13 @@ async def test_pubmed_search_happy_path(monkeypatch: pytest.MonkeyPatch) -> None
             return _json_response({"esearchresult": {"idlist": ["111", "222"]}})
         if "esummary" in request.url.path:
             return _json_response(_PUBMED_ESUMMARY)
+        if "efetch" in request.url.path:
+            return httpx.Response(200, text=_EFETCH_XML)
         raise AssertionError(f"unexpected path {request.url.path}")
 
     _install_transport(monkeypatch, handler)
 
-    result = await research_tools._pubmed_search(ToolContext(), query="rna-seq", max_results=2)
+    result = await research_tools._search_literature(ToolContext(), query="rna-seq", source="pubmed", max_results=2)
 
     assert result["count"] == 2
     first, second = result["results"]
@@ -170,18 +181,20 @@ async def test_pubmed_search_happy_path(monkeypatch: pytest.MonkeyPatch) -> None
     assert first["journal"] == "Genome Biology"
     assert first["year"] == "2014"
     assert first["doi"] == "10.1186/s13059-014-0550-8"
+    assert "BACKGROUND: Context matters." in first["abstract"]
     assert second["pmid"] == "222"
     assert second["doi"] == ""
+    assert "paywalled" in second["access_note"]
 
 
 @pytest.mark.asyncio
 async def test_pubmed_search_empty_and_error(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_transport(monkeypatch, lambda request: _json_response({"esearchresult": {"idlist": []}}))
-    result = await research_tools._pubmed_search(ToolContext(), query="nothing")
-    assert result == {"query": "nothing", "results": [], "count": 0}
+    result = await research_tools._search_literature(ToolContext(), query="nothing")
+    assert result == {"source": "pubmed", "query": "nothing", "results": [], "count": 0}
 
     _install_transport(monkeypatch, lambda request: httpx.Response(429, text="slow down"))
-    result = await research_tools._pubmed_search(ToolContext(), query="rna-seq")
+    result = await research_tools._search_literature(ToolContext(), query="rna-seq")
     assert "error" in result
     assert "PubMed search failed" in result["error"]
 
@@ -211,7 +224,8 @@ async def test_arxiv_search_happy_path(monkeypatch: pytest.MonkeyPatch) -> None:
 
     _install_transport(monkeypatch, handler)
 
-    result = await research_tools._arxiv_search(ToolContext(), query="protein folding", max_results=3)
+    result = await research_tools._search_literature(ToolContext(), query="protein folding", source="arxiv",
+                                                      max_results=3)
 
     assert result["count"] == 1
     paper = result["results"][0]
@@ -227,11 +241,11 @@ async def test_arxiv_search_happy_path(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_arxiv_search_empty_and_error(monkeypatch: pytest.MonkeyPatch) -> None:
     empty_feed = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
     _install_transport(monkeypatch, lambda request: httpx.Response(200, text=empty_feed))
-    result = await research_tools._arxiv_search(ToolContext(), query="nothing")
-    assert result == {"query": "nothing", "results": [], "count": 0}
+    result = await research_tools._search_literature(ToolContext(), query="nothing", source="arxiv")
+    assert result == {"source": "arxiv", "query": "nothing", "results": [], "count": 0}
 
     _install_transport(monkeypatch, lambda request: httpx.Response(502, text="bad gateway"))
-    result = await research_tools._arxiv_search(ToolContext(), query="protein")
+    result = await research_tools._search_literature(ToolContext(), query="protein", source="arxiv")
     assert "error" in result
     assert "arXiv search failed" in result["error"]
 
@@ -345,13 +359,71 @@ async def test_citation_lookup_rejects_non_doi_and_handles_errors(monkeypatch: p
 
 @pytest.mark.asyncio
 async def test_research_tools_registered_and_async_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("literature_search", "pubmed_search", "arxiv_search", "get_paper", "citation_lookup"):
-        assert get_tool(name) is not None, name
+    assert [tool.name for tool in research_tools.RESEARCH_TOOLS] == ["search_literature", "get_paper", "citation_lookup"]
+    for name in ("literature_search", "pubmed_search", "arxiv_search", "europepmc_search", "clinicaltrials_search"):
+        assert get_tool(name) is None, name
 
     _install_transport(monkeypatch, lambda request: _json_response({"results": []}))
-    result = await aexecute_tool("literature_search", {"query": "deseq2"}, ToolContext())
+    result = await aexecute_tool("search_literature", {"query": "deseq2", "source": "openalex"}, ToolContext())
     assert result["status"] == "ok"
     assert result["result"]["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_search_literature_rejects_unknown_source_and_bad_year(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_transport(monkeypatch, lambda request: (_ for _ in ()).throw(AssertionError("no request expected")))
+
+    unknown = await aexecute_tool("search_literature", {"query": "x", "source": "scholar"}, ToolContext())
+    assert unknown["status"] == "error"
+    assert "pubmed, openalex, europepmc, arxiv, clinicaltrials" in unknown["error"]
+
+    bad_year = await aexecute_tool("search_literature", {"query": "x", "year_from": "recent"}, ToolContext())
+    assert bad_year["status"] == "error"
+    assert "year_from" in bad_year["error"]
+
+
+@pytest.mark.asyncio
+async def test_search_literature_year_from_reaches_each_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.host == "export.arxiv.org":
+            return httpx.Response(200, text=_ARXIV_FEED)
+        if request.url.host == "clinicaltrials.gov":
+            return _json_response(_CLINICALTRIALS_RESULT)
+        return _json_response({"esearchresult": {"idlist": []}, "resultList": {"result": []}})
+
+    _install_transport(monkeypatch, handler)
+
+    await research_tools._search_literature(ToolContext(), query="rna", source="pubmed", year_from=2021)
+    assert requests[-1].url.params["mindate"] == "2021"
+    assert requests[-1].url.params["datetype"] == "pdat"
+
+    await research_tools._search_literature(ToolContext(), query="rna", source="europepmc", year_from=2021)
+    assert requests[-1].url.params["query"] == "(rna) AND PUB_YEAR:[2021 TO 3000]"
+
+    # arXiv has no date filter in its query API: older preprints are dropped here.
+    newer = await research_tools._search_literature(ToolContext(), query="rna", source="arxiv", year_from=2024)
+    older = await research_tools._search_literature(ToolContext(), query="rna", source="arxiv", year_from=2025)
+    assert newer["count"] == 1 and older["count"] == 0
+
+    trials = await research_tools._search_literature(ToolContext(), query="glioma", source="clinicaltrials",
+                                                     year_from=2021)
+    assert trials["count"] == 2
+    assert "not applied" in trials["note"]
+
+
+def test_importing_the_research_tools_does_not_import_httpx() -> None:
+    """httpx pulls in its command-line extras at import; the server should not pay that at start-up."""
+    repo = Path(__file__).resolve().parents[2]
+    completed = subprocess.run(
+        [sys.executable, "-c", "import sys, bionodulo.ai.research_tools; print('httpx' in sys.modules)"],
+        cwd=repo, capture_output=True, text=True, timeout=120,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(repo), os.environ.get("PYTHONPATH", "")])},
+    )
+    assert completed.returncode == 0, completed.stderr[-2000:]
+    assert completed.stdout.strip().splitlines()[-1] == "False"
 
 
 _EUROPEPMC_RESULT = {
@@ -392,7 +464,8 @@ async def test_europepmc_search_happy_path(monkeypatch: pytest.MonkeyPatch) -> N
 
     _install_transport(monkeypatch, handler)
 
-    result = await research_tools._europepmc_search(ToolContext(), query="rna velocity", max_results=5)
+    result = await research_tools._search_literature(ToolContext(), query="rna velocity", source="europepmc",
+                                                      max_results=5)
 
     assert result["count"] == 2
     preprint, article = result["results"]
@@ -409,7 +482,7 @@ async def test_europepmc_search_happy_path(monkeypatch: pytest.MonkeyPatch) -> N
 @pytest.mark.asyncio
 async def test_europepmc_search_error(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_transport(monkeypatch, lambda request: httpx.Response(503, text="down"))
-    result = await research_tools._europepmc_search(ToolContext(), query="deseq2")
+    result = await research_tools._search_literature(ToolContext(), query="deseq2", source="europepmc")
     assert "error" in result
     assert "Europe PMC search failed" in result["error"]
 
@@ -445,7 +518,8 @@ async def test_clinicaltrials_search_happy_path(monkeypatch: pytest.MonkeyPatch)
 
     _install_transport(monkeypatch, handler)
 
-    result = await research_tools._clinicaltrials_search(ToolContext(), query="glioma", max_results=5)
+    result = await research_tools._search_literature(ToolContext(), query="glioma", source="clinicaltrials",
+                                                      max_results=5)
 
     assert result["count"] == 2
     first, second = result["results"]
@@ -462,17 +536,6 @@ async def test_clinicaltrials_search_happy_path(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.asyncio
 async def test_clinicaltrials_search_error(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_transport(monkeypatch, lambda request: httpx.Response(500, text="boom"))
-    result = await research_tools._clinicaltrials_search(ToolContext(), query="glioma")
+    result = await research_tools._search_literature(ToolContext(), query="glioma", source="clinicaltrials")
     assert "error" in result
     assert "ClinicalTrials.gov search failed" in result["error"]
-
-
-@pytest.mark.asyncio
-async def test_new_connectors_registered(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("europepmc_search", "clinicaltrials_search"):
-        assert get_tool(name) is not None, name
-
-    _install_transport(monkeypatch, lambda request: _json_response({"resultList": {"result": []}}))
-    result = await aexecute_tool("europepmc_search", {"query": "deseq2"}, ToolContext())
-    assert result["status"] == "ok"
-    assert result["result"]["count"] == 0

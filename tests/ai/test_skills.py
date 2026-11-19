@@ -5,6 +5,8 @@ name) and caches per workspace; these tests point the bundled/user roots at
 tmp dirs so the suite stays hermetic. ``run_feynman`` is exercised with
 ``shutil.which`` monkeypatched: once to a missing CLI (structured error) and
 once to ``sys.executable`` so a ``-c`` shim stands in for the real binary.
+The contexts here allow code tools; the switch itself is tested in
+``test_tool_gating.py``.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import pytest
 
 from bionodulo.ai import skills
 from bionodulo.ai.skills import Skill
-from bionodulo.ai.tools import ToolContext, aexecute_tool, execute_tool, get_tool
+from bionodulo.ai.tools import ALLOW_CODE_TOOLS_SETTING, ToolContext, aexecute_tool, execute_tool, get_tool
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +41,11 @@ def _write_skill(root: Path, name: str, description: str, body: str = "Do the th
 
 
 def _ctx(workspace: Path) -> ToolContext:
-    return ToolContext(settings=SimpleNamespace(project_root=str(workspace)))
+    allowed = {ALLOW_CODE_TOOLS_SETTING: True}
+    return ToolContext(
+        settings=SimpleNamespace(project_root=str(workspace)),
+        settings_manager=SimpleNamespace(get=lambda key, default=None: allowed.get(key, default)),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +163,7 @@ def test_import_skills_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(skills, "BUNDLED_SKILLS_DIR", tmp_path / "no-bundled")
     monkeypatch.setattr(skills, "USER_SKILLS_DIR", tmp_path / "no-user")
     workspace = tmp_path / "ws"
-    source = tmp_path / "external"
+    source = workspace / "external"
     _write_skill(source, "one", "first skill")
     _write_skill(source, "two", "second skill")
     ctx = _ctx(workspace)
@@ -174,13 +180,13 @@ def test_import_skills_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert by_name["two"]["source"] == "workspace"
 
     # A single SKILL.md's parent dir also imports.
-    single = _write_skill(tmp_path / "solo-skill", "solo", "lonely skill")
+    single = _write_skill(workspace / "solo-skill", "solo", "lonely skill")
     result = execute_tool("import_skills", {"path": str(single / "SKILL.md")}, ctx)
     assert result["result"]["imported"] == ["solo"]
 
 
 def test_import_skills_missing_source(tmp_path: Path) -> None:
-    result = execute_tool("import_skills", {"path": str(tmp_path / "does-not-exist")}, _ctx(tmp_path / "ws"))
+    result = execute_tool("import_skills", {"path": str(tmp_path / "ws" / "does-not-exist")}, _ctx(tmp_path / "ws"))
     assert result["status"] == "error"
     assert "does not exist" in result["error"]
 
@@ -189,8 +195,8 @@ def test_import_skills_rejects_workspace_escape(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(skills, "BUNDLED_SKILLS_DIR", tmp_path / "no-bundled")
     monkeypatch.setattr(skills, "USER_SKILLS_DIR", tmp_path / "no-user")
     workspace = tmp_path / "ws"
-    source = tmp_path / "evil"
-    source.mkdir()
+    source = workspace / "evil"
+    source.mkdir(parents=True)
     # The directory itself is well-formed; the SKILL.md frontmatter carries a
     # traversal name, which must be rejected before anything is copied.
     (source / "SKILL.md").write_text(
@@ -212,9 +218,10 @@ def test_import_skills_rejects_workspace_escape(tmp_path: Path, monkeypatch: pyt
 # ---------------------------------------------------------------------------
 
 
-def test_run_feynman_not_installed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_run_feynman_not_installed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(skills.shutil, "which", lambda name: None)
-    result = execute_tool("run_feynman", {"args": ["research"]}, _ctx(tmp_path))
+    result = await aexecute_tool("run_feynman", {"args": ["research"]}, _ctx(tmp_path))
     assert result["status"] == "error"
     inner = result["result"]
     assert inner["error"] == "feynman CLI not installed"
@@ -222,9 +229,10 @@ def test_run_feynman_not_installed(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert inner["available"] is False
 
 
-def test_run_feynman_installed_captures_stdout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_run_feynman_installed_captures_stdout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(skills.shutil, "which", lambda name: sys.executable)
-    result = execute_tool("run_feynman", {"args": ["-c", "print('hello feynman')"]}, _ctx(tmp_path))
+    result = await aexecute_tool("run_feynman", {"args": ["-c", "print('hello feynman')"]}, _ctx(tmp_path))
     assert result["status"] == "ok"
     inner = result["result"]
     assert inner["available"] is True
@@ -232,15 +240,30 @@ def test_run_feynman_installed_captures_stdout(monkeypatch: pytest.MonkeyPatch, 
     assert "hello feynman" in inner["stdout"]
 
 
-def test_run_feynman_timeout_enforced(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_run_feynman_timeout_enforced(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import asyncio
+    import time
+
     monkeypatch.setattr(skills.shutil, "which", lambda name: sys.executable)
-    result = execute_tool(
-        "run_feynman",
-        {"args": ["-c", "import time; time.sleep(30)"], "timeout_s": 1},
-        _ctx(tmp_path),
+    ticks = 0
+
+    async def other_request() -> None:
+        nonlocal ticks
+        for _ in range(5):
+            await asyncio.sleep(0.05)
+            ticks += 1
+
+    started = time.monotonic()
+    result, _ = await asyncio.gather(
+        aexecute_tool("run_feynman", {"args": ["-c", "import time; time.sleep(30)"], "timeout_s": 1}, _ctx(tmp_path)),
+        other_request(),
     )
     assert result["status"] == "error"
     assert "timed out" in result["result"]["error"]
+    assert time.monotonic() - started < 20
+    # The CLI was awaited, not waited on: the event loop kept serving.
+    assert ticks == 5
 
 
 def test_skill_tools_registered() -> None:
