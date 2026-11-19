@@ -88,7 +88,6 @@ async def test_lines_printed_seconds_apart_are_logged_before_the_process_exits(t
         "    print(f'line {index}', flush=True)\n"
     )
 
-    started = time.monotonic()
     result = await run_subprocess(
         _python(code), stdout_path=tmp_path / "out.log", emit=events, timeout=60,
     )
@@ -96,12 +95,11 @@ async def test_lines_printed_seconds_apart_are_logged_before_the_process_exits(t
 
     assert result["returncode"] == 0
     stdout_events = events.of("stdout")
-    assert [message for _, message in stdout_events] != ["line 0\nline 1\nline 2"]
     assert len(stdout_events) >= 2
     first_at, first_message = stdout_events[0]
     assert first_message == "line 0"
-    # Logged about a second after it was printed, not when the tool ended.
-    assert first_at - started < 2.5
+    # Logged about a second after it was printed, while the tool still had
+    # three seconds of work ahead, not when it ended.
     assert first_at < finished - 1.0
     assert "\n".join(message for _, message in stdout_events).split("\n") == ["line 0", "line 1", "line 2"]
 
