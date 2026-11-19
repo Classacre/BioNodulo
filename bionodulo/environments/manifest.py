@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -28,6 +29,7 @@ from bionodulo.environments.constants import (
     PACKAGE_MIN_VERSIONS,
     normalize_conda_package,
 )
+from bionodulo.execution.line_reader import iter_lines
 
 logger = logging.getLogger(__name__)
 
@@ -623,33 +625,26 @@ def _manifest_environment_names(manifest: Path) -> tuple[str, ...]:
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 _PIXI_LOCK_TIMEOUT = 1800
 _PIXI_INSTALL_TIMEOUT = 3600
+# The failure message quotes the end of the output; older lines are not kept.
+_PIXI_KEPT_LINES = 2000
+_PIXI_LINE_MAX_CHARS = 8192
 
 
 async def _read_stream(
     stream: asyncio.StreamReader,
     name: str,
-    lines: list[str],
+    lines: deque[str],
     emit: Callable[[str, dict[str, Any]], Any] | None,
     job_id: str | None,
 ) -> None:
     """Read lines from an asyncio stream and optionally emit them.
 
-    Strips ANSI escape codes and carriage returns so that progress-bar
-    spam from tools like pixi doesn't produce empty or garbled log lines.
+    Pixi and other Rust tools redraw a progress line with a bare carriage
+    return, which ends a line here, so each redraw is one line. ANSI escape
+    codes and surrounding whitespace are stripped and empty lines dropped.
     """
-    while True:
-        line = await stream.readline()
-        if not line:
-            break
-        decoded = line.decode("utf-8", errors="replace")
-        # Pixi and other Rust tools use \r to overwrite the current line.
-        # Split on \r and keep only the last segment (the final visible text).
-        if "\r" in decoded:
-            decoded = decoded.split("\r")[-1]
-        # Strip ANSI escape codes (colors, cursor movement, etc.)
-        decoded = _ANSI_RE.sub("", decoded)
-        # Strip whitespace
-        decoded = decoded.strip()
+    async for line in iter_lines(stream, max_line_chars=_PIXI_LINE_MAX_CHARS):
+        decoded = _ANSI_RE.sub("", line).strip()
         if decoded:
             lines.append(decoded)
             if emit:
@@ -664,12 +659,72 @@ async def _stop_process(proc: asyncio.subprocess.Process | None) -> None:
     await proc.wait()
 
 
-def _pixi_failure_excerpt(stderr_lines: list[str], stdout_lines: list[str]) -> str:
+def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[str]) -> str:
     """Prefer Pixi errors, but keep stdout when Pixi reports there instead."""
-    lines = stderr_lines or stdout_lines
+    lines = list(stderr_lines) or list(stdout_lines)
     if not lines:
         return "pixi exited without output"
     return "\n".join(lines)[-500:]
+
+
+async def _read_until_exit(
+    proc: asyncio.subprocess.Process,
+    stdout_lines: deque[str],
+    stderr_lines: deque[str],
+    emit: Callable[[str, dict[str, Any]], Any] | None,
+    job_id: str | None,
+) -> int:
+    """Stream both pipes to their end, then return the exit code."""
+    assert proc.stdout is not None and proc.stderr is not None
+    await asyncio.gather(
+        _read_stream(proc.stdout, "stdout", stdout_lines, emit, job_id),
+        _read_stream(proc.stderr, "stderr", stderr_lines, emit, job_id),
+    )
+    # Both pipes at their end does not mean the child has been reaped: on
+    # Windows returncode is still None at this point.
+    return await proc.wait()
+
+
+async def _run_pixi(
+    pixi: Path,
+    env_dir: Path,
+    args: list[str],
+    *,
+    timeout: int,
+    emit: Callable[[str, dict[str, Any]], Any] | None,
+    job_id: str | None,
+    done_message: str,
+) -> tuple[bool, str]:
+    """Run ``pixi <args>`` in *env_dir*, streaming its output to *emit*.
+
+    Returns (success, message).
+    """
+    command = args[0]
+    if emit:
+        emit("install.log", {"job_id": job_id, "stream": "stdout", "message": f"[pixi] Starting pixi {command} in {env_dir}"})
+
+    stdout_lines: deque[str] = deque(maxlen=_PIXI_KEPT_LINES)
+    stderr_lines: deque[str] = deque(maxlen=_PIXI_KEPT_LINES)
+    proc: asyncio.subprocess.Process | None = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            str(pixi), *args,
+            cwd=str(env_dir),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        returncode = await asyncio.wait_for(
+            _read_until_exit(proc, stdout_lines, stderr_lines, emit, job_id), timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        await _stop_process(proc)
+        return False, f"pixi {command} timed out after {timeout}s"
+    except FileNotFoundError:
+        return False, "pixi executable not found"
+
+    if returncode == 0:
+        return True, done_message
+    return False, f"pixi {command} failed: {_pixi_failure_excerpt(stderr_lines, stdout_lines)}"
 
 
 async def run_pixi_lock(
@@ -688,49 +743,16 @@ async def run_pixi_lock(
     from bionodulo.manager.runtime_installer import get_pixi_path
 
     env_dir = Path(env_dir)
-    manifest = env_dir / "pixi.toml"
-    if not manifest.exists():
+    if not (env_dir / "pixi.toml").exists():
         return False, "Manifest not found"
 
     pixi = get_pixi_path()
     if pixi is None:
         return False, "pixi executable not found"
-
-    if emit:
-        emit("install.log", {"job_id": job_id, "stream": "stdout", "message": f"[pixi] Starting pixi lock in {env_dir}"})
-
-    proc: asyncio.subprocess.Process | None = None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            str(pixi), "lock",
-            cwd=str(env_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-
-        stdout_lines: list[str] = []
-        stderr_lines: list[str] = []
-
-        if proc.stdout is None or proc.stderr is None:
-            return False, "Failed to capture subprocess output"
-
-        await asyncio.wait_for(
-            asyncio.gather(
-                _read_stream(proc.stdout, "stdout", stdout_lines, emit, job_id),
-                _read_stream(proc.stderr, "stderr", stderr_lines, emit, job_id),
-            ),
-            timeout=timeout,
-        )
-
-        returncode = proc.returncode
-        if returncode == 0:
-            return True, "Lockfile updated"
-        return False, f"pixi lock failed: {_pixi_failure_excerpt(stderr_lines, stdout_lines)}"
-    except asyncio.TimeoutError:
-        await _stop_process(proc)
-        return False, f"pixi lock timed out after {timeout}s"
-    except FileNotFoundError:
-        return False, "pixi executable not found"
+    return await _run_pixi(
+        pixi, env_dir, ["lock"], timeout=timeout, emit=emit, job_id=job_id,
+        done_message="Lockfile updated",
+    )
 
 
 def host_conda_subdir() -> str:
@@ -823,46 +845,15 @@ async def run_pixi_install(
             emit("install.log", {"job_id": job_id, "stream": "stderr", "message": reason})
         return False, reason
 
-    if emit:
-        emit("install.log", {"job_id": job_id, "stream": "stdout", "message": f"[pixi] Starting pixi install in {env_dir}"})
-
-    proc: asyncio.subprocess.Process | None = None
-    try:
-        command = [str(pixi), "install"]
-        if locked:
-            command.append("--locked")
-        if all_environments:
-            command.append("--all")
-        proc = await asyncio.create_subprocess_exec(
-            *command,
-            cwd=str(env_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-
-        stdout_lines: list[str] = []
-        stderr_lines: list[str] = []
-
-        if proc.stdout is None or proc.stderr is None:
-            return False, "Failed to capture subprocess output"
-
-        await asyncio.wait_for(
-            asyncio.gather(
-                _read_stream(proc.stdout, "stdout", stdout_lines, emit, job_id),
-                _read_stream(proc.stderr, "stderr", stderr_lines, emit, job_id),
-            ),
-            timeout=timeout,
-        )
-
-        returncode = proc.returncode
-        if returncode == 0:
-            return True, "Environment installed"
-        return False, f"pixi install failed: {_pixi_failure_excerpt(stderr_lines, stdout_lines)}"
-    except asyncio.TimeoutError:
-        await _stop_process(proc)
-        return False, f"pixi install timed out after {timeout}s"
-    except FileNotFoundError:
-        return False, "pixi executable not found"
+    args = ["install"]
+    if locked:
+        args.append("--locked")
+    if all_environments:
+        args.append("--all")
+    return await _run_pixi(
+        pixi, env_dir, args, timeout=timeout, emit=emit, job_id=job_id,
+        done_message="Environment installed",
+    )
 
 
 # ---------------------------------------------------------------------------

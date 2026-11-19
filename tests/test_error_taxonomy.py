@@ -97,6 +97,10 @@ def test_looks_like_oom_matches_exit_codes_and_patterns() -> None:
     assert looks_like_oom(-9, "")
     assert looks_like_oom(1, "Fatal Python error: Cannot allocate memory")
     assert looks_like_oom(2, "process OOM-killed (Killed)")
+    assert looks_like_oom(1, "step 4 of 9\nKilled\n")
+    assert looks_like_oom(1, "  killed\r\n")
+    assert not looks_like_oom(1, "Killed 3 duplicate reads\nfile not found")
+    assert not looks_like_oom(1, "worker killed by the user")
     assert not looks_like_oom(3, "file not found")
     assert not looks_like_oom(0, "")
 
