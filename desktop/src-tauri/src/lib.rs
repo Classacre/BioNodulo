@@ -1,5 +1,8 @@
+mod backend_log;
 mod commands;
 mod deeplink;
+mod failure;
+mod main_window;
 // Public so the venv-recovery integration test can ask the same question the
 // app asks, rather than a reimplementation of it that could drift.
 pub mod paths;
@@ -18,9 +21,10 @@ use once_cell::sync::Lazy;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
-use supervisor::Supervisor;
+use supervisor::{PythonStatus, Supervisor};
 
 /// Origin of the running backend, set once the backend URL is known. Read by the
 /// window `on_navigation` guard so the loopback origin is allowed while all other
@@ -71,30 +75,41 @@ pub fn run() {
     }
 
     builder
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
-        .plugin(tauri_plugin_log::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(main_window::restored_state_flags())
+                .build(),
+        )
+        .plugin(
+            // The shell's own log goes to the platform log directory, next to
+            // backend.log, so "Open logs" shows both.
+            tauri_plugin_log::Builder::default()
+                .targets([
+                    Target::new(TargetKind::Stdout),
+                    Target::new(TargetKind::LogDir { file_name: Some("shell".into()) }),
+                ])
+                .level(log::LevelFilter::Info)
+                .max_file_size(u128::from(backend_log::MAX_BYTES))
+                .rotation_strategy(RotationStrategy::KeepSome(backend_log::KEEP))
+                .build(),
+        )
         .manage(Supervisor::default())
         .invoke_handler(tauri::generate_handler![
-            commands::get_version,
             commands::get_paths,
-            commands::get_settings,
-            commands::get_setting,
             commands::set_setting,
-            commands::get_python_status,
             commands::get_python_logs,
-            commands::get_server_url,
-            commands::restart_python,
+            commands::get_startup_state,
+            commands::retry_start,
+            commands::repair_environment,
+            commands::get_diagnostics,
             commands::update_dependencies,
             commands::run_setup,
             commands::complete_setup,
-            commands::select_directory,
             commands::open_external,
             commands::open_in_window,
-            commands::open_path,
             commands::show_logs,
             commands::get_local_execution_status,
             commands::setup_local_execution,
@@ -113,26 +128,17 @@ pub fn run() {
                 stash_pending_deep_link(link);
             }
 
-            // Build the main window on the main thread. First run → wizard;
-            // otherwise the loading page while the backend starts.
-            let needs_setup = settings::get_first_run(&handle)
-                || !paths::venv_is_usable(&handle, &paths::venv_path(&handle));
-            let initial = if needs_setup {
-                WebviewUrl::App("first-run.html".into())
-            } else {
-                WebviewUrl::App("loading.html".into())
-            };
+            settings::recover_corrupt_store(&handle);
 
-            WebviewWindowBuilder::new(app, "main", initial)
-                .title("BioNodulo")
-                .inner_size(1400.0, 900.0)
-                .min_inner_size(1024.0, 768.0)
-                .on_navigation(|u| {
-                    security::is_allowed_navigation(u.as_str(), backend_origin_opt().as_deref())
-                })
-                .build()?;
+            // Decided from a flag and a file check only: this runs on the main
+            // thread before the window exists.
+            let page = main_window::initial_page(
+                settings::get_first_run(&handle),
+                paths::venv_python(&paths::venv_path(&handle)).exists(),
+            );
+            main_window::build(app, page)?;
 
-            if !needs_setup {
+            if page == "loading.html" {
                 // Check for updates immediately at startup — before the backend even
                 // warms up. Previously this ran in a useEffect after the SPA mounted,
                 // which on Windows/WSL2 meant waiting 30+ seconds. Now the check fires
@@ -201,31 +207,63 @@ async fn check_and_emit_update(app: &tauri::AppHandle) {
 }
 
 /// Start the backend, point the main window at its loopback UI, and flush any
-/// pending deep link. On failure, navigate to the local error page.
+/// pending deep link. On failure, show the error page.
 pub async fn start_backend_and_load(app: &tauri::AppHandle) {
     let sup = app.state::<Supervisor>();
     match sup.start(app).await {
         Ok(()) => {
+            // `start` also returns at once when another start is under way;
+            // that one navigates when it is done.
+            if sup.status() != PythonStatus::Running {
+                return;
+            }
             let url = sup.server_url();
             set_backend_origin(&url);
             navigate_main(app, &url);
             flush_pending_deep_link(app);
         }
-        Err(e) => {
-            // Navigate to the error page via a same-origin relative replace so it
-            // works regardless of the platform's app host (tauri://localhost vs
-            // http://tauri.localhost on Windows).
-            let enc = urlencoding_min(&e);
-            let app2 = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(win) = app2.get_webview_window("main") {
-                    let _ = win.eval(&format!(
-                        "window.location.replace('error.html?message={enc}')"
-                    ));
-                }
-            });
-        }
+        Err(e) => show_startup_failure(app, &e),
     }
+}
+
+/// Stop whatever is left of the backend, show the loading page and start again.
+/// The only way back from the error page, and how first-run setup hands over.
+pub async fn restart_through_loading(app: &tauri::AppHandle) -> Result<(), String> {
+    let sup = app.state::<Supervisor>();
+    if sup.status() == PythonStatus::Starting {
+        show_local_page(app, "loading.html");
+        return Ok(());
+    }
+    sup.stop().await?;
+    sup.clear_failure(app);
+    show_local_page(app, "loading.html");
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        start_backend_and_load(&app).await;
+    });
+    Ok(())
+}
+
+/// Classify the failure, keep it on the startup state for the error page, and
+/// show that page. `?message=` carries the raw text in case the page cannot
+/// read the state.
+pub fn show_startup_failure(app: &tauri::AppHandle, error_text: &str) {
+    let sup = app.state::<Supervisor>();
+    sup.fail(app, failure::classify_failure(error_text, &sup.attempt_log_tail(40)));
+    show_local_page(app, &format!("error.html?message={}", urlencoding_min(error_text)));
+}
+
+/// Show one of the bundled pages. A same-origin relative replace works whatever
+/// the platform's app host is (tauri://localhost, or http://tauri.localhost on
+/// Windows).
+pub fn show_local_page(app: &tauri::AppHandle, page: &str) {
+    let app2 = app.clone();
+    let script = format!("window.location.replace({})", serde_json::Value::from(page));
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app2.get_webview_window(main_window::LABEL) {
+            let _ = win.eval(&script);
+        }
+    });
 }
 
 /// Navigate the main window on the main thread (Tauri window ops want it there).
@@ -233,7 +271,7 @@ fn navigate_main(app: &tauri::AppHandle, url: &str) {
     let app2 = app.clone();
     let url_owned = url.to_string();
     let _ = app.run_on_main_thread(move || {
-        if let Some(win) = app2.get_webview_window("main") {
+        if let Some(win) = app2.get_webview_window(main_window::LABEL) {
             if let Ok(parsed) = url_owned.parse::<tauri::Url>() {
                 let _ = win.navigate(parsed);
             }
@@ -243,11 +281,7 @@ fn navigate_main(app: &tauri::AppHandle, url: &str) {
 
 fn set_backend_origin(url: &str) {
     if let Ok(u) = tauri::Url::parse(url) {
-        let origin = match u.port() {
-            Some(p) => format!("{}://{}:{}", u.scheme(), u.host_str().unwrap_or(""), p),
-            None => format!("{}://{}", u.scheme(), u.host_str().unwrap_or("")),
-        };
-        *BACKEND_ORIGIN.lock().unwrap() = Some(origin);
+        *BACKEND_ORIGIN.lock().unwrap() = security::origin_of(&u);
     }
 }
 
@@ -266,13 +300,16 @@ fn flush_pending_deep_link(app: &tauri::AppHandle) {
     }
 }
 
-/// Minimal percent-encoder for the error message query parameter.
+/// Minimal percent-encoder for the error message query parameter. Encodes the
+/// UTF-8 bytes, so text with non-ASCII characters (paths, quoted log lines)
+/// decodes back unchanged.
 fn urlencoding_min(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
-            ' ' => "%20".into(),
-            other => format!("%{:02X}", other as u32),
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            other => format!("%{other:02X}"),
         })
         .collect()
 }
@@ -289,21 +326,13 @@ pub fn wsl_mode_enabled(app: &tauri::AppHandle) -> bool {
     matches!(settings::get(app, "localExecution"), serde_json::Value::Bool(true))
 }
 
-/// Every URL the backend may be reachable on, in probe order.
-///
-/// Loopback forwarding is the normal path but not a guarantee: it breaks after
-/// sleep/wake and under VPN filter drivers. The distribution's own address
-/// still works then, so it is offered as a fallback rather than reporting a
-/// dead backend.
-pub async fn wsl_candidate_urls(via_wsl: bool, loopback: String, port: u16) -> Vec<String> {
-    if !via_wsl {
-        return vec![loopback];
-    }
-    let ip = wsl::runtime::vm_ip().await;
-    wsl::candidate_urls(port, ip.as_deref())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Workspace path inside the private distribution, on ext4.
-pub fn wsl_linux_workspace() -> String {
-    wsl::linux_workspace()
+    #[test]
+    fn error_message_encoding_keeps_non_ascii_text() {
+        assert_eq!(urlencoding_min("a b/é"), "a%20b%2F%C3%A9");
+        assert_eq!(urlencoding_min("line\nnext"), "line%0Anext");
+    }
 }

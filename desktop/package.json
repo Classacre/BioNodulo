@@ -8,6 +8,7 @@
   "scripts": {
     "prepare:backend": "node scripts/prepare-backend.mjs",
     "test:packaging": "node --test scripts/backend-files.test.mjs",
+    "test:frontend": "node --test frontend/",
     "prepare:python": "node scripts/prepare-python.mjs",
     "prepare:assets": "npm run prepare:backend && npm run prepare:python && node scripts/prepare-cloudflared.mjs && node scripts/copy-icons.mjs",
     "tauri": "tauri",

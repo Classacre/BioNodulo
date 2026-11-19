@@ -80,10 +80,19 @@ wsl_done:
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; The private distribution lives outside the install directory, so removing
-  ; the app would otherwise strand several GB of disk. WSL itself is left
-  ; enabled: it is a Windows feature the user may rely on elsewhere.
-  nsExec::ExecToLog '"$SYSDIR\wsl.exe" --unregister BioNodulo'
-  Pop $0
+  ; The private distribution holds the local workspace, so unregistering it
+  ; deletes every local run result. Do it only when the user ticked "delete
+  ; application data", and never during an update: the updater does not run
+  ; this, but a newer installer started by hand offers to uninstall the old
+  ; version first, and that must not wipe results. The two variables come from
+  ; Tauri's installer template, which uses the same pair for its own app data.
+  ; Unticked, the distribution stays on disk (several GB) for a reinstall.
+  ; WSL itself is always left enabled: it is a Windows feature the user may
+  ; rely on elsewhere.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    nsExec::ExecToLog '"$SYSDIR\wsl.exe" --unregister BioNodulo'
+    Pop $0
+  ${EndIf}
   DeleteRegValue HKLM "Software\BioNodulo" "WslRebootPending"
 !macroend
