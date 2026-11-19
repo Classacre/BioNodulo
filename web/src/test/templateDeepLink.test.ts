@@ -1,8 +1,11 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import TemplatesPanel from '../components/panels/TemplatesPanel';
+import { closePanel } from '../features/layout/layoutActions';
 import {
-  clearTemplateDeepLink, openTemplateDeepLink, readTemplateDeepLink, useTemplateDeepLink,
+  clearTemplateDeepLink, missingTemplateAtom, openTemplateDeepLink, readTemplateDeepLink, useTemplateDeepLink,
 } from '../features/templates/templateDeepLink';
 import { setLanguage } from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
@@ -93,6 +96,7 @@ describe('the boot hook', () => {
     dismissAllNotifications();
     store.set(openPanelsAtom, []);
     store.set(railTabAtom, null);
+    store.set(missingTemplateAtom, null);
     localStorage.clear();
   });
 
@@ -115,14 +119,30 @@ describe('the boot hook', () => {
     expect(loadTemplate).toHaveBeenCalledTimes(1);
   });
 
-  it('warns about an unknown id and opens the gallery', async () => {
+  it('opens the gallery for an unknown id, which says so at its top, until it is closed', async () => {
     window.history.replaceState(null, '', '/?template=nope');
     const loadTemplate = vi.fn(async () => true);
     renderHook(() => useTemplateDeepLink(true, loadTemplate));
     await waitFor(() => expect(window.location.search).toBe(''));
     expect(loadTemplate).not.toHaveBeenCalled();
-    expect(getNotificationsSnapshot().map(item => [item.tone, item.title])).toContainEqual(['warning', 'Template nope was not found']);
     expect(store.get(railTabAtom)).toBe('templates');
+    // Not a toast: that would be drawn under the gallery's backdrop.
+    expect(getNotificationsSnapshot()).toEqual([]);
+
+    const gallery = render(createElement(TemplatesPanel, { onClose: () => closePanel('templates'), onLoadTemplate: loadTemplate }));
+    const notice = screen.getByRole('alert');
+    expect(notice).toHaveTextContent('Template nope was not found');
+    expect(screen.getByRole('dialog', { name: 'Templates' })).toContainElement(notice);
+    expect(notice.compareDocumentPosition(screen.getByRole('textbox', { name: 'Search templates' })) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
+    await waitFor(() => expect(screen.getByTitle('Load FASTQ QC Pipeline')).toBeInTheDocument());
+
+    // The notice was about that link: the gallery opened again has none.
+    closePanel('templates');
+    gallery.unmount();
+    expect(store.get(missingTemplateAtom)).toBeNull();
+    render(createElement(TemplatesPanel, { onClose: () => undefined, onLoadTemplate: loadTemplate }));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('ignores a malformed parameter', async () => {
