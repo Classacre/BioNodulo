@@ -31,6 +31,17 @@ function press(init: KeyboardEventInit, target: EventTarget = document.body): Ke
   return event;
 }
 
+/**
+ * A mouse event as d3-drag (React Flow's node drag) needs it: it follows the
+ * pointer through listeners on `event.view`, which jsdom will not take as an
+ * init member.
+ */
+function mouse(type: 'mousedown' | 'mousemove' | 'mouseup', target: EventTarget, init: MouseEventInit) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init });
+  Object.defineProperty(event, 'view', { value: window });
+  act(() => { target.dispatchEvent(event); });
+}
+
 /** The copy, cut or paste event a browser fires for its own key, with a clipboard behind it. */
 function clipboardEvent(type: 'copy' | 'cut' | 'paste', text = '', files: File[] = []): { event: Event; written: () => string } {
   let stored = text;
@@ -107,6 +118,44 @@ describe('canvas editing commands', () => {
     expect(copies.every(copy => copy.position[0] >= 620 || copy.position[1] >= 90)).toBe(true);
     expect(harness.current.historySteps() - before).toBe(1);
     await waitFor(() => expect(selectedIds(view.container).sort()).toEqual(copies.map(copy => copy.id).sort()));
+  });
+
+  it('Alt+drag leaves a copy of the dragged nodes and their links behind, in the same undo step as the move', async () => {
+    const { view, harness } = await mount(three());
+    await select(view.container, ['a', 'b']);
+    const before = harness.current.historySteps();
+    const a = nodeEl(view.container, 'a')!;
+
+    // React Flow drags through d3-drag: press on the node, move and let go on the window.
+    mouse('mousedown', a, { buttons: 1, clientX: 10, clientY: 10 });
+    mouse('mousemove', window, { buttons: 1, altKey: true, clientX: 12, clientY: 10 });
+    mouse('mousemove', window, { buttons: 1, altKey: true, clientX: 212, clientY: 110 });
+    // The copies are on the canvas from the start of the drag.
+    await waitFor(() => expect(view.container.querySelectorAll('.react-flow__node')).toHaveLength(5));
+    mouse('mouseup', window, { clientX: 212, clientY: 110 });
+
+    await waitFor(() => expect(harness.current.nodes()).toHaveLength(5));
+    const [movedA, movedB, c, ...copies] = harness.current.nodes();
+    expect([movedA.position, movedB.position, c.position]).toEqual([[200, 100], [600, 100], [0, 300]]);
+    expect(copies.map(copy => copy.position)).toEqual([[0, 0], [400, 0]]);
+    for (const copy of copies) expect(copy.id).toMatch(/^trim_[0-9a-f]{8}$/);
+    expect(harness.current.edges()).toContainEqual(expect.objectContaining({
+      from: { node: copies[0].id, output: 'trimmed' }, to: { node: copies[1].id, input: 'reads' },
+    }));
+    expect(harness.current.edges().filter(edge => edge.from.node === 'a')).toHaveLength(1);
+    expect(harness.current.historySteps() - before).toBe(1);
+  });
+
+  it('a drag without Alt moves the nodes and leaves no copy', async () => {
+    const { view, harness } = await mount(three());
+    await select(view.container, ['a']);
+    const a = nodeEl(view.container, 'a')!;
+    mouse('mousedown', a, { buttons: 1, clientX: 10, clientY: 10 });
+    mouse('mousemove', window, { buttons: 1, clientX: 12, clientY: 10 });
+    mouse('mousemove', window, { buttons: 1, clientX: 112, clientY: 10 });
+    mouse('mouseup', window, { clientX: 112, clientY: 10 });
+    await waitFor(() => expect(harness.current.nodes()[0].position).toEqual([100, 0]));
+    expect(harness.current.nodes()).toHaveLength(3);
   });
 
   it('Ctrl+B bypasses every selected node, a mixed selection all on; again all off; Ctrl+M mutes and ends a bypass', async () => {
