@@ -34,10 +34,10 @@ class ToolDefinition:
     parameters: list[ToolParameter]
     execute: Callable[..., Any] = field(repr=False)
     mutates: bool = False
-    # An ``action`` tool has real side effects (runs a workflow, installs a
-    # dependency, writes a file) but does not produce a draft graph edit for
-    # confirmation. The autonomous agent loop may invoke these directly.
-    action: bool = False
+    # Tools that plant code or run programs the user installed are neither
+    # advertised nor executed unless the user turned on the code-tools
+    # setting: retrieved paper text can steer the model.
+    requires_opt_in: bool = False
 
 
 def workspace_root(ctx: Any) -> Path:

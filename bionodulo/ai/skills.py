@@ -29,7 +29,9 @@ itself.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -220,9 +222,21 @@ def _load_skill_tool(ctx: ToolContext, name: str, **kwargs: Any) -> dict[str, An
     return {**skill.summary(), "body": skill.body, "path": str(skill.path)}
 
 
-def _import_skills(ctx: ToolContext, path: str, **kwargs: Any) -> dict[str, Any]:
-    """Copy skill pack(s) from ``path`` into the workspace skills directory."""
+def _import_skills(ctx: ToolContext, path: str, overwrite: bool | None = False, **kwargs: Any) -> dict[str, Any]:
+    """Copy skill pack(s) from ``path`` into the workspace skills directory.
+
+    The source must lie inside the workspace, and an existing skill of the
+    same name is replaced only when ``overwrite`` is passed.
+    """
+    workspace = _workspace_root(ctx).resolve()
     source = Path(path).expanduser()
+    if not source.is_absolute():
+        source = workspace / source
+    try:
+        source = source.resolve()
+        source.relative_to(workspace)
+    except (OSError, ValueError):
+        return {"error": f"Skills can only be imported from inside the workspace ({workspace})."}
     if not source.exists():
         return {"error": f"Source path does not exist: {path}"}
     if source.is_file():
@@ -237,7 +251,7 @@ def _import_skills(ctx: ToolContext, path: str, **kwargs: Any) -> dict[str, Any]
     if not candidates:
         return {"error": f"No SKILL.md found under: {path}"}
 
-    skills_root = (_workspace_root(ctx) / "skills").resolve()
+    skills_root = (workspace / "skills").resolve()
     imported: list[str] = []
     errors: list[dict[str, str]] = []
     for candidate in candidates:
@@ -261,6 +275,16 @@ def _import_skills(ctx: ToolContext, path: str, **kwargs: Any) -> dict[str, Any]
         except ValueError:
             errors.append({"path": str(candidate), "error": f"Skill name '{name}' escapes the workspace"})
             continue
+        origin = candidate.resolve()
+        if origin.is_relative_to(dest) or dest.is_relative_to(origin):
+            # Replacing the destination would delete the source, or copy a
+            # folder into itself.
+            errors.append({"path": str(candidate), "error": f"Skill '{name}' would be copied onto itself"})
+            continue
+        if dest.exists() and not overwrite:
+            errors.append({"path": str(candidate),
+                           "error": f"Skill '{name}' already exists; pass overwrite to replace it"})
+            continue
         try:
             skills_root.mkdir(parents=True, exist_ok=True)
             if dest.exists():
@@ -272,7 +296,7 @@ def _import_skills(ctx: ToolContext, path: str, **kwargs: Any) -> dict[str, Any]
         imported.append(name)
 
     if imported:
-        invalidate_cache(_workspace_root(ctx))
+        invalidate_cache(workspace)
     result: dict[str, Any] = {"imported": imported, "count": len(imported), "skills_dir": str(skills_root)}
     if errors:
         result["errors"] = errors
@@ -281,14 +305,19 @@ def _import_skills(ctx: ToolContext, path: str, **kwargs: Any) -> dict[str, Any]
     return result
 
 
-def _run_feynman(ctx: ToolContext, args: list[str] | None = None, timeout_s: int = 120, **kwargs: Any) -> dict[str, Any]:
+async def _run_feynman(
+    ctx: ToolContext, args: list[str] | None = None, timeout_s: int = 120, **kwargs: Any,
+) -> dict[str, Any]:
     """Run the external ``feynman`` CLI when the user has it installed.
 
     Some bundled Feynman skills reference ``feynman`` CLI commands. The CLI is
     optional: when it is not on PATH this returns a structured error so the
-    assistant can fall back to doing the work itself. Never invoked with
-    ``shell=True``; output is capped at 50 KB per stream.
+    assistant can fall back to doing the work itself. Never invoked through a
+    shell; output is capped at 50 KB per stream. The process is awaited, not
+    waited on, so a long research command never holds the server's event loop.
     """
+    from bionodulo.execution.subprocess_runner import _terminate_process
+
     executable = shutil.which("feynman") or shutil.which("feynman.cmd")
     if executable is None:
         return {
@@ -301,23 +330,33 @@ def _run_feynman(ctx: ToolContext, args: list[str] | None = None, timeout_s: int
         timeout = max(1, min(int(timeout_s), 3600))
     except (TypeError, ValueError):
         timeout = 120
+    # Its own process group, so a timeout ends the CLI's children too.
+    group: dict[str, Any] = (
+        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt"
+        else {"start_new_session": True}
+    )
     try:
-        completed = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            shell=False,
+        process = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **group,
         )
-    except subprocess.TimeoutExpired:
-        return {"error": f"feynman timed out after {timeout}s", "available": True, "args": args or []}
     except OSError as exc:
         return {"error": f"Could not run feynman: {exc}", "available": True}
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        await asyncio.shield(_terminate_process(process))
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        return {"error": f"feynman timed out after {timeout}s", "available": True, "args": args or []}
     return {
         "available": True,
-        "returncode": completed.returncode,
-        "stdout": (completed.stdout or "")[:MAX_FEYNMAN_OUTPUT_BYTES],
-        "stderr": (completed.stderr or "")[:MAX_FEYNMAN_OUTPUT_BYTES],
+        "returncode": process.returncode,
+        "stdout": stdout.decode("utf-8", errors="replace")[:MAX_FEYNMAN_OUTPUT_BYTES],
+        "stderr": stderr.decode("utf-8", errors="replace")[:MAX_FEYNMAN_OUTPUT_BYTES],
     }
 
 
@@ -336,20 +375,23 @@ SKILL_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "import_skills",
-        "Import skill pack(s) into the workspace skills directory. Accepts a directory containing SKILL.md, a tree of skill directories, or a path to a single SKILL.md. Every skill must define name+description; imported names are returned and discovery is refreshed.",
-        [ToolParameter("path", "string", "Source directory or SKILL.md path to import from")],
+        "Import skill pack(s) from inside the workspace into the workspace skills directory. Accepts a directory containing SKILL.md, a tree of skill directories, or a path to a single SKILL.md. Every skill must define name+description; imported names are returned and discovery is refreshed. An existing skill is replaced only with overwrite=true.",
+        [
+            ToolParameter("path", "string", "Source directory or SKILL.md path inside the workspace"),
+            ToolParameter("overwrite", "boolean", "Replace a workspace skill of the same name", required=False, default=False),
+        ],
         _import_skills,
-        action=True,
+        requires_opt_in=True,
     ),
     ToolDefinition(
         "run_feynman",
         "Run the external feynman CLI with the given arguments, only when a loaded skill body explicitly calls for feynman CLI commands and the user has it installed. Returns a structured error with an install link when the CLI is absent.",
         [
             ToolParameter("args", "array", "CLI arguments, e.g. [\"research\", \"--topic\", \"...\"]", required=False, default=None),
-            ToolParameter("timeout_s", "integer", "Hard timeout in seconds (<=3600)", required=False, default=120),
+            ToolParameter("timeout_s", "integer", "Hard timeout in seconds; a tool call also ends after 45 s", required=False, default=120),
         ],
         _run_feynman,
-        action=True,
+        requires_opt_in=True,
     ),
 ]
 

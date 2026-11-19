@@ -219,7 +219,7 @@ async def test_assistant_turns_keep_concurrent_workflows_isolated(monkeypatch) -
             ready.set()
         await asyncio.wait_for(ready.wait(), timeout=2)
         return assistant.LLMResponse("", [{
-            "id": "same-provider-call-id", "name": "get_current_workflow", "arguments": {},
+            "id": "same-provider-call-id", "name": "get_workflow_summary", "arguments": {"full": True},
         }])
 
     monkeypatch.setattr(assistant, "_call_llm", model)

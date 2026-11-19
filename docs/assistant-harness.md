@@ -55,6 +55,14 @@ comments indicate an open connection, not completed model or tool work.
 
 - Default 12 tool rounds; a caller may raise the limit to at most 40.
 - Model request: 90 seconds; individual tool: 45 seconds; entire turn: 240 seconds.
+- Coroutine tools run on the event loop; every other tool runs in a worker
+  thread, so a slow tool cannot stall other requests. At the 45-second limit
+  the turn stops waiting; a thread already running finishes its work.
+- `run_workflow` puts the workflow in the run queue and returns the run id at
+  once. The run appears in the run list and keeps going after the turn ends.
+- Tools that write code or run programs the user installed (`write_custom_node`,
+  `import_skills`, `run_feynman`) are neither offered to the model nor executed
+  unless the setting `bionodulo.ai.allowCodeTools` is true. It is off by default.
 - Three identical failing calls stop the turn rather than loop indefinitely.
 - Malformed arguments, unavailable tools, nested domain errors, empty replies,
   incomplete streams and truncated model output cannot become silent success.
@@ -90,7 +98,9 @@ been delivered; a partial failure must be visible instead.
 ## Paper drafts
 
 A bare DOI resolves paper metadata and available open-access text before the
-model drafts. An uploaded PDF is decoded with bounded page, byte and text
+model drafts; when no readable abstract or methods are found, the turn asks for
+the paper instead. A message that only mentions a DOI is looked up the same way
+but always reaches the model, with the evidence marked as verified or not. An uploaded PDF is decoded with bounded page, byte and text
 budgets. Retrieved paper text stays in untrusted source context. Node contracts
 come from the installed registry, including exact IDs, named typed ports and
 package requirements.

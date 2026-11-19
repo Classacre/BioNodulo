@@ -6,7 +6,15 @@ from typing import Any
 
 import pytest
 
-from bionodulo.ai.llm_backend import LLMConfig, call_llm
+from bionodulo.ai.llm_backend import LLMConfig, call_llm, resolve_llm_config
+
+
+class ProviderError(Exception):
+    """Stands in for a provider exception, which carries the HTTP status."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 @pytest.mark.asyncio
@@ -17,7 +25,7 @@ async def test_call_llm_retries_provider_errors_then_returns_response(monkeypatc
         nonlocal attempts
         attempts += 1
         if attempts < 3:
-            raise RuntimeError("temporary rate limit")
+            raise ProviderError("temporary rate limit", status_code=429)
         return {
             "model": kwargs["model"],
             "choices": [{"message": {"content": "Recovered"}, "finish_reason": "stop"}],
@@ -46,7 +54,7 @@ async def test_call_llm_returns_error_response_after_provider_retries(monkeypatc
     async def fake_completion(**kwargs: Any) -> dict[str, Any]:
         nonlocal attempts
         attempts += 1
-        raise RuntimeError("provider unavailable")
+        raise ProviderError("provider unavailable", status_code=503)
 
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_completion))
 
@@ -61,3 +69,108 @@ async def test_call_llm_returns_error_response_after_provider_retries(monkeypatc
     assert response.content == ""
     assert response.model == "mock/failure-test"
     assert response.error == "LLM provider error after 2 attempts: provider unavailable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [
+    ProviderError("invalid api key", status_code=401),
+    ProviderError("bad request: unknown parameter", status_code=400),
+    ValueError("malformed messages"),
+])
+async def test_call_llm_does_not_retry_errors_a_retry_cannot_fix(monkeypatch: pytest.MonkeyPatch, error) -> None:
+    attempts = 0
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        nonlocal attempts
+        attempts += 1
+        raise error
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_completion))
+
+    response = await call_llm(LLMConfig(provider="mock", model="mock/x"), [{"role": "user", "content": "hi"}],
+                              max_retries=3, retry_delay=0)
+
+    assert attempts == 1
+    assert response.error == f"LLM provider error after 1 attempt: {error}"
+
+
+@pytest.mark.asyncio
+async def test_call_llm_retries_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = 0
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TimeoutError("read timed out")
+        return {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_completion))
+
+    response = await call_llm(LLMConfig(provider="mock", model="mock/x"), [{"role": "user", "content": "hi"}],
+                              max_retries=2, retry_delay=0)
+
+    assert attempts == 2
+    assert response.content == "ok"
+
+
+@pytest.mark.asyncio
+async def test_temperature_refusal_drops_it_once_without_using_a_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        seen.append(dict(kwargs))
+        if "temperature" in kwargs:
+            raise ProviderError("`temperature` is deprecated for this model", status_code=400)
+        return {"choices": [{"message": {"content": "answered"}, "finish_reason": "stop"}]}
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_completion))
+
+    # A single attempt still gets its answer: dropping temperature is not a retry.
+    response = await call_llm(LLMConfig(provider="mock", model="mock/x", temperature=0.2),
+                              [{"role": "user", "content": "hi"}], max_retries=1, retry_delay=0)
+
+    assert response.content == "answered"
+    assert ["temperature" in call for call in seen] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_later_attempts_keep_temperature_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        seen.append(dict(kwargs))
+        if "temperature" in kwargs:
+            raise ProviderError("temperature is not supported", status_code=400)
+        if len(seen) == 2:
+            raise ProviderError("overloaded", status_code=529)
+        return {"choices": [{"message": {"content": "answered"}, "finish_reason": "stop"}]}
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_completion))
+
+    response = await call_llm(LLMConfig(provider="mock", model="mock/x", temperature=0.2),
+                              [{"role": "user", "content": "hi"}], max_retries=2, retry_delay=0)
+
+    assert response.content == "answered"
+    assert ["temperature" in call for call in seen] == [True, False, False]
+
+
+def test_resolve_llm_config_passes_an_absent_temperature_through() -> None:
+    assert resolve_llm_config(provider="openai", api_key="k").temperature is None
+    assert resolve_llm_config(provider="openai", api_key="k", temperature=0).temperature == 0.0
+    assert resolve_llm_config(provider="openai", api_key="k", temperature="0.7").temperature == 0.7
+
+
+@pytest.mark.asyncio
+async def test_an_absent_temperature_is_never_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        seen.append(kwargs)
+        return {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_completion))
+
+    await call_llm(resolve_llm_config(provider="litellm", model="m"), [{"role": "user", "content": "hi"}])
+
+    assert "temperature" not in seen[0]

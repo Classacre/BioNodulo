@@ -1,10 +1,11 @@
 """Shared LLM backend for workflow AI nodes."""
 from __future__ import annotations
 
+import asyncio
+import importlib
 import json
 import os
 import re
-import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -70,7 +71,7 @@ def resolve_llm_config(
         model=_provider_model_str(normalized_provider, model),
         api_key=resolved_api_key,
         api_base=resolved_api_base,
-        temperature=float(0.2 if temperature is None else temperature),
+        temperature=None if temperature is None else float(temperature),
         max_tokens=int(1024 if max_tokens is None else max_tokens),
         timeout=float(60.0 if timeout is None else timeout),
     )
@@ -104,6 +105,27 @@ def _provider_model_str(provider: str, model: str | None) -> str:
     return chosen or "gpt-4.1-mini"
 
 
+async def load_litellm() -> Any:
+    """The litellm module, imported in a worker thread.
+
+    Its first import takes several seconds; on the event loop it would stall
+    every request the server is handling. Later calls find it imported.
+    """
+    return await asyncio.to_thread(importlib.import_module, "litellm")
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """Timeouts, rate limits and server errors may pass on a retry; nothing else will."""
+    if isinstance(exc, TimeoutError):
+        return True
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int):
+        return status in (408, 429) or 500 <= status < 600
+    return "timeout" in type(exc).__name__.lower()
+
+
 async def call_llm(
     config: LLMConfig,
     messages: list[dict[str, str]],
@@ -115,7 +137,7 @@ async def call_llm(
     """Call LiteLLM and normalize the response."""
     if not config.api_key and config.provider not in {"custom", "litellm", "mock"}:
         raise ValueError(f"{config.provider} API key is required.")
-    import litellm
+    litellm = await load_litellm()
 
     kwargs: dict[str, Any] = {
         "model": config.model,
@@ -133,35 +155,35 @@ async def call_llm(
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
 
-    attempts = max(1, int(max_retries or 1))
-    last_error: Exception | None = None
-    for attempt in range(attempts):
+    async def complete() -> Any:
         try:
-            response = await litellm.acompletion(**kwargs)
-            break
+            return await litellm.acompletion(**kwargs)
         except Exception as exc:
-            last_error = exc
             # Reasoning models reject `temperature` outright ("deprecated for
             # this model"). Which models do so is the vendor's business and
             # changes without notice, so react to the refusal instead of
-            # maintaining a list that silently goes stale.
-            if "temperature" in str(exc).lower() and "temperature" in kwargs:
-                kwargs.pop("temperature")
-                continue
-            if attempt >= attempts - 1:
+            # maintaining a list that silently goes stale. Dropping it is not
+            # a retry: it happens once and every later attempt omits it.
+            if "temperature" not in str(exc).lower() or "temperature" not in kwargs:
+                raise
+            kwargs.pop("temperature")
+            return await litellm.acompletion(**kwargs)
+
+    attempts = max(1, int(max_retries or 1))
+    for attempt in range(attempts):
+        try:
+            response = await complete()
+            break
+        except Exception as exc:
+            if not _is_transient(exc) or attempt >= attempts - 1:
+                tried = f"{attempt + 1} attempt{'s' if attempt else ''}"
                 return LLMResponse(
                     content="",
                     model=config.model,
-                    error=f"LLM provider error after {attempts} attempts: {exc}",
+                    error=f"LLM provider error after {tried}: {exc}",
                 )
             if retry_delay > 0:
                 await asyncio.sleep(float(retry_delay) * (2 ** attempt))
-    else:
-        return LLMResponse(
-            content="",
-            model=config.model,
-            error=f"LLM provider error after {attempts} attempts: {last_error}",
-        )
 
     choices = _obj_get(response, "choices", [])
     if not choices:

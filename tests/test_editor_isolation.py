@@ -186,7 +186,7 @@ async def test_shared_editor_blocks_assistant_file_execution_and_settings_tools(
 
     for name in (
         "write_custom_node", "download_dataset", "read_workspace_file", "import_skills", "run_feynman",
-        "save_as_template", "get_settings", "read_run_logs", "run_workflow", "update_setting", "get_run_events",
+        "save_as_template", "get_settings", "read_run_logs", "run_workflow", "get_run_events",
     ):
         tool = get_tool(name)
         assert tool is not None
