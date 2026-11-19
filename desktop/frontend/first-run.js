@@ -4,9 +4,6 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const api = {
-  getPaths: () => invoke("get_paths"),
-  selectDirectory: () => invoke("select_directory"),
-  setSetting: (key, value) => invoke("set_setting", { key, value }),
   runSetup: () => invoke("run_setup"),
   completeSetup: () => invoke("complete_setup"),
   onSetupProgress: (cb) => listen("setup:progress", (e) => cb(e.payload)),
@@ -74,8 +71,6 @@ const PHASE_HINTS = {
   "Installing dependencies":
     "Downloading and installing workflow dependencies with uv. " +
     "This is a one-time install — future launches start immediately.",
-  "Locking dependencies":
-    "Resolving the exact set of compatible packages. Usually under a minute.",
   "Creating Python environment":
     "Setting up an isolated Python environment. Under a minute.",
   "Rebuilding the Python environment":
@@ -118,8 +113,7 @@ api.onSetupProgress((p) => {
 
   // Start the elapsed timer when we hit a phase known to be slow
   const slowPhases = [
-    "Downloading", "Installing", "Locking", "Resolving",
-    "Rebuilding", "Preparing", "Importing",
+    "Downloading", "Installing", "Rebuilding", "Preparing", "Importing",
   ];
   if (slowPhases.some((s) => msg.includes(s))) {
     if (elapsedTimer === null) startElapsed();
@@ -128,28 +122,19 @@ api.onSetupProgress((p) => {
   }
 
   showHint(msg);
-
-  const logEl = $("log");
-  logEl.appendChild(document.createTextNode(msg + "\n"));
-  logEl.scrollTop = logEl.scrollHeight;
+  appendLog(msg);
 });
+
+// The install streams every uv line; keep the newest ones only.
+const MAX_LOG_LINES = 500;
+function appendLog(text) {
+  const logEl = $("log");
+  logEl.appendChild(document.createTextNode(text + "\n"));
+  while (logEl.childNodes.length > MAX_LOG_LINES) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
 
 // ---- wizard flow ----
-(async () => {
-  try {
-    const paths = await api.getPaths();
-    $("dataDir").value = paths.userData || "";
-  } catch (e) { /* ignore */ }
-})();
-
-$("browse").addEventListener("click", async () => {
-  const dir = await api.selectDirectory();
-  if (dir) {
-    $("dataDir").value = dir;
-    await api.setSetting("dataDirectory", dir);
-  }
-});
-
 function finish(title, message, { error = false, retry = false } = {}) {
   stopElapsed();
   clearHint();

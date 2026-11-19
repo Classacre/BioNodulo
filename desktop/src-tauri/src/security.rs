@@ -1,6 +1,5 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use tauri::Url;
 
 /// H6 — allow navigation only to a local wizard page (tauri:// or file://) or
@@ -25,7 +24,7 @@ pub fn is_allowed_navigation(target: &str, backend_origin: Option<&str>) -> bool
     }
 }
 
-fn origin_of(u: &Url) -> Option<String> {
+pub(crate) fn origin_of(u: &Url) -> Option<String> {
     let scheme = u.scheme();
     let host = u.host_str()?;
     match u.port() {
@@ -35,7 +34,7 @@ fn origin_of(u: &Url) -> Option<String> {
 }
 
 // M11 — deep-link validation
-const ALLOWED_DEEP_LINK_HOSTS: [&str; 2] = ["open", "desktop-auth"];
+const ALLOWED_DEEP_LINK_HOSTS: [&str; 1] = ["open"];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct DeepLinkPayload {
@@ -68,43 +67,11 @@ pub fn parse_deep_link(raw: &str) -> Option<DeepLinkPayload> {
 // "localExecution" is a user preference, not a path or credential: the worst
 // a hostile renderer achieves is routing the backend through WSL, which is
 // refused outright unless the distribution is already provisioned.
-const RENDERER_WRITABLE_SETTINGS: [&str; 3] =
-    ["updateChannel", "windowBounds", "localExecution"];
+const RENDERER_WRITABLE_SETTINGS: [&str; 1] = ["localExecution"];
 
 pub fn is_renderer_writable_setting(key: &str) -> bool {
     RENDERER_WRITABLE_SETTINGS.contains(&key)
 }
-
-// M12 — shell:open-path containment
-pub fn is_path_within_roots(target: &str, roots: &[String]) -> bool {
-    let resolved = normalize(Path::new(target));
-    roots.iter().any(|root| {
-        let r = normalize(Path::new(root));
-        resolved == r || resolved.starts_with(&r)
-    })
-}
-
-fn normalize(p: &Path) -> PathBuf {
-    // Lexical resolution (no symlink touch); fold components manually so `..`
-    // cannot escape a root prefix check.
-    let mut out = PathBuf::new();
-    for comp in p.components() {
-        use std::path::Component::*;
-        match comp {
-            ParentDir => {
-                out.pop();
-            }
-            CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-// M10 note: the electron-updater feed-override env var was intentionally dropped
-// in the Tauri v1 migration (the updater uses a static signed manifest), so the
-// old feed-allowlist predicate was removed as dead code. Reintroduce a predicate
-// here if a runtime feed override is ever added back.
 
 #[cfg(test)]
 mod tests {
@@ -136,7 +103,7 @@ mod tests {
     #[test]
     fn deep_link_allowlist() {
         assert!(parse_deep_link("bionodulo://open?doi=10.1/x").is_some());
-        assert!(parse_deep_link("bionodulo://desktop-auth?code=abc").is_some());
+        assert!(parse_deep_link("bionodulo://desktop-auth?code=abc").is_none());
         assert!(parse_deep_link("bionodulo://evil?x=1").is_none());
         assert!(parse_deep_link("https://open/?x=1").is_none());
         assert!(parse_deep_link("not a url").is_none());
@@ -147,22 +114,12 @@ mod tests {
 
     #[test]
     fn writable_settings_allowlist() {
-        assert!(is_renderer_writable_setting("updateChannel"));
-        assert!(is_renderer_writable_setting("windowBounds"));
         assert!(is_renderer_writable_setting("localExecution"));
+        assert!(!is_renderer_writable_setting("updateChannel"));
+        assert!(!is_renderer_writable_setting("windowBounds"));
+        assert!(!is_renderer_writable_setting("dataDirectory"));
         assert!(!is_renderer_writable_setting("pythonPath"));
         assert!(!is_renderer_writable_setting("venvPath"));
         assert!(!is_renderer_writable_setting("firstRun"));
     }
-
-    #[test]
-    fn path_containment_rejects_sibling_and_escape() {
-        let roots = vec!["/a/workspace".to_string()];
-        assert!(is_path_within_roots("/a/workspace", &roots));
-        assert!(is_path_within_roots("/a/workspace/sub/f.txt", &roots));
-        assert!(!is_path_within_roots("/a/workspace-evil/f.txt", &roots));
-        assert!(!is_path_within_roots("/a/workspace/../secret", &roots));
-        assert!(!is_path_within_roots("/etc/passwd", &roots));
-    }
-
 }
