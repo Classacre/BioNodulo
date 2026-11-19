@@ -32,6 +32,7 @@ export function stubCommandServices(overrides: Partial<CommandServices> = {}): M
     renameActiveWorkflow: vi.fn(),
     getActiveWorkflow: vi.fn(() => EMPTY_WORKFLOW),
     saveSnippet: vi.fn(),
+    listSnippets: vi.fn(() => []),
     insertSnippet: vi.fn(),
     clearQueue: vi.fn(),
     clearLogs: vi.fn(),

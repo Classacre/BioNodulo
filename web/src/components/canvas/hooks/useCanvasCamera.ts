@@ -1,11 +1,16 @@
 // Where the canvas looks: fits, framing a workflow once its nodes are measured,
 // focusing a node, the camera a workflow or subgraph level opens with, and the
-// conversions between the screen and the flow.
+// conversions between the screen and the flow. While the view is locked, a
+// fit, a focus or a zoom the user asks for leaves the camera alone and says
+// so, offering to unlock; opening a workflow still frames it.
 import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
   getViewportForBounds, useReactFlow, useStoreApi,
   type FitViewOptions, type Node as RFNode, type Viewport,
 } from '@xyflow/react';
+import i18n from '../../../i18n';
+import { setSetting } from '../../../settings/store';
+import { toast } from '../../../state/notifications';
 import { readCachedViewport } from '../../../state/subgraphNav';
 import type { WorkflowNode } from '../../../types';
 import type { CanvasArea, FramePlacement, NodeBox } from '../canvasModel';
@@ -33,15 +38,26 @@ interface CameraInput {
   /** Where the user left a workflow's root level last time. */
   savedViewport?: (workflowId: string) => SavedViewport | null;
   onLeaveWorkflow?: (workflowId: string, viewport: SavedViewport) => void;
+  /** The "Lock viewport" setting. */
+  locked: boolean;
+}
+
+/** Says the view is locked, with a way to unlock it; one toast however often it is asked. */
+function sayLocked(): void {
+  toast.info(i18n.t('canvas.viewLocked'), {
+    id: 'canvas-view-locked',
+    actions: [{ label: i18n.t('canvas.unlockView'), onClick: () => setSetting('bionodulo.viewportLocked', false), dismiss: true }],
+  });
 }
 
 export function useCanvasCamera({
-  hostRef, view, rfNodesRef, setRfNodes, workflowId, savedViewport, onLeaveWorkflow,
+  hostRef, view, rfNodesRef, setRfNodes, workflowId, savedViewport, onLeaveWorkflow, locked,
 }: CameraInput) {
   const rf = useReactFlow();
   const store = useStoreApi();
   const { refs, path } = view;
   const workflowIdRef = useRef(workflowId ?? null); workflowIdRef.current = workflowId ?? null;
+  const lockedRef = useRef(locked); lockedRef.current = locked;
 
   // What covers the canvas: docked side panels, the banners at the top and
   // the toast island at the bottom sit over it, so a frame keeps clear of them.
@@ -96,6 +112,10 @@ export function useCanvasCamera({
   // instead of turning into a zoom jump on the next "add node".
   const fitView = useCallback((options?: FitViewOptions) => {
     if (refs.nodes.current.length === 0) return;
+    if (lockedRef.current) {
+      sayLocked();
+      return;
+    }
     rf.fitView({
       ...FIT_ALL,
       padding: framePadding(FIT_ALL.padding),
@@ -179,8 +199,20 @@ export function useCanvasCamera({
         ? node
         : { ...node, selected: node.id === nodeId }));
     frameRequestRef.current = null;
+    if (lockedRef.current) {
+      sayLocked();
+      return;
+    }
     rf.fitView({ ...FIT_NODE, nodes: [{ id: nodeId }], padding: framePadding(FIT_NODE.padding) });
   }, [rf, setRfNodes, framePadding]);
+  const zoomToActualSize = useCallback(() => {
+    if (lockedRef.current) {
+      sayLocked();
+      return;
+    }
+    frameRequestRef.current = null;
+    void rf.zoomTo(1, { duration: FIT_ALL.duration });
+  }, [rf]);
   const setViewport = useCallback((vp: SavedViewport) => {
     frameRequestRef.current = null;
     rf.setViewport({ x: vp.x, y: vp.y, zoom: vp.scale });
@@ -238,6 +270,7 @@ export function useCanvasCamera({
   }, [path, workflowId, rf, refs, requestFrame]);
 
   return {
-    fitView, frameWorkflow, focusNode, setViewport, getViewport, screenToFlow, getViewportRect, dropFrameOnUserMove,
+    fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect,
+    dropFrameOnUserMove,
   };
 }

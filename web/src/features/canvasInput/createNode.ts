@@ -32,9 +32,14 @@ function shortId(): string {
   return Math.random().toString(16).slice(2, 10).padEnd(8, '0');
 }
 
+/** A fresh node id: `<type>_<8 hex characters>`, the form every added node gets. */
+export function newNodeId(type: string): string {
+  return `${type}_${shortId()}`;
+}
+
 export function createNodeFromMeta(meta: NodeMetadata, options: CreateNodeOptions = {}): WorkflowNode {
   const node: WorkflowNode = {
-    id: `${meta.id}_${shortId()}`,
+    id: newNodeId(meta.id),
     type: meta.id,
     position: [0, 0],
     params: { ...defaultsFor(meta), ...options.params },

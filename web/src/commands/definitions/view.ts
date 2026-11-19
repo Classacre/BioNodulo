@@ -21,6 +21,8 @@ export const VIEW_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.view.fitAll',
     descriptionKey: 'commandPalette.commands.view.fitAllDescription',
     group: COMMAND_GROUPS.View,
+    defaultBinding: 'Shift+1',
+    scope: 'canvas',
     run: ctx => { ctx.canvas?.fitView(); },
   },
   {
@@ -28,6 +30,8 @@ export const VIEW_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.view.fitSelection',
     descriptionKey: 'commandPalette.commands.view.fitSelectionDescription',
     group: COMMAND_GROUPS.View,
+    defaultBinding: 'Shift+2',
+    scope: 'canvas',
     run: ctx => {
       const ids = ctx.canvas?.getSelectedNodeIds() ?? [];
       if (ids.length === 0) {
@@ -36,6 +40,14 @@ export const VIEW_COMMANDS: Command[] = [
       }
       ctx.canvas?.focusNode(ids[0]);
     },
+  },
+  {
+    id: 'view.zoom100',
+    titleKey: 'commandPalette.commands.view.zoom100',
+    group: COMMAND_GROUPS.View,
+    defaultBinding: 'Mod+0',
+    scope: 'canvas',
+    run: ctx => { ctx.canvas?.zoomToActualSize(); },
   },
   {
     id: 'view.toggleMinimap',
@@ -56,6 +68,8 @@ export const VIEW_COMMANDS: Command[] = [
     run: ctx => ctx.services.toggleSetting('bionodulo.snapToGrid'),
   },
   {
+    // While locked, the canvas neither pans nor zooms; Fit and the zoom
+    // commands then say so and offer to unlock.
     id: 'view.toggleLockViewport',
     titleKey: 'commandPalette.commands.view.toggleLockViewport',
     group: COMMAND_GROUPS.View,

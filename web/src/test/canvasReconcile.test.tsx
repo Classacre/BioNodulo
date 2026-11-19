@@ -251,7 +251,9 @@ describe('canvas reconcile', () => {
   });
 
   it('cannot delete a pinned node from its toolbar', async () => {
-    const view = render(canvas({ nodes: [{ ...node('a', 0, 0), ui: { pinned: true } }] }));
+    const canvasRef = createRef<WorkflowCanvasRef>();
+    installCommandsFor(canvasRef);
+    const view = render(canvas({ nodes: [{ ...node('a', 0, 0), ui: { pinned: true } }], canvasRef }));
     await screen.findByText('Trim');
     await measured(['a']);
 

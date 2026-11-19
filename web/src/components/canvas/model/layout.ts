@@ -2,31 +2,39 @@
 // wrapping nodes in a group. Sizes come from the caller, which knows what React
 // Flow measured.
 import type { WorkflowEdge, WorkflowNode } from '../../../types';
-import { dagreLayout } from '../../../utils/dagreLayout';
+import { packLayout } from '../../../utils/packLayout';
 import { isIOPanelNode } from '../../../utils/subgraphView';
 
 export type SizeOf = (node: WorkflowNode) => { width: number; height: number };
 
 /**
- * Lay out the top-level nodes left to right with dagre. Grouped nodes, groups
- * and subgraph panels keep their place: dagre has no notion of parent and child.
+ * Arrange the top-level nodes: each connected part laid out left to right,
+ * the parts packed into a block of the canvas's `aspect` (width over height),
+ * starting where the arranged nodes started. Grouped nodes, groups, pinned
+ * nodes and subgraph panels keep their place: dagre has no notion of parent
+ * and child, and a pinned node does not move.
  */
-export function arrangeNodes(nodes: WorkflowNode[], edges: WorkflowEdge[], sizeOf: SizeOf): WorkflowNode[] {
-  const layoutable = nodes.filter(n => !n.parentId && n.type !== 'group' && !isIOPanelNode(n));
+export function arrangeNodes(nodes: WorkflowNode[], edges: WorkflowEdge[], sizeOf: SizeOf, aspect?: number): WorkflowNode[] {
+  const layoutable = nodes.filter(n => !n.parentId && n.type !== 'group' && !n.ui?.pinned && !isIOPanelNode(n));
+  if (!layoutable.length) return nodes;
   const items = layoutable.map(n => ({ id: n.id, ...sizeOf(n) }));
   const layoutableIds = new Set(layoutable.map(n => n.id));
-  const dagreEdges = edges
+  const links = edges
     .filter(e => layoutableIds.has(e.from.node) && layoutableIds.has(e.to.node))
     .map(e => ({ from: e.from.node, to: e.to.node }));
-  const posById = dagreLayout(items, dagreEdges, { direction: 'LR' });
+  const origin = {
+    x: Math.min(...layoutable.map(n => n.position[0])),
+    y: Math.min(...layoutable.map(n => n.position[1])),
+  };
+  const posById = packLayout(items, links, { aspect });
   return nodes.map(wn => {
     const p = posById.get(wn.id);
-    return p ? { ...wn, position: [p.x, p.y] as [number, number] } : wn;
+    return p ? { ...wn, position: [origin.x + p.x, origin.y + p.y] as [number, number] } : wn;
   });
 }
 
-const GROUP_PAD = 30;
-const GROUP_HEADER = 26;
+export const GROUP_PAD = 30;
+export const GROUP_HEADER = 26;
 
 /**
  * Wrap the given top-level nodes in a new group node: a padded box around

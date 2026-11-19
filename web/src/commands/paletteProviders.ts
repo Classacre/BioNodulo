@@ -29,6 +29,10 @@ export interface PaletteProvider {
    * after the commands.
    */
   groupKey: string;
+  /** Placeholder of the search box while the palette lists only this provider. */
+  placeholderKey?: string;
+  /** What the palette says when this provider alone lists nothing for the query. */
+  emptyKey?: string;
   search(query: string, ctx: CommandContext, t: TFunction): PaletteRow[];
 }
 

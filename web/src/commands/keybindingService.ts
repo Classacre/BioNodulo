@@ -72,13 +72,45 @@ function resolveCommand(event: KeyboardEvent): string | null {
   return null;
 }
 
+let pendingClipboard: (() => void) | null = null;
+
+/**
+ * Runs `id` from the clipboard event the key press is about to fire. The
+ * browser fires it while it handles the key, before any task queued now; an
+ * engine that fires none (no text selected, on some platforms) gets the
+ * command run without it, from the queued task.
+ */
+function runFromClipboardEvent(id: string, type: 'copy' | 'cut' | 'paste'): void {
+  pendingClipboard?.();
+  const onEvent = (event: Event) => {
+    stop();
+    void executeCommand(id, { clipboardEvent: event });
+  };
+  const timer = window.setTimeout(() => {
+    stop();
+    void executeCommand(id);
+  }, 0);
+  const stop = () => {
+    window.removeEventListener(type, onEvent, true);
+    window.clearTimeout(timer);
+    if (pendingClipboard === stop) pendingClipboard = null;
+  };
+  window.addEventListener(type, onEvent, true);
+  pendingClipboard = stop;
+}
+
 function onKeyDown(event: KeyboardEvent): void {
   const id = resolveCommand(event);
   if (!id) return;
+  const command = getCommand(id);
+  if (command?.clipboardEvent) {
+    if (!(event.repeat && command.allowRepeat === false)) runFromClipboardEvent(id, command.clipboardEvent);
+    return;
+  }
   // The key belongs to the command from here on, also when it is disabled or
   // ignoring auto-repeat: Ctrl+R must not reload the page mid-run.
   event.preventDefault();
-  if (event.repeat && getCommand(id)?.allowRepeat === false) return;
+  if (event.repeat && command?.allowRepeat === false) return;
   void executeCommand(id);
 }
 
@@ -98,6 +130,9 @@ export function startKeybindingService(): () => void {
     if (stopped) return;
     stopped = true;
     users -= 1;
-    if (users === 0) window.removeEventListener('keydown', onKeyDown);
+    if (users === 0) {
+      window.removeEventListener('keydown', onKeyDown);
+      pendingClipboard?.();
+    }
   };
 }

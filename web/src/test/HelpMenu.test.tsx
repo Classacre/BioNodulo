@@ -126,7 +126,8 @@ describe('the shortcut sheet', () => {
       ['Add a node', 'Double-click empty canvas'],
       ['Add a node and connect it', 'Drag a link from a port into empty space'],
       ['Move the selected nodes', 'Arrow keys'],
-      ['Delete the selection', 'Delete or Backspace'],
+      ['Duplicate the selection', 'Alt+drag a selected node'],
+      ['Rename a node or group', 'Double-click its title'],
     ]);
   });
 

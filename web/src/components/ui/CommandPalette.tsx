@@ -29,6 +29,7 @@ import {
   COMMAND_GROUP_ORDER,
   closeCommandPalette,
   useCommandPaletteOpen,
+  useCommandPaletteScope,
 } from '../../state/commandPalette';
 import {
   formatKeybinding,
@@ -173,7 +174,11 @@ function CommandPaletteBody() {
   const commands = useCommands();
   const ctx = useCommandContext();
   const bindings = useSyncExternalStore(subscribeKeybindings, getKeybindingsSnapshot, getKeybindingsSnapshot);
-  const providers = usePaletteProviders();
+  const allProviders = usePaletteProviders();
+  // Opened for one provider (Insert snippet): only its rows, no commands.
+  const scope = useCommandPaletteScope();
+  const scoped = scope ? allProviders.find(provider => provider.id === scope) : undefined;
+  const providers = useMemo(() => (scoped ? [scoped] : allProviders), [scoped, allProviders]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
@@ -182,7 +187,10 @@ function CommandPaletteBody() {
 
   // Titles and search text depend on the commands and the language, not on the
   // query, so typing only filters.
-  const commandRows = useMemo(() => buildCommandRows(commands, ctx, bindings, t), [commands, ctx, bindings, t]);
+  const commandRows = useMemo(
+    () => (scoped ? [] : buildCommandRows(commands, ctx, bindings, t)),
+    [scoped, commands, ctx, bindings, t],
+  );
   const groups = useMemo(
     () => buildGroups(commandRows, providers, deferredQuery, ctx, t),
     [commandRows, providers, deferredQuery, ctx, t],
@@ -208,10 +216,11 @@ function CommandPaletteBody() {
     setActiveIndex(next);
   };
 
+  // Closed first, so an item may open the palette again (for one provider).
   const selectItem = (item: PaletteItem | undefined) => {
     if (!item || item.disabled) return;
-    item.run();
     closeCommandPalette();
+    item.run();
   };
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
@@ -245,7 +254,7 @@ function CommandPaletteBody() {
             aria-label={t('commandPalette.searchLabel')}
             className="bn-ui-command-input"
             onChange={event => setQuery(event.target.value)}
-            placeholder={t('commandPalette.placeholder')}
+            placeholder={t(scoped?.placeholderKey ?? 'commandPalette.placeholder')}
             ref={inputRef}
             value={query}
           />
@@ -281,7 +290,7 @@ function CommandPaletteBody() {
               })}
             </div>
           )) : (
-            <div className="bn-ui-empty">{t('commandPalette.empty')}</div>
+            <div className="bn-ui-empty">{t(scoped?.emptyKey ?? 'commandPalette.empty')}</div>
           )}
         </div>
       </div>
@@ -295,6 +304,8 @@ function CommandPaletteBody() {
  */
 export function CommandPaletteHost() {
   const open = useCommandPaletteOpen();
+  const scope = useCommandPaletteScope();
   if (!open || typeof document === 'undefined') return null;
-  return <CommandPaletteBody />;
+  // A palette opened for another provider starts afresh, with an empty query.
+  return <CommandPaletteBody key={scope ?? ''} />;
 }

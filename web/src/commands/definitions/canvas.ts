@@ -19,9 +19,10 @@ function targetOf(args: unknown): CanvasTarget {
   return typeof args === 'object' && args !== null ? args as CanvasTarget : {};
 }
 
-// The canvas context menu actions. They act on what the menu was opened on,
-// which a key press or a palette row cannot name, so they are left out of
-// both; a menu runs them with the target as argument.
+// The canvas context menu actions that only make sense for what the menu was
+// opened on, which a key press or a palette row cannot name, so they are left
+// out of both; a menu runs them with the target as argument. The editing
+// commands that act on the selection are in selection.ts.
 function menuCommand(id: string, titleKey: string, group: Group, act: (actions: CanvasActions, target: CanvasTarget) => void): Command {
   return {
     id,
@@ -57,12 +58,10 @@ export const CANVAS_COMMANDS: Command[] = [
   menuCommand('canvas.setParamInputs', 'canvas.menu.addInputAll', Edit, (actions, { nodeId, keys }) => {
     if (nodeId && keys) actions.setPromotedInputs(nodeId, keys);
   }),
-  nodeCommand('canvas.mute', 'canvas.menu.muteNode', Edit, (actions, id) => actions.toggleFlag(id, 'muted')),
-  nodeCommand('canvas.bypass', 'canvas.menu.bypassNode', Edit, (actions, id) => actions.toggleFlag(id, 'bypassed')),
-  nodeCommand('canvas.pin', 'canvas.menu.pinNode', Edit, (actions, id) => actions.toggleFlag(id, 'pinned')),
-  nodeCommand('canvas.setOutput', 'canvas.menu.setOutput', Edit, (actions, id) => actions.toggleFlag(id, 'output')),
-  nodeCommand('canvas.collapse', 'canvas.menu.collapse', View, (actions, id) => actions.toggleCollapse(id)),
-  nodeCommand('canvas.delete', 'canvas.menu.delete', Edit, (actions, id) => actions.remove(id)),
+  nodeCommand('canvas.setOutput', 'canvas.menu.setOutput', Edit, (actions, id) => actions.toggleFlag([id], 'output')),
+  nodeCommand('canvas.selectGroupContents', 'canvas.group.selectContents', Edit, (actions, id) => actions.selectGroupContents(id)),
+  nodeCommand('canvas.deleteFrame', 'canvas.group.deleteFrame', Edit, (actions, id) => actions.deleteFrame(id)),
+  nodeCommand('canvas.deleteFrameAndContents', 'canvas.group.delete', Edit, (actions, id) => actions.deleteGroup(id)),
   menuCommand('canvas.insertReroute', 'canvas.menu.insertReroute', Edit, (actions, { edgeId, at }) => {
     if (edgeId && at) actions.insertReroute(edgeId, at);
   }),
@@ -72,6 +71,5 @@ export const CANVAS_COMMANDS: Command[] = [
   menuCommand('canvas.addReroute', 'canvas.menu.addReroute', Edit, (actions, { at }) => {
     if (at) actions.addReroute(at);
   }),
-  menuCommand('canvas.selectAll', 'canvas.menu.selectAll', Edit, actions => actions.selectAll()),
   menuCommand('canvas.exportThumbnail', 'canvas.menu.exportThumbnail', View, actions => actions.exportThumbnail()),
 ];

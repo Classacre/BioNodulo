@@ -47,6 +47,8 @@ export interface CanvasSettings {
   connectionRadius: number;
   connectionLineType: ConnectionLineType;
   panOnScroll: boolean;
+  /** "Lock viewport": no pan or zoom by mouse, wheel, touch or key. */
+  viewportLocked: boolean;
   /** Every widget parameter shows an input dot; per-node "Add input" toggles layer on top. */
   allParamInputs: boolean;
   colorMode: 'light' | 'dark';
@@ -75,6 +77,7 @@ export function useCanvasSettings(): CanvasSettings {
   const [rawConnectionRadius] = useSetting('bionodulo.canvas.connectionRadius');
   const [bgPatternSetting] = useSetting('bionodulo.canvas.backgroundPattern');
   const [panOnScroll] = useSetting('bionodulo.canvas.panOnScroll');
+  const [viewportLocked] = useSetting('bionodulo.viewportLocked');
   const [rawNodeFontSize] = useSetting('bionodulo.canvas.nodeFontSize');
   const [allParamInputs] = useSetting('bionodulo.canvas.allParamInputs');
   const { colorMode, pattern } = useCanvasChrome();
@@ -111,6 +114,7 @@ export function useCanvasSettings(): CanvasSettings {
       : edgeType === 'straight' ? ConnectionLineType.Straight
       : ConnectionLineType.Bezier,
     panOnScroll,
+    viewportLocked,
     allParamInputs,
     colorMode,
     background: showGrid && effectivePattern !== 'none' ? variant : null,

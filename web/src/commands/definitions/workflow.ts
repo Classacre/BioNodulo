@@ -1,10 +1,11 @@
 import i18n from '../../i18n';
-import { COMMAND_GROUPS } from '../../state/commandPalette';
+import { COMMAND_GROUPS, openCommandPalette } from '../../state/commandPalette';
 import { alertDialog } from '../../state/dialogs';
 import { toast } from '../../state/notifications';
 import { suggestWorkflowName } from '../../utils/workflowNaming';
 import { buildShareUrl } from '../../utils/workflowShare';
 import type { Command } from '../registry';
+import { SNIPPET_PROVIDER_ID } from '../snippetPaletteProvider';
 
 export const WORKFLOW_COMMANDS: Command[] = [
   {
@@ -19,13 +20,18 @@ export const WORKFLOW_COMMANDS: Command[] = [
     run: ctx => { ctx.canvas?.createGroupFromSelection(); },
   },
   {
+    // From a frame's context menu: that frame; otherwise every selected frame.
     id: 'canvas.ungroup',
     titleKey: 'canvas.group.ungroup',
     group: COMMAND_GROUPS.Workflow,
     defaultBinding: 'Mod+Shift+G',
     scope: 'canvas',
     allowRepeat: false,
-    run: ctx => { ctx.canvas?.ungroupSelection(); },
+    run: (ctx, args) => {
+      const nodeId = (args as { nodeId?: unknown } | undefined)?.nodeId;
+      if (typeof nodeId === 'string') ctx.canvas?.actions.ungroup(nodeId);
+      else ctx.canvas?.ungroupSelection();
+    },
   },
   {
     id: 'workflow.saveSnippet',
@@ -35,11 +41,18 @@ export const WORKFLOW_COMMANDS: Command[] = [
     run: ctx => ctx.services.saveSnippet(),
   },
   {
+    // The palette, listing the saved snippets to search and choose from.
     id: 'workflow.insertSnippet',
     titleKey: 'snippets.insertCommandLabel',
     descriptionKey: 'snippets.insertCommandDescription',
     group: COMMAND_GROUPS.Workflow,
-    run: ctx => ctx.services.insertSnippet(),
+    run: ctx => {
+      if (!ctx.services.listSnippets().length) {
+        toast.info(i18n.t('snippets.emptyLibrary'));
+        return;
+      }
+      openCommandPalette(SNIPPET_PROVIDER_ID);
+    },
   },
   {
     id: 'workflow.doctor',

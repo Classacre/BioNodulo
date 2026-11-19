@@ -33,7 +33,8 @@ export const GESTURES: readonly Gesture[] = [
   { id: 'addNode', labelKey: 'gestures.addNode', gestureKey: 'gestures.addNodeHow' },
   { id: 'addAndConnect', labelKey: 'gestures.addAndConnect', gestureKey: 'gestures.addAndConnectHow' },
   { id: 'nudge', labelKey: 'gestures.nudge', gestureKey: 'gestures.nudgeHow' },
-  { id: 'delete', labelKey: 'gestures.delete', gestureKey: 'gestures.deleteHow' },
+  { id: 'duplicateDrag', labelKey: 'gestures.duplicateDrag', gestureKey: 'gestures.duplicateDragHow' },
+  { id: 'renameTitle', labelKey: 'gestures.renameTitle', gestureKey: 'gestures.renameTitleHow' },
 ];
 
 /** The way to make a gesture under the current scroll setting. */

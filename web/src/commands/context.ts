@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import type { PanelId } from '../features/panels/panelRegistry';
 import type { RecentWorkflow } from '../state/recentWorkflows';
+import type { WorkflowSnippet } from '../state/workflowSnippets';
 import type { NodeMetadata, ObjectInfo, Workflow } from '../types';
 
 /** Dialogs a command can open. The shell owns their state. */
@@ -36,7 +37,10 @@ export interface CommandServices {
   renameActiveWorkflow(name: string): void;
   getActiveWorkflow(): Workflow;
   saveSnippet(): void | Promise<void>;
-  insertSnippet(): void | Promise<void>;
+  /** The saved snippets this editor may use. */
+  listSnippets(): WorkflowSnippet[];
+  /** Insert a saved snippet at the pointer, as one undo step. */
+  insertSnippet(id: string): void;
   clearQueue(): void | Promise<void>;
   clearLogs(): void;
   openDialog(dialog: CommandDialog): void;

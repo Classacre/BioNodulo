@@ -72,7 +72,9 @@ describe('actual React Flow implicit handles', () => {
     const parent: WorkflowNode = { id: 'parent', type: 'subgraph', position: [0, 0],
       params: { workflow: { nodes, edges }, input_ports: [], output_ports: [] }, ui: { title: 'Outer group' } };
     const view = render(canvas([parent], []));
-    fireEvent.doubleClick(await screen.findByText('Outer group'));
+    // The body enters a subgraph; the title is renamed by a double-click.
+    await screen.findByText('Outer group');
+    fireEvent.doubleClick(view.container.querySelector('.bio-node[data-node-id="parent"]')!);
     await waitFor(() => expect(view.container.querySelectorAll('[data-implicit-port]')).toHaveLength(3));
     for (const [id, name] of [['sub', 'subgraph_dir'], ['loop', '_body_result'], ['each', 'body_result']]) {
       expect(view.container.querySelector(`.bio-node[data-node-id="parent.${id}"] [data-handleid="${name}"]`)).toBeInTheDocument();

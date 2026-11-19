@@ -1,24 +1,12 @@
 import type { NodeMetadata, WorkflowNode } from '../types';
-import type { FitViewOptions } from '@xyflow/react';
 import { getInteractiveWidgetEntries, NODE_HEADER_H, NODE_NOTE_WIDTH, NODE_PIN_H, NODE_WIDTH } from './nodeLayout';
 
 export interface PlacementRect { x: number; y: number; width: number; height: number }
 export interface PlacementSize { width: number; height: number }
-export interface SnippetCanvasArea extends PlacementSize { leftInset: number; rightInset: number; bottomInset: number }
 
 const GAP = 40;
 const positive = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
-
-/** Pixel padding is asymmetric because drawers and the console overlay Flow. */
-export function snippetRevealOptions(area: SnippetCanvasArea, nodeIds: string[]): FitViewOptions {
-  const marginX = Math.min(24, (area.width - area.leftInset - area.rightInset) / 4);
-  const marginY = Math.min(24, (area.height - area.bottomInset) / 4);
-  return { nodes: nodeIds.map(id => ({ id })), padding: {
-    left: `${area.leftInset + marginX}px`, right: `${area.rightInset + marginX}px`,
-    top: `${marginY}px`, bottom: `${area.bottomInset + marginY}px`,
-  }, minZoom: 0, duration: 220 };
-}
 
 /** Live unscaled measurements win; unseen library nodes need a conservative size. */
 export function snippetNodeSize(node: WorkflowNode, meta?: NodeMetadata, measured?: PlacementSize): PlacementSize {

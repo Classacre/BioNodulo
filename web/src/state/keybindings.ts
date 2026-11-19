@@ -170,10 +170,20 @@ export function formatKeybinding(binding: string): string {
 }
 
 // With Shift held, `event.key` reports the shifted character ('?' for the '/'
-// key on US layouts), so a binding written as 'Ctrl+Shift+/' could never match.
-// For punctuation keys the physical key (`event.code`) names the character the
-// binding means.
+// key on US layouts, '!' for '1'), so a binding written as 'Ctrl+Shift+/' or
+// 'Shift+1' could never match. For punctuation and digit keys the physical key
+// (`event.code`) names the character the binding means.
 const PUNCTUATION_CODES: Record<string, string> = {
+  Digit0: '0',
+  Digit1: '1',
+  Digit2: '2',
+  Digit3: '3',
+  Digit4: '4',
+  Digit5: '5',
+  Digit6: '6',
+  Digit7: '7',
+  Digit8: '8',
+  Digit9: '9',
   Slash: '/',
   Backslash: '\\',
   Period: '.',

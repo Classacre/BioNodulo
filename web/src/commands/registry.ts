@@ -41,6 +41,14 @@ export interface Command {
   allowInInputs?: boolean | ((field: HTMLElement) => boolean);
   /** False runs the command once per key press instead of on every auto-repeat. */
   allowRepeat?: boolean;
+  /**
+   * The browser's own copy, cut or paste happens on this command's keys: the
+   * key press is left to it, and the command runs from the clipboard event it
+   * fires, with `{ clipboardEvent }` as arguments. That event carries the
+   * clipboard without a permission prompt and keeps pasted files flowing to
+   * other paste handlers.
+   */
+  clipboardEvent?: 'copy' | 'cut' | 'paste';
   /** False keeps the command out of the palette; it stays bindable. */
   palette?: boolean;
   /**

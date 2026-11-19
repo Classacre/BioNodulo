@@ -2,20 +2,23 @@
 //
 // A header (title, chips, cloud preview menu, run badge) plus one row per
 // input/output port, each carrying a native <Handle> whose id IS the port name —
-// so edges map 1:1 to WorkflowEdge.from.output / to.input. The on-node action
-// menu is React Flow's native <NodeToolbar>, shown while the node is selected.
-// The body holds the parameter controls (NodeWidgets), the run result and the
-// inline output preview; a remote-input download draws a bar along the top
-// edge. Comment pins and collaborator cursors are canvas overlays, not part of
-// the node.
+// so edges map 1:1 to WorkflowEdge.from.output / to.input. What can be done
+// with a selected node is in the canvas's one selection toolbar; the title is
+// renamed in place. The body holds the parameter controls (NodeWidgets), the
+// run result and the inline output preview; a remote-input download draws a
+// bar along the top edge. Comment pins and collaborator cursors are canvas
+// overlays, not part of the node.
+import '../../styles/ux/selection.css';
 import { memo, useContext, useEffect, useRef } from 'react';
-import { Handle, Position, NodeToolbar, NodeResizer, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { Handle, Position, NodeResizer, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import { nodeStatusAtomFamily } from '../../state/runs';
-import { NODE_HEADER_H, NODE_PIN_H, toHexColor } from '../../utils/nodeLayout';
+import { NODE_HEADER_H, NODE_PIN_H } from '../../utils/nodeLayout';
+import Icon from '../ui/Icon';
 import type { GraphNode } from './canvasModel';
-import { BioNodeActionsContext, MultiSelectContext } from './bioNodeActions';
+import { BioNodeActionsContext } from './bioNodeActions';
+import InlineTitle from './InlineTitle';
 import NodeWidgets from './NodeWidgets';
 import NodePreview, { CloudNodePreviewMenu } from './NodePreview';
 import NodeDownloadBar from './NodeDownloadBar';
@@ -32,11 +35,13 @@ interface BioNodeData extends Record<string, unknown> {
 function BioNodeComponent({ id, data, selected }: NodeProps) {
   const { t } = useTranslation();
   const actions = useContext(BioNodeActionsContext);
-  const multiSelected = useContext(MultiSelectContext);
   const { g, categoryLabel, missingDependency } = data as BioNodeData;
   // This node's own run status, so a status change re-renders only the nodes
   // whose status changed instead of rebuilding every node on the canvas.
-  const status = useAtomValue(nodeStatusAtomFamily(g.id));
+  // A muted or bypassed node does not run, so it shows no status at all.
+  const runStatus = useAtomValue(nodeStatusAtomFamily(g.id));
+  const inactive = g.muted || g.bypassed;
+  const status = inactive ? undefined : runStatus;
   const referenceOnly = isGeneratedRegistryNodeId(g.type)
     || g.meta?.registry_origin?.execution_status === 'definition_only';
   const updateNodeInternals = useUpdateNodeInternals();
@@ -71,11 +76,6 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
     );
   }
 
-  // React Flow's <NodeToolbar> shows on selection by default — no hover state
-  // (which would re-render the node on every mouse move). Suppressed during a
-  // multi-select, where the canvas-level shared toolbar takes over.
-  const showToolbar = selected && !multiSelected && g.type !== 'reroute';
-
   return (
     <div
       className={[
@@ -89,6 +89,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
         g.collapsed ? 'bio-node-collapsed' : '',
         g.visualOnly && g.type === 'note' && g.height > NODE_HEADER_H && !g.collapsed ? 'bio-node-note-fixed' : '',
         g.isSubgraph ? 'bio-node-subgraph' : '',
+        g.pinned ? 'pinned' : '',
       ].filter(Boolean).join(' ')}
       style={{ ['--bio-node-color' as string]: g.color }}
       data-node-id={g.id}
@@ -97,45 +98,31 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
     >
       <NodeDownloadBar nodeId={g.id} />
 
-      {/* Native drag-to-resize handles — only for real (non-note) nodes and only
-          while selected. Commit the final size back to the workflow on end. */}
+      {/* Native drag-to-resize handles — only for real (non-note) nodes, only
+          while selected and never on a pinned node. Commit the final size back
+          to the workflow on end. */}
       {!g.visualOnly && (
         <NodeResizer
-          isVisible={selected}
+          isVisible={selected && !g.pinned}
           minWidth={140}
           minHeight={56}
           onResizeEnd={(_e, params) => actions?.resize(id, Math.round(params.width), Math.round(params.height))}
         />
       )}
 
-      {/* Native React Flow toolbar — the "menu when clicking / hovering a node".
-          Portalled + viewport-synced by React Flow, so no custom overlay math. */}
-      <NodeToolbar isVisible={showToolbar} position={Position.Top} className="bio-node-toolbar">
-        {actions?.run && (
-          <button type="button" title={referenceOnly ? t('registry.definitionOnly') : t('canvas.menu.run')} aria-label={referenceOnly ? t('registry.definitionOnly') : t('canvas.menu.run')} disabled={referenceOnly} onClick={() => actions.run?.(id)}><span aria-hidden>▶</span></button>
-        )}
-        <button type="button" title={t('canvas.menu.rename')} aria-label={t('canvas.menu.rename')} onClick={() => actions?.rename(id)}><span aria-hidden>A</span></button>
-        <button type="button" title={t('canvas.menu.duplicate')} aria-label={t('canvas.menu.duplicate')} onClick={() => actions?.duplicate(id)}><span aria-hidden>⧉</span></button>
-        <button type="button" title={t('canvas.menu.collapse')} aria-label={t('canvas.menu.collapse')} onClick={() => actions?.toggleCollapse(id)}><span aria-hidden>{g.collapsed ? '▸' : '▾'}</span></button>
-        {/* Node colour: the swatch IS a native colour input (opens the OS picker). */}
-        <label className="bio-node-color-swatch nodrag nopan" title={t('canvas.menu.color')} style={{ background: g.color }}>
-          <input
-            type="color"
-            aria-label={t('canvas.menu.color')}
-            value={toHexColor(g.color)}
-            onChange={(e) => actions?.setColor(id, e.target.value)}
-          />
-        </label>
-        <button type="button" className="danger" title={t('canvas.menu.delete')} aria-label={t('canvas.menu.delete')} disabled={g.pinned} onClick={() => actions?.remove(id)}><span aria-hidden>✕</span></button>
-      </NodeToolbar>
-
       <div className="bio-node-header" style={{ height: NODE_HEADER_H, background: g.color }}>
         {g.isSubgraph && <span className="bio-node-subgraph-chip">{t('canvas.subgraphChip')}</span>}
         {referenceOnly && <span className="bio-node-subgraph-chip" title={t('registry.definitionOnly')}>{t('registry.referenceChip')}</span>}
-        <span className="bio-node-title" title={g.title}>{g.title}</span>
+        <InlineTitle nodeId={id} title={g.title} className="bio-node-title" onCommit={title => actions?.setTitle(id, title)} />
+        {g.muted && <span className="bio-node-state-chip is-muted">{t('canvas.state.muted')}</span>}
+        {g.bypassed && <span className="bio-node-state-chip is-bypassed">{t('canvas.state.bypassed')}</span>}
         {!g.visualOnly && <CloudNodePreviewMenu nodeId={g.id} />}
-        {g.pinned && <span className="bio-node-flag" aria-hidden>📌</span>}
-        {!g.visualOnly && <NodeRunBadge nodeId={g.id} inactive={g.muted || g.bypassed} />}
+        {g.pinned && (
+          <span className="bio-node-flag" role="img" aria-label={t('canvas.state.pinned')} title={t('canvas.state.pinned')}>
+            <Icon name="lock" size={11} />
+          </span>
+        )}
+        {!g.visualOnly && <NodeRunBadge nodeId={g.id} inactive={inactive} />}
       </div>
 
       {!g.visualOnly && <>
