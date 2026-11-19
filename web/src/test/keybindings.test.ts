@@ -59,6 +59,21 @@ describe('keybinding matching', () => {
     expect(keybindingMatchesEvent('Ctrl+/', event)).toBe(true);
   });
 
+  it('matches Shift+digit on the digit key, whatever character Shift gives it', () => {
+    const event = new KeyboardEvent('keydown', { key: '!', code: 'Digit1', shiftKey: true });
+    expect(eventToKeybinding(event)).toBe('Shift+1');
+    expect(keybindingMatchesEvent('Shift+1', event)).toBe(true);
+  });
+
+  it('matches Alt+letter on the letter key when Option types another character (macOS)', () => {
+    const option = new KeyboardEvent('keydown', { key: 'ç', code: 'KeyC', altKey: true });
+    expect(eventToKeybinding(option)).toBe('Alt+C');
+    expect(keybindingMatchesEvent('Alt+C', option)).toBe(true);
+    // Elsewhere Alt leaves the letter, which stays the binding's key.
+    const alt = new KeyboardEvent('keydown', { key: 'c', code: 'KeyC', altKey: true });
+    expect(eventToKeybinding(alt)).toBe('Alt+C');
+  });
+
   it('leaves letters and other keys on event.key', () => {
     const event = new KeyboardEvent('keydown', { key: 'A', code: 'KeyA', shiftKey: true, ctrlKey: true });
     expect(eventToKeybinding(event)).toBe('Ctrl+Shift+A');

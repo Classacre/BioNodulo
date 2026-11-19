@@ -211,10 +211,17 @@ function isModifierKey(key: string): boolean {
   return key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta';
 }
 
+// With Option held, macOS types another character for a letter ('ç' for C), so
+// an Alt+letter binding names the physical letter key there.
+function optionLetter(event: KeyboardEvent | ReactKeyboardEvent): string | undefined {
+  if (!event.altKey || /^[a-z0-9]$/i.test(event.key)) return undefined;
+  return /^Key([A-Z])$/.exec(event.code)?.[1];
+}
+
 export function eventToKeybinding(event: KeyboardEvent | ReactKeyboardEvent): string | null {
   const key = event.key;
   if (isModifierKey(key)) return null;
-  const physical = event.shiftKey ? PUNCTUATION_CODES[event.code] : undefined;
+  const physical = (event.shiftKey ? PUNCTUATION_CODES[event.code] : undefined) ?? optionLetter(event);
   return bindingFromParts(event, physical ?? key);
 }
 
