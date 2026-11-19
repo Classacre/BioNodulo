@@ -381,6 +381,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
 
   /** The row's content replaces the tab's, whatever the tab held. */
   const adopt = useCallback((remote: OpenWorkflow, revision?: string) => {
+    workflowDocuments.contentReplaced(remote.id);
     queue.adopt(remote, revision);
     setWorkflows(previous => previous.map(wf => wf.id === remote.id ? remote : wf));
   }, [queue, setWorkflows]);

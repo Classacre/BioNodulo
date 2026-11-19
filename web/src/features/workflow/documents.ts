@@ -57,6 +57,8 @@ export class DocumentHistory {
   valid = true;
   /** The document as last rendered, with every step taken since applied to it. */
   workflow: Workflow;
+  /** The content is being replaced from outside (a newer revision is loaded): the next render records it as a step. */
+  replaced = false;
   private snapshots: WorkflowHistorySnapshot[];
   private index = 0;
   private pending: Partial<Workflow> = {};
@@ -126,11 +128,14 @@ export class DocumentHistory {
   }
 
   /**
-   * The document is on screen again. Content that changed while it was away (a
-   * build that went on filling it) becomes a step of its own, or the first step
-   * when there is nothing to go back to, so the next undo does not take it along.
+   * Takes in content that did not come through this history: what changed
+   * while the document was away (a build that went on filling it), or a newer
+   * revision that replaced it. It becomes a step of its own, or the first step
+   * when there is nothing to go back to, so the next undo does not take it
+   * along with the user's own edit.
    */
   resume(workflow: Workflow): void {
+    this.replaced = false;
     this.workflow = workflow;
     if (this.hasPending) return;
     const shown = snapshot(workflow);
@@ -379,6 +384,18 @@ export class WorkflowDocuments {
       this.histories.delete(oldestId);
     }
     return history;
+  }
+
+  /**
+   * The tab's content is about to be replaced by a newer revision of its row.
+   * What was queued becomes a step of the content being replaced, and the new
+   * content becomes the next one, so an undo goes back to exactly what was there.
+   */
+  contentReplaced(id: string): void {
+    const history = this.histories.get(id);
+    if (!history?.valid) return;
+    history.settle(() => undefined);
+    history.replaced = true;
   }
 
   /** The history that begin and end act on: the open tab's. */

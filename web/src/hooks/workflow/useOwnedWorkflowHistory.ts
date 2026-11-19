@@ -44,6 +44,7 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
     current.current = session;
     session.resume(workflow);
   }
+  if (session.replaced) session.resume(workflow);
   session.workflow = workflow;
   latest.current = { getViewport, apply };
 

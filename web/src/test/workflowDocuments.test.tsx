@@ -103,6 +103,30 @@ describe('undo history per open document', () => {
     expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second']);
   });
 
+  it('makes a newer revision that replaces the content a step: undo goes back to what was there, and no further', () => {
+    const documents = new WorkflowDocuments();
+    const { result } = editor(documents, ['a']);
+    act(() => { result.current.add('mine-saved'); });
+    act(() => { result.current.history.pushHistory(); });
+    // An edit still waiting for its step when the newer revision is loaded.
+    act(() => { result.current.add('mine-draft'); });
+    act(() => {
+      documents.contentReplaced('a');
+      result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [node('theirs')] })));
+    });
+    expect(nodeIds(result.current.open)).toEqual(['theirs']);
+
+    act(() => { result.current.add('after'); });
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['theirs']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first', 'mine-saved', 'mine-draft']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first', 'mine-saved']);
+    act(() => { result.current.history.redo(); result.current.history.redo(); });
+    expect(nodeIds(result.current.open)).toEqual(['theirs']);
+  });
+
   it('drops every history when the owner changes', () => {
     const { result, rerender } = editor(new WorkflowDocuments(), ['a', 'b']);
     act(() => { result.current.add('a-second'); });

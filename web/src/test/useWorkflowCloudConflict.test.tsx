@@ -8,7 +8,7 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 import type { WorkflowRow } from '../api/website';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { cloudConfigAtom } from '../state/appAtoms';
-import { dismissAllNotifications, dismissNotification, getNotificationsSnapshot } from '../state/notifications';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';
 
 type StoredRow = WorkflowRow & { updatedAt: string };
