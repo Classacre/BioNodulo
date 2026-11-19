@@ -36,7 +36,9 @@ test('the unsaved mark belongs to the edited tab, and undo works after switching
 
   await tab(page, 0).click();
   await expect(nodes(page)).toHaveCount(1);
-  await page.locator('.react-flow__pane').click({ position: { x: 40, y: 40 } });
+  // Focus leaves the tab strip for the canvas, right of the open node library.
+  const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+  await page.mouse.click(pane.x + pane.width - 60, pane.y + 60);
   await page.keyboard.press('Control+z');
   await expect(nodes(page)).toHaveCount(0);
   // Back in the state it was loaded in: nothing is unsaved.
