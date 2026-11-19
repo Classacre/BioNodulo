@@ -49,6 +49,9 @@ def _isolated_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # conftest sets this suite-wide so no test can start a 4 GB download; these
     # tests provision against a stubbed `_download`, so they opt back in.
     monkeypatch.delenv("BIONODULO_EXTERNAL_BINARY_OFFLINE", raising=False)
+    # The specs below are linux-64 tarballs; provision them as a linux-64 host
+    # would, whatever this machine is.
+    monkeypatch.setattr(external_binary, "_host_platform", lambda: "linux-64")
     return root
 
 
@@ -132,6 +135,43 @@ def test_partial_extraction_is_not_left_behind(
 
     identity = external_binary.cache_id(external_binary.spec_for(_Vendor))
     assert not (_isolated_root / f"{identity}.partial").exists()
+
+
+def test_a_binary_for_another_platform_is_refused_before_any_download(
+    _isolated_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A macOS desktop must not fetch a 4 GB Linux tarball it cannot run."""
+    monkeypatch.setattr(external_binary, "_host_platform", lambda: "osx-arm64")
+
+    def _must_not_run(url: str, destination: Path) -> None:  # pragma: no cover
+        raise AssertionError("a binary for another platform must not be downloaded")
+
+    monkeypatch.setattr(external_binary, "_download", _must_not_run)
+
+    with pytest.raises(RuntimeError, match="only for linux-64 and this machine is osx-arm64"):
+        external_binary.provision(_Vendor, "toolx")
+    assert not _isolated_root.exists()
+
+
+def test_a_binary_already_on_path_is_used_on_any_platform(
+    tmp_path: Path, _isolated_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A user who installed the tool natively keeps using it."""
+    monkeypatch.setattr(external_binary, "_host_platform", lambda: "osx-arm64")
+    bin_dir = tmp_path / "native"
+    # Not a real PATH entry: shutil.which finds no extension-less file on Windows.
+    monkeypatch.setattr(
+        external_binary.shutil, "which",
+        lambda name: str(bin_dir / name) if name == "toolx" else None,
+    )
+
+    assert external_binary.provision(_Vendor, "toolx") == bin_dir
+
+
+def test_the_host_platform_is_named_like_the_spec_platforms() -> None:
+    assert external_binary._host_platform() in {
+        "linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64",
+    }
 
 
 def test_offline_mode_leaves_path_untouched(

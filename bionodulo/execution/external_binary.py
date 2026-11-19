@@ -142,7 +142,8 @@ def _download(url: str, destination: Path) -> None:
         raise RuntimeError(
             f"download failed for {url} (curl exit {result.returncode}): {result.stderr[:300]}"
         )
-    with urllib.request.urlopen(url) as response, destination.open("wb") as handle:  # noqa: S310
+    # The timeout bounds each wait for the server, not the whole transfer.
+    with urllib.request.urlopen(url, timeout=60) as response, destination.open("wb") as handle:  # noqa: S310
         shutil.copyfileobj(response, handle)
 
 
@@ -194,12 +195,29 @@ def provision(node_class: Any, executable: str) -> Path | None:
     if os.environ.get("BIONODULO_EXTERNAL_BINARY_OFFLINE", "").strip():
         return None
 
+    # Vendor archives are built for one platform. Fetching gigabytes only to
+    # fail on an exec-format error teaches the user nothing.
+    required = spec["platform"]
+    host = _host_platform()
+    if required and required != host:
+        raise RuntimeError(
+            f"{executable} is published only for {required} and this machine is {host}; "
+            f"run this node on a {required} worker, such as a cloud run"
+        )
+
     identity = cache_id(spec)
     # Nodes provision from worker threads and from the event loop alike. A
     # second caller must not clear the staging directory under a download in
     # progress, so it waits here and then finds the finished tree below.
     with _provision_lock(identity):
         return _provision_tree(spec, executable, identity)
+
+
+def _host_platform() -> str:
+    """This machine as a conda platform name (linux-64, osx-arm64, ...)."""
+    from bionodulo.environments.manifest import host_conda_subdir
+
+    return host_conda_subdir()
 
 
 def _provision_lock(identity: str) -> threading.Lock:
