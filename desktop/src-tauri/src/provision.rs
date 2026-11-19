@@ -54,7 +54,7 @@ pub async fn setup(app: &AppHandle) -> Result<(), String> {
 /// the recorded interpreter existed had to be asked for; that a *directory*
 /// survived while the interpreter inside it did not was discovered by asking a
 /// third time. All of it is one paste away if the app simply says so.
-fn diagnostics(app: &AppHandle) -> String {
+pub(crate) fn diagnostics(app: &AppHandle) -> String {
     let venv = paths::venv_path(app);
     let bundled = paths::embedded_python_exe(&paths::embedded_python_dir(app));
     let mark = |p: &std::path::Path| if p.exists() { "present" } else { "MISSING" };
@@ -92,7 +92,7 @@ async fn run_setup(app: &AppHandle) -> Result<(), String> {
 
 async fn create_venv(app: &AppHandle) -> Result<(), String> {
     let venv = paths::venv_path(app);
-    if paths::venv_exists(&venv) && paths::venv_is_usable(app, &venv) {
+    if paths::venv_python(&venv).exists() && paths::venv_is_usable(app, &venv) {
         return Ok(());
     }
     rebuild_venv(app).await
@@ -294,7 +294,7 @@ pub fn is_dead_environment(message: &str) -> bool {
 
 pub async fn update_dependencies(app: &AppHandle) -> Result<(), String> {
     let venv = paths::venv_path(app);
-    if !paths::venv_exists(&venv) {
+    if !paths::venv_python(&venv).exists() {
         return Err("Environment not set up yet.".into());
     }
     // Upgrading into an environment whose base interpreter is gone fails in the

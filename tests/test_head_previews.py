@@ -85,6 +85,42 @@ def test_non_utf8_unknown_extension_falls_back_to_info_card(tmp_path: Path) -> N
     assert "<pre>" not in html
 
 
+def test_non_ascii_text_cut_inside_a_character_is_still_text(tmp_path: Path) -> None:
+    genbank = tmp_path / "record.gb"
+    # "é" is two bytes, and the 64 KB cut falls between them.
+    genbank.write_bytes(("A" * (64 * 1024 - 1) + "é" + "\nORIGIN\n" * 10).encode("utf-8"))
+
+    out = hp.write_head_preview(genbank, tmp_path / "out", max_bytes=64 * 1024)
+
+    assert out is not None
+    html = out.read_text(encoding="utf-8")
+    assert "<pre>" in html
+    assert "Binary file" not in html
+    assert "truncated at" in html
+
+
+def test_a_whole_file_ending_inside_a_character_is_binary(tmp_path: Path) -> None:
+    broken = tmp_path / "broken.txt"
+    broken.write_bytes("caf".encode("utf-8") + "é".encode("utf-8")[:1])
+
+    out = hp.write_head_preview(broken, tmp_path / "out")
+
+    assert out is not None
+    assert "Binary file" in out.read_text(encoding="utf-8")
+
+
+def test_utf8_bytes_with_a_nul_are_binary(tmp_path: Path) -> None:
+    record = tmp_path / "records.dat"
+    record.write_bytes(b"header\x00\x00\x00\x07payload")
+
+    out = hp.write_head_preview(record, tmp_path / "out")
+
+    assert out is not None
+    html = out.read_text(encoding="utf-8")
+    assert "Binary file" in html
+    assert "<pre>" not in html
+
+
 def test_native_extension_is_skipped(tmp_path: Path) -> None:
     for name in ("plot.png", "report.html", "table.csv"):
         f = tmp_path / name

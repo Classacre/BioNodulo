@@ -139,7 +139,9 @@ fn a_venv_whose_base_interpreter_is_gone_is_rejected_and_rebuildable() {
     let cfg = std::fs::read_to_string(venv.join("pyvenv.cfg")).expect("pyvenv.cfg");
     println!("=== pyvenv.cfg as written by uv ===\n{cfg}");
 
-    let recorded = paths::recorded_base_interpreter(&venv)
+    let recorded = paths::recorded_interpreters(&venv)
+        .into_iter()
+        .next()
         .expect("uv wrote no interpreter this app can read");
     assert_eq!(
         recorded, old_python,

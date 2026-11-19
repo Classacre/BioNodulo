@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { BACKEND_DIRECTORY_ENTRIES, BACKEND_ENTRIES, stageBackend } from "./backend-files.mjs";
+import { BACKEND_DIRECTORY_ENTRIES, BACKEND_ENTRIES, BUILD_ONLY_FILES, stageBackend } from "./backend-files.mjs";
 
 async function write(source, name) {
   const target = path.join(source, name);
@@ -36,9 +36,10 @@ test("staging preserves runtime assets and excludes local state", async t => {
     "bionodulo/nodes/generated/biotools_catalog.sqlite.gz",
     "bionodulo/environments/locks/tool/pixi.lock",
     "bionodulo/ai/bundled_skills/example/SKILL.md",
+    "bionodulo/nodes/generated/semantic_contracts.json",
+    "bionodulo/nodes/generated/catalog.lock.json",
     "web/dist/index.html", "templates/data/smoke/reads.fastq",
-    "templates/workflow.json", "docs/help/getting-started.md",
-    "examples/workflows/example.json",
+    "templates/workflow.json", "examples/workflows/example.json",
   ];
   const required = [
     ...BACKEND_ENTRIES.filter(entry => !BACKEND_DIRECTORY_ENTRIES.has(entry)),
@@ -50,6 +51,8 @@ test("staging preserves runtime assets and excludes local state", async t => {
     "web/src/App.tsx", "web/node_modules/dependency/index.js",
     "data/private.csv", "bionodulo/__pycache__/module.pyc", "bionodulo/.env",
     "bionodulo/environments/locks/tool/.pixi/envs/default/bin/python",
+    "docs/help/getting-started.md",
+    ...BUILD_ONLY_FILES,
   ];
   for (const name of [...nestedRequired, ...excluded]) await write(source, name);
   await write(destination, "stale.txt");
@@ -85,6 +88,14 @@ test("destination outside the assets root is rejected before removal", async t =
   await write(destination, "keep.txt");
   await assert.rejects(stageBackend(source, path.join(source, "bionodulo-backend"), assets), /destination must be/);
   assert.equal(await readFile(path.join(destination, "keep.txt"), "utf8"), "keep.txt");
+});
+
+test("every build-only exclusion names a file of this checkout", async () => {
+  // A renamed generated file would otherwise slip back into the installer.
+  const repo = fileURLToPath(new URL("../../", import.meta.url));
+  for (const entry of BUILD_ONLY_FILES) {
+    assert.ok((await lstat(path.join(repo, entry))).isFile(), entry);
+  }
 });
 
 test("every declared input exists in this checkout", async () => {
