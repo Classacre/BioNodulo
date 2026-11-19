@@ -565,7 +565,7 @@ test.describe('arrange, palette and snippets', () => {
   });
 
   test('a locked view neither zooms nor pans; Fit says it is locked and offers Unlock', async ({ editorHost, page }) => {
-    await openTemplate(editorHost, page, 'chain');
+    const ids = await openTemplate(editorHost, page, 'chain');
     const camera = () => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
     await page.keyboard.press('Control+K');
     const palette = page.getByRole('dialog', { name: 'Command palette' });
@@ -583,6 +583,12 @@ test.describe('arrange, palette and snippets', () => {
     await page.mouse.down({ button: 'middle' });
     await page.mouse.move(at.x - 120, at.y - 60, { steps: 6 });
     await page.mouse.up({ button: 'middle' });
+    // React Flow pans on its own while a node or a selection box is held at
+    // the canvas edge; a locked view stays put.
+    const hold = () => page.waitForTimeout(500);
+    const edge = await spot(page, 0.995, 0.5);
+    await drag(page, await grip(page, ids.out), edge, hold);
+    await drag(page, at, await spot(page, 0.5, 0.995), hold);
     await page.waitForTimeout(300);
     expect(await camera()).toBe(before);
 
