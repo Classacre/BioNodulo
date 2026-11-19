@@ -107,8 +107,12 @@ def friendly_hosted_error(exc: BaseException) -> str:
     """
     text = str(exc)
     lowered = text.lower()
-    if "global_quota_exhausted" in lowered or "hosted_rate_limited" in lowered or "429" in lowered or "rate limit" in lowered:
-        match = _RESET_ISO_RE.search(text) if "global_quota_exhausted" in lowered else None
+    # The website's proxy answers a rate limit with error type
+    # hosted_rate_limited and a reset_at that is null unless the upstream gave
+    # one; global_quota_exhausted is the name older proxies used.
+    names_reset = "hosted_rate_limited" in lowered or "global_quota_exhausted" in lowered
+    if names_reset or "429" in lowered or "rate limit" in lowered:
+        match = _RESET_ISO_RE.search(text) if names_reset else None
         reset = None
         if match:
             try:
