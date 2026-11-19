@@ -1,24 +1,27 @@
 // Every edit the canvas makes to the workflow on screen, outside of dragging
-// and linking: the node toolbar, the context menu commands, the multi-select
-// toolbar, grouping, reroutes, deletes, the arrange command and the node
-// Quick Add adds. Each edit is one history step.
+// and linking: the commands of the selection toolbar and the context menus,
+// grouping, reroutes, deletes, the arrange command and the node Quick Add
+// adds. Each edit is one history step. The selection edits themselves are in
+// useSelectionEdits.
 import { useCallback, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { useReactFlow, type Edge as RFEdge, type Node as RFNode } from '@xyflow/react';
+import { useReactFlow, type Edge as RFEdge, type FitViewOptions, type Node as RFNode } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { requestNodeSelection } from '../../../features/canvasInput/createNode';
+import { newNodeId, requestNodeSelection } from '../../../features/canvasInput/createNode';
 import { nodeForLink } from '../../../features/canvasInput/connectNewNode';
 import type { QuickAddRequest } from '../../../features/canvasInput/quickAdd';
 import { nodeLogsTargetAtom } from '../../../features/runFeedback/runResults';
 import { toast } from '../../../state/notifications';
-import { promptDialog } from '../../ui';
 import type { NodeMetadata, WorkflowEdge, WorkflowNode } from '../../../types';
 import { captureCanvasThumbnail } from '../../../utils/canvasThumbnail';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
+import { startTitleEdit } from '../InlineTitle';
+import { applyDeletion, deletionPlan } from '../model/groups';
 import { arrangeNodes, groupAround } from '../model/layout';
 import { GROUP_DEFAULT_COLOR } from '../model/rfElements';
+import { useSelectionEdits } from './useSelectionEdits';
 import type { SubgraphView } from './useSubgraphView';
 
 interface CanvasActionsInput {
@@ -26,31 +29,36 @@ interface CanvasActionsInput {
   hostRef: RefObject<HTMLDivElement | null>;
   setRfNodes: Dispatch<SetStateAction<RFNode[]>>;
   selectedIdsRef: RefObject<Set<string>>;
-  /** Running part of a workflow needs a local host. */
-  canRunNodes: boolean;
   onExecuteSelected?: (nodeIds: string[]) => void;
   onPushHistory: () => void;
   onNodesChange: (nodes: WorkflowNode[]) => void;
   onEdgesChange: (edges: WorkflowEdge[]) => void;
-  fitView: () => void;
+  fitView: (options?: FitViewOptions) => void;
+  /** Where a paste goes when no point is given. */
+  pastePoint: () => { point: FlowPoint; centred: boolean };
+  /** A context menu is open: it owns Escape. */
+  menuOpen: boolean;
   openProperties: (nodeId: string) => void;
   openComments: (nodeId: string) => void;
 }
 
 export function useCanvasActions({
-  view, hostRef, setRfNodes, selectedIdsRef, canRunNodes, onExecuteSelected, onPushHistory,
-  onNodesChange, onEdgesChange, fitView, openProperties, openComments,
+  view, hostRef, setRfNodes, selectedIdsRef, onExecuteSelected, onPushHistory,
+  onNodesChange, onEdgesChange, fitView, pastePoint, menuOpen, openProperties, openComments,
 }: CanvasActionsInput) {
   const { t } = useTranslation();
   const tRef = useRef(t); tRef.current = t;
   const rf = useReactFlow();
   const openLogs = useSetAtom(nodeLogsTargetAtom);
-  const { refs, emitView, emitNodes, emitEdges, emitRoot, enterSubgraphNode, unpackSubgraphNode, convertSelection } = view;
-  // Every node consumes the actions through context, so their identity must
-  // survive workflow edits: the run handler is read through a ref because the
-  // app rebuilds it whenever the workflow changes.
+  const {
+    refs, emitView, emitNodes, emitEdges, emitRoot, enterSubgraphNode, unpackSubgraphNode, convertSelection, jumpToNavDepth,
+  } = view;
+  // The run handler is read through a ref because the app rebuilds it
+  // whenever the workflow changes.
   const onExecuteSelectedRef = useRef(onExecuteSelected);
   onExecuteSelectedRef.current = onExecuteSelected;
+  const deleteRequestRef = useRef<Set<string> | null>(null);
+  const edits = useSelectionEdits({ view, setRfNodes, onPushHistory, pastePoint, deleteRequestRef, fitView });
 
   // Inside a subgraph, running a node runs its host subgraph node.
   const executeSelected = useCallback(() => {
@@ -60,20 +68,24 @@ export function useCanvasActions({
     onExecuteSelectedRef.current?.(path.length > 0 ? [path[0]] : ids);
   }, [refs, selectedIdsRef]);
 
-  // Lays out with the sizes React Flow measured, then frames the result.
+  // Lays out with the sizes React Flow measured, into a block shaped like the
+  // canvas, then frames the result.
   const autoLayout = useCallback(() => {
+    const host = hostRef.current?.getBoundingClientRect();
     emitNodes(arrangeNodes(refs.nodes.current, refs.edges.current, n => {
       const rfn = rf.getNode(n.id);
       return {
         width: rfn?.measured?.width ?? n.ui?.width ?? NODE_WIDTH,
         height: rfn?.measured?.height ?? n.ui?.height ?? 80,
       };
-    }));
+    }, host && host.height > 0 ? host.width / host.height : undefined));
     onPushHistory();
     requestAnimationFrame(() => fitView());
-  }, [rf, refs, emitNodes, onPushHistory, fitView]);
+  }, [rf, refs, hostRef, emitNodes, onPushHistory, fitView]);
 
+  // A new group asks for its name at once.
   const createGroupFromSelection = useCallback(() => {
+    const id = newNodeId('group');
     const next = groupAround(refs.nodes.current, new Set(selectedIdsRef.current), n => {
       const rfn = rf.getNode(n.id);
       return {
@@ -81,13 +93,14 @@ export function useCanvasActions({
         height: rfn?.measured?.height ?? rfn?.height ?? 80,
       };
     }, {
-      id: `group_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: `${viewPrefix(refs.path.current)}${id}`,
       title: tRef.current('canvas.group.defaultName'),
       color: GROUP_DEFAULT_COLOR,
     });
     if (!next) return;
     emitNodes(next);
     onPushHistory();
+    startTitleEdit(next[0].id);
   }, [rf, refs, selectedIdsRef, emitNodes, onPushHistory]);
 
   // Dissolve every selected group, keeping its children (clears their parentId).
@@ -102,24 +115,24 @@ export function useCanvasActions({
     onPushHistory();
   }, [refs, selectedIdsRef, emitNodes, onPushHistory]);
 
-  // Delete the current selection (respecting pinned nodes), cascading to the
-  // children of any selected group. Backs the multi-select toolbar's delete.
-  const deleteSelected = useCallback(() => {
-    const nodes = refs.nodes.current;
-    const pinned = new Set(nodes.filter(n => n.ui?.pinned).map(n => n.id));
-    const toDelete = new Set([...selectedIdsRef.current].filter(id => !pinned.has(id)));
-    for (const n of nodes) {
-      if (n.parentId && toDelete.has(n.parentId)) toDelete.add(n.id);
-    }
-    if (!toDelete.size) return;
-    emitView(nodes.filter(n => !toDelete.has(n.id)), refs.edges.current.filter(e => !toDelete.has(e.from.node) && !toDelete.has(e.to.node)));
-    onPushHistory();
-  }, [refs, selectedIdsRef, emitView, onPushHistory]);
+  // Every delete goes through React Flow (the Delete command asks it to delete
+  // the selection), so this guard decides for all of them: pinned nodes stay,
+  // and a frame selected without any of its nodes goes alone. React Flow adds
+  // a frame's nodes to the delete itself; only the nodes asked for count.
+  const onBeforeDelete = useCallback(async ({ nodes: delNodes, edges: delEdges }: { nodes: RFNode[]; edges: RFEdge[] }) => {
+    const requested = deleteRequestRef.current ?? new Set(delNodes.filter(n => n.selected).map(n => n.id));
+    const plan = deletionPlan(refs.nodes.current, requested);
+    if (plan.keptPinned.length) toast.info(tRef.current('canvas.pinnedKept'));
+    const nodes = delNodes.filter(n => plan.gone.has(n.id));
+    const edges = delEdges.filter(e => e.selected || plan.gone.has(e.source) || plan.gone.has(e.target));
+    if (!nodes.length && !edges.length) return false;
+    return { nodes, edges };
+  }, [refs]);
 
-  // Single native delete handler: React Flow passes the FULL cascade in one call
-  // — the deleted nodes plus every edge removed as a consequence — so we commit
-  // nodes + edges together with a single history push (using onNodesDelete +
-  // onEdgesDelete separately double-fires off the same stale ref).
+  // React Flow passes the FULL cascade in one call — the deleted nodes plus
+  // every edge removed as a consequence — so nodes and edges are committed
+  // together with a single history push (using onNodesDelete + onEdgesDelete
+  // separately double-fires off the same stale ref).
   const onDelete = useCallback(({ nodes: delNodes, edges: delEdges }: { nodes: RFNode[]; edges: RFEdge[] }) => {
     const path = refs.path.current;
     const prefix = viewPrefix(path);
@@ -135,7 +148,12 @@ export function useCanvasActions({
     }
     const goneNodes = new Set(delNodes.map(n => n.id).filter(id => !isIOPanelNodeId(id, prefix)));
     const goneEdges = new Set(delEdges.map(e => e.id).filter(id => !boundaryEdgePort(id, prefix)));
-    const nextViewNodes = refs.nodes.current.filter(n => !goneNodes.has(n.id));
+    const nextViewNodes = applyDeletion(refs.nodes.current, goneNodes);
+    // The nodes of a frame that went stay where they are, on their own.
+    const absolute = new Map(nextViewNodes.map(n => [n.id, n.position]));
+    setRfNodes(ns => ns.map(n => (n.parentId && goneNodes.has(n.parentId)
+      ? { ...n, parentId: undefined, position: { x: absolute.get(n.id)?.[0] ?? n.position.x, y: absolute.get(n.id)?.[1] ?? n.position.y } }
+      : n)));
     const nextViewEdges = refs.edges.current.filter(e => !goneEdges.has(e.id));
     const out = writeViewBack(roots.nodes, roots.edges, path, nextViewNodes, nextViewEdges);
     if (goneNodes.size || goneEdges.size || boundaryRemoved) {
@@ -143,7 +161,7 @@ export function useCanvasActions({
       onEdgesChange(out.edges);
       onPushHistory();
     }
-  }, [refs, onNodesChange, onEdgesChange, onPushHistory]);
+  }, [refs, setRfNodes, onNodesChange, onEdgesChange, onPushHistory]);
 
   // The node chosen in Quick Add, at the level on screen: where it was asked
   // for and wired to the link it was opened from, node and link one undo step.
@@ -161,17 +179,6 @@ export function useCanvasActions({
     }
   }, [refs, emitView, onPushHistory]);
 
-  // Native pre-delete guard: pinned nodes are protected. Return a filtered set so
-  // React Flow deletes everything EXCEPT pinned nodes (and cancels entirely if the
-  // only thing selected was pinned).
-  const onBeforeDelete = useCallback(async ({ nodes: delNodes, edges: delEdges }: { nodes: RFNode[]; edges: RFEdge[] }) => {
-    const pinned = new Set(refs.nodes.current.filter(n => n.ui?.pinned).map(n => n.id));
-    if (pinned.size === 0) return true;
-    const keptNodes = delNodes.filter(n => !pinned.has(n.id));
-    if (keptNodes.length === 0 && delEdges.length === 0) return false;
-    return { nodes: keptNodes, edges: delEdges };
-  }, [refs]);
-
   const actions = useMemo<CanvasActions>(() => {
     const nodes = () => refs.nodes.current;
     const edges = () => refs.edges.current;
@@ -180,46 +187,15 @@ export function useCanvasActions({
     };
     // A reroute is a bare pass-through dot placed at a flow point.
     const reroute = (at: FlowPoint): WorkflowNode => ({
-      id: `reroute_${Date.now()}`, type: 'reroute', params: {}, position: [at.x, at.y], ui: { title: '' },
+      id: `${viewPrefix(refs.path.current)}${newNodeId('reroute')}`, type: 'reroute', params: {}, position: [at.x, at.y], ui: { title: '' },
     });
     return {
-      run: canRunNodes
-        ? (id) => {
-          const path = refs.path.current;
-          onExecuteSelectedRef.current?.([path.length > 0 ? path[0] : id]);
-        }
-        : undefined,
-      rename: async (id) => {
-        const wn = nodes().find(n => n.id === id);
-        if (!wn) return;
-        const current = wn.ui?.title || wn.type || '';
-        const next = await promptDialog({ title: tRef.current('canvas.menu.rename'), message: tRef.current('canvas.menu.renamePrompt'), defaultValue: current });
-        if (typeof next !== 'string') return;
-        updateNode(id, n => ({ ...n, ui: { ...n.ui, title: next } }));
-        onPushHistory();
-      },
-      duplicate: (id) => {
-        const wn = nodes().find(n => n.id === id);
-        if (!wn) return;
-        const clone: WorkflowNode = {
-          ...wn,
-          id: `${wn.type}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          position: [wn.position[0] + 40, wn.position[1] + 40],
-          params: { ...(wn.params || {}) },
-          ui: { ...wn.ui },
-        };
-        emitNodes([...nodes(), clone]);
-        onPushHistory();
-      },
-      toggleCollapse: (id) => {
-        updateNode(id, n => ({ ...n, ui: { ...n.ui, collapsed: !(n.ui?.collapsed ?? false) } }));
-        onPushHistory();
-      },
-      remove: (id) => {
-        // Pinned nodes are protected from every delete path, not only React
-        // Flow's (see onBeforeDelete).
-        if (nodes().find(n => n.id === id)?.ui?.pinned) return;
-        emitView(nodes().filter(n => n.id !== id), edges().filter(e => e.from.node !== id && e.to.node !== id));
+      ...edits,
+      setTitle: (id, title) => {
+        updateNode(id, n => {
+          const { title: _old, ...ui } = n.ui ?? {};
+          return { ...n, ui: title ? { ...ui, title } : ui };
+        });
         onPushHistory();
       },
       resize: (id, width, height) => {
@@ -230,24 +206,10 @@ export function useCanvasActions({
         updateNode(id, n => ({ ...n, params: { ...(n.params || {}), [key]: value } }));
         if (history) onPushHistory();
       },
-      setColor: (id, color) => {
-        updateNode(id, n => ({ ...n, ui: { ...n.ui, color } }));
-        onPushHistory();
-      },
       ungroup: (groupId) => {
         emitNodes(nodes()
           .filter(n => n.id !== groupId)
           .map(n => n.parentId === groupId ? { ...n, parentId: undefined } : n));
-        onPushHistory();
-      },
-      deleteGroup: (groupId) => {
-        const childIds = new Set(nodes().filter(n => n.parentId === groupId).map(n => n.id));
-        childIds.add(groupId);
-        emitView(nodes().filter(n => !childIds.has(n.id)), edges().filter(e => !childIds.has(e.from.node) && !childIds.has(e.to.node)));
-        onPushHistory();
-      },
-      toggleFlag: (id, flag) => {
-        updateNode(id, n => ({ ...n, ui: { ...n.ui, [flag]: !(n.ui?.[flag] ?? false) } }));
         onPushHistory();
       },
       togglePromotedInput: (id, key) => {
@@ -307,8 +269,9 @@ export function useCanvasActions({
         emitNodes([...nodes(), reroute(at)]);
         onPushHistory();
       },
+      // Nodes only: Ctrl+A in the editor selects the graph, not its links.
       selectAll: () => {
-        setRfNodes(ns => ns.map(n => (n.selectable === false ? n : { ...n, selected: true })));
+        setRfNodes(ns => ns.map(n => (n.selectable === false || n.selected ? n : { ...n, selected: true })));
       },
       exportThumbnail: () => {
         const host = hostRef.current;
@@ -324,12 +287,28 @@ export function useCanvasActions({
       },
     };
   }, [
-    refs, canRunNodes, emitNodes, emitEdges, emitView, emitRoot, onPushHistory, setRfNodes, hostRef, selectedIdsRef,
+    refs, edits, emitNodes, emitEdges, emitView, emitRoot, onPushHistory, setRfNodes, hostRef, selectedIdsRef,
     openProperties, openComments, openLogs, enterSubgraphNode, unpackSubgraphNode, convertSelection,
   ]);
 
+  // Exits one level (unless a context menu is open — the menu owns Esc).
+  const exitSubgraph = useCallback(() => {
+    if (menuOpen) return;
+    jumpToNavDepth(refs.path.current.length - 1);
+  }, [menuOpen, jumpToNavDepth, refs]);
+  // The title has its own double-click (rename). Elsewhere on the header of a
+  // collapsed node it expands the node; anywhere else on a subgraph it enters it.
+  const onNodeDoubleClick = useCallback((event: React.MouseEvent, node: RFNode) => {
+    const data = node.data as { g?: { collapsed?: boolean } } | undefined;
+    if (data?.g?.collapsed && (event.target as Element).closest?.('.bio-node-header')) {
+      actions.toggleCollapse([node.id]);
+      return;
+    }
+    enterSubgraphNode(node.id);
+  }, [actions, enterSubgraphNode]);
+
   return {
-    actions, executeSelected, autoLayout, createGroupFromSelection, ungroupSelection, deleteSelected, onDelete, onBeforeDelete,
-    addFromQuickAdd,
+    actions, executeSelected, autoLayout, createGroupFromSelection, ungroupSelection, onDelete, onBeforeDelete,
+    addFromQuickAdd, exitSubgraph, onNodeDoubleClick,
   };
 }

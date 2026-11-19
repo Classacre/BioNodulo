@@ -1,0 +1,253 @@
+// The canvas clipboard. A copy is a self-contained payload: the nodes, the
+// links between them and the links that came into them from outside, with the
+// ids of the level they were copied on stripped, so it pastes into any level,
+// tab or window. It goes on the system clipboard as text, so it survives across
+// browser tabs, and is mirrored in this tab for when the browser refuses to
+// hand the system clipboard over.
+import { newNodeId } from '../../features/canvasInput/createNode';
+import type { WorkflowEdge, WorkflowNode } from '../../types';
+import { placementBounds, snippetNodeSize, type PlacementRect, type PlacementSize } from '../../utils/snippetPlacement';
+import { isBoundaryEdgeId, isIOPanelNode } from '../../utils/subgraphView';
+import type { FlowPoint } from './canvasModel';
+
+export const CLIPBOARD_KIND = 'bionodulo/nodes';
+export const CLIPBOARD_STORAGE_KEY = 'bionodulo.clipboard';
+
+export interface ClipboardPayload {
+  v: 1;
+  kind: typeof CLIPBOARD_KIND;
+  nodes: WorkflowNode[];
+  /** Links with both ends among `nodes`. */
+  edges: WorkflowEdge[];
+  /** Links from nodes outside the copy into it; restored by Paste with links where their source still exists. */
+  incoming: WorkflowEdge[];
+  /** Where the copied nodes were, in flow coordinates. */
+  bbox: PlacementRect;
+}
+
+export type SizeOf = (node: WorkflowNode) => PlacementSize;
+
+/** A group frame is as large as stored; any other node as the placement estimate says. */
+export function defaultNodeSize(node: WorkflowNode): PlacementSize {
+  if (node.type === 'group') return { width: node.ui?.width ?? 320, height: node.ui?.height ?? 200 };
+  return snippetNodeSize(node, node.node_info);
+}
+
+const strip = (id: string, prefix: string) => (prefix && id.startsWith(prefix) ? id.slice(prefix.length) : id);
+
+/**
+ * The payload of the selected nodes of a level. A selected group frame brings
+ * the nodes in it; subgraph boundary panels and their links stay behind.
+ * `prefix` is the id prefix of the level on screen ('' at the root).
+ */
+export function serializeSelection(
+  nodes: readonly WorkflowNode[],
+  edges: readonly WorkflowEdge[],
+  selectedIds: Iterable<string>,
+  { prefix = '', sizeOf = defaultNodeSize }: { prefix?: string; sizeOf?: SizeOf } = {},
+): ClipboardPayload | null {
+  const ids = new Set<string>();
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  for (const id of selectedIds) {
+    const node = byId.get(id);
+    if (node && !isIOPanelNode(node)) ids.add(id);
+  }
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const node of nodes) {
+      if (node.parentId && ids.has(node.parentId) && !ids.has(node.id)) {
+        ids.add(node.id);
+        grew = true;
+      }
+    }
+  }
+  const picked = nodes.filter(node => ids.has(node.id));
+  if (!picked.length) return null;
+
+  const copyNode = (node: WorkflowNode): WorkflowNode => {
+    const { parentId, ...rest } = structuredClone(node);
+    const copy: WorkflowNode = { ...rest, id: strip(node.id, prefix) };
+    if (parentId && ids.has(parentId)) copy.parentId = strip(parentId, prefix);
+    return copy;
+  };
+  const copyEdge = (edge: WorkflowEdge): WorkflowEdge => ({
+    id: strip(edge.id, prefix),
+    from: { node: strip(edge.from.node, prefix), output: edge.from.output },
+    to: { node: strip(edge.to.node, prefix), input: edge.to.input },
+  });
+  const levelEdges = edges.filter(edge => !isBoundaryEdgeId(edge.id, prefix));
+  return {
+    v: 1,
+    kind: CLIPBOARD_KIND,
+    nodes: picked.map(copyNode),
+    edges: levelEdges.filter(edge => ids.has(edge.from.node) && ids.has(edge.to.node)).map(copyEdge),
+    incoming: levelEdges.filter(edge => !ids.has(edge.from.node) && ids.has(edge.to.node)).map(copyEdge),
+    bbox: placementBounds(picked.map(node => ({ x: node.position[0], y: node.position[1], ...sizeOf(node) }))),
+  };
+}
+
+export interface Instantiated {
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  /** Payload id to the id of its new node. */
+  idMap: Map<string, string>;
+}
+
+/** A link's id from its ends; unique because an input takes one link. */
+function linkId(from: WorkflowEdge['from'], to: WorkflowEdge['to']): string {
+  return `${from.node}:${from.output}->${to.node}:${to.input}`;
+}
+
+/**
+ * New nodes and links from a payload, with the top-left corner of what was
+ * copied at `at`. Every node gets a fresh `<type>_<8 hex>` id (with the level's
+ * `prefix`); links follow their nodes. With `withIncoming`, the links that came
+ * in from outside are made again from those of their sources that `existing`
+ * still has.
+ */
+export function instantiate(
+  payload: ClipboardPayload,
+  at: FlowPoint,
+  { withIncoming = false, prefix = '', existing }: { withIncoming?: boolean; prefix?: string; existing?: ReadonlySet<string> } = {},
+): Instantiated {
+  const dx = at.x - payload.bbox.x;
+  const dy = at.y - payload.bbox.y;
+  const idMap = new Map(payload.nodes.map(node => [node.id, `${prefix}${newNodeId(node.type)}`]));
+  const nodes = payload.nodes.map(node => {
+    const { parentId, ...rest } = structuredClone(node);
+    const next: WorkflowNode = {
+      ...rest,
+      id: idMap.get(node.id)!,
+      position: [Math.round(node.position[0] + dx), Math.round(node.position[1] + dy)],
+    };
+    const parent = parentId ? idMap.get(parentId) : undefined;
+    if (parent) next.parentId = parent;
+    return next;
+  });
+  const edges: WorkflowEdge[] = [];
+  for (const edge of payload.edges) {
+    const from = idMap.get(edge.from.node);
+    const to = idMap.get(edge.to.node);
+    if (!from || !to) continue;
+    const ends = { from: { node: from, output: edge.from.output }, to: { node: to, input: edge.to.input } };
+    edges.push({ id: linkId(ends.from, ends.to), ...ends });
+  }
+  if (withIncoming) {
+    for (const edge of payload.incoming) {
+      const source = `${prefix}${edge.from.node}`;
+      const to = idMap.get(edge.to.node);
+      if (!to || !existing?.has(source)) continue;
+      const ends = { from: { node: source, output: edge.from.output }, to: { node: to, input: edge.to.input } };
+      edges.push({ id: linkId(ends.from, ends.to), ...ends });
+    }
+  }
+  return { nodes, edges, idMap };
+}
+
+/** The clipboard text of a payload. */
+export function clipboardText(payload: ClipboardPayload): string {
+  return JSON.stringify({ bionodulo: payload });
+}
+
+const isRect = (value: unknown): value is PlacementRect => {
+  const rect = value as PlacementRect | null;
+  return Boolean(rect) && [rect!.x, rect!.y, rect!.width, rect!.height].every(Number.isFinite);
+};
+
+/** The payload in a clipboard text, or null for any other text. */
+export function parseClipboardText(text: string | null | undefined): ClipboardPayload | null {
+  if (!text || !text.startsWith('{')) return null;
+  try {
+    const payload = (JSON.parse(text) as { bionodulo?: Partial<ClipboardPayload> } | null)?.bionodulo;
+    if (!payload || payload.v !== 1 || payload.kind !== CLIPBOARD_KIND) return null;
+    if (!Array.isArray(payload.nodes) || !payload.nodes.length || !Array.isArray(payload.edges)) return null;
+    if (!isRect(payload.bbox)) return null;
+    return { ...payload, incoming: Array.isArray(payload.incoming) ? payload.incoming : [] } as ClipboardPayload;
+  } catch {
+    return null;
+  }
+}
+
+// The last copy of this tab, and whether the system clipboard may not hold it
+// (the write was refused, or has not finished yet).
+let lastCopy: string | null = null;
+let systemMayLag = false;
+
+function remember(text: string): void {
+  lastCopy = text;
+  try {
+    sessionStorage.setItem(CLIPBOARD_STORAGE_KEY, text);
+  } catch {
+    // Storage may be full or off; the copy in memory still serves this page.
+  }
+}
+
+function remembered(): ClipboardPayload | null {
+  let text = lastCopy;
+  if (text === null) {
+    try {
+      text = sessionStorage.getItem(CLIPBOARD_STORAGE_KEY);
+    } catch {
+      text = null;
+    }
+  }
+  return parseClipboardText(text);
+}
+
+/**
+ * Put a payload on the clipboard: on the one of the copy or cut event a key
+ * press fired (no permission needed), otherwise through the asynchronous
+ * clipboard API. This tab always keeps it as well.
+ */
+export function writeClipboard(payload: ClipboardPayload, event?: ClipboardEvent | null): void {
+  const text = clipboardText(payload);
+  remember(text);
+  if (event?.clipboardData) {
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    systemMayLag = false;
+    return;
+  }
+  systemMayLag = true;
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
+  navigator.clipboard.writeText(text).then(() => { systemMayLag = false; }, () => { systemMayLag = true; });
+}
+
+export interface ClipboardRead {
+  payload: ClipboardPayload | null;
+  /** The clipboard holds files: they are the media paste's to upload. */
+  hasFiles: boolean;
+}
+
+/**
+ * What a paste would insert. The paste event a key press fired is read at
+ * once (it can only be read while it is dispatched); otherwise the system
+ * clipboard is asked, and this tab's last copy answers when the browser
+ * refuses or the system clipboard may not have it yet.
+ */
+export async function readClipboard(event?: ClipboardEvent | null): Promise<ClipboardRead> {
+  if (event?.clipboardData) {
+    const data = event.clipboardData;
+    const hasFiles = (data.files?.length ?? 0) > 0 || Array.from(data.items ?? []).some(item => item.kind === 'file');
+    if (hasFiles) return { payload: null, hasFiles: true };
+    return { payload: parseClipboardText(data.getData('text/plain')) ?? (systemMayLag ? remembered() : null), hasFiles: false };
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    return { payload: parseClipboardText(text) ?? (systemMayLag ? remembered() : null), hasFiles: false };
+  } catch {
+    return { payload: remembered(), hasFiles: false };
+  }
+}
+
+/** Forget this tab's copy (tests). */
+export function resetClipboardMirror(): void {
+  lastCopy = null;
+  systemMayLag = false;
+  try {
+    sessionStorage.removeItem(CLIPBOARD_STORAGE_KEY);
+  } catch {
+    // Nothing stored.
+  }
+}

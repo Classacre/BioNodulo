@@ -20,7 +20,7 @@ import type { SubgraphView } from './useSubgraphView';
 // its selection or measurement, so the reconcile can tell an untouched element
 // from one whose inputs changed.
 const nodeSources = new WeakMap<object, { wn: WorkflowNode; key: string; settings: object }>();
-const edgeSources = new WeakMap<object, { edge: WorkflowEdge; outType: string; settings: object }>();
+const edgeSources = new WeakMap<object, { edge: WorkflowEdge; outType: string; muted: boolean; settings: object }>();
 // The model of a workflow node depends on the node, the build options and
 // which of its own ports have an edge; an edit rebuilds only the nodes it touched.
 const modelCache = new WeakMap<WorkflowNode, { signature: string; options: object; model: NodeModel }>();
@@ -49,9 +49,11 @@ export interface RfGraph {
   outTypeByNodeOutput: ReadonlyMap<string, string>;
   inTypeByNodeInput: ReadonlyMap<string, string>;
   helperLines: HelperLineState;
+  /** Nodes are being dragged. */
+  dragging: boolean;
   onNodesChange: (changes: NodeChange[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
-  onNodeDragStart: () => void;
+  onNodeDragStart: (event: MouseEvent | TouchEvent, node: RFNode, nodes: RFNode[]) => void;
   onNodeDragStop: () => void;
 }
 
@@ -101,6 +103,7 @@ export function useRfGraph({
     const models = new Map<string, NodeModel>();
     const outTypeByNodeOutput = new Map<string, string>();
     const inTypeByNodeInput = new Map<string, string>();
+    const mutedNodes = new Set<string>();
     for (const wn of viewNodes) {
       let ports = NO_PORTS;
       if (isIOPanelNode(wn)) {
@@ -115,11 +118,12 @@ export function useRfGraph({
         }
         models.set(wn.id, model);
         ports = model.ports;
+        if (model.graph.muted) mutedNodes.add(wn.id);
       }
       for (const [name, type] of ports.inputs) inTypeByNodeInput.set(`${wn.id}:${name}`, type);
       for (const [name, type] of ports.outputs) outTypeByNodeOutput.set(`${wn.id}:${name}`, type);
     }
-    return { models, outTypeByNodeOutput, inTypeByNodeInput };
+    return { models, outTypeByNodeOutput, inTypeByNodeInput, mutedNodes };
   }, [viewNodes, connected, buildOptions]);
 
   const [rfNodes, setRfNodes] = useState<RFNode[]>([]);
@@ -185,15 +189,17 @@ export function useRfGraph({
     [edgeType, edgeAnimated, edgeWidth, edgeArrows, edgePrefix],
   );
   const edgeLooks = useMemo(() => edgeLookCache(edgeWidth, edgeArrows), [edgeWidth, edgeArrows]);
-  const { outTypeByNodeOutput } = graphModel;
+  const { outTypeByNodeOutput, mutedNodes } = graphModel;
   useEffect(() => {
     setRfEdges(prev => {
       const prevById = new Map(prev.map(e => [e.id, e]));
       const built = viewEdges.map(edge => {
         const outType = outTypeByNodeOutput.get(`${edge.from.node}:${edge.from.output}`) || '';
+        const muted = mutedNodes.has(edge.from.node);
         const previous = prevById.get(edge.id);
         const source = previous?.data && edgeSources.get(previous.data);
-        if (previous && source && source.edge === edge && source.outType === outType && source.settings === edgeBuildSettings) {
+        if (previous && source && source.edge === edge && source.outType === outType && source.muted === muted
+          && source.settings === edgeBuildSettings) {
           return previous;
         }
         const rfEdge = toRfEdge(edge, {
@@ -205,23 +211,25 @@ export function useRfGraph({
           // Derived boundary edges (IO panel <-> inner slot) are not draggable —
           // they move by rewiring the port, and are deleted via select+Delete.
           boundary: boundaryEdgePort(edge.id, edgeBuildSettings.prefix) !== null,
+          muted,
         });
-        edgeSources.set(rfEdge.data!, { edge, outType, settings: edgeBuildSettings });
+        edgeSources.set(rfEdge.data!, { edge, outType, muted, settings: edgeBuildSettings });
         return rfEdge;
       });
       return built.length === prev.length && built.every((edge, index) => edge === prev[index]) ? prev : built;
     });
-  }, [viewEdges, outTypeByNodeOutput, edgeBuildSettings, edgeLooks, edgeType, edgeAnimated]);
+  }, [viewEdges, outTypeByNodeOutput, mutedNodes, edgeBuildSettings, edgeLooks, edgeType, edgeAnimated]);
 
   const onEdgesChange = useCallback((changes: EdgeChange[]) => {
     setRfEdges(prev => applyEdgeChanges(changes, prev));
   }, []);
 
-  // A drag that moved nothing emits nothing, so a reconcile it held back is run now.
-  const onDragEndUnmoved = useCallback(() => {
-    if (reconcileSkippedRef.current) requestReconcile();
+  // A drag that moved nothing emits nothing, so a reconcile it held back (or
+  // one that takes away the copies an Alt-drag showed) is run now.
+  const onDragEndUnmoved = useCallback((shownCopies: boolean) => {
+    if (shownCopies || reconcileSkippedRef.current) requestReconcile();
   }, []);
-  const { helperLines, onNodesChange, onNodeDragStart, onNodeDragStop } = useNodeChanges({
+  const { helperLines, dragging, onNodesChange, onNodeDragStart, onNodeDragStop } = useNodeChanges({
     view, workflowId, snapToGrid, setRfNodes, isDraggingRef, onDragEndUnmoved, onPushHistory,
   });
 
@@ -233,6 +241,7 @@ export function useRfGraph({
     outTypeByNodeOutput,
     inTypeByNodeInput: graphModel.inTypeByNodeInput,
     helperLines,
+    dragging,
     onNodesChange,
     onEdgesChange,
     onNodeDragStart,

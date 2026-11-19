@@ -1,9 +1,12 @@
 // Types shared by the canvas and the code that drives it: what a workflow
 // node looks like once resolved for drawing (GraphNode), and the imperative
 // handle the editor uses to act on the canvas (WorkflowCanvasRef).
-import type { NodeMetadata, NodeStatus } from '../../types';
+import type { NodeMetadata, NodeStatus, WorkflowNode } from '../../types';
 import type { FitViewOptions } from '@xyflow/react';
+import type { AlignEdge, DistributeAxis } from './alignment';
 import type { BioNodeActions } from './bioNodeActions';
+import type { ClipboardPayload } from './clipboard';
+import type { NodeFlag } from './model/nodeFlags';
 
 export interface GraphNode {
   id: string;
@@ -42,9 +45,9 @@ export interface FlowPoint {
 
 /**
  * Everything the canvas can do to the workflow on screen. Nodes get the node
- * actions through BioNodeActionsContext; the canvas menu commands reach all of
- * them through `WorkflowCanvasRef.actions`, with the target the menu was
- * opened on.
+ * actions through BioNodeActionsContext; the commands reach all of them
+ * through `WorkflowCanvasRef.actions`, with the nodes they act on (the
+ * selection, or the node a menu was opened on) or the target of a menu.
  */
 export interface CanvasActions extends BioNodeActions {
   openProperties: (nodeId: string) => void;
@@ -65,6 +68,39 @@ export interface CanvasActions extends BioNodeActions {
   selectAll: () => void;
   /** Download a PNG of the canvas as it is drawn. */
   exportThumbnail: () => void;
+  /** Show or hide a parameter's input dot ("Add input"); hiding also drops the link feeding it. */
+  togglePromotedInput: (id: string, key: string) => void;
+  /** Set the exact set of parameters showing an input dot; keys removed here lose their feeding links. */
+  setPromotedInputs: (id: string, keys: string[]) => void;
+  /** Switch a flag on for all of `ids`, or off when every one has it already. */
+  toggleFlag: (ids: readonly string[], flag: NodeFlag) => void;
+  /** Collapse all of `ids`, or expand them when every one is collapsed. */
+  toggleCollapse: (ids: readonly string[]) => void;
+  setColor: (ids: readonly string[], color: string) => void;
+  /** Delete nodes: pinned ones stay, a frame selected alone keeps its nodes. */
+  remove: (ids: readonly string[]) => void;
+  /** Turn the title of a node or group frame into a field. */
+  rename: (id: string) => void;
+  /** The payload of `ids` (a frame brings its nodes), or null when none can be copied. */
+  copy: (ids: readonly string[]) => ClipboardPayload | null;
+  /**
+   * Add a payload's nodes, selected, as one undo step: at `at` (flow
+   * coordinates) or else at the pointer, moved off other nodes. With
+   * `withIncoming`, the links into it from nodes that are still here come back.
+   */
+  paste: (payload: ClipboardPayload, options?: { at?: FlowPoint; withIncoming?: boolean }) => WorkflowNode[];
+  /** Copies of `ids` and the links between them, beside them, selected. */
+  duplicate: (ids: readonly string[]) => void;
+  align: (ids: readonly string[], edge: AlignEdge) => void;
+  distribute: (ids: readonly string[], axis: DistributeAxis) => void;
+  /** Dissolve a group frame, keeping its nodes. */
+  ungroup: (groupId: string) => void;
+  /** Delete a group frame and keep its nodes. */
+  deleteFrame: (groupId: string) => void;
+  /** Delete a group frame and every node in it. */
+  deleteGroup: (groupId: string) => void;
+  /** Select the nodes in a group frame. */
+  selectGroupContents: (groupId: string) => void;
 }
 
 /** A node on screen, in flow coordinates, as a frame placement sees it. */
@@ -119,7 +155,9 @@ export interface WorkflowCanvasRef {
   ungroupSelection: () => void;
   /** Step out of the subgraph being viewed, one level. */
   exitSubgraph: () => void;
-  /** Lay out the top-level nodes left to right with dagre, then fit. */
+  /** Arrange the top-level nodes into a packed block, then fit. */
   autoLayout: () => void;
+  /** Zoom to 100 % around the middle of the canvas. */
+  zoomToActualSize: () => void;
   actions: CanvasActions;
 }

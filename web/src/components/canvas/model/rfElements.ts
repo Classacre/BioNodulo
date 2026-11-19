@@ -70,6 +70,8 @@ export function toRfNode(wn: WorkflowNode, graph: GraphNode | null, { parent, se
     // read node.width — e.g. comment pins at the top-right corner — have a
     // stable value on the first render and don't jump once measured.
     id: graph.id, type: 'bio', position, selected, style, width: graph.width,
+    // A pinned node keeps its place: React Flow neither drags nor nudges it.
+    draggable: !graph.pinned,
     ariaLabel: graph.title,
     data: {
       g: graph,
@@ -77,7 +79,8 @@ export function toRfNode(wn: WorkflowNode, graph: GraphNode | null, { parent, se
       missingDependency: missing,
     },
   };
-  if (parent) { node.parentId = wn.parentId; node.extent = 'parent'; }
+  // A node can be dragged out of its frame; the drop decides whether it stays in.
+  if (parent) node.parentId = wn.parentId;
   return node;
 }
 
@@ -114,6 +117,8 @@ export interface RfEdgeOptions {
   selected: boolean;
   /** A derived subgraph boundary edge: it moves by rewiring the port, not by dragging. */
   boundary: boolean;
+  /** It leaves a muted node, so nothing flows along it. */
+  muted: boolean;
 }
 
 export function toRfEdge(edge: WorkflowEdge, options: RfEdgeOptions): RFEdge {
@@ -127,6 +132,7 @@ export function toRfEdge(edge: WorkflowEdge, options: RfEdgeOptions): RFEdge {
     selected: options.selected,
     animated: options.animated,
     reconnectable: !options.boundary,
+    ...(options.muted ? { className: 'bio-edge-muted' } : {}),
     ariaLabel: `${edge.from.node} → ${edge.to.node}`,
     style: look.style,
     data: { pathType: options.pathType },

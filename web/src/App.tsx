@@ -37,6 +37,7 @@ import { useAutoSave, useQueueMode, useWorkflow, useWorkflowMessages } from './h
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
+import { saveWorkflowSnippet } from './state/workflowSnippets';
 import { useAuth, useCollabPolling, useDeepLinkJoin } from './hooks/collab';
 import { useCollabRoomTarget } from './hooks/collab/useCollabRoomTarget';
 import { useCollabDocSync } from './hooks/collab/useCollabDocSync';
@@ -2114,22 +2115,12 @@ export default function App() {
       defaultValue: defaultName,
     });
     if (!name || browserStorageScopeRef.current !== browserStorageOwnership) return;
-    const { saveWorkflowSnippet } = await import('./state/workflowSnippets');
-    if (browserStorageScopeRef.current !== browserStorageOwnership) return;
     saveWorkflowSnippet({ name, nodes: snippetNodes, edges: snippetEdges }, browserStorageScope);
     toast.success(t('snippets.savedTitle'), { message: t('snippets.savedMessage', { count: snippetNodes.length }) });
   }, [activeWorkflow, t, browserStorageScope, browserStorageOwnership]);
 
-  const revealInsertedSnippet = useCallback((options: Parameters<WorkflowCanvasRef['fitView']>[0]) => canvasRef.current?.fitView(options), []);
-  const handleInsertSnippet = useInsertWorkflowSnippet({
-    storageScope: browserStorageScope,
-    workflow: activeWorkflow,
-    objectInfo,
-    isCurrent: isCurrentHistory,
-    commitPatch: commitHistoryPatch,
-    getViewport: getHistoryViewport,
-    onInserted: revealInsertedSnippet,
-  });
+  const getCanvas = useCallback(() => canvasRef.current, []);
+  const snippets = useInsertWorkflowSnippet({ storageScope: browserStorageScope, isCurrent: isCurrentHistory, getCanvas });
 
   // The camera each tab was left at, for the canvas to restore when the tab
   // is opened again.
@@ -2332,7 +2323,8 @@ export default function App() {
     renameActiveWorkflow: name => handleRenameTab(activeIndex, name),
     getActiveWorkflow: () => activeWorkflow,
     saveSnippet: handleSaveSnippet,
-    insertSnippet: handleInsertSnippet,
+    listSnippets: snippets.list,
+    insertSnippet: snippets.insert,
     clearQueue: handleClearQueue,
     clearLogs,
     openDialog: openCommandDialog,

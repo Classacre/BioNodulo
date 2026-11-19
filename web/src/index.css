@@ -1321,8 +1321,13 @@ body.is-dragging-panel {
 .bio-node.bio-node-shape-card { border-radius: 12px; }
 /* Node shadow toggle (canvas appearance setting). */
 .bio-no-node-shadow .bio-node { box-shadow: none; }
-.bio-node.muted { opacity: 0.55; }
-.bio-node.bypassed { border-style: dashed; opacity: 0.7; }
+.bio-node.muted { filter: grayscale(1); opacity: 0.5; }
+.bio-node.muted .bio-node-title { text-decoration: line-through; }
+/* Bypassed: data passes through, so the node stays readable, tinted violet. */
+.bio-node.bypassed {
+  border: 1.5px dashed #8b5cf6;
+  background: color-mix(in srgb, #8b5cf6 16%, var(--xy-node-background-color-default));
+}
 
 /* State highlights (border + glow). Ordered so the most "active" state wins:
    missing-dep (amber) < error (solid) < running (animated) < selected. A
@@ -1349,21 +1354,10 @@ body.is-dragging-panel {
   font-weight: 600;
   border-radius: 7px 7px 0 0;
 }
-.bio-node-title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bio-node-flag { font-size: 10px; }
-
-/* Node colour picker in the toolbar: the swatch is a native <input type=color>. */
-.bio-node-color-swatch {
-  width: 22px; height: 22px; border-radius: 6px;
-  display: inline-flex; cursor: pointer;
-  border: 1px solid var(--border);
-  overflow: hidden; position: relative;
-}
-.bio-node-color-swatch input[type="color"] {
-  position: absolute; inset: 0;
-  width: 100%; height: 100%;
-  opacity: 0; cursor: pointer; border: none; padding: 0;
-}
+/* As wide as its text: a double-click on it renames the node, one on the rest
+   of the header expands a collapsed node or enters a subgraph. */
+.bio-node-title { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bio-node-flag { display: inline-flex; align-items: center; flex: none; }
 
 .bio-node-io { display: flex; justify-content: space-between; padding-top: 2px; gap: 8px; }
 /* min-width:0 lets the flex columns shrink inside the fixed-width node so long
@@ -1435,7 +1429,15 @@ body.is-dragging-panel {
 
 /* Native group node (sub-flow container): a tinted, labelled box that sits
    behind its children. --bio-group-color is the group's colour. */
+.workflow-canvas-host .react-flow__node-group,
+.workflow-canvas-host .react-flow__node-group.selectable.selected,
+.workflow-canvas-host .react-flow__node-group.selectable:hover {
+  /* The frame is drawn by .bio-group-node; React Flow's own group box would
+     add a second border 10 px outside it. */
+  padding: 0; border: none; background: transparent; box-shadow: none;
+}
 .bio-group-node {
+  position: relative;
   box-sizing: border-box;
   width: 100%; height: 100%;
   border: 1.5px solid var(--bio-group-color, #6366f1);
@@ -1447,15 +1449,14 @@ body.is-dragging-panel {
 }
 .bio-group-node-label {
   position: absolute;
-  top: 4px; left: 8px;
-  font-size: 12px; font-weight: 600;
+  top: 6px; left: 10px;
+  font-size: 12px; font-weight: 600; line-height: 16px;
   color: var(--bio-group-color, #6366f1);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  max-width: calc(100% - 16px);
-  pointer-events: none;
+  max-width: calc(100% - 20px);
 }
 
-/* Native React Flow <NodeToolbar> — the per-node hover/selected action menu. */
+/* Native React Flow <NodeToolbar> — the selection toolbar (SelectionToolbar.tsx). */
 .bio-node-toolbar {
   display: flex; gap: 2px;
   padding: 3px;
@@ -1474,7 +1475,7 @@ body.is-dragging-panel {
 }
 .bio-node-toolbar button:hover { background: var(--surface-2); }
 .bio-node-toolbar button.danger:hover { background: color-mix(in srgb, #ef4444 22%, transparent); color: #ef4444; }
-/* A pinned node cannot be deleted: its delete button stays put but reads as off. */
+/* A command that does not apply to the selection stays put but reads as off. */
 .bio-node-toolbar button:disabled,
 .bio-node-toolbar button:disabled:hover { background: transparent; color: var(--muted); opacity: 0.45; cursor: not-allowed; }
 

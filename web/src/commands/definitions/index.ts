@@ -1,6 +1,7 @@
 import { startKeybindingService } from '../keybindingService';
 import { registerPaletteProvider } from '../paletteProviders';
 import { registerCommands, type Command } from '../registry';
+import { SNIPPET_PROVIDER } from '../snippetPaletteProvider';
 import { registerAppearanceCommands } from './appearance';
 import { CANVAS_COMMANDS } from './canvas';
 import { EDIT_COMMANDS } from './edit';
@@ -10,6 +11,7 @@ import { ADD_NODE_PROVIDER, RECENT_WORKFLOWS_PROVIDER } from './providers';
 import { QUICK_ADD_COMMANDS } from './quickAdd';
 import { RUN_COMMANDS, RUN_SUPPORT_COMMANDS } from './run';
 import { RUN_CONTROL_COMMANDS } from './runControl';
+import { SELECTION_COMMANDS } from './selection';
 import { TOOL_COMMANDS } from './tools';
 import { VIEW_COMMANDS } from './view';
 import { WORKFLOW_COMMANDS } from './workflow';
@@ -24,6 +26,7 @@ export const APP_COMMANDS: readonly Command[] = [
   ...WORKFLOW_COMMANDS,
   ...RUN_SUPPORT_COMMANDS,
   ...EDIT_COMMANDS,
+  ...SELECTION_COMMANDS,
   ...QUICK_ADD_COMMANDS,
   ...VIEW_COMMANDS,
   ...PANEL_COMMANDS,
@@ -43,6 +46,7 @@ export function installAppCommands(): () => void {
     registerAppearanceCommands(),
     registerPaletteProvider(ADD_NODE_PROVIDER),
     registerPaletteProvider(RECENT_WORKFLOWS_PROVIDER),
+    registerPaletteProvider(SNIPPET_PROVIDER),
     startKeybindingService(),
   ];
   return () => disposers.reverse().forEach(dispose => dispose());

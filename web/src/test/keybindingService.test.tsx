@@ -210,6 +210,44 @@ describe('the keybinding service', () => {
     expect(services.undo).toHaveBeenCalledTimes(2);
   });
 
+  it('leaves a copy key to the browser and runs its command from the copy event the key fires', () => {
+    install();
+    const run = vi.fn();
+    register(command('test.copy', { defaultBinding: 'Mod+J', clipboardEvent: 'copy', run }));
+    const key = { key: 'j', code: 'KeyJ', ctrlKey: true };
+
+    expect(press(key).defaultPrevented).toBe(false);
+    const copy = new Event('copy', { bubbles: true, cancelable: true });
+    act(() => { document.body.dispatchEvent(copy); });
+    expect(run).toHaveBeenCalledOnce();
+    expect(run.mock.calls[0][1]).toEqual({ clipboardEvent: copy });
+
+    // A copy event that no key asked for is not the command's.
+    act(() => { document.body.dispatchEvent(new Event('copy', { bubbles: true })); });
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('runs a clipboard command without the event when the browser fires none, and once per press', () => {
+    vi.useFakeTimers();
+    try {
+      install();
+      const run = vi.fn();
+      register(command('test.paste', { defaultBinding: 'Mod+J', clipboardEvent: 'paste', allowRepeat: false, run }));
+      const key = { key: 'j', code: 'KeyJ', ctrlKey: true };
+
+      press(key);
+      press({ ...key, repeat: true });
+      act(() => { vi.runAllTimers(); });
+      expect(run).toHaveBeenCalledOnce();
+      expect(run.mock.calls[0][1]).toBeUndefined();
+      // The event the browser fires late, after the command ran, does not run it again.
+      act(() => { document.body.dispatchEvent(new Event('paste', { bubbles: true })); });
+      expect(run).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('leaves a level of a subgraph on Escape', () => {
     const canvas = canvasStub();
     install({ canvas: canvas as unknown as WorkflowCanvasRef });

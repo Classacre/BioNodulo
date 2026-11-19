@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { createRef, forwardRef, type ComponentProps, type RefObject } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -250,8 +250,49 @@ describe('canvas reconcile', () => {
     }
   });
 
+  it('shows no run status on a muted or a bypassed node that a run reached, and tells them apart', async () => {
+    const view = render(canvas({ nodes: [
+      { ...node('m', 0, 0), ui: { muted: true } }, { ...node('b', 300, 0), ui: { bypassed: true } }, node('n', 600, 0),
+    ] }));
+    await screen.findAllByText('Trim');
+    act(() => setRuns([{
+      run_id: 'r2', workflow_id: 'wf-reconcile', workflow_name: 'Reconcile', status: 'completed', execution_plan: ['m', 'b', 'n'],
+      node_statuses: ['m', 'b', 'n'].map(id => ({ node_id: id, status: 'completed' })), node_outputs: {}, previews: {}, artifacts: {},
+    } as RunRecord]));
+
+    const bio = (id: string) => view.container.querySelector<HTMLElement>(`.bio-node[data-node-id="${id}"]`)!;
+    await waitFor(() => expect(bio('n')).toHaveAttribute('data-status', 'completed'));
+    expect(bio('n').querySelector('.node-run-badge')).not.toBeNull();
+    for (const id of ['m', 'b']) {
+      expect(bio(id)).toHaveAttribute('data-status', '');
+      expect(bio(id).querySelector('.node-run-badge')).toBeNull();
+    }
+    expect(bio('m')).toHaveClass('muted');
+    expect(bio('m').querySelector('.bio-node-state-chip')).toHaveTextContent('Muted');
+    expect(bio('b')).toHaveClass('bypassed');
+    expect(bio('b').querySelector('.bio-node-state-chip')).toHaveTextContent('Bypassed');
+  });
+
+  it('gives a pinned node a lock instead of drag and resize', async () => {
+    const view = render(canvas({ nodes: [{ ...node('p', 0, 0), ui: { pinned: true } }, node('f', 300, 0)] }));
+    await screen.findAllByText('Trim');
+    await measured(['p', 'f']);
+    expect(rfNode('p')?.draggable).toBe(false);
+    expect(rfNode('f')?.draggable).toBe(true);
+
+    fireEvent.click(nodeElement(view.container, 'p')!);
+    await waitFor(() => expect(nodeElement(view.container, 'p')).toHaveClass('selected'));
+    expect(nodeElement(view.container, 'p')!.querySelector('.react-flow__resize-control')).toBeNull();
+    expect(within(nodeElement(view.container, 'p')!).getByRole('img', { name: /^Pinned/ }).querySelector('svg')).not.toBeNull();
+
+    fireEvent.click(nodeElement(view.container, 'f')!);
+    await waitFor(() => expect(nodeElement(view.container, 'f')!.querySelector('.react-flow__resize-control')).not.toBeNull());
+  });
+
   it('cannot delete a pinned node from its toolbar', async () => {
-    const view = render(canvas({ nodes: [{ ...node('a', 0, 0), ui: { pinned: true } }] }));
+    const canvasRef = createRef<WorkflowCanvasRef>();
+    installCommandsFor(canvasRef);
+    const view = render(canvas({ nodes: [{ ...node('a', 0, 0), ui: { pinned: true } }], canvasRef }));
     await screen.findByText('Trim');
     await measured(['a']);
 

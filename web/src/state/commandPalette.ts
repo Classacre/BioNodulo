@@ -41,15 +41,23 @@ export const COMMAND_GROUP_LABELS: Record<CommandGroup, string> = {
 
 const listeners = new Set<() => void>();
 let open = false;
+// The palette provider the open palette is limited to, or null for everything.
+let scope: string | null = null;
 
 export function setCommandPaletteOpen(next: boolean): void {
   if (open === next) return;
   open = next;
+  if (!next) scope = null;
   listeners.forEach(listener => listener());
 }
 
-export function openCommandPalette(): void {
-  setCommandPaletteOpen(true);
+/** Open the palette; with `providerId`, listing only that provider's rows (the snippets, say). */
+export function openCommandPalette(providerId?: string): void {
+  const nextScope = providerId ?? null;
+  if (open && scope === nextScope) return;
+  scope = nextScope;
+  open = true;
+  listeners.forEach(listener => listener());
 }
 
 export function closeCommandPalette(): void {
@@ -71,4 +79,13 @@ export function isCommandPaletteOpen(): boolean {
 
 export function useCommandPaletteOpen(): boolean {
   return useSyncExternalStore(subscribeCommandPalette, isCommandPaletteOpen, isCommandPaletteOpen);
+}
+
+function commandPaletteScope(): string | null {
+  return scope;
+}
+
+/** The provider the open palette is limited to, or null. */
+export function useCommandPaletteScope(): string | null {
+  return useSyncExternalStore(subscribeCommandPalette, commandPaletteScope, commandPaletteScope);
 }

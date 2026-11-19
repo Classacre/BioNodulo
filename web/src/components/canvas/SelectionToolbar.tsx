@@ -1,0 +1,176 @@
+// The one toolbar for what is selected, over the selection, for one node,
+// several nodes or a group frame. Every button is a command, so its title,
+// shortcut, state and action are the ones the context menu and the palette
+// show; More opens the context menu itself. It steps aside while nodes are
+// dragged or a selection box is drawn.
+import '../../styles/ux/selection.css';
+import { memo, useCallback, useRef, useState, type ReactNode } from 'react';
+import { NodeToolbar, Position, useStore, type ReactFlowState } from '@xyflow/react';
+import { useTranslation } from 'react-i18next';
+import { CommandButton } from '../../commands/CommandButton';
+import { useCommand } from '../../commands/useCommand';
+import { toHexColor } from '../../utils/nodeLayout';
+import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
+import Icon from '../ui/Icon';
+import Menu, { type MenuItem } from '../ui/Menu';
+import { ALIGN_MENU_ITEMS } from './canvasMenus';
+import type { GraphNode } from './canvasModel';
+
+interface ToolButtonProps {
+  commandId: string;
+  icon: string;
+  /** The tooltip and accessible name; the command's title when left out. */
+  label?: string;
+  danger?: boolean;
+  pressed?: boolean;
+  disabled?: boolean;
+}
+
+function ToolButton({ commandId, icon, label, danger, pressed, disabled }: ToolButtonProps) {
+  const { title } = useCommand(commandId);
+  const text = label ?? title;
+  return (
+    <CommandButton
+      commandId={commandId}
+      label={text}
+      aria-label={text}
+      aria-pressed={pressed}
+      className={danger ? 'danger' : undefined}
+      disabled={disabled}
+    >
+      <Icon name={icon} size={14} />
+    </CommandButton>
+  );
+}
+
+function PopupButton({ icon, label, menuLabel, items }: { icon: string; label: string; menuLabel: string; items: MenuItem[] }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        title={label}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(value => !value)}
+      >
+        <Icon name={icon} size={14} />
+      </button>
+      {open && <Menu items={items} anchorRef={ref} onClose={() => setOpen(false)} label={menuLabel} className="selection-toolbar-menu" />}
+    </>
+  );
+}
+
+function ColourButton({ color, onChange }: { color: string; onChange: (color: string) => void }) {
+  const { t } = useTranslation();
+  return (
+    <label className="selection-toolbar-colour" title={t('canvas.menu.color')}>
+      <span className="selection-toolbar-swatch" style={{ background: color }} aria-hidden />
+      <input type="color" aria-label={t('canvas.menu.color')} value={toHexColor(color)} onChange={event => onChange(event.target.value)} />
+    </label>
+  );
+}
+
+interface SelectionToolbarProps {
+  /** The selected nodes and frames, boundary panels left out. */
+  selectedIds: readonly string[];
+  /** Nodes are being dragged. */
+  dragging: boolean;
+  onColor: (ids: readonly string[], color: string) => void;
+  /** Open the context menu of `nodeId` at a point on screen. */
+  onMore: (nodeId: string, screen: { x: number; y: number }) => void;
+}
+
+const selectionBoxDrawn = (state: ReactFlowState) => state.userSelectionActive;
+
+function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionToolbarProps) {
+  const { t } = useTranslation();
+  const boxDrawn = useStore(selectionBoxDrawn);
+  // What the first selected node draws (its data keeps its identity while it
+  // only moves), so the buttons follow its state.
+  const firstId = selectedIds[0];
+  const firstType = useStore(useCallback((state: ReactFlowState) => (firstId ? state.nodeLookup.get(firstId)?.type : undefined), [firstId]));
+  const firstData = useStore(useCallback((state: ReactFlowState) => (firstId ? state.nodeLookup.get(firstId)?.data : undefined), [firstId]));
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const g = (firstData as { g?: GraphNode } | undefined)?.g;
+  // A lone reroute dot has nothing to rename, run or collapse; Delete and the
+  // context menu serve it.
+  if (!selectedIds.length || (selectedIds.length === 1 && g?.type === 'reroute')) return null;
+
+  const group = selectedIds.length === 1 && firstType === 'group';
+  const colour = (group ? (firstData as { color?: string } | undefined)?.color : g?.color) ?? '#64748b';
+  const referenceOnly = Boolean(g && (isGeneratedRegistryNodeId(g.type) || g.meta?.registry_origin?.execution_status === 'definition_only'));
+  const more = (
+    <button
+      ref={moreRef}
+      type="button"
+      title={t('canvas.toolbar.more')}
+      aria-label={t('canvas.toolbar.more')}
+      aria-haspopup="menu"
+      onClick={() => {
+        const box = moreRef.current?.getBoundingClientRect();
+        if (box) onMore(selectedIds[0], { x: box.left, y: box.bottom + 4 });
+      }}
+    >
+      <Icon name="more" size={14} />
+    </button>
+  );
+  const colourButton = <ColourButton color={colour} onChange={value => onColor(selectedIds, value)} />;
+
+  let buttons: ReactNode;
+  if (group) {
+    buttons = <>
+      <ToolButton commandId="canvas.rename" icon="edit" />
+      <ToolButton commandId="canvas.ungroup" icon="ungroup" />
+      {colourButton}
+      <ToolButton commandId="canvas.delete" icon="trash" danger label={t('canvas.group.deleteFrame')} />
+      {more}
+    </>;
+  } else if (selectedIds.length === 1 && g) {
+    buttons = <>
+      <ToolButton
+        commandId="workflow.runSelected"
+        icon="play"
+        label={referenceOnly ? t('registry.definitionOnly') : t('canvas.menu.run')}
+        disabled={referenceOnly}
+      />
+      <ToolButton commandId="canvas.rename" icon="edit" />
+      <ToolButton commandId="canvas.duplicate" icon="layers" />
+      <ToolButton
+        commandId="canvas.collapse"
+        icon={g.collapsed ? 'chevronDown' : 'chevronUp'}
+        label={t(g.collapsed ? 'canvas.menu.expand' : 'canvas.menu.collapse')}
+      />
+      <ToolButton commandId="canvas.bypass" icon="bypass" pressed={g.bypassed} />
+      {colourButton}
+      <ToolButton commandId="canvas.delete" icon="trash" danger disabled={g.pinned} />
+      {more}
+    </>;
+  } else {
+    buttons = <>
+      <ToolButton commandId="workflow.runSelected" icon="play" />
+      <ToolButton commandId="canvas.duplicate" icon="layers" />
+      <ToolButton commandId="canvas.group" icon="group" />
+      <PopupButton icon="alignLeft" label={t('canvas.toolbar.align')} menuLabel={t('canvas.toolbar.align')} items={ALIGN_MENU_ITEMS} />
+      <ToolButton commandId="canvas.bypass" icon="bypass" />
+      <ToolButton commandId="canvas.delete" icon="trash" danger />
+      {more}
+    </>;
+  }
+
+  return (
+    <NodeToolbar
+      nodeId={selectedIds as string[]}
+      isVisible={!dragging && !boxDrawn}
+      position={Position.Top}
+      className="bio-node-toolbar selection-toolbar"
+    >
+      <div role="toolbar" aria-label={t('canvas.toolbar.label')} className="selection-toolbar-buttons">{buttons}</div>
+    </NodeToolbar>
+  );
+}
+
+export default memo(SelectionToolbar);

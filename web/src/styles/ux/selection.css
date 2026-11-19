@@ -1,0 +1,91 @@
+/* Canvas editing: the one selection toolbar (SelectionToolbar.tsx, on top of
+   the .bio-node-toolbar frame in index.css), the state chips and the in-place
+   title field of nodes and group frames (BioNode.tsx, GroupNode.tsx,
+   InlineTitle.tsx), and the links out of a muted node. */
+
+.selection-toolbar-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.bio-node-toolbar .selection-toolbar-buttons button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.bio-node-toolbar .selection-toolbar-buttons button:focus-visible,
+.selection-toolbar-colour:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Colour: the swatch shows the colour, the native colour field over it opens the picker. */
+.selection-toolbar-colour {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.selection-toolbar-colour:hover { background: var(--surface-2); }
+.selection-toolbar-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--border-2);
+}
+.selection-toolbar-colour input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Muted and bypassed say so in the header. */
+.bio-node-state-chip {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #fff;
+}
+.bio-node-state-chip.is-muted { background: rgba(15, 23, 42, 0.55); }
+.bio-node-state-chip.is-bypassed { background: #7c3aed; }
+
+/* The title being renamed: the field takes the title's place and size. */
+.bio-title-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.35);
+  color: inherit;
+  font: inherit;
+  line-height: 20px;
+  outline: none;
+}
+.bio-group-node .bio-title-input {
+  position: absolute;
+  top: 4px;
+  left: 8px;
+  width: min(260px, calc(100% - 16px));
+  border-color: var(--bio-group-color, var(--accent));
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Nothing flows out of a muted node. */
+.workflow-canvas-host .react-flow__edge.bio-edge-muted { opacity: 0.35; }

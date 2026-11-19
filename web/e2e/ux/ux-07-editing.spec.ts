@@ -1,0 +1,638 @@
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
+import { catalog, defaultApi, expect, test, type ApiRoutes, type EditorHost } from '../fixtures';
+import { expectInside, expectNoOverlap, expectTextNotClipped, look, VIEWPORTS } from './look';
+
+const PKG = 'UX-07';
+const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
+
+/** A screenshot of a state at the current window size, for a person to look at. */
+async function shoot(page: Page, state: string) {
+  mkdirSync(OUT, { recursive: true });
+  const size = page.viewportSize()!;
+  await page.screenshot({ path: `${OUT}${state}-${size.width}x${size.height}.png` });
+}
+
+const smallCatalog = Object.fromEntries(['string_primitive', 'string_operations', 'debug', 'math'].map(id => [id, catalog[id]]));
+
+interface TemplateNode { id: string; type: string; position: [number, number]; params: Record<string, unknown>; ui?: Record<string, unknown> }
+interface TemplateEdge { id: string; from: { node: string; output: string }; to: { node: string; input: string } }
+
+const workflowOf = (name: string, nodes: TemplateNode[], edges: TemplateEdge[]) => ({
+  version: '2.0', app: 'bionodulo', name, description: '', groups: [], nodes, edges,
+});
+const str = (id: string, x: number, y: number, value = 'hello'): TemplateNode => ({ id, type: 'string_primitive', position: [x, y], params: { value } });
+const upper = (id: string, x: number, y: number): TemplateNode => ({
+  id, type: 'string_operations', position: [x, y], params: { operation: 'upper' }, ui: { promotedInputs: ['string'] },
+});
+const dbg = (id: string, x: number, y: number): TemplateNode => ({ id, type: 'debug', position: [x, y], params: {} });
+const intoUpper = (from: string, to: string): TemplateEdge => ({ id: `${from}-${to}`, from: { node: from, output: 'value' }, to: { node: to, input: 'string' } });
+const intoDebug = (from: string, to: string, output = 'result'): TemplateEdge => ({ id: `${from}-${to}`, from: { node: from, output }, to: { node: to, input: 'value' } });
+
+// String -> String Operations -> Debug, and a second String below.
+const chain = workflowOf('Chain', [str('src', 0, 0), upper('up', 360, 0), dbg('out', 720, 0), str('other', 0, 380, 'second')], [
+  intoUpper('src', 'up'), intoDebug('up', 'out'),
+]);
+
+// Three loose nodes in a ragged diagonal, for align and distribute.
+const loose = workflowOf('Loose', [str('a', 0, 0), str('b', 300, 260), str('c', 1100, 120), str('d', 360, 620)], []);
+
+// The 160-node graph of the hands-on session that Arrange stretched into one
+// strip: 40 chains String -> Debug -> Debug and 40 single Math nodes.
+const big = (() => {
+  const nodes: TemplateNode[] = [];
+  const edges: TemplateEdge[] = [];
+  for (let i = 0; i < 40; i += 1) {
+    nodes.push(str(`s${i}`, 0, i * 200, `chain ${i}`), dbg(`d${i}`, 290, i * 200), dbg(`e${i}`, 580, i * 200));
+    edges.push(intoDebug(`s${i}`, `d${i}`, 'value'), intoDebug(`d${i}`, `e${i}`, 'value'));
+  }
+  for (let i = 0; i < 40; i += 1) {
+    nodes.push({ id: `m${i}`, type: 'math', position: [870, i * 200], params: { operation: 'add', a: 0, b: 1 } });
+  }
+  return workflowOf('Big', nodes, edges);
+})();
+
+const TEMPLATES = { chain, loose, big } as const;
+type TemplateId = keyof typeof TEMPLATES;
+
+const ready = {
+  missing_nodes: [], missing_executables: [], missing_packages: [], missing_r_packages: [],
+  required_packages: [], env_id: 'env', env_ready: true, execution_ready: true, installable: true,
+  errors: [], has_issues: false, summary: 'Ready.',
+};
+
+const routes: ApiRoutes = {
+  '/object_info': smallCatalog,
+  '/manager/resolve': ready,
+  '/workflow_templates': {
+    templates: Object.entries(TEMPLATES).map(([id, workflow]) => ({
+      id, name: workflow.name, filename: `${id}.json`, description: '', category: 'Testing', tags: [], tools: [],
+      node_count: workflow.nodes.length,
+    })),
+  },
+  ...Object.fromEntries(Object.entries(TEMPLATES).map(([id, workflow]) => [`/workflow_templates/${id}.json`, workflow])),
+};
+
+type Ids = Record<string, string>;
+
+/**
+ * Opens a template through its link; a template's nodes get fresh ids ending
+ * in their index, mapped back here. A large one opens on part of it, and only
+ * the nodes in view are drawn.
+ */
+async function openTemplate(editorHost: EditorHost, page: Page, id: TemplateId): Promise<Ids> {
+  editorHost.api(routes);
+  await editorHost.open(`/?template=${id}`);
+  const workflow = TEMPLATES[id];
+  if (workflow.nodes.length > 80) await expect(page.locator('.react-flow__node').first()).toBeVisible();
+  else await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
+  const loaded = await page.locator('.react-flow__node[data-id]').evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
+  return Object.fromEntries(workflow.nodes.map((node, index) => [
+    node.id, loaded.find(candidate => candidate.startsWith(`${node.type}_`) && candidate.endsWith(`_${index}`)) ?? node.id,
+  ]));
+}
+
+const pane = (page: Page) => page.locator('.react-flow__pane');
+const nodes = (page: Page) => page.locator('.react-flow__node');
+const edges = (page: Page) => page.locator('.react-flow__edge');
+const selected = (page: Page) => page.locator('.react-flow__node.selected');
+const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+const header = (page: Page, id: string) => node(page, id).locator('.bio-node-header');
+const toolbar = (page: Page) => page.getByRole('toolbar', { name: 'Selection' });
+const contextMenu = (page: Page) => page.getByRole('menu').first();
+const zoomOf = async (page: Page) => Number((await page.locator('.react-flow__viewport')
+  .evaluate(el => (el as HTMLElement).style.transform)).match(/scale\(([\d.]+)\)/)?.[1]);
+
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  expect(box, `${locator} has no box`).not.toBeNull();
+  return box!;
+}
+
+/** The middle of a node's header, where a click selects it and a drag moves it. */
+async function grip(page: Page, id: string) {
+  const box = await boxOf(header(page, id));
+  return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+}
+
+/** Clicks a node on its header (a double-click there would rename it). */
+async function clickNode(page: Page, id: string, modifiers: Array<'Control' | 'Shift'> = []) {
+  const at = await grip(page, id);
+  await page.mouse.move(at.x, at.y);
+  for (const key of modifiers) await page.keyboard.down(key);
+  await page.mouse.down();
+  await page.mouse.up();
+  for (const key of modifiers) await page.keyboard.up(key);
+}
+
+// A click on a node that is part of a larger selection keeps that selection
+// (so it can be dragged as a whole); a click on empty canvas clears it first.
+async function selectNodes(page: Page, ids: string[]) {
+  await clickEmpty(page);
+  await clickNode(page, ids[0]);
+  for (const id of ids.slice(1)) await clickNode(page, id, ['Shift']);
+  await expect(selected(page)).toHaveCount(ids.length);
+}
+
+/** Where a point on screen is in the flow, from the camera as it is now. */
+async function toFlow(page: Page, point: { x: number; y: number }) {
+  return page.locator('.react-flow__viewport').evaluate((el, at) => {
+    const pane = el.closest('.react-flow')!.getBoundingClientRect();
+    const [, x, y, k] = /translate\(([-\d.]+)px, ?([-\d.]+)px\) scale\(([\d.]+)\)/.exec((el as HTMLElement).style.transform)!.map(Number);
+    return { x: (at.x - pane.left - x) / k, y: (at.y - pane.top - y) / k };
+  }, point);
+}
+
+/** A node's position in the flow, as React Flow places it. */
+async function flowPosition(locator: Locator) {
+  return locator.evaluate(el => {
+    const [, x, y] = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec((el as HTMLElement).style.transform)!.map(Number);
+    return { x, y };
+  });
+}
+
+/** An empty spot of the canvas, as a share of the pane. */
+async function spot(page: Page, fx: number, fy: number) {
+  const box = await boxOf(pane(page));
+  return { x: Math.round(box.x + box.width * fx), y: Math.round(box.y + box.height * fy) };
+}
+
+async function clickEmpty(page: Page) {
+  const at = await spot(page, 0.97, 0.03);
+  await page.mouse.click(at.x, at.y);
+}
+
+/** Drags with the mouse in steps, as a hand does. */
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, during?: () => Promise<void>) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 8, from.y + 4, { steps: 2 });
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  if (during) await during();
+  await page.mouse.up();
+}
+
+test.describe('copy, paste and duplicate', () => {
+  test.beforeEach(async ({ context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  });
+
+  test('Ctrl+A selects nodes and no text; Ctrl+C, Ctrl+V pastes at the pointer with links, selected, one undo step; Ctrl+Shift+V links it from outside', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await clickEmpty(page);
+
+    await page.keyboard.press('Control+a');
+    await expect(selected(page)).toHaveCount(4);
+    expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toBe('');
+
+    await selectNodes(page, [ids.up, ids.out]);
+    await page.keyboard.press('Control+c');
+    // Right of everything and below Debug: free for the copy.
+    const target = await spot(page, 0.86, 0.6);
+    const at = await toFlow(page, target);
+    await page.mouse.move(target.x, target.y);
+    await page.keyboard.press('Control+v');
+
+    await expect(nodes(page)).toHaveCount(6);
+    await expect(edges(page)).toHaveCount(3);
+    const pasted = selected(page);
+    await expect(pasted).toHaveCount(2);
+    for (const id of await pasted.evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''))) {
+      expect(Object.values(ids)).not.toContain(id);
+      expect(id).toMatch(/^(string_operations|debug)_[0-9a-f]{8}$/);
+    }
+    // Its top-left corner is at the pointer (the view may move to show all of it).
+    const corners = await Promise.all((await pasted.all()).map(flowPosition));
+    expect(Math.abs(Math.min(...corners.map(c => c.x)) - at.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(Math.min(...corners.map(c => c.y)) - at.y)).toBeLessThanOrEqual(1);
+
+    await page.keyboard.press('Control+z');
+    await expect(nodes(page)).toHaveCount(4);
+    await expect(edges(page)).toHaveCount(2);
+
+    // The copy was fed by String; Paste with links feeds the new copy from it too.
+    await page.mouse.move(target.x, target.y);
+    await page.keyboard.press('Control+Shift+v');
+    await expect(nodes(page)).toHaveCount(6);
+    await expect(edges(page)).toHaveCount(4);
+    const fromSource = page.locator(`.react-flow__edge[aria-label^="${ids.src} → "]`);
+    await expect(fromSource).toHaveCount(2);
+  });
+
+  test('a second paste at the same point lands beside the first; Ctrl+D duplicates the selection with its links', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await selectNodes(page, [ids.src, ids.up]);
+    await page.keyboard.press('Control+d');
+    await expect(nodes(page)).toHaveCount(6);
+    await expect(edges(page)).toHaveCount(3);
+    await expect(selected(page)).toHaveCount(2);
+    const copies = await selected(page).evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
+    expect(copies.some(id => id === ids.src || id === ids.up)).toBe(false);
+    for (const copy of copies) await expectNoOverlap(node(page, copy), node(page, ids.src));
+    await page.keyboard.press('Control+z');
+    await expect(nodes(page)).toHaveCount(4);
+
+    await selectNodes(page, [ids.other]);
+    await page.keyboard.press('Control+c');
+    const target = await spot(page, 0.5, 0.75);
+    await page.mouse.move(target.x, target.y);
+    await page.keyboard.press('Control+v');
+    await expect(nodes(page)).toHaveCount(5);
+    const first = (await selected(page).getAttribute('data-id'))!;
+    await page.keyboard.press('Control+v');
+    await expect(nodes(page)).toHaveCount(6);
+    const second = (await selected(page).getAttribute('data-id'))!;
+    // The second paste at the same point goes next to the first, not on it.
+    expect(second).not.toBe(first);
+    await expectNoOverlap(node(page, second), node(page, first));
+  });
+
+  test('a copy made in one tab pastes in another', async ({ editorHost, page, context }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await selectNodes(page, [ids.src, ids.up]);
+    await page.keyboard.press('Control+c');
+
+    const other = await context.newPage();
+    const table: ApiRoutes = { ...defaultApi, ...routes };
+    await other.route(url => url.pathname.startsWith('/api/'), async route => {
+      const reply = table[new URL(route.request().url()).pathname.slice('/api'.length)] ?? {};
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reply) });
+    });
+    await other.routeWebSocket(url => url.pathname.startsWith('/ws'), () => {});
+    await other.goto('/', { waitUntil: 'domcontentloaded' });
+    await other.locator('#bn-boot').waitFor({ state: 'detached' });
+    await expect(other.locator('.react-flow__pane')).toBeVisible();
+    // The new tab opens the workflows this browser keeps; the paste adds to what it shows.
+    await other.waitForTimeout(500);
+    const before = { nodes: await other.locator('.react-flow__node').count(), edges: await other.locator('.react-flow__edge').count() };
+    const target = await spot(other, 0.4, 0.4);
+    await other.mouse.move(target.x, target.y);
+    await other.keyboard.press('Control+v');
+    await expect(other.locator('.react-flow__node')).toHaveCount(before.nodes + 2);
+    await expect(other.locator('.react-flow__edge')).toHaveCount(before.edges + 1);
+    await expect(other.locator('.react-flow__node.selected')).toHaveCount(2);
+    await other.close();
+  });
+
+  test('Alt+drag leaves a copy where the node was and moves the node', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await selectNodes(page, [ids.other]);
+    const before = await boxOf(node(page, ids.other));
+    const from = await grip(page, ids.other);
+    await page.keyboard.down('Alt');
+    await drag(page, from, { x: from.x + 240, y: from.y });
+    await page.keyboard.up('Alt');
+
+    await expect(nodes(page)).toHaveCount(5);
+    const after = await boxOf(node(page, ids.other));
+    expect(after.x - before.x).toBeGreaterThan(150);
+    const copy = page.locator(`.react-flow__node[data-id^="string_primitive_"]:not([data-id="${ids.other}"]):not([data-id="${ids.src}"])`);
+    await expect(copy).toHaveCount(1);
+    const left = await boxOf(copy);
+    expect(Math.abs(left.x - before.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(left.y - before.y)).toBeLessThanOrEqual(2);
+    await page.keyboard.press('Control+z');
+    await expect(nodes(page)).toHaveCount(4);
+  });
+});
+
+test.describe('the selection toolbar', () => {
+  test('one toolbar for one node, several nodes and a group, hidden while dragging, the same commands as the menu', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await expect(toolbar(page)).toHaveCount(0);
+
+    await clickNode(page, ids.up);
+    await expect(toolbar(page)).toHaveCount(1);
+    const names = await toolbar(page).getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('aria-label')));
+    expect(names).toEqual(['Run node', 'Rename', 'Duplicate', 'Collapse', 'Bypass', 'Delete', 'More']);
+    for (const button of await toolbar(page).getByRole('button').all()) {
+      await expect(button.locator('svg')).toHaveCount(1);
+      await expect(button).toHaveAttribute('title', /.+/);
+    }
+    await expect(toolbar(page).getByRole('button', { name: 'Duplicate' })).toHaveAttribute('title', 'Duplicate (Ctrl+D)');
+    await expect(toolbar(page).getByRole('button', { name: 'Bypass' })).toHaveAttribute('title', 'Bypass (Ctrl+B)');
+    await expect(toolbar(page).getByRole('button', { name: 'Rename' })).toHaveAttribute('title', 'Rename (F2)');
+    // Centred above the node, clear of its header.
+    const bar = await boxOf(toolbar(page));
+    const box = await boxOf(node(page, ids.up));
+    expect(bar.y + bar.height).toBeLessThanOrEqual(box.y);
+    expect(Math.abs((bar.x + bar.width / 2) - (box.x + box.width / 2))).toBeLessThanOrEqual(2);
+    await expectNoOverlap(toolbar(page), header(page, ids.up));
+    await look(page, PKG, '1-one-node-toolbar');
+
+    // The right-click menu has the same commands with the same shortcuts.
+    await header(page, ids.up).click({ button: 'right', position: { x: 12, y: 10 } });
+    for (const [name, shortcut] of [['Rename', 'F2'], ['Duplicate', 'Ctrl+D'], ['Bypass', 'Ctrl+B'], ['Mute', 'Ctrl+M'], ['Delete', 'Delete']]) {
+      const row = contextMenu(page).locator('[role="menuitem"], [role="menuitemcheckbox"]')
+        .filter({ has: page.locator('.bio-context-item-label', { hasText: new RegExp(`^${name}$`) }) });
+      await expect(row).toHaveCount(1);
+      await expect(row.locator('.bio-context-item-hint')).toHaveText(shortcut);
+    }
+    await page.keyboard.press('Escape');
+
+    // Hidden while the node is dragged.
+    const from = await grip(page, ids.up);
+    await drag(page, from, { x: from.x + 40, y: from.y + 60 }, async () => {
+      await expect(toolbar(page)).toHaveCount(0);
+    });
+    await expect(toolbar(page)).toHaveCount(1);
+
+    await selectNodes(page, [ids.src, ids.up, ids.out]);
+    await expect(toolbar(page)).toHaveCount(1);
+    expect(await toolbar(page).getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('aria-label'))))
+      .toEqual(['Run selected nodes', 'Duplicate', 'Group selection', 'Align', 'Bypass', 'Delete', 'More']);
+
+    await page.keyboard.press('Control+g');
+    const title = page.getByRole('textbox', { name: 'Title' });
+    await expect(title).toBeFocused();
+    await page.keyboard.type('Reads');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.bio-group-node-label')).toHaveText('Reads');
+    const label = await boxOf(page.locator('.bio-group-node-label'));
+    await page.mouse.click(label.x + label.width + 30, label.y + 6);
+    await expect(page.locator('.react-flow__node-group')).toHaveClass(/selected/);
+    await expect(toolbar(page)).toHaveCount(1);
+    expect(await toolbar(page).getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('aria-label'))))
+      .toEqual(['Rename', 'Ungroup', 'Delete frame', 'More']);
+    await expect(toolbar(page).getByLabel('Change colour')).toHaveAttribute('type', 'color');
+    await expect(page.locator('[role="toolbar"]')).toHaveCount(1);
+  });
+
+  test('Align left gives three nodes one x and Distribute evens the gaps; the Align menu stays inside the canvas', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'loose');
+    await selectNodes(page, [ids.a, ids.b, ids.c, ids.d]);
+    await toolbar(page).getByRole('button', { name: 'Align' }).click();
+    const menu = page.getByRole('menu', { name: 'Align' });
+    await expect(menu).toBeVisible();
+    await expectInside(menu, page.locator('.workflow-canvas-host'));
+    await look(page, PKG, '2-four-nodes-align-menu');
+    await page.keyboard.press('Escape');
+
+    await selectNodes(page, [ids.a, ids.b, ids.c]);
+    await toolbar(page).getByRole('button', { name: 'Align' }).click();
+    await menu.getByRole('menuitem', { name: /^Align left/ }).click();
+    const xs = async (list: string[]) => Promise.all(list.map(async id => Math.round((await boxOf(node(page, id))).x)));
+    await expect.poll(async () => new Set(await xs([ids.a, ids.b, ids.c])).size).toBe(1);
+    await page.keyboard.press('Control+z');
+
+    await toolbar(page).getByRole('button', { name: 'Align' }).click();
+    await menu.getByRole('menuitem', { name: /^Distribute horizontally/ }).click();
+    await expect.poll(async () => {
+      const boxes = await Promise.all([ids.a, ids.b, ids.c].map(id => boxOf(node(page, id))));
+      boxes.sort((p, q) => p.x - q.x);
+      return Math.round(Math.abs((boxes[1].x - boxes[0].x - boxes[0].width) - (boxes[2].x - boxes[1].x - boxes[1].width)));
+    }).toBeLessThanOrEqual(1);
+  });
+});
+
+/** The editor's socket, so a test decides when each run event arrives. */
+function socketControl(editorHost: EditorHost) {
+  let socket: WebSocketRoute | null = null;
+  editorHost.beforeLoad(page => page.routeWebSocket(url => url.pathname.startsWith('/ws'), ws => { socket = ws; }));
+  return {
+    send(frames: Array<{ type: string; data: Record<string, unknown> }>) {
+      if (!socket) throw new Error('the editor has not opened its socket');
+      for (const frame of frames) socket.send(JSON.stringify(frame));
+    },
+  };
+}
+
+test.describe('mute, bypass and pin', () => {
+  test('Ctrl+B and Ctrl+M act on the selection; muted and bypassed look different and show no finished mark after a run', async ({ editorHost, page }) => {
+    const socket = socketControl(editorHost);
+    let workflowId: string | null = null;
+    editorHost.api({
+      '/runs': (request: Request) => {
+        if (request.method() !== 'POST') return {};
+        workflowId = (request.postDataJSON() as { workflow_id?: string | null }).workflow_id ?? null;
+        return { run_id: 'r-flags', status: 'queued', name: 'Chain', workflow_name: 'Chain' };
+      },
+    });
+    const ids = await openTemplate(editorHost, page, 'chain');
+
+    await selectNodes(page, [ids.up, ids.out]);
+    await page.keyboard.press('Control+b');
+    await expect(node(page, ids.up).locator('.bio-node')).toHaveClass(/bypassed/);
+    await expect(node(page, ids.out).locator('.bio-node')).toHaveClass(/bypassed/);
+    await selectNodes(page, [ids.out]);
+    await page.keyboard.press('Control+m');
+    await expect(node(page, ids.out).locator('.bio-node')).toHaveClass(/muted/);
+    await expect(node(page, ids.out).locator('.bio-node')).not.toHaveClass(/bypassed/);
+    await expect(node(page, ids.out).getByText('Muted', { exact: true })).toBeVisible();
+    await expect(node(page, ids.up).getByText('Bypassed', { exact: true })).toBeVisible();
+    const look1 = await node(page, ids.out).locator('.bio-node').evaluate(el => getComputedStyle(el).filter);
+    const look2 = await node(page, ids.up).locator('.bio-node').evaluate(el => [getComputedStyle(el).borderTopStyle, getComputedStyle(el).borderTopColor]);
+    expect(look1).toContain('grayscale');
+    expect(look2).toEqual(['dashed', 'rgb(139, 92, 246)']);
+    await clickEmpty(page);
+
+    editorHost.api({
+      '/runs/r-flags': () => ({ run_id: 'r-flags', workflow_id: workflowId, status: 'completed', execution_plan: [ids.src, ids.up, ids.out],
+        node_statuses: [
+          { node_id: ids.src, status: 'completed' }, { node_id: ids.up, status: 'bypassed' }, { node_id: ids.out, status: 'muted' },
+        ] }),
+    });
+    await page.locator('button.run-split-main').click();
+    await expect.poll(() => workflowId).not.toBeNull();
+    socket.send([
+      { type: 'queue_submit', data: { run_id: 'r-flags', status: 'pending' } },
+      { type: 'queue_start', data: { run_id: 'r-flags' } },
+      { type: 'node_start', data: { run_id: 'r-flags', node_id: ids.src, node_type: 'string_primitive', progress: '1/1' } },
+      { type: 'node_complete', data: { run_id: 'r-flags', node_id: ids.src, outputs: { value: 'hello' } } },
+      { type: 'node_bypass', data: { run_id: 'r-flags', node_id: ids.up, outputs: { result: 'hello' }, passed: { result: 'string' }, inactive_outputs: ['length', 'matched'] } },
+      { type: 'node_skip', data: { run_id: 'r-flags', node_id: ids.out, reason: 'muted' } },
+      { type: 'queue_finish', data: { run_id: 'r-flags', status: 'completed' } },
+    ]);
+    await expect(node(page, ids.src).getByRole('img', { name: 'Finished' })).toBeVisible();
+    for (const id of [ids.up, ids.out]) {
+      await expect(node(page, id).locator('.node-run-badge')).toHaveCount(0);
+      await expect(node(page, id).locator('.bio-node')).toHaveAttribute('data-status', '');
+    }
+    await look(page, PKG, '3-muted-bypassed-normal-after-run');
+  });
+
+  test('a pinned node cannot be dragged or resized and shows a lock', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await header(page, ids.other).click({ button: 'right', position: { x: 12, y: 10 } });
+    await contextMenu(page).getByRole('menuitemcheckbox', { name: /^Pin \(lock position\)/ }).click();
+    const lock = node(page, ids.other).getByRole('img', { name: /^Pinned/ });
+    await expect(lock).toBeVisible();
+    await expect(lock.locator('svg')).toHaveCount(1);
+
+    await clickNode(page, ids.other);
+    await expect(node(page, ids.other)).toHaveClass(/selected/);
+    await expect(node(page, ids.other).locator('.react-flow__resize-control')).toHaveCount(0);
+    const before = await boxOf(node(page, ids.other));
+    const from = await grip(page, ids.other);
+    await drag(page, from, { x: from.x + 200, y: from.y + 120 });
+    const after = await boxOf(node(page, ids.other));
+    expect([Math.round(after.x), Math.round(after.y)]).toEqual([Math.round(before.x), Math.round(before.y)]);
+    await expect(nodes(page)).toHaveCount(4);
+    await look(page, PKG, '4-pinned-node');
+
+    await page.keyboard.press('Delete');
+    await expect(page.getByText('Pinned nodes were kept').first()).toBeVisible();
+    await expect(node(page, ids.other)).toHaveCount(1);
+  });
+});
+
+test.describe('rename and groups', () => {
+  test('a double-click on a title or F2 edits it in place; Enter keeps the new title and Escape the old one', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await node(page, ids.up).locator('.bio-node-title').dblclick();
+    const field = node(page, ids.up).getByRole('textbox', { name: 'Title' });
+    await expect(field).toBeFocused();
+    expect(await field.evaluate(el => {
+      const input = el as HTMLInputElement;
+      return input.selectionStart === 0 && input.selectionEnd === input.value.length;
+    })).toBe(true);
+    await expectInside(field, header(page, ids.up));
+    await expectTextNotClipped(field);
+    await look(page, PKG, '5-title-being-edited');
+    await page.keyboard.type('Shout');
+    await page.keyboard.press('Enter');
+    await expect(node(page, ids.up).locator('.bio-node-title')).toHaveText('Shout');
+
+    await clickNode(page, ids.up);
+    await page.keyboard.press('F2');
+    await expect(field).toBeFocused();
+    await page.keyboard.type('Never kept');
+    await page.keyboard.press('Escape');
+    await expect(node(page, ids.up).locator('.bio-node-title')).toHaveText('Shout');
+    await expect(page.locator('.react-flow__node')).toHaveCount(4);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('Delete on a frame keeps its nodes; Delete frame and contents removes them; the label sits inside the frame', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await selectNodes(page, [ids.src, ids.up]);
+    await page.keyboard.press('Control+g');
+    await page.keyboard.press('Enter');
+    const frame = page.locator('.react-flow__node-group');
+    await expect(frame).toHaveCount(1);
+    await expectInside(page.locator('.bio-group-node-label'), frame);
+    for (const id of [ids.src, ids.up]) await expectInside(node(page, id), frame);
+    await clickEmpty(page);
+    await look(page, PKG, '6-group-frame');
+
+    const label = await boxOf(page.locator('.bio-group-node-label'));
+    await page.mouse.click(label.x + label.width + 30, label.y + 6);
+    await expect(toolbar(page).getByRole('button', { name: 'Delete frame' })).toBeVisible();
+    await page.keyboard.press('Delete');
+    await expect(frame).toHaveCount(0);
+    await expect(nodes(page)).toHaveCount(4);
+    await page.keyboard.press('Control+z');
+    await expect(frame).toHaveCount(1);
+
+    const back = await boxOf(page.locator('.bio-group-node-label'));
+    await page.mouse.click(back.x + back.width + 30, back.y + 6, { button: 'right' });
+    await contextMenu(page).getByRole('menuitem', { name: /^Delete frame and contents/ }).click();
+    await expect(frame).toHaveCount(0);
+    await expect(nodes(page)).toHaveCount(2);
+  });
+});
+
+test.describe('arrange, palette and snippets', () => {
+  test('Arrange packs 40 chains and 40 single nodes into a block and frames it, at a zoom above 0.2 in a 1440 x 900 window', async ({ editorHost, page }) => {
+    await openTemplate(editorHost, page, 'big');
+    // Arranged at each window size, as the block takes the shape of the canvas.
+    for (const size of VIEWPORTS) {
+      await page.setViewportSize(size);
+      await page.keyboard.press('Control+K');
+      const palette = page.getByRole('dialog', { name: 'Command palette' });
+      await palette.getByRole('textbox', { name: 'Search commands' }).fill('arrange nodes');
+      await palette.getByRole('option', { name: /^Arrange nodes/ }).first().click();
+      // The fit after the arrange animates; every node is in view at its end.
+      await page.waitForTimeout(1_000);
+      await expect(nodes(page)).toHaveCount(160);
+      const boxes = await nodes(page).evaluateAll(els => els.map(el => {
+        const node = el as HTMLElement;
+        const match = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec(node.style.transform);
+        return { x: Number(match?.[1]), y: Number(match?.[2]), width: node.offsetWidth, height: node.offsetHeight };
+      }));
+      const width = Math.max(...boxes.map(b => b.x + b.width)) - Math.min(...boxes.map(b => b.x));
+      const height = Math.max(...boxes.map(b => b.y + b.height)) - Math.min(...boxes.map(b => b.y));
+      expect(width / height).toBeGreaterThan(0.5);
+      expect(width / height).toBeLessThan(3);
+      for (const id of await nodes(page).evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''))) {
+        await expectInside(node(page, id), pane(page));
+      }
+      // A smaller window holds the same block at a smaller zoom.
+      if (size.width === 1440) expect(await zoomOf(page)).toBeGreaterThan(0.2);
+      await shoot(page, '7-160-nodes-after-arrange');
+    }
+  });
+
+  test('a locked view neither zooms nor pans; Fit says it is locked and offers Unlock', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    const camera = () => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
+    await page.keyboard.press('Control+K');
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await palette.getByRole('textbox', { name: 'Search commands' }).fill('viewport lock');
+    await palette.getByRole('option', { name: /^Toggle viewport lock/ }).first().click();
+    const before = await camera();
+
+    const at = await spot(page, 0.5, 0.85);
+    await page.mouse.move(at.x, at.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -400);
+    await page.keyboard.up('Control');
+    await page.mouse.wheel(0, 300);
+    await drag(page, at, { x: at.x + 150, y: at.y - 80 });
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(at.x - 120, at.y - 60, { steps: 6 });
+    await page.mouse.up({ button: 'middle' });
+    // React Flow pans on its own while a node or a selection box is held at
+    // the canvas edge; a locked view stays put.
+    const hold = () => page.waitForTimeout(500);
+    const edge = await spot(page, 0.995, 0.5);
+    await drag(page, await grip(page, ids.out), edge, hold);
+    await drag(page, at, await spot(page, 0.5, 0.995), hold);
+    await page.waitForTimeout(300);
+    expect(await camera()).toBe(before);
+
+    await page.keyboard.press('Shift+1');
+    const toast = page.locator('.island > .island-peek');
+    await expect(toast.locator('.island-peek-title')).toContainText('The view is locked');
+    expect(await camera()).toBe(before);
+    await toast.getByRole('button', { name: 'Unlock' }).click();
+    await page.keyboard.press('Shift+1');
+    await expect.poll(camera).not.toBe(before);
+  });
+
+  test('the palette lists the editing commands and the saved snippets; Insert snippet is a searchable list', async ({ editorHost, page, context }) => {
+    await context.addInitScript(() => {
+      localStorage.setItem('bionodulo.workflowSnippets', JSON.stringify([{
+        id: 'snippet_qc', name: 'Upper-case QC', createdAt: 1, nodes: [
+          { id: 'q1', type: 'string_primitive', position: [0, 0], params: { value: 'qc' } },
+          { id: 'q2', type: 'debug', position: [360, 0], params: {} },
+        ],
+        edges: [{ id: 'q', from: { node: 'q1', output: 'value' }, to: { node: 'q2', input: 'value' } }],
+      }]));
+    });
+    await openTemplate(editorHost, page, 'chain');
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const search = palette.getByRole('textbox', { name: 'Search commands' });
+    await page.keyboard.press('Control+K');
+    for (const [query, title] of [
+      ['select all', 'Select all'], ['copy', 'Copy'], ['paste', 'Paste'], ['duplicate', 'Duplicate'],
+      ['align left', 'Align left'], ['distribute', 'Distribute horizontally'], ['upper-case', 'Upper-case QC'],
+    ]) {
+      await search.fill(query);
+      await expect(palette.locator('.bn-ui-command-label', { hasText: new RegExp(`^${title}$`) }).first()).toBeVisible();
+    }
+    await search.fill('insert snippet');
+    await palette.getByRole('option', { name: /^Insert snippet/ }).first().click();
+    const snippets = palette.getByRole('textbox', { name: 'Search commands' });
+    await expect(snippets).toHaveAttribute('placeholder', 'Search snippets...');
+    await expect(palette.getByRole('option')).toHaveCount(1);
+    await snippets.fill('qc');
+    await page.keyboard.press('Enter');
+    await expect(palette).toHaveCount(0);
+    await expect(nodes(page)).toHaveCount(6);
+    await expect(edges(page)).toHaveCount(3);
+    await expect(selected(page)).toHaveCount(2);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+});

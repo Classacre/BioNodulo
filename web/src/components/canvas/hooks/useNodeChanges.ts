@@ -1,13 +1,19 @@
 // The node changes React Flow reports back: a drag (with alignment helper
 // lines) and an arrow-key nudge each end in one history step that folds the
-// live positions back into the workflow.
+// live positions back into the workflow. A drag that starts with Alt held
+// leaves a copy of what it drags behind, in the same step; a node dropped
+// mostly outside its group frame leaves the frame, and a frame grows to hold
+// the nodes dropped in it.
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
   applyNodeChanges, useReactFlow, useStoreApi, type Node as RFNode, type NodeChange, type NodePositionChange,
 } from '@xyflow/react';
 import { cachePanelPositions } from '../../../state/subgraphNav';
+import type { WorkflowNode } from '../../../types';
 import { IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, viewPrefix } from '../../../utils/subgraphView';
+import { defaultNodeSize, instantiate, serializeSelection, type Instantiated } from '../clipboard';
 import { getHelperLines } from '../helperLineCalc';
+import { settleFrames } from '../model/groups';
 import type { SubgraphView } from './useSubgraphView';
 
 // An arrow-key nudge moves a node 5 px per press; a burst of presses is saved
@@ -26,8 +32,8 @@ interface NodeChangesInput {
   setRfNodes: Dispatch<SetStateAction<RFNode[]>>;
   /** Set while React Flow owns the positions; the reconcile waits for the drop. */
   isDraggingRef: RefObject<boolean>;
-  /** A drag ended without moving anything, so it committed nothing. */
-  onDragEndUnmoved: () => void;
+  /** A drag ended without moving anything, so it committed nothing; `shownCopies` when an Alt-drag showed copies that go again. */
+  onDragEndUnmoved: (shownCopies: boolean) => void;
   onPushHistory: () => void;
 }
 
@@ -36,7 +42,10 @@ export function useNodeChanges({
 }: NodeChangesInput) {
   const rf = useReactFlow();
   const store = useStoreApi();
-  const { refs, emitNodes } = view;
+  const { refs, emitView } = view;
+  // The copy an Alt-drag leaves behind: shown from the start of the drag,
+  // saved with the drop.
+  const copyRef = useRef<Instantiated | null>(null);
 
   // Fold React Flow's live positions (after a drag or an arrow-key nudge) back
   // into the workflow as one history step. React Flow reports a grouped
@@ -57,7 +66,7 @@ export function useNodeChanges({
         ...(outputsPanel ? { outputs: [Math.round(outputsPanel.position.x), Math.round(outputsPanel.position.y)] as [number, number] } : {}),
       });
     }
-    let moved = false;
+    const moved = new Set<string>();
     const updated = refs.nodes.current.map(wn => {
       const rfn = rfById.get(wn.id);
       if (!rfn) return wn;
@@ -69,14 +78,22 @@ export function useNodeChanges({
         ay += parent.position.y;
       }
       if (wn.position[0] === ax && wn.position[1] === ay) return wn;
-      moved = true;
+      moved.add(wn.id);
       return { ...wn, position: [ax, ay] as [number, number] };
     });
-    if (!moved) return false;
-    emitNodes(updated);
+    const copy = copyRef.current;
+    copyRef.current = null;
+    if (!moved.size) return false;
+    const sizeOf = (node: WorkflowNode) => {
+      const measured = rfById.get(node.id)?.measured;
+      return measured?.width && measured.height ? { width: measured.width, height: measured.height } : defaultNodeSize(node);
+    };
+    const settled = settleFrames(updated, moved, sizeOf);
+    if (copy) emitView([...settled, ...copy.nodes], [...refs.edges.current, ...copy.edges]);
+    else emitView(settled, refs.edges.current);
     onPushHistory();
     return true;
-  }, [rf, refs, emitNodes, onPushHistory, workflowId]);
+  }, [rf, refs, emitView, onPushHistory, workflowId]);
   const commitLivePositionsRef = useRef(commitLivePositions);
   commitLivePositionsRef.current = commitLivePositions;
 
@@ -128,17 +145,55 @@ export function useNodeChanges({
     setRfNodes(prev => applyNodeChanges(changes, prev));
   }, [snapToGrid, store, cancelNudgeCommit, isDraggingRef, setRfNodes]);
 
-  const onNodeDragStart = useCallback(() => {
+  // Alt held as a drag starts: copies of the dragged nodes (and of the links
+  // between them) take their place, and the originals go on moving.
+  const leaveCopy = useCallback((dragged: readonly RFNode[]) => {
+    const prefix = viewPrefix(refs.path.current);
+    const payload = serializeSelection(refs.nodes.current, refs.edges.current, dragged.map(node => node.id), { prefix });
+    if (!payload) return;
+    const copy = instantiate(payload, { x: payload.bbox.x, y: payload.bbox.y }, { prefix });
+    copyRef.current = copy;
+    const shown = new Map(rf.getNodes().map(node => [node.id, node]));
+    const byId = new Map(copy.nodes.map(node => [node.id, node]));
+    const copies: RFNode[] = [];
+    for (const [sourceId, copyId] of copy.idMap) {
+      const original = shown.get(`${prefix}${sourceId}`);
+      const node = byId.get(copyId);
+      if (!original || !node) continue;
+      const frame = node.parentId ? byId.get(node.parentId) : undefined;
+      const { parentId: _parentId, ...look } = original;
+      copies.push({
+        ...look,
+        id: copyId,
+        selected: false,
+        dragging: false,
+        position: frame
+          ? { x: node.position[0] - frame.position[0], y: node.position[1] - frame.position[1] }
+          : { x: node.position[0], y: node.position[1] },
+        ...(frame ? { parentId: frame.id } : {}),
+      });
+    }
+    // A frame comes before the nodes in it.
+    setRfNodes(ns => [...copies.filter(node => node.type === 'group'), ...ns, ...copies.filter(node => node.type !== 'group')]);
+  }, [rf, refs, setRfNodes]);
+
+  // Whether nodes are being dragged, for what hides during a drag.
+  const [dragging, setDragging] = useState(false);
+  const onNodeDragStart = useCallback((event: MouseEvent | TouchEvent, _node: RFNode, dragged: RFNode[]) => {
     // The drag stop commits every live position, a pending nudge included.
     cancelNudgeCommit();
     isDraggingRef.current = true;
-  }, [cancelNudgeCommit, isDraggingRef]);
+    setDragging(true);
+    if (event.altKey) leaveCopy(dragged);
+  }, [cancelNudgeCommit, isDraggingRef, leaveCopy]);
 
   const onNodeDragStop = useCallback(() => {
     isDraggingRef.current = false;
+    setDragging(false);
     setHelperLines({});
-    if (!commitLivePositions()) onDragEndUnmoved();
+    const shownCopies = copyRef.current !== null;
+    if (!commitLivePositions()) onDragEndUnmoved(shownCopies);
   }, [commitLivePositions, isDraggingRef, onDragEndUnmoved]);
 
-  return { helperLines, onNodesChange, onNodeDragStart, onNodeDragStop };
+  return { helperLines, dragging, onNodesChange, onNodeDragStart, onNodeDragStop };
 }

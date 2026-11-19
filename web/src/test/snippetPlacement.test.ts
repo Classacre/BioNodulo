@@ -1,6 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fitViewport, getViewportForBounds, type Viewport } from '@xyflow/system';
-import { findSnippetPlacement, placementBounds, placementOverlaps, snippetNodeSize, snippetRevealOptions, type PlacementRect } from '../utils/snippetPlacement';
+import { describe, expect, it } from 'vitest';
+import { findSnippetPlacement, placementBounds, placementOverlaps, snippetNodeSize, type PlacementRect } from '../utils/snippetPlacement';
 import type { NodeMetadata, WorkflowNode } from '../types';
 
 const visible = { x: -600, y: -300, width: 1500, height: 1000 };
@@ -60,64 +59,6 @@ describe('collision-aware snippet placement', () => {
     const position = findSnippetPlacement(existing, bounds, visible);
     expect(existing.some(rect => placementOverlaps(at(position, bounds), rect))).toBe(false);
     expect(placementBounds([])).toEqual({ x: 0, y: 0, width: 0, height: 0 });
-  });
-});
-
-describe('installed XYFlow overlay-aware insertion reveal', () => {
-  it('fits only inserted IDs into side/console padding even below the normal minimum zoom', async () => {
-    const bounds = { x: 1000, y: 800, width: 20000, height: 5000 };
-    const area = { width: 1200, height: 900, leftInset: 400, rightInset: 200, bottomInset: 450 };
-    const options = snippetRevealOptions(area, ['new']);
-    const node = (id: string, rect: PlacementRect) => {
-      const userNode = { id, position: { x: rect.x, y: rect.y }, data: {} };
-      return { ...userNode, measured: { width: rect.width, height: rect.height },
-        internals: { positionAbsolute: userNode.position, z: 0, userNode } };
-    };
-    const nodes = new Map([['new', node('new', bounds)], ['existing', node('existing', {
-      x: -1000000, y: -1000000, width: 220, height: 300,
-    })]]);
-    const setViewport = vi.fn(async (view: Viewport) => ({ x: view.x, y: view.y, k: view.zoom }));
-    type PanZoom = Parameters<typeof fitViewport>[0]['panZoom'];
-    await fitViewport({ nodes, width: area.width, height: area.height, minZoom: 0.1, maxZoom: 2,
-      panZoom: { setViewport } as unknown as PanZoom }, options);
-    expect(setViewport).toHaveBeenCalledOnce();
-    const view = setViewport.mock.calls[0][0];
-    expect(view).toEqual(getViewportForBounds(bounds, area.width, area.height, options.minZoom!, 2, options.padding!));
-    expect(view.zoom).toBeGreaterThan(0);
-    expect(view.zoom).toBeLessThan(0.1);
-    expect(bounds.x * view.zoom + view.x).toBeGreaterThanOrEqual(424 - 0.0001);
-    expect((bounds.x + bounds.width) * view.zoom + view.x).toBeLessThanOrEqual(976 + 0.0001);
-    expect(bounds.y * view.zoom + view.y).toBeGreaterThanOrEqual(24 - 0.0001);
-    expect((bounds.y + bounds.height) * view.zoom + view.y).toBeLessThanOrEqual(426 + 0.0001);
-  });
-
-  it('keeps a one-pixel drawable region finite with at most native subpixel quantization', () => {
-    const area = { width: 390, height: 644, leftInset: 389, rightInset: 0, bottomInset: 643 };
-    const bounds = { x: -390, y: -700, width: 20000, height: 5000 };
-    const options = snippetRevealOptions(area, ['new']);
-    const view = getViewportForBounds(bounds, area.width, area.height, options.minZoom!, 2, options.padding!);
-    expect(Object.values(view).every(Number.isFinite)).toBe(true);
-    expect(view.zoom).toBeGreaterThan(0);
-    // Installed getViewportForBounds floors requested pixel padding and the
-    // applied bounds in calculateAppliedPaddings. With only one pixel free,
-    // asymmetric correction can shift a fractional pixel (currently 0.5px).
-    // This is a finite-fit guard, not a readability/strict visibility claim.
-    // The normal live-layout case below retains strict containment bounds.
-    expect(bounds.x * view.zoom + view.x).toBeGreaterThanOrEqual(389 - 1);
-    expect((bounds.x + bounds.width) * view.zoom + view.x).toBeLessThanOrEqual(390 + 1);
-    expect(bounds.y * view.zoom + view.y).toBeGreaterThanOrEqual(-1);
-    expect((bounds.y + bounds.height) * view.zoom + view.y).toBeLessThanOrEqual(1 + 1);
-  });
-
-  it('contains the audit group within the exact live Workspace and Console geometry', () => {
-    const area = { width: 1224, height: 644, leftInset: 372, rightInset: 0, bottomInset: 280 };
-    const bounds = { x: 700, y: 40, width: 1050, height: 400 };
-    const options = snippetRevealOptions(area, ['new']);
-    const view = getViewportForBounds(bounds, area.width, area.height, options.minZoom!, 2, options.padding!);
-    expect(bounds.x * view.zoom + view.x).toBeGreaterThanOrEqual(396 - 0.0001);
-    expect((bounds.x + bounds.width) * view.zoom + view.x).toBeLessThanOrEqual(1200 + 0.0001);
-    expect(bounds.y * view.zoom + view.y).toBeGreaterThanOrEqual(24 - 0.0001);
-    expect((bounds.y + bounds.height) * view.zoom + view.y).toBeLessThanOrEqual(340 + 0.0001);
   });
 });
 

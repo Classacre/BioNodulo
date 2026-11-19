@@ -92,8 +92,9 @@ describe('subgraph drill-down (canvas)', () => {
     expect(screen.getByText('in__innerX__data')).toBeInTheDocument();
     expect(screen.getByText('out__innerY__result')).toBeInTheDocument();
 
-    // Double-click the subgraph node body to enter it.
-    fireEvent.doubleClick(subNode);
+    // Double-click the subgraph node body to enter it (a double-click on the
+    // title renames it instead).
+    fireEvent.doubleClick(subNode.closest('.bio-node')!);
 
     // Breadcrumb shows the path; IO panels and inner nodes render.
     await screen.findByText('Root Workflow');

@@ -1,8 +1,8 @@
 // Snippet library: a flat copy of one or more nodes + their interconnecting
 // edges captured under a name. Unlike a subgraph (which collapses a selection
 // into one composite node), a snippet stamps the original nodes back onto the
-// canvas with fresh ids — useful for "I want this exact 4-node QC
-// sub-pipeline somewhere else in the workflow."
+// canvas with fresh ids (through the canvas clipboard's paste) — useful for
+// "I want this exact 4-node QC sub-pipeline somewhere else in the workflow."
 
 import type { WorkflowNode, WorkflowEdge } from '../types';
 import { browserStorageKey, LOCAL_BROWSER_STORAGE_SCOPE, type BrowserStorageScope } from '../utils/browserStorageScope';
@@ -71,46 +71,4 @@ export function saveWorkflowSnippet(snippet: Omit<WorkflowSnippet, 'id' | 'creat
 export function deleteWorkflowSnippet(id: string, scope = LOCAL_BROWSER_STORAGE_SCOPE): void {
   const existing = readStorage(scope);
   writeStorage(existing.filter(entry => entry.id !== id), scope);
-}
-
-/**
- * Instantiate a snippet at the given world position. Returns the new nodes +
- * edges with fresh ids so caller can append them to its workflow state.
- */
-export function instantiateSnippet(snippet: WorkflowSnippet, atWorld: { x: number; y: number }):
-  { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
-  // Re-id every node and remap edge endpoints so dropping the same snippet
-  // multiple times doesn't collide. Anchor the paste at `atWorld` by shifting
-  // every node by the same delta from the snippet's bounding-box origin.
-  let minX = Infinity;
-  let minY = Infinity;
-  for (const node of snippet.nodes) {
-    minX = Math.min(minX, node.position[0]);
-    minY = Math.min(minY, node.position[1]);
-  }
-  if (!Number.isFinite(minX)) { minX = 0; minY = 0; }
-  const dx = atWorld.x - minX;
-  const dy = atWorld.y - minY;
-
-  const idMap = new Map<string, string>();
-  for (const node of snippet.nodes) {
-    idMap.set(node.id, `${node.type}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
-  }
-
-  const nodes: WorkflowNode[] = snippet.nodes.map(node => ({
-    ...node,
-    id: idMap.get(node.id)!,
-    position: [node.position[0] + dx, node.position[1] + dy] as [number, number],
-  }));
-
-  const edges: WorkflowEdge[] = snippet.edges
-    .filter(edge => idMap.has(edge.from.node) && idMap.has(edge.to.node))
-    .map(edge => ({
-      ...edge,
-      id: `e_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      from: { ...edge.from, node: idMap.get(edge.from.node)! },
-      to: { ...edge.to, node: idMap.get(edge.to.node)! },
-    }));
-
-  return { nodes, edges };
 }

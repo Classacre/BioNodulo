@@ -107,7 +107,8 @@ test('restores nested imported references and retries failed metadata visibly', 
           input_ports: [], output_ports: [] } }], edges: [], groups: [], outputs: {} }],
   })), nodeId);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator('.bio-node[data-node-id="host"]').dblclick();
+  // A double-click on the title renames a node; one beside it enters a subgraph.
+  await page.locator('.bio-node[data-node-id="host"] .bio-node-subgraph-chip').dblclick();
   const nested = page.locator('.bio-node[data-node-id="host.ref"]');
   await expect(nested).toContainText('Reference only');
   await nested.click();

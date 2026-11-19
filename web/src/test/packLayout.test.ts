@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { arrangeNodes } from '../components/canvas/model/layout';
+import type { WorkflowEdge, WorkflowNode } from '../types';
+import { packLayout } from '../utils/packLayout';
+
+// The session's 160-node graph: 40 chains of three nodes and 40 single nodes.
+function sessionGraph() {
+  const items: { id: string; width: number; height: number }[] = [];
+  const edges: { from: string; to: string }[] = [];
+  for (let chain = 0; chain < 40; chain += 1) {
+    items.push({ id: `s_${chain}`, width: 220, height: 130 }, { id: `d1_${chain}`, width: 220, height: 90 }, { id: `d2_${chain}`, width: 220, height: 90 });
+    edges.push({ from: `s_${chain}`, to: `d1_${chain}` }, { from: `d1_${chain}`, to: `d2_${chain}` });
+  }
+  for (let single = 0; single < 40; single += 1) items.push({ id: `m_${single}`, width: 220, height: 160 });
+  return { items, edges };
+}
+
+function bounds(positions: Map<string, { x: number; y: number }>, items: { id: string; width: number; height: number }[]) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const item of items) {
+    const p = positions.get(item.id)!;
+    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x + item.width); maxY = Math.max(maxY, p.y + item.height);
+  }
+  return { width: maxX - minX, height: maxY - minY };
+}
+
+function overlaps(positions: Map<string, { x: number; y: number }>, items: { id: string; width: number; height: number }[]): boolean {
+  return items.some((a, i) => items.slice(i + 1).some(b => {
+    const pa = positions.get(a.id)!; const pb = positions.get(b.id)!;
+    return pa.x < pb.x + b.width && pb.x < pa.x + a.width && pa.y < pb.y + b.height && pb.y < pa.y + a.height;
+  }));
+}
+
+describe('packed arrange', () => {
+  it('lays 40 three-node chains and 40 single nodes out as a block, not a strip', () => {
+    const { items, edges } = sessionGraph();
+    for (const aspect of [16 / 9, 1440 / 900, 1024 / 700, 1]) {
+      const positions = packLayout(items, edges, { aspect });
+      const box = bounds(positions, items);
+      expect(positions.size).toBe(160);
+      expect(box.width / box.height, `aspect ${aspect}`).toBeGreaterThan(0.5);
+      expect(box.width / box.height, `aspect ${aspect}`).toBeLessThan(3);
+      expect(overlaps(positions, items)).toBe(false);
+    }
+  });
+
+  it('keeps each chain in one row, left to right, and puts the single nodes after the chains', () => {
+    const { items, edges } = sessionGraph();
+    const positions = packLayout(items, edges, { aspect: 16 / 10 });
+    for (let chain = 0; chain < 40; chain += 1) {
+      const [s, d1, d2] = [`s_${chain}`, `d1_${chain}`, `d2_${chain}`].map(id => positions.get(id)!);
+      expect(s.x).toBeLessThan(d1.x);
+      expect(d1.x).toBeLessThan(d2.x);
+    }
+    const lowestChain = Math.max(...items.filter(item => !item.id.startsWith('m_')).map(item => positions.get(item.id)!.y + item.height));
+    const highestSingle = Math.min(...items.filter(item => item.id.startsWith('m_')).map(item => positions.get(item.id)!.y));
+    expect(highestSingle).toBeGreaterThan(lowestChain);
+  });
+
+  it('places a lone node at the origin and returns nothing for nothing', () => {
+    expect(packLayout([{ id: 'a', width: 100, height: 50 }], [])).toEqual(new Map([['a', { x: 0, y: 0 }]]));
+    expect(packLayout([], []).size).toBe(0);
+  });
+
+  it('arranges the top-level nodes where they started, leaving frames, their nodes and pinned nodes in place', () => {
+    const node = (id: string, x: number, y: number, extra: Partial<WorkflowNode> = {}): WorkflowNode => ({
+      id, type: 'trim', position: [x, y], params: {}, ...extra,
+    });
+    const nodes = [
+      node('a', 500, 300), node('b', 900, 700), node('c', 2000, 50),
+      node('pinned', 40, 40, { ui: { pinned: true } }),
+      { id: 'g', type: 'group', position: [0, 900], params: {} } as WorkflowNode,
+      node('child', 30, 950, { parentId: 'g' }),
+    ];
+    const edges: WorkflowEdge[] = [{ id: 'e', from: { node: 'a', output: 'o' }, to: { node: 'b', input: 'i' } }];
+    const arranged = arrangeNodes(nodes, edges, () => ({ width: 200, height: 100 }), 1.6);
+    const at = (id: string) => arranged.find(n => n.id === id)!.position;
+
+    expect(Math.min(at('a')[0], at('c')[0])).toBe(500);
+    expect(Math.min(at('a')[1], at('c')[1])).toBe(50);
+    expect(at('a')[1]).toBe(at('b')[1]);
+    expect(at('a')[0]).toBeLessThan(at('b')[0]);
+    for (const id of ['pinned', 'g', 'child']) expect(at(id)).toEqual(nodes.find(n => n.id === id)!.position);
+  });
+});

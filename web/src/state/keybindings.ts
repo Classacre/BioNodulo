@@ -170,10 +170,20 @@ export function formatKeybinding(binding: string): string {
 }
 
 // With Shift held, `event.key` reports the shifted character ('?' for the '/'
-// key on US layouts), so a binding written as 'Ctrl+Shift+/' could never match.
-// For punctuation keys the physical key (`event.code`) names the character the
-// binding means.
+// key on US layouts, '!' for '1'), so a binding written as 'Ctrl+Shift+/' or
+// 'Shift+1' could never match. For punctuation and digit keys the physical key
+// (`event.code`) names the character the binding means.
 const PUNCTUATION_CODES: Record<string, string> = {
+  Digit0: '0',
+  Digit1: '1',
+  Digit2: '2',
+  Digit3: '3',
+  Digit4: '4',
+  Digit5: '5',
+  Digit6: '6',
+  Digit7: '7',
+  Digit8: '8',
+  Digit9: '9',
   Slash: '/',
   Backslash: '\\',
   Period: '.',
@@ -201,10 +211,17 @@ function isModifierKey(key: string): boolean {
   return key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta';
 }
 
+// With Option held, macOS types another character for a letter ('ç' for C), so
+// an Alt+letter binding names the physical letter key there.
+function optionLetter(event: KeyboardEvent | ReactKeyboardEvent): string | undefined {
+  if (!event.altKey || /^[a-z0-9]$/i.test(event.key)) return undefined;
+  return /^Key([A-Z])$/.exec(event.code)?.[1];
+}
+
 export function eventToKeybinding(event: KeyboardEvent | ReactKeyboardEvent): string | null {
   const key = event.key;
   if (isModifierKey(key)) return null;
-  const physical = event.shiftKey ? PUNCTUATION_CODES[event.code] : undefined;
+  const physical = (event.shiftKey ? PUNCTUATION_CODES[event.code] : undefined) ?? optionLetter(event);
   return bindingFromParts(event, physical ?? key);
 }
 

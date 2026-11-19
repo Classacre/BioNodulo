@@ -12,6 +12,7 @@ import {
 } from '../../../utils/nodeLayout';
 import { resolveNodeOutputs } from '../../../utils/nodeOutputs';
 import { IO_INPUTS_TYPE, getSubgraphPorts } from '../../../utils/subgraphView';
+import { isFlagOn } from './nodeFlags';
 
 /** The `${nodeId}:${port}` keys of every input and output that has an edge. */
 export interface ConnectedPorts {
@@ -146,8 +147,8 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
     promotedInputs,
     meta,
     color: wn.ui?.color || nodeColor(meta),
-    muted: wn.ui?.muted ?? false,
-    bypassed: wn.ui?.bypassed ?? false,
+    muted: isFlagOn(wn, 'muted'),
+    bypassed: isFlagOn(wn, 'bypassed'),
     collapsed,
     pinned: wn.ui?.pinned || false,
     shape: wn.ui?.shape || (isNote ? 'card' : (options.defaultShape as GraphNode['shape'])),
