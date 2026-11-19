@@ -49,8 +49,8 @@ export interface CanvasSettings {
   panOnScroll: boolean;
   /** "Lock viewport": no pan or zoom by mouse, wheel, touch or key. */
   viewportLocked: boolean;
-  /** Every widget parameter shows an input dot; per-node "Add input" toggles layer on top. */
-  allParamInputs: boolean;
+  /** Every link is hidden (the Toggle links command). */
+  linksHidden: boolean;
   colorMode: 'light' | 'dark';
   /** Background pattern, or null when the grid is off. */
   background: BackgroundVariant | null;
@@ -79,7 +79,7 @@ export function useCanvasSettings(): CanvasSettings {
   const [panOnScroll] = useSetting('bionodulo.canvas.panOnScroll');
   const [viewportLocked] = useSetting('bionodulo.viewportLocked');
   const [rawNodeFontSize] = useSetting('bionodulo.canvas.nodeFontSize');
-  const [allParamInputs] = useSetting('bionodulo.canvas.allParamInputs');
+  const [linksHidden] = useSetting('bionodulo.linksHidden');
   const { colorMode, pattern } = useCanvasChrome();
 
   const gridSize = clamp(rawGridSize, 4, 200);
@@ -115,7 +115,7 @@ export function useCanvasSettings(): CanvasSettings {
       : ConnectionLineType.Bezier,
     panOnScroll,
     viewportLocked,
-    allParamInputs,
+    linksHidden,
     colorMode,
     background: showGrid && effectivePattern !== 'none' ? variant : null,
     hostStyle,

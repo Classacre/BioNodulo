@@ -2,7 +2,7 @@
 // data type of every handle a link can attach to. Both come out of one pass over
 // the node's metadata, so the ports a node shows and the types the link checks
 // and edge colours use cannot disagree.
-import type { NodeMetadata, ObjectInfo, WorkflowNode } from '../../../types';
+import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
 import type { GraphNode } from '../canvasModel';
 import { connectedImplicitPorts } from '../../../utils/canvasImplicitPorts';
 import { nodeColor } from '../../../utils/nodeColor';
@@ -34,17 +34,15 @@ export interface NodeModel {
 export interface GraphNodeOptions {
   objectInfo: ObjectInfo;
   defaultShape: string;
-  /** Every widget parameter shows an input dot (the "all parameter inputs" setting). */
-  allParamInputs: boolean;
   /** Title of a node that has neither a title nor a known type. */
   fallbackTitle: string;
 }
 
 export const NO_PORTS: PortTypes = { inputs: new Map(), outputs: new Map() };
 
-// Stable empty array so nodes with no promoted params keep a value-stable
-// `promotedInputs` (a fresh `[]` each build would defeat the BioNode memo).
-const EMPTY_PROMOTED: string[] = [];
+// Stable empty array so nodes with no linked parameter keep a value-stable
+// `linkedParams` (a fresh `[]` each build would defeat the BioNode memo).
+const NONE_LINKED: string[] = [];
 
 /** The catalogue entry of a node, else the metadata saved with it. */
 export function nodeMeta(wn: WorkflowNode, objectInfo: ObjectInfo): NodeMetadata | null {
@@ -91,22 +89,18 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
   const subgraphInputs = isSubgraph ? getSubgraphPorts(wn, 'input_ports') : null;
   const subgraphOutputs = isSubgraph ? getSubgraphPorts(wn, 'output_ports') : null;
 
-  // A saved/imported edge is authoritative even when its scalar input has no
-  // editor-only promotion flag (for example an AI-created String -> Write File).
-  // Derive its handle without mutating the workflow's persisted UI preferences.
-  const promotableInputs = Object.entries({ ...visibleInputs.required, ...visibleInputs.optional })
-    .filter(([, spec]) => isInteractiveWidgetSpec(spec))
+  // Every parameter drawn as a field has a connection point, so a link into
+  // one needs nothing stored on the node; `ui.promotedInputs`, which older
+  // editors wrote to show those points, is ignored. A linked parameter shows
+  // "linked" instead of its field.
+  const linked = visibleEntries
+    .filter(([key, spec]) => (isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec))
+      && connectedIn.has(`${wn.id}:${key}`))
     .map(([key]) => key);
-  const connectedWidgetInputs = promotableInputs.filter(key => connectedIn.has(`${wn.id}:${key}`));
-  const storedPromotedInputs = wn.ui?.promotedInputs ?? EMPTY_PROMOTED;
-  const promotedInputs = options.allParamInputs
-    ? promotableInputs
-    : connectedWidgetInputs.length
-      ? [...new Set([...storedPromotedInputs, ...connectedWidgetInputs])]
-      : storedPromotedInputs;
+  const linkedParams = linked.length ? linked : NONE_LINKED;
 
-  // Every handle a link may attach to. Parameters are included: a promoted
-  // widget's input dot is a handle named after the parameter.
+  // Every handle a link may attach to. Parameters are included: a
+  // parameter's connection point is a handle named after the parameter.
   const inputTypes = new Map<string, string>();
   const outputTypes = new Map<string, string>();
   if (meta) {
@@ -117,6 +111,8 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
   for (const port of subgraphInputs ?? []) inputTypes.set(port.name, port.type);
   for (const port of subgraphOutputs ?? []) outputTypes.set(port.name, port.type);
   if (isSubgraph) for (const port of implicitPorts.outputs) outputTypes.set(port.name, port.type);
+  // A reroute takes any link; its output type follows what it is fed (followReroutes).
+  if (isReroute) inputTypes.set('input', 'ANY');
 
   const graph: GraphNode = {
     id: wn.id,
@@ -141,10 +137,9 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
       connected: connectedOut.has(`${wn.id}:${output.name}`),
     })) : [],
     params,
-    headerInputs: implicitPorts.inputs.filter(port => !(collapsed && promotedInputs.includes(port.name))
-      && !visibleInputs.required[port.name] && !visibleInputs.optional[port.name]),
+    headerInputs: implicitPorts.inputs.filter(port => !visibleInputs.required[port.name] && !visibleInputs.optional[port.name]),
     headerOutputs: implicitPorts.outputs.filter(port => !subgraphOutputs?.some(output => output.name === port.name)),
-    promotedInputs,
+    linkedParams,
     meta,
     color: wn.ui?.color || nodeColor(meta),
     muted: isFlagOn(wn, 'muted'),
@@ -157,4 +152,30 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
     isSubgraph,
   };
   return { graph, ports: { inputs: inputTypes, outputs: outputTypes } };
+}
+
+/**
+ * A reroute passes on what it is fed, so its output has the type of the link
+ * into it, followed through chains of reroutes: a link keeps its colour across
+ * them. `outTypes` (`${nodeId}:${output}` to type) is updated in place.
+ */
+export function followReroutes(
+  outTypes: Map<string, string>,
+  edges: readonly WorkflowEdge[],
+  reroutes: ReadonlySet<string>,
+): void {
+  const feeds = edges.filter(edge => reroutes.has(edge.to.node) && outTypes.has(`${edge.to.node}:output`));
+  // Each pass carries a type one reroute further down a chain.
+  for (let pass = 0; pass <= reroutes.size; pass += 1) {
+    let changed = false;
+    for (const edge of feeds) {
+      const type = outTypes.get(`${edge.from.node}:${edge.from.output}`);
+      const key = `${edge.to.node}:output`;
+      if (type && outTypes.get(key) !== type) {
+        outTypes.set(key, type);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+  }
 }

@@ -1,17 +1,21 @@
 // Making, checking and moving links. Inside a subgraph, a link that touches a
 // boundary panel edits the host node's ports instead of adding an edge. A link
 // let go of on a node's body goes to the first free port of that node that
-// fits it; one let go of in empty canvas opens Quick Add for it.
+// fits it; one let go of in empty canvas opens Quick Add for it. A link that
+// is refused, on a port or on a node's body, says why (connectionRules), and
+// a link that takes over an input says which link it replaced, with Undo.
 import { useCallback, useMemo, useRef } from 'react';
 import type { Connection, FinalConnectionState, Edge as RFEdge } from '@xyflow/react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { choosePort, portsOfNode, type PortDirection } from '../../../features/canvasInput/connectNewNode';
 import { isEmptyCanvasTarget, openQuickAdd } from '../../../features/canvasInput/quickAdd';
-import { toast } from '../../../state/notifications';
+import { dismissNotification, toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowEdge } from '../../../types';
 import { ADD_PORT_HANDLE, IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, isIOPanelNode, isIOPanelNodeId, viewPrefix, wirePort } from '../../../utils/subgraphView';
 import type { FlowPoint } from '../canvasModel';
-import { adjacencyOf, connectionTypeWarning, wouldCreateCycle } from '../model/connections';
+import { REFUSAL_TOAST_ID, explainRefusal, type LinkAttempt, type LinkGraph, type Refusal } from '../connectionRules';
+import { adjacencyOf, connectionTypeWarning } from '../model/connections';
 import { nodeMeta } from '../model/toGraphNode';
 import type { SubgraphView } from './useSubgraphView';
 
@@ -24,6 +28,10 @@ interface ConnectionsInput {
   onPushHistory: () => void;
 }
 
+// Toasts about the latest link: the next link's toast takes their place.
+const REPLACED_TOAST_ID = 'connection-replaced';
+const TYPE_TOAST_ID = 'connection-type';
+
 /** Where a mouse or touch gesture ended, in screen coordinates. */
 function pointerOf(event: MouseEvent | TouchEvent): { x: number; y: number } | null {
   if ('changedTouches' in event) {
@@ -33,9 +41,71 @@ function pointerOf(event: MouseEvent | TouchEvent): { x: number; y: number } | n
   return { x: event.clientX, y: event.clientY };
 }
 
+function refusalMessage(t: TFunction, refusal: Refusal, source: string, target: string): string {
+  switch (refusal) {
+    case 'loop': return t('canvas.connection.refused.loop', { source, target });
+    case 'same-direction': return t('canvas.connection.refused.sameDirection');
+    case 'self': return t('canvas.connection.refused.self');
+    case 'boundary': return t('canvas.connection.refused.boundary');
+  }
+}
+
+const sameSlot = (a: WorkflowEdge, b: WorkflowEdge) => a.to.node === b.to.node && a.to.input === b.to.input;
+const sameLink = (a: WorkflowEdge, b: WorkflowEdge) => sameSlot(a, b)
+  && a.from.node === b.from.node && a.from.output === b.from.output;
+
 export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeByNodeInput, screenToFlow, onPushHistory }: ConnectionsInput) {
   const { t } = useTranslation();
   const { edges: viewEdges, refs, emitEdges, emitRoot } = view;
+
+  // What a refusal is judged on: the links of the level on screen (memoized on
+  // edges, so a drag does not rebuild it per hovered port) and its boundary panels.
+  const prefix = viewPrefix(view.path);
+  const atRoot = view.path.length === 0;
+  const linkGraph = useMemo<LinkGraph>(() => ({
+    adjacency: adjacencyOf(viewEdges),
+    boundary: atRoot ? undefined : { inputs: `${prefix}${IO_INPUTS_TYPE}`, outputs: `${prefix}${IO_OUTPUTS_TYPE}` },
+  }), [viewEdges, prefix, atRoot]);
+  const explain = useCallback((attempt: LinkAttempt) => explainRefusal(attempt, linkGraph), [linkGraph]);
+
+  // The name a message gives a node: its title, else its tool's name.
+  const titleOf = useCallback((id: string) => {
+    const node = refs.nodes.current.find(n => n.id === id);
+    if (!node) return id;
+    return node.ui?.title || nodeMeta(node, objectInfo)?.display_name || node.type || id;
+  }, [refs, objectInfo]);
+
+  const refuse = useCallback((refusal: Refusal, source: string, target: string) => {
+    toast.warning(refusalMessage(t, refusal, titleOf(source), titleOf(target)), { id: REFUSAL_TOAST_ID });
+  }, [t, titleOf]);
+
+  // Writes `next` as one undo step and returns how to take `made` back: the
+  // link it was moved from comes back (`before`, for a moved link end), and so
+  // do the links its input gave up (`replaced`), which a toast names.
+  const commitLink = useCallback((next: WorkflowEdge[], made: WorkflowEdge, before: WorkflowEdge | null, replaced: WorkflowEdge[]) => {
+    emitEdges(next);
+    onPushHistory();
+    const undo = () => {
+      dismissNotification(REPLACED_TOAST_ID);
+      dismissNotification(TYPE_TOAST_ID);
+      const current = refs.edges.current;
+      const now = current.find(e => e.id === made.id);
+      // Changed since, by an edit or an undo: it is not this link any more.
+      if (!now || !sameLink(now, made)) return;
+      const rest = current.filter(e => e.id !== made.id);
+      if (before) rest.push(before);
+      emitEdges(rest.some(e => sameSlot(e, made)) ? rest : [...rest, ...replaced]);
+      onPushHistory();
+    };
+    const gaveUp = replaced.filter(edge => !sameLink(edge, made));
+    if (gaveUp.length) {
+      toast.info(t('canvas.connection.replaced', { node: titleOf(gaveUp[0].from.node), output: gaveUp[0].from.output }), {
+        id: REPLACED_TOAST_ID,
+        actions: [{ label: t('common.undo'), onClick: undo, dismiss: true }],
+      });
+    }
+    return undo;
+  }, [refs, emitEdges, onPushHistory, t, titleOf]);
 
   const onConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || !connection.sourceHandle || !connection.targetHandle) return;
@@ -48,12 +118,12 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
     const path = refs.path.current;
     const root = refs.root.current;
     if (path.length > 0) {
-      const prefix = viewPrefix(path);
-      const inputsId = `${prefix}${IO_INPUTS_TYPE}`;
-      const outputsId = `${prefix}${IO_OUTPUTS_TYPE}`;
+      const levelPrefix = viewPrefix(path);
+      const inputsId = `${levelPrefix}${IO_INPUTS_TYPE}`;
+      const outputsId = `${levelPrefix}${IO_OUTPUTS_TYPE}`;
       if (connection.source === inputsId) {
         if (connection.target === outputsId) return;
-        const innerNode = connection.target.slice(prefix.length);
+        const innerNode = connection.target.slice(levelPrefix.length);
         const portType = connection.sourceHandle === ADD_PORT_HANDLE
           ? (inTypeByNodeInput.get(`${connection.target}:${connection.targetHandle}`) || '*')
           : (outTypeByNodeOutput.get(`${connection.source}:${connection.sourceHandle}`) || '*');
@@ -67,7 +137,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       }
       if (connection.target === outputsId) {
         if (connection.source === inputsId) return;
-        const innerNode = connection.source.slice(prefix.length);
+        const innerNode = connection.source.slice(levelPrefix.length);
         const portType = connection.targetHandle === ADD_PORT_HANDLE
           ? (outTypeByNodeOutput.get(`${connection.source}:${connection.sourceHandle}`) || '*')
           : (inTypeByNodeInput.get(`${connection.target}:${connection.targetHandle}`) || '*');
@@ -89,10 +159,10 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       from: { node: connection.source, output: connection.sourceHandle },
       to: { node: connection.target, input: connection.targetHandle },
     };
-    // One connection per input slot: drop any edge already in that slot.
-    const filtered = refs.edges.current.filter(e => !(e.to.node === connection.target && e.to.input === connection.targetHandle));
-    emitEdges([...filtered, newEdge]);
-    onPushHistory();
+    // One connection per input slot: the link takes the slot over.
+    const replaced = refs.edges.current.filter(e => sameSlot(e, newEdge));
+    const kept = refs.edges.current.filter(e => !sameSlot(e, newEdge));
+    const undo = commitLink([...kept, newEdge], newEdge, null, replaced);
 
     // The link is made either way. If our type model disagrees with it, say so
     // rather than refusing: the model is sometimes wrong, and the tool itself
@@ -105,72 +175,79 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
     });
     if (warning) {
       toast.warning(t('canvas.connection.typeMismatch'), {
+        id: TYPE_TOAST_ID,
         message: warning,
-        actions: [
-          {
-            label: t('common.undo'),
-            onClick: () => {
-              emitEdges(refs.edges.current.filter(e => e.id !== newEdge.id));
-              onPushHistory();
-            },
-          },
-        ],
+        actions: [{ label: t('common.undo'), onClick: undo, dismiss: true }],
       });
     }
-  }, [refs, emitEdges, emitRoot, onPushHistory, outTypeByNodeOutput, inTypeByNodeInput, t]);
+  }, [refs, emitRoot, onPushHistory, outTypeByNodeOutput, inTypeByNodeInput, commitLink, t]);
 
   // Native connection gate: React Flow calls this while the user drags a link
-  // and greys out the ports it rejects. Self-links and cycles are rejected;
-  // types are advisory, not a gate. Our own type model is not always right --
-  // FastQC's report directory is exactly what MultiQC consumes, yet the
-  // declared types disagreed -- so a mismatch is reported on drop instead (see
-  // onConnect). The adjacency is memoized on edges so a connection drag does
-  // not rebuild the graph for every hovered port.
-  const adjacency = useMemo(() => adjacencyOf(viewEdges), [viewEdges]);
+  // and marks the port it is over valid or not. Self-links, cycles and a wire
+  // straight across a subgraph are refused; types are advisory, not a gate.
+  // Our own type model is not always right -- FastQC's report directory is
+  // exactly what MultiQC consumes, yet the declared types disagreed -- so a
+  // mismatch is reported on drop instead (see onConnect).
   const isValidConnection = useCallback((conn: Connection | RFEdge): boolean => {
     const { source, target } = conn;
-    if (!source || !target || source === target) return false;
-    return !wouldCreateCycle(adjacency, source, target);
-  }, [adjacency]);
+    if (!source || !target) return false;
+    return explain({ fromNode: source, fromType: 'source', toNode: target, toType: 'target' }) === null;
+  }, [explain]);
 
   // Native edge reconnection: drag an existing edge's end onto another port.
   // The ref tracks whether a drag actually landed on a valid handle — if it's
   // dropped on empty canvas, onReconnectEnd deletes the edge (React Flow's
-  // "reconnect to nowhere = remove" pattern).
+  // "reconnect to nowhere = remove" pattern). An end let go of on a port that
+  // refuses it stays where it was.
   const edgeReconnectSuccessful = useRef(true);
+  const reconnectRefused = useRef(false);
   // A link end being moved also ends in onConnectEnd, before onReconnectEnd.
   const reconnecting = useRef(false);
   const onReconnectStart = useCallback(() => {
     edgeReconnectSuccessful.current = false;
+    reconnectRefused.current = false;
     reconnecting.current = true;
   }, []);
   const onReconnect = useCallback((oldEdge: RFEdge, newConn: Connection) => {
     if (!newConn.source || !newConn.target || !newConn.sourceHandle || !newConn.targetHandle) return;
     edgeReconnectSuccessful.current = true;
-    const filtered = refs.edges.current.filter(e =>
-      e.id !== oldEdge.id && !(e.to.node === newConn.target && e.to.input === newConn.targetHandle));
-    filtered.push({
+    const moved: WorkflowEdge = {
       id: oldEdge.id,
       from: { node: newConn.source, output: newConn.sourceHandle },
       to: { node: newConn.target, input: newConn.targetHandle },
-    });
-    emitEdges(filtered);
-    onPushHistory();
-  }, [refs, emitEdges, onPushHistory]);
+    };
+    const before = refs.edges.current.find(e => e.id === oldEdge.id) ?? null;
+    const others = refs.edges.current.filter(e => e.id !== oldEdge.id);
+    const replaced = others.filter(e => sameSlot(e, moved));
+    commitLink([...others.filter(e => !sameSlot(e, moved)), moved], moved, before, replaced);
+  }, [refs, commitLink]);
   const onReconnectEnd = useCallback((_evt: unknown, edge: RFEdge) => {
-    if (!edgeReconnectSuccessful.current) {
+    if (!edgeReconnectSuccessful.current && !reconnectRefused.current) {
       emitEdges(refs.edges.current.filter(e => e.id !== edge.id));
       onPushHistory();
     }
     edgeReconnectSuccessful.current = true;
+    reconnectRefused.current = false;
     reconnecting.current = false;
   }, [refs, emitEdges, onPushHistory]);
 
-  // A new link that did not reach a port. Links of a subgraph's boundary
-  // panels keep to their ports: those edit the host node's port list.
+  // A new link (or a moved link end) let go of: on a port that refuses it,
+  // say why; off any port, a node's body or empty canvas decides. Links of a
+  // subgraph's boundary panels keep to their ports: those edit the host
+  // node's port list.
   const onConnectEnd = useCallback((event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
-    if (reconnecting.current || state.isValid || state.toHandle) return;
-    const { fromNode, fromHandle } = state;
+    const { fromNode, fromHandle, toHandle } = state;
+    if (toHandle && !state.isValid && fromHandle) {
+      if (reconnecting.current) reconnectRefused.current = true;
+      const attempt: LinkAttempt = {
+        fromNode: fromHandle.nodeId, fromType: fromHandle.type, toNode: toHandle.nodeId, toType: toHandle.type,
+      };
+      const refusal = explain(attempt);
+      const [source, target] = attempt.fromType === 'source' ? [attempt.fromNode, attempt.toNode] : [attempt.toNode, attempt.fromNode];
+      if (refusal) refuse(refusal, source, target);
+      return;
+    }
+    if (reconnecting.current || state.isValid || toHandle) return;
     if (!fromNode || !fromHandle?.id || fromHandle.id === ADD_PORT_HANDLE) return;
     if (isIOPanelNodeId(fromNode.id, viewPrefix(refs.path.current))) return;
     const point = pointerOf(event);
@@ -183,7 +260,11 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
     if (nodeElement && !nodeElement.classList.contains('react-flow__node-group')) {
       const targetId = nodeElement.dataset.id;
       const target = refs.nodes.current.find(n => n.id === targetId);
-      if (!target || target.id === fromNode.id || isIOPanelNode(target)) return;
+      if (!target || isIOPanelNode(target)) return;
+      if (target.id === fromNode.id) {
+        refuse('self', fromNode.id, fromNode.id);
+        return;
+      }
       const direction: PortDirection = fromOutput ? 'input' : 'output';
       const ports = portsOfNode(target, nodeMeta(target, objectInfo), direction);
       const taken = new Set(fromOutput
@@ -201,7 +282,9 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       const connection: Connection = fromOutput
         ? { source: fromNode.id, sourceHandle: fromHandle.id, target: target.id, targetHandle: port.name }
         : { source: target.id, sourceHandle: port.name, target: fromNode.id, targetHandle: fromHandle.id };
-      if (isValidConnection(connection)) onConnect(connection);
+      const refusal = explain({ fromNode: connection.source, fromType: 'source', toNode: connection.target, toType: 'target' });
+      if (refusal) refuse(refusal, connection.source, connection.target);
+      else onConnect(connection);
       return;
     }
     if (!isEmptyCanvasTarget(hit)) return;
@@ -210,7 +293,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       flow: screenToFlow(point),
       pending: { nodeId: fromNode.id, handleId: fromHandle.id, handleType: fromOutput ? 'source' : 'target', dataType },
     });
-  }, [refs, objectInfo, outTypeByNodeOutput, inTypeByNodeInput, screenToFlow, isValidConnection, onConnect, t]);
+  }, [refs, objectInfo, outTypeByNodeOutput, inTypeByNodeInput, screenToFlow, explain, refuse, onConnect, t]);
 
-  return { onConnect, onConnectEnd, isValidConnection, onReconnectStart, onReconnect, onReconnectEnd };
+  return { onConnect, onConnectEnd, isValidConnection, explain, onReconnectStart, onReconnect, onReconnectEnd };
 }

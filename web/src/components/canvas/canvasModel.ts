@@ -20,8 +20,8 @@ export interface GraphNode {
   headerInputs?: { name: string; type: string; connected: boolean }[];
   headerOutputs?: { name: string; type: string; connected: boolean }[];
   params: Record<string, unknown>;
-  // Param keys promoted from widgets to input ports (see WorkflowNode.ui).
-  promotedInputs: string[];
+  /** Parameter keys fed by a link: their row shows "linked" instead of a field. */
+  linkedParams: string[];
   meta: NodeMetadata | null;
   color: string;
   muted: boolean;
@@ -68,10 +68,6 @@ export interface CanvasActions extends BioNodeActions {
   selectAll: () => void;
   /** Download a PNG of the canvas as it is drawn. */
   exportThumbnail: () => void;
-  /** Show or hide a parameter's input dot ("Add input"); hiding also drops the link feeding it. */
-  togglePromotedInput: (id: string, key: string) => void;
-  /** Set the exact set of parameters showing an input dot; keys removed here lose their feeding links. */
-  setPromotedInputs: (id: string, keys: string[]) => void;
   /** Switch a flag on for all of `ids`, or off when every one has it already. */
   toggleFlag: (ids: readonly string[], flag: NodeFlag) => void;
   /** Collapse all of `ids`, or expand them when every one is collapsed. */

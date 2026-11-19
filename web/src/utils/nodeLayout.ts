@@ -106,18 +106,3 @@ export function getInteractiveWidgetEntries(
       isInteractiveWidgetSpec(entry[1]) || isInlineFileValueSpec(meta, entry[0], entry[1]))
     .map(([key, spec]) => ({ key, spec }));
 }
-
-/**
- * Param keys that CAN be given an input dot ("Add input") — i.e. the scalar
- * params that render as on-node widgets. `forceInput`/`link` params are already
- * ports and never appear here.
- */
-export function getPromotableParamKeys(
-  meta: NodeMetadata | null | undefined,
-  params: Record<string, unknown> = {},
-): string[] {
-  const visibleInputs = getVisibleInputSpecs(meta, params);
-  return Object.entries({ ...visibleInputs.required, ...visibleInputs.optional })
-    .filter((entry): entry is [string, InputSpec] => isInteractiveWidgetSpec(entry[1]))
-    .map(([key]) => key);
-}

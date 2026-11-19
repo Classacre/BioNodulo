@@ -1,0 +1,215 @@
+// One tooltip for the whole canvas. When the pointer rests for half a second
+// on a port, a node's title or a parameter, it says what that is: a port's
+// name, its type in the type's colour and its description; a node's tool, what
+// it does and what it needs; a parameter's label, its raw name, description,
+// default and range, and where a link sets it from. It listens to one
+// pointermove on the canvas host and keeps one timer, and finds what is under
+// the pointer only when the pointer rests, through the attributes the canvas
+// puts there (data-port, data-node-title, data-widget). It stays away while
+// anything is dragged or typed and when "Show tooltips" is off.
+import '../../styles/ux/ports.css';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useReactFlow, type Edge as RFEdge, type Node as RFNode } from '@xyflow/react';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import { getSetting } from '../../settings/store';
+import type { InputSpec, NodeMetadata } from '../../types';
+import { textColorOn, typeColor } from '../../utils/typeColors';
+import { TooltipBubble } from '../ui/Tooltip';
+import type { GraphNode } from './canvasModel';
+
+/** How long the pointer rests before the tooltip shows. */
+export const TOOLTIP_IDLE_MS = 500;
+const TARGETS = '[data-port], [data-node-title], [data-widget]';
+// A long description is cut to its first line, and that to this many characters.
+const DESCRIPTION_CHARS = 180;
+
+/** What the tooltip reads the canvas through. */
+export interface CanvasLookup {
+  node: (id: string) => RFNode | undefined;
+  edges: () => readonly RFEdge[];
+}
+
+function specOf(meta: NodeMetadata | null | undefined, key: string): InputSpec | undefined {
+  return meta?.input_types?.required?.[key] ?? meta?.input_types?.optional?.[key] ?? meta?.input_types?.hidden?.[key];
+}
+
+function firstLine(text: string | undefined): string | undefined {
+  const line = text?.trim().split('\n')[0].trim();
+  if (!line) return undefined;
+  return line.length > DESCRIPTION_CHARS ? `${line.slice(0, DESCRIPTION_CHARS - 1).trimEnd()}…` : line;
+}
+
+function shown(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+function TypeBadge({ type }: { type: string }) {
+  const background = typeColor(type);
+  return <span className="canvas-tip-type" style={{ background, color: textColorOn(background) }}>{type || 'ANY'}</span>;
+}
+
+function nodeTitle(node: RFNode | undefined, fallback: string): string {
+  return (node?.data as { g?: GraphNode } | undefined)?.g?.title ?? fallback;
+}
+
+/** The tooltip of a port, a node title or a parameter, or null when there is nothing to say. */
+export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup, t: TFunction): ReactNode {
+  const nodeId = element.closest<HTMLElement>('.react-flow__node')?.dataset.id;
+  const node = nodeId ? lookup.node(nodeId) : undefined;
+  const data = node?.data as { g?: GraphNode; missingDependency?: boolean } | undefined;
+  const g = data?.g;
+
+  const port = element.dataset.port;
+  if (port !== undefined) {
+    const separator = port.indexOf(':');
+    const name = port.slice(separator + 1);
+    const spec = port.startsWith('in:') ? specOf(g?.meta, name) : undefined;
+    const description = firstLine(spec?.description || spec?.tooltip);
+    return (
+      <div className="canvas-tip">
+        <div className="canvas-tip-head"><span>{name}</span><TypeBadge type={element.dataset.type ?? ''} /></div>
+        {description && <div className="canvas-tip-line">{description}</div>}
+      </div>
+    );
+  }
+
+  if (!g) return null;
+  if (element.dataset.nodeTitle !== undefined) {
+    const meta = g.meta;
+    const tools = meta?.requires_external_tools ?? [];
+    const description = firstLine(meta?.description);
+    return (
+      <div className="canvas-tip">
+        <div className="canvas-tip-head">{g.title}</div>
+        {meta?.display_name && meta.display_name !== g.title && <div className="canvas-tip-meta">{meta.display_name}</div>}
+        {description && <div className="canvas-tip-line">{description}</div>}
+        {tools.length > 0 && <div className="canvas-tip-meta">{t('canvas.tooltip.needs', { tools: tools.join(', ') })}</div>}
+        {data?.missingDependency && <div className="canvas-tip-warning">{t('canvas.tooltip.notInstalled')}</div>}
+      </div>
+    );
+  }
+
+  const key = element.dataset.widget;
+  if (key === undefined || !nodeId) return null;
+  const spec = specOf(g.meta, key);
+  const description = firstLine(spec?.description || spec?.tooltip);
+  const fallback = shown(spec?.default);
+  const range = spec?.min !== undefined && spec?.max !== undefined ? t('canvas.tooltip.range', { min: spec.min, max: spec.max })
+    : spec?.min !== undefined ? t('canvas.tooltip.atLeast', { min: spec.min })
+    : spec?.max !== undefined ? t('canvas.tooltip.atMost', { max: spec.max })
+    : undefined;
+  const link = g.linkedParams.includes(key)
+    ? lookup.edges().find(edge => edge.target === nodeId && edge.targetHandle === key)
+    : undefined;
+  return (
+    <div className="canvas-tip">
+      <div className="canvas-tip-head"><span>{spec?.label || key}</span><span className="canvas-tip-key">{key}</span></div>
+      {description && <div className="canvas-tip-line">{description}</div>}
+      {fallback !== undefined && <div className="canvas-tip-meta">{t('canvas.tooltip.defaultValue', { value: fallback })}</div>}
+      {range && <div className="canvas-tip-meta">{range}</div>}
+      {link && (
+        <div className="canvas-tip-meta">
+          {t('canvas.tooltip.linkedFrom', { node: nodeTitle(lookup.node(link.source), link.source), output: link.sourceHandle ?? '' })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Where a tooltip of `size` goes for `anchor`: centred above it, or below it
+ * when there is no room above, and moved inside the window, 8 px from its edges.
+ */
+export function placeTooltip(
+  anchor: { left: number; top: number; width: number; height: number },
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+): { left: number; top: number } {
+  const gap = 8;
+  const margin = 8;
+  let top = anchor.top - gap - size.height;
+  if (top < margin) top = anchor.top + anchor.height + gap;
+  top = Math.max(margin, Math.min(top, viewport.height - margin - size.height));
+  const centred = anchor.left + anchor.width / 2 - size.width / 2;
+  const left = Math.max(margin, Math.min(centred, viewport.width - margin - size.width));
+  return { left, top };
+}
+
+interface Tip {
+  target: HTMLElement;
+  content: ReactNode;
+}
+
+export default function CanvasTooltip({ hostRef }: { hostRef: RefObject<HTMLElement | null> }) {
+  const { t } = useTranslation();
+  const rf = useReactFlow();
+  const [tip, setTip] = useState<Tip | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const tipRef = useRef(tip);
+  tipRef.current = tip;
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const lookup: CanvasLookup = { node: id => rf.getNode(id), edges: () => rf.getEdges() };
+    let timer: number | undefined;
+    const wait = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = undefined;
+    };
+    const hide = () => {
+      wait();
+      if (tipRef.current) setTip(null);
+    };
+    // A link or a node is being dragged.
+    const dragging = (event: PointerEvent) => event.buttons !== 0 || host.dataset.dragDir !== undefined;
+    const onMove = (event: PointerEvent) => {
+      wait();
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>(TARGETS) : null;
+      const current = tipRef.current;
+      if (current && current.target !== target) setTip(null);
+      if (!target || !host.contains(target) || dragging(event) || current?.target === target) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (!target.isConnected || host.dataset.dragDir !== undefined || !getSetting('bionodulo.tooltipsEnabled')) return;
+        const content = describeCanvasTarget(target, lookup, tRef.current);
+        if (content) setTip({ target, content });
+      }, TOOLTIP_IDLE_MS);
+    };
+    host.addEventListener('pointermove', onMove);
+    host.addEventListener('pointerdown', hide);
+    host.addEventListener('pointerleave', hide);
+    host.addEventListener('wheel', hide, { passive: true });
+    // Any key: the user is typing (or acting), and the tooltip would be in the way.
+    window.addEventListener('keydown', hide, true);
+    return () => {
+      wait();
+      host.removeEventListener('pointermove', onMove);
+      host.removeEventListener('pointerdown', hide);
+      host.removeEventListener('pointerleave', hide);
+      host.removeEventListener('wheel', hide);
+      window.removeEventListener('keydown', hide, true);
+    };
+  }, [hostRef, rf]);
+
+  // Measured once it is drawn (hidden), then placed beside what it describes.
+  useLayoutEffect(() => {
+    setPosition(null);
+    if (!tip) return;
+    const bubble = bubbleRef.current?.getBoundingClientRect();
+    if (!bubble) return;
+    setPosition(placeTooltip(tip.target.getBoundingClientRect(), bubble, { width: window.innerWidth, height: window.innerHeight }));
+  }, [tip]);
+
+  if (!tip) return null;
+  return (
+    <TooltipBubble ref={bubbleRef} style={position ?? { left: 0, top: 0, visibility: 'hidden' }}>
+      {tip.content}
+    </TooltipBubble>
+  );
+}

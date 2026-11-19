@@ -13,7 +13,7 @@ import { useAtomValue } from 'jotai';
 import { useReactFlow } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import type { NodeMetadata, ObjectInfo } from '../../types';
-import { edgeColorForSource } from '../../utils';
+import { typeColor } from '../../utils/typeColors';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
 import { useNodeUsageStats, useRecentNodes } from '../../utils/nodeSearch';
 import { bookmarkedNodeIds, subscribeNodeBookmarks } from '../../state/nodeBookmarks';
@@ -272,7 +272,7 @@ function QuickAddPopover({ request, objectInfo, hostRef, onAdd }: QuickAddProps 
       </div>
       {showChip && chipType && (
         <div className="quick-add-filters">
-          <span className="quick-add-chip" style={{ ['--quick-add-type-color' as string]: edgeColorForSource(chipType) }}>
+          <span className="quick-add-chip" style={{ ['--quick-add-type-color' as string]: typeColor(chipType) }}>
             <span className="quick-add-chip-dot" aria-hidden="true" />
             <span className="quick-add-chip-label">{chipLabel}</span>
             <button

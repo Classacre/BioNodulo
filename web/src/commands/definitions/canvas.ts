@@ -8,9 +8,6 @@ export interface CanvasTarget {
   edgeId?: string;
   /** The pointer, in flow coordinates. */
   at?: FlowPoint;
-  /** A parameter of the node. */
-  key?: string;
-  keys?: string[];
 }
 
 type Group = Command['group'];
@@ -52,12 +49,6 @@ export const CANVAS_COMMANDS: Command[] = [
   nodeCommand('canvas.enterSubgraph', 'canvas.subgraphEnter', View, (actions, id) => actions.enterSubgraph(id)),
   nodeCommand('canvas.unpackSubgraph', 'canvas.subgraphUnpack', Edit, (actions, id) => actions.unpackSubgraph(id)),
   menuCommand('canvas.convertToSubgraph', 'canvas.subgraphConvertSelection', Edit, actions => actions.convertSelectionToSubgraph()),
-  menuCommand('canvas.toggleParamInput', 'canvas.menu.addInput', Edit, (actions, { nodeId, key }) => {
-    if (nodeId && key) actions.togglePromotedInput(nodeId, key);
-  }),
-  menuCommand('canvas.setParamInputs', 'canvas.menu.addInputAll', Edit, (actions, { nodeId, keys }) => {
-    if (nodeId && keys) actions.setPromotedInputs(nodeId, keys);
-  }),
   nodeCommand('canvas.setOutput', 'canvas.menu.setOutput', Edit, (actions, id) => actions.toggleFlag([id], 'output')),
   nodeCommand('canvas.selectGroupContents', 'canvas.group.selectContents', Edit, (actions, id) => actions.selectGroupContents(id)),
   nodeCommand('canvas.deleteFrame', 'canvas.group.deleteFrame', Edit, (actions, id) => actions.deleteFrame(id)),

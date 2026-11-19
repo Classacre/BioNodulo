@@ -297,11 +297,6 @@ export const SETTINGS = [
     labelKey: 'settings.canvas.panOnScroll', descriptionKey: 'settings.canvas.panOnScrollDescription',
     aliases: ['scroll', 'pan', 'zoom', 'wheel', 'mouse'],
   }),
-  defineSetting({
-    key: 'bionodulo.canvas.allParamInputs', section: 'canvas', type: 'boolean', default: false,
-    labelKey: 'settings.canvas.allParamInputs', descriptionKey: 'settings.canvas.allParamInputsDescription',
-    aliases: ['parameter', 'input', 'dot', 'widget', 'connect', 'port', 'all'],
-  }),
 
   // Collaboration
   defineSetting({

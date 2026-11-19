@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ReactFlowProvider } from '@xyflow/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NodeWidgets from '../components/canvas/NodeWidgets';
 import NodePropertiesDialog from '../components/canvas/NodePropertiesDialog';
@@ -28,9 +29,9 @@ describe('generated option defaults', () => {
       const changed = vi.fn();
       if (surface === 'canvas') {
         const actions = { setParam: changed } as unknown as BioNodeActions;
-        render(<BioNodeActionsContext.Provider value={actions}>
-          <NodeWidgets nodeId="n" meta={meta} params={defaultsFor(meta)} />
-        </BioNodeActionsContext.Provider>);
+        render(<ReactFlowProvider><BioNodeActionsContext.Provider value={actions}>
+          <NodeWidgets nodeId="n" meta={meta} params={defaultsFor(meta)} linked={[]} />
+        </BioNodeActionsContext.Provider></ReactFlowProvider>);
       } else {
         render(<NodePropertiesDialog node={{ id: 'n', type: 'generated', params: defaultsFor(meta) }}
           objectInfo={{ generated: meta }} onRename={vi.fn()} onClose={vi.fn()} onParamChange={changed} />);
@@ -131,9 +132,9 @@ describe('canvas widget edits', () => {
   function setup(params: Record<string, unknown> = {}) {
     const changed = vi.fn();
     const actions = { setParam: changed } as unknown as BioNodeActions;
-    const view = (next: Record<string, unknown>) => <BioNodeActionsContext.Provider value={actions}>
-      <NodeWidgets nodeId="n" meta={widgets} params={next} />
-    </BioNodeActionsContext.Provider>;
+    const view = (next: Record<string, unknown>) => <ReactFlowProvider><BioNodeActionsContext.Provider value={actions}>
+      <NodeWidgets nodeId="n" meta={widgets} params={next} linked={[]} />
+    </BioNodeActionsContext.Provider></ReactFlowProvider>;
     const result = render(view(params));
     return { changed, reset: (next: Record<string, unknown>) => result.rerender(view(next)) };
   }

@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { forwardRef, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useFoundationStyles } from './FoundationStyles';
 import { getSetting } from '../../settings/store';
@@ -28,6 +28,23 @@ function getTooltipStyle(rect: DOMRect, placement: TooltipPlacement): CSSPropert
   }
   return { left: rect.left + rect.width / 2, top: rect.top - gap, transform: 'translate(-50%, -100%)' };
 }
+
+export interface TooltipBubbleProps {
+  id?: string;
+  /** Where it is drawn, in window coordinates. */
+  style: CSSProperties;
+  children: ReactNode;
+}
+
+/** The floating element every tooltip is drawn in: on top of the page, never taking the pointer. */
+export const TooltipBubble = forwardRef<HTMLDivElement, TooltipBubbleProps>(function TooltipBubble({ id, style, children }, ref) {
+  useFoundationStyles();
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="bn-ui-tooltip" id={id} role="tooltip" style={style} ref={ref}>{children}</div>,
+    document.body,
+  );
+});
 
 export function Tooltip({
   children,
@@ -96,14 +113,7 @@ export function Tooltip({
       >
         {children}
       </span>
-      {open && rect && typeof document !== 'undefined'
-        ? createPortal(
-          <div className="bn-ui-tooltip" id={id} role="tooltip" style={getTooltipStyle(rect, placement)}>
-            {content}
-          </div>,
-          document.body,
-        )
-        : null}
+      {open && rect ? <TooltipBubble id={id} style={getTooltipStyle(rect, placement)}>{content}</TooltipBubble> : null}
     </>
   );
 }

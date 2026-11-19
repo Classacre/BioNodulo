@@ -26,13 +26,12 @@ interface Look {
   slider?: string;
   color?: string;
   value?: string;
-  /** Show the parameter's description as the field's tooltip. */
-  tooltips: boolean;
 }
 
 // On the node, `nodrag`/`nopan` stop a control from dragging the node or
-// panning the canvas. The inspector lays fields out like the dialog.
-const DIALOG_LOOK: Look = { field: 'bio-props-field', bool: 'bio-props-bool', tooltips: false };
+// panning the canvas; the canvas tooltip describes the parameter there. The
+// inspector lays fields out like the dialog.
+const DIALOG_LOOK: Look = { field: 'bio-props-field', bool: 'bio-props-bool' };
 const LOOKS: Record<ParamControlVariant, Look> = {
   node: {
     field: 'bio-widget nodrag nopan',
@@ -42,7 +41,6 @@ const LOOKS: Record<ParamControlVariant, Look> = {
     slider: 'bio-widget-slider',
     color: 'bio-widget-color',
     value: 'bio-widget-value',
-    tooltips: true,
   },
   dialog: DIALOG_LOOK,
   inspector: DIALOG_LOOK,
@@ -81,8 +79,8 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
     setLocal(external);
     event.currentTarget.setCustomValidity('');
   };
-  const field = (control: ReactNode, modifier?: string, tooltip: string = spec.tooltip || label) => (
-    <label className={modifier ? `${look.field} ${modifier}` : look.field} title={look.tooltips ? tooltip : undefined}>
+  const field = (control: ReactNode, modifier?: string) => (
+    <label className={modifier ? `${look.field} ${modifier}` : look.field}>
       <span className={look.label}>{label}</span>
       {control}
     </label>
@@ -177,8 +175,6 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
           }
         }}
       />,
-      undefined,
-      spec.tooltip || spec.description || label,
     );
   }
 
@@ -208,7 +204,5 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   };
   return field(
     spec.multiline ? <textarea {...stringProps} rows={3} /> : <input type="text" {...stringProps} />,
-    undefined,
-    spec.tooltip || spec.description || label,
   );
 }
