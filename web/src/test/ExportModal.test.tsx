@@ -132,6 +132,41 @@ describe('ExportModal i18n', () => {
     );
   });
 
+  it('reports an export of the whole workflow, as JSON or inside the PNG, and no other download', async () => {
+    const { default: ExportModal } = await import('../components/modals/ExportModal');
+    const exported = workflow();
+    const onExported = vi.fn();
+    apiMocks.apiPost.mockResolvedValue({ content: 'nextflow content' });
+    render(<ExportModal workflow={exported} onExported={onExported} onClose={() => undefined} />);
+
+    // The PNG carries the workflow, so the image can be imported again.
+    fireEvent.click(screen.getByRole('button', { name: 'Download PNG' }));
+    await waitFor(() => expect(onExported).toHaveBeenCalledExactlyOnceWith(exported));
+
+    fireEvent.click(screen.getByLabelText('JSON only (skip PNG wrapper)'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    expect(utilsMocks.saveToFile).toHaveBeenCalledWith(expect.stringContaining('"version": "2.0"'), 'Export example.json', 'application/json');
+    expect(onExported).toHaveBeenCalledTimes(2);
+
+    // A converted pipeline is not the workflow itself.
+    fireEvent.click(screen.getByRole('button', { name: 'Nextflow' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('nextflow content'));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(utilsMocks.saveToFile).toHaveBeenLastCalledWith('nextflow content', 'Export example.nf', 'text/plain');
+    expect(onExported).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not report an export when the workflow could not be put into the PNG', async () => {
+    const { default: ExportModal } = await import('../components/modals/ExportModal');
+    const onExported = vi.fn();
+    pngMetadataMocks.embedWorkflowInPngDataUrl.mockImplementationOnce(() => { throw new Error('metadata write failed'); });
+    render(<ExportModal workflow={workflow()} onExported={onExported} onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Download PNG' }));
+    expect(await screen.findByText('Could not embed workflow metadata in the PNG')).toBeInTheDocument();
+    expect(onExported).not.toHaveBeenCalled();
+  });
+
   it('localizes PNG thumbnail render failures', async () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     const { setLanguage } = await import('../i18n');

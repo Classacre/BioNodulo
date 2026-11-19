@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeWorkflow } from '../hooks/workflow/useWorkflow';
+import { normalizeWorkflow } from '../features/workflow/openWorkflow';
 import type { Workflow } from '../types';
 import { usableEdges, withEdgeIds } from '../utils/workflowEdges';
 

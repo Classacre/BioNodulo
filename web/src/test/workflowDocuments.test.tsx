@@ -1,0 +1,321 @@
+import { act, renderHook } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkflowDocuments, useSaveStatus } from '../features/workflow/documents';
+import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
+import type { Workflow, WorkflowNode } from '../types';
+
+function node(id: string, x = 0): WorkflowNode {
+  return { id, type: 'string', position: [x, 0], params: {} };
+}
+
+function workflow(id: string, nodes: WorkflowNode[] = [node(`${id}-first`)]): Workflow {
+  return { id, name: id, version: '2.0', app: 'bionodulo', description: '', nodes, edges: [], groups: [], parameters: [], outputs: {} };
+}
+
+const VIEW = { x: 1, y: 2, scale: 1 };
+
+/** Tabs with an undo history each, edited the way the canvas and the shell edit them. */
+function editor(documents: WorkflowDocuments, ids: string[]) {
+  return renderHook(({ owner }) => {
+    const [tabs, setTabs] = useState(() => ids.map(id => workflow(id)));
+    const [active, setActive] = useState(0);
+    const open = tabs[active];
+    const history = useOwnedWorkflowHistory({
+      documents, owner, documentId: open.id!, workflow: open, getViewport: () => VIEW,
+      apply: value => setTabs(all => all.map((tab, index) => (index === active ? { ...tab, ...value } : tab))),
+    });
+    const edit = (nodes: WorkflowNode[]) => {
+      if (!history.queuePatch({ nodes })) return;
+      setTabs(all => all.map((tab, index) => (index === active ? { ...tab, nodes } : tab)));
+    };
+    const add = (id: string) => edit([...open.nodes, node(id)]);
+    return { tabs, open, history, edit, add, show: setActive, setTabs };
+  }, { initialProps: { owner: 'owner-a' as unknown } });
+}
+
+const nodeIds = (wf: Workflow) => wf.nodes.map(item => item.id);
+
+describe('undo history per open document', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps a tab\'s undo steps while another tab is on screen', () => {
+    const { result } = editor(new WorkflowDocuments(), ['a', 'b']);
+    act(() => { result.current.add('a-second'); });
+    act(() => { result.current.history.pushHistory(); });
+    act(() => { result.current.add('a-third'); });
+    act(() => { result.current.history.pushHistory(); });
+
+    act(() => result.current.show(1));
+    act(() => { result.current.add('b-second'); });
+    act(() => { result.current.history.pushHistory(); });
+    act(() => result.current.show(0));
+
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first']);
+    act(() => result.current.history.redo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second']);
+    // Tab B was not touched by any of it, and still has its own step.
+    expect(nodeIds(result.current.tabs[1])).toEqual(['b-first', 'b-second']);
+    act(() => result.current.show(1));
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[1])).toEqual(['b-first']);
+  });
+
+  it('makes an edit still waiting for its step the last step of the tab that is left', () => {
+    const { result } = editor(new WorkflowDocuments(), ['a', 'b']);
+    act(() => { result.current.add('a-second'); });
+    // No push: the 350 ms debounce has not run when the tab changes.
+    act(() => result.current.show(1));
+    act(() => { vi.advanceTimersByTime(500); });
+    act(() => result.current.show(0));
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first']);
+    act(() => result.current.history.redo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second']);
+  });
+
+  it('rejects a callback of the tab that was left until that tab is on screen again', () => {
+    const { result } = editor(new WorkflowDocuments(), ['a', 'b']);
+    const onA = result.current.history;
+    act(() => result.current.show(1));
+    expect(onA.isCurrent()).toBe(false);
+    expect(onA.queuePatch({ nodes: [] })).toBe(false);
+    act(() => result.current.show(0));
+    expect(onA.isCurrent()).toBe(true);
+  });
+
+  it('records what changed while a tab was away as a step of its own', () => {
+    const { result } = editor(new WorkflowDocuments(), ['a', 'b']);
+    act(() => { result.current.add('a-second'); });
+    act(() => { result.current.history.pushHistory(); });
+    act(() => result.current.show(1));
+    // Something fills tab A while B is on screen (a build that is still running).
+    act(() => result.current.setTabs(all => all.map(tab => (tab.id === 'a' ? { ...tab, nodes: [...tab.nodes, node('a-built')] } : tab))));
+    act(() => result.current.show(0));
+    act(() => { result.current.add('a-mine'); });
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second', 'a-built']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second']);
+  });
+
+  it('drops every history when the owner changes', () => {
+    const { result, rerender } = editor(new WorkflowDocuments(), ['a', 'b']);
+    act(() => { result.current.add('a-second'); });
+    act(() => { result.current.history.pushHistory(); });
+    const before = result.current.history;
+    rerender({ owner: 'owner-b' });
+    expect(before.isCurrent()).toBe(false);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second']);
+  });
+
+  it('keeps the steps of 20 documents and drops those of the one opened longest ago', () => {
+    const documents = new WorkflowDocuments();
+    const ids = Array.from({ length: 21 }, (_, index) => `doc-${index}`);
+    const { result } = editor(documents, ids);
+    for (let index = 0; index < ids.length; index += 1) {
+      act(() => result.current.show(index));
+      act(() => { result.current.add(`${ids[index]}-second`); });
+      act(() => { result.current.history.pushHistory(); });
+    }
+    act(() => result.current.show(1));
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[1])).toEqual(['doc-1-first']);
+    // doc-0 was opened first and never again: its steps are gone, its content is not.
+    act(() => result.current.show(0));
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['doc-0-first', 'doc-0-second']);
+  });
+
+  it('makes several changes one step between begin and end, after any edit that was still waiting', () => {
+    const { result } = editor(new WorkflowDocuments(), ['a']);
+    act(() => { result.current.add('typed'); });
+    act(() => {
+      result.current.history.begin();
+      result.current.edit([...result.current.open.nodes, node('pasted-1')]);
+    });
+    act(() => {
+      // A capture in the middle (the debounce, a key going up) is held back.
+      result.current.history.pushHistory();
+      vi.advanceTimersByTime(500);
+      result.current.edit([...result.current.open.nodes, node('pasted-2')]);
+    });
+    act(() => { result.current.history.end(); });
+    expect(nodeIds(result.current.open)).toEqual(['a-first', 'typed', 'pasted-1', 'pasted-2']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first', 'typed']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first']);
+  });
+
+  it('nests groups, and an undo closes a group that was left open', () => {
+    const { result } = editor(new WorkflowDocuments(), ['a']);
+    act(() => {
+      result.current.history.begin();
+      result.current.history.begin();
+      result.current.edit([...result.current.open.nodes, node('inner')]);
+    });
+    act(() => {
+      result.current.history.end();
+      result.current.edit([...result.current.open.nodes, node('outer')]);
+    });
+    // The outer group is never ended.
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first']);
+    act(() => { result.current.add('later'); });
+    act(() => { result.current.history.pushHistory(); });
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first']);
+  });
+
+  it('lets callers outside React group the open tab\'s changes through the store', () => {
+    const documents = new WorkflowDocuments();
+    const { result } = editor(documents, ['a']);
+    act(() => {
+      documents.history.begin();
+      result.current.edit([...result.current.open.nodes, node('one')]);
+    });
+    act(() => {
+      result.current.history.pushHistory();
+      result.current.edit([...result.current.open.nodes, node('two')]);
+    });
+    act(() => { documents.history.end(); });
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['a-first']);
+  });
+
+  it('moves a draft\'s undo steps and saved state to the id of its row', () => {
+    const documents = new WorkflowDocuments();
+    const history = documents.historyFor('owner', 'draft', workflow('draft'));
+    documents.markSaved('draft', 'key', '2026-11-19T10:00:00.000Z');
+    documents.rename('draft', 'row');
+    expect(documents.historyFor('owner', 'row', workflow('row'))).toBe(history);
+    expect(history.valid).toBe(true);
+    expect(documents.baseline('row')).toEqual({ savedKey: 'key', updatedAt: '2026-11-19T10:00:00.000Z', conflict: false });
+    expect(documents.baseline('draft')).toBeUndefined();
+  });
+
+  it('forgets a document when its tab closes', () => {
+    const documents = new WorkflowDocuments();
+    const closed = documents.historyFor('owner', 'closed', workflow('closed'));
+    const kept = documents.historyFor('owner', 'kept', workflow('kept'));
+    documents.markSaved('closed', 'key');
+    documents.markSaved('kept', 'key');
+    documents.retain(new Set(['kept']));
+    expect(closed.valid).toBe(false);
+    expect(kept.valid).toBe(true);
+    expect(documents.savedKey('closed')).toBeUndefined();
+    expect(documents.savedKey('kept')).toBe('key');
+  });
+});
+
+describe('saved state of a document', () => {
+  it('tells its subscribers when a saved state changes, and only then', () => {
+    const documents = new WorkflowDocuments();
+    const changed = vi.fn();
+    documents.subscribe(changed);
+    documents.markSaved('a', 'key-1', 'rev-1');
+    documents.markSaved('a', 'key-1', 'rev-1');
+    expect(changed).toHaveBeenCalledTimes(1);
+    documents.setSaveStatus('a', 'saving');
+    documents.setLocalSaveStatus('error');
+    expect(changed).toHaveBeenCalledTimes(1);
+    documents.setConflicted('a');
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(documents.isConflicted('a')).toBe(true);
+    // A save that went through ends the conflict and moves the revision on.
+    documents.markSaved('a', 'key-2', 'rev-2');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key-2', updatedAt: 'rev-2', conflict: false });
+  });
+
+  it('stops naming a revision for the document that is shared live', () => {
+    const documents = new WorkflowDocuments();
+    documents.markSaved('a', 'key', 'rev-1');
+    documents.setConflicted('a');
+    documents.setShared('a');
+    expect(documents.isShared('a')).toBe(true);
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: undefined, conflict: false });
+    documents.setShared(null);
+    expect(documents.isShared('a')).toBe(false);
+  });
+
+  it('reports a save status per tab that readers can subscribe to', () => {
+    const documents = new WorkflowDocuments();
+    const { result } = renderHook(() => useSaveStatus('a', documents));
+    expect(result.current).toBe('saved');
+    act(() => documents.setLocalSaveStatus('saving'));
+    expect(result.current).toBe('saving');
+    act(() => documents.setSaveStatus('a', 'conflict'));
+    expect(result.current).toBe('conflict');
+    // Another tab's status is its own; without one a tab follows the local save.
+    expect(documents.saveStatus('b')).toBe('saving');
+    act(() => documents.setSaveStatus('a', undefined));
+    act(() => documents.setLocalSaveStatus('saved'));
+    expect(result.current).toBe('saved');
+  });
+
+  it('runs what is registered for a flush and for leaving a tab, until it is unregistered', () => {
+    const documents = new WorkflowDocuments();
+    const flusher = vi.fn();
+    const leaving = vi.fn();
+    const stopFlush = documents.onFlush(flusher);
+    const stopLeave = documents.onBeforeLeave(leaving);
+    documents.flush();
+    documents.announceLeave();
+    stopFlush();
+    stopLeave();
+    documents.flush();
+    documents.announceLeave();
+    expect(flusher).toHaveBeenCalledTimes(1);
+    expect(leaving).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the camera a tab was left at', () => {
+  const KEY = 'bionodulo.viewport.byWorkflow';
+
+  it('is remembered across a reload, under the key earlier versions wrote', () => {
+    localStorage.setItem(KEY, JSON.stringify({ old: { x: 5, y: 6, scale: 0.5 } }));
+    const documents = new WorkflowDocuments();
+    expect(documents.viewport('old')).toEqual({ x: 5, y: 6, scale: 0.5 });
+    expect(documents.viewport('never-opened')).toBeNull();
+    documents.setViewport('new', { x: 1, y: 2, scale: 2 });
+    expect(new WorkflowDocuments().viewport('new')).toEqual({ x: 1, y: 2, scale: 2 });
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ old: { x: 5, y: 6, scale: 0.5 }, new: { x: 1, y: 2, scale: 2 } });
+  });
+
+  it('ignores a record it cannot read and entries that are not cameras', () => {
+    localStorage.setItem(KEY, '{broken');
+    expect(new WorkflowDocuments().viewport('a')).toBeNull();
+    localStorage.setItem(KEY, JSON.stringify({ a: { x: 'left', y: 0, scale: 1 }, b: null, c: { x: 0, y: 0, scale: 1 } }));
+    const documents = new WorkflowDocuments();
+    expect(documents.viewport('a')).toBeNull();
+    expect(documents.viewport('b')).toBeNull();
+    expect(documents.viewport('c')).toEqual({ x: 0, y: 0, scale: 1 });
+  });
+
+  it('keeps the 200 workflows left most recently', () => {
+    const documents = new WorkflowDocuments();
+    for (let index = 0; index < 201; index += 1) documents.setViewport(`wf-${index}`, { x: index, y: 0, scale: 1 });
+    documents.setViewport('wf-1', { x: -1, y: 0, scale: 1 });
+    documents.setViewport('wf-201', { x: 201, y: 0, scale: 1 });
+    expect(documents.viewport('wf-0')).toBeNull();
+    expect(documents.viewport('wf-2')).toBeNull();
+    expect(documents.viewport('wf-1')).toEqual({ x: -1, y: 0, scale: 1 });
+    expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!))).toHaveLength(200);
+  });
+
+  it('survives storage that refuses the write, for this page', () => {
+    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Quota', 'QuotaExceededError'); });
+    try {
+      const documents = new WorkflowDocuments();
+      documents.setViewport('a', { x: 1, y: 1, scale: 1 });
+      expect(documents.viewport('a')).toEqual({ x: 1, y: 1, scale: 1 });
+    } finally { storage.mockRestore(); }
+  });
+});

@@ -33,6 +33,8 @@ export interface ModalShell {
   updateWorkflow: (next: Workflow) => void;
   importWorkflow: (workflow: Workflow) => void;
   applyWorkflow: (workflow: Workflow) => void;
+  /** The workflow went out whole, in a file that can be imported again. */
+  markExported: (workflow: Workflow) => void;
   submitBatch: (runs: SampleSheetRun[]) => void;
   focusNode: (nodeId: string) => void;
   openRecent: (entry: RecentWorkflow) => void | Promise<void>;
@@ -71,7 +73,7 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
   switch (open.id) {
     case 'export': {
       const Modal = MODALS.export.component;
-      return <Modal workflow={shell.workflow} onClose={close} />;
+      return <Modal workflow={shell.workflow} onExported={shell.markExported} onClose={close} />;
     }
     case 'import': {
       const Modal = MODALS.import.component;

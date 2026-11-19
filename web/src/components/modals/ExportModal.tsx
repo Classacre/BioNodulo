@@ -11,6 +11,8 @@ import { Spinner } from '../ui/Spinner';
 
 interface ExportModalProps {
   workflow: Workflow;
+  /** The workflow was downloaded whole (as JSON, or inside the PNG), so the file can be imported again. */
+  onExported?: (workflow: Workflow) => void;
   onClose: () => void;
 }
 
@@ -51,7 +53,7 @@ function exportErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function ExportModal({ workflow, onClose }: ExportModalProps) {
+export default function ExportModal({ workflow, onExported, onClose }: ExportModalProps) {
   const { t } = useTranslation();
   // PNG is now the default because (a) it carries the workflow in a tEXt
   // chunk so it doubles as both share image and importable artifact, and
@@ -224,6 +226,7 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
       }
       try {
         triggerDownload(embedWorkflowInPngDataUrl(preview, workflow), `${baseName}.png`);
+        onExported?.(workflow);
       } catch (err) {
         logError('exportModal.downloadPng', err);
         setError(t('exportModal.pngMetadataEmbedFailed'));
@@ -238,6 +241,7 @@ export default function ExportModal({ workflow, onClose }: ExportModalProps) {
     if (format === 'png') {
       if (pngJsonOnly) {
         saveToFile(JSON.stringify(workflow, null, 2), `${baseName}.json`, 'application/json');
+        onExported?.(workflow);
       } else {
         void downloadPng(baseName);
       }

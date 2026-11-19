@@ -970,7 +970,6 @@ const en = {
       telemetry: 'Telemetry',
     },
     palette: 'Palette',
-    autoSave: 'Auto-save workflow',
     appearance: {
       themeLight: 'Light',
       themeDark: 'Dark',
@@ -1060,10 +1059,6 @@ const en = {
       gridSizeDescription: 'Grid spacing in pixels (also the snap step)',
       lockViewport: 'Lock Viewport',
       lockViewportDescription: 'Prevent canvas pan/zoom',
-      autoSaveDescription: 'Automatically save workflows',
-      autoSaveOff: 'Off',
-      autoSaveEvery30s: 'Every 30s',
-      autoSaveEveryMinute: 'Every minute',
     },
     collaboration: {
       mode: 'Mode',
@@ -1957,6 +1952,21 @@ const en = {
     failedTitle: 'Workflow could not be saved',
     failedMessage: 'Your changes are still open in this session. Retry saving before leaving.',
     retry: 'Retry save',
+    conflictTitle: 'Someone else changed this workflow',
+    conflictMessage: 'A newer version was saved from another editor. Your changes are kept in this tab but are not being saved. Export them, or load the latest version to go on.',
+    loadLatest: 'Load latest',
+    loadLatestFailedTitle: 'Could not load the latest version',
+    loadLatestFailedMessage: 'Try again. Your changes are still in this tab.',
+  },
+  localSave: {
+    failedTitle: 'Your workflows could not be saved in this browser',
+    failedMessage: 'The browser refused to store them (its storage is full or switched off). Export a workflow before closing this window to keep it.',
+  },
+  localDrafts: {
+    offerTitle: 'Workflows from before you signed in',
+    offerMessage: 'This browser holds workflows that were made here without an account. Import them to keep them in your account; the copies in this browser stay as they are.',
+    import_one: 'Import {{count}} workflow saved in this browser',
+    import_other: 'Import {{count}} workflows saved in this browser',
   },
   exportModal: {
     title: 'Export workflow',

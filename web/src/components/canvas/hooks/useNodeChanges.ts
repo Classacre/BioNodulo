@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject
 import {
   applyNodeChanges, useReactFlow, useStoreApi, type Node as RFNode, type NodeChange, type NodePositionChange,
 } from '@xyflow/react';
+import { workflowDocuments } from '../../../features/workflow/documents';
 import { cachePanelPositions } from '../../../state/subgraphNav';
 import type { WorkflowNode } from '../../../types';
 import { IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, viewPrefix } from '../../../utils/subgraphView';
@@ -107,6 +108,13 @@ export function useNodeChanges({
     }
   }, []);
   useEffect(() => cancelNudgeCommit, [cancelNudgeCommit]);
+  // Another tab is about to take the canvas: a nudge still waiting is saved
+  // into the workflow it was made in.
+  useEffect(() => workflowDocuments.onBeforeLeave(() => {
+    if (nudgeTimerRef.current === null) return;
+    cancelNudgeCommit();
+    commitLivePositionsRef.current();
+  }), [cancelNudgeCommit]);
 
   const [helperLines, setHelperLines] = useState<HelperLineState>({});
   const onNodesChange = useCallback((changes: NodeChange[]) => {
