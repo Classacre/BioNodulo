@@ -151,4 +151,44 @@ describe('addNodesToActiveWorkflow', () => {
 
     expect(added).toBe(false);
   });
+
+  it('drops the selection request of a refused add, so a later add selects nothing it did not ask for', () => {
+    const { result } = renderHook(() => {
+      const [nodes, setNodes] = useState<RFNode[]>([{ id: 'old', position: { x: 0, y: 0 }, data: {}, selected: true }]);
+      useNodeSelectionRequest(nodes, setNodes);
+      return { nodes, setNodes };
+    });
+    const refused = createNodeFromMeta(trim, { select: true });
+    act(() => {
+      expect(addNodesToActiveWorkflow({ activeWorkflowRef: { current: graph() }, commitHistoryPatch: () => false }, [refused]))
+        .toBe(false);
+    });
+
+    // Another route adds a node without asking to select it, and the canvas
+    // later shows a node with the refused node's id (the same node added again).
+    const later = createNodeFromMeta(trim);
+    act(() => result.current.setNodes(nodes => [
+      ...nodes,
+      { id: later.id, position: { x: 0, y: 0 }, data: {} },
+      { id: refused.id, position: { x: 0, y: 0 }, data: {} },
+    ]));
+
+    expect(result.current.nodes.filter(node => node.selected).map(node => node.id)).toEqual(['old']);
+  });
+
+  it('keeps the request of a later add when an earlier add is refused afterwards', () => {
+    const { result } = renderHook(() => {
+      const [nodes, setNodes] = useState<RFNode[]>([]);
+      useNodeSelectionRequest(nodes, setNodes);
+      return { nodes, setNodes };
+    });
+    const refused = createNodeFromMeta(trim);
+    const wanted = createNodeFromMeta(trim, { select: true });
+    act(() => {
+      addNodesToActiveWorkflow({ activeWorkflowRef: { current: graph() }, commitHistoryPatch: () => false }, [refused]);
+    });
+    act(() => result.current.setNodes([{ id: wanted.id, position: { x: 0, y: 0 }, data: {} }]));
+
+    expect(result.current.nodes.map(node => [node.id, node.selected])).toEqual([[wanted.id, true]]);
+  });
 });
