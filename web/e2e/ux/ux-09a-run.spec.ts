@@ -347,7 +347,7 @@ test.describe('Run and Stop', () => {
     const ids = await openWorkflow(editorHost, page);
     await page.locator(`.react-flow__node[data-id="${ids.str}"] .bio-node-header`).click();
     await page.locator(`.react-flow__node[data-id="${ids.up}"] .bio-node-header`).click({ modifiers: ['Shift'] });
-    const runSelected = page.locator('.bio-node-toolbar').getByRole('button', { name: 'Run node', exact: true });
+    const runSelected = page.locator('.bio-node-toolbar').getByRole('button', { name: 'Run selected nodes', exact: true });
     await expect(runSelected).toBeEnabled();
 
     const posted = page.waitForRequest(request => request.url().endsWith('/api/runs') && request.method() === 'POST');
