@@ -20,12 +20,6 @@
       p.sub { margin: 0 0 24px; color: #9fb0d0; }
       .step { display: none; }
       .step.active { display: block; }
-      label { display: block; font-size: 13px; color: #9fb0d0; margin: 18px 0 6px; }
-      .row { display: flex; gap: 10px; }
-      input[type=text] {
-        flex: 1; background: #0d1424; border: 1px solid #2a3a60; color: #e7ecf5;
-        border-radius: 10px; padding: 11px 12px; font-size: 14px;
-      }
       button {
         background: #3b82f6; color: white; border: 0; border-radius: 10px;
         padding: 11px 18px; font-size: 14px; font-weight: 600; cursor: pointer;
@@ -63,15 +57,10 @@
   </head>
   <body>
     <div class="card">
-      <!-- Step 1: welcome + data dir -->
+      <!-- Step 1: welcome -->
       <section id="step-welcome" class="step active">
         <h1>Welcome to BioNodulo</h1>
         <p class="sub">Visual bioinformatics workflows, node by node. Let's set up your local environment.</p>
-        <label for="dataDir">Data directory</label>
-        <div class="row">
-          <input id="dataDir" type="text" readonly />
-          <button id="browse" class="secondary" type="button">Browse…</button>
-        </div>
         <div class="actions">
           <button id="start" type="button">Install &amp; Continue</button>
         </div>

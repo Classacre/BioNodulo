@@ -39,48 +39,18 @@ pub fn embedded_python_exe(dir: &Path) -> PathBuf {
     candidates[0].clone()
 }
 
-pub fn venv_exists(venv: &Path) -> bool {
-    venv_python(venv).exists()
-}
-
-/// Whether the venv's interpreter can actually start.
+/// Whether the venv's interpreter can actually start and belongs to THIS
+/// installation.
 ///
-/// Existing is not enough. On Windows `Scripts/python.exe` is a launcher stub
-/// that resolves its real interpreter from `home` in `pyvenv.cfg`; upgrading
-/// the app replaces the bundled interpreter while the venv, which lives in the
-/// user's data directory, survives untouched. The stub is then left pointing at
-/// a path its own installation no longer owns and exits 103 with
-/// "No Python at '<path>'" -- a backend that never starts, on every launch,
-/// with no way for the user to recover short of deleting a folder they have no
-/// reason to know about.
-///
-/// Starting is necessary but not sufficient. `pyvenv.cfg` also records the BASE
-/// interpreter the venv was built from, and every dependency build isolates
-/// into a temporary venv created from that one. An upgrade that moves the
-/// bundled interpreter leaves a venv that starts perfectly and cannot build
-/// anything:
-///
-///   Failed to create temporary virtualenv
-///   Could not find a suitable Python executable for the virtual environment
-///   based on the interpreter: …\AppData\Local\BioNodulo\python-embedded\python.exe
-///
-/// So the recorded base is checked too, and a venv naming one that is gone is
-/// rebuilt rather than used.
-/// Third attempt, and the first that does not infer this from a path.
-///
-/// Checking that the recorded interpreter *exists* was not enough either: a
-/// user on the build that did exactly that hit the same failure again, with
-/// `%LOCALAPPDATA%\BioNodulo\python-embedded` still present as a directory and
-/// only `python.exe` removed from it. Something in that `pyvenv.cfg` satisfied
-/// the check while uv read a different value out of the same file -- which is
-/// possible because `pyvenv.cfg` records the interpreter more than once
-/// (`home`, `base-executable`, `executable`) and nothing keeps them agreeing.
-///
-/// So stop asking whether a recorded path exists and ask the question that
-/// actually matters: was this venv built by the interpreter THIS installation
-/// ships? Every interpreter the file names has to resolve to that one. A venv
-/// that names anything else belongs to an installation that is gone, whether or
-/// not some of its files happen to still be on disk.
+/// The venv lives in the user's data directory and outlives upgrades, while
+/// the bundled interpreter it was built from can move or disappear. Such a venv
+/// may still start (`python --version` succeeds) yet fail every dependency
+/// build, because uv isolates builds into a temporary venv created from the
+/// base interpreter that `pyvenv.cfg` records -- in up to three keys that need
+/// not agree. So the rule is: every interpreter `pyvenv.cfg` names must resolve
+/// to the interpreter bundled with this installation ([`venv_was_built_by`]),
+/// and the venv's own interpreter must start. The `built_by_this_installation`
+/// tests and `tests/venv_recovery.rs` (real uv) pin the cases that broke.
 pub fn venv_is_usable(app: &AppHandle, venv: &Path) -> bool {
     let bundled = embedded_python_exe(&embedded_python_dir(app));
     venv_is_usable_against(venv, &bundled)
@@ -186,23 +156,14 @@ pub fn recorded_interpreters(venv: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The first interpreter `pyvenv.cfg` names, for reporting.
-///
-/// Deliberately not used to decide anything. "The first one that parses" is
-/// what let a venv whose keys disagreed pass as healthy; decisions go through
-/// [`venv_was_built_by`], which considers all of them.
-pub fn recorded_base_interpreter(venv: &Path) -> Option<PathBuf> {
-    recorded_interpreters(venv).into_iter().next()
-}
-
 fn is_dev() -> bool {
     // tauri::is_dev() is compiled in for `tauri dev`; env override for staged tests.
     tauri::is_dev() || std::env::var("BIONODULO_DEV").as_deref() == Ok("1")
 }
 
-/// Dev assets tree (apps/desktop/assets), used when running unbundled.
+/// Dev assets tree (desktop/assets), used when running unbundled.
 fn dev_assets_root() -> PathBuf {
-    // CARGO_MANIFEST_DIR = apps/desktop/src-tauri ; assets live one level up.
+    // CARGO_MANIFEST_DIR = desktop/src-tauri; assets live one level up.
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("assets")
@@ -274,8 +235,10 @@ pub fn workspace_path(app: &AppHandle) -> PathBuf {
     data_root(app).join("workspace")
 }
 
+/// The platform log directory. The shell's own log (tauri-plugin-log, `LogDir`
+/// target) and `backend.log` both live here, so "Open logs" shows both.
 pub fn logs_path(app: &AppHandle) -> PathBuf {
-    data_root(app).join("logs")
+    app.path().app_log_dir().expect("app_log_dir unavailable")
 }
 
 #[cfg(test)]
@@ -304,6 +267,12 @@ mod tests {
     /// gone. Starting is not the property that matters.
     mod base_interpreter {
         use super::*;
+
+        /// The first interpreter `pyvenv.cfg` names. Only for these tests:
+        /// decisions go through [`venv_was_built_by`], which considers all.
+        fn recorded_base_interpreter(venv: &Path) -> Option<PathBuf> {
+            recorded_interpreters(venv).into_iter().next()
+        }
 
         fn tmp(name: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!("bn-venv-test-{name}"));

@@ -1,108 +1,126 @@
-// Loading screen shown while the backend boots. Navigates away automatically
-// once the backend is healthy (Rust calls window.location.replace from Tauri).
+// Loading screen shown while the backend boots. The shell navigates away once
+// the backend is healthy, or to error.html when it is not.
 //
-// Three sources of information:
-//   startup:progress — emitted by supervisor.rs at each startup phase
-//   setup:progress   — emitted by provision.rs when a venv rebuild is needed
-//   python:log       — stdout/stderr from the Python backend process
+// The page can open after startup has begun, so it first reads what it missed
+// (get_startup_state, get_python_logs) and then follows the events:
+//   startup:progress — the whole startup state, with a growing `rev`
+//   setup:progress   — provision.rs, when the Python environment is rebuilt
+//   python:log       — one backend output line, with a growing `seq`
+// Events that arrive while the backfill is in flight are held and applied
+// after it, skipping any the backfill already covered.
+const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-// ---- step state machine ----
-// Each step is: pending → active → done | error
-// Steps are keyed by the "step" field in startup:progress events.
 const STEP_ORDER = ["check_env", "start_process", "health_wait"];
+const MAX_LOG_LINES = 500;
 
-function stepEl(key) { return document.getElementById("s-" + key); }
-function detailEl(key) { return document.getElementById("d-" + key); }
+const $ = (id) => document.getElementById(id);
 
+// ---- steps ----
+// Each step is pending, active, done or error; the stage the shell is in
+// decides all of them.
 function setStepState(key, state) {
-  const el = stepEl(key);
+  const el = $("s-" + key);
   if (!el) return;
   el.classList.remove("pending", "active", "done", "error");
   el.classList.add(state);
   const icon = el.querySelector(".step-icon");
-  if (state === "done")  icon.textContent = "✓";
-  else if (state === "error") icon.textContent = "✕";
-  else icon.textContent = "";
+  if (icon) icon.textContent = state === "done" ? "✓" : state === "error" ? "✕" : "";
 }
 
 function setStepDetail(key, text) {
-  const d = detailEl(key);
+  const d = $("d-" + key);
   if (d) d.textContent = text || "";
 }
 
-// On first progress event for a step, activate all earlier steps as done
-// (catches cases where we missed an earlier event or startup skipped them).
-const seenActive = new Set();
-function activateStep(key) {
-  if (seenActive.has(key)) return;
-  seenActive.add(key);
-  const idx = STEP_ORDER.indexOf(key);
-  for (let i = 0; i < idx; i++) {
-    const k = STEP_ORDER[i];
-    if (!seenActive.has(k)) {
-      seenActive.add(k);
-      setStepState(k, "done");
+let shownRev = -1;
+let currentStage = STEP_ORDER[0];
+
+function renderState(state) {
+  if (!state || typeof state.rev !== "number" || state.rev <= shownRev) return;
+  shownRev = state.rev;
+  const index = STEP_ORDER.indexOf(state.stage);
+  if (index < 0) return;
+  currentStage = state.stage;
+  STEP_ORDER.forEach((key, i) => {
+    if (i < index) {
+      setStepState(key, "done");
+      setStepDetail(key, "");
+    } else if (i > index) {
+      setStepState(key, "pending");
+      setStepDetail(key, "");
     }
+  });
+  if (state.error) {
+    setStepState(state.stage, "error");
+    setStepDetail(state.stage, state.error.headline || state.label);
+  } else if (state.done) {
+    setStepState(state.stage, "done");
+    setStepDetail(state.stage, "");
+  } else {
+    setStepState(state.stage, "active");
+    setStepDetail(state.stage, state.label);
   }
-  setStepState(key, "active");
 }
 
-// ---- event handlers ----
-listen("startup:progress", (e) => {
-  const { step, label, done, error } = e.payload || {};
-  if (!step) return;
-  if (error) {
-    setStepState(step, "error");
-    setStepDetail(step, label || "");
-  } else if (done) {
-    setStepState(step, "done");
-    setStepDetail(step, "");
-  } else {
-    activateStep(step);
-    setStepDetail(step, label || "");
-  }
-});
-
-// provision.rs emits setup:progress when a venv rebuild is triggered at
-// startup (e.g. after an upgrade moved the bundled interpreter). Show it
-// under the check_env step so the user knows why startup is taking longer.
-listen("setup:progress", (e) => {
-  const { phase, message } = e.payload || {};
-  if (!phase || !message) return;
-  activateStep("check_env");
-  setStepDetail("check_env", message);
-  appendLog("[setup] " + message);
-});
-
-// Backend stdout/stderr — stream into the collapsible log area.
-listen("python:log", (e) => {
-  appendLog(e.payload);
-});
-
-// python:status-change is coarse ("starting" / "running") but still useful
-// as a fallback if startup:progress events didn't arrive.
-listen("python:status-change", (e) => {
-  const status = e.payload;
-  if (status === "starting") {
-    // Activate the furthest unfinished step
-    for (const k of STEP_ORDER) {
-      if (!seenActive.has(k)) { activateStep(k); break; }
-    }
-  }
-});
-
 // ---- log area ----
-const logEl = document.getElementById("log");
+const logEl = $("log");
+let shownSeq = 0;
+
 function appendLog(text) {
   if (!text) return;
   logEl.appendChild(document.createTextNode(text + "\n"));
+  while (logEl.childNodes.length > MAX_LOG_LINES) logEl.removeChild(logEl.firstChild);
   logEl.scrollTop = logEl.scrollHeight;
 }
 
-function toggleLog(btn) {
-  const body = document.getElementById("log-body");
-  const arrow = document.getElementById("log-arrow");
-  const open = body.classList.toggle("open");
-  if (arrow) arrow.textContent = open ? "▾" : "▸";
+function appendBackendLine(entry) {
+  if (!entry || typeof entry.seq !== "number" || entry.seq <= shownSeq) return;
+  shownSeq = entry.seq;
+  appendLog(entry.line);
 }
+
+$("log-toggle").addEventListener("click", () => {
+  const open = $("log-body").classList.toggle("open");
+  $("log-toggle").setAttribute("aria-expanded", String(open));
+  $("log-arrow").textContent = open ? "▾" : "▸";
+});
+
+// ---- events, then backfill ----
+let held = [];
+function whenReady(handle) {
+  return (event) => (held ? held.push(() => handle(event.payload)) : handle(event.payload));
+}
+
+// A rebuild of the Python environment reports through setup:progress; show it
+// under the environment step so the user knows why startup takes longer.
+function onSetupProgress(payload) {
+  const { phase, message } = payload || {};
+  if (!phase || !message) return;
+  if (currentStage === "check_env") setStepDetail("check_env", message);
+  appendLog("[setup] " + message);
+}
+
+const subscribed = Promise.all([
+  listen("startup:progress", whenReady(renderState)),
+  listen("setup:progress", whenReady(onSetupProgress)),
+  listen("python:log", whenReady(appendBackendLine)),
+]);
+
+subscribed
+  .then(() => Promise.all([
+    invoke("get_startup_state").catch(() => null),
+    invoke("get_python_logs").catch(() => null),
+  ]))
+  .then(([state, logs]) => {
+    if (logs && Array.isArray(logs.lines)) {
+      for (const line of logs.lines) appendLog(line);
+      shownSeq = typeof logs.seq === "number" ? logs.seq : shownSeq;
+    }
+    renderState(state);
+  })
+  .finally(() => {
+    const pending = held || [];
+    held = null;
+    for (const apply of pending) apply();
+  });
