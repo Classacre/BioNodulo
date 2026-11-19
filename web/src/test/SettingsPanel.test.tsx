@@ -82,12 +82,8 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByText('Alinear nodos a la cuadrícula')).toBeInTheDocument();
     expect(screen.getByText('Bloquear vista')).toBeInTheDocument();
     expect(screen.getByText('Impedir desplazamiento/zoom del lienzo')).toBeInTheDocument();
-    expect(screen.getByText('Guardado automático')).toBeInTheDocument();
-    expect(screen.getByText('Guardar flujos de trabajo automáticamente')).toBeInTheDocument();
-    expect(screen.queryByText('Guardar workflows automaticamente')).not.toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Desactivado' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Cada 30 s' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Cada minuto' })).toBeInTheDocument();
+    // Workflows are always kept; there is no setting that claims to turn that on.
+    expect(screen.queryByText('Guardado automático')).not.toBeInTheDocument();
     expect(screen.getByText('Sombra del nodo')).toBeInTheDocument();
   });
 
