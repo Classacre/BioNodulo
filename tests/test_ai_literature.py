@@ -3,27 +3,19 @@
 Research mode grounds new workflow designs in current best practices, which
 takes more than a title list: the assistant needs abstracts to extract the
 consensus, and needs to know which papers it could NOT read so it can ask the
-user for them instead of guessing.
+user for them instead of guessing. ``search_literature`` searches PubMed by
+default; its other sources are covered in ``tests/ai/test_research_tools.py``.
 """
 
 from __future__ import annotations
 
+import json
+
+import httpx
 import pytest
 
-from bionodulo.ai.tools import ToolContext, _search_literature
-
-
-class _FakeResponse:
-    def __init__(self, payload: dict | None = None, text: str = "") -> None:
-        self._payload = payload
-        self.text = text
-
-    def raise_for_status(self) -> None:
-        return None
-
-    def json(self) -> dict:
-        return self._payload or {}
-
+from bionodulo.ai import research_tools
+from bionodulo.ai.tools import ToolContext, aexecute_tool
 
 _SUMMARY = {
     "result": {
@@ -63,36 +55,36 @@ _FETCH_XML = """<PubmedArticleSet>
 """
 
 
-class _FakeClient:
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        pass
+def _install(monkeypatch: pytest.MonkeyPatch, handler) -> None:
+    async def no_sleep(_seconds: float) -> None:
+        return None
 
-    async def __aenter__(self) -> "_FakeClient":
-        return self
+    monkeypatch.setattr(research_tools, "_TRANSPORT", httpx.MockTransport(handler))
+    monkeypatch.setattr(research_tools, "_SLEEP", no_sleep)
+    monkeypatch.setattr(research_tools, "_last_request_at", {})
 
-    async def __aexit__(self, *args: object) -> bool:
-        return False
 
-    async def get(self, url: str, params: dict | None = None) -> _FakeResponse:
-        if "esearch" in url:
-            return _FakeResponse({"esearchresult": {"idlist": ["111", "222"]}})
-        if "esummary" in url:
-            return _FakeResponse(_SUMMARY)
-        if "efetch" in url:
-            return _FakeResponse(text=_FETCH_XML)
-        raise AssertionError(f"unexpected URL {url}")
+def _pubmed(request: httpx.Request) -> httpx.Response:
+    if "esearch" in request.url.path:
+        return httpx.Response(200, json={"esearchresult": {"idlist": ["111", "222"]}})
+    if "esummary" in request.url.path:
+        return httpx.Response(200, content=json.dumps(_SUMMARY))
+    if "efetch" in request.url.path:
+        return httpx.Response(200, text=_FETCH_XML)
+    raise AssertionError(f"unexpected URL {request.url}")
 
 
 @pytest.mark.asyncio
 async def test_search_literature_returns_abstracts_and_open_access_links(monkeypatch: pytest.MonkeyPatch) -> None:
-    import httpx
+    _install(monkeypatch, _pubmed)
 
-    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    result = await aexecute_tool("search_literature", {"query": "rna-seq", "max_results": 2}, ToolContext())
 
-    result = await _search_literature(ToolContext(), query="rna-seq", max_results=2)
-
-    assert result["count"] == 2
-    open_paper, closed_paper = result["results"]
+    assert result["status"] == "ok", result
+    found = result["result"]
+    assert found["source"] == "pubmed"
+    assert found["count"] == 2
+    open_paper, closed_paper = found["results"]
 
     assert open_paper["pmid"] == "111"
     assert "BACKGROUND: Differential analysis needs shrinkage." in open_paper["abstract"]
@@ -111,14 +103,8 @@ async def test_search_literature_returns_abstracts_and_open_access_links(monkeyp
 
 @pytest.mark.asyncio
 async def test_search_literature_handles_empty_result_sets(monkeypatch: pytest.MonkeyPatch) -> None:
-    import httpx
+    _install(monkeypatch, lambda request: httpx.Response(200, json={"esearchresult": {"idlist": []}}))
 
-    class _EmptyClient(_FakeClient):
-        async def get(self, url: str, params: dict | None = None) -> _FakeResponse:
-            return _FakeResponse({"esearchresult": {"idlist": []}})
+    result = await aexecute_tool("search_literature", {"query": "nothing matches this"}, ToolContext())
 
-    monkeypatch.setattr(httpx, "AsyncClient", _EmptyClient)
-
-    result = await _search_literature(ToolContext(), query="nothing matches this")
-
-    assert result == {"query": "nothing matches this", "results": [], "count": 0}
+    assert result["result"] == {"source": "pubmed", "query": "nothing matches this", "results": [], "count": 0}

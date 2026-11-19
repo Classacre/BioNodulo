@@ -209,6 +209,8 @@ test('timed-out admission reconciles the server run and never submits twice when
   let submissions = 0;
   let summaryRequests = 0;
   let finishResponse: (() => void) | undefined;
+  // The server admitted the run while the request was out; the page clock starts at the real time.
+  const admittedAt = new Date().toISOString();
   // The submission answers only after the editor has given up on it, and the
   // request may be gone by then.
   editorHost.beforeLoad(target => target.route(url => url.pathname === '/api/runs', async route => {
@@ -224,7 +226,7 @@ test('timed-out admission reconciles the server run and never submits twice when
       summaryRequests += 1;
       return { success: true, data: submissions ? [{
         id: 'admitted-run', workflowId: focused.id, workflowName: 'Actual submitted name', status: 'queued',
-        createdAt: '2026-10-16T00:00:00Z', startedAt: null, completedAt: null, durationMs: null, creditsUsed: null,
+        createdAt: admittedAt, startedAt: null, completedAt: null, durationMs: null, creditsUsed: null,
       }] : [] };
     },
     '/runs/admitted-run': {
@@ -239,7 +241,7 @@ test('timed-out admission reconciles the server run and never submits twice when
   await page.getByRole('button', { name: /^Run workflow/ }).click();
   await expect.poll(() => submissions).toBe(1);
   await page.clock.fastForward(180_001);
-  // The run the server did admit is found, and the button follows it: Stop,
+  // The run the server did admit is found as this editor's, and the button follows it: Stop,
   // usable, never stuck waiting for the lost answer.
   await expect(page.locator('button.run-split-main')).toHaveText('Stop');
   await expect(page.locator('button.run-split-main')).toBeEnabled();

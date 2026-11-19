@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +122,34 @@ def test_a_password_given_to_curl_or_sshpass_on_its_own_flag_is_masked(mask: Any
 )
 def test_minus_u_and_minus_p_of_other_tools_survive(mask: Any, text: str) -> None:
     assert mask(text) == text
+
+
+@BOTH
+def test_every_password_flag_of_one_curl_command_is_masked(mask: Any) -> None:
+    text = "curl -u admin:hunter2 https://h/a -u backup:tiger3 https://h/b | samtools view -u x chr1:1-2"
+    assert mask(text) == "curl -u admin:*** https://h/a -u backup:*** https://h/b | samtools view -u x chr1:1-2"
+
+
+ADVERSARIAL_COMMANDS = {
+    "curl words": "curl ",
+    "curl options without a user": "curl -x ",
+    "user flags without a password": "curl -u admin ",
+    "user flags of another command": "curl x; samtools -u a:b ",
+    "an unclosed quoted user": "curl -u 'admin ",
+    "sshpass words": "sshpass ",
+    "sshpass options without -p": "sshpass -f ",
+}
+
+
+@BOTH
+@pytest.mark.parametrize("unit", ADVERSARIAL_COMMANDS.values(), ids=ADVERSARIAL_COMMANDS.keys())
+def test_masking_a_long_text_of_command_words_stays_fast(mask: Any, unit: str) -> None:
+    # Each of these took seconds to minutes with a pattern that read the rest
+    # of the command again from every "curl" or "sshpass" in it.
+    text = (unit * (200_000 // len(unit) + 1))[:200_000]
+    started = time.perf_counter()
+    mask(text)
+    assert time.perf_counter() - started < 0.5
 
 
 @pytest.mark.parametrize(

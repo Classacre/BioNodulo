@@ -9,6 +9,7 @@ import { nodeDownloadProgressAtom } from '../state/runAtoms';
 import { getRuns, setRuns } from '../state/runs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { runFeedback } from '../features/runFeedback/runFeedback';
+import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import type { NodeStatus, RunRecord } from '../types';
 import { FakeWebSocket, installFakeWebSocket } from './helpers/fakeWebSocket';
 
@@ -47,6 +48,8 @@ beforeEach(() => {
   setLogs([]);
   runFeedback.reset();
   dismissAllNotifications();
+  // The runs here were submitted by this editor, so their ends are announced.
+  getDefaultStore().set(ownRunIdsAtom, new Set(['fast-run', 'stored', 'failed-run']));
 });
 
 describe('workflow completion progress', () => {

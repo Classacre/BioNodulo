@@ -68,16 +68,21 @@ export interface ActiveWorkflowTarget {
   commitHistoryPatch: (patch: Partial<Pick<Workflow, 'nodes' | 'edges'>>) => boolean;
 }
 
-/** Adds nodes (and the edges between them and the graph) to the open workflow as one undo step. */
+/**
+ * Adds nodes (and the edges between them and the graph) to the open workflow
+ * as one undo step. A refused add also drops the request to select its nodes.
+ */
 export function addNodesToActiveWorkflow(
   target: ActiveWorkflowTarget,
   nodes: readonly WorkflowNode[],
   edges: readonly WorkflowEdge[] = [],
 ): boolean {
   const current = target.activeWorkflowRef.current;
-  return target.commitHistoryPatch(edges.length
+  const added = target.commitHistoryPatch(edges.length
     ? { nodes: [...current.nodes, ...nodes], edges: [...current.edges, ...edges] }
     : { nodes: [...current.nodes, ...nodes] });
+  if (!added) withdrawNodeSelection(nodes.map(node => node.id));
+  return added;
 }
 
 // The nodes the latest add asked to select. The canvas applies the request
@@ -86,6 +91,13 @@ const selectionRequestAtom = atom<readonly string[] | null>(null);
 
 export function requestNodeSelection(ids: readonly string[]): void {
   getDefaultStore().set(selectionRequestAtom, ids.length ? [...ids] : null);
+}
+
+/** Drops the pending request if it names any of these nodes, which will not be added. */
+function withdrawNodeSelection(ids: readonly string[]): void {
+  const store = getDefaultStore();
+  const request = store.get(selectionRequestAtom);
+  if (request?.some(id => ids.includes(id))) store.set(selectionRequestAtom, null);
 }
 
 /**

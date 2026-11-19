@@ -2,6 +2,7 @@ import { act, render } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useWindowTitle, windowTitle } from '../features/layout/useWindowTitle';
+import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import { canvasRunScopeAtom, setRuns, updateRun } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
 
@@ -28,10 +29,12 @@ describe('the window title', () => {
   beforeEach(() => {
     document.title = 'BioNodulo - Visual Bioinformatics Pipelines';
     store.set(canvasRunScopeAtom, { workflow, editorMode: false, cloudSources: new Map() });
+    store.set(ownRunIdsAtom, new Set(['r1']));
   });
 
   afterEach(() => {
     setRuns([]);
+    store.set(ownRunIdsAtom, new Set<string>());
     store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
   });
 
@@ -68,6 +71,12 @@ describe('the window title', () => {
   it('shows no progress for a run of another tab', () => {
     render(<Title name="RNA-seq QC" unsaved={false} />);
     act(() => setRuns([run({ workflow_id: 'wf-other' })]));
+    expect(document.title).toBe('RNA-seq QC — BioNodulo');
+  });
+
+  it('shows no progress for a run of the open workflow that someone else started', () => {
+    render(<Title name="RNA-seq QC" unsaved={false} />);
+    act(() => setRuns([run({ run_id: 'teammate' })]));
     expect(document.title).toBe('RNA-seq QC — BioNodulo');
   });
 });

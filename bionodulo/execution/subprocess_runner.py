@@ -1,9 +1,9 @@
 """
 Real subprocess execution runner.
 
-Executes external bioinformatics tools via async subprocess, capturing
-stdout/stderr streams, writing log files, and forwarding log lines via
-callback.
+Executes external bioinformatics tools via async subprocess, writing each
+stream byte for byte to its log file and forwarding its lines as log events
+while the tool runs.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
@@ -21,10 +22,17 @@ from bionodulo.execution.errors import (
     NodeTimeoutError,
     looks_like_oom,
 )
+from bionodulo.execution.line_reader import CHUNK_SIZE, LineSplitter
 
 
 STREAM_CAPTURE_LIMIT = 1024 * 1024
 LOG_BATCH_LINES = 50
+# A log line reaches the emit callback at most this long after it was printed.
+# Not lower: the cloud worker turns every log event into an HTTP request sent
+# from its event loop.
+LOG_FLUSH_SECONDS = 1.0
+# Longer lines are cut in the log event; the log file keeps them whole.
+LOG_EVENT_MAX_LINE_CHARS = 8192
 STDERR_TAIL_LIMIT = 4096
 # Grace period between SIGTERM and SIGKILL when terminating a cancelled or
 # timed-out process group.
@@ -386,7 +394,7 @@ async def run_subprocess(
             written = 0
             termination = None
             try:
-                while chunk := await stream.read(64 * 1024):
+                while chunk := await stream.read(CHUNK_SIZE):
                     if termination is not None:
                         # Drain while terminating: awaiting process.wait() with
                         # a full pipe can otherwise deadlock on noisy children.
@@ -409,41 +417,47 @@ async def run_subprocess(
         captured = bytearray()
         truncated = False
         batch: list[str] = []
+        splitter = LineSplitter(max_line_chars=LOG_EVENT_MAX_LINE_CHARS)
+        loop = asyncio.get_running_loop()
+        flush_timer: asyncio.TimerHandle | None = None
+        handle = path.open("wb") if path else None
 
-        def _capture(text: str) -> None:
-            nonlocal truncated
-            encoded = text.encode("utf-8", errors="replace")
-            captured.extend(encoded)
-            overflow = len(captured) - STREAM_CAPTURE_LIMIT
-            if overflow > 0:
-                del captured[:overflow]
-                truncated = True
-
-        def _queue_log(text: str) -> None:
-            for line in text.splitlines():
-                batch.append(line)
-                if len(batch) >= LOG_BATCH_LINES:
-                    _emit(level, "\n".join(batch))
-                    batch.clear()
-
-        handle = path.open("w", encoding="utf-8", errors="replace") if path else None
-        try:
-            while True:
-                raw = await stream.readline()
-                if not raw:
-                    break
-                text = raw.decode("utf-8", errors="replace")
-                _capture(text)
-                _queue_log(text)
-                if handle:
-                    handle.write(text)
-                    if len(batch) == 0:
-                        handle.flush()
+        def _flush() -> None:
+            nonlocal flush_timer
+            if flush_timer is not None:
+                flush_timer.cancel()
+                flush_timer = None
             if batch:
-                _emit(level, "\n".join(batch))
+                lines = list(batch)
+                batch.clear()
+                _emit(level, "\n".join(lines))
             if handle:
                 handle.flush()
+
+        def _queue_lines(lines: list[str]) -> None:
+            nonlocal flush_timer
+            for line in lines:
+                batch.append(line)
+                if len(batch) >= LOG_BATCH_LINES:
+                    _flush()
+            if batch and flush_timer is None:
+                flush_timer = loop.call_later(LOG_FLUSH_SECONDS, _flush)
+
+        try:
+            while chunk := await stream.read(CHUNK_SIZE):
+                captured.extend(chunk)
+                overflow = len(captured) - STREAM_CAPTURE_LIMIT
+                if overflow > 0:
+                    del captured[:overflow]
+                    truncated = True
+                if handle:
+                    handle.write(chunk)
+                _queue_lines(splitter.feed(chunk))
+            _queue_lines(splitter.finish())
+            _flush()
         finally:
+            if flush_timer is not None:
+                flush_timer.cancel()
             if handle:
                 handle.close()
 
@@ -456,9 +470,7 @@ async def run_subprocess(
         binary_handle = stdout_path.open("xb") if stdout_binary and stdout_path else None
         popen_kwargs: dict[str, Any] = {}
         if os.name == "nt":
-            popen_kwargs["creationflags"] = getattr(
-                __import__("subprocess"), "CREATE_NEW_PROCESS_GROUP", 0
-            )
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         else:
             popen_kwargs["start_new_session"] = True
 
@@ -498,9 +510,7 @@ async def run_subprocess(
             _emit("error", f"[subprocess] Timeout after {timeout}s")
             await _terminate_process(process)
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
-            if timeout is not None:
-                raise NodeTimeoutError(timeout_seconds=timeout) from None
-            raise
+            raise NodeTimeoutError(timeout_seconds=timeout) from None
         except _Cancelled:
             _emit("error", "[subprocess] Cancelled; terminating process group")
             await _terminate_process(process)
@@ -513,8 +523,6 @@ async def run_subprocess(
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
             raise
         stdout_result, stderr_result = await asyncio.gather(stdout_task, stderr_task)
-    except asyncio.TimeoutError:
-        raise
     finally:
         if binary_handle is not None:
             binary_handle.close()

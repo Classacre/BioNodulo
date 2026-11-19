@@ -8,6 +8,11 @@
 // Nothing is shown at submit. A run still going after 1.5 s gets a progress
 // toast; the end of the run replaces it with the outcome. A failure stays until
 // it is dismissed.
+//
+// Only this person's own runs get messages. Someone else's run (a teammate's
+// cloud run, a run the MCP host or another client started on the engine) is
+// followed all the same, so a submit response that names it own after it has
+// ended still shows its outcome.
 
 import type { TFunction } from 'i18next';
 import i18n from '../../i18n';
@@ -21,6 +26,7 @@ import {
 import { getRuns, isActiveRun } from '../../state/runs';
 import type { RunRecord } from '../../types';
 import { formatDuration } from '../../utils/runTime';
+import { isOwnRunId } from '../runs/runOwnership';
 import { failureReason, firstLine } from './runResults';
 
 /** `interrupted`: the engine stopped the run because it restarted. */
@@ -96,6 +102,8 @@ export interface RunFeedbackDeps {
   };
   /** Run records, newest first. */
   runs: () => RunRecord[];
+  /** Whether this person started the run; see features/runs/runOwnership. */
+  isOwn: (runId: string) => boolean;
   copy: (text: string) => void;
 }
 
@@ -115,6 +123,10 @@ interface RunState {
   error?: string;
   /** The run was seen before it ended, so its outcome is news. */
   tracked: boolean;
+  /** This editor submitted or cancelled the run itself, so it is own whatever else is known. */
+  claimed: boolean;
+  /** It ended while it was not known as own; its outcome is shown if it turns out to be. */
+  withheld: boolean;
   timer?: unknown;
   /** A progress toast has been put up for this run. */
   shown: boolean;
@@ -123,11 +135,11 @@ interface RunState {
 type Payload = Record<string, unknown>;
 
 export interface RunFeedback {
-  /** The submit response for a run of this editor: arms the progress toast. */
+  /** The submit response for a run of this editor: the run is this person's, and its progress toast is armed. */
   onSubmitted: (runId: string, name: string) => void;
   /** One event from the socket, already unwrapped. */
   onRunEvent: (type: string, payload: Payload) => void;
-  /** The person cancelled the run from the editor. */
+  /** The person cancelled the run from the editor, their own or someone else's; either gets the message. */
   onCancelled: (runId: string, name?: string) => void;
   /** The stored run was reloaded; a failure may now name its node. */
   onSnapshot: (runId: string) => void;
@@ -188,7 +200,9 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   const stateOf = (runId: string, tracked: boolean): RunState => {
     let state = runs.get(runId);
     if (!state) {
-      state = { runId, phase: 'queued', seenAt: deps.now(), nodeTypes: new Map(), tracked, shown: false };
+      state = {
+        runId, phase: 'queued', seenAt: deps.now(), nodeTypes: new Map(), tracked, claimed: false, withheld: false, shown: false,
+      };
       runs.set(runId, state);
       if (runs.size > REMEMBERED_RUNS) {
         for (const [id, old] of runs) {
@@ -199,6 +213,8 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     }
     return state;
   };
+
+  const isMine = (state: RunState): boolean => state.claimed || deps.isOwn(state.runId);
 
   const runName = (state: RunState): string => state.name
     || deps.runs().find(run => run.run_id === state.runId)?.workflow_name
@@ -244,7 +260,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   };
 
   const armTimer = (state: RunState) => {
-    if (state.timer !== undefined || state.shown || isTerminalPhase(state.phase)) return;
+    if (state.timer !== undefined || state.shown || isTerminalPhase(state.phase) || !isMine(state)) return;
     state.timer = deps.setTimer(() => {
       state.timer = undefined;
       if (isTerminalPhase(state.phase)) return;
@@ -306,7 +322,8 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     const endedAt = deps.now();
     state.endedAt = endedAt;
     clearTimer(state);
-    showOutcome(state, phase, endedAt);
+    if (isMine(state)) showOutcome(state, phase, endedAt);
+    else state.withheld = true;
     refreshQueued();
   };
 
@@ -365,6 +382,13 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       const state = stateOf(runId, true);
       const renamed = Boolean(name) && name !== state.name;
       state.name = name || state.name;
+      state.claimed = true;
+      if (state.withheld && isTerminalPhase(state.phase)) {
+        // The run ended before its submit response said it was this editor's.
+        state.withheld = false;
+        showOutcome(state, state.phase as Exclude<RunPhase, 'queued' | 'running'>, state.endedAt ?? deps.now());
+        return;
+      }
       if (isTerminalPhase(state.phase)) {
         // The run ended before its submit response named it: correct the
         // name on the toast in place, without moving the run back.
@@ -458,6 +482,8 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       const state = stateOf(runId, true);
       if (name) state.name = state.name || name;
       state.tracked = true;
+      // The person cancelled it here, whoever started it: the message confirms that.
+      state.claimed = true;
       finish(state, 'cancelled');
     },
 
@@ -528,6 +554,7 @@ export const runFeedback = createRunFeedback({
     isShown: id => getNotificationsSnapshot().some(item => item.id === id),
   },
   runs: getRuns,
+  isOwn: isOwnRunId,
   copy: text => {
     void navigator.clipboard?.writeText(text).catch(() => {});
   },

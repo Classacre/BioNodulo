@@ -7,7 +7,6 @@ export const BACKEND_DIRECTORY_ENTRIES = new Set([
   "bionodulo",
   "web/dist",
   "templates",
-  "docs/help",
   "examples/workflows",
 ]);
 
@@ -48,8 +47,17 @@ const LOCAL_DIRECTORIES = new Set([
   ".mypy_cache", ".ruff_cache", "node_modules",
 ]);
 
+// Generated inputs of the catalogue build scripts (scripts/), which the running
+// backend never reads. The ledger alone is 3.3 MB.
+export const BUILD_ONLY_FILES = new Set([
+  "bionodulo/nodes/generated/baseline-ledger.json",
+  "bionodulo/nodes/generated/biotools_links.json",
+  "bionodulo/nodes/generated/inferred_contracts.json",
+]);
+
 export function isBackendFile(relativePath) {
   const parts = relativePath.split(/[\\/]/);
+  if (BUILD_ONLY_FILES.has(parts.join("/"))) return false;
   return !parts.some(part =>
     LOCAL_DIRECTORIES.has(part) || part === ".env" || part.startsWith(".env.") ||
     /\.(?:py[co]|log|tmp|bak)$/.test(part)

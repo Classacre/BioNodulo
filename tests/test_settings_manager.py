@@ -95,7 +95,7 @@ def test_setting_ids_are_stored_literally(tmp_path: Path) -> None:
 def test_defaults_are_only_the_settings_the_backend_reads(tmp_path: Path) -> None:
     defaults = SettingsManager(tmp_path / "settings.json").get_all()
 
-    assert all(key.startswith(("bionodulo.llm.", "bionodulo.hpc.", "bionodulo.collab.")) for key in defaults)
+    assert all(key.startswith(("bionodulo.llm.", "bionodulo.ai.", "bionodulo.hpc.", "bionodulo.collab.")) for key in defaults)
     assert defaults["bionodulo.collab.enabled"] is False
     for retired in ("theme", "bionodulo.theme", "bionodulo.canvas.inlinePreviews",
                     "bionodulo.canvas.autoArrangePreviews", "bionodulo.collab.presence", "editor_settings"):

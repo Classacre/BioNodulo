@@ -1,15 +1,9 @@
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::supervisor::Supervisor;
-use crate::{paths, provision, security, settings};
-
-#[tauri::command]
-pub fn get_version(app: AppHandle) -> String {
-    app.package_info().version.to_string()
-}
+use crate::supervisor::{PythonStatus, StartupState, Supervisor};
+use crate::{failure, paths, provision, settings};
 
 #[tauri::command]
 pub fn get_paths(app: AppHandle) -> Value {
@@ -32,41 +26,77 @@ pub fn get_paths(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
-pub fn get_settings(app: AppHandle) -> Value {
-    settings::get_all(&app)
-}
-
-#[tauri::command]
-pub fn get_setting(app: AppHandle, key: String) -> Value {
-    settings::get(&app, &key)
-}
-
-#[tauri::command]
 pub fn set_setting(app: AppHandle, key: String, value: Value) -> bool {
     settings::set_checked(&app, &key, value)
 }
 
+/// The backend's newest output and the sequence number of the last line, so a
+/// page that opens late can show what it missed and then follow `python:log`.
 #[tauri::command]
-pub fn get_python_status(sup: State<'_, Supervisor>) -> String {
-    sup.status().as_str().to_string()
+pub fn get_python_logs(sup: State<'_, Supervisor>) -> Value {
+    let (seq, lines) = sup.logs();
+    serde_json::json!({ "seq": seq, "lines": lines })
 }
 
+/// Where startup stands, including the classified failure once there is one.
 #[tauri::command]
-pub fn get_python_logs(sup: State<'_, Supervisor>) -> Vec<String> {
-    sup.logs()
+pub fn get_startup_state(sup: State<'_, Supervisor>) -> StartupState {
+    sup.startup_state()
 }
 
+/// Stop whatever is left of the backend and start again from the loading page.
 #[tauri::command]
-pub fn get_server_url(sup: State<'_, Supervisor>) -> String {
-    sup.server_url()
+pub async fn retry_start(app: AppHandle) -> Result<(), String> {
+    crate::restart_through_loading(&app).await
 }
 
+/// Reinstall the backend's packages, then start again. Offered when the
+/// backend stopped because a module was missing.
 #[tauri::command]
-pub async fn restart_python(
-    app: AppHandle,
-    sup: State<'_, Supervisor>,
-) -> Result<String, String> {
-    sup.restart(&app).await
+pub async fn repair_environment(app: AppHandle) -> Result<(), String> {
+    let sup = app.state::<Supervisor>();
+    if sup.status() == PythonStatus::Starting {
+        return Err("BioNodulo is already starting.".into());
+    }
+    // The packages cannot be replaced while the interpreter has them open.
+    sup.stop().await?;
+    sup.clear_failure(&app);
+    sup.progress(&app, "check_env", "Repairing the Python environment…", false);
+    crate::show_local_page(&app, "loading.html");
+    tauri::async_runtime::spawn(async move {
+        let venv = paths::venv_path(&app);
+        let repaired = if paths::venv_python(&venv).exists() {
+            provision::update_dependencies(&app).await
+        } else {
+            provision::setup(&app).await
+        };
+        match repaired {
+            Ok(()) => crate::start_backend_and_load(&app).await,
+            Err(e) => crate::show_startup_failure(
+                &app,
+                &format!("The Python environment could not be repaired: {e}"),
+            ),
+        }
+    });
+    Ok(())
+}
+
+/// Everything a bug report about a failed start needs, with the user's home
+/// directory replaced by `~` so it can be pasted publicly.
+#[tauri::command]
+pub fn get_diagnostics(app: AppHandle, sup: State<'_, Supervisor>) -> String {
+    let mut state = sup.startup_state();
+    state.recent_log.clear();
+    let mut out = provision::diagnostics(&app);
+    out.push_str(&format!("\n  logs:    {}", paths::logs_path(&app).display()));
+    out.push_str("\n\nStartup state:\n");
+    out.push_str(&serde_json::to_string_pretty(&state).unwrap_or_default());
+    out.push_str("\n\nLast backend output:\n");
+    out.push_str(&sup.log_tail(200).join("\n"));
+    match app.path().home_dir() {
+        Ok(home) => failure::redact_home(&out, &home.to_string_lossy()),
+        Err(_) => out,
+    }
 }
 
 #[tauri::command]
@@ -84,34 +114,10 @@ pub async fn run_setup(app: AppHandle) -> Result<Value, String> {
 #[tauri::command]
 pub async fn complete_setup(app: AppHandle) -> Result<Value, String> {
     settings::set_internal(&app, "firstRun", Value::Bool(false));
-    settings::set_internal(
-        &app,
-        "venvPath",
-        Value::String(paths::venv_path(&app).to_string_lossy().into_owned()),
-    );
-    // Navigate to the loading screen immediately so the user sees something
-    // while the backend starts. Previously the window sat on first-run.html
-    // for the entire startup time with no visible change — "Launch" appeared
-    // to do nothing. The backend start fires in the background and navigates
-    // to the app once it is ready (or to error.html on failure).
-    let _ = app.run_on_main_thread({
-        let app2 = app.clone();
-        move || {
-            if let Some(win) = app2.get_webview_window("main") {
-                let _ = win.eval("window.location.replace('loading.html')");
-            }
-        }
-    });
-    tauri::async_runtime::spawn(async move {
-        crate::start_backend_and_load(&app).await;
-    });
+    // Show the loading screen at once: the backend start takes a while and the
+    // wizard page would otherwise sit unchanged, as if Launch did nothing.
+    crate::restart_through_loading(&app).await?;
     Ok(serde_json::json!({ "success": true }))
-}
-
-#[tauri::command]
-pub async fn select_directory(app: AppHandle) -> Option<String> {
-    let folder = app.dialog().file().blocking_pick_folder();
-    folder.map(|p| p.to_string())
 }
 
 #[tauri::command]
@@ -159,26 +165,11 @@ pub fn open_in_window(app: AppHandle, url: String, title: String) {
 }
 
 #[tauri::command]
-pub fn open_path(app: AppHandle, path: String) -> String {
-    let roots = [paths::workspace_path(&app), paths::logs_path(&app)]
-        .into_iter()
-        .chain(app.path().download_dir().ok())
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    if !security::is_path_within_roots(&path, &roots) {
-        log::warn!("[ipc] refused open_path outside safe roots: {path}");
-        return "refused: path is outside the allowed directories".into();
-    }
-    match app.opener().open_path(path, None::<&str>) {
-        Ok(()) => String::new(),
-        Err(e) => e.to_string(),
-    }
-}
-
-#[tauri::command]
 pub fn show_logs(app: AppHandle) -> String {
-    let logs = paths::logs_path(&app).to_string_lossy().into_owned();
-    match app.opener().open_path(logs, None::<&str>) {
+    let logs = paths::logs_path(&app);
+    // Before the first backend start nothing has created the folder yet.
+    let _ = std::fs::create_dir_all(&logs);
+    match app.opener().open_path(logs.to_string_lossy(), None::<&str>) {
         Ok(()) => String::new(),
         Err(e) => e.to_string(),
     }

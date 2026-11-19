@@ -10,11 +10,15 @@ Free, keyless scholarly APIs — no credentials required anywhere:
   bioRxiv/medRxiv preprints (per-result ``source`` field).
 - ClinicalTrials.gov v2: clinical study search (NCT id, status, phase, sponsor).
 
-All handlers are async, share one ``httpx.AsyncClient`` per call with a 30 s
-timeout, throttle per host (a simple minimum-interval delay in the spirit of
-the nim_family token bucket), and return structured ``{"error": ...}`` dicts
-instead of raising on API failures. Parsing is stdlib-only: JSON plus
-``xml.etree`` for the arXiv Atom feed and PubMed abstracts.
+The assistant sees one ``search_literature`` tool whose ``source`` argument
+picks the index, plus ``get_paper`` and ``citation_lookup``. All handlers are
+async, share one ``httpx.AsyncClient`` per call with a 30 s timeout, throttle
+per host (a simple minimum-interval delay in the spirit of the nim_family
+token bucket), and return structured ``{"error": ...}`` dicts instead of
+raising on API failures. Parsing is stdlib-only: JSON plus ``xml.etree`` for
+the arXiv Atom feed and PubMed abstracts. httpx is imported on first use: its
+package import pulls in its command-line extras, which the server never needs
+at start-up.
 
 ``_TRANSPORT`` and ``_SLEEP`` are module-level seams for tests: a
 ``httpx.MockTransport`` swaps out the network, and a no-op sleep removes the
@@ -29,13 +33,13 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
-
-import httpx
+from urllib.parse import quote, urlsplit
 
 from bionodulo.ai.tool_types import ToolDefinition, ToolParameter
 
 if TYPE_CHECKING:
+    import httpx
+
     from bionodulo.ai.tools import ToolContext
 
 logger = logging.getLogger(__name__)
@@ -69,7 +73,7 @@ _last_request_at: dict[str, float] = {}
 
 async def _throttle(url: str) -> None:
     """Enforce the per-host minimum interval before a request."""
-    host = httpx.URL(url).host
+    host = urlsplit(url).hostname or ""
     interval = _HOST_MIN_INTERVAL_S.get(host, _DEFAULT_MIN_INTERVAL_S)
     last = _last_request_at.get(host)
     now = time.monotonic()
@@ -81,6 +85,8 @@ async def _throttle(url: str) -> None:
 
 
 def _new_client() -> httpx.AsyncClient:
+    import httpx
+
     return httpx.AsyncClient(
         timeout=REQUEST_TIMEOUT_S,
         transport=_TRANSPORT,
@@ -110,6 +116,16 @@ def _clamp_count(value: Any, default: int, maximum: int) -> int:
     except (TypeError, ValueError):
         count = default
     return max(1, min(count, maximum))
+
+
+def _year(value: Any) -> int | None:
+    """``year_from`` as an int; ``None`` when absent. Raises ValueError when malformed."""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"year_from must be an integer year, got {value!r}") from None
 
 
 # ---------------------------------------------------------------------------
@@ -161,24 +177,11 @@ def _openalex_card(work: dict[str, Any], *, abstract: bool = True) -> dict[str, 
     return card
 
 
-async def _literature_search(
-    ctx: ToolContext,
-    query: str,
-    max_results: int | None = 10,
-    year_from: int | None = None,
-    **kwargs: Any,
-) -> dict[str, Any]:
+async def _openalex_search(query: str, count: int, year_from: int | None) -> dict[str, Any]:
     """Search OpenAlex for works matching a free-text query."""
-    count = _clamp_count(max_results, 10, 50)
-    filters: list[str] = []
-    if year_from is not None:
-        try:
-            filters.append(f"from_publication_date:{int(year_from)}-01-01")
-        except (TypeError, ValueError):
-            return {"error": f"year_from must be an integer year, got {year_from!r}", "query": query}
     params: dict[str, Any] = {"search": query, "per-page": count}
-    if filters:
-        params["filter"] = ",".join(filters)
+    if year_from is not None:
+        params["filter"] = f"from_publication_date:{year_from}-01-01"
     try:
         async with _new_client() as client:
             payload = await _get_json(client, f"{OPENALEX_BASE}/works", params=params)
@@ -186,7 +189,7 @@ async def _literature_search(
         return {"error": f"OpenAlex search failed: {exc}", "query": query}
     works = payload.get("results") or []
     results = [_openalex_card(w) for w in works if isinstance(w, dict)]
-    return {"query": query, "year_from": year_from, "results": results, "count": len(results)}
+    return {"query": query, "results": results, "count": len(results)}
 
 
 # ---------------------------------------------------------------------------
@@ -196,10 +199,14 @@ async def _literature_search(
 
 def _pubmed_entry_card(pmid: str, entry: dict[str, Any]) -> dict[str, Any]:
     doi = ""
+    pmc = ""
     for article_id in entry.get("articleids", []) or []:
-        if article_id.get("idtype") == "doi" and not doi:
+        idtype = article_id.get("idtype")
+        if idtype == "doi" and not doi:
             doi = article_id.get("value", "")
-    return {
+        elif idtype == "pmc" and not pmc:
+            pmc = article_id.get("value", "")
+    card: dict[str, Any] = {
         "pmid": pmid,
         "title": entry.get("title", ""),
         "authors": [a.get("name", "") for a in (entry.get("authors") or [])][:6],
@@ -207,7 +214,12 @@ def _pubmed_entry_card(pmid: str, entry: dict[str, Any]) -> dict[str, Any]:
         "year": (entry.get("pubdate", "") or "")[:4],
         "doi": doi,
         "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+        "doi_url": f"https://doi.org/{doi}" if doi else "",
     }
+    if pmc:
+        # A PubMed Central id means a free full text exists.
+        card["free_full_text_url"] = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmc}/"
+    return card
 
 
 def _pubmed_abstracts_from_xml(xml_text: str) -> dict[str, str]:
@@ -235,35 +247,46 @@ def _pubmed_abstracts_from_xml(xml_text: str) -> dict[str, str]:
     return abstracts
 
 
-async def _pubmed_search(
-    ctx: ToolContext,
-    query: str,
-    max_results: int | None = 10,
-    email: str | None = None,
-    **kwargs: Any,
-) -> dict[str, Any]:
-    """Search PubMed via NCBI E-utilities (esearch + esummary)."""
-    count = _clamp_count(max_results, 10, 50)
-    extra = {"email": email} if email else {}
+async def _pubmed_search(query: str, count: int, year_from: int | None) -> dict[str, Any]:
+    """Search PubMed (esearch + esummary) and read the abstracts (efetch).
+
+    A paper with neither an abstract nor a PubMed Central copy carries an
+    ``access_note``, so the assistant asks the user for it instead of
+    guessing at its methods.
+    """
+    term: dict[str, Any] = {"db": "pubmed", "term": query, "retmax": count, "retmode": "json"}
+    if year_from is not None:
+        term.update({"datetype": "pdat", "mindate": str(year_from), "maxdate": "3000"})
     try:
         async with _new_client() as client:
-            search = await _get_json(
-                client,
-                f"{NCBI_BASE}/esearch.fcgi",
-                params={"db": "pubmed", "term": query, "retmax": count, "retmode": "json", **extra},
-            )
+            search = await _get_json(client, f"{NCBI_BASE}/esearch.fcgi", params=term)
             ids = (search.get("esearchresult", {}) or {}).get("idlist", []) or []
             if not ids:
                 return {"query": query, "results": [], "count": 0}
             summary = await _get_json(
                 client,
                 f"{NCBI_BASE}/esummary.fcgi",
-                params={"db": "pubmed", "id": ",".join(ids), "retmode": "json", **extra},
+                params={"db": "pubmed", "id": ",".join(ids), "retmode": "json"},
             )
+            abstracts = _pubmed_abstracts_from_xml(await _get_text(
+                client,
+                f"{NCBI_BASE}/efetch.fcgi",
+                params={"db": "pubmed", "id": ",".join(ids), "rettype": "abstract", "retmode": "xml"},
+            ))
     except Exception as exc:
         return {"error": f"PubMed search failed: {exc}", "query": query}
     payload = summary.get("result", {}) or {}
-    results = [_pubmed_entry_card(pmid, payload.get(pmid) or {}) for pmid in ids]
+    results = []
+    for pmid in ids:
+        card = _pubmed_entry_card(pmid, payload.get(pmid) or {})
+        card["abstract"] = abstracts.get(pmid, "")
+        if not card["abstract"] and "free_full_text_url" not in card:
+            card["access_note"] = (
+                "No abstract or free full text available — the paper is likely "
+                "paywalled. Ask the user to upload the PDF or paste the relevant "
+                "sections before relying on it."
+            )
+        results.append(card)
     return {"query": query, "results": results, "count": len(results)}
 
 
@@ -309,14 +332,8 @@ def _arxiv_cards_from_xml(xml_text: str) -> list[dict[str, Any]]:
     return cards
 
 
-async def _arxiv_search(
-    ctx: ToolContext,
-    query: str,
-    max_results: int | None = 10,
-    **kwargs: Any,
-) -> dict[str, Any]:
+async def _arxiv_search(query: str, count: int, year_from: int | None) -> dict[str, Any]:
     """Search the arXiv API (Atom feed parsed with stdlib xml.etree)."""
-    count = _clamp_count(max_results, 10, 50)
     try:
         async with _new_client() as client:
             text = await _get_text(
@@ -332,6 +349,9 @@ async def _arxiv_search(
     except Exception as exc:
         return {"error": f"arXiv search failed: {exc}", "query": query}
     results = _arxiv_cards_from_xml(text)
+    if year_from is not None:
+        results = [card for card in results
+                   if card["published"][:4].isdigit() and int(card["published"][:4]) >= year_from]
     return {"query": query, "results": results, "count": len(results)}
 
 
@@ -358,20 +378,15 @@ def _europepmc_card(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _europepmc_search(
-    ctx: ToolContext,
-    query: str,
-    max_results: int | None = 10,
-    **kwargs: Any,
-) -> dict[str, Any]:
+async def _europepmc_search(query: str, count: int, year_from: int | None) -> dict[str, Any]:
     """Search Europe PMC (keyless), which also indexes bioRxiv/medRxiv preprints."""
-    count = _clamp_count(max_results, 10, 50)
+    search = f"({query}) AND PUB_YEAR:[{year_from} TO 3000]" if year_from is not None else query
     try:
         async with _new_client() as client:
             payload = await _get_json(
                 client,
                 f"{EUROPEPMC_BASE}/search",
-                params={"query": query, "format": "json", "pageSize": count},
+                params={"query": search, "format": "json", "pageSize": count},
             )
     except Exception as exc:
         return {"error": f"Europe PMC search failed: {exc}", "query": query}
@@ -403,14 +418,8 @@ def _clinicaltrials_card(study: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _clinicaltrials_search(
-    ctx: ToolContext,
-    query: str,
-    max_results: int | None = 10,
-    **kwargs: Any,
-) -> dict[str, Any]:
+async def _clinicaltrials_search(query: str, count: int, year_from: int | None) -> dict[str, Any]:
     """Search ClinicalTrials.gov (API v2, keyless) for clinical studies."""
-    count = _clamp_count(max_results, 10, 50)
     try:
         async with _new_client() as client:
             payload = await _get_json(
@@ -422,7 +431,41 @@ async def _clinicaltrials_search(
         return {"error": f"ClinicalTrials.gov search failed: {exc}", "query": query}
     studies = payload.get("studies") or []
     results = [_clinicaltrials_card(s) for s in studies if isinstance(s, dict)]
-    return {"query": query, "results": results, "count": len(results)}
+    found: dict[str, Any] = {"query": query, "results": results, "count": len(results)}
+    if year_from is not None:
+        found["note"] = "year_from is not applied to ClinicalTrials.gov results."
+    return found
+
+
+_SEARCH_SOURCES = {
+    "pubmed": _pubmed_search,
+    "openalex": _openalex_search,
+    "europepmc": _europepmc_search,
+    "arxiv": _arxiv_search,
+    "clinicaltrials": _clinicaltrials_search,
+}
+
+
+async def _search_literature(
+    ctx: ToolContext,
+    query: str,
+    source: str | None = "pubmed",
+    max_results: int | None = 5,
+    year_from: int | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Search one scholarly index; ``source`` picks which."""
+    name = str(source or "pubmed").strip().lower()
+    search = _SEARCH_SOURCES.get(name)
+    if search is None:
+        return {"error": f"Unknown source {source!r}; use one of: {', '.join(_SEARCH_SOURCES)}.",
+                "query": query}
+    try:
+        since = _year(year_from)
+    except ValueError as exc:
+        return {"error": str(exc), "query": query}
+    result = await search(query, _clamp_count(max_results, 5, 20), since)
+    return {"source": name, **({"year_from": since} if since is not None else {}), **result}
 
 
 # ---------------------------------------------------------------------------
@@ -602,6 +645,8 @@ async def _citation_lookup(ctx: ToolContext, doi: str, **kwargs: Any) -> dict[st
                 # httpx replaces a URL's existing query string when ``params``
                 # is given, so merge into the URL first (the cites: filter
                 # embedded in cited_by_api_url must survive).
+                import httpx
+
                 citing_url = str(
                     httpx.URL(cited_by_url).copy_merge_params({"per-page": 5, "sort": "cited_by_count:desc"})
                 )
@@ -625,51 +670,23 @@ async def _citation_lookup(ctx: ToolContext, doi: str, **kwargs: Any) -> dict[st
 
 RESEARCH_TOOLS: list[ToolDefinition] = [
     ToolDefinition(
-        "literature_search",
-        "Search OpenAlex (broad, keyless citation index covering all fields) for papers matching a query. Returns title, first authors, year, venue, DOI, citation count, open-access PDF link, and abstract. Use year_from to restrict to recent work.",
+        "search_literature",
+        "Research the current literature (free, keyless). source picks the index: pubmed (default; biomedical, "
+        "with abstracts and free full-text links), openalex (all fields, citation counts, open-access PDFs), "
+        "europepmc (PubMed plus bioRxiv/medRxiv preprints; a result source of PPR marks a preprint), arxiv "
+        "(newest preprints) or clinicaltrials (NCT id, status, phase, sponsor). ALWAYS use this before designing "
+        "a new workflow from scratch, before choosing tools/nodes for an analysis, and whenever the user "
+        "brainstorms an approach or asks about best practices. If a key paper carries an access_note (no "
+        "abstract and no free full text), ask the user to upload it (give the link) before relying on it.",
         [
-            ToolParameter("query", "string", "Free-text search query"),
-            ToolParameter("max_results", "integer", "Maximum works to return (<=50)", required=False, default=10),
-            ToolParameter("year_from", "integer", "Only include works published from this year on", required=False, default=None),
+            ToolParameter("query", "string", "Search query"),
+            ToolParameter("source", "string", "pubmed, openalex, europepmc, arxiv or clinicaltrials",
+                          required=False, default="pubmed"),
+            ToolParameter("max_results", "integer", "Maximum results to return (<=20)", required=False, default=5),
+            ToolParameter("year_from", "integer", "Only include work published from this year on",
+                          required=False, default=None),
         ],
-        _literature_search,
-    ),
-    ToolDefinition(
-        "pubmed_search",
-        "Search PubMed (NCBI E-utilities, keyless) for biomedical papers. Returns PMID, title, authors, journal, year, and DOI. Prefer over literature_search for clinical/biomedical topics; use search_literature when abstracts are also needed.",
-        [
-            ToolParameter("query", "string", "PubMed search query"),
-            ToolParameter("max_results", "integer", "Maximum papers to return (<=50)", required=False, default=10),
-            ToolParameter("email", "string", "Optional contact email for NCBI politeness", required=False, default=None),
-        ],
-        _pubmed_search,
-    ),
-    ToolDefinition(
-        "arxiv_search",
-        "Search arXiv preprints (keyless). Returns arXiv id, title, authors, published date, summary, and PDF URL. Best for very recent methods that have not yet appeared in journals.",
-        [
-            ToolParameter("query", "string", "arXiv search query"),
-            ToolParameter("max_results", "integer", "Maximum papers to return (<=50)", required=False, default=10),
-        ],
-        _arxiv_search,
-    ),
-    ToolDefinition(
-        "europepmc_search",
-        "Search Europe PMC (keyless) for biomedical papers — covers PubMed plus bioRxiv/medRxiv preprints (the per-result 'source' field distinguishes them: MED/PMC vs PPR). Returns title, authors, journal, year, DOI/PMID, abstract, and open-access flag.",
-        [
-            ToolParameter("query", "string", "Europe PMC search query (supports fielded syntax, e.g. TITLE:\"deseq2\")"),
-            ToolParameter("max_results", "integer", "Maximum papers to return (<=50)", required=False, default=10),
-        ],
-        _europepmc_search,
-    ),
-    ToolDefinition(
-        "clinicaltrials_search",
-        "Search ClinicalTrials.gov (API v2, keyless) for clinical studies. Returns NCT id, title, overall status, phase, lead sponsor, and URL. Use for translational/clinical context behind a target or therapy.",
-        [
-            ToolParameter("query", "string", "Condition, intervention, or keyword query"),
-            ToolParameter("max_results", "integer", "Maximum studies to return (<=50)", required=False, default=10),
-        ],
-        _clinicaltrials_search,
+        _search_literature,
     ),
     ToolDefinition(
         "get_paper",

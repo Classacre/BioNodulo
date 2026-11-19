@@ -12,6 +12,7 @@ import type { ConsoleActionCopy } from '../../utils/consoleActionCopy';
 import { createWorkflowId, withWorkflowId } from '../../utils/workflowId';
 import { runFeedback } from '../runFeedback/runFeedback';
 import type { CloudRunPollContext } from './pollCloudRun';
+import { rememberOwnRun } from './runOwnership';
 
 type SetRuns = (update: (previous: RunRecord[]) => RunRecord[]) => void;
 type PollCloudRun = (runId: string, context?: CloudRunPollContext) => void;
@@ -143,12 +144,15 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
       const data = await apiPost<{ run_id: string; status?: string }>(
         `/api/runs/${encodeURIComponent(run.run_id)}/retry`,
       );
+      // A retry asked for here is this person's run, whoever started the first one.
+      rememberOwnRun(data.run_id);
+      const workflowName = consoleActionCopy.retryWorkflowName(run);
       addRun({
         run_id: data.run_id,
         // A retry runs the same stored workflow.
         ...(run.workflow_id ? { workflow_id: run.workflow_id } : {}),
         status: 'pending',
-        workflow_name: consoleActionCopy.retryWorkflowName(run),
+        workflow_name: workflowName,
         node_statuses: [],
         node_outputs: {},
         execution_plan: run.execution_plan ?? [],
@@ -156,6 +160,7 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
         artifacts: {},
         start_time: new Date().toISOString(),
       });
+      runFeedback.onSubmitted(data.run_id, workflowName);
       toast.success(consoleActionCopy.toast.retryQueued, { message: data.run_id });
     } catch (err) {
       logError('app.run.retry', err);

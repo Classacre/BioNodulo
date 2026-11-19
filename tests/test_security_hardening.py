@@ -219,7 +219,7 @@ async def test_assistant_turns_keep_concurrent_workflows_isolated(monkeypatch) -
             ready.set()
         await asyncio.wait_for(ready.wait(), timeout=2)
         return assistant.LLMResponse("", [{
-            "id": "same-provider-call-id", "name": "get_current_workflow", "arguments": {},
+            "id": "same-provider-call-id", "name": "get_workflow_summary", "arguments": {"full": True},
         }])
 
     monkeypatch.setattr(assistant, "_call_llm", model)
@@ -251,6 +251,37 @@ def test_netguard_blocks_internal_addresses_and_allows_public():
     assert_safe_url("http://8.8.8.8/")
     # Private egress is permitted only when explicitly opted in.
     assert_safe_url("http://10.0.0.5/", allow_private=True)
+
+
+@pytest.mark.asyncio
+async def test_netguard_async_check_resolves_on_the_loop_not_by_blocking(monkeypatch) -> None:
+    import socket
+
+    from bionodulo.core import netguard
+
+    def _blocking_lookup(*_args, **_kwargs):  # pragma: no cover - the failure itself
+        raise AssertionError("the async check must not call socket.getaddrinfo on the loop")
+
+    monkeypatch.setattr(netguard.socket, "getaddrinfo", _blocking_lookup)
+    loop = asyncio.get_running_loop()
+    resolved: dict[str, list] = {
+        "metadata.internal": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))],
+        "public.example": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))],
+    }
+
+    async def _loop_lookup(host, port, **_kwargs):
+        if host not in resolved:
+            raise socket.gaierror("unknown host")
+        return resolved[host]
+
+    monkeypatch.setattr(loop, "getaddrinfo", _loop_lookup)
+
+    with pytest.raises(ValueError, match="169.254.169.254"):
+        await netguard.assert_safe_url_async("http://metadata.internal/latest/meta-data/")
+    with pytest.raises(ValueError, match="non-http"):
+        await netguard.assert_safe_url_async("ftp://public.example/")
+    await netguard.assert_safe_url_async("https://public.example/data.fastq")
+    await netguard.assert_safe_url_async("https://does-not-resolve.example/")
 
 
 @pytest.mark.asyncio

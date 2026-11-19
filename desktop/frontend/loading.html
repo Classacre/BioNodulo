@@ -86,7 +86,7 @@
     <div class="wordmark">BioNodulo</div>
 
     <div class="steps" id="steps">
-      <!-- Populated by loading.js from startup:progress events -->
+      <!-- Driven by loading.js from the startup state -->
       <div class="step pending" id="s-check_env">
         <div class="step-icon"></div>
         <div class="step-text">
@@ -111,7 +111,7 @@
     </div>
 
     <div class="log-wrap">
-      <button class="log-toggle" onclick="toggleLog(this)">
+      <button class="log-toggle" id="log-toggle" type="button" aria-expanded="false" aria-controls="log-body">
         <span>Backend logs</span><span id="log-arrow">▸</span>
       </button>
       <div class="log-body" id="log-body">

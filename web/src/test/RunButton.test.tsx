@@ -3,6 +3,8 @@ import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunButton from '../components/layout/RunButton';
 import { CONFIRM_STOP_AFTER_MS } from '../commands/definitions/runControl';
+import { executeCommand } from '../commands/registry';
+import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import { setLanguage } from '../i18n';
 import { runSubmittingAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, setRuns } from '../state/runs';
@@ -49,6 +51,8 @@ describe('RunButton', () => {
     await setLanguage('en');
     commands = installTestCommands();
     store.set(canvasRunScopeAtom, { workflow, editorMode: false, cloudSources: new Map() });
+    // The runs these tests start are this person's; a teammate's is named so.
+    store.set(ownRunIdsAtom, new Set(['r1', 'r2', 'r3', 'other']));
     mocks.apiPost.mockReset().mockResolvedValue({});
     mocks.confirmDialog.mockReset().mockResolvedValue(true);
   });
@@ -58,6 +62,7 @@ describe('RunButton', () => {
     setRuns([]);
     store.set(runSubmittingAtom, false);
     store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
+    store.set(ownRunIdsAtom, new Set<string>());
   });
 
   it('runs the workflow when idle', () => {
@@ -199,6 +204,47 @@ describe('RunButton', () => {
       await act(async () => { fireEvent.click(main()); });
       expect(mocks.confirmDialog).toHaveBeenCalledTimes(2);
       expect(cancelled()).toEqual(['/api/queue/r3/cancel', '/api/queue/r2/cancel', '/api/queue/r1/cancel']);
+    });
+  });
+
+  describe('with a run of the open workflow that a teammate started', () => {
+    const teammate = (patch: Partial<RunRecord> = {}) => activeRun({ run_id: 'teammate', ...patch });
+    const cancelled = () => mocks.apiPost.mock.calls.map(([path]) => path);
+
+    it('stays Run while only their run goes, and run.stop cancels nothing', async () => {
+      render(<RunButton menuItems={[]} menuTitle="Run options" />);
+      act(() => setRuns([teammate(), teammate({ run_id: 'teammate-queued', status: 'pending', node_statuses: [] })]));
+
+      expect(main()).toHaveTextContent(/^Run$/);
+      expect(main()).toHaveAccessibleName('Run workflow (Ctrl+Enter)');
+      expect(main().querySelector('.run-progress')).toBeNull();
+      // The command refuses: there is no run of this person's to stop.
+      await act(async () => { await expect(executeCommand('run.stop')).resolves.toBe(false); });
+      fireEvent.click(main());
+
+      expect(mocks.apiPost).not.toHaveBeenCalled();
+      expect(getRuns().map(run => run.status)).toEqual(['running', 'pending']);
+      expect(commands.services.runWorkflow).toHaveBeenCalledOnce();
+    });
+
+    it('stops my running run and my two queued runs, and leaves theirs going', async () => {
+      render(<RunButton menuItems={[]} menuTitle="Run options" />);
+      act(() => setRuns([
+        activeRun({ run_id: 'r3', status: 'pending', node_statuses: [] }),
+        teammate(),
+        activeRun({ run_id: 'r2', status: 'pending', node_statuses: [] }),
+        activeRun({ run_id: 'r1' }),
+      ]));
+      // Their run is not counted among the runs Stop stops.
+      expect(main()).toHaveAccessibleName('Running 3 of 4 · Align · 2 queued. Click to stop. (Ctrl+Alt+Enter)');
+
+      await act(async () => { fireEvent.click(main()); });
+
+      expect(cancelled()).toEqual(['/api/queue/r3/cancel', '/api/queue/r2/cancel', '/api/queue/r1/cancel']);
+      expect(getRuns().map(run => [run.run_id, run.status])).toEqual([
+        ['r3', 'cancelled'], ['teammate', 'running'], ['r2', 'cancelled'], ['r1', 'cancelled'],
+      ]);
+      expect(main()).toHaveTextContent(/^Run$/);
     });
   });
 

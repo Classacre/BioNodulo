@@ -7,7 +7,7 @@
 // Heavy Python *dependencies* are NOT bundled — they're installed at first run
 // into a per-user venv via uv (keeps the installer ~thin, ComfyUI pattern).
 //
-// Run this once per build machine before electron-builder. Idempotent.
+// Run this once per build machine before `tauri build`. Idempotent.
 import { mkdir, rm, chmod, copyFile, readdir } from "node:fs/promises";
 import { existsSync, createWriteStream } from "node:fs";
 import { spawn } from "node:child_process";
