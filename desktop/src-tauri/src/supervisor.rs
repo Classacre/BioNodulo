@@ -88,11 +88,27 @@ pub struct StartupState {
     pub recent_log: Vec<String>,
 }
 
+impl StartupState {
+    /// The state at the beginning of an attempt: notices stay, and `rev` keeps
+    /// growing so pages never mistake the new state for an old one.
+    fn fresh(&self) -> StartupState {
+        StartupState {
+            stage: "check_env".into(),
+            notices: self.notices.clone(),
+            rev: self.rev,
+            ..StartupState::default()
+        }
+    }
+}
+
 struct Inner {
     status: PythonStatus,
     logs: VecDeque<String>,
     /// Number of lines ever appended; the sequence number of the newest one.
     log_seq: u64,
+    /// `log_seq` when the current start began: a failure is explained by its
+    /// own output, not by an earlier attempt's.
+    attempt_seq: u64,
     log_file: Option<BackendLog>,
     startup: StartupState,
     server_url: String,
@@ -112,6 +128,7 @@ impl Default for Supervisor {
                 status: PythonStatus::Stopped,
                 logs: VecDeque::with_capacity(MAX_LOG_LINES),
                 log_seq: 0,
+                attempt_seq: 0,
                 log_file: None,
                 startup: StartupState::default(),
                 server_url: String::new(),
@@ -143,10 +160,16 @@ impl Supervisor {
         tail(&self.inner.lock().unwrap().logs, lines)
     }
 
+    /// Like [`Self::log_tail`], but only lines printed since the current (or
+    /// last) start began.
+    pub fn attempt_log_tail(&self, lines: usize) -> Vec<String> {
+        attempt_tail(&self.inner.lock().unwrap(), lines)
+    }
+
     pub fn startup_state(&self) -> StartupState {
         let inner = self.inner.lock().unwrap();
         let mut state = inner.startup.clone();
-        state.recent_log = tail(&inner.logs, STATE_LOG_LINES);
+        state.recent_log = attempt_tail(&inner, STATE_LOG_LINES);
         state
     }
 
@@ -155,13 +178,10 @@ impl Supervisor {
         self.handles().update(app, |state| state.error = Some(error));
     }
 
-    /// Forget the last failure before starting again, so the loading page does
-    /// not show it while the new attempt has not begun.
+    /// Forget the last attempt before starting again, so the loading page does
+    /// not show its failure or its last step while the new one has not begun.
     pub fn clear_failure(&self, app: &AppHandle) {
-        self.handles().update(app, |state| {
-            state.error = None;
-            state.done = false;
-        });
+        self.handles().update(app, |state| *state = state.fresh());
     }
 
     pub fn add_notice(&self, notice: String) {
@@ -194,9 +214,8 @@ impl Supervisor {
                 return false;
             }
             inner.status = PythonStatus::Starting;
-            let notices = std::mem::take(&mut inner.startup.notices);
-            let rev = inner.startup.rev;
-            inner.startup = StartupState { notices, rev, ..StartupState::default() };
+            inner.startup = inner.startup.fresh();
+            inner.attempt_seq = inner.log_seq;
         }
         let _ = app.emit("python:status-change", PythonStatus::Starting.as_str());
         true
@@ -437,7 +456,7 @@ impl Supervisor {
 
     /// Last few captured lines, for embedding in a startup failure.
     fn recent_output(&self) -> String {
-        let lines = self.log_tail(8);
+        let lines = self.attempt_log_tail(8);
         if lines.is_empty() {
             return " It produced no output at all, which usually means the command \
                      itself could not run."
@@ -565,6 +584,11 @@ fn tail(lines: &VecDeque<String>, n: usize) -> Vec<String> {
     lines.iter().skip(lines.len().saturating_sub(n)).cloned().collect()
 }
 
+fn attempt_tail(inner: &Inner, n: usize) -> Vec<String> {
+    let since_start = usize::try_from(inner.log_seq - inner.attempt_seq).unwrap_or(usize::MAX);
+    tail(&inner.logs, n.min(since_start))
+}
+
 /// Forward every line of a child's output. Bytes that are not UTF-8 are
 /// replaced rather than ending the stream: a reader that stopped would leave
 /// the pipe full and block the backend on its next write.
@@ -667,6 +691,44 @@ mod tests {
         let lines: VecDeque<String> = (0..5).map(|n| n.to_string()).collect();
         assert_eq!(tail(&lines, 2), ["3", "4"]);
         assert_eq!(tail(&lines, 10).len(), 5);
+    }
+
+    #[test]
+    fn a_new_attempt_keeps_notices_and_moves_rev_forward_only() {
+        let old = StartupState {
+            stage: "health_wait".into(),
+            label: "Still starting… (40s)".into(),
+            done: true,
+            error: Some(crate::failure::classify_failure("x", &[])),
+            notices: vec!["settings were reset".into()],
+            rev: 12,
+            ..Default::default()
+        };
+        let fresh = old.fresh();
+        assert_eq!(fresh.stage, "check_env");
+        assert_eq!(fresh.label, "");
+        assert!(!fresh.done);
+        assert_eq!(fresh.error, None);
+        assert_eq!(fresh.notices, ["settings were reset"]);
+        assert_eq!(fresh.rev, 12);
+    }
+
+    #[test]
+    fn a_failure_is_explained_by_its_own_attempt_only() {
+        let sup = Supervisor::default();
+        {
+            let mut inner = sup.inner.lock().unwrap();
+            for line in ["ModuleNotFoundError: No module named 'old'", "earlier attempt"] {
+                inner.logs.push_back(line.into());
+                inner.log_seq += 1;
+            }
+            inner.attempt_seq = inner.log_seq;
+            inner.logs.push_back("this attempt".into());
+            inner.log_seq += 1;
+        }
+        assert_eq!(sup.attempt_log_tail(40), ["this attempt"]);
+        assert_eq!(sup.log_tail(40).len(), 3, "diagnostics still see everything");
+        assert_eq!(sup.startup_state().recent_log, ["this attempt"]);
     }
 
     #[test]

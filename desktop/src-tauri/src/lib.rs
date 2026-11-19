@@ -249,7 +249,7 @@ pub async fn restart_through_loading(app: &tauri::AppHandle) -> Result<(), Strin
 /// read the state.
 pub fn show_startup_failure(app: &tauri::AppHandle, error_text: &str) {
     let sup = app.state::<Supervisor>();
-    sup.fail(app, failure::classify_failure(error_text, &sup.log_tail(40)));
+    sup.fail(app, failure::classify_failure(error_text, &sup.attempt_log_tail(40)));
     show_local_page(app, &format!("error.html?message={}", urlencoding_min(error_text)));
 }
 
