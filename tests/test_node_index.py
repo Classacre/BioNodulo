@@ -386,9 +386,12 @@ def _subgraph_port_metadata(node: dict) -> dict:
 
 
 def test_official_template_edges_have_renderable_editor_handles():
-    """Every bundled edge must attach to a port the editor actually renders."""
+    """Every bundled edge must attach to a port the editor actually renders.
+
+    Every visible input renders a handle: a port row, or the connection point of
+    a parameter drawn as a field.
+    """
     metadata = json.loads((_REPO_ROOT / "bionodulo/nodes/node_metadata.json").read_text())
-    widget_types = {"STRING", "INT", "FLOAT", "BOOLEAN", "COMBO"}
     failures: list[str] = []
 
     for template_path in sorted((_REPO_ROOT / "templates").glob("*.json")):
@@ -433,18 +436,6 @@ def test_official_template_edges_have_renderable_editor_handles():
             if not isinstance(spec, list) or len(spec) < 2:
                 failures.append(
                     f"{template_path.name}:{edge_id}: missing target handle {target_handle!r}"
-                )
-                continue
-
-            input_type, config = str(spec[0]), spec[1]
-            config = config if isinstance(config, dict) else {}
-            is_widget = (
-                input_type in widget_types or bool(config.get("options"))
-            ) and not config.get("forceInput") and not config.get("link")
-            promoted = target_handle in target_node.get("ui", {}).get("promotedInputs", [])
-            if is_widget and not promoted:
-                failures.append(
-                    f"{template_path.name}:{edge_id}: target {target_handle!r} renders as a widget"
                 )
 
     assert failures == [], "\n".join(failures)

@@ -8,23 +8,14 @@ import { ALIGN_MENU_ITEMS, buildMenuItems, type MenuContext, type MenuTarget } f
 import ContextMenu from '../components/ui/ContextMenu';
 import type { MenuItem } from '../components/ui/Menu';
 import { getKeybindingsSnapshot } from '../state/keybindings';
-import type { NodeMetadata, ObjectInfo, WorkflowNode } from '../types';
+import type { WorkflowNode } from '../types';
 import { IO_INPUTS_TYPE } from '../utils/subgraphView';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
-const trim: NodeMetadata = {
-  id: 'trim', display_name: 'Trim', category: 'trimming',
-  input_types: {
-    required: { reads: { type: 'FASTQ' }, quality: { type: 'INT', default: 20, label: 'Quality' } },
-    optional: { adapter: { type: 'STRING' } },
-  },
-  return_names: ['trimmed'], return_types: ['FASTQ'],
-};
-const objectInfo: ObjectInfo = { trim };
 const at = { x: 120, y: 80 };
 
 function context(node: WorkflowNode | undefined, extra: Partial<MenuContext> = {}): MenuContext {
-  return { node, objectInfo, allParamInputs: false, selectionSize: 0, canComment: false, t: key => key, ...extra };
+  return { node, selectionSize: 0, canComment: false, t: key => key, ...extra };
 }
 
 function trimNode(ui: WorkflowNode['ui'] = {}): WorkflowNode {
@@ -67,7 +58,7 @@ describe('canvas menu items', () => {
     const items = buildMenuItems({ kind: 'node', nodeId: 'n1', at }, context(node, { canComment: true }));
 
     expect(keys(items)).toEqual([
-      'run', 'rename', 'duplicate', 'copy', 'sep0', 'info', 'logs', 'comment', 'addInput',
+      'run', 'rename', 'duplicate', 'copy', 'sep0', 'info', 'logs', 'comment',
       'sep1', 'mute', 'bypass', 'pin', 'output', 'collapse', 'sep2', 'delete',
     ]);
     expect(item(items, 'run')).toMatchObject({ commandId: 'workflow.runSelected', label: 'canvas.menu.run' });
@@ -96,22 +87,11 @@ describe('canvas menu items', () => {
     expect(item(items, 'delete').disabled).toBe(true);
   });
 
-  it('lists every widget parameter under Add input, with All switching every input dot on, or off when all are on', () => {
+  it('has no Add input submenu: every parameter has its own connection point, even on a node saved with promoted inputs', () => {
     const items = buildMenuItems({ kind: 'node', nodeId: 'n1', at }, context(trimNode({ promotedInputs: ['quality'] })));
-    const children = item(items, 'addInput').children!;
 
-    expect(children.map(({ key, commandId, args, label, checked }) => ({ key, commandId, args, label, checked }))).toEqual([
-      { key: 'promote:__all__', commandId: 'canvas.setParamInputs', args: { nodeId: 'n1', keys: ['quality', 'adapter'] }, label: undefined, checked: false },
-      { key: 'promote:__sep__', commandId: undefined, args: undefined, label: undefined, checked: undefined },
-      { key: 'promote:quality', commandId: 'canvas.toggleParamInput', args: { nodeId: 'n1', key: 'quality' }, label: 'Quality', checked: true },
-      { key: 'promote:adapter', commandId: 'canvas.toggleParamInput', args: { nodeId: 'n1', key: 'adapter' }, label: 'adapter', checked: false },
-    ]);
-
-    const allOn = buildMenuItems({ kind: 'node', nodeId: 'n1', at }, context(trimNode({ promotedInputs: ['quality', 'adapter'] })));
-    expect(item(item(allOn, 'addInput').children!, 'promote:__all__')).toMatchObject({ args: { nodeId: 'n1', keys: [] }, checked: true });
-
-    const locked = buildMenuItems({ kind: 'node', nodeId: 'n1', at }, context(trimNode(), { allParamInputs: true }));
-    expect(item(locked, 'addInput').children!.filter(row => row.kind === 'checkbox').every(row => row.checked && row.disabled)).toBe(true);
+    expect(keys(items)).not.toContain('addInput');
+    expect(items.some(row => row.children?.some(child => child.key.startsWith('promote:')))).toBe(false);
   });
 
   it('offers a subgraph node entering and unpacking, and a multi-selection grouping, conversion and alignment except on a boundary panel', () => {

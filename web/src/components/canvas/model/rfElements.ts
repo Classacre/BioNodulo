@@ -5,7 +5,7 @@ import { MarkerType, type Edge as RFEdge, type Node as RFNode } from '@xyflow/re
 import type { CSSProperties } from 'react';
 import type { TFunction } from 'i18next';
 import type { WorkflowEdge, WorkflowNode } from '../../../types';
-import { edgeColorForSource } from '../../../utils';
+import { typeColor } from '../../../utils/typeColors';
 import { nodeCategoryDisplayLabel } from '../../../utils/nodeCategories';
 import { IO_INPUTS_TYPE, isIOPanelNode } from '../../../utils/subgraphView';
 import type { GraphNode } from '../canvasModel';
@@ -91,7 +91,9 @@ export interface EdgeLook {
 
 /**
  * One style (and arrow marker) object per colour, shared by every edge of that
- * colour, so a rebuilt edge does not hand BioEdge a new style object.
+ * colour, so a rebuilt edge does not hand BioEdge a new style object. The
+ * width is React Flow's stroke-width variable rather than a stroke-width, so
+ * the stylesheet can draw a hovered or selected link wider than it.
  */
 export function edgeLookCache(width: number, arrows: boolean): (stroke: string) => EdgeLook {
   const looks = new Map<string, EdgeLook>();
@@ -99,7 +101,7 @@ export function edgeLookCache(width: number, arrows: boolean): (stroke: string) 
     let look = looks.get(stroke);
     if (!look) {
       look = {
-        style: { stroke, strokeWidth: width },
+        style: { stroke, ['--xy-edge-stroke-width' as string]: width },
         ...(arrows ? { markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 18, height: 18 } } : {}),
       };
       looks.set(stroke, look);
@@ -122,7 +124,7 @@ export interface RfEdgeOptions {
 }
 
 export function toRfEdge(edge: WorkflowEdge, options: RfEdgeOptions): RFEdge {
-  const look = options.look(edgeColorForSource(options.outType));
+  const look = options.look(typeColor(options.outType));
   return {
     id: edge.id,
     source: edge.from.node,

@@ -26,11 +26,13 @@ interface InlineTitleProps {
   nodeId: string;
   title: string;
   className: string;
+  /** The canvas tooltip describes this title (data-node-title), so it has no native one. */
+  canvasTooltip?: boolean;
   /** The new title, trimmed; '' asks for the default title. Called only when it changed. */
   onCommit: (title: string) => void;
 }
 
-function TitleField({ nodeId, title, onCommit }: Omit<InlineTitleProps, 'className'>) {
+function TitleField({ nodeId, title, onCommit }: Omit<InlineTitleProps, 'className' | 'canvasTooltip'>) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const settled = useRef(false);
@@ -75,13 +77,14 @@ function TitleField({ nodeId, title, onCommit }: Omit<InlineTitleProps, 'classNa
   );
 }
 
-export default function InlineTitle({ nodeId, title, className, onCommit }: InlineTitleProps) {
+export default function InlineTitle({ nodeId, title, className, canvasTooltip = false, onCommit }: InlineTitleProps) {
   const editing = useAtomValue(useMemo(() => selectAtom(editingTitleAtom, id => id === nodeId), [nodeId]));
   if (editing) return <TitleField nodeId={nodeId} title={title} onCommit={onCommit} />;
   return (
     <span
       className={className}
-      title={title}
+      title={canvasTooltip ? undefined : title}
+      data-node-title={canvasTooltip ? '' : undefined}
       onDoubleClick={event => {
         // The title's own gesture: not the node's (entering a subgraph) nor the canvas's.
         event.stopPropagation();

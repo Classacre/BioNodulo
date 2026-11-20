@@ -4,12 +4,15 @@
 // inputs '+' (or to the outputs '+') creates a new port. These are canvas-only
 // node types: they never appear in the node library and are never stored in
 // the workflow (the canvas synthesizes them in deriveView and strips them in
-// writeViewBack).
-import { memo } from 'react';
+// writeViewBack). Their ports carry the colour of their type and the
+// attributes the canvas tooltip and the drag feedback read, like a node's.
+import '../../styles/ux/ports.css';
+import { memo, type CSSProperties } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { NODE_HEADER_H, NODE_PIN_H } from '../../utils/nodeLayout';
 import { ADD_PORT_HANDLE } from '../../utils/subgraphView';
+import { typeColor } from '../../utils/typeColors';
 
 interface SubgraphIONodeData extends Record<string, unknown> {
   kind: 'inputs' | 'outputs';
@@ -39,7 +42,6 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
               className={`bio-node-port ${isInputs ? 'bio-node-port-out' : 'bio-node-port-in'}`}
               key={port.name}
               style={{ height: NODE_PIN_H }}
-              title={`${port.name}: ${port.type}`}
             >
               {!isInputs && (
                 <Handle
@@ -47,6 +49,9 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
                   position={Position.Left}
                   id={port.name}
                   className={`bio-handle bio-handle-in ${port.connected ? 'connected' : ''}`}
+                  style={{ '--port-color': typeColor(port.type) } as CSSProperties}
+                  data-port={`in:${port.name}`}
+                  data-type={port.type}
                 />
               )}
               <span className="bio-node-port-label">{port.name}</span>
@@ -56,6 +61,9 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
                   position={Position.Right}
                   id={port.name}
                   className={`bio-handle bio-handle-out ${port.connected ? 'connected' : ''}`}
+                  style={{ '--port-color': typeColor(port.type) } as CSSProperties}
+                  data-port={`out:${port.name}`}
+                  data-type={port.type}
                 />
               )}
             </div>

@@ -8,8 +8,14 @@
 // run result and the inline output preview; a remote-input download draws a
 // bar along the top edge. Comment pins and collaborator cursors are canvas
 // overlays, not part of the node.
+//
+// Every port carries the colour of its data type and the attributes the
+// canvas reads it by (data-port, data-type): the drag feedback dims the ports
+// a link does not fit, and the canvas tooltip describes a port, the title and
+// a parameter, so none of them has a native title of its own.
 import '../../styles/ux/selection.css';
-import { memo, useContext, useEffect, useRef } from 'react';
+import '../../styles/ux/ports.css';
+import { memo, useContext, useEffect, useRef, type CSSProperties } from 'react';
 import { Handle, Position, NodeResizer, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
@@ -23,6 +29,7 @@ import NodeWidgets from './NodeWidgets';
 import NodePreview, { CloudNodePreviewMenu } from './NodePreview';
 import NodeDownloadBar from './NodeDownloadBar';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
+import { typeColor } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
 
@@ -31,6 +38,20 @@ interface BioNodeData extends Record<string, unknown> {
   categoryLabel: string;
   missingDependency: boolean;
 }
+
+type Port = GraphNode['inputs'][number];
+
+/** What every port handle carries: its colour and how the canvas finds it. */
+function portProps(direction: 'in' | 'out', port: { name: string; type: string }, style?: CSSProperties) {
+  return {
+    style: { ...style, '--port-color': typeColor(port.type) } as CSSProperties,
+    'data-port': `${direction}:${port.name}`,
+    'data-type': port.type,
+  };
+}
+
+// A collapsed node hides its body, so its ports are pinned to the header.
+const HEADER_PIN: CSSProperties = { top: NODE_HEADER_H / 2 };
 
 function BioNodeComponent({ id, data, selected }: NodeProps) {
   const { t } = useTranslation();
@@ -46,7 +67,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
     || g.meta?.registry_origin?.execution_status === 'definition_only';
   const updateNodeInternals = useUpdateNodeInternals();
   const handleKey = JSON.stringify([
-    g.collapsed, g.promotedInputs,
+    g.collapsed, g.linkedParams,
     g.inputs.map(port => port.name), g.outputs.map(port => port.name),
     g.headerInputs?.map(port => port.name), g.headerOutputs?.map(port => port.name),
   ]);
@@ -62,16 +83,21 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
     previousHandleKey.current = handleKey;
   }, [id, handleKey, g.headerInputs?.length, g.headerOutputs?.length, updateNodeInternals]);
 
-  // Reroute: a bare pass-through dot with a single in/out handle.
+  // Reroute: a bare pass-through dot with a single in/out handle, both in the
+  // type of the link through it.
   if (g.type === 'reroute') {
+    const input = g.inputs[0] ?? { name: 'input', type: '', connected: false };
+    const output = g.outputs[0] ?? { name: 'output', type: '', connected: false };
     return (
       <div
         className={`bio-node bio-node-reroute ${selected ? 'selected' : ''}`}
         style={{ width: g.width, height: g.height, background: g.color }}
-        title={g.title}
+        data-node-title=""
       >
-        <Handle type="target" position={Position.Left} id="input" className="bio-handle bio-handle-in" />
-        <Handle type="source" position={Position.Right} id="output" className="bio-handle bio-handle-out" />
+        <Handle type="target" position={Position.Left} id="input"
+          className={`bio-handle bio-handle-in${input.connected ? ' connected' : ''}`} {...portProps('in', input)} />
+        <Handle type="source" position={Position.Right} id="output"
+          className={`bio-handle bio-handle-out${output.connected ? ' connected' : ''}`} {...portProps('out', output)} />
       </div>
     );
   }
@@ -113,7 +139,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
       <div className="bio-node-header" style={{ height: NODE_HEADER_H, background: g.color }}>
         {g.isSubgraph && <span className="bio-node-subgraph-chip">{t('canvas.subgraphChip')}</span>}
         {referenceOnly && <span className="bio-node-subgraph-chip" title={t('registry.definitionOnly')}>{t('registry.referenceChip')}</span>}
-        <InlineTitle nodeId={id} title={g.title} className="bio-node-title" onCommit={title => actions?.setTitle(id, title)} />
+        <InlineTitle nodeId={id} title={g.title} className="bio-node-title" canvasTooltip onCommit={title => actions?.setTitle(id, title)} />
         {g.muted && <span className="bio-node-state-chip is-muted">{t('canvas.state.muted')}</span>}
         {g.bypassed && <span className="bio-node-state-chip is-bypassed">{t('canvas.state.bypassed')}</span>}
         {!g.visualOnly && <CloudNodePreviewMenu nodeId={g.id} />}
@@ -128,13 +154,13 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
       {!g.visualOnly && <>
         {g.headerInputs?.map(port => (
           <Handle key={`header-in-${port.name}`} type="target" position={Position.Left} id={port.name}
-            className="bio-handle bio-handle-in connected" style={{ top: NODE_HEADER_H / 2 }}
-            aria-label={port.name} title={`${port.name}: ${port.type}`} data-implicit-port={port.name} />
+            className="bio-handle bio-handle-in connected" {...portProps('in', port, HEADER_PIN)}
+            aria-label={port.name} data-implicit-port={port.name} />
         ))}
         {g.headerOutputs?.map(port => (
           <Handle key={`header-out-${port.name}`} type="source" position={Position.Right} id={port.name}
-            className="bio-handle bio-handle-out connected" style={{ top: NODE_HEADER_H / 2 }}
-            aria-label={port.name} title={`${port.name}: ${port.type}`} data-implicit-port={port.name} />
+            className="bio-handle bio-handle-out connected" {...portProps('out', port, HEADER_PIN)}
+            aria-label={port.name} data-implicit-port={port.name} />
         ))}
       </>}
 
@@ -154,26 +180,28 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
                   position={Position.Left}
                   id={input.name}
                   className={`bio-handle bio-handle-in ${input.connected ? 'connected' : ''}`}
+                  {...portProps('in', input)}
                 />
-                <span className="bio-node-port-label" title={input.name}>{input.name}</span>
+                <span className="bio-node-port-label">{input.name}</span>
               </div>
             ))}
           </div>
           <div className="bio-node-outputs">
             {g.outputs.map(output => (
               <div className="bio-node-port bio-node-port-out" key={`out-${output.name}`} style={{ height: NODE_PIN_H }}>
-                <span className="bio-node-port-label" title={output.name}>{output.name}</span>
+                <span className="bio-node-port-label">{output.name}</span>
                 <Handle
                   type="source"
                   position={Position.Right}
                   id={output.name}
                   className={`bio-handle bio-handle-out ${output.connected ? 'connected' : ''}`}
+                  {...portProps('out', output)}
                 />
               </div>
             ))}
           </div>
         </div>
-        <NodeWidgets nodeId={id} meta={g.meta} params={g.params} promoted={g.promotedInputs} />
+        <NodeWidgets nodeId={id} meta={g.meta} params={g.params} linked={g.linkedParams} />
         <NodeRunResult nodeId={g.id} />
         {/* Inline run-output preview (image / mini-table / chip). Subscribes
             to the previews atom itself, so the memoized node does not
@@ -190,7 +218,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
               position={Position.Left}
               id={input.name}
               className={`bio-handle bio-handle-in ${input.connected ? 'connected' : ''}`}
-              style={{ top: NODE_HEADER_H / 2 }}
+              {...portProps('in', input, HEADER_PIN)}
             />
           ))}
           {g.outputs.map(output => (
@@ -200,20 +228,20 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
               position={Position.Right}
               id={output.name}
               className={`bio-handle bio-handle-out ${output.connected ? 'connected' : ''}`}
-              style={{ top: NODE_HEADER_H / 2 }}
+              {...portProps('out', output, HEADER_PIN)}
             />
           ))}
-          {/* Promoted param inputs (widget dots) live in the body, which is hidden
-              while collapsed — keep a header-pinned handle so their edges stay
-              anchored. */}
-          {g.promotedInputs.map(key => (
+          {/* A parameter's connection point is in the body, which is hidden
+              while collapsed: a linked one keeps a header-pinned handle so its
+              link stays anchored. */}
+          {linkedParamPorts(g).map(port => (
             <Handle
-              key={`pin-${key}`}
+              key={`pin-${port.name}`}
               type="target"
               position={Position.Left}
-              id={key}
-              className="bio-handle bio-handle-in"
-              style={{ top: NODE_HEADER_H / 2 }}
+              id={port.name}
+              className="bio-handle bio-handle-in connected"
+              {...portProps('in', port, HEADER_PIN)}
             />
           ))}
         </>
@@ -222,7 +250,13 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
   );
 }
 
-type Port = GraphNode['inputs'][number];
+/** The linked parameters that are not port rows already, with their types. */
+function linkedParamPorts(g: GraphNode): { name: string; type: string }[] {
+  const specs = { ...g.meta?.input_types?.required, ...g.meta?.input_types?.optional };
+  return g.linkedParams
+    .filter(key => !g.inputs.some(port => port.name === key))
+    .map(key => ({ name: key, type: specs[key]?.type || '' }));
+}
 
 // Content-compare port lists: a node the reconcile rebuilds (its own edit, or
 // a canvas setting) gets fresh array + object identities, so a reference check
@@ -279,12 +313,12 @@ function bioNodePropsEqual(prev: NodeProps, next: NodeProps): boolean {
     portsEqual(ga.outputs, gb.outputs) &&
     portsEqual(ga.headerInputs ?? [], gb.headerInputs ?? []) &&
     portsEqual(ga.headerOutputs ?? [], gb.headerOutputs ?? []) &&
-    stringListEqual(ga.promotedInputs, gb.promotedInputs) &&
+    stringListEqual(ga.linkedParams, gb.linkedParams) &&
     paramsEqual(ga.params, gb.params)
   );
 }
 
-// Content-compare the promoted-input key list (fresh array each reconcile).
+// Content-compare the linked parameter key list (fresh array each reconcile).
 function stringListEqual(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;

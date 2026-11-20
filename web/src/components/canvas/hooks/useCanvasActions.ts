@@ -158,7 +158,9 @@ export function useCanvasActions({
     setRfNodes(ns => ns.map(n => (n.parentId && goneNodes.has(n.parentId)
       ? { ...n, parentId: undefined, position: { x: absolute.get(n.id)?.[0] ?? n.position.x, y: absolute.get(n.id)?.[1] ?? n.position.y } }
       : n)));
-    const nextViewEdges = refs.edges.current.filter(e => !goneEdges.has(e.id));
+    // React Flow names the links it draws; one it was not handed yet (its port
+    // is not drawn) goes with its node all the same.
+    const nextViewEdges = refs.edges.current.filter(e => !goneEdges.has(e.id) && !goneNodes.has(e.from.node) && !goneNodes.has(e.to.node));
     const out = writeViewBack(roots.nodes, roots.edges, path, nextViewNodes, nextViewEdges);
     if (goneNodes.size || goneEdges.size || boundaryRemoved) {
       onNodesChange(out.nodes);
@@ -213,29 +215,6 @@ export function useCanvasActions({
         emitNodes(nodes()
           .filter(n => n.id !== groupId)
           .map(n => n.parentId === groupId ? { ...n, parentId: undefined } : n));
-        onPushHistory();
-      },
-      togglePromotedInput: (id, key) => {
-        const current = nodes().find(n => n.id === id)?.ui?.promotedInputs ?? [];
-        const isPromoted = current.includes(key);
-        const next = isPromoted ? current.filter(k => k !== key) : [...current, key];
-        updateNode(id, n => ({ ...n, ui: { ...n.ui, promotedInputs: next.length ? next : undefined } }));
-        // Removing an input dot: drop any edge that was feeding it.
-        if (isPromoted) {
-          emitEdges(edges().filter(e => !(e.to.node === id && e.to.input === key)));
-        }
-        onPushHistory();
-      },
-      setPromotedInputs: (id, keys) => {
-        const prev = nodes().find(n => n.id === id)?.ui?.promotedInputs ?? [];
-        const nextSet = new Set(keys);
-        updateNode(id, n => ({ ...n, ui: { ...n.ui, promotedInputs: keys.length ? keys : undefined } }));
-        // Drop edges feeding any input dot that was removed.
-        const removed = prev.filter(k => !nextSet.has(k));
-        if (removed.length) {
-          const removedSet = new Set(removed);
-          emitEdges(edges().filter(e => !(e.to.node === id && removedSet.has(e.to.input))));
-        }
         onPushHistory();
       },
       openProperties,

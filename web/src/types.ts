@@ -132,9 +132,9 @@ export interface WorkflowNode {
     muted?: boolean;
     bypassed?: boolean;
     output?: boolean;
-    /** Param keys promoted from on-node widgets to connectable input ports
-     *  ("Connect to parameter"). A promoted key renders a <Handle> instead of
-     *  its widget so an edge can drive the value. */
+    /** Parameters an older editor gave a connection point ("Add input").
+     *  Every parameter has one now, so the editor reads past this and never
+     *  writes it; saved workflows keep it, and the export converters read it. */
     promotedInputs?: string[];
     width?: number;
     height?: number;

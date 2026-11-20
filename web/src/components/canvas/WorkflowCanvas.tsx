@@ -39,6 +39,8 @@ import { AnchoredNodeLogsPopover } from './NodeLogsPopover';
 import HelperLines from './HelperLines';
 import QuickAdd from './QuickAdd';
 import PendingLink from './PendingLink';
+import ConnectionFeedback from './ConnectionFeedback';
+import CanvasTooltip from './CanvasTooltip';
 import { BioNodeActionsContext } from './bioNodeActions';
 import { useCanvasSettings } from './hooks/useCanvasSettings';
 import { useSubgraphView } from './hooks/useSubgraphView';
@@ -200,7 +202,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     <BioNodeActionsContext.Provider value={actions}>
       <div
         ref={hostRef}
-        className={`workflow-canvas-host ${settings.nodeShadow ? '' : 'bio-no-node-shadow'}${spaceHeld ? ' is-space-panning' : ''}`}
+        className={`workflow-canvas-host ${settings.nodeShadow ? '' : 'bio-no-node-shadow'}${spaceHeld ? ' is-space-panning' : ''}${settings.linksHidden ? ' links-hidden' : ''}`}
         style={settings.hostStyle}
         onMouseMove={event => { placement.trackPointer(event); if (collabSessionActive) cursor.onMouseMove(event); }}
         onMouseLeave={() => { placement.forgetPointer(); if (collabSessionActive) cursor.onMouseLeave(); }}
@@ -293,6 +295,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         )}
         {settings.showDebugOverlay && <ErrorBoundary name="Devtools" variant="inline"><Suspense fallback={null}><Devtools /></Suspense></ErrorBoundary>}
         <PendingLink />
+        <ConnectionFeedback hostRef={hostRef} explain={connections.explain} linksHidden={settings.linksHidden} />
+        <CanvasTooltip hostRef={hostRef} />
       </ReactFlow>
       <QuickAdd objectInfo={objectInfo} hostRef={hostRef} onAdd={edits.addFromQuickAdd} />
       {/* Subgraph drill-down breadcrumb — only visible inside a subgraph. */}
@@ -303,12 +307,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
       />
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={closeMenu} items={buildMenuItems(menu.target, {
-          node: menuNode,
-          objectInfo,
-          allParamInputs: settings.allParamInputs,
-          selectionSize: selectedIdsRef.current.size,
-          canComment: Boolean(onAddComment),
-          t,
+          node: menuNode, selectionSize: selectedIdsRef.current.size, canComment: Boolean(onAddComment), t,
         })} />
       )}
       {logsNodeId && (

@@ -417,8 +417,9 @@ body {
 .island-notification-mark { color: var(--muted); }
 .island-peek-title[data-tone="success"],
 .island-notification-mark[data-tone="success"] { color: var(--success); }
-.island-peek-title[data-tone="warning"],
 .island-notification-mark[data-tone="warning"] { color: var(--warning); }
+/* Amber text on the card needs the text colour mixed in to be read. */
+.island-peek-title[data-tone="warning"] { color: color-mix(in srgb, var(--warning) 55%, var(--text)); }
 .island-peek-title[data-tone="error"],
 .island-notification-mark[data-tone="error"] { color: var(--danger); }
 .island-peek-title[data-tone="loading"],
@@ -1296,14 +1297,14 @@ body.is-dragging-panel {
   --xy-resize-background-color-default: var(--accent);
 }
 
-/* Handles are themed by --xy-handle-* above; only the connected / connecting
-   states carry an accent highlight (pairs with isValidConnection). */
-.workflow-canvas-host .react-flow__handle.connected { background: var(--accent); border-color: var(--accent); }
-.workflow-canvas-host .react-flow__handle.connectionindicator {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+/* A port is drawn in the colour of its data type (--port-color, set on each
+   handle): a ring while free, filled once a link is attached or drawn from it.
+   Size, hit area and the states while a link is drawn: styles/ux/ports.css. */
+.workflow-canvas-host .react-flow__handle.connected,
+.workflow-canvas-host .react-flow__handle.connectingfrom {
+  background: var(--port-color, var(--accent));
+  border-color: var(--port-color, var(--accent));
 }
-.workflow-canvas-host .react-flow__handle.connectingfrom { background: var(--accent); border-color: var(--accent); }
 
 .bio-node {
   box-sizing: border-box;
@@ -1364,16 +1365,21 @@ body.is-dragging-panel {
    port names wrap instead of forcing the row past the node boundary. */
 .bio-node-inputs, .bio-node-outputs { display: flex; flex-direction: column; min-width: 0; }
 .bio-node-outputs { text-align: right; margin-left: auto; }
+/* A port row keeps a 14 px gutter at the node's edge for its dot, so the dot
+   never sits on the first letter of the label. */
 .bio-node-port { display: flex; align-items: center; position: relative; min-width: 0; }
-.bio-node-port-out { justify-content: flex-end; }
+.bio-node-port-in { padding-left: 14px; }
+.bio-node-port-out { justify-content: flex-end; padding-right: 14px; }
 /* Ports have fixed-height rows so their labels must stay on one line. The full
-   identifier remains available on hover; handles stay outside the node. */
-.bio-node-port-label { min-width: 0; padding: 0 8px; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
-/* Handles straddle the node's left/right edge. React Flow's default rule sets
-   top:50% (centered in this port row); we only override the horizontal edge so
-   the anchor sits on the node border and stays visible (node is overflow:visible). */
-.bio-handle-in { left: -4px; }
-.bio-handle-out { right: -4px; }
+   identifier remains available on hover. */
+.bio-node-port-label { min-width: 0; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.bio-node-port-in .bio-node-port-label { padding-right: 8px; }
+.bio-node-port-out .bio-node-port-label { padding-left: 8px; }
+/* Handles are centred on the node's left/right edge. React Flow's default rule
+   sets top:50% (centred in this port row); we only set the horizontal edge so
+   the dot stays visible on the border (the node is overflow:visible). */
+.bio-handle-in { left: 0; }
+.bio-handle-out { right: 0; }
 /* The node body is overflow:visible (so handles show), so the header's colored
    fill must clip itself to the node's rounded top corners. */
 .bio-node-header { overflow: hidden; }
@@ -1387,12 +1393,11 @@ body.is-dragging-panel {
 
 /* Interactive on-node widgets (toggles/sliders/selects/number/text/colour).
    The node auto-sizes to fit these — no fixed height. */
-.bio-node-widgets { display: flex; flex-direction: column; gap: 3px; padding: 2px 8px 8px; }
-/* A widget row that has an input dot ("Add input"): position-relative so the
-   target <Handle> anchors to it, pushed out to the node's left border (the
-   widgets container is inset 8px, dots straddle the edge like port handles). */
-.bio-widget-wrap { position: relative; }
-.bio-widget-handle { left: -12px; }
+.bio-node-widgets { display: flex; flex-direction: column; gap: 3px; padding: 2px 8px 8px 0; }
+/* Every parameter row has the 14 px gutter of a port row, whether or not its
+   connection point shows, so a label never moves when the point appears. The
+   row anchors its target <Handle>, centred on the node's left edge. */
+.bio-widget-wrap { position: relative; padding-left: 14px; }
 .bio-widget {
   display: flex; align-items: center; gap: 6px;
   font-size: 10px; color: var(--muted); cursor: default;

@@ -10,7 +10,7 @@ function note(collapsed: boolean): GraphNode {
     id: 'paper-note', type: 'note', category: 'Utility',
     width: 320, height: collapsed ? 32 : 180,
     inputs: [], outputs: [], params: { text: 'Long paper source text' },
-    promotedInputs: [], meta: null, color: '#64748b', muted: false,
+    linkedParams: [], meta: null, color: '#64748b', muted: false,
     bypassed: false, collapsed, pinned: false, shape: 'card',
     title: 'Paper summary', visualOnly: true, isSubgraph: false,
   };

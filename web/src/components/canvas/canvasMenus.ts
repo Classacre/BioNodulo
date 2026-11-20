@@ -5,12 +5,10 @@
 // button and the key bound to the same command share one title, one shortcut,
 // one rule and one action.
 import type { MenuItem } from '../ui/Menu';
-import type { ObjectInfo, WorkflowNode } from '../../types';
-import { getPromotableParamKeys } from '../../utils/nodeLayout';
+import type { WorkflowNode } from '../../types';
 import { isIOPanelNode } from '../../utils/subgraphView';
 import type { FlowPoint } from './canvasModel';
 import { isFlagOn } from './model/nodeFlags';
-import { nodeMeta } from './model/toGraphNode';
 
 /** What a menu was opened on; `at` is the pointer in flow coordinates. */
 export type MenuTarget =
@@ -22,9 +20,6 @@ export type MenuTarget =
 export interface MenuContext {
   /** The workflow node of a node or group target; without it that menu is empty. */
   node: WorkflowNode | undefined;
-  objectInfo: ObjectInfo;
-  /** Every parameter shows an input dot (a setting), so the per-parameter toggles are locked on. */
-  allParamInputs: boolean;
   selectionSize: number;
   /** Comments can be written in this editor. */
   canComment: boolean;
@@ -116,43 +111,6 @@ function nodeItems(wn: WorkflowNode, ctx: MenuContext): MenuItem[] {
       { key: 'convertToSubgraph', commandId: 'canvas.convertToSubgraph', icon: 'grid' },
       { key: 'align', label: ctx.t('canvas.toolbar.align'), icon: 'alignLeft', children: ALIGN_MENU_ITEMS },
     );
-  }
-
-  // "Add input": give a widget parameter a connectable input dot (or remove
-  // it). The widget stays; the submenu lists each eligible parameter, checked
-  // when its input dot is showing.
-  const meta = nodeMeta(wn, ctx.objectInfo);
-  const promotable = getPromotableParamKeys(meta, wn.params || {});
-  if (promotable.length > 0) {
-    const promoted = new Set(ui.promotedInputs ?? []);
-    const storedAll = promotable.every(key => promoted.has(key));
-    items.push({
-      key: 'addInput', label: ctx.t('canvas.menu.addInput'), icon: 'link',
-      children: [
-        {
-          // "All": toggle every parameter's input dot at once.
-          key: 'promote:__all__',
-          kind: 'checkbox',
-          commandId: 'canvas.setParamInputs',
-          args: { nodeId: wn.id, keys: storedAll ? [] : promotable },
-          checked: ctx.allParamInputs || storedAll,
-          disabled: ctx.allParamInputs,
-        },
-        { key: 'promote:__sep__', kind: SEPARATOR },
-        ...promotable.map(key => {
-          const spec = meta?.input_types?.required?.[key] || meta?.input_types?.optional?.[key];
-          return {
-            key: `promote:${key}`,
-            kind: 'checkbox' as const,
-            commandId: 'canvas.toggleParamInput',
-            args: { nodeId: wn.id, key },
-            label: spec?.label || key,
-            checked: ctx.allParamInputs || promoted.has(key),
-            disabled: ctx.allParamInputs,
-          };
-        }),
-      ],
-    });
   }
   items.push(
     { key: 'sep1', kind: SEPARATOR },

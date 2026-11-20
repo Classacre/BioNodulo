@@ -5,7 +5,7 @@ import '../../styles/ux/quick-add.css';
 import { getBezierPath, Position, useInternalNode, ViewportPortal } from '@xyflow/react';
 import { useAtomValue } from 'jotai';
 import { quickAddAtom } from '../../features/canvasInput/quickAdd';
-import { edgeColorForSource } from '../../utils';
+import { typeColor } from '../../utils/typeColors';
 
 export default function PendingLink() {
   const request = useAtomValue(quickAddAtom);
@@ -29,7 +29,7 @@ export default function PendingLink() {
   return (
     <ViewportPortal>
       <svg className="quick-add-pending-link" aria-hidden="true">
-        <path d={path} style={{ stroke: edgeColorForSource(pending.dataType) }} />
+        <path d={path} style={{ stroke: typeColor(pending.dataType) }} />
       </svg>
     </ViewportPortal>
   );

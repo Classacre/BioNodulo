@@ -126,7 +126,7 @@ describe('the selection toolbar while something is dragged', () => {
   function graph(id: string): GraphNode {
     return {
       id, type: 'trim', category: 'trimming', width: 220, height: 0, inputs: [], outputs: [], params: {},
-      promotedInputs: [], meta: null, color: '#64748b', muted: false, bypassed: false, collapsed: false,
+      linkedParams: [], meta: null, color: '#64748b', muted: false, bypassed: false, collapsed: false,
       pinned: false, shape: 'round', title: id, visualOnly: false, isSubgraph: false,
     };
   }

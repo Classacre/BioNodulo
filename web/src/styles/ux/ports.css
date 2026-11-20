@@ -1,0 +1,149 @@
+/* Ports, parameter connection points and links you can read.
+   Every handle carries --port-color, the colour of its data type, which is
+   also the colour of the links leaving it (utils/typeColors.ts). The free and
+   filled states and the 14 px gutters of the rows are in index.css with the
+   rest of the node body. */
+
+/* A 10 px dot: a ring in the type colour while free, hollow on the node's own
+   background in either theme; filled once linked (index.css). */
+.workflow-canvas-host .react-flow__handle.bio-handle {
+  width: 10px;
+  height: 10px;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  border: 2px solid var(--port-color, var(--muted));
+  border-radius: 50%;
+  transition: scale 80ms ease-out, opacity 80ms ease-out;
+}
+.workflow-canvas-host .react-flow__handle.bio-handle:not(.connected):not(.connectingfrom) {
+  background: var(--xy-node-background-color, var(--xy-node-background-color-default));
+}
+/* A 24 px target around the dot. The dot's own box is what React Flow
+   measures for the link's end, so the larger area is a pseudo-element: a
+   pointer on it is a pointer on the handle. */
+.workflow-canvas-host .react-flow__handle.bio-handle::before {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+}
+.workflow-canvas-host .react-flow__handle.bio-handle:hover { scale: 1.25; }
+
+/* A reroute is a 20 px dot itself; its two handles sit inside its edges. */
+.workflow-canvas-host .bio-node-reroute .react-flow__handle.bio-handle {
+  width: 8px;
+  height: 8px;
+  border-width: 1.5px;
+}
+
+/* A parameter's connection point shows while the node is hovered, while a
+   link is being drawn and once a link is attached. */
+.workflow-canvas-host .bio-widget-handle { opacity: 0; }
+.workflow-canvas-host .bio-node:hover .bio-widget-handle,
+.workflow-canvas-host .bio-widget-handle.connected,
+.workflow-canvas-host .bio-widget-handle.connectingfrom,
+.workflow-canvas-host[data-drag-dir] .bio-widget-handle { opacity: 1; }
+
+/* While a link is drawn (ConnectionFeedback): the ports it does not fit are
+   dimmed but still take it, as types are advice; the port it is over is
+   enlarged, and a port that refuses it (a loop, the same node, the same
+   direction) has a red ring. */
+.workflow-canvas-host[data-drag-dir] .react-flow__handle[data-port-dim] { opacity: 0.35; }
+.workflow-canvas-host[data-drag-dir] .react-flow__handle.connectingto[data-port-dim] { opacity: 1; }
+.workflow-canvas-host .react-flow__handle.bio-handle.connectingto.valid {
+  scale: 1.25;
+  background: var(--port-color, var(--accent));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--port-color, var(--accent)) 40%, transparent);
+}
+.workflow-canvas-host .react-flow__handle.bio-handle.connectingto:not(.valid) {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 40%, transparent);
+  cursor: not-allowed;
+}
+
+/* The link being drawn has the colour of the type it carries; over a port it
+   does not fit it turns amber, over one that refuses it red. */
+.workflow-canvas-host[data-drag-dir] .react-flow__connection-path {
+  stroke: var(--bio-drag-color, var(--accent));
+  stroke-width: 2;
+}
+.workflow-canvas-host:has(.react-flow__handle.connectingto[data-port-dim]) .react-flow__connection-path { stroke: var(--warning); }
+.workflow-canvas-host:has(.react-flow__handle.connectingto:not(.valid)) .react-flow__connection-path { stroke: var(--danger); }
+
+/* A parameter fed by a link: its label and "linked" where the field was. */
+.bio-widget-linked { min-height: 18px; }
+.bio-linked-pill {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--text);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* The link Delete would remove is clear: a hovered link is drawn wider, a
+   selected one wider still and with a glow. */
+.workflow-canvas-host .react-flow__edge:hover .react-flow__edge-path {
+  stroke-width: max(2.5px, calc(var(--xy-edge-stroke-width, 2) * 1px + 0.5px));
+}
+.workflow-canvas-host .react-flow__edge.selected .react-flow__edge-path {
+  stroke-width: max(3px, calc(var(--xy-edge-stroke-width, 2) * 1px + 1px));
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 80%, transparent));
+}
+
+/* Toggle links: every link is hidden, and a chip on the canvas says so. */
+.workflow-canvas-host.links-hidden .react-flow__edges { display: none; }
+/* Clear of a docked side panel, like the zoom controls. */
+.workflow-canvas-host .react-flow__panel.links-hidden-panel { left: var(--left-panel-inset, 0px); }
+.links-hidden-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--muted);
+  font-size: 12px;
+}
+.links-hidden-chip button {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.links-hidden-chip button:hover { border-color: var(--accent); color: var(--accent-dark); }
+
+/* The canvas tooltip (CanvasTooltip) on a port, a title or a parameter. */
+.canvas-tip { display: flex; flex-direction: column; gap: 3px; }
+.canvas-tip-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
+.canvas-tip-type {
+  /* Set apart from the tooltip's own background, whatever the type's colour. */
+  outline: 1px solid color-mix(in srgb, var(--surface) 40%, transparent);
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+}
+.canvas-tip-key { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; opacity: 0.8; }
+.canvas-tip-line { overflow-wrap: anywhere; }
+.canvas-tip-meta { opacity: 0.8; }
+.canvas-tip-warning { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.canvas-tip-warning::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
