@@ -20,7 +20,8 @@ import type { GraphNode } from './canvasModel';
 
 /** How long the pointer rests before the tooltip shows. */
 export const TOOLTIP_IDLE_MS = 500;
-const TARGETS = '[data-port], [data-node-title], [data-widget]';
+// A port row (its label too) says what its port is.
+const TARGETS = '[data-port], .bio-node-port, [data-node-title], [data-widget]';
 // A long description is cut to its first line, and that to this many characters.
 const DESCRIPTION_CHARS = 180;
 
@@ -61,7 +62,8 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
   const data = node?.data as { g?: GraphNode; missingDependency?: boolean } | undefined;
   const g = data?.g;
 
-  const port = element.dataset.port;
+  const handle = element.dataset.port !== undefined ? element : element.querySelector<HTMLElement>(':scope > [data-port]');
+  const port = handle?.dataset.port;
   if (port !== undefined) {
     const separator = port.indexOf(':');
     const name = port.slice(separator + 1);
@@ -69,7 +71,7 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
     const description = firstLine(spec?.description || spec?.tooltip);
     return (
       <div className="canvas-tip">
-        <div className="canvas-tip-head"><span>{name}</span><TypeBadge type={element.dataset.type ?? ''} /></div>
+        <div className="canvas-tip-head"><span>{name}</span><TypeBadge type={handle?.dataset.type ?? ''} /></div>
         {description && <div className="canvas-tip-line">{description}</div>}
       </div>
     );
@@ -173,7 +175,9 @@ export default function CanvasTooltip({ hostRef }: { hostRef: RefObject<HTMLElem
     const dragging = (event: PointerEvent) => event.buttons !== 0 || host.dataset.dragDir !== undefined;
     const onMove = (event: PointerEvent) => {
       wait();
-      const target = event.target instanceof Element ? event.target.closest<HTMLElement>(TARGETS) : null;
+      const hit = event.target instanceof Element ? event.target.closest<HTMLElement>(TARGETS) : null;
+      // A port's dot and its label are one target: moving between them keeps the tooltip.
+      const target = hit?.closest<HTMLElement>('.bio-node-port') ?? hit;
       const current = tipRef.current;
       if (current && current.target !== target) setTip(null);
       if (!target || !host.contains(target) || dragging(event) || current?.target === target) return;

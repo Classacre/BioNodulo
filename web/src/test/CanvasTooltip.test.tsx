@@ -44,7 +44,7 @@ function nodeMarkup(): HTMLElement {
   node.dataset.id = 'qc';
   node.innerHTML = `
     <span data-node-title="">Trim my reads</span>
-    <div class="react-flow__handle target" data-port="in:reads" data-type="FASTQ"></div>
+    <div class="bio-node-port"><div class="react-flow__handle target" data-port="in:reads" data-type="FASTQ"></div><span class="bio-node-port-label">reads</span></div>
     <div class="react-flow__handle source" data-port="out:trimmed" data-type="FASTQ"></div>
     <div data-widget="threads"><span>threads</span></div>
     <div data-widget="label"><span>Sample label</span></div>
@@ -71,6 +71,8 @@ describe('what the canvas tooltip says', () => {
     expect(badge).toHaveStyle({ background: typeColor('FASTQ') });
 
     expect(textOf(describeCanvasTarget(at('[data-port="out:trimmed"]'), lookup, t))).toHaveTextContent(/^trimmedFASTQ$/);
+    // The port's row, its label included, says the same.
+    expect(textOf(describeCanvasTarget(at('.bio-node-port'), lookup, t))).toHaveTextContent('readsFASTQReads to trim');
   });
 
   it('gives a title the tool\'s name, the first line of what it does, what it needs and that it is not installed', () => {

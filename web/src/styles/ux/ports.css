@@ -97,6 +97,8 @@
 
 /* Toggle links: every link is hidden, and a chip on the canvas says so. */
 .workflow-canvas-host.links-hidden .react-flow__edges { display: none; }
+/* Clear of a docked side panel, like the zoom controls. */
+.workflow-canvas-host .react-flow__panel.links-hidden-panel { left: var(--left-panel-inset, 0px); }
 .links-hidden-chip {
   display: flex;
   align-items: center;

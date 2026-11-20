@@ -296,6 +296,8 @@ test('Toggle links hides every link and says so; Show links brings them back', a
   const chip = page.getByRole('status').filter({ hasText: 'Links hidden' });
   await expect(chip).toBeVisible();
   await expect(page.locator('.react-flow__edges')).toBeHidden();
+  await expectInside(chip, page.locator('.react-flow__pane'));
+  await look(page, PKG, '6-links-hidden');
   await chip.getByRole('button', { name: 'Show links' }).click();
   await expect(page.locator('.react-flow__edge').first()).toBeVisible();
   await expect(chip).toHaveCount(0);
