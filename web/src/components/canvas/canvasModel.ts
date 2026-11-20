@@ -8,6 +8,19 @@ import type { BioNodeActions } from './bioNodeActions';
 import type { ClipboardPayload } from './clipboard';
 import type { NodeFlag } from './model/nodeFlags';
 
+/** How the canvas tells whoever keeps the undo history where one step ends. */
+export interface CanvasHistoryCallbacks {
+  /** The changes handed up since the last step are one step. */
+  onPushHistory: () => void;
+  /**
+   * Brackets changes that must be exactly one step: an edit still waiting for
+   * its own step gets it at the begin, and nothing in between is cut up. A
+   * history without groups gets a push before and a push after instead.
+   */
+  onBeginHistory?: () => void;
+  onEndHistory?: () => void;
+}
+
 export interface GraphNode {
   id: string;
   type: string;

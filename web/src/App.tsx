@@ -33,7 +33,7 @@ import { getSetting, setSetting, useSetting, useSettingsReady } from './settings
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
-import { useAutoSave, useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
+import { useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
@@ -79,7 +79,9 @@ import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPale
 import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasInput/createNode';
 import { NODE_DRAG_TYPE } from './features/canvasInput/nodeDrag';
 import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
+import { workflowDocuments } from './features/workflow/documents';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
+import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import {
   openAIDrawer,
   openNodeSearch,
@@ -128,7 +130,7 @@ import { resolveTunnelBase } from './collab/tunnelBase';
 import { valuesFromUnknownRecord } from './utils';
 import { apiGet, apiPost, ApiError } from './api/client';
 import { getCloudRun, getCloudCredits, type CloudRunInputs } from './api/website';
-import { createCloudWorkflow, saveCloudWorkflow, listCloudRunSummaries, CloudRunSubmissionError, type CloudRunSummary } from './api/website';
+import { createCloudWorkflow, listCloudRunSummaries, CloudRunSubmissionError, type CloudRunSummary } from './api/website';
 import {
   mapCloudRunStatus,
   isTerminalCloudStatus,
@@ -244,10 +246,10 @@ export default function App() {
   const { t } = useTranslation();
   const settingsReady = useSettingsReady();
   const {
-    workflows, activeIndex, activeWorkflow, validation, resolveReport,
+    workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, validation, resolveReport,
     setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
-    openCloudWorkflow, newCloudWorkflow,
-    cloudSaveStates, retryCloudSave,
+    openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow,
+    cloudSaveStates,
     validate, resolve, clearResolveReport, submitRun, addRun, updateRun, setRuns,
     cloudRestored, cloudLoadError,
   } = useWorkflow();
@@ -389,33 +391,6 @@ export default function App() {
       actions: [{ label: t('cloudSave.newWorkflow'), onClick: () => void newCloudWorkflow(), dismiss: true }],
     });
   }, [editorMode, cloudLoadError, newCloudWorkflow, t]);
-  const shownCloudSaveErrorsRef = useRef(new Set<string>());
-  useEffect(() => {
-    const failed = new Set(Object.entries(cloudSaveStates)
-      .filter(([, state]) => state.phase === 'error').map(([id]) => id));
-    for (const id of shownCloudSaveErrorsRef.current) {
-      if (!failed.has(id)) {
-        toast.dismiss(`cloud-save-${id}`);
-        shownCloudSaveErrorsRef.current.delete(id);
-      }
-    }
-    for (const id of failed) {
-      // The workflow hook provides revision conflicts with recovery actions;
-      // keep that notice instead of replacing it with a generic save failure.
-      if (cloudSaveStates[id]?.conflict) {
-        shownCloudSaveErrorsRef.current.add(id);
-        continue;
-      }
-      if (shownCloudSaveErrorsRef.current.has(id)) continue;
-      shownCloudSaveErrorsRef.current.add(id);
-      toast.show({
-        id: `cloud-save-${id}`, tone: 'error', duration: 0, dismissible: true,
-        title: t('cloudSave.failedTitle'),
-        message: t('cloudSave.failedMessage'),
-        actions: [{ label: t('cloudSave.retry'), onClick: () => retryCloudSave(id), dismiss: true }],
-      });
-    }
-  }, [cloudSaveStates, retryCloudSave, t]);
   // True once /api/config has resolved (success or fallback). Host-only boot
   // polls wait for this so they don't fire in the sub-second window before
   // editorMode is known — otherwise the cloud editor briefly hits host-only
@@ -558,12 +533,7 @@ export default function App() {
         const target = workflowsStateRef.current[targetIndex()];
         if (!doiCloudTabId) return;
         if (!target || target.id !== doiCloudTabId) throw new Error('DOI workflow tab is unavailable');
-        const context = cloudConfig?.user?.id && cloudConfig?.team?.id ? {
-          expectedUserId: cloudConfig.user.id,
-          expectedTeamId: cloudConfig.team.id,
-        } : null;
-        if (!context) throw new Error('Cloud write identity unavailable');
-        await saveCloudWorkflow(target, context);
+        await saveCloudWorkflowNow(target);
       },
       fitView: () => {
         requestAnimationFrame(() => requestAnimationFrame(() => canvasRef.current?.fitView()));
@@ -628,7 +598,7 @@ export default function App() {
         { id: 'doi-flow', message: t('doiFlow.interruptedHint') },
       );
     });
-  }, [editorMode, configResolved, objectInfoLoading, authUser, cloudConfig, cloudRestored, objectInfo, addWorkflow, addCloudWorkflow, openCloudWorkflow, setWorkflow, updateWorkflow, t]);
+  }, [editorMode, configResolved, objectInfoLoading, authUser, cloudConfig, cloudRestored, objectInfo, addWorkflow, addCloudWorkflow, openCloudWorkflow, saveCloudWorkflowNow, setWorkflow, updateWorkflow, t]);
 
   const activeWorkflowId = activeWorkflow.id;
 
@@ -680,6 +650,11 @@ export default function App() {
     && !requestedWorkflowPending
   ) ? activeWorkflowId : null;
   const collabSessionActive = Boolean(collabWorkflowId);
+  // Everyone in a live cloud session saves the same merged workflow to one
+  // row, so its saves are not held to a revision.
+  useEffect(() => {
+    workflowDocuments.setShared(editorMode ? collabWorkflowId : null);
+  }, [editorMode, collabWorkflowId]);
 
   const {
     doc: collabDoc,
@@ -1234,7 +1209,10 @@ export default function App() {
   // History and pending edits are invalidated before an owner/document can paint.
   const canvasRef = useRef<WorkflowCanvasRef>(null);
   const getHistoryViewport = useCallback(() => canvasRef.current?.getViewport(), []);
-  const { queuePatch: queueHistoryPatch, pushHistory, commitPatch: commitHistoryPatch, isCurrent: isCurrentHistory, undo, redo } = useOwnedWorkflowHistory({
+  const {
+    queuePatch: queueHistoryPatch, pushHistory, commitPatch: commitHistoryPatch, isCurrent: isCurrentHistory, undo, redo,
+    begin: beginHistory, end: endHistory,
+  } = useOwnedWorkflowHistory({
     owner: browserStorageOwnership,
     documentId: activeWorkflowId,
     workflow: activeWorkflow,
@@ -1261,29 +1239,9 @@ export default function App() {
   const submitting = useAtomValue(runSubmittingAtom);
   const batchCount = useAtomValue(batchCountAtom);
   const setSubmitting = useSetAtom(runSubmittingAtom);
-  // Viewport-per-workflow-tab: switching tabs restores the pan/zoom you left
-  // them in instead of always re-fitting. Keyed by workflow id; survives a
-  // page reload via localStorage.
-  const VIEWPORT_STORE_KEY = 'bionodulo.viewport.byWorkflow';
-  const viewportByWorkflowRef = useRef<Record<string, { x: number; y: number; scale: number }>>({});
-  // Hydrate on first render only — refs don't trigger re-renders so this is
-  // safe to do unconditionally per mount.
-  const viewportHydratedRef = useRef(false);
-  if (!viewportHydratedRef.current) {
-    viewportHydratedRef.current = true;
-    try {
-      const raw = localStorage.getItem(VIEWPORT_STORE_KEY);
-      if (raw) viewportByWorkflowRef.current = JSON.parse(raw);
-    } catch { /* ignore */ }
-  }
-  const persistViewportStore = useCallback(() => {
-    try { localStorage.setItem(VIEWPORT_STORE_KEY, JSON.stringify(viewportByWorkflowRef.current)); } catch { /* ignore */ }
-  }, []);
   const focusMode = useAtomValue(focusModeAtom);
-  const [dirty, setDirty] = useState(false);
-  const cloudUnsavedIds = useMemo(() => new Set(Object.keys(cloudSaveStates)), [cloudSaveStates]);
-  const activeDirty = editorMode ? cloudUnsavedIds.has(activeWorkflow.id || '') : dirty;
-  const hasUnsavedWorkflows = editorMode ? cloudUnsavedIds.size > 0 : dirty;
+  const activeDirty = dirtyIds.has(activeWorkflow.id);
+  const hasUnsavedWorkflows = dirtyIds.size > 0;
 
   // Real-time run events. The cloud editor (editorMode) has no such socket —
   // it's served statically and the Lambda can't hold a WS — so it never
@@ -1315,7 +1273,6 @@ export default function App() {
     return map;
   }, [workflows]);
 
-  const [autoSaveSetting] = useSetting('bionodulo.autoSave');
   const [cacheEnabled] = useSetting('bionodulo.cacheEnabled');
   const [promptBeforeInstall] = useSetting('bionodulo.dependencies.promptBeforeInstall');
   const [snapToGrid] = useSetting('bionodulo.snapToGrid');
@@ -1330,7 +1287,6 @@ export default function App() {
     if (bridgeRef.current) {
       bridgeRef.current.onNodesChanged(nodes);
     }
-    setDirty(true);
     updateActive({ nodes });
   }, [updateActive, queueHistoryPatch]);
 
@@ -1339,18 +1295,8 @@ export default function App() {
     if (bridgeRef.current) {
       bridgeRef.current.onEdgesChanged(edges);
     }
-    setDirty(true);
     updateActive({ edges });
   }, [updateActive, queueHistoryPatch]);
-
-  // A node added from outside the canvas (library, palette, drop, paste) is
-  // committed straight to history; the canvas does not echo it back through
-  // handleNodesChange, so the add marks the workflow unsaved itself.
-  const commitNodeAdd = useCallback((patch: Partial<Pick<Workflow, 'nodes' | 'edges'>>) => {
-    if (!commitHistoryPatch(patch)) return false;
-    setDirty(true);
-    return true;
-  }, [commitHistoryPatch]);
 
   // Media paste: pasting a clipboard image / audio / generic file blob
   // (Ctrl+V outside any text input) uploads it to the workspace and spawns
@@ -1392,7 +1338,7 @@ export default function App() {
           const newNode = createNodeFromMeta(meta, {
             select: true, title: data.original_name || meta.display_name, params: { file: data.path },
           });
-          if (!addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [newNode])) return;
+          if (!addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [newNode])) return;
           toast.success(appFileActionCopy.toast.pastedFileAdded, {
             message: `${data.original_name || file.name} (${data.content_type || appFileActionCopy.fileTypeFallback})`,
           });
@@ -1403,7 +1349,7 @@ export default function App() {
     };
     window.addEventListener('paste', handler);
     return () => window.removeEventListener('paste', handler);
-  }, [appFileActionCopy, commitNodeAdd, objectInfo]);
+  }, [appFileActionCopy, commitHistoryPatch, objectInfo]);
 
   // Cloud runs execute on dispatch workers; their progress is reported by the worker
   // to the website DB. Poll the run snapshot and stream newly-appended log lines
@@ -2124,11 +2070,10 @@ export default function App() {
 
   // The camera each tab was left at, for the canvas to restore when the tab
   // is opened again.
-  const savedViewport = useCallback((workflowId: string) => viewportByWorkflowRef.current[workflowId] ?? null, []);
+  const savedViewport = useCallback((workflowId: string) => workflowDocuments.viewport(workflowId), []);
   const rememberViewport = useCallback((workflowId: string, viewport: { x: number; y: number; scale: number }) => {
-    viewportByWorkflowRef.current[workflowId] = viewport;
-    persistViewportStore();
-  }, [persistViewportStore]);
+    workflowDocuments.setViewport(workflowId, viewport);
+  }, []);
 
   const handleCancelRun = useMemo(() => createCancelRunHandler({ consoleActionCopy, updateRun }), [consoleActionCopy, updateRun]);
 
@@ -2286,10 +2231,7 @@ export default function App() {
     const closing = new Set(ids);
     const closingWorkflows = workflows.filter(wf => closing.has(wf.id));
     if (closingWorkflows.length === 0) return;
-    // Local mode tracks unsaved edits for the active tab only.
-    const unsaved = editorMode
-      ? closingWorkflows.filter(wf => cloudUnsavedIds.has(wf.id))
-      : closingWorkflows.filter(wf => dirty && wf.id === activeWorkflow.id);
+    const unsaved = closingWorkflows.filter(wf => dirtyIds.has(wf.id));
     if (unsaved.length > 0) {
       const names = unsaved.map(wf => wf.name || t('workflowTabs.thisWorkflow'));
       const ok = await confirmDialog(unsaved.length === 1 ? {
@@ -2306,7 +2248,7 @@ export default function App() {
       if (!ok) return;
     }
     closeTabs(closingWorkflows.map(wf => wf.id));
-  }, [workflows, editorMode, cloudUnsavedIds, dirty, activeWorkflow.id, closeTabs, t]);
+  }, [workflows, dirtyIds, closeTabs, t]);
 
   const openCommandDialog = (dialog: CommandDialog) => {
     if (dialog === 'bulkParams') openModal('bulkParams', { nodeIds: canvasRef.current?.getSelectedNodeIds() ?? [] });
@@ -2339,7 +2281,7 @@ export default function App() {
     undo,
     redo,
     toggleSetting: key => setSetting(key, !getSetting(key)),
-    addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch: commitNodeAdd })(),
+    addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch })(),
     nodeCatalog: () => objectInfo,
     recentWorkflows: () => getRecentWorkflows(browserStorageScope),
     openRecentWorkflow: async entry => {
@@ -2380,14 +2322,10 @@ export default function App() {
     latestWorkflowRef.current = activeWorkflow;
   }, [activeWorkflow]);
 
-  // Auto-save timer — extracted to useAutoSave.
-  useAutoSave({
-    autoSaveSetting,
-    collabEnabled: collabSessionActive,
-    latestWorkflow: activeWorkflow,
-    publishCollabWorkflowSnapshot,
-    setDirty,
-    clearDirtyOnInterval: !editorMode,
+  useWorkflowSnapshot({
+    workflow: activeWorkflow,
+    collabActive: collabSessionActive,
+    publishCollabSnapshot: publishCollabWorkflowSnapshot,
     storageScope: browserStorageScope,
   });
 
@@ -2446,10 +2384,7 @@ export default function App() {
       const currentId = workflows[activeIndex]?.id;
       if (currentId) {
         const vp = canvasRef.current?.getViewport?.();
-        if (vp) {
-          viewportByWorkflowRef.current[currentId] = vp;
-          persistViewportStore();
-        }
+        if (vp) workflowDocuments.setViewport(currentId, vp);
       }
       if (!hasUnsavedWorkflows) return;
       event.preventDefault();
@@ -2457,7 +2392,7 @@ export default function App() {
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [activeIndex, hasUnsavedWorkflows, persistViewportStore, workflows]);
+  }, [activeIndex, hasUnsavedWorkflows, workflows]);
 
   // A tab switch drops the previous tab's dependency report.
   useEffect(() => {
@@ -2465,11 +2400,11 @@ export default function App() {
   }, [activeIndex, clearResolveReport]);
 
   const workflowNamesKey = useMemo(() => workflowNameSignature(workflows), [workflows]);
-  const workflowTabs = useMemo(() => workflows.map((wf, index) => ({
+  const workflowTabs = useMemo(() => workflows.map(wf => ({
     id: wf.id,
     name: wf.name || t('common.untitled'),
-    dirty: editorMode ? cloudUnsavedIds.has(wf.id) : dirty && index === activeIndex,
-  })), [workflowNamesKey, t, editorMode, cloudUnsavedIds, dirty, activeIndex]);
+    dirty: dirtyIds.has(wf.id),
+  })), [workflowNamesKey, t, dirtyIds]);
   const activeNodeTypeKey = useMemo(() => nodeTypeSignature(activeWorkflow.nodes), [activeWorkflow.nodes]);
   const missingTypesKey = useMemo(() => {
     const missingTypes = new Set<string>();
@@ -2529,11 +2464,11 @@ export default function App() {
     objectInfoError: objectInfoError ? t('objectInfo.loadErrorMessage') : null,
     retryObjectInfo: () => { void refreshObjectInfo(); },
     addNode: meta => {
-      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [createNodeFromMeta(meta, { select: true })]);
+      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [createNodeFromMeta(meta, { select: true })]);
     },
     addGeneratedNode: async nodeId => {
       const meta = await registerNode(nodeId);
-      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch: commitNodeAdd }, [createNodeFromMeta(meta, { select: true })]);
+      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [createNodeFromMeta(meta, { select: true })]);
     },
     workflow: activeWorkflow,
     loadTemplate: handleLoadTemplate,
@@ -2669,7 +2604,7 @@ export default function App() {
         }
       }}
       onCanvasDrop={createWorkspaceFileDrop({
-        objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch: commitNodeAdd, appFileActionCopy, handleImport,
+        objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
       })}
       canvasEmpty={activeWorkflow.nodes.length === 0 && configResolved && (!editorMode || cloudRestored)}
       canvas={(
@@ -2686,6 +2621,8 @@ export default function App() {
             onNodesChange={handleNodesChange}
             onEdgesChange={handleEdgesChange}
             onPushHistory={pushHistory}
+            onBeginHistory={beginHistory}
+            onEndHistory={endHistory}
             snapToGrid={snapToGrid}
             showMinimap={showMinimap}
             missingDependencyNodeIds={missingDependencyNodeIds}
@@ -2732,6 +2669,7 @@ export default function App() {
         updateWorkflow: next => updateWorkflow(activeIndex, next),
         importWorkflow: handleImport,
         applyWorkflow: handleApplyWorkflow,
+        markExported: markSaved,
         submitBatch: handleBatchSheetSubmit,
         focusNode: nodeId => canvasRef.current?.focusNode(nodeId),
         openRecent: openRecentFromGettingStarted,

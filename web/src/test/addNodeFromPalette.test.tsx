@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeMetadata, Workflow } from '../types';
 import { NODE_WIDTH } from '../utils/nodeLayout';
 import { createAddNodeFromPalette } from '../features/canvasInput/addNodeFromPalette';
+import { workflowDocuments } from '../features/workflow/documents';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { setCanvasPlacementReader } from '../state/canvasViewport';
 
@@ -88,11 +89,31 @@ describe('command palette node insertion', () => {
     expect([x, y].every(Number.isInteger)).toBe(true);
   });
 
-  it.each(['owner', 'document', 'owner ABA', 'document ABA'] as const)('rejects a retained entry after %s replacement', changed => {
+  it.each(['owner', 'document', 'owner ABA'] as const)('rejects a retained entry after %s replacement', changed => {
     const { result, rerender, applied, initialOwner } = setup();
     const earlierPaletteEntry = result.current.insert;
     rerender({ owner: changed.startsWith('owner') ? {} : initialOwner, documentId: changed.startsWith('document') ? 'other' : 'owned' });
     if (changed.endsWith('ABA')) rerender({ owner: initialOwner, documentId: 'owned' });
+    act(() => earlierPaletteEntry());
+    expect(result.current.workflow.nodes).toHaveLength(3);
+    expect(applied).not.toHaveBeenCalled();
+  });
+
+  it('accepts a retained entry once its own document is on screen again', () => {
+    const { result, rerender, initialOwner } = setup();
+    const earlierPaletteEntry = result.current.insert;
+    rerender({ owner: initialOwner, documentId: 'other' });
+    rerender({ owner: initialOwner, documentId: 'owned' });
+    act(() => earlierPaletteEntry());
+    expect(result.current.workflow.nodes).toHaveLength(4);
+  });
+
+  it('rejects a retained entry after its tab closed and another workflow took the id', () => {
+    const { result, rerender, applied, initialOwner } = setup();
+    const earlierPaletteEntry = result.current.insert;
+    rerender({ owner: initialOwner, documentId: 'other' });
+    workflowDocuments.retain(new Set(['other']));
+    rerender({ owner: initialOwner, documentId: 'owned' });
     act(() => earlierPaletteEntry());
     expect(result.current.workflow.nodes).toHaveLength(3);
     expect(applied).not.toHaveBeenCalled();

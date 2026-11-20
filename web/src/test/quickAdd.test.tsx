@@ -263,6 +263,22 @@ describe('on the canvas', () => {
     expect(onPushHistory).toHaveBeenCalledTimes(2);
   });
 
+  it('brackets the add as one group when the history offers groups', async () => {
+    const calls: string[] = [];
+    const view = render(<WorkflowCanvas nodes={nodes} edges={[]} objectInfo={objectInfo}
+      workflowId="quick" workflowName="Quick" onNodesChange={() => calls.push('change')} onEdgesChange={vi.fn()}
+      onPushHistory={() => calls.push('push')} onBeginHistory={() => calls.push('begin')} onEndHistory={() => calls.push('end')}
+      snapToGrid={false} showMinimap={false} />);
+    await screen.findByText('First');
+
+    fireEvent.doubleClick(view.container.querySelector('.react-flow__pane')!, { clientX: 600, clientY: 420 });
+    await userEvent.type(searchBox(), 'index');
+    await userEvent.keyboard('{Enter}');
+
+    expect(dialog()).toBeNull();
+    expect(calls).toEqual(['begin', 'change', 'end']);
+  });
+
   it('a double-click on a node does not open it', async () => {
     render(<WorkflowCanvas nodes={nodes} edges={[]} objectInfo={objectInfo}
       workflowId="quick" workflowName="Quick" onNodesChange={vi.fn()} onEdgesChange={vi.fn()}

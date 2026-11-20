@@ -31,6 +31,8 @@ interface CanvasActionsInput {
   selectedIdsRef: RefObject<Set<string>>;
   onExecuteSelected?: (nodeIds: string[]) => void;
   onPushHistory: () => void;
+  onBeginHistory: () => void;
+  onEndHistory: () => void;
   onNodesChange: (nodes: WorkflowNode[]) => void;
   onEdgesChange: (edges: WorkflowEdge[]) => void;
   fitView: (options?: FitViewOptions) => void;
@@ -43,7 +45,7 @@ interface CanvasActionsInput {
 }
 
 export function useCanvasActions({
-  view, hostRef, setRfNodes, selectedIdsRef, onExecuteSelected, onPushHistory,
+  view, hostRef, setRfNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
   onNodesChange, onEdgesChange, fitView, pastePoint, menuOpen, openProperties, openComments,
 }: CanvasActionsInput) {
   const { t } = useTranslation();
@@ -58,7 +60,9 @@ export function useCanvasActions({
   const onExecuteSelectedRef = useRef(onExecuteSelected);
   onExecuteSelectedRef.current = onExecuteSelected;
   const deleteRequestRef = useRef<Set<string> | null>(null);
-  const edits = useSelectionEdits({ view, setRfNodes, onPushHistory, pastePoint, deleteRequestRef, fitView });
+  const edits = useSelectionEdits({
+    view, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, fitView,
+  });
 
   // Inside a subgraph, running a node runs its host subgraph node.
   const executeSelected = useCallback(() => {
@@ -171,15 +175,14 @@ export function useCanvasActions({
     const { node, edges, port } = nodeForLink(meta, request.flow, request.pending, {
       prefix: viewPrefix(refs.path.current), edges: refs.edges.current,
     });
-    // An edit still waiting for its own step must not share this one.
-    onPushHistory();
+    onBeginHistory();
     emitView([...refs.nodes.current, node], edges);
-    onPushHistory();
+    onEndHistory();
     requestNodeSelection([node.id]);
     if (request.pending && !port) {
       toast.info(tRef.current('quickAdd.noPort', { title: meta.display_name, type: request.pending.dataType || '*' }));
     }
-  }, [refs, emitView, onPushHistory]);
+  }, [refs, emitView, onBeginHistory, onEndHistory]);
 
   const actions = useMemo<CanvasActions>(() => {
     const nodes = () => refs.nodes.current;

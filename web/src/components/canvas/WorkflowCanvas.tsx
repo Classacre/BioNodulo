@@ -22,7 +22,7 @@ import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { useNodeSelectionRequest } from '../../features/canvasInput/createNode';
 import { DEFAULT_VIEWPORT } from '../../utils/cameraPolicy';
 import { isIOPanelNodeId, viewPrefix } from '../../utils/subgraphView';
-import type { GraphNode, WorkflowCanvasRef } from './canvasModel';
+import type { CanvasHistoryCallbacks, GraphNode, WorkflowCanvasRef } from './canvasModel';
 import { buildMenuItems } from './canvasMenus';
 import CanvasControls from './CanvasControls';
 import BioNode from './BioNode';
@@ -81,7 +81,7 @@ const MINIMAP_NODE_COLOR = (n: RFNode) => {
 };
 const hideComments = () => setSetting('bionodulo.canvas.showComments', false);
 
-interface WorkflowCanvasProps {
+interface WorkflowCanvasProps extends CanvasHistoryCallbacks {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   objectInfo: ObjectInfo;
@@ -91,7 +91,6 @@ interface WorkflowCanvasProps {
   workflowName?: string;
   onNodesChange: (nodes: WorkflowNode[]) => void;
   onEdgesChange: (edges: WorkflowEdge[]) => void;
-  onPushHistory: () => void;
   snapToGrid: boolean;
   showMinimap: boolean;
   missingDependencyNodeIds?: Set<string>;
@@ -121,7 +120,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   snapToGrid, showMinimap, missingDependencyNodeIds, onExecuteSelected,
   collabSessionActive = false, collabUsers, currentUserId = '', currentUserName = '', currentUserColor = '#6366f1',
   onCollabCursor, onCollabSelection, nodeComments, onAddComment, onResolveComment, onDeleteComment,
-  savedViewport, onLeaveWorkflow,
+  savedViewport, onLeaveWorkflow, onBeginHistory = onPushHistory, onEndHistory = onPushHistory,
 }, ref) {
   const { t } = useTranslation();
   const rf = useReactFlow();
@@ -169,7 +168,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const closeLogs = useCallback(() => setLogsNodeId(null), [setLogsNodeId]);
 
   const edits = useCanvasActions({
-    view, hostRef, setRfNodes: graph.setNodes, selectedIdsRef, onExecuteSelected, onPushHistory,
+    view, hostRef, setRfNodes: graph.setNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
     onNodesChange, onEdgesChange, fitView, pastePoint: placement.pastePoint, menuOpen: menu !== null,
     openProperties: setPropsNodeId, openComments: setCommentOpenNodeId,
   });

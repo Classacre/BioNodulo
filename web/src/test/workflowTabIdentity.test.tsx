@@ -33,9 +33,14 @@ describe('desktop tab identity', () => {
     expect(openedId).not.toBe('X');
     expect(tabs(result)).toEqual([{ id: 'X', name: 'original' }, { id: openedId, name: 'imported' }]);
 
+    // The tabs are written once edits pause, and at once when the page goes away.
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(stored()).toEqual([{ id: 'X', name: 'original' }, { id: openedId, name: 'imported' }]);
+
     act(() => result.current.closeTab(1));
 
     expect(tabs(result)).toEqual([{ id: 'X', name: 'original' }]);
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
     expect(stored()).toEqual([{ id: 'X', name: 'original' }]);
   });
 

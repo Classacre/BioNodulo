@@ -6,6 +6,7 @@ import type { Edge as RFEdge, Node as RFNode } from '@xyflow/react';
 import { setLanguage } from '../i18n';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { getHelperLines } from '../components/canvas/helperLineCalc';
+import { workflowDocuments } from '../features/workflow/documents';
 import { nodeDownloadProgressAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
@@ -234,6 +235,32 @@ describe('canvas reconcile', () => {
     await waitFor(() => expect(onNodesChange).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(onNodesChange.mock.calls[0][0][0].position).toEqual([10, 0]);
     expect(onPushHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves a nudge that is still waiting when another tab is about to take the canvas', async () => {
+    const onNodesChange = vi.fn();
+    const onPushHistory = vi.fn();
+    const view = render(canvas({ nodes: [node('a', 0, 0)], onNodesChange, onPushHistory }));
+    await screen.findByText('Trim');
+    await measured(['a']);
+    const element = nodeElement(view.container, 'a')!;
+
+    fireEvent.keyDown(element, { key: 'Enter' });
+    await waitFor(() => expect(rfNode('a')?.selected).toBe(true));
+    fireEvent.keyDown(element, { key: 'ArrowRight' });
+    await waitFor(() => expect(rfNode('a')?.position.x).toBe(5));
+    expect(onNodesChange).not.toHaveBeenCalled();
+
+    act(() => workflowDocuments.announceLeave());
+    expect(onNodesChange).toHaveBeenCalledTimes(1);
+    expect(onNodesChange.mock.calls[0][0][0].position).toEqual([5, 0]);
+    expect(onPushHistory).toHaveBeenCalledTimes(1);
+
+    // It was saved once: the timer it would have been saved by is gone, and a
+    // later change of tab finds nothing waiting.
+    await new Promise(resolve => setTimeout(resolve, 400));
+    act(() => workflowDocuments.announceLeave());
+    expect(onNodesChange).toHaveBeenCalledTimes(1);
   });
 
   it('relabels node categories on a language switch', async () => {

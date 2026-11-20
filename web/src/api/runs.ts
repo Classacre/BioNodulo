@@ -1,0 +1,107 @@
+// Submitting a run: to the engine on this machine, or to the cloud runner.
+
+import i18n from '../i18n';
+import { isCuratedTemplateInputArtifact } from '../localTemplates';
+import { logError } from '../state/logging';
+import type { RunRecord, Workflow } from '../types';
+import { collectLocalInputArtifacts } from '../utils/workflowFiles';
+import { apiRequest } from './client';
+import { submitCloudRun as requestCloudRun, type CloudRunInputs } from './website';
+
+export interface RunOptions {
+  no_cache?: boolean;
+  name?: string;
+  environment?: string;
+  force_nodes?: string[];
+  target_nodes?: string[];
+  parameters?: Record<string, unknown>;
+  dry_run?: boolean;
+  resume_checkpoint?: Record<string, unknown>;
+  /** Cloud compute selection (preset or custom CPU/RAM) for the Batch run. */
+  compute?: { resourceProfile?: string; compute?: { vcpu: number; ramGb: number } };
+  /** Local "Run on Cloud": take the cloud submit path even when not in editor
+   *  mode (persist to the team DB + submit to Batch instead of the local host). */
+  forceCloud?: boolean;
+  /** Cloud run inputs (e.g. uploaded-file key map from the pre-flight). */
+  inputs?: CloudRunInputs;
+}
+
+/** What a cloud submission needs from the editor it was started in. */
+export interface CloudRunHost {
+  /** Throws once the account or team the run was started for is no longer the open one. */
+  ensureOwner(): void;
+  /** Stores the definition and resolves to the id of the cloud workflow to run. */
+  persist(wf: Workflow): Promise<string>;
+}
+
+/** Queue a run on the engine of this machine. */
+export async function submitLocalRun(wf: Workflow, options?: RunOptions): Promise<RunRecord> {
+  const response = await apiRequest('/runs', {
+    method: 'POST',
+    json: {
+      workflow: wf,
+      workflow_id: wf.id || null,
+      name: options?.name || wf.name || i18n.t('common.untitled'),
+      no_cache: options?.no_cache || false,
+      environment: options?.environment || null,
+      force_nodes: options?.force_nodes || [],
+      target_nodes: options?.target_nodes || [],
+      parameters: options?.parameters || {},
+      ...(options?.dry_run !== undefined ? { dry_run: options.dry_run } : {}),
+      ...(options?.resume_checkpoint !== undefined ? { resume_checkpoint: options.resume_checkpoint } : {}),
+    },
+  });
+  return await response.json() as RunRecord;
+}
+
+/**
+ * Store the current definition, then submit it to the cloud runner: the hosted
+ * editor's Run, and the desktop's Run on Cloud. Nothing is stored or submitted
+ * for a request the cloud runner cannot honour.
+ */
+export async function submitCloudRun(wf: Workflow, options: RunOptions | undefined, host: CloudRunHost): Promise<RunRecord> {
+  host.ensureOwner();
+  if (options?.dry_run) {
+    throw new Error('Dry-run execution previews are available in the desktop app. Use cloud validation before submitting a cloud run.');
+  }
+  const unsupportedOptions = [
+    options?.target_nodes?.length ? 'target_nodes' : null,
+    options?.force_nodes?.length ? 'force_nodes' : null,
+    options?.resume_checkpoint !== undefined ? 'resume_checkpoint' : null,
+    options?.environment ? 'environment' : null,
+    options?.no_cache === true ? 'no_cache' : null,
+  ].filter((option): option is string => option !== null);
+  if (unsupportedOptions.length > 0) {
+    throw new Error(
+      `Cloud runs do not yet support these execution options: ${unsupportedOptions.join(', ')}`,
+    );
+  }
+  const stagedPaths = new Set(Object.keys(options?.inputs?.artifacts ?? {}));
+  const unstagedPaths = collectLocalInputArtifacts(wf, options?.parameters ?? {}, {}, { includeCloudUploads: true })
+    .filter(artifact => !isCuratedTemplateInputArtifact(artifact))
+    .map(artifact => artifact.path)
+    .filter(path => !stagedPaths.has(path));
+  if (unstagedPaths.length > 0) {
+    throw new Error(
+      `Cloud run has unstaged local input paths: ${unstagedPaths.join(', ')}`,
+    );
+  }
+  let id: string;
+  try {
+    id = await host.persist(wf);
+  } catch (err) {
+    logError('cloud.run.save', err);
+    throw err;
+  }
+  host.ensureOwner();
+  const res = await requestCloudRun(id, options?.compute, options?.inputs, options?.parameters);
+  host.ensureOwner();
+  return {
+    run_id: res.runId,
+    status: 'submitted',
+    cloud: true,
+    dashboard_url: res.dashboardUrl,
+    name: options?.name,
+    workflow_name: wf.name,
+  } as unknown as RunRecord;
+}
