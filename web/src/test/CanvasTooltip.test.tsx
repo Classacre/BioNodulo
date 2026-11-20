@@ -46,9 +46,9 @@ function nodeMarkup(): HTMLElement {
     <span data-node-title="">Trim my reads</span>
     <div class="bio-node-port"><div class="react-flow__handle target" data-port="in:reads" data-type="FASTQ"></div><span class="bio-node-port-label">reads</span></div>
     <div class="react-flow__handle source" data-port="out:trimmed" data-type="FASTQ"></div>
-    <div data-widget="threads"><span>threads</span></div>
-    <div data-widget="label"><span>Sample label</span></div>
-    <div data-widget="cut"><span>cut</span></div>`;
+    <div data-widget="threads"><div class="react-flow__handle target" data-port="in:threads" data-type="INT"></div><span>threads</span></div>
+    <div data-widget="label"><div class="react-flow__handle target" data-port="in:label" data-type="STRING"></div><span>Sample label</span></div>
+    <div data-widget="cut"><div class="react-flow__handle target" data-port="in:cut" data-type="INT"></div><span>cut</span></div>`;
   return node;
 }
 
@@ -98,6 +98,8 @@ describe('what the canvas tooltip says', () => {
     expect(label).toHaveTextContent('Set by the link from Sample name (value)');
 
     expect(textOf(describeCanvasTarget(at('[data-widget="cut"]'), lookup, t))).toHaveTextContent('At least 0');
+    // The row's connection point is a port of its own: resting on it names the port and its type.
+    expect(textOf(describeCanvasTarget(at('[data-port="in:threads"]'), lookup, t))).toHaveTextContent(/^threadsINT/);
   });
 });
 

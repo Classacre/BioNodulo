@@ -62,7 +62,10 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
   const data = node?.data as { g?: GraphNode; missingDependency?: boolean } | undefined;
   const g = data?.g;
 
-  const handle = element.dataset.port !== undefined ? element : element.querySelector<HTMLElement>(':scope > [data-port]');
+  // A port row speaks for its dot; a parameter row, which holds a connection
+  // point too, speaks for the parameter.
+  const handle = element.dataset.port !== undefined ? element
+    : element.classList.contains('bio-node-port') ? element.querySelector<HTMLElement>(':scope > [data-port]') : null;
   const port = handle?.dataset.port;
   if (port !== undefined) {
     const separator = port.indexOf(':');
