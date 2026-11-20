@@ -479,6 +479,16 @@ export function presignCloudUpload(
   });
 }
 
+// The revision of the row each mapped workflow came from. A workflow is plain
+// content that is saved and exported as it is, so its revision travels beside
+// it instead of in it.
+const rowRevisions = new WeakMap<Workflow, string>();
+
+/** The revision of the cloud row this workflow was read from, for the next save of it to name. */
+export function cloudWorkflowRevision(wf: Workflow): string | undefined {
+  return rowRevisions.get(wf);
+}
+
 export function rowToWorkflow(row: WorkflowRow): Workflow {
   const def = row.definition || {};
   const {
@@ -486,7 +496,7 @@ export function rowToWorkflow(row: WorkflowRow): Workflow {
     cloudPending: _cloudPending, cloudRequestId: _cloudRequestId,
     ...native
   } = def;
-  return {
+  const workflow: Workflow = {
     ...native,
     id: row.id,
     version: (def.version as string) || '2.0',
@@ -502,4 +512,6 @@ export function rowToWorkflow(row: WorkflowRow): Workflow {
     parameters: (def.parameters as Workflow['parameters']) ?? [],
     comments: (def.comments as Workflow['comments']) ?? [],
   };
+  if (row.updatedAt) rowRevisions.set(workflow, row.updatedAt);
+  return workflow;
 }

@@ -26,6 +26,8 @@ export interface RunProgress {
   /** The first step of the plan that is running, if any. */
   currentNodeId: string | null;
   currentNodeTitle: string | null;
+  /** Steps running at the same time as that one: the engine may run independent steps side by side. */
+  otherRunningSteps: number;
   /** When the run started, or was submitted while it waits; null when not known. */
   startedAt: number | null;
 }
@@ -76,11 +78,15 @@ export function runProgress(run: RunRecord, workflow: Workflow | null): RunProgr
   const plan = run.execution_plan ?? [];
   const statuses = new Map(run.node_statuses.map(node => [node.node_id, node.status]));
   let completed = 0;
+  let running = 0;
   let currentNodeId: string | null = null;
   for (const nodeId of plan) {
     const status = statuses.get(nodeId);
     if (status && ENDED.has(status)) completed += 1;
-    else if (status === 'running' && currentNodeId === null) currentNodeId = nodeId;
+    else if (status === 'running') {
+      running += 1;
+      currentNodeId ??= nodeId;
+    }
   }
   return {
     runId: run.run_id,
@@ -89,6 +95,7 @@ export function runProgress(run: RunRecord, workflow: Workflow | null): RunProgr
     total: plan.length,
     currentNodeId,
     currentNodeTitle: currentNodeId === null ? null : nodeTitle(workflow, currentNodeId),
+    otherRunningSteps: Math.max(0, running - 1),
     startedAt: parseTime(run.start_time),
   };
 }
@@ -102,7 +109,8 @@ export function progressPercent(progress: Pick<RunProgress, 'completed' | 'total
 function sameProgress(a: RunProgress | null, b: RunProgress | null): boolean {
   if (a === null || b === null) return a === b;
   return a.runId === b.runId && a.status === b.status && a.completed === b.completed && a.total === b.total
-    && a.currentNodeId === b.currentNodeId && a.currentNodeTitle === b.currentNodeTitle && a.startedAt === b.startedAt;
+    && a.currentNodeId === b.currentNodeId && a.currentNodeTitle === b.currentNodeTitle
+    && a.otherRunningSteps === b.otherRunningSteps && a.startedAt === b.startedAt;
 }
 
 /** The pending or running own run of the open workflow tab, or null. Changes with every update of that run. */

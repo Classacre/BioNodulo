@@ -120,6 +120,17 @@ describe('RunButton', () => {
     expect(main()).toHaveAccessibleName('Waiting to start. Click to stop. (Ctrl+Alt+Enter)');
   });
 
+  it('says how many more steps are running beside the one it names', () => {
+    render(<RunButton menuItems={[]} menuTitle="Run options" />);
+    act(() => setRuns([activeRun({
+      node_statuses: [
+        { node_id: 'reads', status: 'completed' }, { node_id: 'qc', status: 'running' },
+        { node_id: 'align', status: 'running' }, { node_id: 'report', status: 'running' },
+      ],
+    })]));
+    expect(main()).toHaveAccessibleName('Running 2 of 4 · qc +2. Click to stop. (Ctrl+Alt+Enter)');
+  });
+
   it('ignores the runs of other tabs', () => {
     render(<RunButton menuItems={[]} menuTitle="Run options" />);
     act(() => setRuns([activeRun({ workflow_id: 'wf-other' })]));

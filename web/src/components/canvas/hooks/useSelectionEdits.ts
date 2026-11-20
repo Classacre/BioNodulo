@@ -34,6 +34,8 @@ interface SelectionEditsInput {
   view: SubgraphView;
   setRfNodes: Dispatch<SetStateAction<RFNode[]>>;
   onPushHistory: () => void;
+  onBeginHistory: () => void;
+  onEndHistory: () => void;
   /** Where a paste goes when no point is given; see useCanvasPlacement. */
   pastePoint: () => { point: FlowPoint; centred: boolean };
   /** The nodes a delete asked for, so the frame rule can tell them from the nodes React Flow adds. */
@@ -42,7 +44,7 @@ interface SelectionEditsInput {
 }
 
 export function useSelectionEdits({
-  view, setRfNodes, onPushHistory, pastePoint, deleteRequestRef, fitView,
+  view, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, fitView,
 }: SelectionEditsInput): SelectionEdits {
   const rf = useReactFlow();
   const { refs, emitView, emitNodes } = view;
@@ -78,10 +80,9 @@ export function useSelectionEdits({
       const size = { width: payload.bbox.width, height: payload.bbox.height };
       const at = reader ? findFreePosition(desired, size, reader.occupiedRects(), visible, { grid: reader.snapGrid() }) : desired;
       const made = instantiate(payload, at, { withIncoming, prefix: prefix(), existing: new Set(nodes().map(node => node.id)) });
-      // An edit still waiting for its own step must not share this one.
-      onPushHistory();
+      onBeginHistory();
       emitView([...nodes(), ...made.nodes], [...edges(), ...made.edges]);
-      onPushHistory();
+      onEndHistory();
       const ids = made.nodes.map(node => node.id);
       requestNodeSelection(ids);
       const inView = !visible || (at.x >= visible.x && at.y >= visible.y
@@ -178,5 +179,5 @@ export function useSelectionEdits({
         }));
       },
     };
-  }, [rf, refs, emitView, emitNodes, onPushHistory, pastePoint, sizeOf, setRfNodes, deleteRequestRef, fitView]);
+  }, [rf, refs, emitView, emitNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, sizeOf, setRfNodes, deleteRequestRef, fitView]);
 }

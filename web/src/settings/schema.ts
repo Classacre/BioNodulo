@@ -205,16 +205,6 @@ export const SETTINGS = [
     aliases: ['zoom', 'pan', 'camera'],
   }),
   defineSetting({
-    key: 'bionodulo.autoSave', section: 'canvas', type: 'select', default: 'off',
-    options: [
-      { value: 'off', labelKey: 'settings.canvas.autoSaveOff' },
-      { value: '30s', labelKey: 'settings.canvas.autoSaveEvery30s' },
-      { value: '60s', labelKey: 'settings.canvas.autoSaveEveryMinute' },
-    ],
-    labelKey: 'settings.autoSave', descriptionKey: 'settings.canvas.autoSaveDescription',
-    aliases: ['autosave', 'persist', 'localstorage'],
-  }),
-  defineSetting({
     key: 'bionodulo.canvas.edgeType', section: 'canvas', type: 'select', default: 'bezier',
     options: [
       { value: 'bezier', labelKey: 'settings.canvas.edgeBezier' },

@@ -969,7 +969,6 @@ const es = {
       telemetry: 'Telemetría',
     },
     palette: 'Paleta',
-    autoSave: 'Guardado automático',
     appearance: {
       themeLight: 'Claro',
       themeDark: 'Oscuro',
@@ -1059,10 +1058,6 @@ const es = {
       gridSizeDescription: 'Espaciado de la cuadrícula en píxeles (también el paso de ajuste)',
       lockViewport: 'Bloquear vista',
       lockViewportDescription: 'Impedir desplazamiento/zoom del lienzo',
-      autoSaveDescription: 'Guardar flujos de trabajo automáticamente',
-      autoSaveOff: 'Desactivado',
-      autoSaveEvery30s: 'Cada 30 s',
-      autoSaveEveryMinute: 'Cada minuto',
     },
     collaboration: {
       mode: 'Modo',
@@ -1956,6 +1951,21 @@ const es = {
     failedTitle: 'No se pudo guardar el flujo de trabajo',
     failedMessage: 'Los cambios siguen abiertos en esta sesión. Vuelve a guardar antes de salir.',
     retry: 'Reintentar guardado',
+    conflictTitle: 'Otra persona cambió este flujo de trabajo',
+    conflictMessage: 'Se guardó una versión más reciente desde otro editor. Tus cambios siguen en esta pestaña, pero no se están guardando. Expórtalos o carga la última versión para continuar.',
+    loadLatest: 'Cargar la última versión',
+    loadLatestFailedTitle: 'No se pudo cargar la última versión',
+    loadLatestFailedMessage: 'Inténtalo de nuevo. Tus cambios siguen en esta pestaña.',
+  },
+  localSave: {
+    failedTitle: 'No se pudieron guardar tus flujos de trabajo en este navegador',
+    failedMessage: 'El navegador rechazó guardarlos (su almacenamiento está lleno o desactivado). Exporta un flujo de trabajo antes de cerrar esta ventana para conservarlo.',
+  },
+  localDrafts: {
+    offerTitle: 'Flujos de trabajo de antes de iniciar sesión',
+    offerMessage: 'Este navegador guarda flujos de trabajo creados aquí sin una cuenta. Impórtalos para conservarlos en tu cuenta; las copias de este navegador quedan como están.',
+    import_one: 'Importar {{count}} flujo de trabajo guardado en este navegador',
+    import_other: 'Importar {{count}} flujos de trabajo guardados en este navegador',
   },
   exportModal: {
     title: 'Exportar flujo de trabajo',
