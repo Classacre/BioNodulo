@@ -93,7 +93,7 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
   // one needs nothing stored on the node; `ui.promotedInputs`, which older
   // editors wrote to show those points, is ignored. A linked parameter shows
   // "linked" instead of its field.
-  const linked = visibleEntries
+  const linked = isReroute ? [] : visibleEntries
     .filter(([key, spec]) => (isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec))
       && connectedIn.has(`${wn.id}:${key}`))
     .map(([key]) => key);
@@ -123,7 +123,9 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
     // Ports are data-flow inputs only — interactive scalar params render as
     // on-node widgets instead (see NodeWidgets), so exclude them here to avoid
     // showing the same param as both a port and a widget.
-    inputs: subgraphInputs ? subgraphInputs.map(p => ({
+    // A reroute's one input takes any link (its catalogue entry calls it a STRING).
+    inputs: isReroute ? [{ name: 'input', type: 'ANY', connected: connectedIn.has(`${wn.id}:input`) }]
+      : subgraphInputs ? subgraphInputs.map(p => ({
       name: p.name, type: p.type, connected: connectedIn.has(`${wn.id}:${p.name}`),
     })) : (meta && !visualOnly) ? visibleEntries.filter(([name, spec]) =>
       !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, name, spec)

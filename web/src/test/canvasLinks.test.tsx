@@ -6,6 +6,7 @@ import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import { getSetting, setSetting } from '../settings/store';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
 import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../types';
+import { typeColor } from '../utils/typeColors';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
 vi.mock('../api/client', () => ({
@@ -32,8 +33,8 @@ const nodes: WorkflowNode[] = [
 ];
 const edges: WorkflowEdge[] = [{ id: 'e1', from: { node: 'src', output: 'value' }, to: { node: 'out', input: 'value' } }];
 
-function canvas(objectInfo: ObjectInfo) {
-  return <WorkflowCanvas nodes={nodes} edges={edges} objectInfo={objectInfo} workflowId="stored" workflowName="Stored"
+function canvas(objectInfo: ObjectInfo, graph: { nodes: WorkflowNode[]; edges: WorkflowEdge[] } = { nodes, edges }) {
+  return <WorkflowCanvas nodes={graph.nodes} edges={graph.edges} objectInfo={objectInfo} workflowId="stored" workflowName="Stored"
     onNodesChange={vi.fn()} onEdgesChange={vi.fn()} onPushHistory={vi.fn()} snapToGrid={false} showMinimap={false} />;
 }
 
@@ -83,6 +84,47 @@ describe('a stored workflow opened before the node catalogue has arrived', () =>
     const logged = errors.mock.calls.map(call => call.map(String).join(' '));
     expect(logged.filter(line => line.includes('008'))).toEqual([]);
     errors.mockRestore();
+  });
+});
+
+describe('a reroute', () => {
+  const routing: ObjectInfo = {
+    ...catalogue,
+    number: {
+      id: 'number', display_name: 'Number', category: 'primitive',
+      input_types: { required: { value: { type: 'INT', default: 0 } } },
+      return_names: ['value'], return_types: ['INT'],
+    },
+    // As the catalogue describes it: its input is declared a STRING.
+    reroute: {
+      id: 'reroute', display_name: 'Reroute', category: 'utils',
+      input_types: { required: { input: { type: 'STRING' } } },
+      return_names: ['output'], return_types: ['ANY'],
+    },
+  };
+  const via: WorkflowNode = { id: 'via', type: 'reroute', position: [150, 0], params: {} };
+  const num: WorkflowNode = { id: 'num', type: 'number', position: [0, 200], params: { value: 3 } };
+  const out: WorkflowEdge = { id: 'e2', from: { node: 'via', output: 'output' }, to: { node: 'out', input: 'value' } };
+  const dots = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>('.bio-node-reroute .react-flow__handle'))
+    .map(handle => [handle.dataset.port, handle.dataset.type, handle.style.getPropertyValue('--port-color'), handle.classList.contains('connected')]);
+
+  it('draws its dots in the type of the link through it, and follows it when another type comes in', async () => {
+    const from = (node: string): WorkflowEdge => ({ id: 'e1', from: { node, output: 'value' }, to: { node: 'via', input: 'input' } });
+    const view = render(canvas(routing, { nodes: [...nodes, via, num], edges: [from('src'), out] }));
+    await waitFor(() => expect(drawnEdges(view.container)).toHaveLength(2));
+    expect(dots(view.container)).toEqual([
+      ['in:input', 'STRING', typeColor('STRING'), true],
+      ['out:output', 'STRING', typeColor('STRING'), true],
+    ]);
+
+    view.rerender(canvas(routing, { nodes: [...nodes, via, num], edges: [from('num'), out] }));
+    await waitFor(() => expect(dots(view.container)[1]).toEqual(['out:output', 'INT', typeColor('INT'), true]));
+    // Nothing comes in: it takes anything, in neutral grey.
+    view.rerender(canvas(routing, { nodes: [...nodes, via, num], edges: [] }));
+    await waitFor(() => expect(dots(view.container)).toEqual([
+      ['in:input', 'ANY', typeColor('ANY'), false],
+      ['out:output', 'ANY', typeColor('ANY'), false],
+    ]));
   });
 });
 

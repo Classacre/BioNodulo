@@ -136,7 +136,22 @@ export function useRfGraph({
       for (const [name, type] of ports.inputs) inTypeByNodeInput.set(`${wn.id}:${name}`, type);
       for (const [name, type] of ports.outputs) outTypeByNodeOutput.set(`${wn.id}:${name}`, type);
     }
-    if (reroutes.size) followReroutes(outTypeByNodeOutput, viewEdges, reroutes);
+    if (reroutes.size) {
+      followReroutes(outTypeByNodeOutput, viewEdges, reroutes);
+      // A reroute's dots carry the type of the link through it, like the link.
+      for (const id of reroutes) {
+        const model = models.get(id);
+        const through = outTypeByNodeOutput.get(`${id}:output`);
+        if (!model || !through) continue;
+        const { graph } = model;
+        if ([...graph.inputs, ...graph.outputs].every(port => port.type === through)) continue;
+        models.set(id, { ...model, graph: {
+          ...graph,
+          inputs: graph.inputs.map(port => ({ ...port, type: through })),
+          outputs: graph.outputs.map(port => ({ ...port, type: through })),
+        } });
+      }
+    }
     return { models, outTypeByNodeOutput, inTypeByNodeInput, mutedNodes };
   }, [viewNodes, viewEdges, connected, buildOptions]);
 
@@ -179,7 +194,9 @@ export function useRfGraph({
       const built: RFNode[] = viewNodes.map(wn => {
         const parent = wn.parentId && groupAbs.has(wn.parentId) ? groupAbs.get(wn.parentId)! : null;
         const missing = missingDependencyNodeIds?.has(wn.id) ?? false;
-        const key = JSON.stringify([missing, connected.signatures.get(wn.id) ?? '', parent && [parent.x, parent.y]]);
+        // A reroute is drawn in the type it passes on, which can change while its own links do not.
+        const through = wn.type === 'reroute' ? graphModel.outTypeByNodeOutput.get(`${wn.id}:output`) ?? '' : '';
+        const key = JSON.stringify([missing, connected.signatures.get(wn.id) ?? '', parent && [parent.x, parent.y], through]);
         const previous = prevById.get(wn.id);
         const source = previous && nodeSources.get(previous.data);
         if (previous && source && source.wn === wn && source.key === key && source.settings === buildOptions) {

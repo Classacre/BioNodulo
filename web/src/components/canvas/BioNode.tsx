@@ -83,16 +83,21 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
     previousHandleKey.current = handleKey;
   }, [id, handleKey, g.headerInputs?.length, g.headerOutputs?.length, updateNodeInternals]);
 
-  // Reroute: a bare pass-through dot with a single in/out handle.
+  // Reroute: a bare pass-through dot with a single in/out handle, both in the
+  // type of the link through it.
   if (g.type === 'reroute') {
+    const input = g.inputs[0] ?? { name: 'input', type: '', connected: false };
+    const output = g.outputs[0] ?? { name: 'output', type: '', connected: false };
     return (
       <div
         className={`bio-node bio-node-reroute ${selected ? 'selected' : ''}`}
         style={{ width: g.width, height: g.height, background: g.color }}
-        title={g.title}
+        data-node-title=""
       >
-        <Handle type="target" position={Position.Left} id="input" className="bio-handle bio-handle-in" />
-        <Handle type="source" position={Position.Right} id="output" className="bio-handle bio-handle-out" />
+        <Handle type="target" position={Position.Left} id="input"
+          className={`bio-handle bio-handle-in${input.connected ? ' connected' : ''}`} {...portProps('in', input)} />
+        <Handle type="source" position={Position.Right} id="output"
+          className={`bio-handle bio-handle-out${output.connected ? ' connected' : ''}`} {...portProps('out', output)} />
       </div>
     );
   }
