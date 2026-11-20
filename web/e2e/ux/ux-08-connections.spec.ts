@@ -292,7 +292,8 @@ test('Toggle links hides every link and says so; Show links brings them back', a
   editorHost.beforeLoad(target => target.addInitScript(() => {
     localStorage.setItem('bionodulo.settings', JSON.stringify({ 'bionodulo.linksHidden': true }));
   }));
-  await openTemplate(editorHost, page).catch(() => undefined);
+  // Hidden, the links are still there: the template opens with all of them.
+  await openTemplate(editorHost, page);
   const chip = page.getByRole('status').filter({ hasText: 'Links hidden' });
   await expect(chip).toBeVisible();
   await expect(page.locator('.react-flow__edges')).toBeHidden();

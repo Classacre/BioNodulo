@@ -25,9 +25,9 @@ export interface NodePort {
 /**
  * The ports of a node in the order the canvas draws them. Inputs: the link
  * inputs (the required ones first, each group in declaration order), then the
- * parameters drawn as fields, which take a link too (the field then shows its
- * input dot); a choice from a list is left out, as a link rarely means to set
- * one. Outputs: as the node resolves them for its parameters.
+ * parameters drawn as fields, which take a link through their connection point
+ * (the field then shows "linked"); a choice from a list is left out, as a link
+ * rarely means to set one. Outputs: as the node resolves them for its parameters.
  */
 export function nodePorts(meta: NodeMetadata | null | undefined, params: Record<string, unknown>, direction: PortDirection): NodePort[] {
   if (!meta || meta.visual_only || meta.id === 'note') return [];
