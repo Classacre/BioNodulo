@@ -12,7 +12,8 @@
 #
 # Choices made in the editor's Settings panel (assistant model and key,
 # collaboration, execution) are stored in bionodulo.settings.json instead.
-# Execution values saved there take precedence over this file at start-up.
+# Execution values saved there take precedence over this file, from the
+# moment they are saved.
 
 # Where workflows, runs and caches live. Defaults to the workspace root above.
 # A relative path is taken from the folder BioNodulo was started in.
@@ -24,9 +25,10 @@ custom_nodes_dir: custom_nodes
 # settings_file: bionodulo.settings.json
 
 execution:
-  # Runs that execute at the same time, and tools that run at the same time
-  # within one run.
+  # Tools that run at the same time within one run.
   max_workers: 4
+  # Runs that execute at the same time; queued runs wait their turn.
+  max_concurrent_runs: 1
   # Per-tool environments: auto, always or "off". Keep the quotes: YAML reads
   # a bare off as false, and the setting is then ignored.
   env_isolation: auto

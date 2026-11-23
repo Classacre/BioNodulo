@@ -456,14 +456,7 @@ test('three shipped templates keep their nodes apart at their saved positions', 
       }));
       return found;
     });
-    // ROBUST Designer stacks its configuration Strings and two pairs of notes
-    // closer than any node is tall, as saved; those overlapped before the
-    // node body changed and only a new layout of the template can part them.
-    const known = /^(?:string_primitive|merge|note)_/;
-    const unexpected = id === 'robust_designer'
-      ? overlaps.filter(pair => !pair.split(' / ').every(side => known.test(side)))
-      : overlaps;
-    expect(unexpected, `${id}: ${unexpected.join(', ')}`).toEqual([]);
+    expect(overlaps, `${id}: ${overlaps.join(', ')}`).toEqual([]);
   }
 });
 

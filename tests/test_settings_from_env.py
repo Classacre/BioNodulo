@@ -153,6 +153,21 @@ def test_a_json_section_merges_with_the_file_and_keyed_variables_refine_it(
     assert execution.on_interrupt == "auto_resume"
 
 
+@pytest.mark.parametrize("keyed_first", [True, False])
+def test_a_json_secrets_section_merges_with_the_file_and_keyed_variables_win(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, keyed_first: bool
+) -> None:
+    _write_config(workspace, "api_secrets:\n  from_file: abc\n  shared: file\n")
+    variables = [
+        ("BIONODULO_API_SECRETS__SHARED", "keyed"),
+        ("BIONODULO_API_SECRETS", '{"from_env": "json", "shared": "json"}'),
+    ]
+    for name, value in variables if keyed_first else reversed(variables):
+        monkeypatch.setenv(name, value)
+
+    assert Settings.from_env().api_secrets == {"from_file": "abc", "from_env": "json", "shared": "keyed"}
+
+
 @pytest.mark.parametrize("value", ['{"max_workers": 2', '["max-workers-secret"]', "max-workers-secret", ""])
 def test_a_section_that_is_not_a_json_object_is_ignored_without_quoting_it(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str

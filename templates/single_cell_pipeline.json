@@ -54,7 +54,7 @@
       "type": "star_index",
       "position": [
         440,
-        473
+        500
       ],
       "params": {
         "threads": 4,
