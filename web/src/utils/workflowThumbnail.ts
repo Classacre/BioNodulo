@@ -16,8 +16,8 @@ import { getSetting } from '../settings/store';
 import { nodeColor } from './nodeColor';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 import {
-  NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_PIN_H, NODE_TEXT_FIELD_H, NODE_WIDTH,
-  getInteractiveWidgetEntries, isInlineFileValueSpec,
+  NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_PIN_H, NODE_TEXT_FIELD_H, NODE_TEXT_LINE_H,
+  NODE_TEXT_MAX_LINES, NODE_WIDTH, formatJsonWidgetValue, getInteractiveWidgetEntries, isInlineFileValueSpec,
 } from './nodeLayout';
 import { resolveNodeOutputs } from './nodeOutputs';
 import { drawnParams, partitionParams } from './paramVisibility';
@@ -28,8 +28,11 @@ const WIDGET_BLOCK_PAD = 8;
 function isNote(node: WorkflowNode): boolean { return node.type === 'note'; }
 function isReroute(node: WorkflowNode): boolean { return node.type === 'reroute'; }
 
-function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec): number {
-  if (spec.multiline || spec.type === 'JSON') return NODE_TEXT_FIELD_H;
+function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown): number {
+  if (spec.multiline || spec.type === 'JSON') {
+    const lines = formatJsonWidgetValue(value ?? spec.default).split('\n').length;
+    return NODE_TEXT_FIELD_H + (Math.min(Math.max(lines, 1), NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
+  }
   return isInlineFileValueSpec(meta, key, spec) ? NODE_FILE_FIELD_H : NODE_FIELD_ROW_H;
 }
 
@@ -54,14 +57,15 @@ function estimateHeight(node: WorkflowNode, meta: NodeMetadata | null, linked: r
     const expanded = node.ui?.paramsExpanded;
     const toggles = (layers.more.length > 0 ? 1 : 0)
       + (layers.advanced.length > 0 && (layers.more.length === 0 || expanded) ? 1 : 0);
-    const fields = drawnParams(layers, expanded).reduce((sum, { key, spec }) => sum + fieldHeight(meta, key, spec), 0)
+    const fields = drawnParams(layers, expanded).reduce((sum, { key, spec }) => sum + fieldHeight(meta, key, spec, params[key]), 0)
       + toggles * NODE_FIELD_ROW_H;
     const fieldKeys = new Set(getInteractiveWidgetEntries(meta, params).map(entry => entry.key));
     const visible = getVisibleInputSpecs(meta, params);
     const inputs = Object.entries({ ...visible.required, ...visible.optional })
       .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(meta, key, spec)).length;
     const ports = Math.max(inputs, resolveNodeOutputs(meta, params).length) * NODE_PIN_H;
-    return NODE_HEADER_H + 2 + ports + (fields ? fields + NODE_FIELDS_PAD : 0) + 8;
+    // The port rows' padding above them, and the node's border.
+    return NODE_HEADER_H + 2 + ports + (fields ? fields + NODE_FIELDS_PAD : 0) + 2;
   }
   let interactive = 0;
   for (const value of Object.values(params)) {

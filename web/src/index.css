@@ -1419,7 +1419,9 @@ body.is-dragging-panel {
   border: 1px solid var(--border); border-radius: 4px;
   background-color: var(--surface);
 }
-.bio-widget textarea { height: auto; padding: 3px 6px; resize: vertical; }
+/* A text box is as tall as its text, from one line up to eight; a browser
+   without field-sizing shows its three rows. */
+.bio-widget textarea { height: auto; min-height: 22px; max-height: 128px; padding: 3px 6px; resize: vertical; field-sizing: content; }
 .bio-widget-bool input[type="checkbox"] { justify-self: start; margin: 0; accent-color: var(--accent); width: 14px; height: 14px; }
 .bio-widget-slider input[type="range"] { flex: 1 1 auto; min-width: 0; margin: 0; accent-color: var(--accent); }
 .bio-widget-value { flex: 0 0 auto; min-width: 24px; text-align: right; font-variant-numeric: tabular-nums; }
