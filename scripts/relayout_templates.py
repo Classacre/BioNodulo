@@ -3,7 +3,10 @@
 Each `templates/*.json` is re-laid-out into columns by topological depth, then
 rendered as a 640x400 thumbnail. The original JSON is embedded into the PNG via
 the BioNodulo tEXt chunk used everywhere else in the codebase, so the thumbnail
-itself can be drag-and-dropped to load the workflow.
+itself can be drag-and-dropped to load the workflow. A template with frames
+(nodes of type ``group``) is not re-laid-out: columns would leave its frames
+behind. Its thumbnail draws each frame as a tinted box with its title, as the
+editor's thumbnails do.
 
 Node sizes come from ``--measurements`` (sizes measured in the editor) when
 given, otherwise from ``estimate_node_height``, which follows the estimate the
@@ -58,6 +61,10 @@ COL_GAP = 360  # column-to-column distance in workflow space
 ROW_GAP = 60   # vertical gap between stacked nodes in the same column
 ORIGIN_X = 80
 ORIGIN_Y = 80
+# A frame's size when it has none of its own (web/src/utils/workflowThumbnail.ts).
+FRAME_DEFAULT_W = 320
+FRAME_DEFAULT_H = 200
+FRAME_DEFAULT_COLOR = "#6366f1"
 
 sys.path.insert(0, str(REPO_ROOT))
 from bionodulo.provenance.workflow_embed import _embed_in_png  # noqa: E402
@@ -86,6 +93,10 @@ def is_note(node: dict[str, Any]) -> bool:
 
 def is_reroute(node: dict[str, Any]) -> bool:
     return node.get("type") == "reroute"
+
+
+def is_frame(node: dict[str, Any]) -> bool:
+    return node.get("type") == "group"
 
 
 def _spec_parts(spec: Any) -> tuple[Any, dict[str, Any], list[Any] | None]:
@@ -305,6 +316,9 @@ def topological_layers(nodes: list[dict[str, Any]], edges: list[dict[str, Any]])
 def _node_dimensions(
     node: dict[str, Any], measurements: dict[str, Any], linked: frozenset[str] = frozenset(),
 ) -> tuple[int, int]:
+    if is_frame(node):
+        ui = node.get("ui") or {}
+        return int(ui.get("width") or FRAME_DEFAULT_W), int(ui.get("height") or FRAME_DEFAULT_H)
     measured = measurements.get(node["id"], {})
     width = int(measured.get("width") or (NODE_NOTE_WIDTH if is_note(node) else 20 if is_reroute(node) else NODE_WIDTH))
     height = int(measured.get("height") or estimate_node_height(node, linked))
@@ -327,6 +341,8 @@ def _node_sizes(
 
 def relayout(workflow: dict[str, Any], measurements: dict[str, Any] | None = None) -> dict[str, Any]:
     nodes = list(workflow.get("nodes") or [])
+    if any(is_frame(node) for node in nodes):
+        raise ValueError("it has frames, which a column layout would leave behind; arrange it in the editor")
     edges = list(workflow.get("edges") or [])
     layer = topological_layers(nodes, edges)
 
@@ -446,7 +462,26 @@ def render_thumbnail(
     except OSError:
         font = ImageFont.load_default()
 
-    # Edges first so nodes draw over them.
+    # Frames first, behind everything they hold.
+    for frame in (node for node in nodes if is_frame(node)):
+        fw, fh = _node_dimensions(frame, measurements)
+        x0, y0 = to_screen(*frame["position"])
+        x1, y1 = to_screen(frame["position"][0] + fw, frame["position"][1] + fh)
+        color = (frame.get("ui") or {}).get("color") or FRAME_DEFAULT_COLOR
+        draw.rounded_rectangle(
+            [x0, y0, x1, y1], radius=max(2, int(8 * scale)),
+            fill=_hex_to_rgba(color, 20), outline=_hex_to_rgba(color, 150), width=1,
+        )
+        title = (frame.get("ui") or {}).get("title") or ""
+        if draw.textlength(title, font=font) > x1 - x0 - 8:
+            while title and draw.textlength(title + "...", font=font) > x1 - x0 - 8:
+                title = title[:-1]
+            title = title + "..." if title else ""
+        bounds = draw.textbbox((0, 0), title, font=font)
+        if title and bounds[3] - bounds[1] <= y1 - y0 - 4:
+            draw.text((x0 + 4, y0 + 2 - bounds[1]), title, fill=_hex_to_rgba(color), font=font)
+
+    # Edges next so nodes draw over them.
     by_id = {node["id"]: node for node in nodes}
     for edge in edges:
         a = by_id.get(edge.get("from", {}).get("node"))
@@ -462,6 +497,8 @@ def render_thumbnail(
         draw.line([(ax, ay), (midx, ay), (midx, by), (bx, by)], fill=(148, 163, 184), width=2)
 
     for node in nodes:
+        if is_frame(node):
+            continue
         nx, ny = node["position"]
         nw, nh = _node_dimensions(node, measurements)
         x0, y0 = to_screen(nx, ny)
