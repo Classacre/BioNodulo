@@ -38,7 +38,7 @@ describe('Escape in the node properties dialog', () => {
   it('reverts a text field with an edit and keeps the dialog open; a second Escape closes it', async () => {
     await setLanguage('en');
     const { onParamChange, onClose } = open();
-    const adapter = screen.getByLabelText('adapter');
+    const adapter = screen.getByLabelText('Adapter');
     type(adapter, 'NNNN');
 
     escape(adapter);
@@ -54,11 +54,11 @@ describe('Escape in the node properties dialog', () => {
   it('reverts a number field with an edit', async () => {
     await setLanguage('en');
     const { onParamChange, onClose } = open();
-    const quality = screen.getByLabelText('quality');
+    const quality = screen.getByLabelText('Quality');
     type(quality, '35');
 
     escape(quality);
-    expect(quality).toHaveValue(20);
+    expect(quality).toHaveValue('20');
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.blur(quality);
     expect(onParamChange).not.toHaveBeenCalled();
@@ -80,7 +80,7 @@ describe('Escape in the node properties dialog', () => {
   it('closes at once when the focused field holds no edit', async () => {
     await setLanguage('en');
     const { onParamChange, onRename, onClose } = open();
-    const adapter = screen.getByLabelText('adapter');
+    const adapter = screen.getByLabelText('Adapter');
     act(() => adapter.focus());
 
     escape(adapter);
@@ -94,7 +94,7 @@ describe('closing the node properties dialog', () => {
   it('applies the edit of the focused field before Done closes it', async () => {
     await setLanguage('en');
     const { onParamChange, onClose } = open();
-    type(screen.getByLabelText('quality'), '35');
+    type(screen.getByLabelText('Quality'), '35');
 
     // A click without a press first, as from the keyboard: the field still has focus.
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -116,7 +116,7 @@ describe('closing the node properties dialog', () => {
   it('stays open on JSON that does not parse rather than dropping it', async () => {
     await setLanguage('en');
     const { onParamChange, onClose } = open();
-    const extra = screen.getByLabelText('extra');
+    const extra = screen.getByLabelText('Extra');
     type(extra, '{"min_length": ');
 
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));

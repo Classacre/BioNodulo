@@ -1,20 +1,32 @@
 // One parameter's control, chosen from its spec: a checkbox or a three-way
 // choice for booleans, a select for options, a slider or number field, a JSON
-// box, a colour swatch, a text field or a multiline box. The node body and the
-// properties dialog render the same control, so a value is parsed and committed
-// the same way wherever it is edited.
+// box, a colour swatch, a file path with Browse, a text field or a multiline
+// box. The node body and the properties dialog render the same control, so a
+// value is parsed and committed the same way wherever it is edited.
 //
 // Typed values (text, numbers, sliders, colours, JSON) are edited as local
-// state and committed on blur or slider release, so a keystroke never rebuilds
-// the workflow; toggles and choices commit at once. Only a real edit commits:
-// focusing and leaving a field must not write a default the node does not store.
+// state and committed on blur, Enter or slider release, so a keystroke never
+// rebuilds the workflow; toggles and choices commit at once. Only a real edit
+// commits: focusing and leaving a field must not write a default the node does
+// not store. A number or JSON text that does not parse stays as typed, with a
+// message under the field, and nothing is committed until it is fixed.
+//
+// On the node, Enter in a one-line field commits and goes to the next field,
+// and Escape puts back what the field held when it was focused and leaves it.
 // In the dialog, Escape in a field with an edit puts the stored value back and
-// leaves the dialog open, as in Settings; on the node, Escape is the canvas's.
-import { useEffect, useRef, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+// leaves the dialog open, as in Settings. That editing state and those keys
+// are in paramField (useParamField).
+import '../../styles/ux/node-body.css';
+import { useId, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import {
   formatJsonWidgetValue, isColorParam, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
 } from '../../utils/nodeLayout';
+import { paramLabel } from '../../utils/paramLabels';
+import { stepNumber, validateNumber } from '../../utils/paramValidation';
+import FileParamControl, { isFileParamSpec } from './FileParamControl';
+import { useParamField } from './paramField';
 
 export type ParamControlVariant = 'node' | 'dialog' | 'inspector';
 
@@ -26,6 +38,7 @@ interface Look {
   slider?: string;
   color?: string;
   value?: string;
+  block?: string;
 }
 
 // On the node, `nodrag`/`nopan` stop a control from dragging the node or
@@ -41,6 +54,7 @@ const LOOKS: Record<ParamControlVariant, Look> = {
     slider: 'bio-widget-slider',
     color: 'bio-widget-color',
     value: 'bio-widget-value',
+    block: 'bio-widget-block',
   },
   dialog: DIALOG_LOOK,
   inspector: DIALOG_LOOK,
@@ -58,47 +72,46 @@ export interface ParamControlProps {
 }
 
 export default function ParamControl({ pKey, spec, value, optional, onCommit, variant }: ParamControlProps) {
+  const { t } = useTranslation();
   const look = LOOKS[variant];
-  const label = spec.label || pKey;
+  const label = paramLabel(pKey, spec);
+  const errorId = useId();
   const external = value ?? spec.default;
-  const [local, setLocal] = useState<unknown>(external);
-  const edited = useRef(false);
-  // Resync when the param changes from outside (undo/redo, collab, reset).
-  useEffect(() => { setLocal(external); edited.current = false; }, [external, value]);
-  const change = (next: unknown) => { setLocal(next); edited.current = true; };
-  const commit = (next: unknown) => {
-    if (!edited.current) return;
-    edited.current = false;
-    onCommit(next);
-  };
-  const revertOnEscape = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (event.key !== 'Escape' || variant === 'node' || !edited.current) return;
-    // Claimed, so the dialog's Escape leaves it open (see state/dialogStack).
-    event.preventDefault();
-    edited.current = false;
-    setLocal(external);
-    event.currentTarget.setCustomValidity('');
-  };
+  const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && !(Array.isArray(spec.options) && spec.options.length > 0);
+  const {
+    local, setLocal, error, edited, checkedField, change, commit, errorMessage, showError, onFocus, onEscape, onEnter,
+    skipBlur,
+  } = useParamField({ spec, value, external, isNumberField, onNode: variant === 'node', onCommit });
+
+  const errorNote = error ? <span className="bio-field-error" id={errorId}>{errorMessage(error)}</span> : null;
   const field = (control: ReactNode, modifier?: string) => (
-    <label className={modifier ? `${look.field} ${modifier}` : look.field}>
-      <span className={look.label}>{label}</span>
-      {control}
-    </label>
+    <>
+      <label className={modifier ? `${look.field} ${modifier}` : look.field}>
+        <span className={look.label}>{label}</span>
+        {control}
+      </label>
+      {errorNote}
+    </>
   );
+  const invalidProps = error ? { 'aria-invalid': true, 'aria-describedby': errorId } as const : {};
+  // A choice commits at once, so on the node Escape only leaves it.
+  const leaveOnEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape' && variant === 'node') event.currentTarget.blur();
+  };
 
   if (spec.type === 'BOOLEAN') {
     if (optional && spec.default == null) {
       return field(
-        <select value={external == null ? '' : String(external)}
+        <select className={look.control} value={external == null ? '' : String(external)} onKeyDown={leaveOnEscape}
           onChange={e => onCommit(e.target.value === '' ? undefined : e.target.value === 'true')}>
-          <option value="">Use tool default</option>
-          <option value="true">True</option>
-          <option value="false">False</option>
+          <option value="">{t('canvas.field.useToolDefault')}</option>
+          <option value="true">{t('canvas.field.true')}</option>
+          <option value="false">{t('canvas.field.false')}</option>
         </select>,
       );
     }
     return field(
-      <input type="checkbox" checked={Boolean(external)} onChange={e => onCommit(e.target.checked)} />,
+      <input type="checkbox" checked={Boolean(external)} onKeyDown={leaveOnEscape} onChange={e => onCommit(e.target.checked)} />,
       look.bool,
     );
   }
@@ -108,9 +121,12 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
       <select
         className={look.control}
         value={String(external ?? '')}
+        onKeyDown={leaveOnEscape}
         onChange={e => onCommit(e.target.value === '' && !spec.options?.includes('') ? undefined : e.target.value)}
       >
-        {!spec.options.includes('') && <option value="">{optional ? 'Use tool default' : 'Choose a value'}</option>}
+        {!spec.options.includes('') && (
+          <option value="">{optional ? t('canvas.field.useToolDefault') : t('canvas.field.chooseValue')}</option>
+        )}
         {spec.options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
       </select>,
     );
@@ -118,38 +134,76 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
 
   if (spec.type === 'INT' || spec.type === 'FLOAT') {
     const step = spec.step ?? (spec.type === 'INT' ? 1 : 0.1);
-    const num = local == null || local === '' ? NaN : Number(local);
-    const shown = Number.isFinite(num) ? num : (spec.min ?? 0);
-    const coerce = (v: string) => parseNumericWidgetValue(v, spec.type);
     if (spec.display === 'slider' && (!optional || typeof spec.default === 'number') && typeof spec.min === 'number' && typeof spec.max === 'number') {
-      return field(<>
-        <input
-          type="range"
-          className={look.control}
-          min={spec.min}
-          max={spec.max}
-          step={step}
-          value={shown}
-          onChange={e => change(coerce(e.target.value))}
-          onPointerUp={e => commit(coerce(e.currentTarget.value))}
-          onBlur={e => commit(coerce(e.target.value))}
-          onKeyDown={revertOnEscape}
-        />
-        <output className={look.value}>{shown}</output>
-      </>, look.slider);
+      const num = local == null || local === '' ? NaN : Number(local);
+      const shown = Number.isFinite(num) ? num : spec.min;
+      const coerce = (v: string) => parseNumericWidgetValue(v, spec.type);
+      return field(
+        <span className="bio-widget-slider-control">
+          <input
+            type="range"
+            className={look.control}
+            min={spec.min}
+            max={spec.max}
+            step={step}
+            value={shown}
+            onChange={e => change(coerce(e.target.value))}
+            onPointerUp={e => commit(coerce(e.currentTarget.value))}
+            onFocus={onFocus}
+            onBlur={e => { if (!skipBlur()) commit(coerce(e.target.value)); }}
+            onKeyDown={e => { if (e.key === 'Escape') onEscape(e); }}
+          />
+          <output className={look.value}>{shown}</output>
+        </span>,
+        look.slider,
+      );
     }
+    const text = String(local ?? '');
+    // Checks the text, shows why it is not a number, and commits it when it is.
+    const settle = (target: HTMLInputElement): boolean => {
+      const check = validateNumber(target.value, spec);
+      if ('error' in check) {
+        showError(target, check.error);
+        return false;
+      }
+      showError(target, null);
+      commit(check.value);
+      return true;
+    };
     return field(
       <input
-        type="number"
+        ref={checkedField}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        spellCheck={false}
         className={look.control}
-        min={spec.min}
-        max={spec.max}
-        step={step}
-        value={Number.isFinite(num) ? num : ''}
-        placeholder={optional ? 'Use tool default' : undefined}
-        onChange={e => change(coerce(e.target.value))}
-        onBlur={e => commit(coerce(e.target.value))}
-        onKeyDown={revertOnEscape}
+        value={text}
+        placeholder={optional ? t('canvas.field.useToolDefault') : undefined}
+        {...invalidProps}
+        onChange={e => {
+          change(e.target.value);
+          // Once a reason shows, it follows the text until the text is right.
+          if (error) {
+            const check = validateNumber(e.target.value, spec);
+            showError(e.target, 'error' in check ? check.error : null);
+          }
+        }}
+        onFocus={onFocus}
+        onBlur={e => { if (!skipBlur() && edited.current) settle(e.target); }}
+        onKeyDown={e => {
+          if (e.key === 'Escape') onEscape(e);
+          else if (e.key === 'Enter') onEnter(e, () => !edited.current || settle(e.currentTarget));
+          else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            const check = validateNumber(e.currentTarget.value, spec);
+            const stored = Number(external);
+            const from = 'value' in check && check.value !== undefined ? check.value
+              : Number.isFinite(stored) && external !== '' && external != null ? stored : (spec.min ?? 0);
+            change(String(stepNumber(from, e.key === 'ArrowUp' ? 1 : -1, step, spec)));
+            showError(e.currentTarget, null);
+          }
+        }}
       />,
     );
   }
@@ -157,24 +211,28 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   if (spec.type === 'JSON') {
     return field(
       <textarea
+        ref={checkedField}
         className={look.control}
         value={formatJsonWidgetValue(local)}
+        {...invalidProps}
         onChange={e => change(e.target.value)}
-        onKeyDown={revertOnEscape}
+        onFocus={onFocus}
+        onKeyDown={e => { if (e.key === 'Escape') onEscape(e); }}
         onBlur={e => {
+          if (skipBlur()) return;
           if (!edited.current) {
-            e.target.setCustomValidity('');
+            showError(e.target, null);
             return;
           }
           try {
             commit(optional && !e.target.value.trim() ? undefined : parseJsonWidgetValue(e.target.value));
-            e.target.setCustomValidity('');
+            showError(e.target, null);
           } catch {
-            e.target.setCustomValidity('Enter valid JSON.');
-            e.target.reportValidity();
+            showError(e.target, 'invalid-json');
           }
         }}
       />,
+      look.block,
     );
   }
 
@@ -185,8 +243,9 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
         className={look.control}
         value={toHexColor(local)}
         onChange={e => change(e.target.value)}
-        onBlur={e => commit(e.target.value)}
-        onKeyDown={revertOnEscape}
+        onFocus={onFocus}
+        onBlur={e => { if (!skipBlur()) commit(e.target.value); }}
+        onKeyDown={e => { if (e.key === 'Escape') onEscape(e); }}
       />,
       look.color,
     );
@@ -194,15 +253,42 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
 
   // Multiline strings need a textarea: text inputs strip line breaks even when
   // the user only focuses the field.
+  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) =>
+    (optional && spec.default !== '' && target.value === '' ? undefined : target.value);
   const stringProps = {
     className: look.control,
     value: String(local ?? ''),
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value),
-    onBlur: (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      commit(optional && spec.default !== '' && e.target.value === '' ? undefined : e.target.value),
-    onKeyDown: revertOnEscape,
+    onFocus,
+    onBlur: (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => { if (!skipBlur()) commit(textValue(e.target)); },
   };
-  return field(
-    spec.multiline ? <textarea {...stringProps} rows={3} /> : <input type="text" {...stringProps} />,
+  if (spec.multiline) {
+    return field(
+      <textarea {...stringProps} rows={3} onKeyDown={e => { if (e.key === 'Escape') onEscape(e); }} />,
+      look.block,
+    );
+  }
+  const input = (
+    <input
+      type="text"
+      {...stringProps}
+      onKeyDown={e => {
+        if (e.key === 'Escape') onEscape(e);
+        else if (e.key === 'Enter') onEnter(e, () => { commit(textValue(e.currentTarget)); return true; });
+      }}
+    />
   );
+  if (isFileParamSpec(spec)) {
+    return field(
+      <FileParamControl spec={spec} label={label} onPick={path => {
+        setLocal(path);
+        edited.current = true;
+        commit(path);
+      }}>
+        {input}
+      </FileParamControl>,
+      variant === 'node' ? 'bio-widget-file' : undefined,
+    );
+  }
+  return field(input);
 }

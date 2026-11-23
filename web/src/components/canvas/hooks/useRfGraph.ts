@@ -6,13 +6,16 @@ import {
   type Dispatch, type RefObject, type SetStateAction,
 } from 'react';
 import { applyEdgeChanges, type Edge as RFEdge, type EdgeChange, type Node as RFNode, type NodeChange } from '@xyflow/react';
+import { getDefaultStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
+import { drawnParams } from '../../../utils/paramVisibility';
 import { boundaryEdgePort, isIOPanelNode, viewPrefix } from '../../../utils/subgraphView';
 import {
   NO_PORTS, followReroutes, ioPanelPorts, toGraphNode, type ConnectedPorts, type GraphNodeOptions, type NodeModel,
 } from '../model/toGraphNode';
 import { edgeLookCache, toRfEdge, toRfNode } from '../model/rfElements';
+import { canvasLowDetailAtom } from '../ZoomLod';
 import type { CanvasSettings } from './useCanvasSettings';
 import { useNodeChanges, type HelperLineState } from './useNodeChanges';
 import type { SubgraphView } from './useSubgraphView';
@@ -20,8 +23,12 @@ import type { SubgraphView } from './useSubgraphView';
 // What each React Flow node and edge was built from, keyed by its `data`
 // object: React Flow keeps that object when it copies a node or edge to set
 // its selection or measurement, so the reconcile can tell an untouched element
-// from one whose inputs changed. `handles` names the handles the node draws.
-const nodeSources = new WeakMap<object, { wn: WorkflowNode; key: string; settings: object; handles: string }>();
+// from one whose inputs changed. `handles` are the handles the node draws,
+// `ends` the ones a link ends on.
+const nodeSources = new WeakMap<object, {
+  wn: WorkflowNode; key: string; settings: object; handles: ReadonlySet<string>; ends: readonly string[]; collapsed: boolean;
+}>();
+const NO_ENDS: readonly string[] = [];
 const edgeSources = new WeakMap<object, { edge: WorkflowEdge; outType: string; muted: boolean; settings: object }>();
 // The model of a workflow node depends on the node, the build options and
 // which of its own ports have an edge; an edit rebuilds only the nodes it touched.
@@ -32,13 +39,22 @@ export function builtFrom(node: RFNode): WorkflowNode | undefined {
   return nodeSources.get(node.data)?.wn;
 }
 
-/** The handles a tool node draws: its ports, and its linked parameters while collapsed. */
-function handleSignature(model: NodeModel | undefined): string {
-  if (!model) return '';
-  const { graph, ports } = model;
-  return JSON.stringify([
-    graph.collapsed, [...ports.inputs.keys()], [...ports.outputs.keys()], graph.collapsed ? graph.linkedParams : [],
-  ]);
+const NO_HANDLES: ReadonlySet<string> = new Set();
+
+/**
+ * The handles a tool node draws, as `in:<name>` and `out:<name>`: its ports,
+ * and the parameters its body shows (collapsed, the linked ones on the header).
+ */
+function drawnHandles(model: NodeModel | undefined): ReadonlySet<string> {
+  if (!model) return NO_HANDLES;
+  const { graph } = model;
+  const handles = new Set<string>();
+  for (const port of [...graph.inputs, ...graph.headerInputs ?? []]) handles.add(`in:${port.name}`);
+  for (const port of [...graph.outputs, ...graph.headerOutputs ?? []]) handles.add(`out:${port.name}`);
+  const params = graph.collapsed ? graph.linkedParams
+    : graph.paramLayers ? drawnParams(graph.paramLayers, graph.paramsExpanded).map(entry => entry.key) : [];
+  for (const key of params) handles.add(`in:${key}`);
+  return handles;
 }
 
 interface RfGraphInput {
@@ -75,7 +91,7 @@ export function useRfGraph({
   const tRef = useRef(t); tRef.current = t;
   const language = i18n.language;
   const { nodes: viewNodes, edges: viewEdges, path } = view;
-  const { defaultNodeShape, edgeType, edgeAnimated, edgeWidth, edgeArrows, linksHidden } = settings;
+  const { defaultNodeShape, edgeType, edgeAnimated, edgeWidth, edgeArrows, linksHidden, paramDensity } = settings;
 
   // The connected input/output port keys once per edges change, so the node
   // build is O(nodes) instead of scanning all edges per node. The per-node
@@ -96,7 +112,7 @@ export function useRfGraph({
     }
     const signatures = new Map<string, string>();
     for (const [nodeId, ports] of portsByNode) signatures.set(nodeId, JSON.stringify(ports.sort()));
-    return { ports: { inputs, outputs } satisfies ConnectedPorts, signatures };
+    return { ports: { inputs, outputs } satisfies ConnectedPorts, signatures, portsByNode };
   }, [viewEdges]);
 
   // Inputs shared by every node of the reconcile. A new object means every
@@ -104,8 +120,8 @@ export function useRfGraph({
   // group titles follow a language switch.
   const fallbackTitle = t('canvas.nodeFallbackTitle');
   const buildOptions = useMemo<GraphNodeOptions & { language: string }>(
-    () => ({ objectInfo, defaultShape: defaultNodeShape, fallbackTitle, language }),
-    [objectInfo, defaultNodeShape, fallbackTitle, language],
+    () => ({ objectInfo, defaultShape: defaultNodeShape, fallbackTitle, language, paramDensity }),
+    [objectInfo, defaultNodeShape, fallbackTitle, language, paramDensity],
   );
 
   // Each tool node's model, and the port type maps derived from the same
@@ -170,12 +186,18 @@ export function useRfGraph({
   // Structural sharing: a node whose inputs did not change keeps its previous
   // React Flow object, so React Flow keeps its internal node and the memoized
   // BioNode does not re-render. A rebuilt node carries React Flow's previous
-  // measurement: without it React Flow drops the handle bounds, hides the node
-  // and draws none of its edges until the DOM has been measured again. That is
-  // what a node whose set of handles changed needs, though (the catalogue
-  // arrived, a parameter showed more inputs, it was collapsed): with the old
-  // bounds React Flow would look for a new edge's handle among them, not find
-  // it and report error 008, so such a node is measured afresh.
+  // measurement: without it React Flow drops the handle bounds and hides the
+  // node until the DOM has been measured again, and a field or a click inside
+  // a hidden node loses its focus or its target. A node is measured afresh only
+  // when that is what it needs: it was collapsed or expanded, or a link now
+  // ends on a handle it did not draw before (the catalogue arrived, a hidden
+  // parameter got a link). With the old bounds React Flow would look for that
+  // handle among them, not find it and report error 008. A handle that comes
+  // without a link (a row opened under "N more") changes the node's size, and
+  // React Flow measures the node again by itself. Zoomed out, a body mounts the
+  // connection points of its linked parameters only (ZoomLod), so a node
+  // measured then has no bounds for the others: there, any new link end on a
+  // node measures it afresh.
   //
   // Grouping (native sub-flows): a group is a `type: 'group'` node; children
   // reference it via `parentId`, and React Flow requires parents before children.
@@ -185,6 +207,8 @@ export function useRfGraph({
       return;
     }
     reconcileSkippedRef.current = false;
+    // Read, not subscribed to: crossing the zoom threshold rebuilds no node.
+    const zoomedOut = getDefaultStore().get(canvasLowDetailAtom);
     setRfNodes(prev => {
       const prevById = new Map(prev.map(n => [n.id, n]));
       const groupAbs = new Map<string, { x: number; y: number }>();
@@ -203,10 +227,17 @@ export function useRfGraph({
           return previous;
         }
         const model = graphModel.models.get(wn.id);
-        const handles = handleSignature(model);
+        const handles = drawnHandles(model);
+        const collapsed = model?.graph.collapsed ?? false;
+        const ends = connected.portsByNode.get(wn.id) ?? NO_ENDS;
         const node = toRfNode(wn, model?.graph ?? null, { parent, selected: previous?.selected ?? false, missing, t: tRef.current });
-        nodeSources.set(node.data, { wn, key, settings: buildOptions, handles });
-        return previous?.measured && source?.handles === handles ? { ...node, measured: previous.measured } : node;
+        nodeSources.set(node.data, { wn, key, settings: buildOptions, handles, ends, collapsed });
+        // The handles a link ends on that this build draws were all drawn
+        // (and measured) before. A group or a subgraph boundary panel is drawn
+        // from its stored ports alone.
+        const keepsBounds = source && source.collapsed === collapsed && (!model || ends.every(port =>
+          (!handles.has(port) || source.handles.has(port)) && (!zoomedOut || source.ends.includes(port))));
+        return previous?.measured && keepsBounds ? { ...node, measured: previous.measured } : node;
       });
       // Parents (groups) must come before their children.
       built.sort((a, b) => (a.type === 'group' ? 0 : 1) - (b.type === 'group' ? 0 : 1));

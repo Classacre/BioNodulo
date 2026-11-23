@@ -203,8 +203,8 @@ export default function App() {
   const settingsReady = useSettingsReady();
   const {
     workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, validation, resolveReport,
-    setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
-    openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow,
+    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
+    openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow, setSharedWorkflow,
     cloudSaveStates,
     validate, resolve, clearResolveReport, submitRun,
     cloudRestored, cloudLoadError,
@@ -603,11 +603,6 @@ export default function App() {
     && !requestedWorkflowPending
   ) ? activeWorkflowId : null;
   const collabSessionActive = Boolean(collabWorkflowId);
-  // Everyone in a live cloud session saves the same merged workflow to one
-  // row, so its saves are not held to a revision.
-  useEffect(() => {
-    workflowDocuments.setShared(editorMode ? collabWorkflowId : null);
-  }, [editorMode, collabWorkflowId]);
 
   const {
     doc: collabDoc,
@@ -622,13 +617,22 @@ export default function App() {
     offline: collabOffline,
   } = useCollab(collabWorkflowId, currentUser);
 
+  // Everyone in a live cloud session saves the same merged workflow to one
+  // row, so a save of theirs is not a conflict for the others. That holds only
+  // while the room is connected and someone else is in it: a tab alone in its
+  // room is checked like any other.
+  const liveRoomWorkflowId = editorMode && collabConnected && collabActiveUsers.length > 0 ? collabWorkflowId : null;
+  useEffect(() => {
+    setSharedWorkflow(liveRoomWorkflowId);
+  }, [setSharedWorkflow, liveRoomWorkflowId]);
+
   const bridgeRef = useRef<WorkflowYjsBridge | null>(null);
   const suppressLocalSeedForWorkflowRef = useRef<string | null>(null);
   const activeWorkflowRef = useRef(activeWorkflow);
-  const updateWorkflowRef = useRef(updateWorkflow);
+  const updateWorkflowRef = useRef(updateWorkflowFromRoom);
 
   useEffect(() => { activeWorkflowRef.current = activeWorkflow; }, [activeWorkflow]);
-  useEffect(() => { updateWorkflowRef.current = updateWorkflow; }, [updateWorkflow]);
+  useEffect(() => { updateWorkflowRef.current = updateWorkflowFromRoom; }, [updateWorkflowFromRoom]);
 
   // A shared workflow that fills an empty tab is framed once its nodes are
   // measured; the canvas leaves an empty tab at 100 % and never fits on a
