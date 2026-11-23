@@ -6,7 +6,7 @@ import { logError } from '../state/logging';
 import type { RunRecord, Workflow } from '../types';
 import { collectLocalInputArtifacts } from '../utils/workflowFiles';
 import { apiRequest } from './client';
-import { submitCloudRun as requestCloudRun, type CloudRunInputs } from './website';
+import { CloudRunSubmissionError, submitCloudRun as requestCloudRun, type CloudRunInputs } from './website';
 
 export interface RunOptions {
   no_cache?: boolean;
@@ -26,12 +26,25 @@ export interface RunOptions {
   inputs?: CloudRunInputs;
 }
 
+/** The cloud workflow a run is submitted for. */
+export interface CloudRunTarget {
+  id: string;
+  /** The revision the row holds the definition at, when the editor tracks it: the run is refused if the row has moved on. */
+  revision?: string;
+}
+
 /** What a cloud submission needs from the editor it was started in. */
 export interface CloudRunHost {
   /** Throws once the account or team the run was started for is no longer the open one. */
   ensureOwner(): void;
-  /** Stores the definition and resolves to the id of the cloud workflow to run. */
-  persist(wf: Workflow): Promise<string>;
+  /** Stores the definition, unless its row already holds it, and resolves to the cloud workflow to run. */
+  persist(wf: Workflow): Promise<CloudRunTarget>;
+  /**
+   * The run was refused because the row is no longer at the revision named.
+   * Resolves to the row's revision if it still holds this definition, and
+   * throws if it holds something else.
+   */
+  currentRevision?(wf: Workflow, id: string): Promise<string>;
 }
 
 /** Queue a run on the engine of this machine. */
@@ -86,15 +99,28 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
       `Cloud run has unstaged local input paths: ${unstagedPaths.join(', ')}`,
     );
   }
-  let id: string;
+  let target: CloudRunTarget;
   try {
-    id = await host.persist(wf);
+    target = await host.persist(wf);
   } catch (err) {
     logError('cloud.run.save', err);
     throw err;
   }
   host.ensureOwner();
-  const res = await requestCloudRun(id, options?.compute, options?.inputs, options?.parameters);
+  const request = (revision?: string) => requestCloudRun(
+    target.id, options?.compute, options?.inputs, options?.parameters, revision);
+  let res: Awaited<ReturnType<typeof request>>;
+  try {
+    res = await request(target.revision);
+  } catch (err) {
+    // A row that only moved to a new revision, with the same definition, is
+    // what was asked to run: the run is submitted once more against it.
+    if (!(target.revision && host.currentRevision && err instanceof CloudRunSubmissionError && err.status === 409)) throw err;
+    host.ensureOwner();
+    const revision = await host.currentRevision(wf, target.id);
+    host.ensureOwner();
+    res = await request(revision);
+  }
   host.ensureOwner();
   return {
     run_id: res.runId,
