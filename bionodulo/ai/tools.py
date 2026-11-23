@@ -1361,7 +1361,7 @@ def _get_settings(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
 
 
 def _list_environments(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    from bionodulo.environments.manifest import list_all_envs
+    from bionodulo.environments.store import list_all_envs
 
     return {"environments": list_all_envs(_workspace_root(ctx))}
 
@@ -1481,14 +1481,42 @@ async def _run_workflow(
 
 
 async def _get_run_status(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, Any]:
-    """Status and per-node results for a run id."""
+    """Status, error, node statuses and times of a run, without its workflow or outputs."""
     queue = ctx.run_queue
     if queue is None or not hasattr(queue, "get_run"):
         return {"error": "No run queue is available in this context."}
     record = queue.get_run(run_id)
     if not record:
         return {"error": f"Run '{run_id}' not found."}
-    return record
+    def mapping(value: Any) -> dict[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    result = mapping(record.get("result"))
+    node_times = mapping(mapping(result.get("metadata")).get("nodes"))
+    nodes: list[dict[str, Any]] = []
+    for status in record.get("node_statuses") or []:
+        if not isinstance(status, dict):
+            continue
+        entry = dict(status)
+        timing = node_times.get(str(status.get("node_id")))
+        if isinstance(timing, dict):
+            started, finished = timing.get("started_at"), timing.get("finished_at")
+            if isinstance(started, (int, float)) and isinstance(finished, (int, float)):
+                entry["seconds"] = round(finished - started, 3)
+        nodes.append(entry)
+    # run_status and run_error, not status and error: a failed run is this
+    # tool's answer, not a failure of the tool itself.
+    return {
+        "run_id": record.get("run_id", run_id),
+        "workflow_id": record.get("workflow_id"),
+        "workflow_name": record.get("workflow_name"),
+        "run_status": record.get("status"),
+        **({"run_error": str(result["error"])[:1000]} if result.get("error") else {}),
+        "created_at": record.get("created_at"),
+        "started_at": record.get("started_at"),
+        "finished_at": record.get("finished_at"),
+        "node_statuses": nodes,
+    }
 
 
 def _read_run_logs(
@@ -2056,7 +2084,7 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "get_run_status",
-        "Get the recorded status and per-node results for a specific run id.",
+        "Get a run's status (run_status), its error (run_error), each node's status and error, and the times.",
         [ToolParameter("run_id", "string", "Run identifier")],
         _get_run_status,
     ),
