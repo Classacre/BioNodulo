@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, defaultApi, expect, test, type ApiRoutes, type EditorHost } from '../fixtures';
-import { expectInside, expectNoOverlap, expectTextNotClipped, look, VIEWPORTS } from './look';
+import { expectInside, expectNoOverlap, expectTextNotClipped, look, resizeTo, settled, VIEWPORTS } from './look';
 
 const PKG = 'UX-07';
 const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
@@ -539,17 +539,18 @@ test.describe('rename and groups', () => {
 });
 
 test.describe('arrange, palette and snippets', () => {
-  test('Arrange packs 40 chains and 40 single nodes into a block and frames it, at a zoom above 0.2 at both window sizes', async ({ editorHost, page }) => {
+  test('Arrange packs 40 chains and 40 single nodes into a block and frames it clear of the overlays, filling the free canvas, at both window sizes', async ({ editorHost, page }) => {
     await openTemplate(editorHost, page, 'big');
     // Arranged at each window size, as the block takes the shape of the canvas.
     for (const size of VIEWPORTS) {
-      await page.setViewportSize(size);
+      await resizeTo(page, size);
       await page.keyboard.press('Control+K');
       const palette = page.getByRole('dialog', { name: 'Command palette' });
       await palette.getByRole('textbox', { name: 'Search commands' }).fill('arrange nodes');
       await palette.getByRole('option', { name: /^Arrange nodes/ }).first().click();
       // The fit after the arrange animates; every node is in view at its end.
       await page.waitForTimeout(1_000);
+      await settled(page);
       await expect(nodes(page)).toHaveCount(160);
       const boxes = await nodes(page).evaluateAll(els => els.map(el => {
         const node = el as HTMLElement;
@@ -560,11 +561,47 @@ test.describe('arrange, palette and snippets', () => {
       const height = Math.max(...boxes.map(b => b.y + b.height)) - Math.min(...boxes.map(b => b.y));
       expect(width / height).toBeGreaterThan(0.5);
       expect(width / height).toBeLessThan(3);
-      for (const id of await nodes(page).evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''))) {
-        await expectInside(node(page, id), pane(page));
+      // Every node in view, and none under the zoom buttons, the minimap or the status island.
+      const view = await pane(page).evaluate(el => {
+        const rect = (target: Element) => {
+          const { left, top, right, bottom } = target.getBoundingClientRect();
+          return { left, top, right, bottom };
+        };
+        const overlays = Object.fromEntries(['.react-flow__controls', '.react-flow__minimap', '.island'].map(selector => {
+          const found = document.querySelector(selector);
+          return [selector, found ? rect(found) : null];
+        }));
+        const shown = Array.from(document.querySelectorAll('.react-flow__node'), node => ({ id: node.getAttribute('data-id'), ...rect(node) }));
+        return { canvas: rect(el), overlays, shown };
+      });
+      const { canvas } = view;
+      const outside = view.shown.filter(b => b.left < canvas.left - 0.5 || b.top < canvas.top - 0.5
+        || b.right > canvas.right + 0.5 || b.bottom > canvas.bottom + 0.5).map(b => b.id);
+      expect(outside, 'nodes out of view').toEqual([]);
+      for (const [selector, overlay] of Object.entries(view.overlays)) {
+        expect(overlay, `${selector} is shown`).not.toBeNull();
+        const under = view.shown.filter(b => b.left < overlay!.right && overlay!.left < b.right
+          && b.top < overlay!.bottom && overlay!.top < b.bottom).map(b => b.id);
+        expect(under, `nodes under ${selector}`).toEqual([]);
       }
-      // The frame keeps clear of the minimap and the status pill without giving up the sides.
-      expect(await zoomOf(page)).toBeGreaterThan(0.2);
+      // The block fills the canvas left between the banners, the status island
+      // and any panel over a side, in the direction that limits it. A fit keeps
+      // a twenty-second of the canvas free on each side, so at most about 91 %
+      // is possible; the rest of the margin is for clearing the corners.
+      const free = await pane(page).evaluate(el => {
+        const canvas = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const inset = (name: string) => Math.max(0, parseFloat(style.getPropertyValue(name)) || 0);
+        const banners = document.querySelector('.banner-stack')?.getBoundingClientRect();
+        const island = document.querySelector('.island')?.getBoundingClientRect();
+        const top = banners && banners.height > 0 ? Math.max(canvas.top, banners.bottom) : canvas.top;
+        const bottom = island && island.height > 0 ? Math.min(canvas.bottom, island.top) : canvas.bottom;
+        return { width: canvas.width - inset('--left-panel-inset') - inset('--right-panel-inset'), height: bottom - top };
+      });
+      const zoom = await zoomOf(page);
+      const shown = { width: width * zoom, height: height * zoom };
+      const share = Math.max(shown.width / free.width, shown.height / free.height);
+      expect(share, `the block fills ${(share * 100).toFixed(1)} % of the free canvas`).toBeGreaterThanOrEqual(0.85);
       await shoot(page, '7-160-nodes-after-arrange');
     }
   });

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test } from '../fixtures';
 import { libraryResult } from '../libraryResult';
-import { expectContrast, expectInside, expectNoOverlap, expectTextNotClipped, VIEWPORTS } from './look';
+import { expectContrast, expectInside, expectNoOverlap, expectTextNotClipped, resizeTo, VIEWPORTS } from './look';
 
 const PKG = 'UX-05';
 const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
@@ -79,7 +79,7 @@ test.beforeEach(async ({ editorHost }) => {
 
 test('a double-click on empty canvas opens Quick Add there; Enter adds the node at the point, selected, and the camera stays', async ({ page }) => {
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     const box = await paneBox(page);
     const point = { x: Math.round(box.x + box.width * 0.4), y: Math.round(box.y + box.height * 0.35) };
     const camera = await viewportTransform(page);
@@ -121,9 +121,8 @@ test('Quick Add opened near the right and bottom edges stays inside the canvas a
   const start = await paneBox(page);
   await quickAddAt(page, { x: start.x + 160, y: start.y + 140 }, 'string', 'string_primitive');
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
     // The view keeps its centre when the canvas changes size, and a moving view closes Quick Add.
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await resizeTo(page, size);
     const box = await paneBox(page);
     const minimap = (await page.locator('.react-flow__minimap').boundingBox())!;
     const spots = {
@@ -151,7 +150,7 @@ test('a link let go of in empty canvas opens Quick Add for nodes that fit; Enter
   const release = { x: box.x + 560, y: box.y + 260 };
 
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     await dragLink(page, read1, release);
     await expect(quickAdd(page)).toBeVisible();
     await expect(quickSearch(page)).toBeFocused();
@@ -169,7 +168,7 @@ test('a link let go of in empty canvas opens Quick Add for nodes that fit; Enter
     await expect(quickAdd(page)).toHaveCount(0);
     await expect(page.locator('.quick-add-pending-link')).toHaveCount(0);
   }
-  await page.setViewportSize(VIEWPORTS[0]);
+  await resizeTo(page, VIEWPORTS[0]);
 
   // Escape leaves no node and no link.
   await expect(edges).toHaveCount(0);
@@ -268,7 +267,7 @@ test('a node added from the library or dragged onto the canvas marks the workflo
 
 test('three adds from the library land side by side, each selected and draggable by its header at once', async ({ page }) => {
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     const search = page.locator('input[placeholder="Search nodes..."]');
     if (!(await search.isVisible())) await page.keyboard.press('Control+2');
     await search.focus();
@@ -309,7 +308,7 @@ test('three adds from the library land side by side, each selected and draggable
 
 test('with the Nodes panel open, Quick Add opens clear of it', async ({ page }) => {
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     await page.keyboard.press('Control+2');
     const panel = page.locator('.rail-panel-wrap');
     await expect(panel).toBeVisible();

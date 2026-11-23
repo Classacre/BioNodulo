@@ -11,6 +11,52 @@ export const VIEWPORTS = [
 const OUT_ROOT = fileURLToPath(new URL('../../test-results/ux/', import.meta.url));
 
 /**
+ * Returns once the canvas view has settled: the transform of the view, the
+ * box of the canvas and the shell's layout (its mode and the panel insets it
+ * sets) are the same in two consecutive animation frames, after at least two
+ * frames have passed. On a page without a canvas that is after the first
+ * frames. Fails when the view is still moving after `timeout` ms.
+ */
+export async function settled(page: Page, timeout = 5_000): Promise<void> {
+  const still = await page.evaluate(limit => new Promise<boolean>(resolve => {
+    const started = performance.now();
+    const state = () => {
+      const view = document.querySelector<HTMLElement>('.react-flow__viewport');
+      const canvas = document.querySelector('.react-flow')?.getBoundingClientRect();
+      const shell = document.querySelector('.app-shell');
+      return [
+        view?.style.transform ?? '',
+        canvas ? `${canvas.left},${canvas.top},${canvas.width},${canvas.height}` : '',
+        shell ? `${shell.className} ${shell.getAttribute('style') ?? ''}` : '',
+      ].join('|');
+    };
+    let frames = 0;
+    let last = state();
+    const tick = () => {
+      frames += 1;
+      const now = state();
+      if (frames > 2 && now === last) return resolve(true);
+      if (performance.now() - started > limit) return resolve(false);
+      last = now;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), timeout);
+  expect(still, `the canvas view was still moving after ${timeout} ms`).toBe(true);
+}
+
+/**
+ * Sets the window size and returns once the view has settled. The canvas
+ * keeps its centre when it changes size, in a ResizeObserver a frame or two
+ * after the resize, so a position read at once can be off by half the change.
+ * Specs resize through this once a page is open.
+ */
+export async function resizeTo(page: Page, size: { width: number; height: number }): Promise<void> {
+  await page.setViewportSize(size);
+  await settled(page);
+}
+
+/**
  * Saves `test-results/ux/<pkg>/<state>-<width>x<height>.png` at both
  * VIEWPORTS, then restores the page's own size. The images are for a person
  * to look at; what can be measured is asserted with the helpers below.
@@ -20,12 +66,10 @@ export async function look(page: Page, pkg: string, state: string): Promise<void
   mkdirSync(dir, { recursive: true });
   const original = page.viewportSize();
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
-    // Two frames: one for the resize observers, one for what they re-render.
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await resizeTo(page, size);
     await page.screenshot({ path: `${dir}${state}-${size.width}x${size.height}.png` });
   }
-  if (original) await page.setViewportSize(original);
+  if (original) await resizeTo(page, original);
 }
 
 interface Rect { x: number; y: number; width: number; height: number }
