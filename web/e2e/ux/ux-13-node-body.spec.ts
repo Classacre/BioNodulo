@@ -280,12 +280,15 @@ test('the Notes header text is readable on its colour', async ({ editorHost, pag
 
 test('below half zoom a large template is titled blocks, and its links do not move as the level changes', async ({ editorHost, page }) => {
   const errors = watchConsole(page);
-  await openWorkflow(editorHost, page, 'robust_designer', catalog);
+  await openWorkflow(editorHost, page, 'metagenomics_pipeline', catalog);
   const host = page.locator('.workflow-canvas-host');
   await page.keyboard.press('Shift+1');
   await zoomTo(page, 0.55);
   await expect(host).toHaveAttribute('data-lod', 'high');
-  const paths = () => page.locator('.react-flow__edge-path').evaluateAll(els => els.map(el => el.getAttribute('d')));
+  // Link paths in flow coordinates, to the pixel: React Flow measures the
+  // handles again at each zoom, which moves an end by a ten-thousandth.
+  const paths = () => page.locator('.react-flow__edge-path').evaluateAll(els => els.map(el =>
+    (el.getAttribute('d') ?? '').replace(/-?\d+(\.\d+)?/g, number => String(Math.round(Number(number))))));
   const before = await paths();
   const rowsBefore = await page.locator('.bio-node-widgets').count();
   await zoomTo(page, 0.4);
@@ -373,4 +376,19 @@ test('a box selection dragged by its frame hides the toolbar while it moves, and
   await expect(toolbar).toBeVisible();
   await page.keyboard.press('Control+z');
   await expect(page.locator('.react-flow__node')).toHaveCount(count);
+});
+
+test('template cards the editor draws colour their nodes from the catalogue', async ({ editorHost, page }) => {
+  editorHost.api(routes(catalog));
+  await editorHost.open();
+  await page.keyboard.press('Control+3');
+  const gallery = page.getByRole('dialog', { name: 'Templates' });
+  // These templates come without a picture, so the editor draws each card.
+  const drawn = gallery.locator('.template-thumbnail img');
+  await expect(drawn.first()).toBeVisible();
+  await expect.poll(() => drawn.count()).toBe(Object.keys(TEMPLATES).length);
+  for (const image of await drawn.all()) {
+    expect(await image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  }
+  await look(page, PKG, '7-template-cards');
 });
