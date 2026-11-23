@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { BackgroundVariant, ConnectionLineType } from '@xyflow/react';
 import { useSetting } from '../../../settings/store';
 import { getResolvedPaletteMode } from '../../../state/palettes';
+import type { ParamDensity } from '../../../utils/paramVisibility';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -56,6 +57,8 @@ export interface CanvasSettings {
   background: BackgroundVariant | null;
   /** Node appearance applied to the canvas host as CSS variables, so every node picks them up. */
   hostStyle: CSSProperties;
+  /** Which parameters a node shows on its body ("Parameters on nodes"). */
+  paramDensity: ParamDensity;
 }
 
 export function useCanvasSettings(): CanvasSettings {
@@ -80,6 +83,7 @@ export function useCanvasSettings(): CanvasSettings {
   const [viewportLocked] = useSetting('bionodulo.viewportLocked');
   const [rawNodeFontSize] = useSetting('bionodulo.canvas.nodeFontSize');
   const [linksHidden] = useSetting('bionodulo.linksHidden');
+  const [rawParamDensity] = useSetting('bionodulo.canvas.paramDensity');
   const { colorMode, pattern } = useCanvasChrome();
 
   const gridSize = clamp(rawGridSize, 4, 200);
@@ -119,5 +123,6 @@ export function useCanvasSettings(): CanvasSettings {
     colorMode,
     background: showGrid && effectivePattern !== 'none' ? variant : null,
     hostStyle,
+    paramDensity: rawParamDensity === 'all' ? 'all' : 'compact',
   };
 }

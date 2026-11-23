@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { NodeMetadata, Workflow, WorkflowNode } from '../types';
+import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
+import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
+import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { nodeColor } from '../utils/nodeColor';
 import { findNodeCategory } from '../utils/nodeCategories';
+import { NODE_WIDTH } from '../utils/nodeLayout';
 import { renderWorkflowThumbnail } from '../utils/workflowThumbnail';
 
-function svgOf(nodes: WorkflowNode[]): string {
+function svgOf(nodes: WorkflowNode[], objectInfo?: ObjectInfo): string {
   const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Thumb', nodes, edges: [] } as unknown as Workflow;
-  const url = renderWorkflowThumbnail(workflow);
+  const url = renderWorkflowThumbnail(workflow, { objectInfo });
   return decodeURIComponent(url.slice(url.indexOf(',') + 1));
 }
 
@@ -31,5 +34,35 @@ describe('workflow thumbnail colours', () => {
 
     expect(svg).toContain('stroke="#123456"');
     expect(svg).not.toContain('#ec4899');
+  });
+});
+
+describe('workflow thumbnails drawn with the node catalogue', () => {
+  const catalogue = normalizeObjectInfo(rawMetadata);
+
+  it('colours a node by its catalogue category, as the canvas does, when the workflow carries no node metadata', () => {
+    const svg = svgOf([{ id: 'q', type: 'fastqc', position: [0, 0], params: {} }],
+      { fastqc: { id: 'fastqc', display_name: 'FastQC', category: 'Alignment' } });
+    expect(svg).toContain(`stroke="${findNodeCategory('Alignment')!.color}"`);
+    expect(svg).not.toContain('stroke="#ec4899"');
+  });
+
+  // One node fills the default 640 x 400 thumbnail with a 24 px margin, so
+  // its drawn height gives back the height it was given.
+  function heightOf(node: WorkflowNode): number {
+    const svg = svgOf([node], catalogue);
+    const drawn = Number(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="([\d.]+)"/.exec(svg.slice(svg.indexOf('<rect', 10)))![1]);
+    // drawn = h * min(640 / (NODE_WIDTH + 48), 400 / (h + 48)): the width
+    // decides the scale unless the node is too tall for that.
+    const byWidth = drawn / (640 / (NODE_WIDTH + 48));
+    return Math.round(400 / (byWidth + 48) >= 640 / (NODE_WIDTH + 48) ? byWidth : (48 * drawn) / (400 - drawn));
+  }
+
+  it('sizes a node as the canvas draws it at 100 %', () => {
+    // Measured in the editor: an Integer is 92 px, fastp 256, String Operations with "14 more" 210.
+    expect(heightOf({ id: 'n', type: 'integer_primitive', position: [0, 0], params: { value: 3 } })).toBe(92);
+    expect(heightOf({ id: 't', type: 'fastp', position: [0, 0], params: {} })).toBe(256);
+    expect(heightOf({ id: 'o', type: 'string_operations', position: [0, 0], params: { operation: 'concat' } })).toBe(210);
+    expect(heightOf({ id: 's', type: 'string_primitive', position: [0, 0], params: { value: 'a\nb\nc' } })).toBe(154);
   });
 });

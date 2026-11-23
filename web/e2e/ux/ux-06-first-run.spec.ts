@@ -199,7 +199,7 @@ test('Help opens a menu; ? opens the shortcut sheet with the mouse and touchpad 
   const gestures = sheet.locator('.bn-ui-gesture-section');
   await gestures.scrollIntoViewIfNeeded();
   await expect(gestures.locator('.bn-ui-shortcut-section-title')).toHaveText('Mouse and touchpad');
-  await expect(gestures.locator('.bn-ui-gesture-row')).toHaveCount(9);
+  await expect(gestures.locator('.bn-ui-gesture-row')).toHaveCount(10);
   await look(page, PKG, '2-shortcut-sheet-gestures');
   await page.keyboard.press('Escape');
 
