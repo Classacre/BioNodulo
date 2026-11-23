@@ -6,75 +6,75 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "fastp_001": {
       "width": 220,
-      "height": 226
+      "height": 256
     },
     "spades_001": {
       "width": 220,
-      "height": 235
+      "height": 250
     },
     "switch_assembler_001": {
       "width": 220,
-      "height": 312
+      "height": 234
     },
     "spades_retry_001": {
       "width": 220,
-      "height": 213
+      "height": 234
     },
     "megahit_001": {
       "width": 220,
-      "height": 128
+      "height": 140
     },
     "select_assembly_001": {
       "width": 220,
-      "height": 386
+      "height": 410
     },
     "ref_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "quast_001": {
       "width": 220,
-      "height": 240
+      "height": 246
     },
     "validate_assembly_001": {
       "width": 220,
-      "height": 297
+      "height": 252
     },
     "gate_assembly_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "prokka_001": {
       "width": 220,
-      "height": 454
+      "height": 334
     },
     "assembly_stats_001": {
       "width": 220,
-      "height": 151
+      "height": 160
     },
     "assembly_stats_chart_001": {
       "width": 220,
-      "height": 314
+      "height": 212
     },
     "assembly_contig_summary_001": {
       "width": 220,
-      "height": 191
+      "height": 212
     },
     "render_prokka_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_assembly_stats_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_assembly_contig_summary_tab_2": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "biopython_analysis_pipeline.json": {
@@ -84,59 +84,59 @@
     },
     "ncbi_efetch_001": {
       "width": 220,
-      "height": 255
+      "height": 186
     },
     "seqio_read_001": {
       "width": 220,
-      "height": 129
+      "height": 138
     },
     "seq_stats_001": {
       "width": 220,
-      "height": 151
+      "height": 160
     },
     "blast_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "seqio_write_001": {
       "width": 220,
-      "height": 165
+      "height": 158
     },
     "coding_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "translate_001": {
       "width": 220,
-      "height": 104
+      "height": 116
     },
     "biostrings_001": {
       "width": 220,
-      "height": 151
+      "height": 160
     },
     "table_preview_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "seq_length_chart_001": {
       "width": 220,
-      "height": 306
+      "height": 236
     },
     "view_blast_hits_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "view_protein_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "view_orf_table_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "view_genbank_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "chip_seq_pipeline.json": {
@@ -146,107 +146,107 @@
     },
     "treat_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "control_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "peak_annotation_bed_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "sort_peaks_bed_001": {
       "width": 220,
-      "height": 126
+      "height": 138
     },
     "sort_peak_annotations_bed_001": {
       "width": 220,
-      "height": 126
+      "height": 138
     },
     "view_001": {
       "width": 220,
-      "height": 128
+      "height": 140
     },
     "bt2_001": {
       "width": 220,
-      "height": 186
+      "height": 210
     },
     "fastp_001": {
       "width": 220,
-      "height": 226
+      "height": 256
     },
     "gate_trimmed_reads_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "fastp_control_001": {
       "width": 220,
-      "height": 226
+      "height": 256
     },
     "gate_control_reads_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "bt2_control_001": {
       "width": 220,
-      "height": 186
+      "height": 210
     },
     "view_control_001": {
       "width": 220,
-      "height": 128
+      "height": 140
     },
     "sort_control_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "sort_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "macs2_001": {
       "width": 220,
-      "height": 280
+      "height": 298
     },
     "index_001": {
       "width": 220,
-      "height": 108
+      "height": 114
     },
     "coverage_001": {
       "width": 220,
-      "height": 250
+      "height": 232
     },
     "peak_annotation_001": {
       "width": 220,
-      "height": 147
+      "height": 162
     },
     "chip_signal_plot_001": {
       "width": 220,
-      "height": 299
+      "height": 254
     },
     "qc_001": {
       "width": 220,
-      "height": 230
+      "height": 254
     },
     "mqc_001": {
       "width": 220,
-      "height": 199
+      "height": 212
     },
     "render_macs2_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_peak_annotation_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "genome_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "bt2build_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     }
   },
   "crispr_editing_pipeline.json": {
@@ -256,59 +256,59 @@
     },
     "genome_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "guide_design_001": {
       "width": 220,
-      "height": 192
+      "height": 210
     },
     "cas_offinder_001": {
       "width": 220,
-      "height": 149
+      "height": 164
     },
     "crispresso2_001": {
       "width": 220,
-      "height": 214
+      "height": 232
     },
     "mageck_count_001": {
       "width": 220,
-      "height": 172
+      "height": 184
     },
     "mageck_test_001": {
       "width": 220,
-      "height": 235
+      "height": 256
     },
     "amplicon_r1_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "amplicon_r2_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "screen_reads_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "library_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "gate_crispresso_report_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "render_guide_design_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_guide_design_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_cas_offinder_tab_2": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_gate_crispresso_report_tab_3": {
       "width": 220,
@@ -316,7 +316,7 @@
     },
     "render_mageck_test_tab_4": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "deseq2_differential_expression.json": {
@@ -326,79 +326,79 @@
     },
     "counts_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "samples_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "heatmap_annotation_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "deseq2_001": {
       "width": 220,
-      "height": 236
+      "height": 254
     },
     "heatmap_001": {
       "width": 220,
-      "height": 243
+      "height": 210
     },
     "volcano_001": {
       "width": 220,
-      "height": 380
+      "height": 188
     },
     "ma_plot_001": {
       "width": 220,
-      "height": 380
+      "height": 212
     },
     "pca_plot_001": {
       "width": 220,
-      "height": 398
+      "height": 260
     },
     "significant_genes_001": {
       "width": 220,
-      "height": 290
+      "height": 236
     },
     "pathway_gene_sets_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "normalized_counts_transpose_001": {
       "width": 220,
-      "height": 149
+      "height": 164
     },
     "pathway_enrichment_001": {
       "width": 220,
-      "height": 147
+      "height": 162
     },
     "string_enrichment_001": {
       "width": 220,
-      "height": 255
+      "height": 162
     },
     "render_deseq2_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_deseq2_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_normalized_counts_transpose_tab_2": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_significant_genes_tab_3": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_pathway_enrichment_tab_4": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_string_enrichment_tab_5": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "differential_expression.json": {
@@ -408,55 +408,55 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "tx_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "salmon_idx_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "salmon_quant_001": {
       "width": 220,
-      "height": 227
+      "height": 254
     },
     "kallisto_idx_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "kallisto_quant_001": {
       "width": 220,
-      "height": 251
+      "height": 278
     },
     "salmon_quant_columns_001": {
       "width": 220,
-      "height": 209
+      "height": 164
     },
     "kallisto_quant_columns_001": {
       "width": 220,
-      "height": 209
+      "height": 164
     },
     "quant_comparison_001": {
       "width": 220,
-      "height": 192
+      "height": 210
     },
     "mqc_001": {
       "width": 220,
-      "height": 199
+      "height": 212
     },
     "render_salmon_quant_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_kallisto_quant_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_quant_comparison_tab_2": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "fastq_qc_pipeline.json": {
@@ -466,19 +466,19 @@
     },
     "input_fastq_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "fastqc_001": {
       "width": 220,
-      "height": 230
+      "height": 254
     },
     "fastp_001": {
       "width": 220,
-      "height": 226
+      "height": 256
     },
     "multiqc_001": {
       "width": 220,
-      "height": 199
+      "height": 212
     },
     "html_preview_001": {
       "width": 220,
@@ -486,15 +486,15 @@
     },
     "validate_multiqc_001": {
       "width": 220,
-      "height": 297
+      "height": 228
     },
     "gate_multiqc_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "qc_dashboard_001": {
       "width": 220,
-      "height": 268
+      "height": 278
     },
     "qc_dashboard_preview_001": {
       "width": 220,
@@ -512,7 +512,7 @@
     },
     "reference_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "basecaller_model_001": {
       "width": 220,
@@ -524,47 +524,47 @@
     },
     "ref_sidecars_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "dorado_basecaller_001": {
       "width": 220,
-      "height": 233
+      "height": 254
     },
     "gate_basecalled_bam_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "samtools_fastx_001": {
       "width": 220,
-      "height": 593
+      "height": 272
     },
     "validate_selected_fastq_001": {
       "width": 220,
-      "height": 297
+      "height": 252
     },
     "chopper_001": {
       "width": 220,
-      "height": 294
+      "height": 186
     },
     "gate_filtered_reads_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "nanoplot_001": {
       "width": 220,
-      "height": 313
+      "height": 274
     },
     "modkit_001": {
       "width": 220,
-      "height": 308
+      "height": 254
     },
     "render_nanoplot_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_modkit_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "metabolomics_lcms_pipeline.json": {
@@ -574,23 +574,23 @@
     },
     "mzml_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "mzml_002": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "xcms_peak_detection_001": {
       "width": 220,
-      "height": 298
+      "height": 232
     },
     "xcms_retention_correction_001": {
       "width": 220,
-      "height": 256
+      "height": 208
     },
     "camera_annotation_001": {
       "width": 220,
-      "height": 520
+      "height": 160
     }
   },
   "metagenomics_pipeline.json": {
@@ -600,7 +600,7 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "db_001": {
       "width": 220,
@@ -612,11 +612,11 @@
     },
     "metaphlan_build_index_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "humann_reads_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "humann_nucleotide_db_001": {
       "width": 220,
@@ -628,7 +628,7 @@
     },
     "krona_taxdump_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "krona_build_taxonomy_001": {
       "width": 220,
@@ -636,59 +636,59 @@
     },
     "fastp_001": {
       "width": 220,
-      "height": 226
+      "height": 256
     },
     "gate_trimmed_reads_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "kraken2_001": {
       "width": 220,
-      "height": 264
+      "height": 138
     },
     "kraken2_retry_001": {
       "width": 220,
-      "height": 213
+      "height": 234
     },
     "bracken_001": {
       "width": 220,
-      "height": 150
+      "height": 162
     },
     "bracken_bar_001": {
       "width": 220,
-      "height": 314
+      "height": 212
     },
     "metaphlan_001": {
       "width": 220,
-      "height": 390
+      "height": 162
     },
     "metaphlan_bar_001": {
       "width": 220,
-      "height": 314
+      "height": 212
     },
     "humann_001": {
       "width": 220,
-      "height": 354
+      "height": 204
     },
     "humann_retry_001": {
       "width": 220,
-      "height": 213
+      "height": 234
     },
     "humann_pathcoverage_bar_001": {
       "width": 220,
-      "height": 314
+      "height": 212
     },
     "qc_001": {
       "width": 220,
-      "height": 230
+      "height": 254
     },
     "mqc_001": {
       "width": 220,
-      "height": 199
+      "height": 212
     },
     "qc_dashboard_001": {
       "width": 220,
-      "height": 268
+      "height": 278
     },
     "qc_dashboard_preview_001": {
       "width": 220,
@@ -696,27 +696,27 @@
     },
     "render_bracken_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_humann_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_humann_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_humann_tab_2": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "krona_001": {
       "width": 220,
-      "height": 129
+      "height": 138
     },
     "humann_profile_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     }
   },
   "pangenomics_graph_pipeline.json": {
@@ -726,23 +726,23 @@
     },
     "haplotypes_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "pggb_001": {
       "width": 220,
-      "height": 249
+      "height": 186
     },
     "odgi_build_001": {
       "width": 220,
-      "height": 165
+      "height": 186
     },
     "odgi_viz_001": {
       "width": 220,
-      "height": 167
+      "height": 188
     },
     "odgi_stats_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     },
     "graph_image_preview_001": {
       "width": 220,
@@ -756,27 +756,27 @@
     },
     "ncbi_efetch_001": {
       "width": 220,
-      "height": 255
+      "height": 186
     },
     "mafft_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "validate_fasta_001": {
       "width": 220,
-      "height": 297
+      "height": 252
     },
     "gate_fasta_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "iqtree_001": {
       "width": 220,
-      "height": 170
+      "height": 188
     },
     "msa_view_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "image_preview_001": {
       "width": 220,
@@ -784,7 +784,7 @@
     },
     "tree_viewer_001": {
       "width": 220,
-      "height": 290
+      "height": 140
     }
   },
   "protein_structure_database_workflow.json": {
@@ -794,35 +794,35 @@
     },
     "uniprot_search_001": {
       "width": 220,
-      "height": 292
+      "height": 232
     },
     "uniprot_retrieve_001": {
       "width": 220,
-      "height": 186
+      "height": 210
     },
     "alphafold_db_001": {
       "width": 220,
-      "height": 252
+      "height": 276
     },
     "pdb_download_001": {
       "width": 220,
-      "height": 208
+      "height": 232
     },
     "render_uniprot_search_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_uniprot_seq_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_alphafold_meta_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_pdb_meta_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "proteomics_sage_percolator_pipeline.json": {
@@ -832,31 +832,31 @@
     },
     "spectra_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "fasta_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "sage_search_001": {
       "width": 220,
-      "height": 380
+      "height": 302
     },
     "percolator_001": {
       "width": 220,
-      "height": 231
+      "height": 186
     },
     "render_percolator_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_percolator_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_sage_search_tab_2": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "r_visualization_pipeline.json": {
@@ -866,43 +866,43 @@
     },
     "qc_df_001": {
       "width": 220,
-      "height": 284
+      "height": 362
     },
     "qc_plot_001": {
       "width": 220,
-      "height": 306
+      "height": 284
     },
     "expr_df_001": {
       "width": 220,
-      "height": 284
+      "height": 362
     },
     "expr_plot_001": {
       "width": 220,
-      "height": 306
+      "height": 284
     },
     "heatmap_data_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "heatmap_annotation_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "de_results_df_001": {
       "width": 220,
-      "height": 284
+      "height": 380
     },
     "pheatmap_001": {
       "width": 220,
-      "height": 243
+      "height": 186
     },
     "volcano_001": {
       "width": 220,
-      "height": 380
+      "height": 188
     },
     "ma_plot_001": {
       "width": 220,
-      "height": 380
+      "height": 212
     }
   },
   "rna_seq_pipeline.json": {
@@ -912,35 +912,35 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "ref_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "hisat2_build_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     },
     "fastp_001": {
       "width": 220,
-      "height": 226
+      "height": 256
     },
     "gate_trimmed_reads_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "hisat2_001": {
       "width": 220,
-      "height": 186
+      "height": 210
     },
     "view_001": {
       "width": 220,
-      "height": 128
+      "height": 140
     },
     "sort_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "annot_001": {
       "width": 220,
@@ -948,35 +948,35 @@
     },
     "counts_001": {
       "width": 220,
-      "height": 889
+      "height": 274
     },
     "normalize_counts_001": {
       "width": 220,
-      "height": 191
+      "height": 212
     },
     "counts_heatmap_001": {
       "width": 220,
-      "height": 243
+      "height": 186
     },
     "qc_001": {
       "width": 220,
-      "height": 230
+      "height": 254
     },
     "mqc_001": {
       "width": 220,
-      "height": 199
+      "height": 212
     },
     "qualimap_001": {
       "width": 220,
-      "height": 387
+      "height": 162
     },
     "flagstat_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     },
     "qc_dashboard_001": {
       "width": 220,
-      "height": 268
+      "height": 278
     },
     "qc_dashboard_preview_001": {
       "width": 220,
@@ -984,15 +984,15 @@
     },
     "render_counts_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_normalize_counts_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_flagstat_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     }
   },
   "single_cell_pipeline.json": {
@@ -1002,7 +1002,7 @@
     },
     "genome_fasta_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "genes_gtf_001": {
       "width": 220,
@@ -1010,23 +1010,23 @@
     },
     "star_index_001": {
       "width": 220,
-      "height": 147
+      "height": 162
     },
     "r1_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "r2_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "starsolo_001": {
       "width": 220,
-      "height": 257
+      "height": 278
     },
     "qc_dashboard_001": {
       "width": 220,
-      "height": 268
+      "height": 314
     },
     "qc_dashboard_preview_001": {
       "width": 220,
@@ -1034,7 +1034,7 @@
     },
     "scanpy_umap_001": {
       "width": 220,
-      "height": 192
+      "height": 210
     },
     "render_umap_ima_1": {
       "width": 220,
@@ -1064,7 +1064,7 @@
     },
     "scanpy_spatial_001": {
       "width": 220,
-      "height": 213
+      "height": 234
     },
     "scanpy_umap_preview_001": {
       "width": 220,
@@ -1078,19 +1078,19 @@
     },
     "sbol_design_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "sbol_import_001": {
       "width": 220,
-      "height": 147
+      "height": 162
     },
     "copasi_model_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "copasi_simulation_001": {
       "width": 220,
-      "height": 211
+      "height": 232
     }
   },
   "variant_calling_pipeline.json": {
@@ -1100,115 +1100,115 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "ref_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "ref_sidecars_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "bwa_idx_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     },
     "view_001": {
       "width": 220,
-      "height": 128
+      "height": 140
     },
     "collate_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     },
     "fixmate_001": {
       "width": 220,
-      "height": 122
+      "height": 140
     },
     "bwa_001": {
       "width": 220,
-      "height": 168
+      "height": 186
     },
     "sort_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "markdup_001": {
       "width": 220,
-      "height": 204
+      "height": 234
     },
     "index_001": {
       "width": 220,
-      "height": 108
+      "height": 114
     },
     "flagstat_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     },
     "gatk_001": {
       "width": 220,
-      "height": 323
+      "height": 344
     },
     "gatk_genotype_001": {
       "width": 220,
-      "height": 261
+      "height": 270
     },
     "gatk_retry_001": {
       "width": 220,
-      "height": 213
+      "height": 234
     },
     "filter_001": {
       "width": 220,
-      "height": 508
+      "height": 226
     },
     "snpeff_gff_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "snpeff_build_001": {
       "width": 220,
-      "height": 172
+      "height": 184
     },
     "snpeff_001": {
       "width": 220,
-      "height": 223
+      "height": 256
     },
     "prioritize_vcf_001": {
       "width": 220,
-      "height": 369
+      "height": 162
     },
     "vcf_stats_001": {
       "width": 220,
-      "height": 255
+      "height": 162
     },
     "coverage_plot_001": {
       "width": 220,
-      "height": 299
+      "height": 254
     },
     "manta_sv_001": {
       "width": 220,
-      "height": 232
+      "height": 250
     },
     "delly_sv_001": {
       "width": 220,
-      "height": 260
+      "height": 272
     },
     "gate_prioritized_vcf_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "qc_001": {
       "width": 220,
-      "height": 230
+      "height": 254
     },
     "mqc_001": {
       "width": 220,
-      "height": 199
+      "height": 212
     },
     "render_gate_prioritized_vcf_tab_0": {
       "width": 220,
-      "height": 255
+      "height": 162
     }
   },
   "wgbs_methylation_pipeline.json": {
@@ -1218,11 +1218,11 @@
     },
     "r1_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "r2_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "genome_001": {
       "width": 220,
@@ -1230,47 +1230,47 @@
     },
     "reference_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "bismark_align_001": {
       "width": 220,
-      "height": 148
+      "height": 160
     },
     "gate_bismark_bam_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "bismark_methylation_001": {
       "width": 220,
-      "height": 184
+      "height": 208
     },
     "samtools_sort_methyldackel_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "samtools_index_methyldackel_001": {
       "width": 220,
-      "height": 108
+      "height": 114
     },
     "samtools_faidx_methyldackel_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "methyldackel_001": {
       "width": 220,
-      "height": 212
+      "height": 230
     },
     "render_bismark_methylation_tab_0": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "render_methyldackel_tab_1": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "bismark_prep_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     }
   },
   "wgs_variant_pipeline.json": {
@@ -1280,115 +1280,115 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "ref_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "ref_sidecars_001": {
       "width": 220,
-      "height": 130
+      "height": 136
     },
     "bwa_idx_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     },
     "fastp_001": {
       "width": 220,
-      "height": 226
+      "height": 256
     },
     "view_001": {
       "width": 220,
-      "height": 128
+      "height": 140
     },
     "collate_001": {
       "width": 220,
-      "height": 86
+      "height": 92
     },
     "fixmate_001": {
       "width": 220,
-      "height": 122
+      "height": 140
     },
     "bwa_001": {
       "width": 220,
-      "height": 168
+      "height": 186
     },
     "sort_001": {
       "width": 220,
-      "height": 107
+      "height": 116
     },
     "markdup_001": {
       "width": 220,
-      "height": 204
+      "height": 234
     },
     "idx_001": {
       "width": 220,
-      "height": 108
+      "height": 114
     },
     "fb_001": {
       "width": 220,
-      "height": 233
+      "height": 254
     },
     "filter_001": {
       "width": 220,
-      "height": 508
+      "height": 226
     },
     "snpeff_gff_001": {
       "width": 220,
-      "height": 128
+      "height": 162
     },
     "snpeff_build_001": {
       "width": 220,
-      "height": 172
+      "height": 184
     },
     "snpeff_001": {
       "width": 220,
-      "height": 223
+      "height": 256
     },
     "prioritize_vcf_001": {
       "width": 220,
-      "height": 369
+      "height": 162
     },
     "vcf_stats_001": {
       "width": 220,
-      "height": 255
+      "height": 162
     },
     "coverage_plot_001": {
       "width": 220,
-      "height": 299
+      "height": 254
     },
     "manta_sv_001": {
       "width": 220,
-      "height": 232
+      "height": 250
     },
     "delly_sv_001": {
       "width": 220,
-      "height": 260
+      "height": 272
     },
     "gate_prioritized_vcf_001": {
       "width": 220,
-      "height": 171
+      "height": 186
     },
     "qc_001": {
       "width": 220,
-      "height": 230
+      "height": 254
     },
     "mqc_001": {
       "width": 220,
-      "height": 199
+      "height": 212
     },
     "render_gate_prioritized_vcf_tab_0": {
       "width": 220,
-      "height": 255
+      "height": 162
     },
     "render_manta_sv_tab_0": {
       "width": 220,
-      "height": 255
+      "height": 162
     },
     "render_delly_sv_tab_1": {
       "width": 220,
-      "height": 255
+      "height": 162
     }
   }
 }

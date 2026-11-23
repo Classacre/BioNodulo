@@ -5,6 +5,16 @@ rendered as a 640x400 thumbnail. The original JSON is embedded into the PNG via
 the BioNodulo tEXt chunk used everywhere else in the codebase, so the thumbnail
 itself can be drag-and-dropped to load the workflow.
 
+Node sizes come from ``--measurements`` (sizes measured in the editor) when
+given, otherwise from ``estimate_node_height``, which follows the estimate the
+editor's thumbnails use (``estimateNodeHeight`` in
+web/src/utils/workflowThumbnail.ts): the geometry constants are those of
+web/src/utils/nodeLayout.ts, under the same names, and the parameters a node
+shows by default follow ``partitionParams`` in web/src/utils/paramVisibility.ts
+(required, changed and linked ones; all of them on a node with
+``ALWAYS_SHOWN_PARAMS`` or fewer). tests/test_template_thumbnails.py fails when
+a constant here and there differ.
+
 Usage:
     python scripts/relayout_templates.py [--dry-run]
 """
@@ -14,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from collections import defaultdict, deque
 from pathlib import Path
@@ -22,14 +33,27 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = REPO_ROOT / "templates"
 
-# Sync with the node geometry in web/src/utils/nodeLayout.ts so the laid-out
-# positions render cleanly in the browser canvas.
+# The node geometry of the editor canvas (web/src/utils/nodeLayout.ts).
 NODE_WIDTH = 220
+NODE_NOTE_WIDTH = 260
 NODE_HEADER_H = 32
 NODE_PIN_H = 22
-WIDGET_ROW_H = 24
-WIDGET_TOP_PAD = 6
-WIDGET_BOTTOM_PAD = 12
+NODE_FIELD_ROW_H = 24
+NODE_LINKED_ROW_H = 18
+NODE_TEXT_FIELD_H = 50
+NODE_TEXT_LINE_H = 18
+NODE_TEXT_MAX_LINES = 8
+NODE_FILE_FIELD_H = 46
+NODE_FIELDS_PAD = 10
+NODE_TEXT_BOX_TEXT_W = 182
+NODE_NOTE_TEXT_W = 242
+NODE_NOTE_PAD = 12
+TEXT_CHAR_W = 7
+TEXT_SPACE_W = 3.5
+TEXT_TAB_W = 8 * TEXT_SPACE_W
+# A node with at most this many parameter fields shows all of them
+# (web/src/utils/paramVisibility.ts).
+ALWAYS_SHOWN_PARAMS = 6
 COL_GAP = 360  # column-to-column distance in workflow space
 ROW_GAP = 60   # vertical gap between stacked nodes in the same column
 ORIGIN_X = 80
@@ -64,49 +88,98 @@ def is_reroute(node: dict[str, Any]) -> bool:
     return node.get("type") == "reroute"
 
 
-def _is_interactive_spec(spec: Any) -> bool:
-    """Mirror isInteractiveWidgetSpec in web/src/utils/nodeLayout.ts so heights match the UI.
+def _spec_parts(spec: Any) -> tuple[Any, dict[str, Any], list[Any] | None]:
+    """(type, options dict, choices) of an input spec.
 
-    The registry returns node specs as ``(type, options_dict)`` tuples; the
-    frontend normalizes those into flat dicts. We accept both.
+    The registry returns node specs as ``(type, options_dict)`` tuples, a list
+    of choices standing for the type; the frontend normalizes those into flat
+    dicts. Both are accepted.
     """
-    type_name: Any
-    options: Any
-    force_input = False
-    if isinstance(spec, (list, tuple)):
-        if not spec:
-            return False
+    if isinstance(spec, (list, tuple)) and spec:
         type_name = spec[0]
-        if isinstance(type_name, (list, tuple)) and type_name:
-            # Option-list specs store the choices as the type value itself.
-            options = list(type_name)
-            type_name = "STRING"
-        else:
-            options = None
         config = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
-        if options is None:
-            options = config.get("options")
-        force_input = bool(config.get("forceInput"))
     elif isinstance(spec, dict):
         type_name = spec.get("type")
-        if isinstance(type_name, (list, tuple)) and type_name:
-            options = list(type_name)
-            type_name = "STRING"
-        else:
-            options = spec.get("options")
-        force_input = bool(spec.get("forceInput"))
+        config = spec
     else:
-        return False
+        return None, {}, None
+    if isinstance(type_name, (list, tuple)) and type_name:
+        return "STRING", config, list(type_name)
+    options = config.get("options")
+    return type_name, config, list(options) if isinstance(options, (list, tuple)) else None
 
-    if type_name == "BOOLEAN":
-        return True
-    if isinstance(options, (list, tuple)) and len(options) > 0:
-        return True
-    if type_name in ("INT", "FLOAT"):
-        return True
-    if type_name == "STRING" and not force_input:
-        return True
-    return False
+
+def _is_interactive_spec(spec: Any) -> bool:
+    """Mirror isInteractiveWidgetSpec in web/src/utils/nodeLayout.ts: the parameter is a field on the node."""
+    type_name, config, options = _spec_parts(spec)
+    if config.get("forceInput") or config.get("link"):
+        return False
+    return bool(options) or type_name in ("BOOLEAN", "INT", "FLOAT", "JSON", "STRING")
+
+
+def _is_inline_file(meta: dict[str, Any], key: str, spec: Any) -> bool:
+    """Mirror isInlineFileValueSpec: Input File's path is both a port and a field."""
+    return meta.get("id") == "input_file" and key == "file" and _spec_parts(spec)[0] == "FILE"
+
+
+def _js_string(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _same_value(actual: Any, expected: Any) -> bool:
+    """A stored value and a default or expected value are the same setting ("4" and 4 are)."""
+    if actual is None or expected is None:
+        return actual is expected
+    return _js_string(actual) == _js_string(expected)
+
+
+def _is_visible(spec: Any, specs: dict[str, Any], params: dict[str, Any]) -> bool:
+    """Mirror isNodeInputVisible in web/src/utils/nodeInputVisibility.ts (``displayOptions.show``)."""
+    show = (_spec_parts(spec)[1].get("displayOptions") or {}).get("show") or {}
+    for controller, expected in show.items():
+        actual = params[controller] if controller in params else _spec_parts(specs.get(controller))[1].get("default")
+        expected_values = expected if isinstance(expected, list) else [expected]
+        if not any(_same_value(actual, value) for value in expected_values):
+            return False
+    return True
+
+
+def _is_changed(params: dict[str, Any], key: str, default: Any) -> bool:
+    """Mirror isParamChanged in web/src/utils/paramVisibility.ts."""
+    if params.get(key) is None:
+        return False
+    stored = params[key]
+    if isinstance(stored, (dict, list)) or isinstance(default, (dict, list)):
+        return json.dumps(stored, separators=(",", ":")) != json.dumps(default, separators=(",", ":"))
+    return default is None or not _same_value(stored, default)
+
+
+def wrapped_line_count(text: str, width: float) -> int:
+    """Mirror wrappedLineCount in web/src/utils/nodeLayout.ts: lines of ``text`` wrapped in ``width`` px."""
+    per_line = max(1, int(width // TEXT_CHAR_W))
+    lines = 0
+    for paragraph in text.split("\n"):
+        lines += 1
+        used = 0.0
+        for word in re.findall(r"[^ \t]+|[ \t]", paragraph):
+            if word == "\t":
+                used = (used // TEXT_TAB_W + 1) * TEXT_TAB_W
+            elif word == " ":
+                used += TEXT_SPACE_W
+            elif used + len(word) * TEXT_CHAR_W <= width:
+                used += len(word) * TEXT_CHAR_W
+            else:
+                # The word starts a new line, and one too long for a line is broken.
+                if used > 0:
+                    lines += 1
+                rest = (len(word) - 1) % per_line + 1
+                lines += (len(word) - rest) // per_line
+                used = rest * TEXT_CHAR_W
+    return lines
 
 
 def _node_meta(node_type: str) -> dict[str, Any]:
@@ -126,37 +199,77 @@ def _node_meta(node_type: str) -> dict[str, Any]:
     }
 
 
-def estimate_node_height(node: dict[str, Any]) -> int:
-    """Estimate the height the canvas draws a node at (it measures the DOM), for the laid-out positions."""
+def _field_height(meta: dict[str, Any], key: str, spec: Any, value: Any) -> int:
+    type_name, config, _ = _spec_parts(spec)
+    if config.get("multiline") or type_name == "JSON":
+        shown = value if value is not None else config.get("default")
+        text = shown if isinstance(shown, str) else "" if shown is None else json.dumps(shown, indent=2)
+        lines = min(wrapped_line_count(text, NODE_TEXT_BOX_TEXT_W), NODE_TEXT_MAX_LINES)
+        return NODE_TEXT_FIELD_H + (lines - 1) * NODE_TEXT_LINE_H
+    return NODE_FILE_FIELD_H if _is_inline_file(meta, key, spec) else NODE_FIELD_ROW_H
+
+
+def estimate_node_height(node: dict[str, Any], linked: frozenset[str] = frozenset()) -> int:
+    """Estimate the height the canvas draws a node at, for the laid-out positions.
+
+    The canvas measures the DOM; this follows estimateNodeHeight in
+    web/src/utils/workflowThumbnail.ts at the default parameter density, which
+    errs towards a taller node. ``linked`` names the parameters a link feeds.
+    """
+    ui = node.get("ui") or {}
     if is_reroute(node):
         return 20
+    if ui.get("collapsed"):
+        return NODE_HEADER_H
+    if ui.get("height"):
+        return int(ui["height"])
+    params = node.get("params") or {}
     if is_note(node):
-        text = str((node.get("params") or {}).get("text", ""))
-        lines = max(1, text.count("\n") + 1 + len(text) // 60)
-        return NODE_HEADER_H + max(40, lines * 15 + 20)
+        lines = wrapped_line_count(str(params.get("text") or ""), NODE_NOTE_TEXT_W)
+        return NODE_HEADER_H + 2 + NODE_NOTE_PAD + lines * NODE_TEXT_LINE_H
 
-    meta = _node_meta(node.get("type") or "")
+    # A type outside the catalogue (a subgraph) is described by the metadata saved with the node.
+    node_type = node.get("type") or ""
+    meta = _node_meta(node_type) if node_type in _OBJECT_INFO else node.get("node_info") or _node_meta(node_type)
     input_types = meta.get("input_types") or {}
     required = input_types.get("required") or {}
-    optional = input_types.get("optional") or {}
-    all_specs = {**required, **optional}
+    all_specs = {**required, **(input_types.get("optional") or {})}
+    visible = {key: spec for key, spec in all_specs.items() if _is_visible(spec, all_specs, params)}
+    entries = [
+        (key, spec) for key, spec in visible.items()
+        if _is_interactive_spec(spec) or _is_inline_file(meta, key, spec)
+    ]
+    shown, more, advanced = entries, [], []
+    if len(entries) > ALWAYS_SHOWN_PARAMS:
+        kept = ui.get("shownParams") or []
+        shown = []
+        for key, spec in entries:
+            config = _spec_parts(spec)[1]
+            if key in required or key in linked or key in kept or _is_changed(params, key, config.get("default")):
+                shown.append((key, spec))
+            elif config.get("advanced"):
+                advanced.append((key, spec))
+            else:
+                more.append((key, spec))
+    expanded = ui.get("paramsExpanded")
+    if not expanded:
+        drawn = shown
+    elif expanded == "more" and more:
+        drawn = shown + more
+    else:
+        drawn = shown + more + advanced
+    toggles = (1 if more else 0) + (1 if advanced and (not more or expanded) else 0)
+    fields = sum(
+        NODE_LINKED_ROW_H if key in linked else _field_height(meta, key, spec, params.get(key))
+        for key, spec in drawn
+    ) + toggles * NODE_FIELD_ROW_H
 
-    ins = len(required) + len(optional)
-    outs = len(meta.get("return_types") or [])
-    io_height = max(ins, outs, 1) * NODE_PIN_H
-
-    widget_count = sum(1 for spec in all_specs.values() if _is_interactive_spec(spec))
-    widget_height = WIDGET_TOP_PAD + widget_count * WIDGET_ROW_H + WIDGET_BOTTOM_PAD if widget_count else 0
-
-    params = node.get("params") or {}
-    visible_params = sum(1 for key in params if key != "text")
-    summary_height = min(3, visible_params) * 15 + 10 if widget_count == 0 and visible_params > 0 else 0
-    description_height = 28 if widget_count == 0 and visible_params == 0 and meta.get("description") else 0
-
-    base = NODE_HEADER_H + io_height + widget_height + summary_height + description_height + 12
-    if meta.get("id") == "image_preview":
-        base += 120
-    return base
+    field_keys = {key for key, _ in entries}
+    inputs = sum(1 for key, spec in visible.items() if key not in field_keys or _is_inline_file(meta, key, spec))
+    ports = max(inputs, len(meta.get("return_types") or [])) * NODE_PIN_H
+    # The port rows' padding above them, and the node's border (2 px wide on a subgraph).
+    border = 4 if node.get("type") == "subgraph" else 2
+    return NODE_HEADER_H + 2 + ports + (fields + NODE_FIELDS_PAD if fields else 0) + border
 
 
 def topological_layers(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> dict[str, int]:
@@ -189,11 +302,27 @@ def topological_layers(nodes: list[dict[str, Any]], edges: list[dict[str, Any]])
     return layer
 
 
-def _node_dimensions(node: dict[str, Any], measurements: dict[str, Any]) -> tuple[int, int]:
+def _node_dimensions(
+    node: dict[str, Any], measurements: dict[str, Any], linked: frozenset[str] = frozenset(),
+) -> tuple[int, int]:
     measured = measurements.get(node["id"], {})
-    width = int(measured.get("width") or (260 if is_note(node) else 40 if is_reroute(node) else NODE_WIDTH))
-    height = int(measured.get("height") or estimate_node_height(node))
+    width = int(measured.get("width") or (NODE_NOTE_WIDTH if is_note(node) else 20 if is_reroute(node) else NODE_WIDTH))
+    height = int(measured.get("height") or estimate_node_height(node, linked))
     return width, height
+
+
+def _node_sizes(
+    nodes: list[dict[str, Any]], edges: list[dict[str, Any]], measurements: dict[str, Any] | None,
+) -> dict[str, dict[str, int]]:
+    """The size of every node: measured where given, else estimated knowing which parameters links feed."""
+    linked: dict[str, set[str]] = defaultdict(set)
+    for edge in edges:
+        linked[edge.get("to", {}).get("node")].add(edge.get("to", {}).get("input"))
+    sizes = {}
+    for node in nodes:
+        width, height = _node_dimensions(node, measurements or {}, frozenset(linked[node["id"]]))
+        sizes[node["id"]] = {"width": width, "height": height}
+    return sizes
 
 
 def relayout(workflow: dict[str, Any], measurements: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -217,7 +346,7 @@ def relayout(workflow: dict[str, Any], measurements: dict[str, Any] | None = Non
         if target and target not in incoming_index:
             incoming_index[target] = index
 
-    measurements = measurements or {}
+    measurements = _node_sizes(nodes, edges, measurements)
     parents: dict[str, list[str]] = defaultdict(list)
     for edge in edges:
         parents[edge.get("to", {}).get("node")].append(edge.get("from", {}).get("node"))
@@ -289,7 +418,7 @@ def render_thumbnail(
             position = [position.get("x", 0), position.get("y", 0)]
         nodes.append({**node, "position": position})
     edges = workflow.get("edges") or []
-    measurements = measurements or {}
+    measurements = _node_sizes(nodes, edges, measurements)
     if not nodes:
         img = Image.new("RGB", (width, height), color=(15, 23, 42))
         return img

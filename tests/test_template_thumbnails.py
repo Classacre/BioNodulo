@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,39 @@ def test_template_renderer_keeps_every_title_within_its_header(monkeypatch: pyte
         if template.stem != "robust_designer":
             render_thumbnail(json.loads(template.read_text(encoding="utf-8")), measurements=MEASUREMENTS[template.name])
     assert rendered_titles > 0
+
+
+def _canvas_constants() -> dict[str, float]:
+    """The numeric geometry constants of the canvas, by name."""
+    sources = [
+        Path(__file__).resolve().parents[1] / "web" / "src" / "utils" / name
+        for name in ("nodeLayout.ts", "paramVisibility.ts")
+    ]
+    constants = {}
+    for source in sources:
+        text = source.read_text(encoding="utf-8")
+        for name, value in re.findall(r"^(?:export )?const ([A-Z][A-Z0-9_]+) = (\d+(?:\.\d+)?);", text, re.M):
+            constants[name] = float(value)
+    return constants
+
+
+def test_relayout_script_uses_the_canvas_geometry() -> None:
+    """The script estimates node sizes with the editor's constants, under the same names."""
+    import scripts.relayout_templates as script
+
+    constants = _canvas_constants()
+    assert {"NODE_WIDTH", "NODE_HEADER_H", "NODE_FIELD_ROW_H", "ALWAYS_SHOWN_PARAMS"} <= set(constants)
+    for name, value in constants.items():
+        assert getattr(script, name, None) == value, f"{name} is {value} in the editor"
+
+
+@pytest.mark.parametrize("filename", sorted(MEASUREMENTS))
+def test_relayout_estimate_is_never_shorter_than_the_editor_draws(filename: str) -> None:
+    """Laid out with the script's estimate, no node would reach into the one below it."""
+    from scripts.relayout_templates import _node_sizes
+
+    workflow = json.loads((TEMPLATES / filename).read_text(encoding="utf-8"))
+    estimated = _node_sizes(workflow["nodes"], workflow["edges"], None)
+    for node_id, measured in MEASUREMENTS[filename].items():
+        assert estimated[node_id]["width"] == measured["width"], node_id
+        assert estimated[node_id]["height"] >= measured["height"], node_id
