@@ -124,6 +124,20 @@ describe('a file parameter', () => {
     expect(api.apiGet).not.toHaveBeenCalled();
   });
 
+  it('leaves out an upload whose verification is pending, as the Workspace panel does not let it be dragged', async () => {
+    getDefaultStore().set(cloudConfigAtom, { editorMode: true } as CloudConfig);
+    website.listCloudFiles.mockResolvedValue([
+      { key: 'uploads/team/reads.fastq', name: 'reads.fastq', size: 10, updatedAt: '', url: '' },
+      { key: 'uploads/team/pending.fastq', name: 'pending.fastq', size: 10, updatedAt: '', url: '', verificationPending: true },
+    ]);
+    fileField();
+    fireEvent.click(screen.getByRole('button', { name: 'Browse for File' }));
+    const picker = await screen.findByRole('dialog', { name: 'Choose a file' });
+    await within(picker).findByRole('button', { name: 'reads.fastq' });
+    expect(within(picker).queryByText('pending.fastq')).toBeNull();
+    expect(within(picker).getAllByRole('button', { name: /\.fastq$/ })).toHaveLength(1);
+  });
+
   it('fills the path of a Workspace row dropped on it, outlined while it is over it, and keeps the drop from the canvas', () => {
     const { onCommit, onCanvasDrop, field } = fileField();
     const target = field.closest('.bio-file-field')!;

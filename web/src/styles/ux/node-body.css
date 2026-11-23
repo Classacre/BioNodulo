@@ -47,13 +47,13 @@
   overflow-wrap: anywhere;
 }
 /* On the node it is under the control, in the field column. */
-.bio-widget-wrap > .bio-field-error { margin: 0 0 3px calc(max(64px, 40%) + 8px); }
-.bio-widget-wrap > .bio-widget-block + .bio-field-error { margin-left: 0; }
+.bio-widget-wrap > .bio-field-error { grid-column: 2; margin: 0 0 3px; }
+.bio-widget-wrap > .bio-widget-block + .bio-field-error { grid-column: 1 / -1; }
 .bio-props-field + .bio-field-error { margin-top: -2px; font-size: 12px; }
 
 /* "N more" and "Advanced": a quiet row that opens the hidden parameters in
    place, after the gutter of the parameter rows. */
-.bio-params-toggle-row { display: flex; align-items: center; min-height: 24px; padding-left: 14px; }
+.bio-params-toggle-row { grid-column: 1 / -1; display: flex; align-items: center; min-height: 24px; padding-left: 14px; }
 .bio-params-toggle {
   display: inline-flex;
   align-items: center;
@@ -154,7 +154,8 @@
 
 /* Zoomed out (ZoomLod): a node is its title and its colour. Hidden with
    visibility, so no node changes size and no link moves; a linked
-   parameter keeps its dot where its link ends. */
+   parameter keeps its dot where its link ends. Drop shadows go, but not a
+   reroute's, which is its ring. */
 .workflow-canvas-host[data-lod="low"] :is(.bio-node-widgets, .bio-node-port-label, .node-run-result, .bio-node-preview, .bio-node-note-body),
 .workflow-canvas-host[data-lod="low"] .bio-node-header > :not(.bio-node-title) {
   visibility: hidden;
@@ -164,5 +165,5 @@
 .workflow-canvas-host[data-lod="low"] .bio-node:not(.bio-node-reroute):not(.bypassed) {
   background: color-mix(in srgb, var(--bio-node-color) 22%, var(--xy-node-background-color-default));
 }
-.workflow-canvas-host[data-lod="low"] .bio-node:not(.missing-dep):not(.running):not([data-status="error"]) { box-shadow: none; }
+.workflow-canvas-host[data-lod="low"] .bio-node:not(.bio-node-reroute):not(.missing-dep):not(.running):not([data-status="error"]) { box-shadow: none; }
 .workflow-canvas-host[data-lod="low"] .react-flow__edge-path { stroke-width: max(3px, calc(var(--xy-edge-stroke-width, 2) * 1px)); }

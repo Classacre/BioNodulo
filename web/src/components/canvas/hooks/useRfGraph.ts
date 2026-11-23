@@ -72,6 +72,7 @@ export interface RfGraph {
   edges: RFEdge[];
   nodesRef: RefObject<RFNode[]>;
   setNodes: Dispatch<SetStateAction<RFNode[]>>;
+  setEdges: Dispatch<SetStateAction<RFEdge[]>>;
   /** `${nodeId}:${handle}` to the data type of that output or input. */
   outTypeByNodeOutput: ReadonlyMap<string, string>;
   inTypeByNodeInput: ReadonlyMap<string, string>;
@@ -318,6 +319,7 @@ export function useRfGraph({
     edges: rfEdges,
     nodesRef: rfNodesRef,
     setNodes: setRfNodes,
+    setEdges: setRfEdges,
     outTypeByNodeOutput,
     inTypeByNodeInput: graphModel.inTypeByNodeInput,
     helperLines,

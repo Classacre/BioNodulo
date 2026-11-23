@@ -13,6 +13,7 @@ import { getMcpRuntime } from '../../mcp/runtime';
 import { useSetting } from '../../settings/store';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { logError } from '../../state/logging';
+import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
 import Dialog from '../ui/Dialog';
 import Icon from '../ui/Icon';
 
@@ -20,13 +21,6 @@ interface Entry {
   name: string;
   path: string;
   type: 'file' | 'directory';
-}
-
-// The workspace answers with paths relative to its root in the host's
-// separators; an empty path is the root itself.
-function relativePath(path: string): string {
-  const normalized = path.replace(/\\/g, '/');
-  return normalized === '.' ? '' : normalized;
 }
 
 function parentOf(path: string): string {
@@ -62,14 +56,15 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
       let next: Entry[];
       let shownFolder = path;
       if (cloud) {
-        // Only uploaded files can be a run's input.
+        // Only verified uploads can be a run's input; the Workspace panel lets
+        // only those be dragged.
         next = (await listCloudFiles())
-          .filter(file => file.key.startsWith('uploads/'))
+          .filter(isUsableCloudUpload)
           .map(file => ({ name: file.name, path: file.key, type: 'file' as const }));
       } else {
         const data = await apiGet<{ entries?: Entry[]; path?: string }>(`/workspace/files?path=${encodeURIComponent(path)}`);
-        next = (data.entries ?? []).map(entry => ({ ...entry, path: relativePath(entry.path) }));
-        shownFolder = relativePath(data.path ?? path);
+        next = (data.entries ?? []).map(entry => ({ ...entry, path: workspaceRelativePath(entry.path) }));
+        shownFolder = workspaceRelativePath(data.path ?? path);
       }
       if (id !== request.current) return;
       setEntries(next);

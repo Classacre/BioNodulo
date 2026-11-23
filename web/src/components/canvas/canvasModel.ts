@@ -93,12 +93,20 @@ export interface CanvasActions extends BioNodeActions {
   /** Collapse all of `ids`, or expand them when every one is collapsed. */
   toggleCollapse: (ids: readonly string[]) => void;
   setColor: (ids: readonly string[], color: string) => void;
-  /** Delete nodes: pinned ones stay, a frame selected alone keeps its nodes. */
-  remove: (ids: readonly string[]) => void;
+  /**
+   * Delete nodes: pinned ones stay, a frame selected alone keeps its nodes.
+   * With `withSelectedLinks`, the selected links go as well.
+   */
+  remove: (ids: readonly string[], options?: { withSelectedLinks?: boolean }) => void;
   /** Turn the title of a node or group frame into a field. */
   rename: (id: string) => void;
   /** The payload of `ids` (a frame brings its nodes), or null when none can be copied. */
   copy: (ids: readonly string[]) => ClipboardPayload | null;
+  /**
+   * Delete `ids`, a frame with the nodes in it, and return the payload of
+   * exactly what goes (pinned nodes stay), or null when nothing does.
+   */
+  cut: (ids: readonly string[]) => ClipboardPayload | null;
   /**
    * Add a payload's nodes, selected, as one undo step: at `at` (flow
    * coordinates) or else at the pointer, moved off other nodes. With
@@ -154,6 +162,7 @@ export interface WorkflowCanvasRef {
   frameWorkflow: (workflowId: string, place?: FramePlacement) => void;
   /** Select a node and frame it, keeping clear of the panels over the canvas. */
   focusNode: (nodeId: string) => void;
+  /** Move the camera; nothing happens while the view is locked. */
   setViewport: (viewport: { x: number; y: number; scale: number }) => void;
   getViewport: () => { x: number; y: number; scale: number };
   getSelectedNodeIds: () => string[];

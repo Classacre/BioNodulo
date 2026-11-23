@@ -54,11 +54,10 @@ historical evidence, not a live registry census; see `scripts/README.md`.
   `docs/generated-biotools.md`, and `docs/testing/node-verification.md`.
   Never relabel a reference entry as executable because it has a URL or EDAM
   term.
-- Prefer a dedicated operation with a typed `NodeSpec` when the command and
-  biological contract are known. Use the existing family adapter and shared
-  executor. The Samtools family at `bionodulo/nodes/builtin/samtools_family/`
-  and `bionodulo/nodes/catalog/tools/samtools/common.py` show class and typed
-  catalog patterns. Reuse the declarative CWL path when an authentic descriptor
+- Prefer a dedicated builtin operation when the command and biological
+  contract are known. Use the existing family adapter and shared executor. The
+  Samtools family at `bionodulo/nodes/builtin/samtools_family/` shows the class
+  pattern. Reuse the declarative CWL path when an authentic descriptor
   fits its supported profile. Do not create a second execution framework or
   tool-name branches in the shared engine.
 
@@ -186,11 +185,11 @@ Each operation pull request must contain these concrete deliverables:
 
 Use a real neighboring family implementation as the executable template,
 not a generic `run(): pass` scaffold. `samtools_family/sort.py` demonstrates
-command construction, `adapter.py` shared provisioning and output handling,
-and `catalog/tools/samtools/sort.py` the typed specification. Pick the pattern
-that matches the interface instead of forcing an HTTP API or Python library
-into a CLI wrapper. Re-read `family-assignment-rules.json` and the current
-metadata category values before assigning a new operation; avoid duplicate
+command construction and `adapter.py` shared provisioning and output handling.
+Pick the pattern that matches the interface instead of forcing an HTTP API or
+Python library into a CLI wrapper. Re-read the family roadmap in
+`docs/plans/family-assignment-rules.json` and the current metadata category
+values before assigning a new operation; avoid duplicate
 categories created by capitalization, punctuation, or a new spelling.
 
 ## Admission of an executable operation

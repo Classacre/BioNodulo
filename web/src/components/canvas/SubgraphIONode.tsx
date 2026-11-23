@@ -12,7 +12,11 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { NODE_HEADER_H, NODE_PIN_H } from '../../utils/nodeLayout';
 import { ADD_PORT_HANDLE } from '../../utils/subgraphView';
-import { typeColor } from '../../utils/typeColors';
+import { portColorVars, textColorOn } from '../../utils/typeColors';
+
+/** The boundary panels' colour, the subgraph node's indigo. */
+const IO_COLOR = '#6366f1';
+const IO_TEXT = textColorOn(IO_COLOR);
 
 interface SubgraphIONodeData extends Record<string, unknown> {
   kind: 'inputs' | 'outputs';
@@ -27,10 +31,11 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
   return (
     <div
       className={`bio-node bio-node-shape-card bio-subgraph-io ${selected ? 'selected' : ''}`}
-      style={{ ['--bio-node-color' as string]: '#6366f1' }}
+      style={{ ['--bio-node-color' as string]: IO_COLOR }}
       data-io-kind={kind}
     >
-      <div className="bio-node-header" style={{ height: NODE_HEADER_H, background: '#6366f1' }}>
+      <div className="bio-node-header" data-text={IO_TEXT === '#ffffff' ? 'light' : 'dark'}
+        style={{ height: NODE_HEADER_H, background: IO_COLOR, color: IO_TEXT }}>
         <span className="bio-node-title">
           {isInputs ? t('canvas.subgraphInputsTitle') : t('canvas.subgraphOutputsTitle')}
         </span>
@@ -49,7 +54,7 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
                   position={Position.Left}
                   id={port.name}
                   className={`bio-handle bio-handle-in ${port.connected ? 'connected' : ''}`}
-                  style={{ '--port-color': typeColor(port.type) } as CSSProperties}
+                  style={portColorVars(port.type) as CSSProperties}
                   data-port={`in:${port.name}`}
                   data-type={port.type}
                 />
@@ -61,7 +66,7 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
                   position={Position.Right}
                   id={port.name}
                   className={`bio-handle bio-handle-out ${port.connected ? 'connected' : ''}`}
-                  style={{ '--port-color': typeColor(port.type) } as CSSProperties}
+                  style={portColorVars(port.type) as CSSProperties}
                   data-port={`out:${port.name}`}
                   data-type={port.type}
                 />

@@ -2,8 +2,8 @@
 // lines) and an arrow-key nudge each end in one history step that folds the
 // live positions back into the workflow. A drag that starts with Alt held
 // leaves a copy of what it drags behind, in the same step; a node dropped
-// mostly outside its group frame leaves the frame, and a frame grows to hold
-// the nodes dropped in it.
+// ends in the group frame it lands in (or in none), a frame grows to hold the
+// nodes dropped in it, and a pinned node stays put while its frame moves.
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
   applyNodeChanges, useReactFlow, useStoreApi, type Node as RFNode, type NodeChange, type NodePositionChange,
@@ -24,6 +24,34 @@ const NUDGE_COMMIT_DELAY_MS = 250;
 export interface HelperLineState {
   horizontal?: number;
   vertical?: number;
+}
+
+const isPinned = (node: RFNode) => Boolean((node.data as { g?: { pinned?: boolean } } | undefined)?.g?.pinned);
+
+/**
+ * A pinned node keeps its place when its frame is dragged or nudged: React
+ * Flow places a frame's nodes relative to it, so a pinned one is moved back by
+ * as much as the frame moved (unless React Flow moved it itself, as a resize
+ * from the left or top edge does). Whether it is still in the frame is decided
+ * on the drop (settleFrames).
+ */
+function keepPinnedInPlace(prev: readonly RFNode[], next: RFNode[]): RFNode[] {
+  const before = new Map<string, RFNode['position']>();
+  for (const node of prev) if (node.type === 'group' || isPinned(node)) before.set(node.id, node.position);
+  const shifts = new Map<string, { dx: number; dy: number }>();
+  for (const node of next) {
+    const was = node.type === 'group' ? before.get(node.id) : undefined;
+    if (!was || was === node.position) continue;
+    const dx = node.position.x - was.x;
+    const dy = node.position.y - was.y;
+    if (dx || dy) shifts.set(node.id, { dx, dy });
+  }
+  if (!shifts.size) return next;
+  return next.map(node => {
+    const shift = node.parentId ? shifts.get(node.parentId) : undefined;
+    if (!shift || !isPinned(node) || before.get(node.id) !== node.position) return node;
+    return { ...node, position: { x: node.position.x - shift.dx, y: node.position.y - shift.dy } };
+  });
 }
 
 interface NodeChangesInput {
@@ -89,9 +117,12 @@ export function useNodeChanges({
       const measured = rfById.get(node.id)?.measured;
       return measured?.width && measured.height ? { width: measured.width, height: measured.height } : defaultNodeSize(node);
     };
-    const settled = settleFrames(updated, moved, sizeOf);
-    if (copy) emitView([...settled, ...copy.nodes], [...refs.edges.current, ...copy.edges]);
-    else emitView(settled, refs.edges.current);
+    // The copies an Alt-drag left behind are new nodes where the originals
+    // were: they go into the frame they lie in, as the moved nodes do.
+    if (copy) for (const node of copy.nodes) moved.add(node.id);
+    const nodes = copy ? [...updated, ...copy.nodes] : updated;
+    const edges = copy ? [...refs.edges.current, ...copy.edges] : refs.edges.current;
+    emitView(settleFrames(nodes, moved, sizeOf), edges);
     onPushHistory();
     return true;
   }, [rf, refs, emitView, onPushHistory, workflowId]);
@@ -150,7 +181,8 @@ export function useNodeChanges({
         commitLivePositionsRef.current();
       }, NUDGE_COMMIT_DELAY_MS);
     }
-    setRfNodes(prev => applyNodeChanges(changes, prev));
+    const moves = changes.some(c => c.type === 'position' && c.position);
+    setRfNodes(prev => (moves ? keepPinnedInPlace(prev, applyNodeChanges(changes, prev)) : applyNodeChanges(changes, prev)));
   }, [snapToGrid, store, cancelNudgeCommit, isDraggingRef, setRfNodes]);
 
   // Alt held as a drag starts: copies of the dragged nodes (and of the links

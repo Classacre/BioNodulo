@@ -32,7 +32,7 @@ import NodeDownloadBar from './NodeDownloadBar';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import { paramLabel } from '../../utils/paramLabels';
 import { sameParamLayers } from '../../utils/paramVisibility';
-import { textColorOn, typeColor } from '../../utils/typeColors';
+import { portColorVars, textColorOn } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
 
@@ -47,7 +47,7 @@ type Port = GraphNode['inputs'][number];
 /** What every port handle carries: its colour and how the canvas finds it. */
 function portProps(direction: 'in' | 'out', port: { name: string; type: string }, style?: CSSProperties) {
   return {
-    style: { ...style, '--port-color': typeColor(port.type) } as CSSProperties,
+    style: { ...style, ...portColorVars(port.type) } as CSSProperties,
     'data-port': `${direction}:${port.name}`,
     'data-type': port.type,
   };
@@ -68,6 +68,8 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
   const status = inactive ? undefined : runStatus;
   const referenceOnly = isGeneratedRegistryNodeId(g.type)
     || g.meta?.registry_origin?.execution_status === 'definition_only';
+  // The title and the icons of the header are dark on a light colour, white on a dark one.
+  const headerText = textColorOn(g.color);
   const updateNodeInternals = useUpdateNodeInternals();
   const handleKey = JSON.stringify([
     g.collapsed, g.linkedParams,
@@ -139,11 +141,8 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
         />
       )}
 
-      <div className="bio-node-header" style={{
-        height: NODE_HEADER_H, background: g.color,
-        // A note is a light card: its title is dark on light colours.
-        ...(g.type === 'note' ? { color: textColorOn(g.color) } : null),
-      }}>
+      <div className="bio-node-header" data-text={headerText === '#ffffff' ? 'light' : 'dark'}
+        style={{ height: NODE_HEADER_H, background: g.color, color: headerText }}>
         {g.isSubgraph && <span className="bio-node-subgraph-chip">{t('canvas.subgraphChip')}</span>}
         {referenceOnly && <span className="bio-node-subgraph-chip" title={t('registry.definitionOnly')}>{t('registry.referenceChip')}</span>}
         <InlineTitle nodeId={id} title={g.title} className="bio-node-title" canvasTooltip onCommit={title => actions?.setTitle(id, title)} />

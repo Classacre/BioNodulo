@@ -1,6 +1,6 @@
 // The colour a node is drawn in, on the canvas and in workflow thumbnails.
 import type { NodeMetadata } from '../types';
-import { findNodeCategory } from './nodeCategories';
+import { NODE_CATEGORIES, findNodeCategory } from './nodeCategories';
 
 const FALLBACK_COLOR = '#64748b';
 
@@ -78,6 +78,11 @@ const COLOR_KEYWORD_RULES: Array<[string, string]> = [
   ['viz', '#ec4899'],
   ['note', '#f59e0b'],
 ];
+
+/** Every colour nodeColor can give a node: the category table's, the keyword rules' and the fallback. */
+export const DEFAULT_NODE_COLORS: readonly string[] = [...new Set([
+  ...NODE_CATEGORIES.map(category => category.color), ...COLOR_KEYWORD_RULES.map(([, color]) => color), FALLBACK_COLOR,
+])];
 
 /**
  * A node's default colour (a colour the user picked is stored in `ui.color`

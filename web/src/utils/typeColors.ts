@@ -50,15 +50,82 @@ export function typeColor(type: string | null | undefined): string {
   return TYPE_COLORS[first] ?? FALLBACK_PALETTE[hashString(first) % FALLBACK_PALETTE.length];
 }
 
-/** Dark or white text, whichever reads better on a `#rrggbb` background. */
-export function textColorOn(background: string): string {
-  const hex = /^#([0-9a-f]{6})$/i.exec(background)?.[1];
-  if (!hex) return '#ffffff';
-  const channel = (offset: number) => {
-    const c = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+/** Every colour typeColor gives, for checks over all of them. */
+export const ALL_TYPE_COLORS: readonly string[] = [...new Set([NEUTRAL_TYPE_COLOR, ...Object.values(TYPE_COLORS), ...FALLBACK_PALETTE])];
+
+/**
+ * The dark text on a light colour. Darker than the theme's text: the
+ * mid-light violets and indigos of the node categories reach 4.5:1 only with
+ * a near-black on them, and white does not reach it there either.
+ */
+export const DARK_TEXT_ON_COLOR = '#020617';
+
+const rgbOf = (color: string): [number, number, number] | null => {
+  const hex = /^#([0-9a-f]{6})$/i.exec(color)?.[1];
+  return hex ? [0, 2, 4].map(offset => parseInt(hex.slice(offset, offset + 2), 16)) as [number, number, number] : null;
+};
+
+/** WCAG relative luminance of a `#rrggbb` colour, null for anything else. */
+function luminanceOf(color: string): number | null {
+  const rgb = rgbOf(color);
+  if (!rgb) return null;
+  const [r, g, b] = rgb.map(value => {
+    const c = value / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  const luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
-  // The luminance where white and near-black text have equal contrast.
-  return luminance > 0.179 ? '#0f172a' : '#ffffff';
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const DARK_TEXT_LUMINANCE = luminanceOf(DARK_TEXT_ON_COLOR) ?? 0;
+
+/** The WCAG contrast ratio of two `#rrggbb` colours (1 to 21); anything else counts as black. */
+export function contrastRatio(a: string, b: string): number {
+  const [x, y] = [luminanceOf(a) ?? 0, luminanceOf(b) ?? 0].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/** Dark or white text, whichever has the higher contrast on a `#rrggbb` background. */
+export function textColorOn(background: string): string {
+  const luminance = luminanceOf(background);
+  if (luminance === null) return '#ffffff';
+  const onDark = (luminance + 0.05) / (DARK_TEXT_LUMINANCE + 0.05);
+  const onWhite = 1.05 / (luminance + 0.05);
+  return onDark > onWhite ? DARK_TEXT_ON_COLOR : '#ffffff';
+}
+
+/** The contrast a free port's ring keeps with the surfaces it is drawn on (WCAG, for a part of a control). */
+export const PORT_RING_CONTRAST = 3;
+
+// The background on which a ring is hardest to see, for light and for dark
+// palettes: a port sits on the node's edge, so on the node surface and the
+// canvas, and of those in the built-in palettes this is the darkest light one
+// and the lightest dark one (typeColors.test.ts checks every palette). A ring
+// is taken towards the opposite end until it stands out from it.
+const RING_AGAINST = { light: '#eef3f4', dark: '#1e293b' } as const;
+const RING_TOWARDS = { light: '#0f172a', dark: '#f8fafc' } as const;
+const rings = new Map<string, string>();
+
+/**
+ * The ring of a free port of `color` in a light or a dark palette: the type's
+ * colour, darkened (light) or lightened (dark) only as far as it takes to
+ * stand out from the node and the canvas around it.
+ */
+export function portRingColor(color: string, mode: 'light' | 'dark'): string {
+  const key = `${mode}:${color}`;
+  const known = rings.get(key);
+  if (known) return known;
+  const from = rgbOf(color);
+  const towards = rgbOf(RING_TOWARDS[mode])!;
+  let ring = color;
+  for (let share = 5; from && share <= 100 && contrastRatio(ring, RING_AGAINST[mode]) < PORT_RING_CONTRAST; share += 5) {
+    ring = `#${from.map((value, i) => Math.round(value + (towards[i] - value) * share / 100).toString(16).padStart(2, '0')).join('')}`;
+  }
+  rings.set(key, ring);
+  return ring;
+}
+
+/** The style variables of a port handle: its type's colour, and its ring in light and in dark palettes (styles/ux/ports.css). */
+export function portColorVars(type: string | null | undefined): Record<string, string> {
+  const color = typeColor(type);
+  return { '--port-color': color, '--port-ring-light': portRingColor(color, 'light'), '--port-ring-dark': portRingColor(color, 'dark') };
 }

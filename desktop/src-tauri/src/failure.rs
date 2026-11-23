@@ -42,6 +42,9 @@ pub struct ShellError {
     pub message: String,
 }
 
+/// What the supervisor says when a backend that was already running exits.
+pub const STOPPED_AFTER_START: &str = "The backend stopped after it had started";
+
 /// Classify a startup failure from its error text and the backend's last lines.
 ///
 /// wsl.exe writes UTF-16, which reaches the log as text with NUL bytes between
@@ -61,6 +64,17 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
         message: error.trim().to_string(),
     };
 
+    // The shell wrote this itself when a backend that had been running exited,
+    // so it names the failure for certain; the log shows the backend's last
+    // words.
+    if error.contains(STOPPED_AFTER_START) {
+        return make(
+            FailureKind::Exited,
+            "BioNodulo's backend stopped",
+            format!("{first_line}\nRetry starts it again. The log shows the backend's last lines."),
+            None,
+        );
+    }
     if lower.contains("could not be rebuilt") || lower.contains("could not be repaired") {
         return make(
             FailureKind::SetupFailed,
@@ -401,6 +415,18 @@ mod tests {
         // With no output at all, the error text is all there is.
         let e = classify_failure("ModuleNotFoundError: No module named 'uvicorn'", &[]);
         assert_eq!(e.kind, FailureKind::MissingModule);
+    }
+
+    #[test]
+    fn a_backend_that_stops_after_starting_is_an_exit_whatever_it_printed() {
+        let e = classify_failure(
+            &format!("{STOPPED_AFTER_START} (exit code: 1)."),
+            &tail(&["OSError: [Errno 98] Address already in use", "ModuleNotFoundError: No module named 'x'"]),
+        );
+        assert_eq!(e.kind, FailureKind::Exited);
+        assert_eq!(e.headline, "BioNodulo's backend stopped");
+        assert!(e.detail.contains("(exit code: 1)"), "{}", e.detail);
+        assert_eq!(e.action, None);
     }
 
     #[test]

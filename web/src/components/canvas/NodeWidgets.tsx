@@ -32,7 +32,7 @@ import type { NodeMetadata } from '../../types';
 import { isInteractiveWidgetSpec, type WidgetEntry } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { drawnParams, type ParamLayers, type ParamsExpanded } from '../../utils/paramVisibility';
-import { typeColor } from '../../utils/typeColors';
+import { portColorVars } from '../../utils/typeColors';
 import Icon from '../ui/Icon';
 import { BioNodeActionsContext } from './bioNodeActions';
 import ParamControl from './ParamControl';
@@ -51,7 +51,7 @@ function WidgetHandle({ pKey, type, linked }: { pKey: string; type: string; link
       position={Position.Left}
       id={pKey}
       className={`bio-handle bio-handle-in bio-widget-handle${linked ? ' connected' : ''}`}
-      style={{ '--port-color': typeColor(type) } as CSSProperties}
+      style={portColorVars(type) as CSSProperties}
       data-port={`in:${pKey}`}
       data-type={type}
     />
