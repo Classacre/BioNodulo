@@ -36,12 +36,9 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, TypeVar, cast
 
 from bionodulo.core.credentials import merge_api_secrets, redact_error_text, redact_secret_text, redact_tree
-from bionodulo.environments.manifest import (
-    get_env_dir,
-    get_environment_plan_id,
-    is_env_ready,
-    workflow_to_environment_plan,
-)
+from bionodulo.environments.lockfiles import is_env_ready
+from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
+from bionodulo.environments.store import get_env_dir
 from bionodulo.execution import head_preview as head_preview_mod
 from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
@@ -5773,7 +5770,7 @@ class WorkflowExecutor:
         manifest_path = env_dir / "pixi.toml"
         if not (manifest_path.exists() and is_env_ready(env_dir, environment_plan.environment_names)):
             return WorkflowEnv(isolation=isolation)
-        from bionodulo.manager.runtime_installer import get_pixi_path
+        from bionodulo.environments.pixi import get_pixi_path
 
         pixi_path = get_pixi_path()
         return WorkflowEnv(

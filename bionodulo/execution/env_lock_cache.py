@@ -71,7 +71,7 @@ def _s3():
 def fetch(env_id: str, platform: str) -> Optional[tuple[str, bytes]]:
     """Return ``(manifest_text, lock_bytes)`` for a cached bundle, else None.
 
-    Shaped for ``bionodulo.environments.manifest.set_lock_cache``. A miss and a
+    Shaped for ``bionodulo.environments.lockfiles.set_lock_cache``. A miss and a
     storage failure are both None: the caller then falls back to the committed
     bundle, and a run never fails *because of* the cache.
     """
@@ -128,7 +128,7 @@ def publish(env_id: str, platform: str, manifest_text: str, lock_bytes: bytes) -
 
 def install() -> bool:
     """Register this module as the fallback lock source. Returns whether active."""
-    from bionodulo.environments.manifest import set_lock_cache
+    from bionodulo.environments.lockfiles import set_lock_cache
 
     if not cache_enabled():
         set_lock_cache(None)

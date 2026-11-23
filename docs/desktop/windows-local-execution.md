@@ -8,7 +8,7 @@ upstream packaging fact, not something the installer can work around.
 pixi's own error suggests `pixi workspace platform add win-64`. Following it
 does not help: it converts a clear install failure into a confusing solve
 failure a few minutes later. `explain_unsupported_platform` in
-`bionodulo/environments/manifest.py` pre-empts that message.
+`bionodulo/environments/pixi.py` pre-empts that message.
 
 **Local execution is the default on Windows.** The installer runs elevated
 (`installMode: perMachine`) and enables WSL2 in `NSIS_HOOK_POSTINSTALL`, while

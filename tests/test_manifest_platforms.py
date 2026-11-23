@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.environments import manifest as m
+from bionodulo.environments import plan as m
 from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
 
 LOCKS = Path(m.__file__).resolve().parent / "locks"
@@ -52,7 +52,7 @@ def test_generated_text_reproduces_every_committed_manifest_exactly() -> None:
             for line in text.split("[dependencies]", 1)[-1].splitlines()
             if "=" in line and not line.startswith("[")
         ]
-        rendered = m._manifest_text(packages)
+        rendered = m._manifest_text_for_plan(m.WorkflowEnvironmentPlan(default_packages=tuple(packages)))
 
         assert _platforms_of(rendered) == _platforms_of(text), manifest.parent.name
 

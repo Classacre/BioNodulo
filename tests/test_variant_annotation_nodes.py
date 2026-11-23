@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
-from bionodulo.environments.manifest import workflow_to_packages
+from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.builtin.annotation_family.funcotate_table import FuncotateTableNode
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -105,7 +105,7 @@ def test_annovar_environment_metadata_is_declared() -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["table_annovar.pl"] == ""
     assert EXECUTABLE_TO_CONDA_PACKAGE["convert2annovar.pl"] == ""
     assert "annovar" not in PACKAGE_MIN_VERSIONS
-    assert workflow_to_packages({"nodes": [{"id": "annotate", "type": "annovar"}]}, registry) == []
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "annotate", "type": "annovar"}]}, registry).all_packages) == []
 
 
 def test_funcotate_table_is_registered_for_frontend_discovery() -> None:

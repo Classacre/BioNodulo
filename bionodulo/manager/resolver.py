@@ -9,6 +9,7 @@ import asyncio
 import logging
 import shutil
 import tempfile
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,12 +17,9 @@ from typing import Any
 from bionodulo.environments.constants import (
     EXECUTABLE_TO_CONDA_PACKAGE,
 )
-from bionodulo.environments.manifest import (
-    get_env_dir,
-    get_environment_plan_id,
-    is_env_ready,
-    workflow_to_environment_plan,
-)
+from bionodulo.environments.lockfiles import is_env_ready
+from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
+from bionodulo.environments.store import get_env_dir
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import (
     MAX_SUBGRAPH_DEPTH,
@@ -156,7 +154,10 @@ async def _verify_declarative_cwl_class(
         if probe.fingerprint is None:
             raise RuntimeError("native declarative CWL probe has no executable fingerprint")
         executable = _locked_executable(spec, probe)
-        actual_digest = _sha256_file(executable)
+        identity = _verified_executable_identity(executable, probe)
+        if identity in _VERIFIED_EXECUTABLES:
+            return None
+        actual_digest = await asyncio.to_thread(_sha256_file, executable)
         if actual_digest != probe.fingerprint:
             raise RuntimeError(
                 f"executable fingerprint mismatch: expected {probe.fingerprint}, got {actual_digest}"
@@ -173,6 +174,9 @@ async def _verify_declarative_cwl_class(
                 continue
             remainder = line[len(probe.version_line_prefix) :].strip()
             if remainder and remainder.split(maxsplit=1)[0] == probe.expected_version:
+                # A file changed while it was being checked is checked again next time.
+                if _verified_executable_identity(executable, probe) == identity:
+                    _remember_verified_executable(identity)
                 return None
         raise RuntimeError(
             f"executable probe {probe.probe_id!r} did not report locked version "
@@ -180,6 +184,35 @@ async def _verify_declarative_cwl_class(
         )
     except Exception as error:
         return str(error)
+
+
+# Executables whose fingerprint and version were proven, by their file identity
+# and the probe they passed. No expiry: a replaced or edited executable has
+# another identity and is proven again, and failures are never remembered.
+_VERIFIED_EXECUTABLES: OrderedDict[tuple[Any, ...], None] = OrderedDict()
+_VERIFIED_EXECUTABLES_MAX = 256
+
+
+def _verified_executable_identity(executable: Path, probe: Any) -> tuple[Any, ...]:
+    stat = executable.stat()
+    return (
+        str(executable),
+        stat.st_mtime_ns,
+        stat.st_size,
+        stat.st_dev,
+        stat.st_ino,
+        probe.fingerprint,
+        probe.expected_version,
+        probe.version_line_prefix,
+        tuple(probe.version_arguments),
+    )
+
+
+def _remember_verified_executable(identity: tuple[Any, ...]) -> None:
+    _VERIFIED_EXECUTABLES[identity] = None
+    _VERIFIED_EXECUTABLES.move_to_end(identity)
+    while len(_VERIFIED_EXECUTABLES) > _VERIFIED_EXECUTABLES_MAX:
+        _VERIFIED_EXECUTABLES.popitem(last=False)
 
 
 def build_node_manifest(

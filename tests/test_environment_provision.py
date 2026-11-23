@@ -1,0 +1,304 @@
+"""One path from an environment plan to installed prefixes, and the jobs that run it."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from bionodulo.environments import lockfiles, pixi, provision
+from bionodulo.environments.lockfiles import set_lock_cache
+from bionodulo.environments.plan import (
+    WorkflowEnvironmentPlan,
+    generate_environment_manifest,
+    get_environment_plan_id,
+)
+from bionodulo.environments.provision import DependencyInstaller
+
+UNLOCKED = WorkflowEnvironmentPlan(default_packages=("definitely-not-a-real-package-xyz",))
+NAMED = WorkflowEnvironmentPlan(default_packages=("samtools",), named_environments=(("manta", ("manta",)),))
+
+
+class _Node:
+    REQUIRED_EXECUTABLES: list[str] = []
+    REQUIRED_R_PACKAGES: list[str] = []
+
+    def __init__(self, packages: list[str]) -> None:
+        self.REQUIRED_CONDA_PACKAGES = packages
+
+
+class _Registry:
+    def get(self, node_type: str) -> Any:
+        return _Node([node_type])
+
+
+def _workflow(package: str) -> dict[str, Any]:
+    return {"name": "Test", "nodes": [{"id": "n1", "type": package}], "edges": []}
+
+
+def _make_prefixes(env_dir: Path, names: tuple[str, ...]) -> None:
+    for name in names:
+        (env_dir / ".pixi" / "envs" / name / "bin").mkdir(parents=True, exist_ok=True)
+
+
+class _Pixi:
+    """Stands in for pixi lock and pixi install and records how they were asked."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, creates_prefixes: bool = True) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.release = asyncio.Event()
+        self.release.set()
+        self.creates_prefixes = creates_prefixes
+        monkeypatch.setattr(pixi, "run_pixi_lock", self.lock)
+        monkeypatch.setattr(pixi, "run_pixi_install", self.install)
+
+    async def lock(self, env_dir: str | Path, **kwargs: Any) -> tuple[bool, str]:
+        self.calls.append(("lock", kwargs))
+        (Path(env_dir) / "pixi.lock").write_text("version: 7\n", encoding="utf-8")
+        return True, "Lockfile updated"
+
+    async def install(self, env_dir: str | Path, **kwargs: Any) -> tuple[bool, str]:
+        self.calls.append(("install", kwargs))
+        await self.release.wait()
+        if self.creates_prefixes:
+            env_dir = Path(env_dir)
+            text = (env_dir / "pixi.toml").read_text(encoding="utf-8")
+            _make_prefixes(env_dir, ("default", "manta") if "[environments]" in text else ("default",))
+        return True, "Environment installed"
+
+    def names(self) -> list[str]:
+        return [name for name, _kwargs in self.calls]
+
+
+@pytest.fixture(autouse=True)
+def _no_lock_cache():
+    set_lock_cache(None)
+    yield
+    set_lock_cache(None)
+
+
+@pytest.mark.asyncio
+async def test_a_committed_lock_is_installed_locked_and_recorded_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _Pixi(monkeypatch)
+    plan = WorkflowEnvironmentPlan(default_packages=("samtools",))
+    lock = Path(lockfiles.__file__).with_name("locks") / get_environment_plan_id(plan) / "pixi.lock"
+    steps: list[str] = []
+
+    result = await provision.provision(plan, tmp_path, allow_solve=False, on_step=steps.append)
+
+    digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+    assert result == provision.ProvisionResult(True, "Environment installed", digest)
+    assert fake.calls == [("install", {"emit": None, "job_id": None, "locked": True, "all_environments": False})]
+    assert steps == [provision.INSTALLING_PACKAGES]
+    assert (tmp_path / ".bionodulo-lock-sha256").read_text(encoding="ascii").strip() == digest
+
+    again = await provision.provision(plan, tmp_path, allow_solve=False)
+
+    assert again == provision.ProvisionResult(True, "Environment already installed", digest)
+    assert fake.names() == ["install"]
+
+
+@pytest.mark.asyncio
+async def test_without_allow_solve_the_solver_is_never_invoked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _Pixi(monkeypatch)
+
+    result = await provision.provision(UNLOCKED, tmp_path, allow_solve=False)
+
+    assert result.ok is False
+    assert get_environment_plan_id(UNLOCKED) in result.message
+    assert result.lock_digest is None
+    assert fake.calls == []
+    assert not (tmp_path / "pixi.lock").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_lock_is_solved_then_installed_when_solving_is_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _Pixi(monkeypatch)
+    (tmp_path / "pixi.toml").write_text("[workspace]\nname = 'an older manifest'\n", encoding="utf-8")
+    (tmp_path / "pixi.lock").write_text("a lock of the older manifest\n", encoding="utf-8")
+    steps: list[str] = []
+
+    result = await provision.provision(UNLOCKED, tmp_path, allow_solve=True, on_step=steps.append)
+
+    assert result == provision.ProvisionResult(True, "Environment installed", None)
+    assert fake.names() == ["lock", "install"]
+    assert fake.calls[1][1]["locked"] is False
+    assert steps == [provision.GENERATING_MANIFEST, provision.LOCKING_DEPENDENCIES, provision.INSTALLING_PACKAGES]
+    assert (tmp_path / "pixi.lock").read_text(encoding="utf-8") == "version: 7\n"
+    assert not (tmp_path / ".bionodulo-lock-sha256").exists()
+
+
+@pytest.mark.asyncio
+async def test_named_environments_are_installed_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _Pixi(monkeypatch)
+    committed = tmp_path / "committed"
+    bundle = committed / get_environment_plan_id(NAMED)
+    generate_environment_manifest(bundle, NAMED)
+    (bundle / "pixi.lock").write_text("version: 7\n", encoding="utf-8")
+    monkeypatch.setattr(lockfiles, "_COMMITTED_LOCKS_ROOT", committed)
+
+    result = await provision.provision(NAMED, tmp_path / "env", allow_solve=False)
+
+    assert result.ok is True
+    assert fake.calls[0][1]["all_environments"] is True
+    assert fake.calls[0][1]["locked"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_plan_without_packages_installs_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _Pixi(monkeypatch)
+
+    result = await provision.provision(WorkflowEnvironmentPlan(default_packages=()), tmp_path / "env", allow_solve=True)
+
+    assert result.ok is True
+    assert fake.calls == []
+    assert not (tmp_path / "env").exists()
+
+
+@pytest.mark.asyncio
+async def test_an_install_that_leaves_a_prefix_missing_is_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _Pixi(monkeypatch, creates_prefixes=False)
+
+    result = await provision.provision(
+        WorkflowEnvironmentPlan(default_packages=("samtools",)), tmp_path, allow_solve=False,
+    )
+
+    assert result.ok is False
+    assert "missing" in result.message
+    assert not (tmp_path / ".bionodulo-lock-sha256").exists()
+
+
+async def _settled(installer: DependencyInstaller, job_id: str) -> Any:
+    job = installer.get_job(job_id)
+    assert job is not None and job._task is not None
+    await job._task
+    await asyncio.sleep(0)
+    return job
+
+
+@pytest.mark.asyncio
+async def test_a_second_request_for_a_running_environment_gets_the_running_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _Pixi(monkeypatch)
+    fake.release.clear()
+    installer = DependencyInstaller()
+
+    first = await installer.install_workflow_env(_workflow("samtools"), _Registry(), tmp_path)
+    for _ in range(50):
+        if fake.calls:
+            break
+        await asyncio.sleep(0.01)
+    second = await installer.install_workflow_env(_workflow("samtools"), _Registry(), tmp_path)
+    other = await installer.install_workflow_env(_workflow("bwa"), _Registry(), tmp_path)
+
+    assert second == first
+    assert other != first
+    fake.release.set()
+    job = await _settled(installer, first)
+    await _settled(installer, other)
+
+    assert job.progress.status == "completed"
+    # One install per environment: samtools once, bwa once.
+    assert fake.names().count("install") == 2
+
+    # A finished job does not hold the environment: the next request starts anew.
+    third = await installer.install_workflow_env(_workflow("samtools"), _Registry(), tmp_path)
+    assert third != first
+    await _settled(installer, third)
+
+
+@pytest.mark.asyncio
+async def test_the_job_reports_the_steps_the_editor_translates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _Pixi(monkeypatch)
+    events: list[tuple[str, dict[str, Any]]] = []
+    installer = DependencyInstaller()
+
+    job_id = await installer.install_workflow_env(
+        _workflow("samtools"), _Registry(), tmp_path, emit=lambda event, data: events.append((event, data)),
+    )
+    job = await _settled(installer, job_id)
+
+    env_id = get_environment_plan_id(WorkflowEnvironmentPlan(default_packages=("samtools",)))
+    messages = [data["message"] for event, data in events if event == "install.progress"]
+    assert messages == [
+        f"Resolved 1 packages for env {env_id[:8]}",
+        provision.INSTALLING_PACKAGES,
+        f"Environment {env_id[:8]} ready with 1 packages",
+    ]
+    assert job.progress.to_dict()["status"] == "completed"
+    assert (tmp_path / "envs" / env_id / "meta.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_workflow_that_cannot_be_planned_gets_a_failed_job(tmp_path: Path) -> None:
+    class Invalid:
+        REQUIRED_CONDA_PACKAGES = ["samtools"]
+        ENVIRONMENT = {"type": "pixi", "name": "Not Valid"}
+
+    class Registry:
+        def get(self, _node_type: str) -> Any:
+            return Invalid
+
+    installer = DependencyInstaller()
+    job_id = await installer.install_workflow_env(_workflow("x"), Registry(), tmp_path)
+
+    job = installer.get_job(job_id)
+    assert job is not None
+    assert job.progress.status == "failed"
+    assert "invalid named Pixi environment" in job.progress.message
+
+
+@pytest.mark.asyncio
+async def test_finished_jobs_are_kept_up_to_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _Pixi(monkeypatch)
+    installer = DependencyInstaller()
+    job_ids = []
+    for _ in range(provision.MAX_FINISHED_JOBS + 5):
+        job_id = await installer.install_workflow_env(_workflow("samtools"), _Registry(), tmp_path)
+        await _settled(installer, job_id)
+        job_ids.append(job_id)
+
+    assert len(installer.jobs) == provision.MAX_FINISHED_JOBS
+    assert all(installer.get_job(job_id) is None for job_id in job_ids[:5])
+    assert all(installer.get_job(job_id) is not None for job_id in job_ids[5:])
+
+
+@pytest.mark.asyncio
+async def test_shutdown_cancels_a_running_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _Pixi(monkeypatch)
+    fake.release.clear()
+    installer = DependencyInstaller()
+    job_id = await installer.install_workflow_env(_workflow("samtools"), _Registry(), tmp_path)
+    for _ in range(50):
+        if fake.calls:
+            break
+        await asyncio.sleep(0.01)
+
+    await installer.shutdown()
+    await asyncio.sleep(0)
+
+    job = installer.get_job(job_id)
+    assert job is not None
+    assert job.progress.status == "cancelled"
+    assert job.progress.message == provision.INSTALLATION_CANCELLED
+    second = await installer.install_workflow_env(_workflow("samtools"), _Registry(), tmp_path)
+    assert second != job_id
+    fake.release.set()
+    await _settled(installer, second)

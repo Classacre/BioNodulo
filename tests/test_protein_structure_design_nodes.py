@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.environments.manifest import workflow_to_packages
+from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -197,7 +197,7 @@ def test_esmfold_uses_python_api_and_records_exact_external_environment() -> Non
     assert node_class.ENVIRONMENT["python"] == "<=3.9"
     assert node_class.ENVIRONMENT["openfold_commit"] == "4b41059694619831a7db195b7e0988fc4ff3a307"
     assert "implicitly" in node_class.ENVIRONMENT["model_weights"]
-    assert workflow_to_packages({"nodes": [{"id": "fold", "type": "esmfold_predict"}]}, _registry()) == ["python"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "fold", "type": "esmfold_predict"}]}, _registry()).all_packages) == ["python"]
 
 
 def test_esmfold_wrapper_validates_headers_and_exact_pdb_set(tmp_path: Path) -> None:
@@ -379,4 +379,4 @@ def test_proteinmpnn_outputs_and_weight_attestations_are_exact(tmp_path: Path) -
 def test_proteinmpnn_environment_package_names_remain_canonical() -> None:
     registry = _registry()
     workflow = {"nodes": [{"id": "design", "type": "proteinmpnn_design"}]}
-    assert workflow_to_packages(workflow, registry) == ["numpy", "python", "pytorch"]
+    assert list(workflow_to_environment_plan(workflow, registry).all_packages) == ["numpy", "python", "pytorch"]

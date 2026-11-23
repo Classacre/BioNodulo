@@ -34,15 +34,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from bionodulo.environments.manifest import (  # noqa: E402
+from bionodulo.environments.lockfiles import environment_lock_available  # noqa: E402
+from bionodulo.environments.plan import (  # noqa: E402
     DEFAULT_LOCK_PLATFORM,
     _manifest_text_for_plan,
-    generate_environment_manifest,
     get_environment_plan_id,
-    materialize_committed_environment,
-    run_pixi_lock,
     workflow_to_environment_plan,
 )
+from bionodulo.environments.provision import solve_lock  # noqa: E402
 from bionodulo.execution import env_lock_cache  # noqa: E402
 from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
 
@@ -69,11 +68,10 @@ def solve_and_publish(workflow: dict, platform: str, check_only: bool) -> int:
 
     # Already resolvable? Committed bundle first, then the cache — same order the
     # worker uses, so "already available" here means "the run will not fail".
-    with tempfile.TemporaryDirectory() as probe:
-        env_lock_cache.install()
-        if materialize_committed_environment(probe, plan, platform=platform) is not None:
-            print(f"{env_id} ({platform}): already available, no solve needed")
-            return 0
+    env_lock_cache.install()
+    if environment_lock_available(plan, platform=platform):
+        print(f"{env_id} ({platform}): already available, no solve needed")
+        return 0
 
     if check_only:
         print(f"{env_id} ({platform}): MISSING — would solve {len(plan.all_packages)} package(s)")
@@ -81,8 +79,7 @@ def solve_and_publish(workflow: dict, platform: str, check_only: bool) -> int:
 
     with tempfile.TemporaryDirectory() as workdir:
         env_dir = Path(workdir)
-        generate_environment_manifest(env_dir, plan)
-        ok, message = asyncio.run(run_pixi_lock(env_dir))
+        ok, message = asyncio.run(solve_lock(plan, env_dir))
         if not ok:
             # An unsatisfiable package set is a real answer, not a transient
             # failure: report it so the caller can reject the workflow instead

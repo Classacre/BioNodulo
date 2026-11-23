@@ -9,10 +9,9 @@ from typing import Any
 
 import pytest
 
-from bionodulo.environments import manifest
+from bionodulo.environments import pixi
 from bionodulo.execution import subprocess_runner
 from bionodulo.execution.subprocess_runner import run_subprocess
-from bionodulo.manager import runtime_installer
 
 
 def _python(code: str) -> list[str]:
@@ -120,7 +119,7 @@ def _fake_pixi(env_dir: Path, monkeypatch: pytest.MonkeyPatch, *, command: str, 
     env_dir.mkdir(parents=True, exist_ok=True)
     (env_dir / "pixi.toml").write_text("[workspace]\nname = 'probe'\n", encoding="utf-8")
     (env_dir / command).write_text(script, encoding="utf-8")
-    monkeypatch.setattr(runtime_installer, "get_pixi_path", lambda: Path(sys.executable))
+    monkeypatch.setattr(pixi, "get_pixi_path", lambda: Path(sys.executable))
 
 
 @pytest.mark.asyncio
@@ -131,10 +130,10 @@ async def test_pixi_lock_reports_the_real_exit_code(tmp_path: Path, monkeypatch:
     # Reading the exit code as soon as both pipes closed gave None on Windows in
     # every run, which reported a successful lock as a failure.
     for _ in range(10):
-        assert await manifest.run_pixi_lock(env_dir, timeout=60) == (True, "Lockfile updated")
+        assert await pixi.run_pixi_lock(env_dir, timeout=60) == (True, "Lockfile updated")
 
     (env_dir / "lock").write_text("import sys\nprint('no solution', file=sys.stderr)\nsys.exit(3)\n", encoding="utf-8")
-    assert await manifest.run_pixi_lock(env_dir, timeout=60) == (False, "pixi lock failed: no solution")
+    assert await pixi.run_pixi_lock(env_dir, timeout=60) == (False, "pixi lock failed: no solution")
 
 
 @pytest.mark.asyncio
@@ -150,10 +149,10 @@ async def test_pixi_install_passes_its_flags_and_streams_progress(
             "print(' '.join(sys.argv[1:]))\n"
         ),
     )
-    monkeypatch.setattr(manifest, "host_conda_subdir", lambda: "linux-64")
+    monkeypatch.setattr(pixi, "host_conda_subdir", lambda: "linux-64")
     messages: list[tuple[str, str]] = []
 
-    ok, message = await manifest.run_pixi_install(
+    ok, message = await pixi.run_pixi_install(
         env_dir, timeout=60, locked=True, all_environments=True,
         emit=lambda _event, payload: messages.append((payload["stream"], payload["message"])),
     )
@@ -171,5 +170,5 @@ async def test_pixi_that_outlives_its_timeout_is_stopped(tmp_path: Path, monkeyp
     _fake_pixi(env_dir, monkeypatch, command="lock", script="import time\ntime.sleep(60)\n")
 
     started = time.monotonic()
-    assert await manifest.run_pixi_lock(env_dir, timeout=1) == (False, "pixi lock timed out after 1s")
+    assert await pixi.run_pixi_lock(env_dir, timeout=1) == (False, "pixi lock timed out after 1s")
     assert time.monotonic() - started < 30

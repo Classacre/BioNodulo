@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.manager import runtime_installer as ri
+from bionodulo.environments import pixi as ri
 
 
 @pytest.mark.parametrize(
@@ -118,3 +118,134 @@ def test_no_shell_is_invoked_anywhere_in_the_installer() -> None:
     assert "install.sh" not in code
     assert '"bash"' not in code
     assert "pixi.sh/install" not in code
+
+
+def _zip_with(name: str, payload: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr(name, payload)
+    return buffer.getvalue()
+
+
+class _Download:
+    """Stands in for urlopen and remembers which URL was asked for."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.urls: list[str] = []
+
+    def __call__(self, request, timeout=None):  # noqa: ANN001 - urllib signature
+        self.urls.append(request.full_url)
+        body = self.body
+
+        class _Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def read(self) -> bytes:
+                return body
+
+        return _Response()
+
+
+def _windows_x64(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setattr(ri.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(ri.platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(ri, "_PIXI_BIN", Path("bin") / "pixi.exe")
+    return "pixi-x86_64-pc-windows-msvc.zip"
+
+
+def test_every_asset_has_a_published_digest() -> None:
+    assert set(ri.PIXI_SHA256) == set(ri._PIXI_ASSETS.values())
+    assert all(len(digest) == 64 for digest in ri.PIXI_SHA256.values())
+
+
+def test_the_pinned_version_is_downloaded_never_latest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+    import urllib.request
+
+    asset = _windows_x64(monkeypatch)
+    archive = _zip_with("pixi.exe", b"pinned-binary")
+    download = _Download(archive)
+    monkeypatch.setattr(urllib.request, "urlopen", download)
+    monkeypatch.setitem(ri.PIXI_SHA256, asset, hashlib.sha256(archive).hexdigest())
+
+    assert ri.install_managed_pixi(prefix=tmp_path) is True
+
+    (url,) = download.urls
+    assert f"/releases/download/v{ri.PIXI_VERSION}/{asset}" in url
+    assert "latest" not in url
+    assert (tmp_path / "bin" / "pixi.exe").read_bytes() == b"pinned-binary"
+    assert (tmp_path / "bin" / "pixi.version").read_text(encoding="ascii") == f"{ri.PIXI_VERSION}\n"
+    assert not (tmp_path / "bin" / asset).exists()
+
+
+def test_a_download_that_does_not_match_its_digest_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.request
+
+    asset = _windows_x64(monkeypatch)
+    monkeypatch.setattr(urllib.request, "urlopen", _Download(_zip_with("pixi.exe", b"tampered")))
+    messages: list[tuple[str, str]] = []
+
+    installed = ri.install_managed_pixi(
+        prefix=tmp_path, emit=lambda level, data: messages.append((level, data["message"])),
+    )
+
+    assert installed is False
+    assert not (tmp_path / "bin" / "pixi.exe").exists()
+    assert not (tmp_path / "bin" / asset).exists()
+    assert any(level == "error" and "sha256" in message for level, message in messages)
+
+
+def test_a_pixi_of_another_version_is_reported_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    binary = tmp_path / "pixi"
+    binary.write_bytes(b"pixi")
+    asked: list[str] = []
+
+    def ask(path: Path) -> str:
+        asked.append(str(path))
+        return "0.84.2"
+
+    monkeypatch.setattr(ri, "_ask_version", ask)
+
+    with caplog.at_level("WARNING", logger=ri.__name__):
+        assert ri.warn_if_unpinned(binary) == "0.84.2"
+        assert ri.warn_if_unpinned(binary) == "0.84.2"
+
+    assert asked == [str(binary)]
+    warnings = [record for record in caplog.records if "0.84.2" in record.getMessage()]
+    assert len(warnings) == 1
+    assert ri.PIXI_VERSION in warnings[0].getMessage()
+
+
+def test_the_managed_copy_states_its_version_without_being_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BIONODULO_PIXI_ROOT", str(tmp_path))
+    managed = ri.managed_pixi_path()
+    managed.parent.mkdir(parents=True)
+    managed.write_bytes(b"pixi")
+    (managed.parent / "pixi.version").write_text(f"{ri.PIXI_VERSION}\n", encoding="ascii")
+    monkeypatch.setattr(ri, "_ask_version", lambda _path: pytest.fail("the managed copy was run"))
+
+    assert ri.pixi_version(managed) == ri.PIXI_VERSION
+
+
+def test_the_version_is_read_from_pixi_itself(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import subprocess
+
+    def run(command, **_kwargs):  # noqa: ANN001 - subprocess signature
+        return subprocess.CompletedProcess(command, 0, stdout="pixi 0.75.0\n", stderr="")
+
+    monkeypatch.setattr(ri.subprocess, "run", run)
+
+    assert ri._ask_version(tmp_path / "pixi") == "0.75.0"

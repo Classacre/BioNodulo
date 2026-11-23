@@ -1,0 +1,315 @@
+"""Which packages a workflow needs, the environment id they hash to, and its manifest.
+
+A workflow is reduced to a :class:`WorkflowEnvironmentPlan`: one default
+package set plus optional named Pixi environments. The plan's id and its
+manifest text are pure functions of the plan, so a committed or cached lock
+can be compared byte for byte with what the app would write.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from bionodulo.environments.constants import (
+    EXECUTABLE_TO_CONDA_PACKAGE,
+    PACKAGE_BUILD_CONSTRAINTS,
+    PACKAGE_MIN_VERSIONS,
+    R_PACKAGE_TO_CONDA_PACKAGE,
+    normalize_conda_package,
+)
+from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
+
+logger = logging.getLogger(__name__)
+
+_PIXI_ENVIRONMENT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+# Every rendered manifest pins this today; named explicitly so the lock cache is
+# keyed by it instead of assuming it.
+DEFAULT_LOCK_PLATFORM = "linux-64"
+
+# Platforms a workflow environment may target. linux-64 is what the cloud
+# workers run and is never dropped; the macOS entries let the desktop app
+# install environments natively. Windows is absent on purpose -- bioconda
+# publishes no win-64 packages at all (see pixi.explain_unsupported_platform).
+SUPPORTED_LOCK_PLATFORMS = ("linux-64", "osx-64", "osx-arm64")
+
+# macOS support is recorded, never predicted. A table of package names cannot
+# express it: a pin whose exact version has no macOS build (blast 2.17.0), a
+# linux-only build string (macs2 py311hdad781d_1), and a transitive dead end
+# (bcftools 1.24 -> htslib >=1.24) all produce the same unsolvable result from
+# package names that each look fine in isolation. scripts/solve_macos_locks.py
+# asks the solver and writes the answer into platform_support.py.
+
+
+@dataclass(frozen=True)
+class WorkflowEnvironmentPlan:
+    """Deterministic package partition for one committed Pixi bundle.
+
+    Most workflows use only ``default_packages`` and retain the historical
+    manifest bytes and environment ID.  A node may explicitly select a named
+    Pixi environment when its documented runtime is incompatible with the
+    workflow's default environment (Manta 1.6.0 is the first such case).
+    Named environments live in the same manifest and lock, so one digest still
+    attests the complete runtime closure.
+    """
+
+    default_packages: tuple[str, ...]
+    named_environments: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    @property
+    def environment_names(self) -> tuple[str, ...]:
+        default = ("default",) if self.default_packages else ()
+        return (*default, *(name for name, _packages in self.named_environments))
+
+    @property
+    def all_packages(self) -> tuple[str, ...]:
+        packages = set(self.default_packages)
+        for _name, environment_packages in self.named_environments:
+            packages.update(environment_packages)
+        return tuple(sorted(packages))
+
+    def packages_for(self, environment_name: str) -> tuple[str, ...]:
+        if environment_name == "default":
+            return self.default_packages
+        for name, packages in self.named_environments:
+            if name == environment_name:
+                return packages
+        raise KeyError(environment_name)
+
+
+def _norm_pkg(name: str) -> str:
+    """Normalise a package name for stable hashing."""
+    return name.strip().lower()
+
+
+def _version_spec(pkg: str) -> str:
+    """Return the version constraint for a package."""
+    return PACKAGE_MIN_VERSIONS.get(pkg, "*")
+
+
+def _constraint_identity(pkg: str) -> str | dict[str, str]:
+    """Return the complete package constraint used for environment identity."""
+    version = _version_spec(pkg)
+    build = PACKAGE_BUILD_CONSTRAINTS.get(pkg)
+    if build is None:
+        return version
+    return {"version": version, "build": build}
+
+
+def _dependency_line(pkg: str) -> str:
+    """Render one canonical Pixi dependency, including an exact build if set."""
+    version = _version_spec(pkg)
+    build = PACKAGE_BUILD_CONSTRAINTS.get(pkg)
+    if build is None:
+        return f'{pkg} = "{version}"'
+    return f'{pkg} = {{ version = "{version}", build = "{build}" }}'
+
+
+def _package_set_id(packages: tuple[str, ...]) -> str:
+    """Content hash of a default-only package set.
+
+    Package names and their effective constraints identify the environment.
+    Order and duplicate package names do not affect the ID.
+    """
+    normalized = sorted({_norm_pkg(package) for package in packages})
+    canonical = json.dumps(
+        {package: _constraint_identity(package) for package in normalized},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+def get_environment_plan_id(plan: WorkflowEnvironmentPlan) -> str:
+    """Return the content ID for a package partition.
+
+    Default-only plans deliberately use the historical package-set identity so
+    every existing committed lock remains valid.  Partitioned plans include
+    environment names and their effective constraints to prevent two different
+    runtime layouts from colliding merely because their flat package union is
+    equal.
+    """
+    if not plan.named_environments:
+        return _package_set_id(plan.default_packages)
+    canonical = json.dumps(
+        {
+            "default": {
+                package: _constraint_identity(package)
+                for package in plan.default_packages
+            },
+            "named": {
+                name: {
+                    package: _constraint_identity(package)
+                    for package in packages
+                }
+                for name, packages in plan.named_environments
+            },
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+def _workflow_nodes(workflow: dict[str, Any]) -> list[Any]:
+    nodes = workflow.get("nodes", [])
+    if isinstance(nodes, dict):
+        return list(nodes.values())
+    return list(nodes) if isinstance(nodes, list) else []
+
+
+def _node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any | None]:
+    if isinstance(node, dict):
+        node_type = node.get("type", "")
+    else:
+        node_type = getattr(node, "type", "")
+    if not node_type:
+        return set(), None
+
+    node_class = None
+    if registry is not None and hasattr(registry, "get"):
+        node_class = registry.get(node_type)
+
+    packages: set[str] = set()
+    if node_class is None:
+        node_info = node.get("node_info", {}) if isinstance(node, dict) else {}
+        executables = node_info.get("required_executables", [])
+        r_packages = node_info.get("required_r_packages", [])
+        conda_packages: list[str] = []
+    else:
+        executables = getattr(node_class, "REQUIRED_EXECUTABLES", [])
+        r_packages = getattr(node_class, "REQUIRED_R_PACKAGES", [])
+        conda_packages = getattr(node_class, "REQUIRED_CONDA_PACKAGES", [])
+
+    for conda_package in conda_packages:
+        if conda_package:
+            packages.add(normalize_conda_package(conda_package))
+    for executable in executables:
+        package = EXECUTABLE_TO_CONDA_PACKAGE.get(executable, executable)
+        if package:
+            packages.add(package)
+    for r_package in r_packages:
+        package = R_PACKAGE_TO_CONDA_PACKAGE.get(r_package)
+        if package:
+            packages.add(package)
+    if any(package.startswith("r-") or package.startswith("bioconductor-") for package in packages):
+        packages.add("r-base")
+    return packages, node_class
+
+
+def _named_pixi_environment(node_class: Any | None) -> str | None:
+    environment = getattr(node_class, "ENVIRONMENT", {}) if node_class is not None else {}
+    if not isinstance(environment, dict) or environment.get("type") != "pixi":
+        return None
+    name = str(environment.get("name", "")).strip()
+    if not name:
+        return None
+    if name == "default" or not _PIXI_ENVIRONMENT_NAME_RE.fullmatch(name):
+        raise ValueError(f"invalid named Pixi environment: {name!r}")
+    return name
+
+
+def workflow_to_environment_plan(
+    workflow: dict[str, Any],
+    registry: Any | None = None,
+) -> WorkflowEnvironmentPlan:
+    """Partition workflow packages into one default and optional named envs."""
+    default_packages: set[str] = set()
+    named_packages: dict[str, set[str]] = {}
+    for node in _workflow_nodes(workflow):
+        packages, node_class = _node_packages(node, registry)
+        environment_name = _named_pixi_environment(node_class)
+        if environment_name is None:
+            default_packages.update(packages)
+        else:
+            named_packages.setdefault(environment_name, set()).update(packages)
+
+    return WorkflowEnvironmentPlan(
+        default_packages=tuple(sorted(default_packages)),
+        named_environments=tuple(
+            (name, tuple(sorted(packages)))
+            for name, packages in sorted(named_packages.items())
+        ),
+    )
+
+
+def _platforms_for_env(env_id: str) -> list[str]:
+    """Platforms recorded as solvable for an environment, linux-64 first.
+
+    A pure function of the environment id, and therefore of the package set:
+    committed manifests are compared to generated text byte-for-byte, so
+    anything host-dependent here would mark every committed lock stale on the
+    machines that did not generate it.
+
+    An unrecorded environment falls back to linux-64 alone. That is the safe
+    direction -- a new environment runs in the cloud immediately, and gains
+    macOS once someone runs the solver script.
+    """
+    recorded = ENVIRONMENT_PLATFORMS.get(env_id)
+    if not recorded:
+        return [DEFAULT_LOCK_PLATFORM]
+    return [p for p in SUPPORTED_LOCK_PLATFORMS if p in recorded]
+
+
+def _render_platforms(env_id: str) -> str:
+    """Render the platforms array as TOML, for embedding in manifest text."""
+    inner = ", ".join(f'"{p}"' for p in _platforms_for_env(env_id))
+    return f"[{inner}]"
+
+
+def _manifest_text_for_plan(plan: WorkflowEnvironmentPlan) -> str:
+    """Render the canonical manifest for a workflow environment plan.
+
+    A default-only plan renders its packages sorted, without feature or
+    environment tables: the bytes every committed bundle was made from.
+    """
+    toml_lines = [
+        "[workspace]",
+        'name = "bionodulo-workflow"',
+        'version = "0.1.0"',
+        'channels = ["conda-forge", "bioconda"]',
+        f"platforms = {_render_platforms(get_environment_plan_id(plan))}",
+        "",
+        "[dependencies]",
+    ]
+    if not plan.named_environments:
+        toml_lines.extend(_dependency_line(package) for package in sorted(plan.default_packages))
+        toml_lines.append("")
+        return "\n".join(toml_lines)
+
+    for package in plan.default_packages:
+        toml_lines.append(_dependency_line(package))
+    for name, packages in plan.named_environments:
+        toml_lines.extend(("", f"[feature.{name}.dependencies]"))
+        for package in packages:
+            toml_lines.append(_dependency_line(package))
+    toml_lines.extend(("", "[environments]"))
+    for name, _packages in plan.named_environments:
+        toml_lines.append(
+            f'{name} = {{ features = ["{name}"], no-default-feature = true }}'
+        )
+    toml_lines.append("")
+    return "\n".join(toml_lines)
+
+
+def generate_environment_manifest(
+    env_dir: str | Path,
+    plan: WorkflowEnvironmentPlan,
+) -> Path:
+    """Write the canonical manifest of *plan* into *env_dir* and return its path."""
+    env_dir = Path(env_dir)
+    env_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = env_dir / "pixi.toml"
+    manifest_path.write_text(_manifest_text_for_plan(plan), encoding="utf-8")
+    logger.info(
+        "Generated environment plan %s with %d default and %d named environments",
+        manifest_path,
+        len(plan.default_packages),
+        len(plan.named_environments),
+    )
+    return manifest_path

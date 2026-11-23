@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from bionodulo.execution.executor import WorkflowExecutor  # noqa: E402
-from bionodulo.manager.installer import DependencyInstaller  # noqa: E402
+from bionodulo.environments.provision import DependencyInstaller  # noqa: E402
 from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
 from bionodulo.environments.manifest import (  # noqa: E402
     workflow_to_environment_plan,
