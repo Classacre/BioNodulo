@@ -94,6 +94,54 @@ describe('whether a run is this person\'s', () => {
     expect(stored('')).toHaveLength(OWN_RUNS_LIMIT);
   });
 
+  it('forgets ended runs first and never a run that is still waiting or going', () => {
+    setOwnRunStorage('');
+    // A sample sheet of 600 rows, after ten runs that ended.
+    const ended = Array.from({ length: 10 }, (_, index) => run(`ended-${index}`, 'completed'));
+    const batch = Array.from({ length: 600 }, (_, index) => run(`row-${index}`, index === 0 ? 'running' : 'pending'));
+    setRuns([...batch].reverse().concat(ended));
+    for (const item of [...ended, ...batch]) rememberOwnRun(item.run_id);
+
+    const own = store.get(ownRunIdsAtom);
+    expect(batch.every(item => own.has(item.run_id))).toBe(true);
+    expect(ended.some(item => own.has(item.run_id))).toBe(false);
+    expect(own.size).toBe(600);
+    expect(isOwnRunId('row-0')).toBe(true);
+    expect(stored('')).toHaveLength(600);
+  });
+
+  it('forgets ended runs before runs the run list does not know', () => {
+    setOwnRunStorage('');
+    for (let index = 0; index < OWN_RUNS_LIMIT; index += 1) rememberOwnRun(`unknown-${index}`);
+    setRuns([run('ended', 'error')]);
+    rememberOwnRun('ended');
+    rememberOwnRun('newest');
+    const own = store.get(ownRunIdsAtom);
+    expect(own.size).toBe(OWN_RUNS_LIMIT);
+    expect(own.has('ended')).toBe(false);
+    expect(own.has('unknown-0')).toBe(false);
+    expect(own.has('unknown-1')).toBe(true);
+    expect(own.has('newest')).toBe(true);
+  });
+
+  it('keeps a run claimed before the run list has it, even when every other run is still going', () => {
+    setOwnRunStorage('');
+    const batch = Array.from({ length: OWN_RUNS_LIMIT }, (_, index) => run(`row-${index}`, 'pending'));
+    setRuns([...batch].reverse());
+    for (const item of batch) rememberOwnRun(item.run_id);
+    rememberOwnRun('assistant-run');
+    expect(isOwnRunId('assistant-run')).toBe(true);
+    expect(isOwnRunId('row-0')).toBe(true);
+  });
+
+  it('keeps every stored run after a reload until the run list says which ended', () => {
+    const many = Array.from({ length: OWN_RUNS_LIMIT + 100 }, (_, index) => `row-${index}`);
+    localStorage.setItem(LOCAL, JSON.stringify(many));
+    setOwnRunStorage('');
+    expect(store.get(ownRunIdsAtom).size).toBe(many.length);
+    expect(isOwnRunId('row-0')).toBe(true);
+  });
+
   it('ignores a damaged stored list', () => {
     localStorage.setItem(LOCAL, '{"not":"a list"');
     setOwnRunStorage('');
@@ -120,13 +168,21 @@ describe('the run of a cloud submission whose answer was lost', () => {
   const givenUpAt = Date.parse('2026-11-19T10:03:00Z');
   const sentAt = new Date(givenUpAt - CLOUD_RUN_SUBMISSION_TIMEOUT_MS + 2_000).toISOString();
   const lost = { workflowId: 'wf', knownRunIds: new Set(['restored']), givenUpAt };
-  const summary = (id: string, patch: { workflowId?: string | null; createdAt?: string | null } = {}) => ({
-    id, workflowId: 'wf', createdAt: sentAt, ...patch,
+  const summary = (id: string, patch: { workflowId?: string | null; createdAt?: string | null; mine?: boolean } = {}) => ({
+    id, workflowId: 'wf', createdAt: sentAt, mine: true, ...patch,
   });
 
   it('is the one new run of the submitted workflow created while the request was out', () => {
     expect(lostSubmissionRun([summary('restored'), summary('admitted'), summary('elsewhere', { workflowId: 'wf-2' })], lost))
       .toBe('admitted');
+  });
+
+  it('is never a run that a teammate submitted, or one the website does not say who submitted', () => {
+    expect(lostSubmissionRun([summary('teammate', { mine: false })], lost)).toBeNull();
+    expect(lostSubmissionRun([summary('teammate', { mine: false }), summary('admitted')], lost)).toBe('admitted');
+    // An older website does not say: a teammate may have started the same workflow meanwhile.
+    const { mine: _mine, ...unsaid } = summary('unsaid');
+    expect(lostSubmissionRun([unsaid], lost)).toBeNull();
   });
 
   it('is nobody\'s when two new runs of that workflow could be it', () => {

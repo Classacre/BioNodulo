@@ -92,20 +92,31 @@ export function createCancelRunHandler(deps: CancelDeps) {
 
 /**
  * Cancels several runs one after the other, without asking, in the order
- * given. Several runs get one message that says how many were cancelled.
+ * given, then the runs `later` resolves to (runs admitted after the list was
+ * read). Several runs get one message that says how many were cancelled.
  */
 export function createCancelRunsHandler(deps: CancelDeps) {
   const cancelOne = createCancelRunHandler(deps);
-  return async (runs: RunRecord[]) => {
-    if (runs.length <= 1) {
+  return async (runs: RunRecord[], later?: Promise<RunRecord[]>) => {
+    if (runs.length <= 1 && !later) {
       if (runs[0]) await cancelOne(runs[0], { confirm: false });
       return;
     }
     const done = runFeedback.stopMany(runs.map(run => run.run_id));
     const cancelled: Array<{ runId: string; name: string }> = [];
-    try {
-      for (const run of runs) {
+    const cancelAll = async (list: RunRecord[]) => {
+      for (const run of list) {
         if (await requestCancel(run, deps)) cancelled.push({ runId: run.run_id, name: run.workflow_name || run.run_id });
+      }
+    };
+    try {
+      await cancelAll(runs);
+      const more = await later ?? [];
+      const doneMore = runFeedback.stopMany(more.map(run => run.run_id));
+      try {
+        await cancelAll(more);
+      } finally {
+        doneMore([]);
       }
     } finally {
       done(cancelled);

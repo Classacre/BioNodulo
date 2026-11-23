@@ -18,6 +18,7 @@ import {
 } from '../../utils/cloudRunStatus';
 import { CLOUD_RUN_POLL_HIDDEN_MS, CLOUD_RUN_POLL_VISIBLE_MS, startVisibilityAwarePolling } from '../../utils/pollingPolicy';
 import { runFeedback } from '../runFeedback/runFeedback';
+import { isOwnRunId } from './runOwnership';
 
 export type CloudRunPollContext = Partial<Pick<RunRecord, 'workflow_id' | 'workflow_name' | 'execution_plan' | 'start_time'>>;
 
@@ -215,7 +216,9 @@ export function createCloudRunPoller({
         lastSuccessfulCheckAt = new Date().toISOString();
         const serverCreatedAt = snap.createdAt ? Date.parse(snap.createdAt) : NaN;
         if (Number.isFinite(serverCreatedAt)) submittedAt = serverCreatedAt;
-        workflowId = snap.workflowId || workflowId;
+        // The workflow the run was started from names it: a desktop's Run on
+        // Cloud runs a cloud copy of the open tab, whose row id is not the tab's.
+        workflowId = workflowId || snap.workflowId || undefined;
         const fresh = log.take(snap);
         // Once the log is followed only new text arrives, so whether any worker
         // progress was received is remembered rather than read off this answer.
@@ -296,9 +299,14 @@ export function createCloudRunPoller({
         });
         if (!isTerminalCloudStatus(snap.status)) {
           sawActive = true;
-          // Only a run this editor submitted has a progress message to move on.
+          // An own run the run messages do not know yet (restored after a
+          // reload) is announced as a local run's queue_submit event would.
+          if (runFeedback.phaseOf(runId) === undefined && isOwnRunId(runId)) {
+            runFeedback.onRunEvent('queue_submit', { run_id: runId });
+          }
+          // Only an own run has a progress message to move on.
           if (snap.status === 'running' && runFeedback.phaseOf(runId) !== undefined) {
-            runFeedback.onRunEvent('queue_start', { run_id: runId });
+            runFeedback.onRunEvent('queue_start', { run_id: runId, started_at: context.start_time });
           }
         }
         if (isTerminalCloudStatus(snap.status)) {

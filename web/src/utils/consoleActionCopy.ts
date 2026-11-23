@@ -4,6 +4,8 @@ import type { RunRecord } from '../types';
 
 export interface ConsoleActionCopy {
   cancelRunDialog: (run: RunRecord) => DialogOptions;
+  /** Stopping several runs of one workflow at once: the question says how many, and names the workflow. */
+  cancelRunsDialog: (count: number, workflowName: string) => DialogOptions;
   clearQueueDialog: () => DialogOptions;
   clearHistoryDialog: () => DialogOptions;
   loadedRunWorkflowName: (run: RunRecord) => string;
@@ -33,6 +35,12 @@ export function makeConsoleActionCopy(t: TFunction): ConsoleActionCopy {
       title: t('console.actions.cancelRunTitle'),
       message: t('console.actions.cancelRunMessage', { name: runName(run) }),
       confirmLabel: t('console.cancelRun'),
+      tone: 'danger',
+    }),
+    cancelRunsDialog: (count, workflowName) => ({
+      title: t('console.actions.cancelRunsTitle'),
+      message: t('console.actions.cancelRunsMessage', { count, name: workflowName }),
+      confirmLabel: t('console.actions.cancelRunsConfirm'),
       tone: 'danger',
     }),
     clearQueueDialog: () => ({

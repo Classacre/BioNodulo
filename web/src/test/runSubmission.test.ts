@@ -326,7 +326,8 @@ describe('cloud runs', () => {
 
     await run({ mode: 'cloud' }, h);
 
-    expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith('cloud-row');
+    // Looked for by the cloud row it submitted, listed under the tab it was started from.
+    expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith('cloud-row', 'wf-open');
     expect(toasts()).toEqual([['warning', 'Run submission outcome unknown']]);
     expect(logLines().at(-1)).toMatchObject({ level: 'warn', run_id: 'cloud' });
   });
@@ -337,7 +338,7 @@ describe('cloud runs', () => {
 
     await run({ mode: 'cloud' }, h);
 
-    expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
     expect(toasts()).toEqual([['error', 'Cloud run failed']]);
     expect(logLines().at(-1)).toMatchObject({ level: 'error', message: 'Not enough credits' });
   });

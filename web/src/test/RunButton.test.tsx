@@ -161,6 +161,8 @@ describe('RunButton', () => {
     await act(async () => { fireEvent.click(main()); });
 
     expect(mocks.confirmDialog).toHaveBeenCalledOnce();
+    // One run: the question names it.
+    expect(mocks.confirmDialog.mock.calls[0][0]).toMatchObject({ title: 'Cancel run?', message: 'Cancel RNA-seq QC?' });
     expect(mocks.apiPost).not.toHaveBeenCalled();
     expect(main()).toHaveTextContent(/^Stop$/);
   });
@@ -220,6 +222,10 @@ describe('RunButton', () => {
       await act(async () => { fireEvent.click(main()); });
 
       expect(mocks.confirmDialog).toHaveBeenCalledOnce();
+      // The question names every run it stops, not only the one that has been going long.
+      expect(mocks.confirmDialog.mock.calls[0][0]).toMatchObject({
+        title: 'Cancel runs?', message: 'Cancel all 3 runs of RNA-seq QC?',
+      });
       expect(mocks.apiPost).not.toHaveBeenCalled();
       expect(getRuns().filter(run => run.status === 'pending').map(run => run.run_id)).toEqual(['r3', 'r2', 'other']);
       expect(main()).toHaveTextContent(/^Stop$/);

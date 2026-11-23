@@ -7,6 +7,7 @@
 // answer was lost) is made theirs with claimRun.
 
 import { getDefaultStore } from 'jotai';
+import type { AIChatStep } from '../../api/aiChat';
 import type { RunOptions } from '../../api/runs';
 import {
   localDirectorySize,
@@ -131,6 +132,22 @@ export function pendingRunRecord(
 export function claimRun(runId: string, name = ''): void {
   rememberOwnRun(runId);
   runFeedback.onSubmitted(runId, name);
+}
+
+/** The assistant's tools that queue a run; the run they queue is this person's. */
+const ASSISTANT_RUN_TOOLS = new Set(['run_workflow', 'retry_run']);
+
+/**
+ * The run a successful run tool of the assistant queued, made this person's
+ * as if they had pressed Run (the tool result carries its id). A run_workflow
+ * run is named after the workflow the assistant ran; a retry keeps the name
+ * its record brings.
+ */
+export function claimAssistantRun(step: Pick<AIChatStep, 'type' | 'status' | 'name' | 'result'>, workflowName: string): void {
+  if (step.type !== 'tool_result' || step.status === 'error' || !step.name || !ASSISTANT_RUN_TOOLS.has(step.name)) return;
+  const payload = step.result?.result;
+  const runId = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).run_id : undefined;
+  if (typeof runId === 'string' && runId) claimRun(runId, step.name === 'run_workflow' ? workflowName : '');
 }
 
 /** The one place a run this person just started enters the run list. */
@@ -343,10 +360,14 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
  * request whose answer was lost may have started one: neither is called a
  * failure, so nobody hunts a problem that does not exist or submits twice.
  */
-function reportSubmissionError(err: unknown, kind: RunKind, submitted: boolean, host: RunSubmissionHost): void {
+function reportSubmissionError(
+  err: unknown, kind: RunKind, submitted: boolean, host: RunSubmissionHost, workflow: Workflow,
+): void {
   const message = err instanceof Error ? err.message : String(err);
   const outcomeUnknown = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
-  if (err instanceof CloudRunSubmissionError) host.cloudRuns.reconcileSubmission(outcomeUnknown ? err.workflowId : undefined);
+  if (err instanceof CloudRunSubmissionError) {
+    host.cloudRuns.reconcileSubmission(outcomeUnknown ? err.workflowId : undefined, outcomeUnknown ? workflow.id : undefined);
+  }
   const failure = FAILURE[kind];
   let level: 'warn' | 'error' = 'warn';
   let line: string;
@@ -367,10 +388,47 @@ function reportSubmissionError(err: unknown, kind: RunKind, submitted: boolean, 
   if (failure.openConsole) showConsole();
 }
 
+/**
+ * The press whose runs are being sent. Stop halts it: no run of it is sent
+ * after that, and the one already on its way is listed when its answer comes,
+ * for Stop to cancel. Each awaited step of the press checks it.
+ */
+interface Sending {
+  workflowId: string;
+  /** Runs not sent yet, the one on its way included. */
+  left: number;
+  halted: boolean;
+  /** Settles when the press has sent everything it is going to send. */
+  settled: Promise<void>;
+}
+
+let sending: Sending | null = null;
+
+/** Runs of a press on `workflowId` that are still to be sent (the one on its way included); 0 when none is being sent. */
+export function runsLeftToSend(workflowId: string): number {
+  return sending?.workflowId === workflowId && !sending.halted ? sending.left : 0;
+}
+
+/**
+ * Stops sending the runs of a press on `workflowId`. Resolves once the run on
+ * its way, if any, has its answer and is in the run list; null when no press
+ * on that workflow is sending.
+ */
+export function haltSubmission(workflowId: string): Promise<void> | null {
+  if (sending?.workflowId !== workflowId) return null;
+  sending.halted = true;
+  return sending.settled;
+}
+
 async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise<void> {
   if (request.samples?.length === 0 || request.targetNodes?.length === 0) return;
   const kind = kindOf(request, host.editorMode);
   const { workflow } = request;
+  let settle = () => {};
+  const press: Sending = {
+    workflowId: workflow.id ?? '', left: 0, halted: false, settled: new Promise<void>(resolve => { settle = resolve; }),
+  };
+  sending = press;
   store.set(runSubmittingAtom, true);
   if (kind === 'run') {
     // Points a Windows user at the cloud once, without delaying the run.
@@ -389,25 +447,33 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     // and Run selected stop at a workflow that cannot run.
     if (kind === 'runOnCloud' || kind === 'sampleSheet') await host.validate(workflow);
     else if (!await validateOrToast(workflow, host)) return;
+    if (press.halted) return;
     const parameters = request.samples ? {} : await promptParameters(workflow);
-    if (parameters === null) return;
+    if (parameters === null || press.halted) return;
     // The hosted editor's backend never runs workflows: the cloud runner
     // checks and prepares the environment when the run is submitted.
     if (kind === 'run' && request.mode === 'local' && !await resolveDependencies(workflow, host)) return;
+    if (press.halted) return;
     const inputs = (kind === 'run' || kind === 'runOnCloud') && request.mode === 'cloud' && !request.dryRun
       ? await stageCloudRunInputs(workflow, parameters, host)
       : undefined;
     let dryRun: DryRunSummary | null = null;
-    for (const planned of plannedRuns(request, parameters)) {
-      const result = await host.submit(planned.workflow, runOptions(request, kind, planned, inputs));
+    const planned = plannedRuns(request, parameters);
+    press.left = planned.length;
+    for (const next of planned) {
+      if (press.halted) return;
+      const result = await host.submit(next.workflow, runOptions(request, kind, next, inputs));
+      press.left -= 1;
       // Nothing is queued for a dry run, so a later failure is a failed request.
       if (request.dryRun || result.status === 'dry_run') {
         dryRun = reportDryRun(result);
         continue;
       }
       submitted = true;
-      registerSubmitted(result, planned, request, host);
+      // Listed even when Stop came while it was on its way, so Stop can cancel it.
+      registerSubmitted(result, next, request, host);
     }
+    if (press.halted) return;
     if (dryRun) {
       runFeedback.onDryRun(dryRun);
       return;
@@ -415,8 +481,10 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     if (request.samples) toast.success(i18n.t('console.actions.sampleSheetRunsQueued', { count: request.samples.length }));
     revealRunsOnStart();
   } catch (err) {
-    reportSubmissionError(err, kind, submitted, host);
+    reportSubmissionError(err, kind, submitted, host, workflow);
   } finally {
+    if (sending === press) sending = null;
+    settle();
     store.set(runSubmittingAtom, false);
   }
 }
