@@ -37,6 +37,10 @@ RUN_EVENT_RETENTION = 1000
 _TERMINAL_PLACEHOLDERS = ",".join("?" for _ in TERMINAL_STATUSES)
 _TERMINAL = tuple(TERMINAL_STATUSES)
 _NEWEST_FIRST = "ORDER BY COALESCE(created_at, 0) DESC, run_id DESC"
+# Finished runs are kept and loaded by when they finished, the order the
+# in-memory history holds them in: a long run started before shorter ones
+# stays as long as it is among the newest to finish.
+_LATEST_FINISHED_FIRST = "ORDER BY COALESCE(finished_at, created_at, 0) DESC, run_id DESC"
 
 
 class RunStore:
@@ -177,7 +181,7 @@ class RunStore:
             return len(run_ids)
 
     def prune(self, keep: int) -> int:
-        """Delete the finished runs older than the newest *keep*, with their events.
+        """Delete the finished runs beyond the *keep* that finished last, with their events.
 
         Before the first prune that deletes anything, the database is copied to
         ``runs.db.pre-prune-<YYYYMMDD>.bak`` beside it (once: no copy is made
@@ -217,7 +221,7 @@ class RunStore:
     def _terminal_ids_locked(self, keep: int) -> list[str]:
         rows = self._conn.execute(
             f"SELECT run_id FROM runs WHERE status IN ({_TERMINAL_PLACEHOLDERS}) "
-            f"{_NEWEST_FIRST} LIMIT -1 OFFSET ?",
+            f"{_LATEST_FINISHED_FIRST} LIMIT -1 OFFSET ?",
             (*_TERMINAL, keep),
         ).fetchall()
         return [row["run_id"] for row in rows]
@@ -249,22 +253,28 @@ class RunStore:
     # ------------------------------------------------------------------
 
     def load_for_recovery(self, limit: int) -> list[dict[str, Any]]:
-        """Every unfinished run plus the newest *limit* finished ones, oldest first.
+        """The *limit* finished runs that finished last, then every unfinished run.
 
         Startup needs all pending and running rows (they are re-enqueued or
         marked interrupted) but only as many finished runs as the in-memory
-        history holds; older ones stay on disk and are read on demand.
+        history holds; older ones stay on disk and are read on demand. The
+        finished runs come in the order they finished, which is the order the
+        history holds them in and the order :meth:`prune` keeps them by, so
+        the history after a restart is the set retention keeps. Unfinished
+        runs follow, oldest first: one that becomes interrupted now is the
+        latest to finish.
         """
         with self._lock:
             unfinished = self._conn.execute(
-                f"SELECT * FROM runs WHERE status NOT IN ({_TERMINAL_PLACEHOLDERS})", _TERMINAL
+                f"SELECT * FROM runs WHERE status NOT IN ({_TERMINAL_PLACEHOLDERS}) "
+                "ORDER BY COALESCE(created_at, 0), run_id",
+                _TERMINAL,
             ).fetchall()
             finished = self._conn.execute(
-                f"SELECT * FROM runs WHERE status IN ({_TERMINAL_PLACEHOLDERS}) {_NEWEST_FIRST} LIMIT ?",
+                f"SELECT * FROM runs WHERE status IN ({_TERMINAL_PLACEHOLDERS}) {_LATEST_FINISHED_FIRST} LIMIT ?",
                 (*_TERMINAL, max(0, int(limit))),
             ).fetchall()
-        rows = sorted([*unfinished, *finished], key=lambda row: (row["created_at"] or 0, row["run_id"]))
-        return [_row_to_record(row) for row in rows]
+        return [_row_to_record(row) for row in [*reversed(finished), *unfinished]]
 
     def get(self, run_id: str) -> dict[str, Any] | None:
         with self._lock:

@@ -40,8 +40,10 @@ survived, and retry events were unrecoverable.
    only deleting a run or clearing the history (which delete its events with
    it) removes them, plus the opt-in retention setting
    `bionodulo.execution.runRetention` (default `0`, keep every run). With a
-   value N above 0, finished runs older than the newest N are deleted with
-   their events at start-up and whenever a run finishes; before the first
+   value N above 0, the finished runs beyond the N that finished last are
+   deleted with their events at start-up and whenever a run finishes (by
+   finish time, so a long run started before shorter ones is kept as long as
+   the in-memory history shows it); before the first
    deletion the database is copied once to `runs.db.pre-prune-<YYYYMMDD>.bak`
    beside it. `bionodulo.queueHistorySize` only bounds how many finished
    runs are held in memory at start-up and while the server runs; older runs

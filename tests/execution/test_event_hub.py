@@ -106,6 +106,10 @@ def test_the_event_sets_are_made_of_declared_names() -> None:
         assert group <= declared
     # Nothing that ends a run or a node may be dropped for a slow client.
     assert not events.DROPPABLE_EVENTS & (events.RUN_TERMINAL_EVENTS | events.NODE_TERMINAL_EVENTS)
+    # The executor's three run ends are all in the set or all out of it, so a
+    # failed or cancelled run never ends at a different level than a completed one.
+    executor_run_ends = {events.RUN_COMPLETE, events.RUN_ERROR, events.RUN_CANCELLED}
+    assert executor_run_ends <= events.RUN_TERMINAL_EVENTS or not executor_run_ends & events.RUN_TERMINAL_EVENTS
     assert events.PROTOCOL_VERSION == 1
 
 
@@ -132,12 +136,33 @@ class _Fails:
         raise RuntimeError("reference genome missing\nsecond line of the traceback")
 
 
+_GATE = threading.Event()
+
+
+class _Gated:
+    """Finishes only once the test opens ``_GATE``."""
+
+    RETURN_NAMES = ("done",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any = None, **_: Any) -> dict[str, Any]:
+        while not _GATE.is_set():
+            await asyncio.sleep(0.01)
+        return {"outputs": {"done": "ok"}}
+
+
+_NODE_CLASSES = {"done": _Done, "fails": _Fails, "gated": _Gated}
+
+
 class _Registry:
     def get(self, node_type: str) -> Any:
-        return {"done": _Done, "fails": _Fails}.get(node_type)
+        return _NODE_CLASSES.get(node_type)
 
     def object_info(self, node_type: str | None = None) -> Any:
-        data = {name: {"display_name": name, "category": "Test", "return_names": ["done"]} for name in ("done", "fails")}
+        data = {name: {"display_name": name, "category": "Test", "return_names": ["done"]} for name in _NODE_CLASSES}
         return data if node_type is None else data.get(node_type)
 
 
@@ -169,3 +194,46 @@ async def test_queued_runs_publish_timestamps_and_name_the_failed_node(tmp_path:
     # The durable log holds only names declared durable.
     assert stored_types <= events.DURABLE_EVENTS
     assert {events.QUEUE_SUBMIT, events.QUEUE_START, events.QUEUE_FINISH, events.NODE_START} <= stored_types
+
+
+@pytest.mark.asyncio
+async def test_every_run_ends_with_a_run_terminal_event_however_it_ends(tmp_path: Path) -> None:
+    published: list[tuple[str, dict[str, Any]]] = []
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_Registry())
+    queue = RunQueue(executor=executor, emit=lambda event, data: published.append((event, data)))
+    _GATE.clear()
+    try:
+        await queue.submit({"nodes": [{"id": "a", "type": "gated"}], "edges": []}, run_id="gated")
+        for _ in range(500):
+            if (queue.get_run("gated") or {}).get("status") == "running":
+                break
+            await asyncio.sleep(0.01)
+        assert queue.get_run("gated")["status"] == "running"
+        for run_id in ("cancelled", "cleared"):
+            await queue.submit({"nodes": [{"id": "a", "type": "done"}], "edges": []}, run_id=run_id)
+        assert await queue.cancel("cancelled")
+        assert await queue.clear_pending() == 1
+        _GATE.set()
+        await queue.submit({"nodes": [{"id": "a", "type": "done"}], "edges": []}, run_id="ok")
+        await queue.submit({"nodes": [{"id": "b", "type": "fails"}], "edges": []}, run_id="failed")
+        # Rejected by the executor before any node runs: it sends RUN_ERROR, not RUN_COMPLETE.
+        await queue.submit({"nodes": [{"id": "a", "type": "done"}], "edges": [], "parameters": [5]}, run_id="rejected")
+        await asyncio.wait_for(queue.drain(), timeout=30)
+    finally:
+        _GATE.set()
+        await queue.shutdown()
+
+    def last_about(run_id: str) -> str:
+        """The last event that names the run; nothing naming it comes after."""
+        return [event for event, data in published if data.get("run_id") == run_id][-1]
+
+    for run_id in ("gated", "ok", "failed", "rejected"):
+        assert last_about(run_id) == events.QUEUE_FINISH, run_id
+    assert last_about("cancelled") == events.QUEUE_CANCEL
+    # A cleared run was only ever waiting; QUEUE_CLEAR, which names no run, ends it.
+    assert last_about("cleared") == events.QUEUE_SUBMIT
+    assert [data["cleared"] for event, data in published if event == events.QUEUE_CLEAR] == [1]
+    # The executor's run ends were sent, each before the queue's end of the same run.
+    sent = [(event, data.get("run_id")) for event, data in published]
+    assert sent.index((events.RUN_ERROR, "rejected")) < sent.index((events.QUEUE_FINISH, "rejected"))
+    assert sent.index((events.RUN_COMPLETE, "failed")) < sent.index((events.QUEUE_FINISH, "failed"))

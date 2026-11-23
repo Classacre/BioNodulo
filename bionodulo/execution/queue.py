@@ -357,8 +357,8 @@ class RunQueue:
         """Reconcile persisted runs at startup.
 
         Runs left non-terminal by a dead process are marked ``interrupted``;
-        the newest ``max_history`` finished runs are loaded back into history
-        so the UI keeps showing them (older ones stay in the store and are
+        the ``max_history`` runs that finished last are loaded back into
+        history, in the order they finished, so the UI keeps showing them (older ones stay in the store and are
         read on demand). With ``execution.on_interrupt == "auto_resume"`` (see
         docs/decisions/0001) interrupted runs that have a locatable checkpoint
         are resubmitted with ``resume_checkpoint`` set and metadata tagged

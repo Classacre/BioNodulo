@@ -63,8 +63,14 @@ PREVIEW = "preview"
 INSTALL_LOG = "install.log"
 INSTALL_PROGRESS = "install.progress"
 
-# A run has ended: nothing about it follows these.
-RUN_TERMINAL_EVENTS = frozenset({QUEUE_FINISH, QUEUE_ERROR, QUEUE_CANCEL, RUN_COMPLETE})
+# The queue's events that end a run, the ones a client waits for. Every run
+# the queue started ends with QUEUE_FINISH (QUEUE_ERROR just before it when the
+# run failed, QUEUE_CANCEL before it when it was stopped while running); a
+# waiting run ends with QUEUE_CANCEL, or with QUEUE_CLEAR when the whole wait
+# list is cleared. The executor's own run events are not in this set: each is
+# followed by the queue's end of the same run, and RUN_CANCELLED is sent per
+# node that sees the cancellation, before the executor's RUN_COMPLETE.
+RUN_TERMINAL_EVENTS = frozenset({QUEUE_FINISH, QUEUE_ERROR, QUEUE_CANCEL, QUEUE_CLEAR})
 
 # A node has reached its final state, live or in the durable log.
 NODE_TERMINAL_EVENTS = frozenset({

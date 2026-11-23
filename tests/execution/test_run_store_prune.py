@@ -116,7 +116,8 @@ async def test_recovery_keeps_old_pending_runs_whatever_the_history_size(tmp_pat
     queue = RunQueue(executor=executor, store=store, max_history=5)
     try:
         loaded = store.load_for_recovery(5)
-        assert [record["run_id"] for record in loaded] == ["run-0000", *[f"run-{n:04d}" for n in range(296, 301)]]
+        # The finished runs in the order they finished, then the unfinished one.
+        assert [record["run_id"] for record in loaded] == [*[f"run-{n:04d}" for n in range(296, 301)], "run-0000"]
 
         summary = queue.recover()
         await asyncio.wait_for(queue.drain(), timeout=10)
@@ -128,6 +129,76 @@ async def test_recovery_keeps_old_pending_runs_whatever_the_history_size(tmp_pat
     finally:
         await queue.shutdown()
 
+
+
+def test_retention_keeps_the_runs_that_finished_last_not_the_runs_created_last(tmp_path: Path) -> None:
+    store = RunStore(tmp_path / "runs.db")
+    store.upsert({"run_id": "long", "status": "completed", "workflow": {}, "created_at": 1.0, "finished_at": 50.0})
+    for number in range(3):
+        store.upsert({
+            "run_id": f"short{number}", "status": "completed", "workflow": {},
+            "created_at": 2.0 + number, "finished_at": 10.0 + number,
+        })
+        store.append_event(f"short{number}", "queue_finish", {"status": "completed"})
+    store.append_event("long", "queue_finish", {"status": "completed"})
+
+    assert store.prune(2) == 2
+
+    assert store.get("long") is not None and len(store.get_events("long")) == 1
+    assert store.get("short2") is not None
+    assert store.get("short0") is None and store.get("short1") is None
+    # Start-up loads the same runs, in the order they finished.
+    assert [record["run_id"] for record in store.load_for_recovery(2)] == ["short2", "long"]
+    store.close()
+
+
+class _HeldExecutor(_Executor):
+    """Holds the run named ``long`` until released; every other run ends at once."""
+
+    def __init__(self, workspace_dir: Path) -> None:
+        super().__init__(workspace_dir)
+        self.release = asyncio.Event()
+
+    async def execute(self, **kwargs: Any) -> dict[str, Any]:
+        if kwargs["run_id"] == "long":
+            await self.release.wait()
+        return {"status": "completed"}
+
+
+@pytest.mark.asyncio
+async def test_a_long_run_created_first_and_finished_last_stays_in_memory_and_on_disk(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    store = RunStore(db)
+    executor = _HeldExecutor(tmp_path)
+    queue = RunQueue(executor=executor, store=store, max_concurrent=2, retention=2)
+    try:
+        await queue.submit({"nodes": [], "edges": []}, run_id="long")
+        for number in range(3):
+            await queue.submit({"nodes": [], "edges": []}, run_id=f"short{number}")
+            for _ in range(500):
+                if (queue.get_run(f"short{number}") or {}).get("status") == "completed":
+                    break
+                await asyncio.sleep(0.01)
+            assert queue.get_run(f"short{number}")["status"] == "completed"
+        executor.release.set()
+        await asyncio.wait_for(queue.drain(), timeout=10)
+
+        history = [run["run_id"] for run in queue.list_history()]
+        stored = [run["run_id"] for run in store.load_for_recovery(10)]
+        assert history == ["long", "short2"]
+        assert sorted(stored) == sorted(history)
+        assert store.get_events("long")
+    finally:
+        await queue.shutdown()
+
+    # Shutting the queue down closed the store; a restart opens runs.db again.
+    restarted = RunQueue(executor=_Executor(tmp_path), store=RunStore(db), retention=2)
+    try:
+        restarted.recover()
+        assert [run["run_id"] for run in restarted.list_history()] == ["long", "short2"]
+        assert _rows(db, "runs") == 2
+    finally:
+        await restarted.shutdown()
 
 def test_deleting_runs_deletes_their_events(tmp_path: Path) -> None:
     db = tmp_path / "runs.db"
