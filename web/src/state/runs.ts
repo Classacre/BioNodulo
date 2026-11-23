@@ -221,11 +221,15 @@ export function useRuns(): RunRecord[] {
 /** Changes only when a run enters or leaves the queue. */
 export const queuedRunCountAtom = atom(get => get(runsAtom).filter(isActiveRun).length);
 
-/** The newest run, re-published only when its id or status changes. */
+/**
+ * The newest run, re-published only when its id, its status or its workflow
+ * changes (an event can list a run before its submit response names the
+ * workflow).
+ */
 export const latestRunAtom = selectAtom(
   runsAtom,
   runs => runs[0] as RunRecord | undefined,
-  (a, b) => a?.run_id === b?.run_id && a?.status === b?.status,
+  (a, b) => a?.run_id === b?.run_id && a?.status === b?.status && a?.workflow_id === b?.workflow_id,
 );
 
 /**

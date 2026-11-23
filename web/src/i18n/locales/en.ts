@@ -1293,6 +1293,7 @@ const en = {
       cloudRunEnded: 'Cloud run {{status}}.',
       cloudRunEndedWithError: 'Cloud run {{status}}: {{error}}',
       cloudRunFailed: 'Cloud run failed',
+      cloudOutputsUnverified: 'Run completed, but output verification is not available yet. Refresh the cloud files view to retry.',
       cloudRunStreaming: 'Cloud runner is up — streaming live progress.',
       cloudRunSubmitted: 'Run submitted to the cloud — streaming progress below.',
       cloudSignInRequired: 'Sign in to BioNodulo Cloud first.',
@@ -2271,6 +2272,8 @@ const en = {
     fromLastRun: 'From the last run',
     dryRun_one: 'Dry run: {{count}} node would run, {{cached}} from cache',
     dryRun_other: 'Dry run: {{count}} nodes would run, {{cached}} from cache',
+    cancelledMany_one: '{{count}} run cancelled',
+    cancelledMany_other: '{{count}} runs cancelled',
     showPlan: 'Show plan',
   },
   quickAdd: {
