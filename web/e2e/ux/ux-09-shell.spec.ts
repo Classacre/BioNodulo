@@ -388,6 +388,24 @@ test.describe('docking', () => {
     await expect(leftPanel(page)).toBeVisible();
   });
 
+  test('Escape leaves the assistant open while its message box holds an unsent message, and closes it once the box is empty', async ({ editorHost, page }) => {
+    await page.setViewportSize(WIDE);
+    await openWorkflow(editorHost, page);
+    await aiButton(page).click();
+    const box = page.locator('.ai-drawer .ai-input-row input[type="text"]');
+
+    await box.fill('half a question');
+    await page.keyboard.press('Escape');
+    await expect(rightDock(page)).toHaveAttribute('data-dock', 'ai');
+    await expect(box).toHaveValue('half a question');
+    await expect(box).toBeFocused();
+
+    await box.fill('');
+    await page.keyboard.press('Escape');
+    await expect(rightDock(page)).toHaveCount(0);
+    await expect(aiButton(page)).toBeFocused();
+  });
+
   test('a menu that drops from the top bar is drawn over the right dock', async ({ editorHost, page }) => {
     await page.setViewportSize(WIDE);
     await openWorkflow(editorHost, page);
