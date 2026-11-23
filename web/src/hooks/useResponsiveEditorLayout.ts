@@ -1,37 +1,35 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
+import type { EditorBounds } from '../state/layoutAtoms';
 
-interface DrawerState {
-  ai: boolean;
-  runs: boolean;
-  comments: boolean;
+function sameBounds(a: EditorBounds, b: EditorBounds): boolean {
+  return a.windowWidth === b.windowWidth && a.width === b.width && a.height === b.height;
 }
 
-export function useResponsiveEditorLayout(
-  drawers: DrawerState,
-  close: { ai: (open: boolean) => void; runs: (open: boolean) => void; comments: (open: boolean) => void },
-) {
-  const { ai, runs, comments } = drawers;
-  const closeRef = useRef(close);
-  closeRef.current = close;
-  const [bounds, setBounds] = useState({ width: Math.max(0, window.innerWidth - 56), height: window.innerHeight - 76, top: 76 });
+/**
+ * Measures what the shell's layout is derived from: the window's width, the
+ * canvas area (`canvas`, the shell's own element) and the AI drawer's width.
+ * Nothing is opened or closed here; what fits is decided from the numbers.
+ */
+export function useResponsiveEditorLayout(canvas: HTMLElement | null) {
+  const [bounds, setBounds] = useState<EditorBounds>({
+    windowWidth: window.innerWidth,
+    width: Math.max(0, window.innerWidth - 64),
+    height: Math.max(0, window.innerHeight - 76),
+  });
   // The AI drawer reports its element through aiDrawerRef when it mounts,
-  // which is after its code has loaded, not when `ai` turns true. Without a
-  // drawer on screen (loading, popped out to a window) it takes no width.
+  // which is after its code has loaded. Without a drawer on screen (loading,
+  // popped out to a window) it takes no width.
   const [aiDrawer, aiDrawerRef] = useState<HTMLElement | null>(null);
   const [aiWidth, setAiWidth] = useState(0);
-  const previous = useRef<DrawerState>({ ai: false, runs: false, comments: false });
-  const priority = useRef<(keyof DrawerState)[]>([]);
 
   useLayoutEffect(() => {
-    const canvas = document.querySelector('.main-canvas');
     if (!aiDrawer) setAiWidth(0);
-    if (!canvas && !aiDrawer) return;
     const measure = () => {
-      if (canvas) {
-        const rect = canvas.getBoundingClientRect();
-        setBounds(value => value.width === rect.width && value.height === rect.height && value.top === rect.top
-          ? value : { width: rect.width, height: rect.height, top: rect.top });
-      }
+      const rect = canvas?.getBoundingClientRect();
+      setBounds(value => {
+        const next = { windowWidth: window.innerWidth, width: rect?.width ?? value.width, height: rect?.height ?? value.height };
+        return sameBounds(value, next) ? value : next;
+      });
       if (aiDrawer) setAiWidth(aiDrawer.getBoundingClientRect().width);
     };
     measure();
@@ -40,22 +38,7 @@ export function useResponsiveEditorLayout(
     if (aiDrawer) observer.observe(aiDrawer);
     window.addEventListener('resize', measure);
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
-  }, [ai, aiDrawer]);
+  }, [canvas, aiDrawer]);
 
-  useLayoutEffect(() => {
-    const current = { ai, runs, comments };
-    for (const key of ['ai', 'runs', 'comments'] as const) {
-      if (current[key] && !previous.current[key]) priority.current = [...priority.current.filter(item => item !== key), key];
-    }
-    previous.current = current;
-    priority.current = priority.current.filter(key => current[key]);
-    const widths = { ai: Math.min(aiWidth, bounds.width), runs: Math.min(380, bounds.width), comments: Math.min(320, bounds.width) };
-    let used = 0;
-    for (const key of [...priority.current].reverse()) {
-      if (used && used + widths[key] + 240 > bounds.width) closeRef.current[key](false);
-      else used += widths[key];
-    }
-  }, [ai, runs, comments, bounds.width, aiWidth]);
-
-  return { ...bounds, aiWidth, aiDrawerRef };
+  return { bounds, aiWidth, aiDrawerRef };
 }

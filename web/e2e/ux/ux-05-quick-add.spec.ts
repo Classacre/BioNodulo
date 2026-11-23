@@ -117,8 +117,13 @@ test('a double-click on empty canvas opens Quick Add there; Enter adds the node 
 });
 
 test('Quick Add opened near the right and bottom edges stays inside the canvas and off the minimap', async ({ page }) => {
+  // The minimap is drawn once the canvas has a node.
+  const start = await paneBox(page);
+  await quickAddAt(page, { x: start.x + 160, y: start.y + 140 }, 'string', 'string_primitive');
   for (const size of VIEWPORTS) {
     await page.setViewportSize(size);
+    // The view keeps its centre when the canvas changes size, and a moving view closes Quick Add.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const box = await paneBox(page);
     const minimap = (await page.locator('.react-flow__minimap').boundingBox())!;
     const spots = {
@@ -228,8 +233,10 @@ test('Add node in the canvas menu adds at the click point, and a library row dra
   await page.keyboard.press('Control+2');
   await page.locator('input[placeholder="Search nodes..."]').fill('sleep');
   const row = await libraryResult(page, 'sleep');
-  const drop = { x: Math.round(box.x + box.width * 0.75), y: Math.round(box.y + 360) };
-  await row.dragTo(pane(page), { targetPosition: { x: drop.x - box.x, y: drop.y - box.y } });
+  // The open panel has its own column: the canvas is what is left beside it.
+  const beside = await paneBox(page);
+  const drop = { x: Math.round(beside.x + beside.width * 0.75), y: Math.round(beside.y + 360) };
+  await row.dragTo(pane(page), { targetPosition: { x: drop.x - beside.x, y: drop.y - beside.y } });
   await expect(nodesOf(page, 'sleep')).toHaveCount(1);
   await expectAtPoint(nodesOf(page, 'sleep'), drop);
   await expect(nodesOf(page, 'sleep')).toHaveClass(/selected/);

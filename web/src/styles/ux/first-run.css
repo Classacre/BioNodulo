@@ -2,7 +2,7 @@
    requirement line of the templates gallery and the mouse and touchpad rows
    of the shortcut sheet.
 
-   The layer spans the part of the canvas no docked panel or console covers.
+   The layer spans the part of the canvas no panel lies over.
    Only the card's buttons take pointer events: a double-click, a drag, a
    wheel or a drop anywhere else, the card's own text included, reaches the
    canvas, so "double-click anywhere" holds on the card too. Above the canvas,
@@ -19,9 +19,6 @@
   justify-content: center;
   padding: 24px;
   pointer-events: none;
-}
-.app-shell.console-open .empty-canvas-layer {
-  bottom: var(--console-height, 280px);
 }
 .app-shell.focus-mode .empty-canvas-layer {
   left: 0;

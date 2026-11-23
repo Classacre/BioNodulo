@@ -67,7 +67,7 @@ import { workflowDocuments } from './features/workflow/documents';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import {
-  openAIDrawer,
+  toggleAIDrawer,
   openNodeSearch,
   openPanel,
   setRunsDrawerOpen,
@@ -1557,6 +1557,7 @@ export default function App() {
   // after every commit, so a command always runs this render's handlers.
   const commandServices: CommandServices = {
     runWorkflow: handleRun,
+    runOnCloud: handleRunOnCloud,
     newWorkflow: createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab }),
     closeActiveWorkflow: () => requestCloseTabs([activeWorkflow.id]),
     duplicateActiveWorkflow: () => handleDuplicateTab(activeIndex),
@@ -1574,7 +1575,7 @@ export default function App() {
     openNodeSearch,
     toggleConsole,
     toggleRunsDrawer,
-    openAI: openAIDrawer,
+    toggleAI: toggleAIDrawer,
     toggleFocusMode,
     undo,
     redo,
@@ -1819,7 +1820,6 @@ export default function App() {
         validationErrors: validation.errors,
         queueMode,
         onQueueModeChange: setQueueMode,
-        onRunOnCloud: editorMode ? undefined : handleRunOnCloud,
         dryRunPreview,
         onDryRunPreviewChange: setDryRunPreview,
         onHostFullscreen: mcp?.host.canFullscreen?.() ? () => { void mcp.host.fullscreen?.().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); } : undefined,

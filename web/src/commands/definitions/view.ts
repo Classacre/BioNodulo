@@ -1,8 +1,11 @@
 import { getDefaultStore } from 'jotai';
 import i18n from '../../i18n';
+import { foldStatusIsland } from '../../components/layout/status-island/useIslandMode';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { toast } from '../../state/notifications';
+import { getSetting } from '../../settings/store';
+import { focusAppMenuButton } from '../appMenu';
 import type { Command } from '../registry';
 
 export const VIEW_COMMANDS: Command[] = [
@@ -53,18 +56,21 @@ export const VIEW_COMMANDS: Command[] = [
     id: 'view.toggleMinimap',
     titleKey: 'commandPalette.commands.view.toggleMinimap',
     group: COMMAND_GROUPS.View,
+    checked: () => getSetting('bionodulo.showMinimap'),
     run: ctx => ctx.services.toggleSetting('bionodulo.showMinimap'),
   },
   {
     id: 'view.toggleLinks',
     titleKey: 'commandPalette.commands.view.toggleLinks',
     group: COMMAND_GROUPS.View,
+    checked: () => !getSetting('bionodulo.linksHidden'),
     run: ctx => ctx.services.toggleSetting('bionodulo.linksHidden'),
   },
   {
     id: 'view.toggleSnapGrid',
     titleKey: 'commandPalette.commands.view.toggleSnapGrid',
     group: COMMAND_GROUPS.View,
+    checked: () => getSetting('bionodulo.snapToGrid'),
     run: ctx => ctx.services.toggleSetting('bionodulo.snapToGrid'),
   },
   {
@@ -73,14 +79,29 @@ export const VIEW_COMMANDS: Command[] = [
     id: 'view.toggleLockViewport',
     titleKey: 'commandPalette.commands.view.toggleLockViewport',
     group: COMMAND_GROUPS.View,
+    checked: () => getSetting('bionodulo.viewportLocked'),
     run: ctx => ctx.services.toggleSetting('bionodulo.viewportLocked'),
+  },
+  {
+    // Keyboard access to the application menu, as F10 gives in a desktop
+    // application; Alt on its own does the same (see AppMenu). Bindable only:
+    // from the palette there is nothing to gain.
+    id: 'view.focusMenu',
+    titleKey: 'commandPalette.commands.view.focusMenu',
+    group: COMMAND_GROUPS.View,
+    defaultBinding: 'F10',
+    palette: false,
+    // Focus mode hides the top bar the menu button sits in.
+    when: ctx => !ctx.focusMode,
+    run: () => focusAppMenuButton(),
   },
   {
     // Steps out of the subgraph being edited, one level per press. Bindable,
     // but not a palette row: Escape inside the palette closes the palette.
-    // An open node log sits on top of the canvas without being modal (the
-    // editor's other keys keep working under it), so the same press closes
-    // that log first and leaves the subgraph open.
+    // The status island's full panel and an open node log sit on top of the
+    // canvas without being modal (the editor's other keys keep working under
+    // them), so the same press folds the panel or closes the log first and
+    // leaves the subgraph open.
     id: 'canvas.exitSubgraph',
     titleKey: 'commandPalette.commands.view.exitSubgraph',
     group: COMMAND_GROUPS.View,
@@ -89,6 +110,7 @@ export const VIEW_COMMANDS: Command[] = [
     allowRepeat: false,
     palette: false,
     run: ctx => {
+      if (foldStatusIsland()) return;
       const store = getDefaultStore();
       if (store.get(nodeLogsTargetAtom) !== null) {
         store.set(nodeLogsTargetAtom, null);

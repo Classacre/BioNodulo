@@ -4,12 +4,13 @@ import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import type { MenuItem } from '../ui/Menu';
+import AppMenu from './AppMenu';
 import RunButton from './RunButton';
 import { CommandButton } from '../../commands/CommandButton';
 import { useCommand } from '../../commands/useCommand';
 import { openPanel } from '../../features/layout/layoutActions';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
-import { runsDrawerOpenAtom } from '../../state/layoutAtoms';
+import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
 import { batchCountAtom } from '../../state/runAtoms';
 import { connectionStatusAtom, queuedRunCountAtom, type ConnectionStatus } from '../../state/runs';
 import type { QueueMode } from '../../types';
@@ -27,12 +28,6 @@ export interface TopBarProps {
   onDryRunPreviewChange?: (enabled: boolean) => void;
   resumeCheckpointLabel?: string | null;
   onResumeCheckpointClear?: () => void;
-  /**
-   * Local mode only: submit the current workflow to BioNodulo Cloud instead of
-   * running it on this machine. When the user isn't signed in the handler opens
-   * sign-in. Undefined hides the option.
-   */
-  onRunOnCloud?: () => void;
   onHostFullscreen?: () => void;
   /**
    * When defined, rendered to the right of the validation badge — usually the
@@ -59,18 +54,6 @@ function useCloudAccount() {
   };
 }
 
-function BrandMark() {
-  return (
-    <svg className="mark" viewBox="0 0 64 64" aria-hidden="true">
-      <rect width="64" height="64" rx="18" fill="#111314" />
-      <circle cx="19" cy="22" r="7" fill="#7ee6b4" />
-      <circle cx="45" cy="20" r="7" fill="#d7f36b" />
-      <circle cx="32" cy="44" r="8" fill="#8fb7ff" />
-      <path d="M25 22h13M23 28l6 10M41 27l-6 11" stroke="#f5f1e8" strokeWidth="4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 const QUEUE_MODE_KEYS: Record<QueueMode, string> = {
   manual: 'topbar.queueModeManual',
   change: 'topbar.queueModeChange',
@@ -84,16 +67,23 @@ export const CONNECTION_NOTICE_DELAY_MS = 2000;
  * Whether the top bar should say that run events are not arriving: the
  * socket has been reconnecting, or has given up, for longer than a moment.
  * Before the socket was ever started (the hosted editor never has one) it
- * says nothing.
+ * says nothing, and "reconnecting" is said only of a socket that was
+ * connected before: its first attempt reports the same state, and a backend
+ * that is slow to accept it at start-up has lost nothing yet.
  */
 function useConnectionNotice(): Exclude<ConnectionStatus, 'open'> | null {
   const status = useAtomValue(connectionStatusAtom);
   const started = useRef(false);
+  const connected = useRef(false);
   const [settled, setSettled] = useState<ConnectionStatus | null>(null);
   useEffect(() => {
     if (status !== 'closed') started.current = true;
+    if (status === 'open') connected.current = true;
+    const quiet = status === 'open'
+      || (status === 'closed' && !started.current)
+      || (status === 'reconnecting' && !connected.current);
     const timer = window.setTimeout(() => {
-      setSettled(status === 'open' || (status === 'closed' && !started.current) ? null : status);
+      setSettled(quiet ? null : status);
     }, status === 'open' ? 0 : CONNECTION_NOTICE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [status]);
@@ -141,7 +131,7 @@ export default function TopBar({
   queueMode = 'manual', onQueueModeChange,
   dryRunPreview = false, onDryRunPreviewChange,
   resumeCheckpointLabel = null, onResumeCheckpointClear,
-  onRunOnCloud, collabControls, onHostFullscreen,
+  collabControls, onHostFullscreen,
 }: TopBarProps) {
   // The cloud editor has no local queue: dry-run previews, resume checkpoints
   // and the queue mode are host-only and leave the run menu.
@@ -154,6 +144,7 @@ export default function TopBar({
   const canRun = useCommand('workflow.run').enabled;
   const exportCommand = useCommand('workflow.export');
   const aiCommand = useCommand('ai.open');
+  const aiOpen = useAtomValue(aiDrawerOpenAtom);
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
 
   const clampedCount = Math.max(1, Math.min(99, batchCount));
@@ -227,9 +218,7 @@ export default function TopBar({
 
   const runMenuItems: MenuItem[] = [
     { key: 'selected', commandId: 'workflow.runSelected', icon: 'play' },
-    ...(onRunOnCloud ? [
-      { key: 'cloud', icon: 'server', label: t('topbar.runOnCloud'), disabled: !canRun, onClick: onRunOnCloud },
-    ] satisfies MenuItem[] : []),
+    { key: 'cloud', commandId: 'workflow.runOnCloud', icon: 'server' },
     { key: 'batch-sep', kind: 'separator' },
     { key: 'batch-label', kind: 'label', label: t('topbar.batchCount') },
     {
@@ -273,8 +262,7 @@ export default function TopBar({
   return (
     <header className="topbar">
       <div className="brand">
-        <BrandMark />
-        <strong>BioNodulo</strong>
+        <AppMenu />
         <small>{__APP_VERSION__}</small>
       </div>
 
@@ -346,7 +334,8 @@ export default function TopBar({
           className="btn btn-ai btn-sm"
           onClick={() => { void aiCommand.run(); }}
           title={withShortcut(t('topbar.aiAssistant'), aiCommand.shortcut)}
-          aria-label={withShortcut(t('topbar.openAiAssistant'), aiCommand.shortcut)}
+          aria-label={withShortcut(t('topbar.aiAssistant'), aiCommand.shortcut)}
+          aria-pressed={aiOpen}
         >
           <Icon name="wand" size={14} />
         </button>

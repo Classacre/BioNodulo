@@ -1,14 +1,14 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModalHost, type ModalShell } from '../features/modals/ModalHost';
-import { closeModal, isModalOpen, openModal, setModalOpen } from '../features/modals/modalRegistry';
+import { closeModal, isModalOpen, openModal } from '../features/modals/modalRegistry';
 import { useRestoreVersion } from '../features/modals/useRestoreVersion';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import type { Workflow } from '../types';
 import '../i18n';
 
 // Stand-ins for the modal modules: each records when its code is loaded.
-const loaded = vi.hoisted(() => ({ export: vi.fn(), import: vi.fn(), ai: vi.fn(), bulk: vi.fn() }));
+const loaded = vi.hoisted(() => ({ export: vi.fn(), import: vi.fn(), bulk: vi.fn() }));
 
 vi.mock('../components/modals/ExportModal', async () => {
   loaded.export();
@@ -23,11 +23,6 @@ vi.mock('../components/modals/ImportModal', async () => {
   loaded.import();
   const { createElement } = await import('react');
   return { default: () => createElement('div', { role: 'dialog', 'aria-label': 'Import stub' }) };
-});
-vi.mock('../components/modals/AIWorkflowModal', async () => {
-  loaded.ai();
-  const { createElement } = await import('react');
-  return { default: () => createElement('aside', { 'aria-label': 'AI stub' }) };
 });
 vi.mock('../components/modals/BulkParamModal', async () => {
   loaded.bulk();
@@ -53,8 +48,6 @@ function shell(overrides: Partial<ModalShell> = {}): ModalShell {
   return {
     workflow,
     objectInfo: {},
-    consoleExclusive: false,
-    aiDrawerRef: vi.fn(),
     updateWorkflow: vi.fn(),
     importWorkflow: vi.fn(),
     applyWorkflow: vi.fn(),
@@ -68,7 +61,7 @@ function shell(overrides: Partial<ModalShell> = {}): ModalShell {
 }
 
 afterEach(() => {
-  act(() => { for (const id of ['export', 'import', 'bulkParams', 'ai'] as const) closeModal(id); });
+  act(() => { for (const id of ['export', 'import', 'bulkParams'] as const) closeModal(id); });
   act(() => dismissAllNotifications());
   cleanup();
 });
@@ -79,7 +72,6 @@ describe('modal registry', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(loaded.export).not.toHaveBeenCalled();
     expect(loaded.import).not.toHaveBeenCalled();
-    expect(loaded.ai).not.toHaveBeenCalled();
   });
 
   it('loads a modal the first time it opens, mounts it while open and unmounts it on close', async () => {
@@ -104,21 +96,6 @@ describe('modal registry', () => {
     expect(screen.queryByRole('dialog', { name: 'Export stub' })).not.toBeInTheDocument();
     expect(isModalOpen('export')).toBe(false);
     expect(isModalOpen('import')).toBe(true);
-  });
-
-  it('keeps the AI drawer open beside an exclusive modal', async () => {
-    render(<ModalHost shell={shell()} />);
-    act(() => setModalOpen('ai', wasOpen => !wasOpen));
-    expect(await screen.findByLabelText('AI stub')).toBeInTheDocument();
-
-    act(() => openModal('export'));
-    await screen.findByRole('dialog', { name: 'Export stub' });
-    expect(screen.getByLabelText('AI stub')).toBeInTheDocument();
-
-    act(() => closeModal('export'));
-    expect(screen.getByLabelText('AI stub')).toBeInTheDocument();
-    act(() => setModalOpen('ai', wasOpen => !wasOpen));
-    expect(screen.queryByLabelText('AI stub')).not.toBeInTheDocument();
   });
 
   it('edits the nodes that were selected when the bulk dialog opened, in one update', async () => {

@@ -1,11 +1,9 @@
-import { useState, useRef, useEffect, useMemo, useCallback, useLayoutEffect } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useState, useRef, useEffect, useMemo } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
-import { canvasChromeAtom, consoleElementAtom } from '../../state/layoutAtoms';
 import { logIndexAtom, logSeqAtom } from '../../state/logs';
 import { useRuns } from '../../state/runs';
-import { consoleChromeFits } from '../../utils/panelLayout';
 import ConsoleLogTree, { useLogTreeState } from './console/ConsoleLogTree';
 import ConsolePreviewGrid, { derivePreviews } from './console/ConsolePreviewGrid';
 import ConsoleReportPanel from './console/ConsoleReportPanel';
@@ -33,11 +31,6 @@ function storedHeight(): number {
 type ConsoleTab = 'logs' | 'previews' | 'report';
 
 interface BottomConsoleProps {
-  statusSlotRef?: (element: HTMLDivElement | null) => void;
-  /** Height of the editor area, which the console and the canvas controls share. */
-  canvasHeight?: number;
-  /** Called when the canvas controls start or stop fitting above the console. */
-  onChromeFitsChange?: (fits: boolean) => void;
   onClose: () => void;
   onClearLogs?: () => void;
   /**
@@ -60,9 +53,6 @@ export default function BottomConsole({
   onClearLogs,
   nodeIdToName,
   editorMode = false,
-  statusSlotRef,
-  canvasHeight = Number.POSITIVE_INFINITY,
-  onChromeFitsChange,
 }: BottomConsoleProps) {
   const { t } = useTranslation();
   const logIndex = useAtomValue(logIndexAtom);
@@ -77,79 +67,6 @@ export default function BottomConsole({
   // The user can drag the top edge (or use the arrow keys on it) to resize.
   const [consoleHeight, setConsoleHeight] = useState<number>(storedHeight);
   const consoleRef = useRef<HTMLDivElement>(null);
-
-  // Panels the console hides hand their focus to it.
-  const setConsoleElement = useSetAtom(consoleElementAtom);
-  useLayoutEffect(() => {
-    const element = consoleRef.current;
-    setConsoleElement(element);
-    return () => setConsoleElement(current => (current === element ? null : current));
-  }, [setConsoleElement]);
-
-  // The measured height goes to --console-height on the shell, which keeps the
-  // canvas controls above the console, without a render of the shell. Only a
-  // change of "do the controls still fit" is reported up. The controls are the
-  // ones the canvas has registered, which change while the console is open
-  // (the minimap switched on or off).
-  const chromeElements = useAtomValue(canvasChromeAtom);
-  const chromeRef = useRef(chromeElements);
-  const observerRef = useRef<ResizeObserver | null>(null);
-  const measureRef = useRef<() => void>(() => undefined);
-  const canvasHeightRef = useRef(canvasHeight);
-  const onChromeFitsRef = useRef(onChromeFitsChange);
-  const measured = useRef({ console: 0, chrome: 0 });
-  const reportedFits = useRef<boolean | null>(null);
-  const reportFits = useCallback(() => {
-    const report = onChromeFitsRef.current;
-    if (!report) return;
-    const fits = consoleChromeFits(canvasHeightRef.current, measured.current.console, measured.current.chrome);
-    if (fits === reportedFits.current) return;
-    reportedFits.current = fits;
-    report(fits);
-  }, []);
-  useLayoutEffect(() => {
-    const element = consoleRef.current;
-    if (!element) return;
-    const shell = element.closest<HTMLElement>('.app-shell');
-    const measure = () => {
-      const height = element.getBoundingClientRect().height;
-      if (Number.isFinite(height)) {
-        measured.current.console = Math.max(0, height);
-        shell?.style.setProperty('--console-height', `${measured.current.console}px`);
-      }
-      const heights = chromeRef.current.map(item => item.getBoundingClientRect().height).filter(Number.isFinite);
-      measured.current.chrome = Math.max(0, ...heights);
-      reportFits();
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    chromeRef.current.forEach(item => observer.observe(item));
-    observerRef.current = observer;
-    measureRef.current = measure;
-    return () => {
-      observer.disconnect();
-      observerRef.current = null;
-      measureRef.current = () => undefined;
-      shell?.style.setProperty('--console-height', '0px');
-      reportedFits.current = null;
-      onChromeFitsRef.current?.(true);
-    };
-  }, [reportFits]);
-  useLayoutEffect(() => {
-    const previous = chromeRef.current;
-    if (previous === chromeElements) return;
-    const observer = observerRef.current;
-    previous.filter(item => !chromeElements.includes(item)).forEach(item => observer?.unobserve(item));
-    chromeElements.filter(item => !previous.includes(item)).forEach(item => observer?.observe(item));
-    chromeRef.current = chromeElements;
-    measureRef.current();
-  }, [chromeElements]);
-  useLayoutEffect(() => {
-    onChromeFitsRef.current = onChromeFitsChange;
-    canvasHeightRef.current = canvasHeight;
-    reportFits();
-  }, [canvasHeight, onChromeFitsChange, reportFits]);
 
   // A drag moves the element directly and commits the height when it ends,
   // so pointer moves render nothing.
@@ -294,7 +211,6 @@ export default function BottomConsole({
           <Icon name="close" size={14} />
         </button>
       </div>
-      <div className="console-status-slot" ref={statusSlotRef} />
       <div className="console-body" ref={logsBodyRef} onScroll={handleScroll}>
         {tab === 'logs' && (
           <ConsoleLogTree
