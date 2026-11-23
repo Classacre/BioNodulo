@@ -109,6 +109,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   // Per conflicted tab, the creation key of its copy and the content it is for,
   // so asking again for the same copy resolves to the row already created.
   const copyRequests = useRef(new Map<string, { key: string; requestId: string }>());
+  const copying = useRef(new Set<string>());
 
   const [host] = useState<CloudSaveHost>(() => ({
     documents: workflowDocuments,
@@ -477,12 +478,14 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   const saveAsCopy = useCallback(async (id: string) => {
     const context = queue.writeContext;
     const wf = current.current.find(item => item.id === id);
-    if (!queue.alive() || !context || !wf) return;
+    // A second press while the copy is being made must not open it twice.
+    if (!queue.alive() || !context || !wf || copying.current.has(id)) return;
     const key = workflowSaveKey(wf);
     const pending = copyRequests.current.get(id);
     const requestId = pending?.key === key ? pending.requestId : createRequestId();
     copyRequests.current.set(id, { key, requestId });
     const name = i18n.t('cloudSave.copyName', { name: wf.name || i18n.t('common.untitled') });
+    copying.current.add(id);
     try {
       const copy = await createCloudWorkflow(name, { clientRequestId: requestId, workflow: { ...wf, name }, ...context });
       if (!queue.alive()) return;
@@ -493,6 +496,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       if (!queue.alive()) return;
       logError('cloud.workflows.copy', error);
       toast.error(i18n.t('cloudSave.copyFailedTitle'), { message: i18n.t('cloudSave.copyFailedMessage') });
+    } finally {
+      copying.current.delete(id);
     }
   }, [queue, current, addCloudWorkflow, loadLatest]);
 

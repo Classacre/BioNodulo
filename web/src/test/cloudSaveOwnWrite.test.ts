@@ -20,7 +20,10 @@ import {
 import { CloudSaveQueue, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
 import { WorkflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';
+import { useMcpRevisionPoller } from '../features/workflow/useMcpRevisionPoller';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
+import type { WorkbenchHost } from '../mcp/host';
+import { installMcpRuntime, McpCloudRuntime } from '../mcp/runtime';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { dismissAllNotifications, dismissNotification, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';
@@ -417,6 +420,23 @@ describe('a run does not write a workflow that has no unsaved change', () => {
     expect(site.runs.at(-1)).toEqual({ status: 200, expected: site.revision() });
   });
 
+  it('leaves the refusal standing, without a conflict, when the tab itself saved something else meanwhile', async () => {
+    const { queue, documents, run } = editor();
+    queue.trackServerRow(loaded, START);
+    // The run is on its way when an edit made after pressing Run is saved.
+    const submit = website.submitCloudRun.getMockImplementation()!;
+    website.submitCloudRun.mockImplementationOnce(async (...args: Parameters<typeof submit>) => {
+      await queue.saveNow({ ...loaded, name: 'Edited after pressing Run' });
+      return submit(...args);
+    });
+
+    await expect(run(loaded)).rejects.toThrow('Workflow changed after run review.');
+    expect(site.runs).toEqual([{ status: 409, expected: START }]);
+    expect(site.row().name).toBe('Edited after pressing Run');
+    expect(documents.isConflicted('wf')).toBe(false);
+    expect(queue.getStates()).toEqual({});
+  });
+
   it('does not run from a tab in conflict', async () => {
     const { queue, run } = editor();
     queue.trackServerRow(loaded, START);
@@ -562,6 +582,85 @@ describe('a save while the workflow is shared live', () => {
   });
 });
 
+describe('a newer revision seen by the poll inside an MCP host', () => {
+  const loaded = workflow('wf', 'Loaded');
+  let site: ReturnType<typeof fakeWebsite>;
+  let runtime: McpCloudRuntime;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.resetAllMocks();
+    site = fakeWebsite(loaded);
+    const host: WorkbenchHost = {
+      connect: async () => undefined, onOpen: () => () => undefined, message: async () => undefined,
+      context: async () => undefined, openLink: async () => undefined,
+      tool: (async (name: string) => {
+        if (name !== 'get_workflow') throw new Error(`Unexpected tool ${name}`);
+        return structuredClone(site.row());
+      }) as WorkbenchHost['tool'],
+    };
+    runtime = new McpCloudRuntime(host);
+    runtime.teamId = 'team-a';
+    runtime.acceptRevision('wf', START);
+    installMcpRuntime(runtime);
+  });
+  afterEach(() => {
+    installMcpRuntime(undefined);
+    vi.useRealTimers();
+  });
+
+  function polled(queue: CloudSaveQueue, open: OpenWorkflow) {
+    const adopt = vi.fn();
+    const hook = renderHook(() => useMcpRevisionPoller({
+      activeId: 'wf', enabled: true, queue, current: { current: [open] }, adopt,
+    }));
+    return { adopt, stop: hook.unmount };
+  }
+
+  it('is not a conflict when the row holds the tab\'s own save whose answer was lost', async () => {
+    const { queue, documents } = editor();
+    queue.trackServerRow(loaded, START);
+    site.loseNextAnswer();
+    const edited = { ...loaded, name: 'Edit 1' };
+    queue.sync([edited], true);
+    await settle(1200);
+    expect(queue.getStates().wf).toEqual({ key: workflowSaveKey(edited), phase: 'error' });
+    const lostRevision = site.revision();
+
+    const { adopt, stop } = polled(queue, edited);
+    await settle(8000);
+    expect(documents.isConflicted('wf')).toBe(false);
+    expect(adopt).not.toHaveBeenCalled();
+    // The tab and the host bridge go on from the revision the lost save produced.
+    expect(documents.updatedAt('wf')).toBe(lostRevision);
+    expect(runtime.revisions.get('wf')).toBe(lostRevision);
+
+    queue.retry(edited);
+    await settle();
+    expect(site.puts.at(-1)).toEqual({ status: 200, name: 'Edit 1', expected: lostRevision });
+    expect(queue.getStates()).toEqual({});
+    stop();
+  });
+
+  it('is a conflict when the row holds what someone else saved', async () => {
+    const { queue, documents } = editor();
+    queue.trackServerRow(loaded, START);
+    site.setUnreachable(true);
+    const mine = { ...loaded, name: 'Mine' };
+    queue.sync([mine], true);
+    await settle(1200);
+    site.saveElsewhere({ ...loaded, name: 'Theirs' });
+
+    const { adopt, stop } = polled(queue, mine);
+    await settle(8000);
+    expect(documents.isConflicted('wf')).toBe(true);
+    expect(queue.getStates().wf).toEqual({ key: workflowSaveKey(mine), phase: 'error', conflict: true });
+    expect(adopt).not.toHaveBeenCalled();
+    expect(documents.updatedAt('wf')).toBe(START);
+    stop();
+  });
+});
+
 describe('a tab that returns to the content of a save on its way', () => {
   const loaded = workflow('wf', 'Loaded');
 
@@ -675,6 +774,19 @@ describe('the ways out of a conflict, in the editor', () => {
     // Both tabs save from here on.
     act(() => result.current.updateWorkflow(0, { name: 'Ours' }));
     await waitFor(() => expect(site.row().name).toBe('Ours'), { timeout: 4000 });
+  }, 15000);
+
+  it('opens one copy when the action is pressed twice', async () => {
+    const { result } = await inConflict();
+    const action = notice('wf')!.actions.find(candidate => candidate.label === 'Save mine as a copy')!;
+    await act(async () => {
+      action.onClick('cloud-save-wf');
+      action.onClick('cloud-save-wf');
+    });
+    await waitFor(() => expect(result.current.workflows[0].name).toBe('Theirs'));
+    expect(result.current.workflows.map(wf => wf.id)).toEqual(['wf', 'copy-1']);
+    expect(site.created()).toHaveLength(1);
+    expect(website.createCloudWorkflow).toHaveBeenCalledTimes(1);
   }, 15000);
 
   it('makes one copy when the copy was created but the latest revision could not be loaded, and the user asks again', async () => {

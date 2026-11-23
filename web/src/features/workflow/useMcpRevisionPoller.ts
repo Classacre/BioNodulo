@@ -11,7 +11,9 @@ const POLL_INTERVAL_MS = 8_000;
  * Inside an MCP host the conversation edits the same saved workflow as this
  * editor. The open tab's row is polled for a newer revision: a tab without
  * unsaved changes takes it over, and a tab with them keeps them and is marked
- * as in conflict, so neither side overwrites the other unseen.
+ * as in conflict, so neither side overwrites the other unseen. A newer
+ * revision that holds the tab's own save (its answer was lost, or is still on
+ * its way) is not a conflict.
  */
 export function useMcpRevisionPoller({ activeId, enabled, queue, current, adopt }: {
   activeId: string | undefined;
@@ -38,11 +40,11 @@ export function useMcpRevisionPoller({ activeId, enabled, queue, current, adopt 
           || row.updatedAt === baseline || Date.parse(row.updatedAt || '') < Date.parse(baseline)) return;
         const open = current.current.find(wf => wf.id === id);
         if (!open) return;
+        if (!row.updatedAt || row.id !== id) throw new Error('Invalid cloud workflow revision');
         if (queue.isDirty(open)) {
-          queue.markConflict(open);
+          queue.meetNewerRow(open, rowToWorkflow(row), row.updatedAt);
           return;
         }
-        if (!row.updatedAt || row.id !== id) throw new Error('Invalid cloud workflow revision');
         runtime.acceptRevision(id, row.updatedAt);
         adopt(normalizeWorkflow(rowToWorkflow(row)), row.updatedAt);
       } catch (error) {

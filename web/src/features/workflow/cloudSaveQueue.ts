@@ -549,9 +549,7 @@ export class CloudSaveQueue {
       this.confirm(id, key, revision);
       return 'stored';
     }
-    const savedKey = this.documents.savedKey(id);
-    const own = this.sent.get(id)?.has(held) || (savedKey !== undefined && storedContentId(savedKey) === held);
-    if (!own && !this.documents.isRoomFed(id)) {
+    if (!this.isOwnContent(id, held) && !this.documents.isRoomFed(id)) {
       this.documents.setConflicted(id);
       return 'failed';
     }
@@ -560,23 +558,45 @@ export class CloudSaveQueue {
     return 'resend';
   }
 
+  /** Whether a row holding this content holds what the tab last saved, or a write of the tab whose outcome is not known. */
+  private isOwnContent(id: string, held: string): boolean {
+    const savedKey = this.documents.savedKey(id);
+    return Boolean(this.sent.get(id)?.has(held)) || (savedKey !== undefined && storedContentId(savedKey) === held);
+  }
+
+  /**
+   * A newer revision of the row was seen while the tab holds unsaved changes.
+   * The tab goes on from that revision if the row holds what the tab saved or
+   * sent itself; anything else there is a conflict.
+   */
+  meetNewerRow(wf: OpenWorkflow, row: Workflow, revision: string): void {
+    if (!this.documents.isConflicted(wf.id) && this.isOwnContent(wf.id, storedContentId(workflowSaveKey(row)))) {
+      this.rebase(wf.id, revision);
+      return;
+    }
+    this.markConflict(wf);
+  }
+
   /**
    * A run was refused because the row is not at the revision the tab is based
    * on. Resolves to the row's revision if the row still holds this content, or
    * a save from the tab's live room, so the run can be submitted against it.
-   * Otherwise the tab is in conflict and the run is not started.
+   * Resolves to null when the tab itself has saved something else since: the
+   * refusal stands, and nothing is wrong with the tab. Otherwise the tab is in
+   * conflict and the run is not started.
    */
-  async revisionForRun(wf: OpenWorkflow): Promise<string> {
+  async revisionForRun(wf: OpenWorkflow): Promise<string | null> {
     const id = wf.id;
     const key = workflowSaveKey(wf);
     const row = await getCloudWorkflow(id);
+    if (!this.alive() || this.documents.savedKey(id) !== key) return null;
     const revision = cloudWorkflowRevision(row);
-    if (this.alive() && revision && !this.documents.isConflicted(id) && this.documents.savedKey(id) === key
+    if (revision && !this.documents.isConflicted(id)
       && (storedContentId(workflowSaveKey(row)) === storedContentId(key) || this.documents.isRoomFed(id))) {
       this.rebase(id, revision);
       return revision;
     }
-    if (this.alive()) this.markConflict(wf);
+    this.markConflict(wf);
     throw new Error(i18n.t('cloudSave.runStaleMessage'));
   }
 
