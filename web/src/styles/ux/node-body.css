@@ -114,8 +114,6 @@
   white-space: nowrap;
   color: var(--muted);
   font-size: 12px;
-  direction: rtl;
-  text-align: left;
 }
 .file-picker-filter {
   flex: 0 1 170px;
