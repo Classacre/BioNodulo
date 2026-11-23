@@ -287,7 +287,7 @@ describe('parameters in layers', () => {
     const more = screen.getByRole('button', { name: 'canvas.params.more:14' });
     expect(more).toHaveAttribute('aria-expanded', 'true');
     // The row sits between the shown fields and the opened ones.
-    expect(more.closest('.bio-widget-wrap')!.previousElementSibling).toHaveAttribute('data-widget', 'string');
+    expect(more.closest('.bio-params-toggle-row')!.previousElementSibling).toHaveAttribute('data-widget', 'string');
     fireEvent.click(more);
     expect(actions.setParamsExpanded).toHaveBeenCalledWith('n', undefined);
   });

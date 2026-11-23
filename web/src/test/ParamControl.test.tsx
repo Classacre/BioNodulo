@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import ParamControl, { type ParamControlVariant } from '../components/canvas/ParamControl';
 import { setLanguage } from '../i18n';
@@ -98,6 +99,24 @@ describe('a number field', () => {
     expect(field).not.toHaveFocus();
     expect(field).not.toHaveAttribute('aria-invalid');
     expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('keeps a value committed with Enter when Escape follows in the same field', () => {
+    // The only field of a node: Enter commits and the focus stays where it is.
+    function Node() {
+      const [value, setValue] = useState<unknown>(3);
+      return <div className="bio-node-widgets">
+        <ParamControl variant="node" pKey="value" spec={{ type: 'INT', default: 0 }} value={value} optional={false} onCommit={setValue} />
+      </div>;
+    }
+    render(<Node />);
+    const field = screen.getByLabelText('Value');
+    type(field, '12');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: '13' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(field).toHaveValue('12');
   });
 
   it('keeps the properties dialog open while its text is not a number', () => {

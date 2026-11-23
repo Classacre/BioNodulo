@@ -146,7 +146,7 @@ function NodeWidgetsComponent({ nodeId, meta, params, linked, layers, expanded }
     );
   };
   const toggle = (id: Layer, open: boolean, text: string, next: ParamsExpanded | undefined) => (
-    <div className="bio-widget-wrap bio-params-toggle-row" key={`toggle-${id}`}>
+    <div className="bio-params-toggle-row" key={`toggle-${id}`}>
       <button type="button" className="bio-params-toggle nodrag nopan" aria-expanded={open}
         onClick={() => actions.setParamsExpanded(nodeId, next)}>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />

@@ -51,8 +51,9 @@
 .bio-widget-wrap > .bio-widget-block + .bio-field-error { margin-left: 0; }
 .bio-props-field + .bio-field-error { margin-top: -2px; font-size: 12px; }
 
-/* "N more" and "Advanced": a quiet row that opens the hidden parameters in place. */
-.bio-params-toggle-row { display: flex; align-items: center; min-height: 24px; }
+/* "N more" and "Advanced": a quiet row that opens the hidden parameters in
+   place, after the gutter of the parameter rows. */
+.bio-params-toggle-row { display: flex; align-items: center; min-height: 24px; padding-left: 14px; }
 .bio-params-toggle {
   display: inline-flex;
   align-items: center;

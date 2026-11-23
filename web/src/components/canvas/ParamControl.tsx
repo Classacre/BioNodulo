@@ -119,10 +119,14 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   const leavingWithoutCommit = useRef(false);
   // Resync when the param changes from outside (undo/redo, collab, reset).
   useEffect(() => {
-    setLocal(isNumberField ? numberText(external) : external);
+    const next = isNumberField ? numberText(external) : external;
+    setLocal(next);
     setError(null);
     checkedField.current?.setCustomValidity('');
     edited.current = false;
+    // A field that keeps the focus through a commit (Enter in a node's only
+    // field) holds the committed value from then on.
+    if (onFocusState.current) onFocusState.current = { local: next, edited: false, error: null };
   }, [external, value, isNumberField]);
   const change = (next: unknown) => { setLocal(next); edited.current = true; };
   const commit = (next: unknown) => {
