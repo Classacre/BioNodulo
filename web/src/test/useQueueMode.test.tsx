@@ -1,15 +1,17 @@
 import { renderHook, act } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getDefaultStore } from 'jotai';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ownRunIdsAtom, setOwnRunStorage } from '../features/runs/runOwnership';
 import { useQueueMode, type UseQueueModeArgs } from '../hooks/workflow/useQueueMode';
 import type { RunRecord, WorkflowNode } from '../types';
 
+const store = getDefaultStore();
 const node = { id: 'one', type: 'input_file' } as WorkflowNode;
-const completed = { run_id: 'run-one', status: 'completed' } as RunRecord;
-const running = { run_id: 'run-one', status: 'running' } as RunRecord;
+/** run-one is a run this person started for workflow A. */
+const completed = { run_id: 'run-one', status: 'completed', workflow_id: 'wf-a' } as RunRecord;
+const running = { run_id: 'run-one', status: 'running', workflow_id: 'wf-a' } as RunRecord;
 
-/** run-one was submitted by this editor for workflow A. */
-const ownRuns = new Map([['run-one', 'wf-a']]);
-const submittedWorkflowOf = (runId: string) => ownRuns.get(runId);
+const own = (...runIds: string[]) => store.set(ownRunIdsAtom, new Set([...store.get(ownRunIdsAtom), ...runIds]));
 
 type Props = Partial<UseQueueModeArgs>;
 
@@ -17,12 +19,18 @@ function renderQueueMode(initialProps: Props) {
   const triggerRun = vi.fn();
   const view = renderHook((props: Props) => useQueueMode({
     dirty: false, submitting: false, activeNodes: [node], latestRun: undefined,
-    activeWorkflowId: 'wf-a', submittedWorkflowOf, triggerRun, ...props,
+    activeWorkflowId: 'wf-a', triggerRun, ...props,
   }), { initialProps });
   return { ...view, triggerRun };
 }
 
-afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
+beforeEach(() => { own('run-one'); });
+afterEach(() => {
+  vi.useRealTimers();
+  setOwnRunStorage(null);
+  store.set(ownRunIdsAtom, new Set<string>());
+  localStorage.clear();
+});
 
 describe('cloud editor queue mode', () => {
   it('does not automatically submit a change-mode run when disabled', () => {
@@ -47,13 +55,12 @@ describe('cloud editor queue mode', () => {
     act(() => { vi.advanceTimersByTime(2000); });
     expect(triggerRun).not.toHaveBeenCalled();
     // Enabled later, it repeats the next run of its own that completes.
-    rerender({ enabled: true, latestRun: { run_id: 'run-two', status: 'running' } as RunRecord });
+    rerender({ enabled: true, latestRun: { run_id: 'run-two', status: 'running', workflow_id: 'wf-a' } as RunRecord });
     expect(result.current.queueMode).toBe('instant');
-    ownRuns.set('run-two', 'wf-a');
-    rerender({ enabled: true, latestRun: { run_id: 'run-two', status: 'completed' } as RunRecord });
+    own('run-two');
+    rerender({ enabled: true, latestRun: { run_id: 'run-two', status: 'completed', workflow_id: 'wf-a' } as RunRecord });
     act(() => { vi.advanceTimersByTime(500); });
     expect(triggerRun).toHaveBeenCalledTimes(1);
-    ownRuns.delete('run-two');
   });
 });
 
@@ -100,8 +107,8 @@ describe('instant queue mode', () => {
     expect(triggerRun).not.toHaveBeenCalled();
   });
 
-  it('does not run when another client\'s run completes', () => {
-    const foreign = { run_id: 'run-other-client', status: 'running' } as RunRecord;
+  it('does not run when another client\'s run of the open workflow completes', () => {
+    const foreign = { run_id: 'run-other-client', status: 'running', workflow_id: 'wf-a' } as RunRecord;
     const { rerender, triggerRun } = instant({ latestRun: foreign });
     rerender({ latestRun: { ...foreign, status: 'completed' } as RunRecord });
     act(() => { vi.advanceTimersByTime(500); });
@@ -128,10 +135,29 @@ describe('instant queue mode', () => {
     // The run completes before its submission returned and registered it.
     rerender({ latestRun: quick, submitting: true });
     act(() => { vi.advanceTimersByTime(500); });
-    ownRuns.set('run-quick', 'wf-a');
-    rerender({ latestRun: quick, submitting: false });
+    own('run-quick');
+    rerender({ latestRun: { ...quick, workflow_id: 'wf-a' }, submitting: false });
     act(() => { vi.advanceTimersByTime(500); });
     expect(triggerRun).toHaveBeenCalledTimes(1);
-    ownRuns.delete('run-quick');
+  });
+
+  it('repeats a run this person started before the page was reloaded', () => {
+    store.set(ownRunIdsAtom, new Set<string>());
+    // The ids of going runs are kept per account and team across reloads.
+    localStorage.setItem('bionodulo.runs.own.v1.test-team', JSON.stringify(['run-before-reload']));
+    setOwnRunStorage('.test-team');
+    const before = { run_id: 'run-before-reload', status: 'running', workflow_id: 'wf-a' } as RunRecord;
+    const { rerender, triggerRun } = instant({ latestRun: before });
+    rerender({ latestRun: { ...before, status: 'completed' } as RunRecord });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(triggerRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not run for its own run when the run names no workflow', () => {
+    const unnamed = { run_id: 'run-one', status: 'running' } as RunRecord;
+    const { rerender, triggerRun } = instant({ latestRun: unnamed });
+    rerender({ latestRun: { ...unnamed, status: 'completed' } as RunRecord });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(triggerRun).not.toHaveBeenCalled();
   });
 });

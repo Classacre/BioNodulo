@@ -179,8 +179,11 @@ def test_add_note_rejects_empty_text_and_honors_position() -> None:
 
 def test_save_as_template_writes_loadable_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tools_module, "TEMPLATES_DIR", tmp_path)
-    ctx = _pipeline_ctx()
-    execute_tool("add_note", {"text": "pipeline notes"}, ctx)
+    drafted = _pipeline_ctx()
+    execute_tool("add_note", {"text": "pipeline notes"}, drafted)
+    # A template is saved from the applied workflow: the user applied the
+    # drafted pipeline, and the next request brings it.
+    ctx = ToolContext(workflow=drafted.workflow, workflow_id="wf-compose", registry=_Registry())
 
     result = execute_tool(
         "save_as_template",

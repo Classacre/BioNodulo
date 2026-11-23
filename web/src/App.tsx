@@ -2,16 +2,14 @@ import { runDoiFlow, type DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
 import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import EditorShell from './components/layout/EditorShell';
 import ErrorBoundary from './components/layout/ErrorBoundary';
 import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/WorkflowCanvas';
 
 import { useConfirmTemplateReplace } from './components/panels/templateReplace';
-import { cloudLogStorageKey, useCloudScopeReset } from './hooks/cloud/useCloudLogStorage';
-import { cloudNodeOutputsAtom } from './state/cloudPreview';
-import { deriveCloudNodeOutputs, latestCloudRunForWorkflow, parseCloudPreviewGraph } from './utils/cloudPreview';
+import { cloudLogStorageKey } from './hooks/cloud/useCloudLogStorage';
 
 // Cloud editor live collaboration (Yjs over the Cloudflare Durable-Objects
 // Worker). When set, collab "rooms" are implicit (team + workflow) — there is no
@@ -19,13 +17,6 @@ import { deriveCloudNodeOutputs, latestCloudRunForWorkflow, parseCloudPreviewGra
 const CLOUD_COLLAB = !getMcpRuntime() && (import.meta.env.VITE_COLLAB_PROVIDER || '').trim() === 'durable-objects';
 
 import type { SampleSheetRun } from './components/modals/BatchSampleSheetModal';
-import { collectLocalInputArtifacts, baseName } from './utils/workflowFiles';
-import {
-  localDirectorySize,
-  localFileSize,
-  uploadWorkspaceDirectoryToCloud,
-  uploadWorkspaceFileToCloud,
-} from './api/cloudFiles';
 import { confirmDialog, promptDialog, toast } from './components/ui';
 import { setCommandContext, type CommandDialog, type CommandServices } from './commands/context';
 import { installAppCommands } from './commands/definitions';
@@ -50,21 +41,11 @@ import { resolveBrowserStorageScope } from './utils/browserStorageScope';
 import { renderRecentThumbnail } from './utils/workflowThumbnail';
 import { duplicateWorkflow } from './utils/duplicateWorkflow';
 import { readWorkflowFromHash, clearShareHash } from './utils/workflowShare';
-import { redactSecrets } from './utils/redaction';
-import {
-  CLOUD_CREDITS_POLL_HIDDEN_MS,
-  CLOUD_CREDITS_POLL_VISIBLE_MS,
-  startVisibilityAwarePolling,
-} from './utils/pollingPolicy';
 import { makeConsoleActionCopy } from './utils/consoleActionCopy';
 import { makeAppFileActionCopy } from './utils/appFileActionCopy';
-import { promptWorkflowRunParameters } from './utils/workflowParameters';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
-import { createCloudRunPoller } from './features/runs/pollCloudRun';
-import { revealRunsOnStart } from './features/runs/runProgress';
-import { lostSubmissionRun, rememberOwnRun, useOwnRunStorage } from './features/runs/runOwnership';
+import { useOwnRunStorage } from './features/runs/runOwnership';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
-import { oneSubmissionAtATime } from './features/runs/oneSubmissionAtATime';
 import {
   createCancelRunHandler,
   createClearHistoryHandler,
@@ -73,8 +54,11 @@ import {
   createLoadRunWorkflowHandler,
   createMoveRunHandler,
   createRetryRunHandler,
-  runRecordsFromQueueAndHistory,
 } from './features/runs/runActions';
+import { submitWorkflowRun, type RunSubmissionHost } from './features/runs/runSubmission';
+import { useRunQueueBootstrap } from './features/runs/useRunQueueBootstrap';
+import { useCloudCredits } from './features/cloudRuns/useCloudCredits';
+import { useCloudRunMonitor } from './features/cloudRuns/useCloudRunMonitor';
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
 import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasInput/createNode';
 import { NODE_DRAG_TYPE } from './features/canvasInput/nodeDrag';
@@ -98,11 +82,9 @@ import type { PanelHostContext } from './features/panels/panelRegistry';
 import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
-import { appendHistoryLogs, appendLog, setLogs } from './state/logs';
-import { canvasRunScopeAtom, getRuns, latestRunAtom, subscribeRuns } from './state/runs';
-import { dryRunSummary, runFeedback, type DryRunSummary } from './features/runFeedback/runFeedback';
-import { workflowParamsHashes } from './features/runFeedback/runResults';
-import { maybeSuggestCloud } from './utils/cloudSuggestion';
+import { setLogs } from './state/logs';
+import { addRun, canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
+import { runFeedback } from './features/runFeedback/runFeedback';
 import { logTelemetry } from './state/telemetry';
 import {
   buildCollabRoomUrl,
@@ -129,53 +111,26 @@ import { setCollabRemoteBase } from './collab/remoteBase';
 import { resolveTunnelBase } from './collab/tunnelBase';
 import { valuesFromUnknownRecord } from './utils';
 import { apiGet, apiPost, ApiError } from './api/client';
-import { getCloudRun, getCloudCredits, type CloudRunInputs } from './api/website';
-import { createCloudWorkflow, listCloudRunSummaries, CloudRunSubmissionError, type CloudRunSummary } from './api/website';
-import {
-  mapCloudRunStatus,
-  isTerminalCloudStatus,
-  deriveCloudNodeStatuses,
-  buildCloudNodeStatuses,
-  cloudRunWorkflowKey,
-} from './utils/cloudRunStatus';
+import { createCloudWorkflow, getCloudRun } from './api/website';
+import { mapCloudRunStatus, deriveCloudNodeStatuses, buildCloudNodeStatuses } from './utils/cloudRunStatus';
 import InviteDialog from './collab/InviteDialog';
 import { safeValidateHostStatus } from './api/validators';
-import { getLocalTemplateWorkflow, isCuratedTemplateInputArtifact } from './localTemplates';
-import {
-  computeSpecAtom,
-  authUserAtom,
-  cloudConfigAtom,
-  cloudAccountAtom,
-} from './state/appAtoms';
-import { specToRunBody } from './utils/computeSpec';
+import { getLocalTemplateWorkflow } from './localTemplates';
+import { authUserAtom, cloudConfigAtom, cloudAccountAtom } from './state/appAtoms';
 import { showShareDialogAtom, showInviteDialogAtom } from './state/uiAtoms';
 import { focusModeAtom } from './state/layoutAtoms';
-import {
-  batchCountAtom,
-  hostStatusAtom,
-  runSubmittingAtom,
-} from './state/runAtoms';
+import { batchCountAtom, hostStatusAtom, runSubmittingAtom } from './state/runAtoms';
 import { openModal } from './features/modals/modalRegistry';
 import { landingViewport } from './features/templates/templateLanding';
 import { useTemplateDeepLink } from './features/templates/templateDeepLink';
 import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/host';
-import { listCloudFiles } from './api/website';
-import type { Workflow, WorkflowNode, TemplateInfo, LogEntry, HostStatus, RunRecord } from './types';
+import type { Workflow, WorkflowNode, TemplateInfo, HostStatus } from './types';
 import type { Comment, LivePresenceUser } from './collab';
 
 function workflowNameSignature(workflows: Workflow[]): string {
   return JSON.stringify(workflows.map(workflow => [workflow.id ?? '', workflow.name || 'Untitled']));
-}
-
-function workflowExecutionPlan(workflow: Workflow, targetNodes?: string[]): string[] {
-  const executable = workflow.nodes
-    .filter(node => node.type !== 'note' && node.type !== 'reroute')
-    .map(node => node.id);
-  if (!targetNodes || targetNodes.length === 0) return executable;
-  const targets = new Set(targetNodes);
-  return executable.filter(nodeId => targets.has(nodeId));
 }
 
 function nodeTypeSignature(nodes: WorkflowNode[]): string {
@@ -250,7 +205,7 @@ export default function App() {
     setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
     openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow,
     cloudSaveStates,
-    validate, resolve, clearResolveReport, submitRun, addRun, updateRun, setRuns,
+    validate, resolve, clearResolveReport, submitRun,
     cloudRestored, cloudLoadError,
   } = useWorkflow();
   // Theme is fully owned by the palette system (usePaletteTheme + state/palettes),
@@ -374,8 +329,6 @@ export default function App() {
   const [pendingCollabAction, setPendingCollabAction] = useState<
     { type: 'create' } | { type: 'join'; target: CollabLinkTarget } | null
   >(null);
-  // Selected cloud compute spec (Compute panel) sent with the next cloud run.
-  const computeSpec = useAtomValue(computeSpecAtom);
   // Cloud-launch config (auto-login + account snapshot). No-op in local mode.
   const { cloudConfig, cloudMode, editorMode, syncClerkIdentity } = useCloudConfig();
   const setCloudRuntimeConfig = useSetAtom(cloudConfigAtom);
@@ -416,7 +369,6 @@ export default function App() {
   const setAuthUser = useSetAtom(authUserAtom);
   const setShowShareDialog = useSetAtom(showShareDialogAtom);
   const setShowInviteDialog = useSetAtom(showInviteDialogAtom);
-  const setCloudNodeOutputs = useSetAtom(cloudNodeOutputsAtom);
   const resetCollabOnStartupRef = useRef(false);
 
   useEffect(() => {
@@ -1127,84 +1079,13 @@ export default function App() {
     if (cloudLogsKey) { try { localStorage.removeItem(cloudLogsKey); } catch { /* ignore */ } }
   }, [cloudLogsKey]);
 
-  // The shell does not subscribe to the run list: the outputs are republished
-  // from a store subscription, so a run update renders only their readers.
-  useLayoutEffect(() => {
-    const teamId = editorMode && cloudConfig?.user?.id && cloudConfig.team?.id
-      && (!cloudInviteSession || cloudInviteSession.member) ? cloudConfig.team.id : null;
-    if (!teamId) {
-      setCloudNodeOutputs({});
-      return;
-    }
-    const publish = () => setCloudNodeOutputs(deriveCloudNodeOutputs(getRuns(), activeWorkflow, teamId));
-    publish();
-    return subscribeRuns(publish);
-  }, [activeWorkflow, editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, setCloudNodeOutputs]);
+  const cloudAccount = useAtomValue(cloudAccountAtom);
+  useCloudCredits({
+    eligible: editorMode || (Boolean(authUser) && Boolean(cloudConfig?.accountUrl)),
+    teamId: cloudConfig?.team?.id ?? null,
+  });
 
-  // Remaining team credits, shown in the Cloud badge. Polled in the cloud editor
-  // (same-origin cookie) AND in the locally-run app when signed into a cloud
-  // account (cross-origin bearer; configureWebsiteApi set the absolute base).
-  // It also carries the team's plan, which the Compute panel needs for its caps.
-  const [cloudAccount, setCloudAccount] = useAtom(cloudAccountAtom);
-  const creditsEligible = editorMode || (Boolean(authUser) && Boolean(cloudConfig?.accountUrl));
-  const creditsTeamId = cloudConfig?.team?.id ?? null;
-  useEffect(() => {
-    if (!creditsEligible) return;
-    let cancelled = false;
-    const refresh = async () => {
-      const credits = await getCloudCredits();
-      if (!cancelled && credits) {
-        setCloudAccount({
-          plan: credits.plan || null,
-          credits: { remaining: credits.remaining, total: credits.monthlyCredits },
-        });
-      }
-    };
-    const stopPolling = startVisibilityAwarePolling(
-      refresh,
-      CLOUD_CREDITS_POLL_VISIBLE_MS,
-      CLOUD_CREDITS_POLL_HIDDEN_MS,
-    );
-    return () => {
-      cancelled = true;
-      stopPolling();
-      // Another team or a sign-out must not keep showing this team's plan.
-      setCloudAccount(null);
-    };
-  }, [creditsEligible, creditsTeamId, setCloudAccount]);
-
-  // Load queue and execution history from backend on startup. The cloud editor
-  // has no local run queue/history (runs execute on Batch and are tracked in the
-  // dashboard), so skip these polled endpoints entirely in editor mode.
-  useEffect(() => {
-    if (!hostFeaturesEnabled) return;
-    Promise.all([
-      apiGet<unknown>('/queue').catch(() => null),
-      apiGet<unknown>('/history').catch(() => null),
-    ]).then(([queueData, historyData]) => {
-      const allRuns = runRecordsFromQueueAndHistory(queueData, historyData, t('console.untitledWorkflow'));
-
-      setRuns(allRuns);
-
-      // Fetch logs for the most recent runs (queue + recent history)
-      const runsToFetch = allRuns.slice(0, 10);
-      for (const run of runsToFetch) {
-        apiGet<{ logs?: Array<Record<string, unknown>>; run_id?: string }>(`/api/runs/${run.run_id}/logs`)
-          .then((logData) => {
-            if (!logData || !Array.isArray(logData.logs)) return;
-            const newLogs: LogEntry[] = logData.logs.map(l => ({
-              run_id: String(l.run_id || run.run_id),
-              node_id: String(l.node_id || 'engine'),
-              level: (l.level as LogEntry['level']) || 'info',
-              message: String(l.message || ''),
-              timestamp: String(l.timestamp || new Date().toISOString()),
-            }));
-            appendHistoryLogs(newLogs);
-          })
-          .catch(() => { /* ignore */ });
-      }
-    }).catch(() => { /* offline */ });
-  }, [setRuns, t, hostFeaturesEnabled]);
+  useRunQueueBootstrap(hostFeaturesEnabled);
 
   // History and pending edits are invalidated before an owner/document can paint.
   const canvasRef = useRef<WorkflowCanvasRef>(null);
@@ -1237,8 +1118,6 @@ export default function App() {
   } | null>(null);
 
   const submitting = useAtomValue(runSubmittingAtom);
-  const batchCount = useAtomValue(batchCountAtom);
-  const setSubmitting = useSetAtom(runSubmittingAtom);
   const focusMode = useAtomValue(focusModeAtom);
   const activeDirty = dirtyIds.has(activeWorkflow.id);
   const hasUnsavedWorkflows = dirtyIds.size > 0;
@@ -1273,7 +1152,6 @@ export default function App() {
     return map;
   }, [workflows]);
 
-  const [cacheEnabled] = useSetting('bionodulo.cacheEnabled');
   const [promptBeforeInstall] = useSetting('bionodulo.dependencies.promptBeforeInstall');
   const [snapToGrid] = useSetting('bionodulo.snapToGrid');
   const [showMinimap] = useSetting('bionodulo.showMinimap');
@@ -1351,134 +1229,9 @@ export default function App() {
     return () => window.removeEventListener('paste', handler);
   }, [appFileActionCopy, commitHistoryPatch, objectInfo]);
 
-  // Cloud runs execute on dispatch workers; their progress is reported by the worker
-  // to the website DB. Poll the run snapshot and stream newly-appended log lines
-  // into the editor console so the user sees dependency install + node progress
-  // without leaving the editor. (SSE can't bridge the worker callbacks to the
-  // browser without Redis, so we poll the persisted snapshot.)
-  const cloudRunPollers = useRef(new Map<string, () => void>());
-  // Full graph evidence is held only for runs submitted by this editor session.
-  // Restored immutable metadata has a name/plan, but cannot prove current params.
-  const cloudRunCanvasSources = useRef(new Map<string, string>());
-  const cloudRunReconcileTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
-  const cloudRunPollGeneration = useRef(0);
-  const restoredCloudRunScope = useRef<string | null>(null);
-  const clearCloudRunScope = useCallback(() => {
-    restoredCloudRunScope.current = null;
-    setRuns(previous => previous.filter(run => run.options?.cloud !== true));
-  }, [setRuns]);
-  useCloudScopeReset(editorMode ? cloudLogsKey : undefined, clearCloudRunScope);
-  useLayoutEffect(() => {
-    const pollers = cloudRunPollers.current;
-    const canvasSources = cloudRunCanvasSources.current;
-    const reconcileTimers = cloudRunReconcileTimers.current;
-    return () => {
-      cloudRunPollGeneration.current += 1;
-      // The editor stops following these runs, so their messages go quietly
-      // instead of waiting for an end they will never hear of.
-      runFeedback.onCleared(runFeedback.unfinishedRunIds().filter(runId => pollers.has(runId)));
-      for (const stop of pollers.values()) stop();
-      pollers.clear();
-      canvasSources.clear();
-      for (const timer of reconcileTimers) clearTimeout(timer);
-      reconcileTimers.clear();
-    };
-  }, [cloudLogsKey, editorMode]);
-
-  const pollCloudRun = useMemo(() => createCloudRunPoller({
-    cloudRunPollers, cloudRunPollGeneration, setLogs, updateRun, addLog: appendLog, t, teamId: cloudConfig?.team?.id,
-  }), [updateRun, t, cloudConfig?.team?.id]);
-
-  const cloudPreviewHydrations = useRef(new Set<string>());
-  useEffect(() => {
-    if (!editorMode || !cloudConfig?.user?.id || !cloudConfig.team?.id
-      || (cloudInviteSession && !cloudInviteSession.member)) return;
-    const hydrateLatestRun = () => {
-      const run = latestCloudRunForWorkflow(getRuns(), activeWorkflow.id);
-      if (!run || run.status !== 'completed' || run.cloud_outputs !== undefined) return;
-      const key = `${cloudRunPollGeneration.current}:${run.run_id}`;
-      if (cloudPreviewHydrations.current.has(key)) return;
-      cloudPreviewHydrations.current.add(key);
-      // Fetch only the selected workflow's latest completed run after reload;
-      // bounded summary restoration does not eagerly download all run histories.
-      pollCloudRun(run.run_id, { workflow_id: run.workflow_id, workflow_name: run.workflow_name, start_time: run.start_time });
-    };
-    hydrateLatestRun();
-    return subscribeRuns(hydrateLatestRun);
-  }, [activeWorkflow.id, editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, pollCloudRun]);
-
-  const registerCloudRunSummaries = useCallback((summaries: CloudRunSummary[]) => {
-    // Registration prepends new records; reverse newest-first API results so
-    // recent history remains at the top of the drawer after reload.
-    for (const summary of [...summaries].reverse()) {
-      const restored: RunRecord = {
-        run_id: summary.id, workflow_id: summary.workflowId || undefined,
-        // An empty incoming name preserves a genuinely captured name, or
-        // registers a stable Cloud run <id> label for unknown legacy names.
-        workflow_name: summary.workflowName || '',
-        status: mapCloudRunStatus(summary.status), execution_plan: [], node_statuses: [],
-        node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true },
-        start_time: summary.startedAt || summary.createdAt || undefined,
-        end_time: summary.completedAt || undefined,
-        credits_used: summary.creditsUsed ?? undefined, duration_ms: summary.durationMs ?? undefined,
-      };
-      addRun(restored);
-      if (!isTerminalCloudStatus(summary.status)) {
-        pollCloudRun(summary.id, {
-          workflow_id: restored.workflow_id, workflow_name: restored.workflow_name,
-          start_time: restored.start_time,
-        });
-      }
-    }
-  }, [addRun, pollCloudRun]);
-
-  // `lostWorkflowId`: the workflow of a submission whose outcome is unknown.
-  const reconcileCloudRunSubmission = useCallback((lostWorkflowId?: string) => {
-    if (!cloudConfig?.user?.id || !cloudConfig.team?.id
-      || (cloudInviteSession && !cloudInviteSession.member)) return;
-    const generation = cloudRunPollGeneration.current;
-    for (const timer of cloudRunReconcileTimers.current) clearTimeout(timer);
-    cloudRunReconcileTimers.current.clear();
-    // The run that submission may have started is this person's own; it is
-    // recognised only when nothing else could be it.
-    let lost = lostWorkflowId
-      ? { workflowId: lostWorkflowId, knownRunIds: new Set(getRuns().map(run => run.run_id)), givenUpAt: Date.now() }
-      : null;
-    // A timed-out request can finish on the server later. Reconcile bounded
-    // metadata without guessing an ID from a mutable name or submitting again.
-    for (const delay of [0, 15_000, 60_000, 120_000]) {
-      const timer = setTimeout(() => {
-        cloudRunReconcileTimers.current.delete(timer);
-        void listCloudRunSummaries().then(summaries => {
-          if (generation !== cloudRunPollGeneration.current) return;
-          const ownRun = lost ? lostSubmissionRun(summaries, lost) : null;
-          if (ownRun) {
-            rememberOwnRun(ownRun);
-            lost = null;
-          }
-          registerCloudRunSummaries(summaries);
-        }).catch(error => logError('cloud.runs.reconcile', error));
-      }, delay);
-      cloudRunReconcileTimers.current.add(timer);
-    }
-    revealRunsOnStart();
-  }, [cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, registerCloudRunSummaries]);
-
-  useEffect(() => {
-    if (getMcpRuntime() || !editorMode || !cloudConfig?.user?.id || !cloudConfig.team?.id
-      || (cloudInviteSession && !cloudInviteSession.member)) return;
-    const scope = `${cloudConfig.user.id}:${cloudConfig.team.id}`;
-    if (restoredCloudRunScope.current && restoredCloudRunScope.current !== scope) {
-      setRuns(previous => previous.filter(run => run.options?.cloud !== true));
-    }
-    restoredCloudRunScope.current = scope;
-    let cancelled = false;
-    void listCloudRunSummaries().then(summaries => {
-      if (cancelled) return;
-      registerCloudRunSummaries(summaries);
-    }).catch(error => { if (!cancelled) logError('cloud.runs.restore', error); });
-    return () => { cancelled = true; };
-  }, [editorMode, cloudConfig?.user?.id, cloudConfig?.team?.id, cloudInviteSession, registerCloudRunSummaries, setRuns]);
+  const cloudRuns = useCloudRunMonitor({
+    editorMode, cloudConfig, cloudInviteSession, cloudLogsKey, activeWorkflow, t,
+  });
 
   // The host opens the real cloud tabs and receives a redacted view of the
   // active graph. The conversation owns AI inference; the editor owns edits.
@@ -1547,354 +1300,17 @@ export default function App() {
       });
       // The host asked to see this run, so it is shown whatever its state.
       setRunsDrawerOpen(true);
-      pollCloudRun(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
+      cloudRuns.poll(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
     }, error => {
       logError('mcp.hostRun', error);
       notFound();
     });
-  }, [hostRun, activeWorkflow, addRun, pollCloudRun, openCloudWorkflow, t]);
+  }, [hostRun, activeWorkflow, cloudRuns, openCloudWorkflow, t]);
 
-  const stageCloudRunInputs = useCallback(async (
-    workflow: Workflow,
-    parameterOverrides: Record<string, unknown>,
-  ): Promise<CloudRunInputs | undefined> => {
-    const localArtifacts = collectLocalInputArtifacts(
-      workflow,
-      parameterOverrides,
-      objectInfo,
-      { includeCloudUploads: editorMode },
-    );
-    if (localArtifacts.length === 0) return undefined;
-
-    if (editorMode) {
-      const uploadArtifacts = localArtifacts.filter(artifact => !isCuratedTemplateInputArtifact(artifact));
-      if (uploadArtifacts.length === 0) return undefined;
-      const cloudFiles = await listCloudFiles();
-      const available = new Set(cloudFiles.filter(file => !record(file).verificationPending
-        && file.key.startsWith('uploads/')).map(file => file.key));
-      const artifacts: NonNullable<CloudRunInputs['artifacts']> = {};
-      for (const artifact of uploadArtifacts) {
-        if (!available.has(artifact.path)) throw new Error(t('console.actions.cloudInputNotVerified', { name: baseName(artifact.path) }));
-        artifacts[artifact.path] = { uploadKey: artifact.path, kind: artifact.kind };
-      }
-      return { artifacts };
-    }
-
-    const sizes = await Promise.all(localArtifacts.map(async artifact => ({
-      ...artifact,
-      size: artifact.kind === 'directory'
-        ? await localDirectorySize(artifact.path)
-        : await localFileSize(artifact.path),
-    })));
-    const big = sizes.filter(artifact => artifact.size >= 50 * 1024 * 1024);
-    if (big.length > 0) {
-      const ok = await confirmDialog(t('console.actions.cloudLargeFilesConfirm'));
-      if (!ok) throw new Error(t('console.actions.cloudInputUploadCancelled'));
-    }
-
-    const artifactKeys: NonNullable<CloudRunInputs['artifacts']> = {};
-    for (const { path, kind } of sizes) {
-      const key = await (
-        kind === 'directory'
-          ? uploadWorkspaceDirectoryToCloud(path, baseName(path))
-          : uploadWorkspaceFileToCloud(path, baseName(path))
-      ).catch(() => null);
-      if (!key) throw new Error(t('console.actions.cloudUploadFailed', { name: baseName(path) }));
-      artifactKeys[path] = { uploadKey: key, kind };
-    }
-    return { artifacts: artifactKeys };
-  }, [objectInfo, t, editorMode]);
-
-  // One run submission at a time from Run and Run selected, also for two key
-  // presses within one render.
-  const runSubmissionInFlight = useRef(false);
-  // The local runs this editor submitted through Run, with the workflow each
-  // ran: instant queue mode repeats only those.
-  const submittedRunWorkflows = useRef(new Map<string, string>());
-  const submittedWorkflowOf = useCallback((runId: string) => submittedRunWorkflows.current.get(runId), []);
-
-  const runActiveWorkflow = useCallback(async () => {
-    setSubmitting(true);
-    // On Windows this run happens inside the private WSL2 distribution. Local
-    // is the default there, so this only points out that the cloud exists --
-    // once, dismissibly, and without delaying the run.
-    void maybeSuggestCloud(() => {
-      // Defined below in this component; only ever called from the toast, long
-      // after both callbacks exist.
-      void handleRunOnCloud();
-    });
-    logTelemetry('workflow.run.start', {
-      workflow: activeWorkflow.name,
-      nodes: activeWorkflow.nodes?.length ?? 0,
-      batch: batchCount,
-      cacheEnabled,
-    });
-    // Set once a run exists server-side. Anything that throws after this point
-    // did NOT fail the run, and must not be reported as though it did.
-    let runSubmitted = false;
-    try {
-      const v = await validate(activeWorkflow);
-      if (v && v.valid === false && Array.isArray(v.errors) && v.errors.length > 0) {
-        // Try to extract a node id from the first error so the "Jump" action
-        // can centre the canvas on it. Errors are free-form strings, so we
-        // match any token that exists in the current workflow's node ids.
-        const firstError = String(v.errors[0]);
-        const nodeIds = new Set(activeWorkflow.nodes.map(n => n.id));
-        const tokens = firstError.match(/[A-Za-z0-9_-]+/g) || [];
-        const targetId = tokens.find(token => nodeIds.has(token));
-        toast.error(t('console.actions.validationFailed', { count: v.errors.length }), {
-          message: firstError,
-          actions: targetId
-            ? [{ label: t('console.actions.jumpToNode'), onClick: () => canvasRef.current?.focusNode(targetId), dismiss: true }]
-            : undefined,
-        });
-        setSubmitting(false);
-        return;
-      }
-      const parameterOverrides = await promptWorkflowRunParameters(activeWorkflow.parameters, promptDialog, {
-        title: t('parameters.runPromptTitle'),
-        message: parameter => (
-          parameter.description
-            ? `${parameter.name} (${parameter.type}) — ${parameter.description}`
-            : `${parameter.name} (${parameter.type})`
-        ),
-        confirmLabel: t('parameters.runPromptConfirm'),
-        cancelLabel: t('parameters.runPromptCancel'),
-      });
-      if (parameterOverrides === null) {
-        setSubmitting(false);
-        return;
-      }
-      // Cloud editor: do NOT gate on dependency install here. The shared
-      // editor backend is pixi-less by design (editor mode never executes
-      // workflows), so an install job there always dies with "pixi executable
-      // not found" — and it is unnecessary: the website's submit preflight
-      // validates the graph and solves + publishes the environment lock on
-      // the dispatch host before anything is provisioned. An unsatisfiable
-      // environment comes back as a 422 from submit with the reason.
-      // Desktop: the MissingDependenciesBanner is always shown when deps are
-      // missing; the user installs explicitly via that banner, and Run should
-      // fail fast rather than silently installing in the background.
-      if (!editorMode) {
-        const report = await resolve(activeWorkflow);
-        if (!report || !(report.execution_ready ?? report.env_ready)) {
-          toast.error(t('resolveReport.bannerTitle'), {
-            message: report
-              ? report.summary || t('resolveReport.bannerBody')
-              : t('resolveReport.checkFailed'),
-          });
-          showConsole();
-          setSubmitting(false);
-          return;
-        }
-      }
-      const inputs = editorMode && !dryRunPreview
-        ? await stageCloudRunInputs(activeWorkflow, parameterOverrides)
-        : undefined;
-      const count = dryRunPreview ? 1 : Math.max(1, Math.min(99, batchCount));
-      let dryRun: DryRunSummary | null = null;
-      for (let index = 0; index < count; index += 1) {
-        const workflowFallbackName = activeWorkflow.name || t('common.untitled');
-        const batchName = count > 1
-          ? `${workflowFallbackName} (${index + 1}/${count})`
-          : workflowFallbackName;
-        const result = await submitRun(activeWorkflow, {
-          // The cloud runner has no cache switch and rejects the option.
-          no_cache: !editorMode && !cacheEnabled,
-          name: batchName,
-          parameters: parameterOverrides,
-          dry_run: dryRunPreview,
-          resume_checkpoint: resumeCheckpoint?.checkpoint,
-          compute: specToRunBody(computeSpec),
-          inputs,
-        });
-        // The run now exists server-side. A dry run does not count: nothing was
-        // queued, so a later throw genuinely means the request failed.
-        if (!dryRunPreview && result.status !== 'dry_run') runSubmitted = true;
-        if (dryRunPreview || result.status === 'dry_run') {
-          const preview = result as Omit<RunRecord, 'status'> & {
-            status: string;
-            execution_order?: string[];
-            nodes?: unknown;
-            resume_checkpoint?: unknown;
-            workflow_parameters?: Record<string, unknown>;
-          };
-          // The engine answers a plan it cannot make with a failure, not with a plan of nothing.
-          if (preview.status === 'failed') throw new Error(preview.error || t('console.actions.runFailedTitle'));
-          const executionOrder = Array.isArray(preview.execution_order)
-            ? preview.execution_order
-            : (Array.isArray(preview.execution_plan) ? preview.execution_plan : []);
-          appendLog({
-            run_id: result.run_id,
-            node_id: 'engine',
-            level: 'info',
-            message: t('console.actions.dryRunPreviewLog', {
-              count: executionOrder.length,
-              nodeWord: t('console.nodesCount', { count: executionOrder.length }),
-              plannedWord: t(executionOrder.length === 1
-                ? 'console.actions.dryRunPreviewPlannedOne'
-                : 'console.actions.dryRunPreviewPlannedMany'),
-            }),
-            detail: JSON.stringify(redactSecrets({
-              execution_order: executionOrder,
-              nodes: preview.nodes ?? {},
-              workflow_parameters: preview.workflow_parameters ?? {},
-              resume_checkpoint: preview.resume_checkpoint ?? null,
-            }), null, 2),
-            timestamp: new Date().toISOString(),
-          });
-          dryRun = dryRunSummary(preview.nodes, executionOrder.length);
-          continue;
-        }
-        // Cloud editor: the run was submitted to the cloud dispatch runner and is
-        // tracked in the dashboard, not as a local in-app run.
-        const cloudResult = result as RunRecord & { cloud?: boolean; dashboard_url?: string };
-        if (cloudResult.cloud) {
-          appendLog({
-            run_id: result.run_id || 'cloud',
-            node_id: 'engine',
-            level: 'info',
-            message: t('console.actions.cloudRunSubmitted'),
-            detail: cloudResult.dashboard_url || '',
-            timestamp: new Date().toISOString(),
-          });
-          // Register the cloud run in the drawer so it shows status + drives
-          // canvas node coloring, then stream the worker's progress (dependency
-          // install + node logs) into both the console and node statuses by
-          // polling the run snapshot until it reaches a terminal state.
-          if (result.run_id) {
-            rememberOwnRun(result.run_id);
-            cloudRunCanvasSources.current.set(result.run_id, cloudRunWorkflowKey(activeWorkflow));
-            addRun({
-              run_id: result.run_id,
-              workflow_id: activeWorkflow.id,
-              status: 'pending',
-              workflow_name: result.workflow_name || batchName,
-              node_statuses: [],
-              node_outputs: {},
-              execution_plan: workflowExecutionPlan(activeWorkflow),
-              previews: {},
-              artifacts: {},
-              start_time: new Date().toISOString(),
-              options: { cloud: true, dashboard_url: cloudResult.dashboard_url },
-              cloud_preview_graph: parseCloudPreviewGraph(activeWorkflow),
-            });
-            // Its end is reported from the polled snapshot, the way a local
-            // run's events report it.
-            runFeedback.onSubmitted(result.run_id, result.workflow_name || batchName);
-            pollCloudRun(result.run_id, { workflow_id: activeWorkflow.id, workflow_name: activeWorkflow.name, execution_plan: workflowExecutionPlan(activeWorkflow) });
-          }
-          continue;
-        }
-        rememberOwnRun(result.run_id);
-        submittedRunWorkflows.current.set(result.run_id, activeWorkflow.id);
-        addRun({
-          run_id: result.run_id,
-          workflow_id: activeWorkflow.id,
-          status: 'pending',
-          workflow_name: result.workflow_name || batchName,
-          node_statuses: [],
-          node_outputs: {},
-          node_params_hash: workflowParamsHashes(activeWorkflow),
-          execution_plan: workflowExecutionPlan(activeWorkflow),
-          previews: {},
-          artifacts: {},
-          start_time: new Date().toISOString(),
-        });
-        // A local run reports itself through its events: no toast at submit.
-        runFeedback.onSubmitted(result.run_id, result.workflow_name || batchName);
-      }
-      if (dryRun) runFeedback.onDryRun(dryRun);
-      else revealRunsOnStart();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const unknownSubmission = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
-      if (err instanceof CloudRunSubmissionError) reconcileCloudRunSubmission(unknownSubmission ? activeWorkflow.id : undefined);
-      if (runSubmitted) {
-        toast.warning(t('console.actions.runQueued'), {
-          message: t('console.actions.runSubmittedButFollowUpFailed', { message: msg }),
-        });
-      } else if (unknownSubmission) {
-        toast.warning(t('console.actions.submissionUnknownTitle'), {
-          message: t('console.actions.submissionUnknownMessage', { message: msg }),
-        });
-      } else {
-        toast.error(t('console.actions.runFailedTitle'), { message: msg });
-      }
-      appendLog({
-        run_id: 'workflow',
-        node_id: 'engine',
-        // A post-submission failure is the UI's own follow-up call going wrong,
-        // not a failed run. Reporting a run-failure for something already queued
-        // -- which then completed normally -- sent the user hunting a problem
-        // that did not exist. Observed as a transient auth error on run
-        // 71c48448, which finished fine.
-        level: runSubmitted || unknownSubmission ? 'warn' : 'error',
-        message: runSubmitted
-          ? t('console.actions.runSubmittedButFollowUpFailed', { message: msg })
-          : unknownSubmission ? `Run submission outcome unknown. Check run history before submitting again. ${msg}`
-            : t('console.actions.runFailedLog', { message: msg }),
-        timestamp: new Date().toISOString(),
-      });
-      // Auto-open console so the user sees the error
-      showConsole();
-    }
-    setSubmitting(false);
-  }, [activeWorkflow, validate, submitRun, cacheEnabled, addRun, batchCount, dryRunPreview, resumeCheckpoint?.checkpoint, t, editorMode, pollCloudRun, computeSpec, stageCloudRunInputs, reconcileCloudRunSubmission]);
-  const handleRun = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runActiveWorkflow), [runActiveWorkflow]);
-
-  const handleBatchSheetSubmit = useCallback(async (runs: SampleSheetRun[]) => {
-    if (runs.length === 0) return;
-    setSubmitting(true);
-    try {
-      await validate(activeWorkflow);
-      for (const sampleRun of runs) {
-        const result = await submitRun(sampleRun.workflow, {
-          no_cache: !editorMode && !cacheEnabled,
-          name: sampleRun.name,
-          parameters: sampleRun.parameters,
-        });
-        rememberOwnRun(result.run_id);
-        addRun({
-          run_id: result.run_id,
-          workflow_id: sampleRun.workflow.id,
-          status: 'pending',
-          workflow_name: result.workflow_name || sampleRun.name,
-          node_statuses: [],
-          node_outputs: {},
-          node_params_hash: workflowParamsHashes(sampleRun.workflow),
-          execution_plan: workflowExecutionPlan(sampleRun.workflow),
-          previews: {},
-          artifacts: {},
-          start_time: new Date().toISOString(),
-        });
-        runFeedback.onSubmitted(result.run_id, result.workflow_name || sampleRun.name);
-      }
-      toast.success(t('console.actions.sampleSheetRunsQueued', { count: runs.length }));
-      revealRunsOnStart();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      toast.error(t('console.actions.sampleSheetBatchFailed'), { message: msg });
-      appendLog({
-        run_id: 'workflow',
-        node_id: 'engine',
-        level: 'error',
-        message: t('console.actions.sampleSheetBatchFailedLog', { message: msg }),
-        timestamp: new Date().toISOString(),
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, t, validate]);
-
-  // Local "Run on Cloud": send the current workflow to BioNodulo Cloud (persist
-  // to the team DB + submit to the Batch runner) instead of running it on this
-  // machine. Requires a signed-in cloud account; otherwise opens sign-in. Phase 1
-  // handles workflows with no local-file inputs (file pre-flight upload lands in
-  // Phase 2, sharing the transfer engine).
-  const handleRunOnCloud = useCallback(async () => {
-    const signedIn = Boolean(authUser) || Boolean(cloudConfig?.user);
-    if (!signedIn) {
+  // Run, Run selected, a sample sheet and Run on Cloud are one run path. The
+  // desktop's Run on Cloud needs a cloud account first.
+  const handleRunOnCloud = async () => {
+    if (!authUser && !cloudConfig?.user) {
       if (clerk.clerkEnabled) clerk.openSignIn();
       else toast.info(t('console.actions.cloudSignInRequired'));
       openPanel('user');
@@ -1904,142 +1320,20 @@ export default function App() {
       toast.error(t('console.actions.cloudNotConfigured'));
       return;
     }
-    setSubmitting(true);
-    try {
-      await validate(activeWorkflow);
-      const parameterOverrides = await promptWorkflowRunParameters(activeWorkflow.parameters, promptDialog, {
-        title: t('parameters.runPromptTitle'),
-        message: parameter => (
-          parameter.description
-            ? `${parameter.name} (${parameter.type}) — ${parameter.description}`
-            : `${parameter.name} (${parameter.type})`
-        ),
-        confirmLabel: t('parameters.runPromptConfirm'),
-        cancelLabel: t('parameters.runPromptCancel'),
-      });
-      if (parameterOverrides === null) return;
-      // Use the same canonical input preflight as the shared editor's Run
-      // button so local and cloud paths cannot drift again.
-      const inputs = await stageCloudRunInputs(activeWorkflow, parameterOverrides);
-      const result = await submitRun(activeWorkflow, {
-        forceCloud: true,
-        name: activeWorkflow.name,
-        compute: specToRunBody(computeSpec),
-        inputs,
-        parameters: parameterOverrides,
-      }) as RunRecord & { cloud?: boolean; dashboard_url?: string };
-      appendLog({
-        run_id: result.run_id || 'cloud', node_id: 'engine', level: 'info',
-        message: t('console.actions.cloudRunSubmitted'),
-        detail: result.dashboard_url || '', timestamp: new Date().toISOString(),
-      });
-      if (result.run_id) {
-        rememberOwnRun(result.run_id);
-        cloudRunCanvasSources.current.set(result.run_id, cloudRunWorkflowKey(activeWorkflow));
-        addRun({
-          run_id: result.run_id, status: 'pending',
-          workflow_id: activeWorkflow.id,
-          workflow_name: result.workflow_name || activeWorkflow.name,
-          node_statuses: [], node_outputs: {},
-          execution_plan: workflowExecutionPlan(activeWorkflow),
-          previews: {}, artifacts: {}, start_time: new Date().toISOString(),
-          options: { cloud: true, dashboard_url: result.dashboard_url },
-          cloud_preview_graph: parseCloudPreviewGraph(activeWorkflow),
-        });
-        runFeedback.onSubmitted(result.run_id, result.workflow_name || activeWorkflow.name);
-        pollCloudRun(result.run_id, { workflow_id: activeWorkflow.id, workflow_name: activeWorkflow.name, execution_plan: workflowExecutionPlan(activeWorkflow) });
-        revealRunsOnStart();
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (err instanceof CloudRunSubmissionError) reconcileCloudRunSubmission();
-      if (err instanceof CloudRunSubmissionError && err.outcomeUnknown) {
-        toast.warning(t('console.actions.submissionUnknownTitle'), { message: t('console.actions.submissionUnknownMessage', { message: msg }) });
-      } else {
-        toast.error(t('console.actions.cloudRunFailed'), { message: msg });
-      }
-      const unknownSubmission = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
-      appendLog({ run_id: 'cloud', node_id: 'engine', level: unknownSubmission ? 'warn' : 'error',
-        message: unknownSubmission
-          ? `${t('console.actions.submissionUnknownTitle')}. ${t('console.actions.submissionUnknownMessage', { message: msg })}`
-          : msg,
-        timestamp: new Date().toISOString() });
-      showConsole();
-    } finally {
-      setSubmitting(false);
-    }
-  }, [authUser, cloudConfig, clerk, editorMode, validate, activeWorkflow, promptDialog, submitRun, computeSpec, addRun, pollCloudRun, setSubmitting, stageCloudRunInputs, t, reconcileCloudRunSubmission]);
-
-  const runSelectedNodes = useCallback(async (nodeIds: string[]) => {
-    if (nodeIds.length === 0) return;
-    setSubmitting(true);
-    try {
-      const v = await validate(activeWorkflow);
-      if (v && v.valid === false && Array.isArray(v.errors) && v.errors.length > 0) {
-        const firstError = String(v.errors[0]);
-        const knownIds = new Set(activeWorkflow.nodes.map(n => n.id));
-        const tokens = firstError.match(/[A-Za-z0-9_-]+/g) || [];
-        const targetId = tokens.find(token => knownIds.has(token));
-        toast.error(t('console.actions.validationFailed', { count: v.errors.length }), {
-          message: firstError,
-          actions: targetId
-            ? [{ label: t('console.actions.jumpToNode'), onClick: () => canvasRef.current?.focusNode(targetId), dismiss: true }]
-            : undefined,
-        });
-        setSubmitting(false);
-        return;
-      }
-      const parameterOverrides = await promptWorkflowRunParameters(activeWorkflow.parameters, promptDialog, {
-        title: t('parameters.runPromptTitle'),
-        message: parameter => (
-          parameter.description
-            ? `${parameter.name} (${parameter.type}) — ${parameter.description}`
-            : `${parameter.name} (${parameter.type})`
-        ),
-        confirmLabel: t('parameters.runPromptConfirm'),
-        cancelLabel: t('parameters.runPromptCancel'),
-      });
-      if (parameterOverrides === null) {
-        setSubmitting(false);
-        return;
-      }
-      const result = await submitRun(activeWorkflow, {
-        no_cache: !editorMode && !cacheEnabled,
-        target_nodes: nodeIds,
-        name: `${activeWorkflow.name || t('common.untitled')} (${t('workflowNaming.selectionSuffix')})`,
-        parameters: parameterOverrides,
-      });
-      const selectionName = result.workflow_name || `${activeWorkflow.name || t('common.untitled')} (${t('workflowNaming.selectionSuffix')})`;
-      rememberOwnRun(result.run_id);
-      addRun({
-        run_id: result.run_id,
-        workflow_id: activeWorkflow.id,
-        status: 'pending',
-        workflow_name: selectionName,
-        node_statuses: [],
-        node_outputs: {},
-        node_params_hash: workflowParamsHashes(activeWorkflow),
-        execution_plan: workflowExecutionPlan(activeWorkflow, nodeIds),
-        previews: {},
-        artifacts: {},
-        start_time: new Date().toISOString(),
-      });
-      runFeedback.onSubmitted(result.run_id, selectionName);
-      revealRunsOnStart();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      appendLog({
-        run_id: 'workflow',
-        node_id: 'engine',
-        level: 'error',
-        message: t('console.actions.selectedRunFailedLog', { message: msg }),
-        timestamp: new Date().toISOString(),
-      });
-      showConsole();
-    }
-    setSubmitting(false);
-  }, [activeWorkflow, addRun, cacheEnabled, editorMode, submitRun, validate, t]);
-  const handleRunSelected = useMemo(() => oneSubmissionAtATime(runSubmissionInFlight, runSelectedNodes), [runSelectedNodes]);
+    await submitWorkflowRun({ workflow: activeWorkflow, mode: 'cloud' }, runHost);
+  };
+  const runHost: RunSubmissionHost = {
+    editorMode, objectInfo, validate, resolve, submit: submitRun, cloudRuns,
+    showNode: nodeId => canvasRef.current?.focusNode(nodeId),
+    runOnCloud: editorMode ? undefined : () => { void handleRunOnCloud(); },
+  };
+  const runMode = editorMode ? 'cloud' : 'local';
+  const handleRun = () => submitWorkflowRun({
+    workflow: activeWorkflow, mode: runMode, batch: getDefaultStore().get(batchCountAtom),
+    dryRun: dryRunPreview, resumeCheckpoint: resumeCheckpoint?.checkpoint,
+  }, runHost);
+  const handleRunSelected = (nodeIds: string[]) => submitWorkflowRun({ workflow: activeWorkflow, mode: runMode, targetNodes: nodeIds }, runHost);
+  const handleBatchSheetSubmit = (samples: SampleSheetRun[]) => submitWorkflowRun({ workflow: activeWorkflow, mode: runMode, samples }, runHost);
 
   const handleSaveSnippet = useCallback(async () => {
     if (browserStorageScope.mode === 'blocked') return;
@@ -2075,23 +1369,23 @@ export default function App() {
     workflowDocuments.setViewport(workflowId, viewport);
   }, []);
 
-  const handleCancelRun = useMemo(() => createCancelRunHandler({ consoleActionCopy, updateRun }), [consoleActionCopy, updateRun]);
+  const handleCancelRun = useMemo(() => createCancelRunHandler({ consoleActionCopy, updateRun }), [consoleActionCopy]);
 
   const handleLoadRunWorkflow = useMemo(() => createLoadRunWorkflowHandler({
-    consoleActionCopy, openCloudWorkflow, pollCloudRun, addWorkflow, editorMode, canvasRef,
-  }), [addWorkflow, consoleActionCopy, editorMode, openCloudWorkflow, pollCloudRun]);
+    consoleActionCopy, openCloudWorkflow, pollCloudRun: cloudRuns.poll, addWorkflow, editorMode, canvasRef,
+  }), [addWorkflow, consoleActionCopy, editorMode, openCloudWorkflow, cloudRuns.poll]);
 
   const handleRetryRun = useMemo(() => createRetryRunHandler({
-    consoleActionCopy, openCloudWorkflow, pollCloudRun, t, addRun,
-  }), [addRun, consoleActionCopy, openCloudWorkflow, pollCloudRun, t]);
+    consoleActionCopy, openCloudWorkflow, pollCloudRun: cloudRuns.poll, t,
+  }), [consoleActionCopy, openCloudWorkflow, cloudRuns.poll, t]);
 
-  const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy, setRuns]);
+  const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy]);
 
-  const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy, setRuns]);
+  const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy]);
 
-  const handleClearHistory = useMemo(() => createClearHistoryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
+  const handleClearHistory = useMemo(() => createClearHistoryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy]);
 
-  const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy, setRuns]);
+  const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy]);
 
   const confirmTemplateReplace = useConfirmTemplateReplace({
     collabSession: collabSessionActive,
@@ -2375,7 +1669,6 @@ export default function App() {
     activeNodes: activeWorkflow.nodes,
     latestRun,
     activeWorkflowId: activeWorkflow.id,
-    submittedWorkflowOf,
     triggerRun: handleRun,
   });
 
@@ -2424,8 +1717,8 @@ export default function App() {
   // submitted from.
   const setCanvasRunScope = useSetAtom(canvasRunScopeAtom);
   useLayoutEffect(() => {
-    setCanvasRunScope({ workflow: activeWorkflow, editorMode, cloudSources: cloudRunCanvasSources.current });
-  }, [activeWorkflow, editorMode, setCanvasRunScope]);
+    setCanvasRunScope({ workflow: activeWorkflow, editorMode, cloudSources: cloudRuns.canvasSources });
+  }, [activeWorkflow, editorMode, setCanvasRunScope, cloudRuns.canvasSources]);
   // Run messages name nodes the way the canvas does and can point it at them.
   useEffect(() => {
     runFeedback.setHost({

@@ -103,10 +103,24 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
             None,
         );
     }
-    if all.contains("ModuleNotFoundError") || all.contains("No module named") {
-        let said = matching_line(&all, |l| {
-            l.contains("ModuleNotFoundError") || l.contains("No module named")
-        });
+    // The shell wrote this text itself, so it names the failure for certain;
+    // the lines quoted after it are only the backend's last words.
+    if error.contains("did not become ready within") {
+        return make(
+            FailureKind::Timeout,
+            "The backend did not answer in time",
+            TIMEOUT_DETAIL.into(),
+            None,
+        );
+    }
+    // A backend whose own package is missing dies on the import, so the
+    // error is the last thing it printed. A "No module named" line earlier in
+    // the output is something that started anyway (a custom node whose module
+    // needs a package the app does not ship is logged and skipped), and the
+    // repair could not install that package.
+    let final_line = last_non_empty_line(if tail.trim().is_empty() { &error } else { &tail });
+    if ends_on_missing_module(final_line) {
+        let said = final_line.trim().to_string();
         return make(
             FailureKind::MissingModule,
             "A Python package BioNodulo needs is missing",
@@ -132,17 +146,6 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
             None,
         );
     }
-    if lower.contains("did not become ready within") {
-        return make(
-            FailureKind::Timeout,
-            "The backend did not answer in time",
-            "It was still starting when the time ran out. A first launch, a slow disk or an \
-             antivirus scan can cause this: retry. If it keeps happening, copy the \
-             diagnostics into a bug report."
-                .into(),
-            None,
-        );
-    }
     make(
         FailureKind::Exited,
         "BioNodulo's backend stopped while starting",
@@ -155,6 +158,22 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
     )
 }
 
+const TIMEOUT_DETAIL: &str = "It was still starting when the time ran out. A first launch, a slow \
+    disk or an antivirus scan can cause this: retry. If it keeps happening, copy the diagnostics \
+    into a bug report.";
+
+fn last_non_empty_line(text: &str) -> &str {
+    text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("")
+}
+
+/// Whether `line` is the closing line of a traceback for a module that could
+/// not be imported, rather than a log message that quotes one.
+fn ends_on_missing_module(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("ModuleNotFoundError:")
+        || (line.starts_with("ImportError:") && line.contains("No module named"))
+}
+
 /// The last line of `text` that `wanted` accepts, trimmed.
 fn matching_line(text: &str, wanted: impl Fn(&str) -> bool) -> String {
     text.lines()
@@ -165,28 +184,53 @@ fn matching_line(text: &str, wanted: impl Fn(&str) -> bool) -> String {
         .to_string()
 }
 
-/// Replace the user's home directory with `~`, in both separator styles and in
-/// the `/mnt/<drive>/...` form WSL uses, so diagnostics can be pasted publicly.
+/// Replace the user's home directory with `~`, so diagnostics can be pasted
+/// publicly: in both separator styles, in the `/mnt/<drive>/...` form WSL
+/// uses, escaped inside JSON strings, and percent-encoded in URLs.
 pub fn redact_home(text: &str, home: &str) -> String {
     let home = home.trim_end_matches(['\\', '/']);
     if home.len() < 3 {
         return text.to_string();
     }
-    let mut forms = vec![home.to_string(), home.replace('\\', "/"), home.replace('/', "\\")];
+    let mut paths = vec![home.to_string(), home.replace('\\', "/"), home.replace('/', "\\")];
     // C:\Users\name -> /mnt/c/Users/name
     let bytes = home.as_bytes();
     if bytes.len() > 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
         let drive = (bytes[0] as char).to_ascii_lowercase();
-        forms.push(format!("/mnt/{drive}{}", home[2..].replace('\\', "/")));
+        paths.push(format!("/mnt/{drive}{}", home[2..].replace('\\', "/")));
+    }
+    let mut forms = paths.clone();
+    for path in &paths {
+        // serde_json writes C:\Users\name as C:\\Users\\name.
+        forms.push(path.replace('\\', "\\\\"));
+        // A whole URL component, a path with its slashes kept, and one with
+        // its drive colon kept as well.
+        for keep in ["", "/", "/:"] {
+            forms.push(percent_encode(path, keep));
+        }
     }
     // Longest first, so a form never replaces part of a longer one.
-    forms.sort_by_key(|f| std::cmp::Reverse(f.len()));
+    forms.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     forms.dedup();
     let mut out = text.to_string();
     for form in forms {
         out = replace_ignoring_ascii_case(&out, &form, "~");
     }
     out
+}
+
+/// `text` percent-encoded byte by byte, leaving unreserved characters and
+/// those in `keep` as they are.
+fn percent_encode(text: &str, keep: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) || keep.as_bytes().contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 /// Windows paths compare case-insensitively, and the same home directory shows
@@ -308,6 +352,55 @@ mod tests {
         );
         assert_eq!(e.kind, FailureKind::Timeout);
         assert_eq!(e.action, None);
+    }
+
+    #[test]
+    fn a_custom_node_that_could_not_load_does_not_make_a_failure_a_missing_package() {
+        let skipped = "Failed to load custom node x.py: No module named 'pysam'";
+        let e = classify_failure(
+            &format!("Backend did not become ready within 60s.\n\n{skipped}"),
+            &tail(&[&format!("WARNING {skipped}")]),
+        );
+        assert_eq!(e.kind, FailureKind::Timeout);
+        assert_eq!(e.action, None);
+
+        let e = classify_failure(
+            "Backend exited (exit code: 1) before becoming ready.",
+            &tail(&[skipped, "OSError: [Errno 98] Address already in use"]),
+        );
+        assert_eq!(e.kind, FailureKind::PortInUse);
+
+        let e = classify_failure(
+            "Backend exited (exit code: 1) before becoming ready.",
+            &tail(&[skipped, "Traceback (most recent call last):", "RuntimeError: boom"]),
+        );
+        assert_eq!(e.kind, FailureKind::Exited);
+        assert_eq!(e.action, None);
+
+        // Even as the last line, a log message that quotes the error is not
+        // the backend dying on its own import.
+        let e = classify_failure("Backend exited (exit code: 1) before becoming ready.", &tail(&[skipped]));
+        assert_eq!(e.kind, FailureKind::Exited);
+    }
+
+    #[test]
+    fn a_missing_module_that_ends_the_output_still_offers_repair() {
+        let e = classify_failure(
+            "Backend exited (exit code: 1) before becoming ready.",
+            &tail(&[
+                "Failed to load custom node x.py: No module named 'pysam'",
+                "Traceback (most recent call last):",
+                "  File \"server.py\", line 18, in <module>",
+                "ModuleNotFoundError: No module named 'fastapi'",
+                "",
+            ]),
+        );
+        assert_eq!(e.kind, FailureKind::MissingModule);
+        assert!(e.detail.contains("No module named 'fastapi'"), "{}", e.detail);
+
+        // With no output at all, the error text is all there is.
+        let e = classify_failure("ModuleNotFoundError: No module named 'uvicorn'", &[]);
+        assert_eq!(e.kind, FailureKind::MissingModule);
     }
 
     #[test]

@@ -1305,6 +1305,7 @@ const es = {
       cloudRunEnded: 'Ejecución en la nube: {{status}}.',
       cloudRunEndedWithError: 'Ejecución en la nube: {{status}}: {{error}}',
       cloudRunFailed: 'La ejecución en la nube falló',
+      cloudOutputsUnverified: 'La ejecución terminó, pero la verificación de las salidas aún no está disponible. Actualiza la vista de archivos en la nube para reintentar.',
       cloudRunStreaming: 'El ejecutor en la nube está activo: mostrando el progreso en directo.',
       cloudRunSubmitted: 'Ejecución enviada a la nube: el progreso se muestra abajo.',
       cloudSignInRequired: 'Inicia sesión en BioNodulo Cloud primero.',
@@ -2283,6 +2284,8 @@ const es = {
     fromLastRun: 'De la última ejecución',
     dryRun_one: 'Vista previa: se ejecutaría {{count}} nodo, {{cached}} desde la caché',
     dryRun_other: 'Vista previa: se ejecutarían {{count}} nodos, {{cached}} desde la caché',
+    cancelledMany_one: '{{count}} ejecución cancelada',
+    cancelledMany_other: '{{count}} ejecuciones canceladas',
     showPlan: 'Ver plan',
   },
   quickAdd: {

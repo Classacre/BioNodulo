@@ -3,13 +3,14 @@
 // Three modes:
 //   - 'manual'  — user clicks Run. No auto-run.
 //   - 'change'  — re-runs 1.5s after the workflow becomes dirty (debounced).
-//   - 'instant' — re-runs 250ms after a run this editor submitted for the open
+//   - 'instant' — re-runs 250ms after a run this person started for the open
 //                 workflow completes successfully.
 //
 // Extracted from App.tsx so the auto-queue side effects live next to the state
 // that drives them.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { isOwnRunId } from '../../features/runs/runOwnership';
 import type { QueueMode, WorkflowNode, RunRecord } from '../../types';
 
 const QUEUE_MODE_KEY = 'bionodulo.queueMode';
@@ -21,14 +22,9 @@ export interface UseQueueModeArgs {
   submitting: boolean;
   activeNodes: WorkflowNode[];
   /** The newest run, which may be any client's. */
-  latestRun: Pick<RunRecord, 'run_id' | 'status' | 'options'> | undefined;
+  latestRun: Pick<RunRecord, 'run_id' | 'status' | 'options' | 'workflow_id'> | undefined;
   /** The workflow of the open tab, which `triggerRun` runs. */
   activeWorkflowId: string | undefined;
-  /**
-   * The workflow this editor submitted the run for, or undefined when the run
-   * is not one this editor submitted (another browser tab, the MCP host).
-   */
-  submittedWorkflowOf: (runId: string) => string | undefined;
   triggerRun: () => Promise<void> | void;
 }
 
@@ -44,7 +40,6 @@ export function useQueueMode({
   activeNodes,
   latestRun,
   activeWorkflowId,
-  submittedWorkflowOf,
   triggerRun,
 }: UseQueueModeArgs): UseQueueModeResult {
   const [queueMode, setQueueModeState] = useState<QueueMode>(() => {
@@ -90,11 +85,12 @@ export function useQueueMode({
     return () => clearTimeout(timer);
   }, [enabled, queueMode, dirty, submitting, activeNodes]);
 
-  // 'instant' mode: re-run the open workflow as soon as a run this editor
-  // submitted for it finishes successfully. The run list also holds other
-  // clients' runs, cloud runs and history, and the newest of those completing
-  // must not start anything. Each completed run is considered once, and one
-  // that had already completed when the mode turned on is not considered.
+  // 'instant' mode: re-run the open workflow as soon as a run this person
+  // started for it finishes successfully, also one started before a reload.
+  // The run list also holds other clients' runs, cloud runs and history, and
+  // the newest of those completing must not start anything. Each completed run
+  // is considered once, and one that had already completed when the mode
+  // turned on is not considered.
   const instantActive = enabled && queueMode === 'instant';
   const lastInstantRunRef = useRef<string | null>(null);
   const instantTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -112,14 +108,14 @@ export function useQueueMode({
   useEffect(() => {
     if (!instantActive) return;
     // While a submission is in flight its run can complete before it is
-    // registered as this editor's; it is looked at again once the submission ends.
+    // registered as this person's; it is looked at again once the submission ends.
     if (submitting) return;
     if (!latestRun) return;
     if (latestRun.status !== 'completed') return;
     if (lastInstantRunRef.current === latestRun.run_id) return;
     lastInstantRunRef.current = latestRun.run_id;
-    const workflowId = submittedWorkflowOf(latestRun.run_id);
-    if (latestRun.options?.cloud === true || workflowId === undefined || workflowId !== activeWorkflowId) return;
+    const workflowId = latestRun.workflow_id;
+    if (latestRun.options?.cloud === true || !isOwnRunId(latestRun.run_id) || !workflowId || workflowId !== activeWorkflowId) return;
     if (instantTimerRef.current) return;
     // Tiny delay so the UI can settle and the user can still cancel
     // the auto-queue by switching mode before the next run fires. The timer is
@@ -131,7 +127,7 @@ export function useQueueMode({
       if (submittingRef.current || activeWorkflowIdRef.current !== workflowId) return;
       void triggerRunRef.current();
     }, 250);
-  }, [instantActive, submitting, latestRun, activeWorkflowId, submittedWorkflowOf]);
+  }, [instantActive, submitting, latestRun, activeWorkflowId]);
 
   useEffect(() => () => {
     if (instantTimerRef.current) clearTimeout(instantTimerRef.current);

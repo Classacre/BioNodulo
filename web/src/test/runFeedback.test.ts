@@ -250,6 +250,25 @@ describe('one message per run', () => {
     expect(box.shown.size).toBe(1);
   });
 
+  it('tells a Stop of several runs in one message, while a run that fails meanwhile still says so', () => {
+    for (const runId of ['r1', 'r2', 'r3']) feedback.onSubmitted(runId, 'Calc');
+    advance(PROGRESS_DELAY_MS);
+    expect([...box.shown.keys()].sort()).toEqual(['run:r1', 'run:r2', 'run:r3']);
+    const done = feedback.stopMany(['r1', 'r2', 'r3']);
+    event('queue_cancel', { run_id: 'r1' });
+    event('queue_error', { run_id: 'r3', error: 'Disk full' });
+    expect(feedback.phaseOf('r1')).toBe('cancelled');
+    expect(box.shown.has('run:r1')).toBe(false);
+    expect(box.shown.get('run:r3')).toMatchObject({ tone: 'error' });
+
+    done([{ runId: 'r1', name: 'Calc' }, { runId: 'r2', name: 'Calc' }]);
+
+    expect(feedback.phaseOf('r2')).toBe('cancelled');
+    expect(box.shown.has('run:r2')).toBe(false);
+    expect(box.shown.get('runs:cancelled')).toMatchObject({ tone: 'info', title: '2 runs cancelled', message: 'Calc' });
+    expect(box.history.filter(toast => toast.title === 'Run cancelled')).toEqual([]);
+  });
+
   it('records a cancel from the editor once, whatever the socket says next', () => {
     feedback.onSubmitted('r1', 'Calc');
     feedback.onCancelled('r1');

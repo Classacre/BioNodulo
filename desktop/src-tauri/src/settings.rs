@@ -42,12 +42,42 @@ pub fn recover_corrupt_store(app: &AppHandle) {
     };
     if let Some(moved) = quarantine_if_corrupt(&dir.join(STORE_FILE), unix_now()) {
         log::warn!("[settings] unreadable settings moved to {}", moved.display());
-        app.state::<crate::supervisor::Supervisor>().add_notice(format!(
-            "Your settings file could not be read, so BioNodulo started with default settings. \
-             The unreadable copy was kept as {}.",
-            moved.display()
-        ));
+        let had_local_execution = std::fs::read(&moved)
+            .map(|bytes| local_execution_was_on(&bytes))
+            .unwrap_or(false);
+        app.state::<crate::supervisor::Supervisor>()
+            .add_notice(reset_notice(&moved, had_local_execution));
     }
+}
+
+/// What the user is told after the settings were reset.
+pub fn reset_notice(moved: &Path, had_local_execution: bool) -> String {
+    let mut notice = format!(
+        "Your settings file could not be read, so BioNodulo started with default settings. \
+         The unreadable copy was kept as {}.",
+        moved.display()
+    );
+    if had_local_execution {
+        notice.push_str(
+            " Local execution through WSL was switched on in it, and the defaults switch it \
+             off. Setup switches it back on while the BioNodulo Linux environment is still \
+             installed; otherwise workflows run on the cloud until local execution is set up \
+             again.",
+        );
+    }
+    notice
+}
+
+/// Whether an unreadable settings file still says `"localExecution": true`.
+/// A file cut short by a crash usually keeps its first keys.
+pub fn local_execution_was_on(bytes: &[u8]) -> bool {
+    const KEY: &str = "\"localExecution\"";
+    let text = String::from_utf8_lossy(bytes);
+    text.match_indices(KEY).any(|(at, _)| {
+        let rest = text[at + KEY.len()..].trim_start();
+        rest.strip_prefix(':')
+            .is_some_and(|value| value.trim_start().starts_with("true"))
+    })
 }
 
 /// Rename `path` to `<name>.corrupt-<timestamp>` when it exists and is not a
@@ -153,6 +183,23 @@ mod tests {
 
         assert!(quarantine_if_corrupt(&file, 1).is_some());
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_reset_that_switched_local_execution_off_says_so() {
+        assert!(local_execution_was_on(b"{\"firstRun\": false, \"localExecution\" :\n true, \"x"));
+        assert!(local_execution_was_on(b"{\"localExecution\":true"));
+        assert!(!local_execution_was_on(b"{\"localExecution\": false, \"fir"));
+        assert!(!local_execution_was_on(b"{\"firstRun\": fal"));
+        assert!(!local_execution_was_on(&[0xff, 0xfe, 0x00]));
+
+        let moved = Path::new("bionodulo-settings.json.corrupt-1");
+        let on = reset_notice(moved, true);
+        let off = reset_notice(moved, false);
+        assert!(on.starts_with(&off), "{on}");
+        assert!(on.contains("Local execution through WSL was switched on"), "{on}");
+        assert!(!off.contains("Local execution"), "{off}");
+        assert!(off.contains("bionodulo-settings.json.corrupt-1"), "{off}");
     }
 
     #[test]

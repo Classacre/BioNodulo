@@ -73,6 +73,26 @@ test("follows live events after the backfill", async () => {
   assert.deepEqual(logLines(page), ["[setup] Rebuilding the Python environment…", "INFO: Uvicorn running"]);
 });
 
+test("a line that arrives after a newer one is still shown", async () => {
+  // stdout and stderr are read by two tasks, so seq 3 can be emitted first.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const page = loadPage("loading", {
+    commands: {
+      get_startup_state: () => state(1, "health_wait"),
+      get_python_logs: () => gate.then(() => ({ seq: 1, lines: ["one"] })),
+    },
+  });
+  await flush();
+  page.emit("python:log", { seq: 1, line: "one" });
+  release();
+  await flush();
+  page.emit("python:log", { seq: 3, line: "three" });
+  page.emit("python:log", { seq: 2, line: "two" });
+  page.emit("python:log", { seq: 4, line: "four" });
+  assert.deepEqual(logLines(page), ["one", "three", "two", "four"]);
+});
+
 test("a failure marks the stage it happened in", async () => {
   const page = loadPage("loading", {
     commands: {

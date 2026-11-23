@@ -16,7 +16,6 @@ import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { toast } from '../../state/notifications';
-import { addRun, setRuns, updateRun } from '../../state/runs';
 import type { Workflow } from '../../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { createWorkflowId } from '../../utils/workflowId';
@@ -270,7 +269,6 @@ export function useWorkflow() {
     saveCloudWorkflowNow: cloud.saveNow,
     cloudSaveStates: cloud.saveStates, retryCloudSave: cloud.retryCloudSave,
     validate, resolve, resolveReport: masked ? null : resolveReport, clearResolveReport, submitRun,
-    addRun, updateRun, setRuns,
     cloudRestored: cloud.restored,
     cloudLoadError: cloud.loadError,
   };

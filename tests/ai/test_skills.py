@@ -2,9 +2,9 @@
 
 Skill discovery merges three roots (bundled < user < workspace, overriding by
 name) and caches per workspace; these tests point the bundled/user roots at
-tmp dirs so the suite stays hermetic. ``run_feynman`` is exercised with
-``shutil.which`` monkeypatched: once to a missing CLI (structured error) and
-once to ``sys.executable`` so a ``-c`` shim stands in for the real binary.
+tmp dirs so the suite stays hermetic. ``run_feynman`` is exercised once with
+``shutil.which`` finding no CLI (structured error) and otherwise with a Python
+script standing in for the real binary.
 The contexts here allow code tools; the switch itself is tested in
 ``test_tool_gating.py``.
 """
@@ -209,7 +209,7 @@ def test_import_skills_rejects_workspace_escape(tmp_path: Path, monkeypatch: pyt
     result = execute_tool("import_skills", {"path": str(source)}, ctx)
     assert result["status"] == "error"
     assert result["result"]["imported"] == []
-    assert "escapes the workspace" in result["result"]["errors"][0]["error"]
+    assert "Skill name refused" in result["result"]["errors"][0]["error"]
     assert not (tmp_path / "escape-hatch").exists()
 
 
@@ -229,15 +229,29 @@ async def test_run_feynman_not_installed(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert inner["available"] is False
 
 
+def _stand_in_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Python script stands in for the feynman CLI: it echoes its arguments, or waits."""
+    script = tmp_path / "feynman_stand_in.py"
+    script.write_text(
+        "import sys, time\n"
+        "if sys.argv[1:2] == ['wait']:\n"
+        "    time.sleep(30)\n"
+        "print(' '.join(sys.argv[1:]))\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    monkeypatch.setattr(skills, "_feynman_command", lambda: ([sys.executable, str(script)], None))
+
+
 @pytest.mark.asyncio
 async def test_run_feynman_installed_captures_stdout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(skills.shutil, "which", lambda name: sys.executable)
-    result = await aexecute_tool("run_feynman", {"args": ["-c", "print('hello feynman')"]}, _ctx(tmp_path))
+    _stand_in_cli(tmp_path, monkeypatch)
+    result = await aexecute_tool("run_feynman", {"args": ["alpha", "search", "hello feynman"]}, _ctx(tmp_path))
     assert result["status"] == "ok"
     inner = result["result"]
     assert inner["available"] is True
     assert inner["returncode"] == 0
-    assert "hello feynman" in inner["stdout"]
+    assert "alpha search hello feynman" in inner["stdout"]
 
 
 @pytest.mark.asyncio
@@ -245,7 +259,7 @@ async def test_run_feynman_timeout_enforced(monkeypatch: pytest.MonkeyPatch, tmp
     import asyncio
     import time
 
-    monkeypatch.setattr(skills.shutil, "which", lambda name: sys.executable)
+    _stand_in_cli(tmp_path, monkeypatch)
     ticks = 0
 
     async def other_request() -> None:
@@ -256,7 +270,7 @@ async def test_run_feynman_timeout_enforced(monkeypatch: pytest.MonkeyPatch, tmp
 
     started = time.monotonic()
     result, _ = await asyncio.gather(
-        aexecute_tool("run_feynman", {"args": ["-c", "import time; time.sleep(30)"], "timeout_s": 1}, _ctx(tmp_path)),
+        aexecute_tool("run_feynman", {"args": ["wait"], "timeout_s": 1}, _ctx(tmp_path)),
         other_request(),
     )
     assert result["status"] == "error"
