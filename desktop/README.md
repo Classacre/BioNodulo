@@ -20,6 +20,7 @@ desktop/
       commands.rs      #[tauri::command] handlers for the local pages
       supervisor.rs    Spawn the backend, health wait, startup state, log capture
       failure.rs       Classify a failed start (headline, detail, suggested fix)
+      log_mask.rs      Mask credentials in every log line the shell keeps or shows
       backend_log.rs   backend.log in the platform log directory, with rotation
       provision.rs     First-run venv creation + dependency install via bundled uv
       wsl.rs           Private WSL2 distribution for local execution on Windows
@@ -29,12 +30,14 @@ desktop/
       deeplink.rs      bionodulo:// deep-link handling
       security.rs      Navigation, deep-link and settings-write allowlists
     windows/hooks.nsh  NSIS hooks: enable WSL2 at install, guarded removal at uninstall
+    windows/English.nsh  Installer strings: the upgrade page warns about old uninstallers
     tauri.conf.json    Bundle targets, updater endpoint + pubkey, macOS hardening
   frontend/            Plain HTML/JS shell pages (no framework, no bundler)
     first-run.html     Setup wizard (venv creation, dependency install, progress)
     loading.html       Backend-starting splash + live log
     error.html         Failed start: cause, suggested fix, Retry, logs, diagnostics
-    *.test.mjs         node:test checks of the page scripts (npm run test:frontend)
+    *.test.mjs         node:test checks of the page scripts (npm run test:frontend);
+                       not embedded in the app: frontendDist lists the pages
   scripts/
     prepare-backend.mjs     Stage BioNodulo source -> assets/bionodulo-backend
     backend-files.mjs       Runtime file list and local-cache exclusions
@@ -65,11 +68,28 @@ The supervisor keeps a startup state (stage, label, error, notices) that any
 local page can read, so the loading page shows what happened before it opened.
 A failed start is classified (missing module, port in use, missing Python, WSL
 unavailable, timeout, exited) into a headline, a detail and, where one helps, a
-fix: "Repair environment" reinstalls the packages, "Run setup again" returns to
-the wizard. Retry always goes through the loading page. Every backend line is
-appended to `backend.log` (rotated at 5 MB, three files kept) in the platform
-log directory (`%LOCALAPPDATA%\com.bionodulo.desktop\logs` on Windows), next to
-the shell's own `shell.log`; "Open logs" opens that folder.
+fix: "Repair environment" reinstalls the packages of the runtime the backend
+runs in (the venv inside the WSL2 distribution when local execution is on, the
+native venv otherwise), "Run setup again" returns to the wizard, which also
+installs the engine into a distribution that is already there. Retry always
+goes through the loading page. A notice that did not stop the start (settings
+that could not be read) is shown on the error page, or once in a message box
+when the start succeeds. Every backend line is appended to `backend.log`
+(rotated at 5 MB, three files kept) in the platform log directory
+(`%LOCALAPPDATA%\com.bionodulo.desktop\logs` on Windows), next to the shell's
+own `shell.log`; "Open logs" opens that folder.
+
+Both logs, the loading page and "Copy diagnostics" mask credentials before
+they keep or show a line (`log_mask.rs`): the values of `token`,
+`access_token`, `refresh_token`, `id_token`, `code`, `password`, `sig` and
+`signature` query parameters, `Bearer` values, and values written after a
+password, secret, token or API key word. The backend also masks the query
+values of its own request lines (`bionodulo/api/log_masking.py`), because
+uvicorn logs the editor's event socket as `/ws?token=<access token>`. Log files
+written before this was added are not rewritten: delete old `backend.log*`
+files before attaching them to a bug report. "Copy diagnostics" also replaces
+the home directory with `~` in every form it takes (both slash styles, any
+letter case, `/mnt/c/...`, escaped inside JSON, percent-encoded).
 
 ## Python bundling strategy
 
@@ -172,7 +192,35 @@ releases as prereleases without first moving the updater endpoint off
 The updater replaces the app, not the per-user Python environment: an upgrade
 whose backend needs new packages relies on the environment check at start (a
 venv built by another installation's interpreter is rebuilt) or on "Repair
-environment" when the backend then fails on a missing module.
+environment" when the backend then fails on a missing module (under WSL it
+reinstalls the engine inside the distribution).
+
+## Upgrading
+
+Installing a newer version by hand over an older one shows Tauri's "already
+installed" page with two choices: "Uninstall before installing" (selected by
+default) runs the uninstaller of the installed version, "Do not uninstall"
+installs over it. Every version up to and including 0.1.1-alpha.10 has an
+uninstaller that always removes the private WSL2 distribution `BioNodulo`, and
+with it every local workflow result. On Windows, when upgrading from those
+versions, choose **"Do not uninstall"**, or back the distribution up first:
+
+```powershell
+wsl --export BioNodulo bionodulo-backup.tar
+```
+
+and restore it, if it was removed, with
+`wsl --import BioNodulo <folder> bionodulo-backup.tar`.
+
+A newer installer cannot prevent this: in the NSIS template of the Tauri
+bundler (`@tauri-apps/cli` 2.11.4) the old uninstaller runs when the user
+leaves that page, and the installer hooks run only later, inside the install
+section. What it can do is say so: `windows/English.nsh` replaces the
+bundler's English strings (`customLanguageFiles` in `tauri.conf.json`) and the
+page tells the user to choose "Do not uninstall". Uninstallers from later
+versions keep the distribution unless "delete application data" is ticked (see
+below). `RELEASE_CHECKLIST.md` lists the check and the release-note sentence
+the first release after 0.1.1-alpha.10 needs.
 
 ## Uninstalling
 
@@ -184,22 +232,5 @@ with `wsl --unregister BioNodulo`.
 
 ## Manual checks on a packaged build
 
-None of these can be proven without an installed build; run them on Windows
-before promoting a draft release:
-
-1. Start with the backend made to fail (for example rename
-   `bionodulo-backend\main.py` in the install directory): the error page names
-   the cause, Retry shows the loading page and, once the file is back, opens
-   the editor.
-2. "Open logs" opens a folder that contains `backend.log` (with the failed
-   start's output) and `shell.log`.
-3. "Copy diagnostics" puts a report on the clipboard with the home directory
-   shown as `~`.
-4. On the loading page, "Backend logs" opens and shows lines printed before the
-   page appeared.
-5. The first window appears without a white flash, and its title follows the
-   open workflow ("[42%] • name — BioNodulo" during a run).
-6. Change a setting in the editor and close the window at once: the setting is
-   there after the next start.
-7. Uninstall with "delete application data" unticked: `wsl -l -q` still lists
-   `BioNodulo`. Reinstall, uninstall with it ticked: the distribution is gone.
+`RELEASE_CHECKLIST.md` lists what only an installed build can show; run it on
+Windows before promoting a draft release.
