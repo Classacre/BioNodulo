@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, apiPost } from '../../api/client';
-import { claimRun } from '../../features/runs/runSubmission';
+import { claimEngineRun } from '../../features/runs/runSubmission';
 import { logError } from '../../state/logging';
 import {
   validateCheckpointManifestResponse,
@@ -181,7 +181,9 @@ export function useWorkflowRuntimeArtifacts() {
     const data = validateWorkflowTriggerEvaluationResponse(rawData);
     // Submitting due triggers is this person's request: the runs it queued are theirs.
     for (const submitted of data.submitted_runs) {
-      if (submitted.status === 'submitted' && typeof submitted.run_id === 'string' && submitted.run_id) claimRun(submitted.run_id);
+      if (submitted.status === 'submitted' && typeof submitted.run_id === 'string' && submitted.run_id) {
+        void claimEngineRun(submitted.run_id);
+      }
     }
     setTriggerEvaluation(data);
     return data;

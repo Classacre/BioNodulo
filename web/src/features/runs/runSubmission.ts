@@ -3,11 +3,14 @@
 // submitWorkflowRun: check the workflow, ask for its parameters, check what
 // this computer needs, stage the inputs of a cloud run, submit, and register
 // what was queued as this person's run. A run started on this person's behalf
-// outside that path (the assistant, a due trigger, a cloud submission whose
-// answer was lost) is made theirs with claimRun.
+// outside that path is made theirs with claimRun: a cloud submission whose
+// answer was lost, and through claimEngineRun, which also lists it under its
+// workflow, a run this computer's engine queued for the assistant or a due
+// trigger.
 
 import { getDefaultStore } from 'jotai';
 import type { AIChatStep } from '../../api/aiChat';
+import { apiGet } from '../../api/client';
 import type { RunOptions } from '../../api/runs';
 import {
   localDirectorySize,
@@ -27,7 +30,8 @@ import { confirmDialog, promptDialog } from '../../state/dialogs';
 import { appendLog } from '../../state/logs';
 import { toast } from '../../state/notifications';
 import { runSubmittingAtom } from '../../state/runAtoms';
-import { addRun } from '../../state/runs';
+import { logError } from '../../state/logging';
+import { addRun, getRuns, updateRun } from '../../state/runs';
 import { logTelemetry } from '../../state/telemetry';
 import type { ObjectInfo, ResolveReport, RunRecord, Workflow } from '../../types';
 import { parseCloudPreviewGraph } from '../../utils/cloudPreview';
@@ -134,6 +138,45 @@ export function claimRun(runId: string, name = ''): void {
   runFeedback.onSubmitted(runId, name);
 }
 
+const ENGINE_STATUS: Record<string, RunRecord['status']> = {
+  pending: 'pending', queued: 'pending', running: 'running', completed: 'completed',
+  error: 'error', failed: 'error', cancelled: 'cancelled',
+};
+
+/**
+ * A run this computer's engine queued on this person's behalf (the assistant,
+ * a due trigger): claimed, and listed as a run of the workflow it runs. Only
+ * the engine knows that workflow, and its events do not name it, so the run's
+ * record is read once.
+ */
+export async function claimEngineRun(runId: string, name = ''): Promise<void> {
+  claimRun(runId, name);
+  let data: unknown;
+  try {
+    data = await apiGet<unknown>(`/api/runs/${encodeURIComponent(runId)}`);
+  } catch (err) {
+    logError('runs.claim.read', err);
+    return;
+  }
+  if (!data || typeof data !== 'object') return;
+  const stored = data as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+  const workflowId = text(stored.workflow_id);
+  const workflowName = name || text(stored.workflow_name);
+  const plan = Array.isArray(stored.execution_plan) ? stored.execution_plan.filter((id): id is string => typeof id === 'string') : [];
+  const status = ENGINE_STATUS[String(stored.status)];
+  const known = getRuns().some(run => run.run_id === runId);
+  // A record only moves forward (state/runs mergeRunRecord): an end its
+  // events already told is not undone by this older read.
+  updateRun(runId, {
+    ...(workflowId ? { workflow_id: workflowId } : {}),
+    ...(workflowName ? { workflow_name: workflowName } : {}),
+    execution_plan: plan,
+    ...(status ? { status } : {}),
+    ...(known ? {} : { start_time: new Date().toISOString() }),
+  });
+}
+
 /** The assistant's tools that queue a run; the run they queue is this person's. */
 const ASSISTANT_RUN_TOOLS = new Set(['run_workflow', 'retry_run']);
 
@@ -147,7 +190,7 @@ export function claimAssistantRun(step: Pick<AIChatStep, 'type' | 'status' | 'na
   if (step.type !== 'tool_result' || step.status === 'error' || !step.name || !ASSISTANT_RUN_TOOLS.has(step.name)) return;
   const payload = step.result?.result;
   const runId = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).run_id : undefined;
-  if (typeof runId === 'string' && runId) claimRun(runId, step.name === 'run_workflow' ? workflowName : '');
+  if (typeof runId === 'string' && runId) void claimEngineRun(runId, step.name === 'run_workflow' ? workflowName : '');
 }
 
 /** The one place a run this person just started enters the run list. */

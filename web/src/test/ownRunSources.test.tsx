@@ -22,7 +22,7 @@ import { useQueueMode } from '../hooks/workflow/useQueueMode';
 import { useWorkflowRuntimeArtifacts } from '../hooks/workflow/useWorkflowRuntimeArtifacts';
 import i18n, { setLanguage } from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
-import { addRun, canvasRunScopeAtom, getRuns, setRuns } from '../state/runs';
+import { addRun, canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
 import { makeConsoleActionCopy } from '../utils/consoleActionCopy';
 
@@ -68,10 +68,27 @@ function host(prefix: string, { cloud = false, editorMode = false } = {}): RunSu
 const submit = (prefix: string, request: Partial<RunRequest>, options?: { cloud?: boolean; editorMode?: boolean }) =>
   submitWorkflowRun({ workflow, mode: options?.cloud ? 'cloud' : 'local', ...request }, host(prefix, options));
 
-/** The run the engine lists once a run it did not hear of from the editor reaches its queue. */
+/** A run of the open workflow listed with everything known about it (a teammate's, read from the engine's queue). */
 function listedByTheEngine(runId: string, patch: Partial<RunRecord> = {}): void {
   addRun(pendingRunRecord({ run_id: runId, workflow_id: workflow.id, workflow_name: workflow.name, execution_plan: [], ...patch }));
 }
+
+/**
+ * A run the engine queued without the editor submitting it: its socket events
+ * reach the run list first, and they do not name the workflow; the engine's
+ * record of the run does.
+ */
+function queuedByTheEngine(runId: string): void {
+  updateRun(runId, { status: 'running', start_time: new Date().toISOString() });
+  mocks.apiGet.mockImplementation(async (path: string) => (path === `/api/runs/${runId}`
+    ? { run_id: runId, status: 'running', workflow_id: workflow.id, workflow_name: workflow.name, execution_plan: ['qc_00000002'] }
+    : {}));
+}
+
+/** Until the claim has read the engine's record of the run. */
+const listedUnderItsWorkflow = (runId: string) => vi.waitFor(() => {
+  expect(getRuns().find(run => run.run_id === runId)?.workflow_id).toBe(workflow.id);
+});
 
 const copy = () => makeConsoleActionCopy(i18n.t.bind(i18n));
 
@@ -143,25 +160,27 @@ const SOURCES: Source[] = [
   {
     name: 'the assistant\'s run_workflow in this editor\'s chat',
     start: async () => {
+      queuedByTheEngine('assistant-run');
       claimAssistantRun({ type: 'tool_result', name: 'run_workflow', status: 'completed',
         result: { status: 'ok', result: { run_id: 'assistant-run', status: 'queued' } } }, workflow.name);
-      listedByTheEngine('assistant-run');
+      await listedUnderItsWorkflow('assistant-run');
       return 'assistant-run';
     },
   },
   {
     name: 'the assistant\'s retry_run in this editor\'s chat',
     start: async () => {
+      queuedByTheEngine('assistant-retry');
       claimAssistantRun({ type: 'tool_result', name: 'retry_run', status: 'completed',
         result: { status: 'ok', result: { retried_from: 'old', run_id: 'assistant-retry' } } }, workflow.name);
-      listedByTheEngine('assistant-retry');
+      await listedUnderItsWorkflow('assistant-retry');
       return 'assistant-retry';
     },
   },
   {
     name: 'Submit due triggers',
     start: async () => {
-      mocks.apiGet.mockRejectedValue(new Error('offline'));
+      queuedByTheEngine('trigger-run');
       mocks.apiPost.mockImplementation(async (path: string) => (path === '/workflow_triggers/evaluate' ? {
         due_schedule_triggers: [{ target_workflow: 'weekly-qc' }], due_schedule_count: 1,
         due_file_watch_triggers: [], due_file_watch_count: 0,
@@ -175,7 +194,7 @@ const SOURCES: Source[] = [
       await act(async () => { await view.result.current.evaluateWorkflowTriggers(undefined, { submitRuns: true }); });
       view.unmount();
       expect(isOwnRunId('not-submitted')).toBe(false);
-      listedByTheEngine('trigger-run');
+      await listedUnderItsWorkflow('trigger-run');
       return 'trigger-run';
     },
   },
@@ -231,6 +250,26 @@ describe.each(SOURCES)('a run started by $name', ({ start, cloud }) => {
     expect(ends).toHaveLength(1);
     expect(ends[0].tone).toBe('error');
     expect(ends[0].title).toMatch(/failed: Out of memory$/);
+  });
+});
+
+describe('a run the engine queued for this person', () => {
+  it('is listed as a run of the workflow it runs, without undoing what its events told', async () => {
+    queuedByTheEngine('assistant-run');
+    // Its end was heard before the engine's record was read.
+    updateRun('assistant-run', { status: 'completed' });
+    claimAssistantRun({ type: 'tool_result', name: 'run_workflow', status: 'completed',
+      result: { status: 'ok', result: { run_id: 'assistant-run', status: 'queued' } } }, workflow.name);
+    await listedUnderItsWorkflow('assistant-run');
+    expect(getRuns()[0]).toMatchObject({ status: 'completed', workflow_name: 'RNA-seq QC', execution_plan: ['qc_00000002'] });
+  });
+
+  it('is listed when no event has reached the run list yet', async () => {
+    mocks.apiGet.mockImplementation(async () => ({ run_id: 'early', status: 'pending', workflow_id: workflow.id, workflow_name: 'RNA-seq QC' }));
+    claimAssistantRun({ type: 'tool_result', name: 'run_workflow', status: 'completed',
+      result: { status: 'ok', result: { run_id: 'early', status: 'queued' } } }, workflow.name);
+    await listedUnderItsWorkflow('early');
+    expect(store.get(activeRunAtom)?.run_id).toBe('early');
   });
 });
 
