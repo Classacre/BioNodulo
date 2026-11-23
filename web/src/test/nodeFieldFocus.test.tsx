@@ -16,9 +16,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import '../i18n';
 import NodeWidgets from '../components/canvas/NodeWidgets';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
+import { canvasLowDetailAtom } from '../components/canvas/ZoomLod';
 import { BioNodeActionsContext, type BioNodeActions } from '../components/canvas/bioNodeActions';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
-import type { NodeMetadata, ObjectInfo, WorkflowNode } from '../types';
+import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../types';
 import { partitionParams } from '../utils/paramVisibility';
 
 vi.mock('../api/client', () => ({
@@ -134,6 +135,40 @@ describe('a commit on blur', () => {
     expect(nodeElement(view.container, 'q')).toHaveStyle({ visibility: 'visible' });
     expect(fieldIn(view.container, 'q', 'mode')).toBe(mode);
     expect(document.activeElement).toBe(mode);
+  });
+});
+
+// Zoomed out, a node body mounts the connection points of its linked
+// parameters only, so a node measured then has no bounds for the others.
+describe('a link made while zoomed out', () => {
+  afterEach(() => { getDefaultStore().set(canvasLowDetailAtom, false); });
+
+  it('is drawn when it ends on a shown parameter of a node measured while zoomed out', async () => {
+    const api: { addNode?: (node: WorkflowNode) => void; setEdges?: (edges: WorkflowEdge[]) => void } = {};
+    function LinkEditor() {
+      const [nodes, setNodes] = useState<WorkflowNode[]>([{ id: 'a', type: 'text', position: [0, 0], params: { value: 'x' } }]);
+      const [edges, setEdges] = useState<WorkflowEdge[]>([]);
+      api.addNode = node => setNodes(previous => [...previous, node]);
+      api.setEdges = setEdges;
+      return <WorkflowCanvas nodes={nodes} edges={edges} objectInfo={objectInfo} workflowId="lod" workflowName="Zoomed out"
+        onNodesChange={setNodes} onEdgesChange={setEdges} onPushHistory={vi.fn()} snapToGrid={false} showMinimap={false} />;
+    }
+    const view = render(<LinkEditor />);
+    await measured(view.container, ['a']);
+    act(() => getDefaultStore().set(canvasLowDetailAtom, true));
+    act(() => api.addNode!({ id: 'b', type: 'text', position: [300, 0], params: {} }));
+    await measured(view.container, ['b']);
+    const pointOf = (key: string) => nodeElement(view.container, 'b').querySelector(`[data-port="in:${key}"]`);
+    expect(pointOf('value')).toBeNull();
+    const logged = vi.spyOn(console, 'error');
+
+    act(() => api.setEdges!([{ id: 'a-b', from: { node: 'a', output: 'value' }, to: { node: 'b', input: 'value' } }]));
+
+    await waitFor(() => expect(view.container.querySelector('.react-flow__edge[data-id="a-b"]')).not.toBeNull());
+    expect(pointOf('value')).not.toBeNull();
+    // React Flow never looked for the link's end among bounds that lack it (error 008).
+    expect(logged.mock.calls.map(call => String(call[1] ?? call[0]))).not.toContainEqual(expect.stringContaining('[008]'));
+    logged.mockRestore();
   });
 });
 

@@ -6,6 +6,7 @@ import {
   type Dispatch, type RefObject, type SetStateAction,
 } from 'react';
 import { applyEdgeChanges, type Edge as RFEdge, type EdgeChange, type Node as RFNode, type NodeChange } from '@xyflow/react';
+import { getDefaultStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
 import { drawnParams } from '../../../utils/paramVisibility';
@@ -14,6 +15,7 @@ import {
   NO_PORTS, followReroutes, ioPanelPorts, toGraphNode, type ConnectedPorts, type GraphNodeOptions, type NodeModel,
 } from '../model/toGraphNode';
 import { edgeLookCache, toRfEdge, toRfNode } from '../model/rfElements';
+import { canvasLowDetailAtom } from '../ZoomLod';
 import type { CanvasSettings } from './useCanvasSettings';
 import { useNodeChanges, type HelperLineState } from './useNodeChanges';
 import type { SubgraphView } from './useSubgraphView';
@@ -21,10 +23,12 @@ import type { SubgraphView } from './useSubgraphView';
 // What each React Flow node and edge was built from, keyed by its `data`
 // object: React Flow keeps that object when it copies a node or edge to set
 // its selection or measurement, so the reconcile can tell an untouched element
-// from one whose inputs changed. `handles` are the handles the node draws.
+// from one whose inputs changed. `handles` are the handles the node draws,
+// `ends` the ones a link ends on.
 const nodeSources = new WeakMap<object, {
-  wn: WorkflowNode; key: string; settings: object; handles: ReadonlySet<string>; collapsed: boolean;
+  wn: WorkflowNode; key: string; settings: object; handles: ReadonlySet<string>; ends: readonly string[]; collapsed: boolean;
 }>();
+const NO_ENDS: readonly string[] = [];
 const edgeSources = new WeakMap<object, { edge: WorkflowEdge; outType: string; muted: boolean; settings: object }>();
 // The model of a workflow node depends on the node, the build options and
 // which of its own ports have an edge; an edit rebuilds only the nodes it touched.
@@ -190,7 +194,10 @@ export function useRfGraph({
   // parameter got a link). With the old bounds React Flow would look for that
   // handle among them, not find it and report error 008. A handle that comes
   // without a link (a row opened under "N more") changes the node's size, and
-  // React Flow measures the node again by itself.
+  // React Flow measures the node again by itself. Zoomed out, a body mounts the
+  // connection points of its linked parameters only (ZoomLod), so a node
+  // measured then has no bounds for the others: there, any new link end on a
+  // node measures it afresh.
   //
   // Grouping (native sub-flows): a group is a `type: 'group'` node; children
   // reference it via `parentId`, and React Flow requires parents before children.
@@ -200,6 +207,8 @@ export function useRfGraph({
       return;
     }
     reconcileSkippedRef.current = false;
+    // Read, not subscribed to: crossing the zoom threshold rebuilds no node.
+    const zoomedOut = getDefaultStore().get(canvasLowDetailAtom);
     setRfNodes(prev => {
       const prevById = new Map(prev.map(n => [n.id, n]));
       const groupAbs = new Map<string, { x: number; y: number }>();
@@ -220,13 +229,14 @@ export function useRfGraph({
         const model = graphModel.models.get(wn.id);
         const handles = drawnHandles(model);
         const collapsed = model?.graph.collapsed ?? false;
+        const ends = connected.portsByNode.get(wn.id) ?? NO_ENDS;
         const node = toRfNode(wn, model?.graph ?? null, { parent, selected: previous?.selected ?? false, missing, t: tRef.current });
-        nodeSources.set(node.data, { wn, key, settings: buildOptions, handles, collapsed });
+        nodeSources.set(node.data, { wn, key, settings: buildOptions, handles, ends, collapsed });
         // The handles a link ends on that this build draws were all drawn
         // (and measured) before. A group or a subgraph boundary panel is drawn
         // from its stored ports alone.
-        const keepsBounds = source && source.collapsed === collapsed && (!model
-          || (connected.portsByNode.get(wn.id) ?? []).every(port => !handles.has(port) || source.handles.has(port)));
+        const keepsBounds = source && source.collapsed === collapsed && (!model || ends.every(port =>
+          (!handles.has(port) || source.handles.has(port)) && (!zoomedOut || source.ends.includes(port))));
         return previous?.measured && keepsBounds ? { ...node, measured: previous.measured } : node;
       });
       // Parents (groups) must come before their children.
