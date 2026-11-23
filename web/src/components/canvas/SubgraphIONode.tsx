@@ -12,7 +12,7 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { NODE_HEADER_H, NODE_PIN_H } from '../../utils/nodeLayout';
 import { ADD_PORT_HANDLE } from '../../utils/subgraphView';
-import { typeColor } from '../../utils/typeColors';
+import { portColorVars } from '../../utils/typeColors';
 
 interface SubgraphIONodeData extends Record<string, unknown> {
   kind: 'inputs' | 'outputs';
@@ -49,7 +49,7 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
                   position={Position.Left}
                   id={port.name}
                   className={`bio-handle bio-handle-in ${port.connected ? 'connected' : ''}`}
-                  style={{ '--port-color': typeColor(port.type) } as CSSProperties}
+                  style={portColorVars(port.type) as CSSProperties}
                   data-port={`in:${port.name}`}
                   data-type={port.type}
                 />
@@ -61,7 +61,7 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
                   position={Position.Right}
                   id={port.name}
                   className={`bio-handle bio-handle-out ${port.connected ? 'connected' : ''}`}
-                  style={{ '--port-color': typeColor(port.type) } as CSSProperties}
+                  style={portColorVars(port.type) as CSSProperties}
                   data-port={`out:${port.name}`}
                   data-type={port.type}
                 />

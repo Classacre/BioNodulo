@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { followReroutes } from '../components/canvas/model/toGraphNode';
 import { edgeLookCache, toRfEdge } from '../components/canvas/model/rfElements';
-import { NEUTRAL_TYPE_COLOR, textColorOn, typeColor } from '../utils/typeColors';
+import { BUILT_IN_PALETTES, completePalette } from '../state/palettes';
+import {
+  ALL_TYPE_COLORS, NEUTRAL_TYPE_COLOR, PORT_RING_CONTRAST, contrastRatio, portColorVars, portRingColor, textColorOn, typeColor,
+} from '../utils/typeColors';
 import type { WorkflowEdge } from '../types';
 
 describe('type colours', () => {
@@ -41,6 +44,50 @@ describe('type colours', () => {
     expect(textColorOn('#f59e0b')).toBe('#0f172a');
     expect(textColorOn('#334155')).toBe('#ffffff');
     expect(textColorOn('not a colour')).toBe('#ffffff');
+  });
+});
+
+describe('the ring of a free port', () => {
+  it('stands out 3:1 from the node and the canvas around it in every built-in palette, for every type colour', () => {
+    expect(BUILT_IN_PALETTES).toHaveLength(6);
+    const misses: string[] = [];
+    for (const palette of BUILT_IN_PALETTES) {
+      const mode = palette.mode ?? 'light';
+      const tokens = completePalette(palette)[mode];
+      for (const color of ALL_TYPE_COLORS) {
+        const ring = portRingColor(color, mode);
+        for (const background of [tokens.surface, tokens.canvas]) {
+          const ratio = contrastRatio(ring, background);
+          if (ratio < PORT_RING_CONTRAST) misses.push(`${palette.id} ${color} -> ${ring} on ${background}: ${ratio.toFixed(2)}`);
+        }
+      }
+    }
+    expect(misses).toEqual([]);
+  });
+
+  it('keeps a type colour that already stands out, and changes a faint one only as far as it must', () => {
+    // Indigo is dark enough on light palettes and light enough on dark ones.
+    expect(portRingColor(typeColor('INT'), 'light')).toBe(typeColor('INT'));
+    // Lime is 1.5:1 on white: darkened, but not to the 4.5:1 of text.
+    const lime = portRingColor('#a3e635', 'light');
+    expect(lime).not.toBe('#a3e635');
+    expect(contrastRatio(lime, '#eef3f4')).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(lime, '#eef3f4')).toBeLessThan(4);
+    // Dark blue is lightened for the dark palettes.
+    expect(contrastRatio(portRingColor(typeColor('CRAM'), 'dark'), '#1e293b')).toBeGreaterThanOrEqual(3);
+  });
+
+  it('is handed to each port with its type colour', () => {
+    expect(portColorVars('FASTQ')).toEqual({
+      '--port-color': typeColor('FASTQ'),
+      '--port-ring-light': portRingColor(typeColor('FASTQ'), 'light'),
+      '--port-ring-dark': portRingColor(typeColor('FASTQ'), 'dark'),
+    });
+  });
+
+  it('measures contrast as WCAG does', () => {
+    expect(contrastRatio('#000000', '#ffffff')).toBeCloseTo(21, 5);
+    expect(contrastRatio('#777777', '#ffffff')).toBeCloseTo(4.48, 2);
   });
 });
 

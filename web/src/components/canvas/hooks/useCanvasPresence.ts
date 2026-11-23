@@ -4,7 +4,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useReactFlow, type OnSelectionChangeParams } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
 import type { AwarenessState } from '../../../collab/types';
+import { editableTarget } from '../../../commands/keybindingService';
 import { selectedNodeIdAtom } from '../../../state/uiAtoms';
+
+/**
+ * A press on the canvas (not in one of its fields) ends a text selection left
+ * elsewhere on the page, a line of the log say, as Firefox does by itself:
+ * Ctrl+C leaves a text selection to the browser, so a stale one would be
+ * copied instead of the nodes. Text just selected is still copied while the
+ * user stays where they selected it.
+ */
+export function endOutsideTextSelection(event: React.PointerEvent<HTMLElement>): void {
+  const host = event.currentTarget;
+  // React passes on presses inside a menu or dialog drawn into a portal.
+  if (!(event.target instanceof Node) || !host.contains(event.target) || editableTarget(event.target)) return;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.anchorNode || host.contains(selection.anchorNode)) return;
+  selection.removeAllRanges();
+}
 
 export function useCanvasSelection(onCollabSelection?: (selection: AwarenessState['selection']) => void) {
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);

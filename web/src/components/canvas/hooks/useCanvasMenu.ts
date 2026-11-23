@@ -1,9 +1,9 @@
 // Which context menu is open and on what: a node, a group frame, a link or the
 // empty canvas, with the pointer in flow coordinates for the items that place
 // something there. canvasMenus.buildMenuItems turns it into items. A
-// right-click on a node outside the selection selects it, so the menu's
-// commands act on what the menu was opened on; inside the selection they act
-// on all of it.
+// right-click on a node outside the selection selects it alone, links
+// included, as a click does, so the menu's commands act on what the menu was
+// opened on; inside the selection they act on all of it.
 import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
 import { useReactFlow, type Edge as RFEdge, type Node as RFNode } from '@xyflow/react';
 import type { FlowPoint } from '../canvasModel';
@@ -16,7 +16,7 @@ export interface OpenMenu {
   target: MenuTarget;
 }
 
-export function useCanvasMenu(setRfNodes: Dispatch<SetStateAction<RFNode[]>>) {
+export function useCanvasMenu(setRfNodes: Dispatch<SetStateAction<RFNode[]>>, setRfEdges: Dispatch<SetStateAction<RFEdge[]>>) {
   const rf = useReactFlow();
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const open = useCallback((e: React.MouseEvent | MouseEvent, target: (at: FlowPoint) => MenuTarget) => {
@@ -26,9 +26,10 @@ export function useCanvasMenu(setRfNodes: Dispatch<SetStateAction<RFNode[]>>) {
   const onNodeContextMenu = useCallback((e: React.MouseEvent, node: RFNode) => {
     if (!node.selected) {
       setRfNodes(ns => ns.map(n => ((n.selected ?? false) === (n.id === node.id) ? n : { ...n, selected: n.id === node.id })));
+      setRfEdges(es => (es.some(edge => edge.selected) ? es.map(edge => (edge.selected ? { ...edge, selected: false } : edge)) : es));
     }
     open(e, at => ({ kind: node.type === 'group' ? 'group' : 'node', nodeId: node.id, at }));
-  }, [open, setRfNodes]);
+  }, [open, setRfNodes, setRfEdges]);
   const onEdgeContextMenu = useCallback((e: React.MouseEvent, edge: RFEdge) => {
     open(e, at => ({ kind: 'edge', edgeId: edge.id, at }));
   }, [open]);

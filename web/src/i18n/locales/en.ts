@@ -1506,6 +1506,8 @@ const en = {
     },
     selectNodeFirst: 'Select a node first',
     pinnedKept: 'Pinned nodes were kept',
+    pasteLinksLeftOut_one: '{{count}} link into the copy was left out: its node is not here or does not fit',
+    pasteLinksLeftOut_other: '{{count}} links into the copy were left out: their nodes are not here or do not fit',
     viewLocked: 'The view is locked',
     unlockView: 'Unlock',
     autoArrangeNodes: 'Auto-arrange nodes',
@@ -1537,6 +1539,8 @@ const en = {
       typeMismatch: 'Unusual connection',
       linked: 'linked',
       replaced: 'Replaced the link from {{node}} ({{output}})',
+      notRestored: 'The earlier link could not be restored',
+      notRestoredReason: 'One of its nodes is gone, its input is taken, or it would make a loop.',
       refused: {
         loop: 'That would create a loop: {{target}} already feeds {{source}}.',
         sameDirection: 'Connect an output to an input.',
