@@ -153,9 +153,13 @@ async function setUpLocalExecution() {
   } catch {
     return false; // Not a Windows build, or the command is unavailable.
   }
-  if (!status || !status.requiresWsl || status.state === "ready") return false;
+  if (!status || !status.requiresWsl) return false;
 
-  if (!status.userFixable) {
+  // A distribution that is already there is set up again too: setup keeps it
+  // and reinstalls the engine inside it, which is what a failed start under
+  // WSL needs, and it switches local execution back on when the settings were
+  // reset.
+  if (status.state !== "ready" && !status.userFixable) {
     $("localDetail").textContent = status.message || "";
     show("local");
     return true;
