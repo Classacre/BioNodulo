@@ -211,14 +211,42 @@ names); a small table in `cache.py` does it for builtin nodes whose name
 misleads (the VEP `cache_dir` and the BUSCO `download_path` are databases the
 node reads).
 
-A failed node's reason in `run_metadata.json` is masked with
-`redact_error_text` (`bionodulo/core/credentials.py`): token shapes, basic
+### Secrets in what a run shows and stores
+
+Command text and error text are masked where they leave the engine, with
+`redact_error_text` (`bionodulo/core/credentials.py`). The places are:
+
+- the `[subprocess] Starting:` log event of every tool (`run_subprocess`), and
+  the server log line of a command node;
+- the messages of the command errors (`CommandExecutionError`, its
+  out-of-memory form and `CommandCancelledError`);
+- a failed node's reason and traceback: the `node_error` event, the durable
+  run event, the node's result that the run queue keeps and
+  `GET /api/runs/{id}` and `/api/history` serve, `run_metadata.json` (read by
+  `GET /api/runs/{id}/logs` and copied into the RO-Crate), and the error
+  outputs of a node set to continue on failure;
+- the reason a try/catch node hands to its catch branch, the per-iteration
+  errors of a loop and its `node_error` events, and a `queue_error`.
+
+The cloud worker forwards the engine's events as they are emitted, so the
+website stores the masked text too. What is not changed: the command that is
+executed, the values nodes hand to each other, and a tool's own stdout and
+stderr (its log files and their log events). A tool that prints a secret
+prints it; the engine does not rewrite tool output. A password typed into a
+node parameter is part of the workflow document, which a run keeps whole to
+reopen and retry it; the credential store (`credential://`) keeps it out.
+
+The mask recognises a secret for certain: token shapes, basic
 authentication, a value after a secret keyword (`--password x`,
-`DB_PASSWORD=x`), the password of `curl -u user:password` and of
-`sshpass -p password`, URL user info and the query of a signed URL. Checksums,
-plain queries and paths stay readable. Output summaries use the broader
-`redact_secret_text`, which also masks every URL query and long
-random-looking runs.
+`DB_PASSWORD=x`, `DB_PWD=x`), the password of `curl -u user:password` and of
+`sshpass -p password`, URL user info and the query of a signed URL. It reads a
+command line like a shell: a backslash line continuation joins lines, a
+separator inside quotes does not end the command, and a quoted password is
+masked up to its own closing quote. Checksums, plain queries, paths, the
+shell's `pwd` and `PWD`, a file such as `/etc/passwd` and a parser's
+`unexpected token: ATG` stay readable. Masking takes time linear in the
+length of the text. Output summaries use the broader `redact_secret_text`,
+which also masks every URL query and long random-looking runs.
 
 ## Node registry
 

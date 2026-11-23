@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import signal
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
+from bionodulo.core.credentials import redact_error_text
 from bionodulo.execution.errors import (
     NodeCancelledError,
     NodeExitCodeError,
@@ -113,7 +115,7 @@ class CommandCancelledError(NodeCancelledError):
     node as *cancelled* rather than *failed*.
 
     Attributes:
-        cmd: The command string that was cancelled.
+        cmd: The command line that was cancelled, its passwords masked.
     """
 
     def __init__(self, cmd: str) -> None:
@@ -125,7 +127,7 @@ class CommandExecutionError(NodeExitCodeError):
     """Raised when a subprocess command exits with a non-zero code.
 
     Attributes:
-        cmd: The command string that failed.
+        cmd: The command line that failed, its passwords masked.
         returncode: The exit code returned by the process.
         stdout_path: Path to the captured stdout log file.
         stderr_path: Path to the captured stderr log file.
@@ -363,7 +365,16 @@ async def run_subprocess(
     else:
         merged_env = {**_sanitized_parent_env(), **(env or {})}
 
-    cmd_str = cmd if isinstance(cmd, str) else " ".join(cmd)
+    # The command line leaves the engine in the log event below and in the
+    # message of every error raised here, so it leaves with its passwords
+    # masked; the process itself gets the command as given. An argument list
+    # is shown quoted the way it is passed on, so the mask sees where each
+    # argument ends ("-H 'Accept: a; q=1' -u alice:pw").
+    if isinstance(cmd, str):
+        shown_cmd = redact_error_text(cmd)
+    else:
+        parts = [str(part) for part in cmd]
+        shown_cmd = redact_error_text(subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts))
 
     def _emit(level: str, message: str) -> None:
         if emit:
@@ -376,7 +387,7 @@ async def run_subprocess(
                 },
             )
 
-    _emit("info", f"[subprocess] Starting: {cmd_str}")
+    _emit("info", f"[subprocess] Starting: {shown_cmd}")
 
     async def _drain_stream(
         stream: asyncio.StreamReader | None,
@@ -515,7 +526,7 @@ async def run_subprocess(
             _emit("error", "[subprocess] Cancelled; terminating process group")
             await _terminate_process(process)
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
-            raise CommandCancelledError(cmd_str)
+            raise CommandCancelledError(shown_cmd)
         except asyncio.CancelledError:
             # Queue shutdown cancels the task itself, rather than signalling
             # cancel_event. The child still needs explicit termination.
@@ -542,7 +553,7 @@ async def run_subprocess(
     if returncode != 0:
         stderr_tail = (stderr_result[0] or "")[-STDERR_TAIL_LIMIT:]
         error_kwargs = {
-            "cmd": cmd_str,
+            "cmd": shown_cmd,
             "returncode": returncode,
             "stdout_path": stdout_path or Path("/dev/null"),
             "stderr_path": stderr_path or Path("/dev/null"),

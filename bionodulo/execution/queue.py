@@ -19,6 +19,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
+from bionodulo.core.credentials import redact_error_text
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.run_store import RunStore
 from bionodulo.workflow.graph import edge_source, edge_target, topological_sort
@@ -872,11 +873,12 @@ class RunQueue:
             else:
                 request.status = RunStatus.FAILED
         except Exception as exc:
-            request.result = {"status": "failed", "error": str(exc)}
+            reason = redact_error_text(str(exc))
+            request.result = {"status": "failed", "error": reason}
             if request.status not in (RunStatus.CANCELLED, RunStatus.INTERRUPTED):
                 request.status = RunStatus.FAILED
-            self.emit("queue_error", {"run_id": request.run_id, "error": str(exc)})
-            self._persist_event(request.run_id, "queue_error", {"error": str(exc)})
+            self.emit("queue_error", {"run_id": request.run_id, "error": reason})
+            self._persist_event(request.run_id, "queue_error", {"error": reason})
 
         request.finished_at = time.time()
 

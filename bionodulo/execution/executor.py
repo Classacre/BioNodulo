@@ -1016,9 +1016,6 @@ class WorkflowExecutor:
                 "cache_key": cache_key,
                 **details,
             }
-            if isinstance(entry.get("error"), str):
-                # An error often quotes the command line that failed.
-                entry["error"] = redact_error_text(entry["error"])
             if started_at is not None:
                 entry["started_at"] = started_at
                 entry["finished_at"] = time.time()
@@ -1140,7 +1137,7 @@ class WorkflowExecutor:
                         input_overrides=input_overrides,
                     )
                 except Exception as exc:
-                    msg = f"Input resolution failed for {node_id}: {exc}"
+                    msg = redact_error_text(f"Input resolution failed for {node_id}: {exc}")
                     # Emit `node_error` (not the generic `error`) so the frontend
                     # WS handler can flip the node's status to 'error' and the
                     # canvas border switches from green to red. The earlier
@@ -1507,8 +1504,12 @@ class WorkflowExecutor:
                     break
 
                 except Exception as exc:
-                    tb = traceback.format_exc()
-                    msg = f"Execution failed for {node_id}: {exc}"
+                    # The reason often quotes the command line that failed. It
+                    # leaves the engine in the node_error event, the durable
+                    # run event, the node's result, run_metadata.json and the
+                    # error outputs of a continue-on-fail node, all masked.
+                    tb = redact_error_text(traceback.format_exc())
+                    msg = redact_error_text(f"Execution failed for {node_id}: {exc}")
                     attempts = getattr(exc, "attempts", 1)
                     emit(
                         "node_error",
@@ -2721,7 +2722,7 @@ class WorkflowExecutor:
         output_ports = list(declared_outputs) if isinstance(declared_outputs, dict) else []
         values: dict[str, Any] = {
             "error": message,
-            "error_message": str(error),
+            "error_message": redact_error_text(str(error)),
             "error_type": type(error).__name__,
             "traceback": traceback_text,
             "attempts": attempts,
@@ -3666,19 +3667,20 @@ class WorkflowExecutor:
                 raise
             except Exception as exc:
                 all_succeeded = False
+                reason = redact_error_text(str(exc))
                 emit(
                     "node_error",
                     {
                         "run_id": ctx.run_id,
                         "node_id": ctx.node_id,
-                        "error": f"Loop iteration {iteration_index + 1} failed: {exc}",
+                        "error": f"Loop iteration {iteration_index + 1} failed: {reason}",
                     },
                 )
                 if stop_on_error:
                     raise
                 self._append_loop_result(
                     collected,
-                    {"iteration": iteration_index + 1, "error": str(exc)},
+                    {"iteration": iteration_index + 1, "error": reason},
                     collect_mode,
                 )
                 processed_count += len(batch)
@@ -4121,7 +4123,7 @@ class WorkflowExecutor:
                         {
                             "run_id": ctx.run_id,
                             "node_id": ctx.node_id,
-                            "error": f"Parallel loop iteration {visible_iteration} failed: {exc}",
+                            "error": redact_error_text(f"Parallel loop iteration {visible_iteration} failed: {exc}"),
                         },
                     )
                     return chunk_index, None, False
@@ -4382,7 +4384,9 @@ class WorkflowExecutor:
                 # A cancel must not reach the retry or catch phase.
                 raise
             except Exception as exc:
-                try_error = str(exc)
+                # The catch branch, the node's error output and the run's
+                # stored result all show this reason.
+                try_error = redact_error_text(str(exc))
                 phase = await self._execute_try_catch_phase(
                     ctx,
                     node,

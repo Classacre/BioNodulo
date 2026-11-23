@@ -16,6 +16,7 @@ import threading
 from pathlib import Path
 from typing import Any, ClassVar, Optional, Union
 
+from bionodulo.core.credentials import redact_error_text
 from bionodulo.nodes.base import BaseNode
 
 logger = logging.getLogger(__name__)
@@ -441,7 +442,11 @@ class CommandNode(BaseNode):
                             self.__class__.NODE_ID)
                 result = {"returncode": 0, "stdout": "", "stderr": ""}
             else:
-                logger.info("[%s] Executing: %s", self.__class__.NODE_ID, cmd if isinstance(cmd, str) else " ".join(cmd))
+                logger.info(
+                    "[%s] Executing: %s",
+                    self.__class__.NODE_ID,
+                    redact_error_text(cmd if isinstance(cmd, str) else " ".join(cmd)),
+                )
 
                 # Execute via context if available
                 if context is not None and hasattr(context, "run_command"):
