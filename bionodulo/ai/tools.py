@@ -235,8 +235,12 @@ def _discard(path: Path) -> None:
 
 
 def _temporary_sibling(target: Path) -> tuple[int, Path]:
-    """A new hidden file beside ``target``, open for writing, that no listing takes for a result."""
-    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".part")
+    """A new hidden file beside ``target``, open for writing, that no listing takes for a result.
+
+    Its name starts with at most 64 characters of the target's, so any name
+    the target may have leaves room for the temporary one.
+    """
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name[:64]}.", suffix=".part")
     return descriptor, Path(name)
 
 

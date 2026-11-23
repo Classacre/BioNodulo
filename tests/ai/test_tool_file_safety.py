@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
@@ -160,16 +161,32 @@ async def test_a_download_cut_off_by_the_tool_limit_leaves_no_file(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_a_failed_or_oversized_download_leaves_no_file(tmp_path: Path, network) -> None:
+async def test_a_download_that_fails_part_way_leaves_no_file(tmp_path: Path, network) -> None:
     network.bodies = {URL: _Body(2 * MIB, fail_after=MIB)}
+
     failed = await aexecute_tool("download_dataset", {"source": URL}, _ctx(tmp_path))
+
     assert failed["status"] == "error" and "reset" in failed["error"]
-
-    network.bodies = {URL: _Body(2 * MIB)}
-    oversized = await aexecute_tool("download_dataset", {"source": URL, "max_mb": 1}, _ctx(tmp_path))
-    assert oversized["status"] == "error" and "limit" in oversized["error"]
-
     assert _data(tmp_path) == {}
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_download_leaves_no_file(tmp_path: Path, network) -> None:
+    network.bodies = {URL: _Body(2 * MIB)}
+
+    oversized = await aexecute_tool("download_dataset", {"source": URL, "max_mb": 1}, _ctx(tmp_path))
+
+    assert oversized["status"] == "error" and "limit" in oversized["error"]
+    assert _data(tmp_path) == {}
+
+
+def test_the_temporary_name_stays_short_whatever_the_target_name(tmp_path: Path) -> None:
+    descriptor, temporary = tools_module._temporary_sibling(tmp_path / ("n" * 200 + ".fastq.gz"))
+    os.close(descriptor)
+
+    assert temporary.parent == tmp_path
+    assert temporary.name.startswith(".") and temporary.name.endswith(".part")
+    assert len(temporary.name) <= 80
 
 
 @pytest.mark.asyncio
