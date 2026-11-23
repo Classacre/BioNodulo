@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sys
 from pathlib import Path
 
@@ -111,6 +112,62 @@ def test_looks_like_oom_matches_exit_codes_and_patterns() -> None:
     assert not looks_like_oom(1, "worker killed by the user")
     assert not looks_like_oom(3, "file not found")
     assert not looks_like_oom(0, "")
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        # bash 5.3, "true | sh -c 'kill -9 $$'; samtools index out.bam": the
+        # killed later member of the pipeline is on a continuation line.
+        "/tmp/_rv_pipe.sh: line 1: 11576 Done                       true\n"
+        "     11577 Killed                     | sh -c 'kill -9 $$'\n"
+        "[E::hts_open_format] Failed to open file out.bam\n",
+        "/bin/bash: line 1: 11576 Done   bwa mem ref.fa r.fq\n"
+        "     11577 Killed   | samtools sort -o out.bam -\n",
+        "zsh: killed     bwa mem ref.fa reads.fq\n",
+        "run.zsh:3: 4242 killed     bwa mem ref.fa reads.fq\n",
+        "Killed: 9\n",
+        "step 2 of 3\nKilled: 9\n",
+    ],
+    ids=["bash-pipeline-captured", "bash-pipeline", "zsh", "zsh-script", "macos", "macos-after-output"],
+)
+def test_looks_like_oom_reads_the_kill_reports_of_pipelines_zsh_and_macos(stderr: str) -> None:
+    assert looks_like_oom(1, stderr)
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "Killed 3 duplicate reads\nfile not found",
+        "worker killed by the user",
+        "   12 killed reads removed\n",
+        "Killed: 15\n",
+        "zsh: command not found: bwa\n",
+    ],
+)
+def test_looks_like_oom_leaves_other_mentions_of_killed_alone(stderr: str) -> None:
+    assert not looks_like_oom(1, stderr)
+
+
+def _bash() -> str | None:
+    found = shutil.which("bash")
+    # Windows' System32\bash.exe starts WSL, not a bash of this machine.
+    return None if found is None or "system32" in found.lower() else found
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(_bash() is None, reason="needs bash")
+async def test_a_killed_member_of_a_pipeline_raises_a_memory_error(tmp_path: Path) -> None:
+    # The pipeline's last member is killed and the following step fails with
+    # its own exit code, so only bash's report tells the two apart.
+    with pytest.raises(CommandOOMError) as exc_info:
+        await run_subprocess(
+            [str(_bash()), "-c", "true | sh -c 'kill -9 $$'; exit 1"],
+            stdout_path=tmp_path / "out.log",
+            stderr_path=tmp_path / "err.log",
+        )
+
+    assert exc_info.value.exit_code == 1
 
 
 @pytest.mark.asyncio

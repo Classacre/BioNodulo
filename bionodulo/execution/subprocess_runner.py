@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import shlex
 import signal
 import subprocess
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
+from bionodulo.core.credentials import REDACTED, redact_argument_list, redact_error_text
 from bionodulo.execution.errors import (
     NodeCancelledError,
     NodeExitCodeError,
@@ -113,7 +116,7 @@ class CommandCancelledError(NodeCancelledError):
     node as *cancelled* rather than *failed*.
 
     Attributes:
-        cmd: The command string that was cancelled.
+        cmd: The command line that was cancelled, its passwords masked.
     """
 
     def __init__(self, cmd: str) -> None:
@@ -125,7 +128,7 @@ class CommandExecutionError(NodeExitCodeError):
     """Raised when a subprocess command exits with a non-zero code.
 
     Attributes:
-        cmd: The command string that failed.
+        cmd: The command line that failed, its passwords masked.
         returncode: The exit code returned by the process.
         stdout_path: Path to the captured stdout log file.
         stderr_path: Path to the captured stderr log file.
@@ -281,6 +284,46 @@ async def _terminate_process(process: "asyncio.subprocess.Process") -> None:
         pass
 
 
+_DOUBLE_QUOTE_ESCAPED_RE = re.compile(r'([\\"$`])')
+# What shlex.quote leaves bare.
+_NEEDS_QUOTES_RE = re.compile(r"[^\w@%+=:,./-]", re.ASCII)
+
+
+def display_command(cmd: Iterable[object]) -> str:
+    """Show an argument list as one POSIX shell command line with its secrets masked, for logs and error messages only.
+
+    Masking comes before quoting: quoting a password first would hide where
+    it ends (``'alice:hunt'"'"'er2'``). So each argument is masked as the
+    program gets it (``redact_argument_list``), and one that has to be quoted
+    is read with the text rules before it is. Each argument is then quoted
+    like ``shlex.quote``, so one holding a blank, "&", ";" or "|" stays one
+    word; the mask's own asterisks need no quotes (``-u alice:***``); and an
+    argument holding an apostrophe is written in double quotes with
+    backslash, double quote, "$" and backtick escaped, which reads better
+    than ``'can'"'"'t'``. The text rules then read the whole line, as they
+    read a command given as one string.
+    """
+    return redact_error_text(
+        " ".join(
+            argument if _is_shown_bare(argument) else quote_shown_argument(redact_error_text(argument))
+            for argument in redact_argument_list(cmd, text_rules=False)
+        )
+    )
+
+
+def _is_shown_bare(argument: str) -> bool:
+    return bool(argument) and not _NEEDS_QUOTES_RE.search(argument.replace(REDACTED, ""))
+
+
+def quote_shown_argument(argument: str) -> str:
+    """Quote one argument, already masked, for the command line that is shown."""
+    if _is_shown_bare(argument):
+        return argument
+    if "'" not in argument:
+        return shlex.quote(argument)
+    return '"' + _DOUBLE_QUOTE_ESCAPED_RE.sub(r"\\\1", argument) + '"'
+
+
 async def run_subprocess(
     cmd: str | list[str],
     cwd: str | Path | None = None,
@@ -294,6 +337,7 @@ async def run_subprocess(
     cancel_event: asyncio.Event | None = None,
     stdout_binary: bool = False,
     stdout_max_bytes: int | None = None,
+    shown_cmd: str | None = None,
 ) -> dict[str, Any]:
     """Run an external command asynchronously with streaming log capture.
 
@@ -316,6 +360,9 @@ async def run_subprocess(
             The in-memory stdout text is empty in this mode.
         stdout_max_bytes: Optional positive artifact byte limit; exceeding it
             terminates the process group without writing excess artifact bytes.
+        shown_cmd: The command line to show in the log event and in error
+            messages instead of *cmd*, from a caller that quoted *cmd*
+            itself and masked it before doing so (see ``display_command``).
 
     Returns:
         Dictionary with ``returncode``, ``stdout_path``, ``stderr_path`` and a
@@ -363,7 +410,19 @@ async def run_subprocess(
     else:
         merged_env = {**_sanitized_parent_env(), **(env or {})}
 
-    cmd_str = cmd if isinstance(cmd, str) else " ".join(cmd)
+    # The command line leaves the engine in the log event below and in the
+    # message of every error raised here, so it leaves with its passwords
+    # masked; the process itself gets the command as given. An argument list
+    # is masked argument by argument and then shown with POSIX shell quoting
+    # on every platform (see display_command): an argument holding a blank,
+    # "&", ";" or "|" is quoted ("-H 'Accept: a; q=1'"), where Windows
+    # quoting (list2cmdline) would leave "&" and ";" bare.
+    if shown_cmd is not None:
+        shown_cmd = redact_error_text(shown_cmd)
+    elif isinstance(cmd, str):
+        shown_cmd = redact_error_text(cmd)
+    else:
+        shown_cmd = display_command(cmd)
 
     def _emit(level: str, message: str) -> None:
         if emit:
@@ -376,7 +435,7 @@ async def run_subprocess(
                 },
             )
 
-    _emit("info", f"[subprocess] Starting: {cmd_str}")
+    _emit("info", f"[subprocess] Starting: {shown_cmd}")
 
     async def _drain_stream(
         stream: asyncio.StreamReader | None,
@@ -515,7 +574,7 @@ async def run_subprocess(
             _emit("error", "[subprocess] Cancelled; terminating process group")
             await _terminate_process(process)
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
-            raise CommandCancelledError(cmd_str)
+            raise CommandCancelledError(shown_cmd)
         except asyncio.CancelledError:
             # Queue shutdown cancels the task itself, rather than signalling
             # cancel_event. The child still needs explicit termination.
@@ -542,7 +601,7 @@ async def run_subprocess(
     if returncode != 0:
         stderr_tail = (stderr_result[0] or "")[-STDERR_TAIL_LIMIT:]
         error_kwargs = {
-            "cmd": cmd_str,
+            "cmd": shown_cmd,
             "returncode": returncode,
             "stdout_path": stdout_path or Path("/dev/null"),
             "stderr_path": stderr_path or Path("/dev/null"),
