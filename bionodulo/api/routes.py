@@ -694,7 +694,11 @@ async def create_run(request: Request, body: RunCreateRequest) -> dict[str, Any]
         preview.setdefault("name", body.name)
         return preview
 
-    _get_event_hub(request).publish(RUN_SUBMITTED, {"run_id": run_id, "name": body.name}, source=run_id)
+    _get_event_hub(request).publish(
+        RUN_SUBMITTED,
+        {"run_id": run_id, "name": body.name, "timestamp": datetime.now(timezone.utc).isoformat()},
+        source=run_id,
+    )
 
     metadata: dict[str, Any] = {
         "name": body.name,
