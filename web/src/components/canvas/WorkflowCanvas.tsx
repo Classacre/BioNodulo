@@ -40,6 +40,7 @@ import QuickAdd from './QuickAdd';
 import PendingLink from './PendingLink';
 import ConnectionFeedback from './ConnectionFeedback';
 import CanvasTooltip from './CanvasTooltip';
+import ZoomLod from './ZoomLod';
 import { BioNodeActionsContext } from './bioNodeActions';
 import { useCanvasSettings } from './hooks/useCanvasSettings';
 import { useSubgraphView } from './hooks/useSubgraphView';
@@ -289,6 +290,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         <PendingLink />
         <ConnectionFeedback hostRef={hostRef} explain={connections.explain} linksHidden={settings.linksHidden} />
         <CanvasTooltip hostRef={hostRef} />
+        <ZoomLod hostRef={hostRef} />
       </ReactFlow>
       <QuickAdd objectInfo={objectInfo} hostRef={hostRef} onAdd={edits.addFromQuickAdd} />
       {/* Subgraph drill-down breadcrumb — only visible inside a subgraph. */}

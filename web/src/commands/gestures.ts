@@ -35,6 +35,7 @@ export const GESTURES: readonly Gesture[] = [
   { id: 'nudge', labelKey: 'gestures.nudge', gestureKey: 'gestures.nudgeHow' },
   { id: 'duplicateDrag', labelKey: 'gestures.duplicateDrag', gestureKey: 'gestures.duplicateDragHow' },
   { id: 'renameTitle', labelKey: 'gestures.renameTitle', gestureKey: 'gestures.renameTitleHow' },
+  { id: 'nextField', labelKey: 'gestures.nextField', gestureKey: 'gestures.nextFieldHow' },
 ];
 
 /** The way to make a gesture under the current scroll setting. */
