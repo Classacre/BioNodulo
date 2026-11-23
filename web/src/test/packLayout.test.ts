@@ -58,6 +58,27 @@ describe('packed arrange', () => {
     expect(highestSingle).toBeGreaterThan(lowestChain);
   });
 
+  it('lays the single nodes out in rows of even length', () => {
+    const { items, edges } = sessionGraph();
+    const positions = packLayout(items, edges, { aspect: 1024 / 700 });
+    const rows = new Map<number, number>();
+    for (const item of items.filter(candidate => candidate.id.startsWith('m_'))) {
+      const { y } = positions.get(item.id)!;
+      rows.set(y, (rows.get(y) ?? 0) + 1);
+    }
+    const lengths = [...rows.values()];
+    expect(lengths.reduce((sum, length) => sum + length, 0)).toBe(40);
+    // Not rows of 13 and one node left over: four rows of ten.
+    expect(lengths).toEqual([10, 10, 10, 10]);
+
+    // Seven nodes that fit five to a row make two rows either way: four and three, not five and two.
+    const seven = Array.from({ length: 7 }, (_, index) => ({ id: `n${index}`, width: 200, height: 100 }));
+    const placed = packLayout(seven, [], { aspect: 6 });
+    const perRow = new Map<number, number>();
+    for (const item of seven) perRow.set(placed.get(item.id)!.y, (perRow.get(placed.get(item.id)!.y) ?? 0) + 1);
+    expect([...perRow.values()]).toEqual([4, 3]);
+  });
+
   it('places a lone node at the origin and returns nothing for nothing', () => {
     expect(packLayout([{ id: 'a', width: 100, height: 50 }], [])).toEqual(new Map([['a', { x: 0, y: 0 }]]));
     expect(packLayout([], []).size).toBe(0);

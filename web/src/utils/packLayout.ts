@@ -65,10 +65,15 @@ function layoutPart(items: DagreItem[], edges: readonly DagreEdge[]): Part {
   return { width: maxX - minX, height: maxY - minY, positions };
 }
 
-/** Single nodes as a grid about as wide as `targetWidth`, in reading order. */
+/**
+ * Single nodes as a grid at most about as wide as `targetWidth`, in reading
+ * order. The rows are of even length: 40 nodes that fit 13 to a row make four
+ * rows of 10, not three of 13 and one node on its own.
+ */
 function gridPart(items: readonly DagreItem[], targetWidth: number, gap: number): Part {
   const cellWidth = Math.max(...items.map(item => item.width)) + gap;
-  const columns = Math.max(1, Math.min(items.length, Math.floor((targetWidth + gap) / cellWidth)));
+  const widest = Math.max(1, Math.min(items.length, Math.floor((targetWidth + gap) / cellWidth)));
+  const columns = Math.ceil(items.length / Math.ceil(items.length / widest));
   const positions = new Map<string, { x: number; y: number }>();
   let y = 0;
   let width = 0;
