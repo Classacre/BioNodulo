@@ -445,7 +445,7 @@ class CommandNode(BaseNode):
                 logger.info(
                     "[%s] Executing: %s",
                     self.__class__.NODE_ID,
-                    redact_error_text(cmd if isinstance(cmd, str) else " ".join(cmd)),
+                    redact_error_text(cmd if isinstance(cmd, str) else shlex.join(map(str, cmd))),
                 )
 
                 # Execute via context if available

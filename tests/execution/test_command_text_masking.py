@@ -24,6 +24,7 @@ from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
 from bionodulo.execution.subprocess_runner import CommandCancelledError, run_subprocess
+from bionodulo.nodes.command_node import CommandNode
 
 PASSWORD = "hunter2"
 USER = f"alice:{PASSWORD}"
@@ -213,6 +214,38 @@ async def test_a_cancelled_command_shows_its_password_nowhere(tmp_path: Path) ->
     assert "curl -u alice:***" in str(exc_info.value)
     assert PASSWORD not in str(exc_info.value)
     assert PASSWORD not in json.dumps(events)
+
+
+@pytest.mark.asyncio
+async def test_a_command_node_logs_its_command_masked_and_runs_it_whole(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Fetch(CommandNode):
+        NODE_ID = "masked_fetch"
+        RETURN_TYPES = ("FILE",)
+        RETURN_NAMES = ("table",)
+
+        @classmethod
+        def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+            return ["curl", "-H", "Accept: text/csv; q=0.9", "-u", USER, URL]
+
+    class Context:
+        node_dir = tmp_path
+        command: str | list[str] | None = None
+
+        async def run_command(self, cmd: str | list[str], **kwargs: Any) -> dict[str, Any]:
+            Context.command = cmd
+            (tmp_path / "masked_fetch").mkdir(exist_ok=True)
+            (tmp_path / "masked_fetch" / "table.out").write_text("id\n", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    caplog.set_level(logging.INFO, logger="bionodulo.nodes.command_node")
+
+    await Fetch().run(context=Context(), output_dir=tmp_path)
+
+    assert Context.command == ["curl", "-H", "Accept: text/csv; q=0.9", "-u", USER, URL]
+    assert "-u alice:***" in caplog.text
+    assert PASSWORD not in caplog.text
 
 
 def test_a_shell_command_run_inside_an_environment_is_masked_as_shown() -> None:
