@@ -57,9 +57,12 @@ comments indicate an open connection, not completed model or tool work.
 - Model request: 90 seconds; individual tool: 45 seconds; entire turn: 240 seconds.
 - Coroutine tools run on the event loop; every other tool runs in a worker
   thread, so a slow tool cannot stall other requests. At the 45-second limit
-  the turn stops waiting; a thread already running finishes its work.
-- `run_workflow` puts the workflow in the run queue and returns the run id at
-  once. The run appears in the run list and keeps going after the turn ends.
+  the turn stops waiting; a thread already running finishes its work on its
+  own copy of the draft, which is then discarded.
+- `run_workflow` puts the workflow as the user applied it in the run queue
+  and returns the run id at once. The run appears in the run list and keeps
+  going after the turn ends. While the turn holds drafted changes the user has
+  not applied, it refuses and nothing is queued; `save_as_template` likewise.
 - Tools that write code or run programs the user installed (`write_custom_node`,
   `import_skills`, `run_feynman`) are neither offered to the model nor executed
   unless the setting `bionodulo.ai.allowCodeTools` is true. It is off by default.

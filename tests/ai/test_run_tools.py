@@ -117,59 +117,78 @@ async def test_run_workflow_without_a_queue_reports_it() -> None:
 
 
 @pytest.mark.asyncio
-async def test_assistant_queues_reads_the_failure_fixes_and_queues_again(tmp_path: Path, monkeypatch) -> None:
-    """The debug loop with a scripted model: queue, explain the failure, fix, queue again."""
+async def test_assistant_queues_reads_the_failure_drafts_the_fix_and_queues_it_once_applied(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """The debug loop with a scripted model: queue, explain the failure, draft the fix,
+    and queue again only after the user applied the fix."""
     registry = _Registry()
     queue = RunQueue(executor=WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry))
     run_ids: list[str] = []
-    calls = 0
+    script: list[Any] = []
+    reply = ""
 
     def _call(name: str, args: dict[str, Any]) -> SimpleNamespace:
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="", tool_calls=[
-            SimpleNamespace(id=f"c{calls}", type="function",
+            SimpleNamespace(id=f"c{len(script)}_{name}", type="function",
                             function=SimpleNamespace(name=name, arguments=json.dumps(args))),
         ]))])
 
     async def fake_acompletion(**kwargs: Any) -> SimpleNamespace:
-        nonlocal calls
-        calls += 1
         last = kwargs["messages"][-1]
         if last.get("role") == "tool" and last.get("name") == "run_workflow":
-            run_ids.append(json.loads(last["content"])["result"]["run_id"])
-            # The user comes back once the queued run has finished.
-            await _settled(queue, run_ids[-1])
-        if calls == 1:
-            return _call("run_workflow", {})
-        if calls == 2:
-            return _call("explain_last_failure", {})
-        if calls == 3:
-            return _call("update_node", {"node_id": "n1", "params": {"fixed": True}})
-        if calls == 4:
-            return _call("run_workflow", {})
-        if calls == 5:
-            return _call("get_run_status", {"run_id": run_ids[-1]})
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
-            content="Fixed the node; the second run completed.", tool_calls=[]))])
+            outcome = json.loads(last["content"])
+            if outcome["status"] == "ok":
+                run_ids.append(outcome["result"]["run_id"])
+                # The user comes back once the queued run has finished.
+                await _settled(queue, run_ids[-1])
+        if script:
+            name, args = script.pop(0)()
+            return _call(name, args)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply, tool_calls=[]))])
+
+    async def chat(workflow: dict[str, Any]) -> Any:
+        return await chat_with_tools(
+            "Make this workflow run successfully.", workflow=workflow, history=[], workflow_id="wf-assistant",
+            registry=registry, run_queue=queue, settings=SimpleNamespace(project_root=tmp_path), api_key="sk-test",
+        )
 
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_acompletion))
     try:
-        response = await chat_with_tools(
-            "Make this workflow run successfully.", workflow=_workflow(), history=[], workflow_id="wf-assistant",
-            registry=registry, run_queue=queue, settings=SimpleNamespace(project_root=tmp_path), api_key="sk-test",
-        )
+        script[:] = [
+            lambda: ("run_workflow", {}),
+            lambda: ("explain_last_failure", {}),
+            lambda: ("update_node", {"node_id": "n1", "params": {"fixed": True}}),
+            lambda: ("run_workflow", {}),
+        ]
+        reply = "I drafted the fix; apply it and I will run the workflow again."
+        drafted = await chat(_workflow())
+        # The user reviews and applies the proposal; the next request brings it.
+        script[:] = [
+            lambda: ("run_workflow", {}),
+            lambda: ("get_run_status", {"run_id": run_ids[-1]}),
+        ]
+        reply = "The applied fix ran and the run completed."
+        applied = await chat(drafted.proposed_workflow)
     finally:
         await queue.shutdown()
 
-    results = {step.name: step.result for step in response.steps if step.type == "tool_result"}
-    explained = results["explain_last_failure"]["result"]
+    first = [step for step in drafted.steps if step.type == "tool_result"]
+    explained = next(step.result["result"] for step in first if step.name == "explain_last_failure")
     assert explained["run_id"] == run_ids[0]
     assert explained["run_status"] == "failed"
     assert explained["failing_node"]["id"] == "n1"
     assert "fixed" in explained["failing_node"]["error"]
-    assert results["get_run_status"]["result"]["status"] == "completed"
+    refused = [step for step in first if step.name == "run_workflow"][-1]
+    assert refused.status == "error"
+    assert "not applied" in refused.result["error"]
+    assert drafted.proposed_workflow is not None
+    assert drafted.proposed_workflow["nodes"][0]["params"]["fixed"] is True
+
+    second = {step.name: step.result for step in applied.steps if step.type == "tool_result"}
+    assert second["get_run_status"]["result"]["status"] == "completed"
     assert len(run_ids) == 2
-    assert response.proposed_workflow is not None
-    assert response.reply == "Fixed the node; the second run completed."
+    assert applied.reply == "The applied fix ran and the run completed."
 
 
 # --- explain_last_failure --------------------------------------------------------
