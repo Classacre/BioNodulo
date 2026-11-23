@@ -349,7 +349,9 @@ test.describe('docking', () => {
 
     await runsButton(page).click();
     await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
-    await expect(page.locator('.ai-drawer')).toHaveCount(0);
+    // The assistant is kept out of sight, not shown beside Runs.
+    await expect(page.locator('.ai-drawer')).toBeHidden();
+    await expect(rightDock(page)).toHaveAttribute('data-dock', 'runs');
     await expect(aiButton(page)).toHaveAttribute('aria-pressed', 'false');
     await expect(runsButton(page)).toHaveAttribute('aria-pressed', 'true');
 
@@ -361,7 +363,69 @@ test.describe('docking', () => {
 
     await aiButton(page).click();
     await expect(rightDock(page)).toHaveCount(0);
+    await expect(page.locator('.ai-drawer')).toHaveCount(0);
     await expect(aiButton(page)).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('the assistant keeps an unsent message and finishes a slow reply while Runs holds the right side, and the AI button says so', async ({ editorHost, page }) => {
+    await page.setViewportSize(WIDE);
+    await openWorkflow(editorHost, page);
+    let release!: () => void;
+    const replyMayArrive = new Promise<void>(resolve => { release = resolve; });
+    await page.route(url => url.pathname === '/api/ai/chat/stream', async route => {
+      await replyMayArrive;
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+        body: 'data: {"type":"reply","content":"The slow reply arrived."}\n\ndata: [DONE]\n\n',
+      });
+    });
+    const box = page.locator('.ai-drawer .ai-input-row input[type="text"]');
+    const mark = aiButton(page).locator('.btn-ai-mark');
+
+    await aiButton(page).click();
+    await box.fill('half a question');
+    await runsButton(page).click();
+    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await expect(page.locator('.ai-drawer')).toBeHidden();
+    await expect(mark).toHaveCount(0);
+    await aiButton(page).click();
+    await expect(box).toBeVisible();
+    await expect(box).toHaveValue('half a question');
+
+    await box.fill('a slow question');
+    const asked = page.waitForRequest(request => new URL(request.url()).pathname === '/api/ai/chat/stream');
+    await box.press('Enter');
+    await asked;
+    await expect(page.locator('.ai-drawer .ai-activity-summary')).toBeVisible();
+    await runsButton(page).click();
+    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await expect(mark).toHaveAttribute('data-mark', 'replying');
+    await expect(aiButton(page)).toHaveAttribute('aria-label', 'AI Assistant, reply on its way (Ctrl+Shift+A)');
+    // Out of sight it holds no focus and takes no room: the canvas ends where Runs begins.
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.right-dock-kept')))).toBe(false);
+    const runs = await boxOf(rightDock(page));
+    const area = await boxOf(canvas(page));
+    expect(Math.round(area.x + area.width)).toBe(Math.round(runs.x));
+
+    release();
+    await expect(mark).toHaveAttribute('data-mark', 'replied');
+    await expect(aiButton(page)).toHaveAttribute('aria-label', 'AI Assistant, new reply (Ctrl+Shift+A)');
+    for (const size of VIEWPORTS) {
+      await resize(page, size);
+      const button = await boxOf(aiButton(page));
+      const dot = await boxOf(mark);
+      // The mark sits on the button's corner, inside the top bar.
+      expect(dot.x + dot.width).toBeLessThanOrEqual(button.x + button.width + 4);
+      expect(dot.y).toBeGreaterThanOrEqual(0);
+      await expectInside(mark, page.locator('.topbar'));
+      await shoot(page, '2-ai-button-reply-arrived');
+    }
+
+    await aiButton(page).click();
+    await expect(page.locator('.ai-drawer')).toContainText('The slow reply arrived.');
+    await expect(mark).toHaveCount(0);
+    await expect(aiButton(page)).toHaveAttribute('aria-label', 'AI Assistant (Ctrl+Shift+A)');
   });
 
   test('Escape closes the panel that holds the focus and gives the focus back to its button', async ({ editorHost, page }) => {
@@ -446,6 +510,29 @@ test.describe('rail', () => {
       await shoot(page, '3-rail-more');
       await closeMenus(page);
     }
+  });
+
+  test('in the hosted editor, signed in, Cloud compute is a rail button and there is no More', async ({ editorHost, page }) => {
+    editorHost.api({
+      '/config': {
+        cloudMode: false, editorMode: true, plan: 'free', accountUrl: null, clerkPublishableKey: null,
+        user: { id: 'u1', name: 'Cloud User', email: 'cloud@example.com' }, team: { id: 't1', name: 'Team' },
+        credits: { remaining: 100, total: 500 },
+      },
+      '/me': { id: 'u1', name: 'Cloud User', email: 'cloud@example.com', team: { id: 't1', name: 'Team' } },
+    });
+    await editorHost.open();
+    await expect(railButton(page, /^Account/)).toBeVisible();
+    const labels = await rail(page).locator('.rail-btn').evaluateAll(els => els.map(el => (el.getAttribute('aria-label') ?? '').replace(/ \(.*\)$/, '')));
+    expect(labels).toEqual(['Nodes', 'Templates', 'Files', 'Cloud compute', 'Help', 'Console', 'Account', 'Settings']);
+    for (const size of VIEWPORTS) {
+      await resize(page, size);
+      await expectInside(railButton(page, /^Cloud compute/), rail(page));
+      await shoot(page, '3-rail-single-more-entry');
+    }
+    await railButton(page, /^Cloud compute/).click();
+    await expect(leftPanel(page)).toBeVisible();
+    await expect(railButton(page, /^Cloud compute/)).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('a panel opened from More has a rail button while it is open, and stays in the rail when asked to', async ({ editorHost, page }) => {

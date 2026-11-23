@@ -52,8 +52,11 @@ interface ApiEnvelope<T> {
 
 export const CLOUD_RUN_SUBMISSION_TIMEOUT_MS = 180_000;
 export class CloudRunSubmissionError extends Error {
-  /** `workflowId`: the cloud workflow the request submitted, where a run it started would be listed. */
-  constructor(message: string, readonly outcomeUnknown: boolean, readonly workflowId?: string) {
+  /**
+   * `workflowId`: the cloud workflow the request submitted, where a run it started would be listed.
+   * `status`: the HTTP status of a refusal (409 when the workflow is not at the revision the run named).
+   */
+  constructor(message: string, readonly outcomeUnknown: boolean, readonly workflowId?: string, readonly status?: number) {
     super(message);
     this.name = 'CloudRunSubmissionError';
   }
@@ -72,6 +75,7 @@ async function submitRunRequest(
     if (!response.ok || !body?.success) {
       throw new CloudRunSubmissionError(
         body?.error || `Cloud run submission failed (${response.status})`, response.status >= 500 || response.ok, workflowId,
+        response.status,
       );
     }
     if (!body.data || typeof body.data.runId !== 'string' || !body.data.runId) {
@@ -263,18 +267,22 @@ export interface CloudRunInputs {
 /**
  * Submit a run to the cloud Batch runner for an already-persisted workflow.
  * `compute` carries either a named preset (resourceProfile) or an arbitrary
- * custom CPU/RAM spec; the server validates it against the team's plan.
+ * custom CPU/RAM spec; the server validates it against the team's plan. With
+ * `expectedWorkflowUpdatedAt` the website refuses (409) to run a workflow that
+ * is not at that revision.
  */
 export function submitCloudRun(
   workflowId: string,
   compute?: RunComputeBody,
   inputs?: CloudRunInputs,
   parameters?: Record<string, unknown>,
+  expectedWorkflowUpdatedAt?: string,
 ): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
   return submitRunRequest(workflowId, {
     method: 'POST',
     body: JSON.stringify({
       workflowId,
+      ...(expectedWorkflowUpdatedAt ? { expectedWorkflowUpdatedAt } : {}),
       ...(compute ?? {}),
       ...(inputs ? { inputs } : {}),
       ...(parameters ? { parameters } : {}),

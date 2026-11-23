@@ -214,21 +214,14 @@ describe('CloudSaveQueue', () => {
     expect(documents.isConflicted('a')).toBe(false);
   });
 
-  it('does not hold the saves of a live shared session to a revision', async () => {
+  it('holds the saves of a live shared session to a revision like any other', async () => {
     const { queue, documents } = setup();
     const loaded = workflow('a');
     queue.trackServerRow(loaded, REV_1);
-    documents.setShared('a');
+    queue.setShared('a');
     queue.sync([{ ...loaded, name: 'merged' }], true);
     await settle(1200);
-    expect(website.saveCloudWorkflow.mock.calls[0][1]).toEqual(CONTEXT);
-    expect(documents.updatedAt('a')).toBeUndefined();
-
-    // Out of the session, the first save still names none, and records the one it gets.
-    documents.setShared(null);
-    queue.sync([{ ...loaded, name: 'alone again' }], true);
-    await settle(1200);
-    expect(website.saveCloudWorkflow.mock.calls[1][1]).toEqual(CONTEXT);
+    expect(website.saveCloudWorkflow.mock.calls[0][1]).toEqual({ ...CONTEXT, expectedUpdatedAt: REV_1 });
     expect(documents.updatedAt('a')).toBe(REV_2);
   });
 

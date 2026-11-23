@@ -80,6 +80,20 @@
   visibility: hidden;
   pointer-events: none;
 }
+/* An assistant that another occupant replaced: still mounted, so its reply
+   finishes. It takes no column and no input, and it is held inside the
+   shell's right edge, so nothing scrolls the shell to reach it. */
+.right-dock-kept {
+  grid-row: 3;
+  grid-column: 4;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
+}
 /* A console that failed to draw says so in the console's row. */
 .app-shell > [role="alert"] {
   grid-row: 4;
@@ -106,4 +120,23 @@
 .app-shell.canvas-compact .react-flow__minimap {
   transform: scale(0.75);
   transform-origin: bottom right;
+}
+
+/* The AI button's mark: the assistant is out of sight and its reply is on its
+   way (pulsing) or has arrived. */
+.topbar .btn-ai { position: relative; }
+.btn-ai-mark {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+}
+.btn-ai-mark[data-mark="replying"] { animation: pulse 1.5s infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .btn-ai-mark[data-mark="replying"] { animation: none; }
 }

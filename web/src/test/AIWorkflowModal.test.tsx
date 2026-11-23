@@ -206,6 +206,47 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.getByRole('button', { name: 'AI' })).toHaveFocus();
   });
 
+  it('tells the AI button about a reply that is on its way, or arrived while it was out of sight', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const { assistantReplyAtom } = await import('../features/layout/dockLayout');
+    let finish!: () => void;
+    vi.mocked(streamAIChat).mockImplementation((_request, onStep) => new Promise<void>(resolve => {
+      finish = () => { onStep({ type: 'reply', content: 'Arrived' }); resolve(); };
+    }));
+    onTestFinished(() => { vi.mocked(streamAIChat).mockReset(); });
+    const store = createStore(); store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+    const content = (hidden: boolean) => <Provider store={store}>
+      <AIWorkflowModal workflow={workflow()} presentationHidden={hidden} onClose={() => undefined} onApplyWorkflow={() => undefined} />
+    </Provider>;
+    const view = render(content(false));
+    const send = async (question: string) => {
+      fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: question } });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    };
+
+    // A reply that starts and ends in view leaves nothing unseen.
+    await send('In view');
+    expect(store.get(assistantReplyAtom)).toEqual({ running: true, unseen: false });
+    await act(async () => { finish(); });
+    expect(store.get(assistantReplyAtom)).toEqual({ running: false, unseen: false });
+
+    // One that ends out of sight is unseen until the assistant is shown again.
+    await send('Out of sight');
+    view.rerender(content(true));
+    expect(store.get(assistantReplyAtom)).toEqual({ running: true, unseen: false });
+    await act(async () => { finish(); });
+    expect(store.get(assistantReplyAtom)).toEqual({ running: false, unseen: true });
+    view.rerender(content(false));
+    expect(store.get(assistantReplyAtom)).toEqual({ running: false, unseen: false });
+
+    // Closed, it says nothing any more.
+    view.rerender(content(true));
+    await send('Hidden again');
+    view.unmount();
+    expect(store.get(assistantReplyAtom)).toEqual({ running: false, unseen: false });
+  });
+
   it('keeps the popped-out window open when Escape cancels a session rename, and traps focus in it', async () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');

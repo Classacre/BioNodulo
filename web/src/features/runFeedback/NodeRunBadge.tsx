@@ -85,6 +85,14 @@ function NodeRunBadge({ nodeId, inactive = false }: NodeRunBadgeProps) {
     // reader would read each change aloud for every running node. The run's
     // own message in the island announces that it is running.
     case 'running':
+      if (result.stopping) {
+        return (
+          <span className="node-run-badge is-running" role="img" aria-label={t('runFeedback.stoppingLabel')} title={t('runFeedback.stoppingLabel')}>
+            <Icon name="spinner" size={11} className="node-run-badge-icon" />
+            <span className="node-run-badge-time" aria-hidden="true">{t('runFeedback.stoppingLabel')}</span>
+          </span>
+        );
+      }
       return (
         <span className="node-run-badge is-running" role="img" aria-label={t('runFeedback.runningLabel')} title={t('runFeedback.runningLabel')}>
           <Icon name="spinner" size={11} className="node-run-badge-icon" />

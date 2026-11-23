@@ -163,7 +163,7 @@ describe('AppMenu', () => {
       'Run workflow', 'Stop run', 'Batch from sample sheet...', SEPARATOR, 'Run workflow doctor', 'Clear console logs',
     ]);
     const view = await openSection('View');
-    expect(within(view).queryByRole('menuitem', { name: 'Open environments' })).not.toBeInTheDocument();
+    expect(within(view).queryByRole('menuitem', { name: 'Open environment' })).not.toBeInTheDocument();
     expect(within(view).getByRole('menuitem', { name: 'Open nodes' })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Tab' });
 

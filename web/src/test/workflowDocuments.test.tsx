@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WorkflowDocuments, useSaveStatus } from '../features/workflow/documents';
+import { DocumentHistory, WorkflowDocuments, useSaveStatus } from '../features/workflow/documents';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import type { Workflow, WorkflowNode } from '../types';
 
@@ -238,6 +238,57 @@ describe('undo history per open document', () => {
   });
 });
 
+describe('what an undo step keeps', () => {
+  const big = (count: number, moved = 0) => Array.from({ length: count }, (_, index) => node(`n${index}`, index === 0 ? moved : index));
+
+  it('compares steps without keeping the text of any step but the one it stands on', () => {
+    const history = new DocumentHistory(workflow('a', big(50)));
+    const view = () => VIEW;
+    for (let step = 1; step <= 60; step += 1) {
+      history.queue({ nodes: big(50, step) }, view);
+      history.push(view);
+    }
+    const signatures = vi.spyOn(JSON, 'stringify');
+    try {
+      // The step it stands on is compared from what it kept: only the new graph is serialised.
+      history.queue({ nodes: big(50, 60) }, view);
+      history.push(view);
+      expect(signatures).toHaveBeenCalledTimes(1);
+
+      // A step gone back to kept nothing: comparing with it serialises both graphs.
+      expect(history.move(-1, view)).not.toBeNull();
+      signatures.mockClear();
+      history.queue({ nodes: big(50, 59) }, view);
+      history.push(view);
+      expect(signatures).toHaveBeenCalledTimes(2);
+    } finally {
+      signatures.mockRestore();
+    }
+    // The comparison still tells an unchanged graph from a changed one.
+    expect(history.move(1, view)).not.toBeNull();
+    expect(history.move(1, view)).toBeNull();
+  });
+
+  it('does not serialise a graph whose arrays did not change', () => {
+    const start = workflow('a', big(50));
+    const history = new DocumentHistory(start);
+    const view = () => VIEW;
+    history.queue({ nodes: big(50, 1) }, view);
+    history.push(view);
+    const signatures = vi.spyOn(JSON, 'stringify');
+    try {
+      // A change that hands back the same arrays, such as a camera move, is no step.
+      history.queue({ nodes: history.latest().nodes }, view);
+      history.push(view);
+      expect(signatures).not.toHaveBeenCalled();
+    } finally {
+      signatures.mockRestore();
+    }
+    expect(history.move(-1, view)).not.toBeNull();
+    expect(history.move(-1, view)).toBeNull();
+  });
+});
+
 describe('saved state of a document', () => {
   it('tells its subscribers when a saved state changes, and only then', () => {
     const documents = new WorkflowDocuments();
@@ -257,15 +308,53 @@ describe('saved state of a document', () => {
     expect(documents.baseline('a')).toEqual({ savedKey: 'key-2', updatedAt: 'rev-2', conflict: false });
   });
 
-  it('stops naming a revision for the document that is shared live', () => {
+  it('keeps the revision and the conflict of the document that is shared live', () => {
     const documents = new WorkflowDocuments();
     documents.markSaved('a', 'key', 'rev-1');
     documents.setConflicted('a');
     documents.setShared('a');
     expect(documents.isShared('a')).toBe(true);
-    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: undefined, conflict: false });
+    expect(documents.shared()).toBe('a');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-1', conflict: true });
     documents.setShared(null);
     expect(documents.isShared('a')).toBe(false);
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-1', conflict: true });
+  });
+
+  it('remembers that a document was fed by its room until that is settled', () => {
+    const documents = new WorkflowDocuments();
+    documents.markSaved('a', 'key', 'rev-1');
+    documents.markSaved('b', 'key', 'rev-1');
+    expect(documents.isRoomFed('a')).toBe(false);
+    documents.setShared('a');
+    documents.setShared(null);
+    documents.noteRoomContent('b');
+    expect(documents.isRoomFed('a')).toBe(true);
+    expect(documents.isRoomFed('b')).toBe(true);
+    documents.settleRoom('a');
+    expect(documents.isRoomFed('a')).toBe(false);
+    // A draft that got its row keeps the mark; a closed tab loses it.
+    documents.rename('b', 'row-b');
+    expect(documents.isRoomFed('row-b')).toBe(true);
+    documents.retain(new Set(['a']));
+    expect(documents.isRoomFed('row-b')).toBe(false);
+  });
+
+  it('moves a document to another revision of the same content, unless it is in conflict', () => {
+    const documents = new WorkflowDocuments();
+    const changed = vi.fn();
+    documents.markSaved('a', 'key', 'rev-1');
+    documents.subscribe(changed);
+    documents.rebase('a', 'rev-2');
+    documents.rebase('a', 'rev-2');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: false });
+    expect(changed).toHaveBeenCalledTimes(1);
+    documents.setConflicted('a');
+    documents.rebase('a', 'rev-3');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: true });
+    // A document that is not open has no revision to move.
+    documents.rebase('gone', 'rev-1');
+    expect(documents.baseline('gone')).toBeUndefined();
   });
 
   it('reports a save status per tab that readers can subscribe to', () => {
