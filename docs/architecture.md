@@ -23,8 +23,8 @@ separate `bionodulo-website` repository.
 | `bionodulo/nodes/` | Node discovery, contracts, catalogs and implementations |
 | `bionodulo/workflow/` | Workflow validation, graph helpers, export and triggers |
 | `bionodulo/execution/` | Queue, execution, cancellation, caching and run records |
-| `bionodulo/environments/` | Runtime requirements, environment creation and committed locks |
-| `bionodulo/manager/` | Custom node installation and dependency diagnostics |
+| `bionodulo/environments/` | Workflow environment plans (`plan`), committed and cached locks (`lockfiles`), the pinned pixi (`pixi`), the workspace's environment folders (`store`) and provisioning (`provision`) |
+| `bionodulo/manager/` | Workflow dependency resolution, host diagnostics, example data and the custom node manifest loader |
 | `bionodulo/converter/` | Workflow import/export adapters |
 | `bionodulo/hpc/` | SLURM, PBS/Torque and SGE backends |
 | `bionodulo/collab/` | Native Yjs collaboration, presence and access control |

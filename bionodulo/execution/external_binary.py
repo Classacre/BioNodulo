@@ -215,7 +215,7 @@ def provision(node_class: Any, executable: str) -> Path | None:
 
 def _host_platform() -> str:
     """This machine as a conda platform name (linux-64, osx-arm64, ...)."""
-    from bionodulo.environments.manifest import host_conda_subdir
+    from bionodulo.environments.pixi import host_conda_subdir
 
     return host_conda_subdir()
 

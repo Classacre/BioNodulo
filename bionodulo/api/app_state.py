@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from bionodulo.collab.permissions import PermissionChecker
     from bionodulo.collab.presence import PresenceManager
     from bionodulo.collab.rate_limiter import RateLimiter
-    from bionodulo.manager.installer import DependencyInstaller
+    from bionodulo.environments.provision import DependencyInstaller
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,7 @@ class AppState:
     def dependency_installer(self) -> DependencyInstaller:
         installer = getattr(self.state, "dependency_installer", None)
         if installer is None:
-            from bionodulo.manager.installer import DependencyInstaller
+            from bionodulo.environments.provision import DependencyInstaller
 
             installer = DependencyInstaller()
             self.state.dependency_installer = installer

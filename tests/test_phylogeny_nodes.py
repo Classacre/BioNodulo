@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
-from bionodulo.environments.manifest import workflow_to_packages
+from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -459,7 +459,7 @@ def test_astral_environment_metadata_is_declared() -> None:
 
     assert EXECUTABLE_TO_CONDA_PACKAGE["astral"] == "astral-tree"
     assert PACKAGE_MIN_VERSIONS["astral-tree"] == ">=5.7.8"
-    assert workflow_to_packages({"nodes": [{"id": "species", "type": "astral"}]}, registry) == ["astral-tree"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "species", "type": "astral"}]}, registry).all_packages) == ["astral-tree"]
 
 
 def test_ebi_clustal_omega_is_registered_for_frontend_discovery() -> None:

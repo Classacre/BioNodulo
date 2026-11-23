@@ -1,7 +1,7 @@
 """Shared constants for BioNodulo environment management.
 
 Centralises executable → conda package and R package → conda package mappings
-to avoid duplication between manifest.py, diagnostics.py, and resolver.py.
+for the environment plan (plan.py) and the dependency resolver (resolver.py).
 """
 from __future__ import annotations
 
@@ -252,7 +252,7 @@ R_PACKAGE_TO_CONDA_PACKAGE: dict[str, str] = {
 }
 
 # Minimum version constraints for critical bioinformatics tools.
-# Used by generate_manifest() to ensure reproducible behaviour.
+# They are part of an environment's identity and of its manifest (plan.py).
 PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "bwa": "0.7.19",
     "bwa-mem2": "2.3",
