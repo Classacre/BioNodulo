@@ -31,6 +31,8 @@ export type CommandSetting =
  */
 export interface CommandServices {
   runWorkflow(): void | Promise<void>;
+  /** Local editor only: run the open workflow on BioNodulo Cloud (asks for sign-in first). */
+  runOnCloud(): void | Promise<void>;
   newWorkflow(): void;
   closeActiveWorkflow(): void | Promise<void>;
   duplicateActiveWorkflow(): void;

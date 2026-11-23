@@ -130,10 +130,12 @@ export const WORKFLOW_COMMANDS: Command[] = [
   },
   {
     // The tab bar's "+" makes a blank workflow, so this is the only way to
-    // reach the picker for an existing one.
+    // reach the picker for an existing one. The picker lists the account's
+    // cloud workflows, so only the cloud editor offers it.
     id: 'workflow.open',
     titleKey: 'topbar.openWorkflow',
     group: COMMAND_GROUPS.Workflow,
+    when: ctx => ctx.editorMode,
     run: ctx => ctx.services.openDialog('openWorkflow'),
   },
   {

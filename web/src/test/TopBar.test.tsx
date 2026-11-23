@@ -127,8 +127,7 @@ describe('TopBar', () => {
   });
 
   it('disables Run and the menu run actions whenever the run command may not run: a view-only guest or a run in flight', async () => {
-    const onRunOnCloud = vi.fn();
-    await renderTopBar({ onRunOnCloud });
+    await renderTopBar();
     const run = screen.getByRole('button', { name: /^Run workflow/ });
     expect(run).toBeEnabled();
 
@@ -150,7 +149,7 @@ describe('TopBar', () => {
     act(() => commands.setContext({ submittingRun: false }));
     fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
     fireEvent.click(screen.getByRole('menuitem', { name: /Run on Cloud/ }));
-    expect(onRunOnCloud).toHaveBeenCalledOnce();
+    expect(commands.services.runOnCloud).toHaveBeenCalledOnce();
   });
 
   it('shows the cloud account and its credits only in cloud mode with a signed-in user', async () => {
@@ -270,10 +269,16 @@ describe('TopBar', () => {
     const increase = screen.getByRole('button', { name: 'Increase batch count' });
     const lastControl = screen.getByRole('menuitem', { name: /More/ });
 
+    const cloud = screen.getByRole('menuitem', { name: /Run on Cloud/ });
+
     expect(firstControl).toHaveFocus();
     fireEvent.keyDown(firstControl, { key: 'ArrowDown' });
+    expect(cloud).toHaveFocus();
+    fireEvent.keyDown(cloud, { key: 'ArrowDown' });
     expect(increase).toHaveFocus();
     fireEvent.keyDown(increase, { key: 'ArrowUp' });
+    expect(cloud).toHaveFocus();
+    fireEvent.keyDown(cloud, { key: 'ArrowUp' });
     expect(firstControl).toHaveFocus();
     fireEvent.keyDown(firstControl, { key: 'End' });
     expect(lastControl).toHaveFocus();

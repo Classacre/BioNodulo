@@ -153,6 +153,7 @@ const en = {
         toggleLinks: 'Toggle link visibility',
         toggleSnapGrid: 'Toggle snap-to-grid',
         toggleLockViewport: 'Toggle viewport lock',
+        focusMenu: 'Focus the application menu',
         exitSubgraph: 'Exit subgraph',
       },
       workflow: {
@@ -428,6 +429,17 @@ const en = {
   },
   helpMenu: {
     label: 'Help',
+  },
+  appMenu: {
+    label: 'Menu',
+    file: 'File',
+    edit: 'Edit',
+    view: 'View',
+    run: 'Run',
+    help: 'Help',
+    align: 'Align and distribute',
+    node: 'Node',
+    theme: 'Theme',
   },
   emptyCanvas: {
     regionLabel: 'Getting started',

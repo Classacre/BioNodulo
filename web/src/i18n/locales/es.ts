@@ -152,6 +152,7 @@ const es = {
         toggleLinks: 'Alternar visibilidad de enlaces',
         toggleSnapGrid: 'Alternar ajuste a cuadrícula',
         toggleLockViewport: 'Alternar bloqueo de vista',
+        focusMenu: 'Enfocar el menú de la aplicación',
         exitSubgraph: 'Salir del subgrafo',
       },
       workflow: {
@@ -427,6 +428,17 @@ const es = {
   },
   helpMenu: {
     label: 'Ayuda',
+  },
+  appMenu: {
+    label: 'Menú',
+    file: 'Archivo',
+    edit: 'Editar',
+    view: 'Ver',
+    run: 'Ejecutar',
+    help: 'Ayuda',
+    align: 'Alinear y distribuir',
+    node: 'Nodo',
+    theme: 'Tema',
   },
   emptyCanvas: {
     regionLabel: 'Primeros pasos',

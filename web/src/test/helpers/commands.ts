@@ -26,6 +26,7 @@ const EMPTY_WORKFLOW: Workflow = {
 export function stubCommandServices(overrides: Partial<CommandServices> = {}): Mocked<CommandServices> {
   const services: CommandServices = {
     runWorkflow: vi.fn(),
+    runOnCloud: vi.fn(),
     newWorkflow: vi.fn(),
     closeActiveWorkflow: vi.fn(),
     duplicateActiveWorkflow: vi.fn(),

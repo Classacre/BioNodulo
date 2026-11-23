@@ -1,0 +1,31 @@
+/* The editor shell: the application menu, the rail and its More menu, and the
+   grid that docks panels and the console beside the canvas. */
+
+/* Application menu: the logo is its button. */
+.app-menu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin-left: -6px;
+  padding: 0 8px 0 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.app-menu-button:hover,
+.app-menu-button[aria-expanded="true"] {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+.app-menu-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.app-menu-button > svg:last-child { color: var(--muted); }
+/* Every menu of the application menu lines its shortcuts up at the right edge. */
+.app-menu .bio-context-menu { min-width: 250px; }
+.app-menu .bio-context-item-hint { margin-left: 16px; }

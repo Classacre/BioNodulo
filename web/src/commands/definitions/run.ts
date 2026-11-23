@@ -3,6 +3,7 @@ import i18n from '../../i18n';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
+import { getSetting } from '../../settings/store';
 import { isDesktopApp } from '../../utils/appUpdate';
 import { canSubmitRun, hostOnly } from '../context';
 import type { Command } from '../registry';
@@ -38,6 +39,18 @@ export const RUN_COMMANDS: Command[] = [
     enabled: canSubmitRun,
     run: ctx => { ctx.canvas?.executeSelected(); },
   },
+  {
+    // From an editor that runs on this machine: send the open workflow to
+    // BioNodulo Cloud instead. The cloud editor's Run already does that.
+    id: 'workflow.runOnCloud',
+    titleKey: 'topbar.runOnCloud',
+    group: COMMAND_GROUPS.Workflow,
+    icon: 'server',
+    when: hostOnly,
+    allowRepeat: false,
+    enabled: canSubmitRun,
+    run: ctx => ctx.services.runOnCloud(),
+  },
 ];
 
 /** Batch, cache and queue commands; listed after the workflow file commands. */
@@ -56,6 +69,7 @@ export const RUN_SUPPORT_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.cache.toggle',
     group: COMMAND_GROUPS.Workflow,
     when: hostOnly,
+    checked: () => getSetting('bionodulo.cacheEnabled'),
     run: ctx => ctx.services.toggleSetting('bionodulo.cacheEnabled'),
   },
   {
