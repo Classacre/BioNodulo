@@ -12,7 +12,7 @@ import type { ConsoleActionCopy } from '../../utils/consoleActionCopy';
 import { createWorkflowId, withWorkflowId } from '../../utils/workflowId';
 import { runFeedback } from '../runFeedback/runFeedback';
 import type { CloudRunPollContext } from './pollCloudRun';
-import { rememberOwnRun } from './runOwnership';
+import { pendingRunRecord, registerRun } from './runSubmission';
 
 type SetRuns = (update: (previous: RunRecord[]) => RunRecord[]) => void;
 type PollCloudRun = (runId: string, context?: CloudRunPollContext) => void;
@@ -60,24 +60,55 @@ export function runRecordsFromQueueAndHistory(queueData: unknown, historyData: u
   return allRuns;
 }
 
-export function createCancelRunHandler({ consoleActionCopy, updateRun }: {
+type CancelDeps = {
   consoleActionCopy: ConsoleActionCopy;
   updateRun: (runId: string, patch: Partial<RunRecord>) => void;
-}) {
+};
+
+/** Cancels the run where it runs; true when it was cancelled, false (with a message) when that failed. */
+async function requestCancel(run: RunRecord, { consoleActionCopy, updateRun }: CancelDeps): Promise<boolean> {
+  try {
+    if (run.options?.cloud === true) {
+      await cancelCloudRun(run.run_id);
+    } else {
+      await apiPost(`/api/queue/${encodeURIComponent(run.run_id)}/cancel`);
+    }
+    updateRun(run.run_id, { status: 'cancelled', end_time: new Date().toISOString() });
+    return true;
+  } catch (err) {
+    logError('app.queue.cancel', err);
+    toast.error(consoleActionCopy.error.couldNotCancelRun, { message: err instanceof Error ? err.message : String(err) });
+    return false;
+  }
+}
+
+export function createCancelRunHandler(deps: CancelDeps) {
   // `confirm: false` skips the question, for a stop that loses little work.
   return async (run: RunRecord, { confirm = true }: { confirm?: boolean } = {}) => {
-    if (confirm && !await confirmDialog(consoleActionCopy.cancelRunDialog(run))) return;
+    if (confirm && !await confirmDialog(deps.consoleActionCopy.cancelRunDialog(run))) return;
+    if (await requestCancel(run, deps)) runFeedback.onCancelled(run.run_id, run.workflow_name || run.run_id);
+  };
+}
+
+/**
+ * Cancels several runs one after the other, without asking, in the order
+ * given. Several runs get one message that says how many were cancelled.
+ */
+export function createCancelRunsHandler(deps: CancelDeps) {
+  const cancelOne = createCancelRunHandler(deps);
+  return async (runs: RunRecord[]) => {
+    if (runs.length <= 1) {
+      if (runs[0]) await cancelOne(runs[0], { confirm: false });
+      return;
+    }
+    const done = runFeedback.stopMany(runs.map(run => run.run_id));
+    const cancelled: Array<{ runId: string; name: string }> = [];
     try {
-      if (run.options?.cloud === true) {
-        await cancelCloudRun(run.run_id);
-      } else {
-        await apiPost(`/api/queue/${encodeURIComponent(run.run_id)}/cancel`);
+      for (const run of runs) {
+        if (await requestCancel(run, deps)) cancelled.push({ runId: run.run_id, name: run.workflow_name || run.run_id });
       }
-      updateRun(run.run_id, { status: 'cancelled', end_time: new Date().toISOString() });
-      runFeedback.onCancelled(run.run_id, run.workflow_name || run.run_id);
-    } catch (err) {
-      logError('app.queue.cancel', err);
-      toast.error(consoleActionCopy.error.couldNotCancelRun, { message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      done(cancelled);
     }
   };
 }
@@ -121,12 +152,11 @@ export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkf
 }
 
 // Retry is a button of the Runs panel, so the panel is already open.
-export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, pollCloudRun, t, addRun }: {
+export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, pollCloudRun, t }: {
   consoleActionCopy: ConsoleActionCopy;
   openCloudWorkflow: (id: string) => Promise<boolean>;
   pollCloudRun: PollCloudRun;
   t: TFunction;
-  addRun: (run: RunRecord) => void;
 }) {
   return async (run: RunRecord) => {
     try {
@@ -144,23 +174,14 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
       const data = await apiPost<{ run_id: string; status?: string }>(
         `/api/runs/${encodeURIComponent(run.run_id)}/retry`,
       );
-      // A retry asked for here is this person's run, whoever started the first one.
-      rememberOwnRun(data.run_id);
-      const workflowName = consoleActionCopy.retryWorkflowName(run);
-      addRun({
+      // A retry asked for here is this person's run, whoever started the first
+      // one. It runs the same stored workflow.
+      registerRun(pendingRunRecord({
         run_id: data.run_id,
-        // A retry runs the same stored workflow.
-        ...(run.workflow_id ? { workflow_id: run.workflow_id } : {}),
-        status: 'pending',
-        workflow_name: workflowName,
-        node_statuses: [],
-        node_outputs: {},
+        workflow_id: run.workflow_id,
+        workflow_name: consoleActionCopy.retryWorkflowName(run),
         execution_plan: run.execution_plan ?? [],
-        previews: {},
-        artifacts: {},
-        start_time: new Date().toISOString(),
-      });
-      runFeedback.onSubmitted(data.run_id, workflowName);
+      }));
       toast.success(consoleActionCopy.toast.retryQueued, { message: data.run_id });
     } catch (err) {
       logError('app.run.retry', err);
@@ -181,7 +202,7 @@ export function createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }: {
     const nextIndex = direction === 'up' ? Math.max(0, currentIndex - 1) : Math.min(pending.length - 1, currentIndex + 1);
     if (nextIndex === currentIndex) return;
     try {
-      await apiPost('/queue/reorder', { run_id: run.run_id, index: nextIndex });
+      await apiPost('/api/queue/reorder', { run_id: run.run_id, index: nextIndex });
       setRuns(prev => {
         const next = [...prev];
         const from = next.findIndex(candidate => candidate.run_id === run.run_id);
@@ -208,7 +229,7 @@ export function createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }:
     const ok = await confirmDialog(consoleActionCopy.clearQueueDialog());
     if (!ok) return;
     try {
-      await apiPost('/queue/clear');
+      await apiPost('/api/queue/clear');
       // The server's queue_clear event names no runs, so end their messages here.
       runFeedback.onCleared(getRuns()
         .filter(run => run.status === 'pending' && run.options?.cloud !== true)
@@ -230,7 +251,7 @@ export function createClearHistoryHandler({ consoleActionCopy, setRuns }: {
     const ok = await confirmDialog(consoleActionCopy.clearHistoryDialog());
     if (!ok) return;
     try {
-      await apiPost('/history/clear');
+      await apiPost('/api/history/clear');
       setRuns(prev => prev.filter(run => run.status === 'pending' || run.status === 'running'));
       toast.success(consoleActionCopy.toast.historyCleared);
     } catch (err) {
@@ -246,7 +267,7 @@ export function createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }: 
 }) {
   return async (run: RunRecord) => {
     try {
-      await apiDelete(`/history/${encodeURIComponent(run.run_id)}`);
+      await apiDelete(`/api/history/${encodeURIComponent(run.run_id)}`);
       setRuns(prev => prev.filter(r => r.run_id !== run.run_id));
     } catch (err) {
       logError('app.history.delete', err);

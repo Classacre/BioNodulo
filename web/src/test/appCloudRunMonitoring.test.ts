@@ -1,0 +1,315 @@
+import { act, renderHook } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CloudRunPollingError, retryAfterMs, type CloudRunSnapshot, type CloudRunSummary } from '../api/website';
+import type { CloudInviteSession } from '../collab/cloudInvite';
+import { useCloudCredits } from '../features/cloudRuns/useCloudCredits';
+import {
+  RECONCILE_DELAYS_MS,
+  useCloudRunMonitor,
+  type CloudRunMonitorOptions,
+} from '../features/cloudRuns/useCloudRunMonitor';
+import { runFeedback, runToastId } from '../features/runFeedback/runFeedback';
+import { createCloudRunPoller, RATE_LIMITED_WAIT_MS } from '../features/runs/pollCloudRun';
+import { isOwnRunId, ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
+import i18n from '../i18n';
+import { cloudAccountAtom, type CloudConfig } from '../state/appAtoms';
+import { flushLogs, logsAtom, setLogs } from '../state/logs';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { getRuns, setRuns, updateRun } from '../state/runs';
+import type { Workflow } from '../types';
+import { CLOUD_RUN_POLL_VISIBLE_MS } from '../utils/pollingPolicy';
+
+const mocks = vi.hoisted(() => ({
+  listCloudRunSummaries: vi.fn(),
+  getCloudRunForPolling: vi.fn(),
+  call: vi.fn(),
+  getCloudCredits: vi.fn(),
+}));
+vi.mock('../api/website', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/website')>(),
+  listCloudRunSummaries: mocks.listCloudRunSummaries,
+  getCloudRunForPolling: mocks.getCloudRunForPolling,
+  call: mocks.call,
+  getCloudCredits: mocks.getCloudCredits,
+}));
+
+const store = getDefaultStore();
+const t = i18n.getFixedT('en');
+const now = Date.parse('2026-11-20T10:00:00Z');
+
+const workflow: Workflow = {
+  id: 'wf-cloud', version: '2.0', app: 'bionodulo', name: 'Cloud QC', description: '', groups: [], edges: [], outputs: {},
+  nodes: [{ id: 'reads', type: 'input_file', position: [0, 0], params: {} }],
+};
+
+const hostedConfig: CloudConfig = {
+  cloudMode: false, editorMode: true, user: { id: 'user-a', name: 'Ada', email: 'ada@example.org' },
+  team: { id: 'team-a', name: 'Lab' }, plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+};
+const desktopConfig: CloudConfig = { ...hostedConfig, editorMode: false, user: null, team: null, accountUrl: 'https://cloud.example' };
+
+function summary(id: string, patch: Partial<CloudRunSummary> = {}): CloudRunSummary {
+  return {
+    id, workflowId: 'wf-cloud', workflowName: 'Cloud QC', status: 'running', createdAt: new Date(now).toISOString(),
+    startedAt: null, completedAt: null, durationMs: null, creditsUsed: null, ...patch,
+  };
+}
+
+function snapshot(id: string, patch: Partial<CloudRunSnapshot> = {}): CloudRunSnapshot {
+  return {
+    id, workflowId: 'wf-cloud', status: 'running', logs: '', workflowContext: null,
+    createdAt: new Date(now).toISOString(), errorMessage: null, completedAt: null,
+    durationMs: null, creditsUsed: null, outputLocation: null, ...patch,
+  };
+}
+
+function monitor(options: Partial<CloudRunMonitorOptions> = {}) {
+  const initialProps: CloudRunMonitorOptions = {
+    editorMode: true, cloudConfig: hostedConfig, cloudInviteSession: null,
+    cloudLogsKey: 'logs:user-a:team-a', activeWorkflow: workflow, t, ...options,
+  };
+  return renderHook((props: CloudRunMonitorOptions) => useCloudRunMonitor(props), { initialProps });
+}
+
+const polled = () => mocks.getCloudRunForPolling.mock.calls.map(([runId]) => runId);
+const logLines = () => { flushLogs(); return store.get(logsAtom); };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  mocks.listCloudRunSummaries.mockReset().mockResolvedValue([]);
+  mocks.getCloudRunForPolling.mockReset().mockImplementation(async (runId: string) => snapshot(runId));
+  mocks.call.mockReset().mockResolvedValue({ outputs: [] });
+  mocks.getCloudCredits.mockReset().mockResolvedValue(null);
+});
+
+afterEach(() => {
+  runFeedback.reset();
+  dismissAllNotifications();
+  setRuns([]);
+  setLogs([]);
+  store.set(ownRunIdsAtom, new Set<string>());
+  store.set(cloudAccountAtom, null);
+  vi.clearAllTimers();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('restoring the team\'s cloud runs', () => {
+  it('lists them after a reload and follows only the unfinished ones, without making them this person\'s', async () => {
+    mocks.listCloudRunSummaries.mockResolvedValue([
+      summary('newest', { status: 'running' }),
+      summary('older', { status: 'completed', completedAt: new Date(now).toISOString(), workflowId: 'wf-other' }),
+    ]);
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    expect(getRuns().map(run => [run.run_id, run.status])).toEqual([['newest', 'running'], ['older', 'completed']]);
+    expect(polled()).toEqual(['newest']);
+    expect(isOwnRunId('newest')).toBe(false);
+    view.unmount();
+  });
+
+  it('is not done for a guest on a share link', async () => {
+    const guest = { workflowId: 'wf-cloud', member: false, role: 'editor' } as CloudInviteSession;
+    const view = monitor({ cloudInviteSession: guest });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.listCloudRunSummaries).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it('drops the runs it follows when the account or team changes, ending their messages quietly', async () => {
+    const view = monitor();
+    act(() => {
+      rememberOwnRun('mine');
+      runFeedback.onSubmitted('mine', 'Cloud QC');
+      setRuns([{ run_id: 'mine', status: 'pending', workflow_name: 'Cloud QC', node_statuses: [], node_outputs: {},
+        execution_plan: [], previews: {}, artifacts: {}, options: { cloud: true } }]);
+      view.result.current.poll('mine');
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(polled()).toEqual(['mine']);
+
+    view.rerender({
+      editorMode: true, cloudConfig: { ...hostedConfig, team: { id: 'team-b', name: 'Other lab' } }, cloudInviteSession: null,
+      cloudLogsKey: 'logs:user-a:team-b', activeWorkflow: workflow, t,
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_RUN_POLL_VISIBLE_MS * 2); });
+
+    expect(polled()).toEqual(['mine']);
+    expect(runFeedback.phaseOf('mine')).toBe('cancelled');
+    expect(getRuns().some(run => run.run_id === 'mine')).toBe(false);
+    view.unmount();
+  });
+});
+
+describe('a run this session submitted', () => {
+  it('keeps the "submitted" line with the dashboard link when polling starts', async () => {
+    const view = monitor({ editorMode: false, cloudConfig: desktopConfig, cloudLogsKey: null });
+    setLogs([
+      { run_id: 'sent', node_id: 'engine', level: 'info', message: 'Run submitted to the cloud', detail: 'https://cloud.example/runs/sent', timestamp: '' },
+      { run_id: 'sent', node_id: 'cloud', level: 'info', message: 'old worker line', timestamp: '' },
+    ]);
+    act(() => { view.result.current.rememberSource('sent', workflow); });
+    act(() => { view.result.current.poll('sent', { workflow_id: 'wf-cloud' }); });
+
+    expect(logLines().map(line => line.message)).toEqual(['Run submitted to the cloud']);
+    expect(view.result.current.canvasSources.has('sent')).toBe(true);
+    view.unmount();
+  });
+});
+
+describe('a cloud submission whose answer was lost', () => {
+  it('takes the one new run of that workflow as this person\'s in the hosted editor, and tells its end', async () => {
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // A run the editor already knew when it gave up waiting cannot be the lost one.
+    setRuns([{ run_id: 'known', status: 'completed', workflow_name: 'Cloud QC', node_statuses: [], node_outputs: {},
+      execution_plan: [], previews: {}, artifacts: {}, options: { cloud: true } }]);
+    mocks.listCloudRunSummaries.mockResolvedValue([
+      summary('found', { status: 'failed' }), summary('known', { status: 'completed' }),
+      summary('teammate', { workflowId: 'wf-other' }),
+    ]);
+    mocks.getCloudRunForPolling.mockImplementation(async (runId: string) => snapshot(runId, runId === 'found'
+      ? { status: 'failed', errorMessage: 'Out of memory' } : {}));
+
+    act(() => view.result.current.reconcileSubmission('wf-cloud'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    expect(isOwnRunId('found')).toBe(true);
+    expect(isOwnRunId('teammate')).toBe(false);
+    expect(getRuns().map(run => run.run_id).sort()).toEqual(['found', 'known', 'teammate']);
+    // Polled although it had already ended, so that its end is told.
+    expect(polled()).toContain('found');
+    expect(getNotificationsSnapshot().find(item => item.id === runToastId('found'))).toMatchObject({ tone: 'error' });
+    view.unmount();
+  });
+
+  it('takes nothing when two new runs of that workflow could be it', async () => {
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    mocks.listCloudRunSummaries.mockResolvedValue([summary('one'), summary('two')]);
+
+    act(() => view.result.current.reconcileSubmission('wf-cloud'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    expect(isOwnRunId('one') || isOwnRunId('two')).toBe(false);
+    view.unmount();
+  });
+
+  it('finds the desktop\'s Run on Cloud by the cloud workflow it submitted, and lists no other run', async () => {
+    mocks.listCloudRunSummaries.mockResolvedValue([]);
+    const view = monitor({ editorMode: false, cloudConfig: desktopConfig, cloudLogsKey: null });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.listCloudRunSummaries).not.toHaveBeenCalled();
+
+    act(() => view.result.current.reconcileSubmission('cloud-row'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECONCILE_DELAYS_MS[1]); });
+    expect(mocks.listCloudRunSummaries).toHaveBeenCalledTimes(2);
+    mocks.listCloudRunSummaries.mockResolvedValue([
+      summary('desktop-run', { workflowId: 'cloud-row', workflowName: 'Local QC', status: 'queued' }),
+      summary('teammate', { workflowId: 'shared-row' }),
+    ]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECONCILE_DELAYS_MS[2] - RECONCILE_DELAYS_MS[1]); });
+
+    expect(getRuns().map(run => run.run_id)).toEqual(['desktop-run']);
+    expect(isOwnRunId('desktop-run')).toBe(true);
+    // Its messages follow it: the snapshot says it is running.
+    expect(runFeedback.phaseOf('desktop-run')).toBe('running');
+    expect(polled()).toEqual(['desktop-run']);
+    // Found: the last attempt reads nothing more.
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECONCILE_DELAYS_MS[3]); });
+    expect(mocks.listCloudRunSummaries).toHaveBeenCalledTimes(3);
+    view.unmount();
+  });
+
+  it('does not look on the desktop when the answer was a refusal', async () => {
+    const view = monitor({ editorMode: false, cloudConfig: desktopConfig, cloudLogsKey: null });
+    act(() => view.result.current.reconcileSubmission());
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECONCILE_DELAYS_MS[3]); });
+    expect(mocks.listCloudRunSummaries).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});
+
+describe('the website\'s rate limit', () => {
+  function poller() {
+    const pollers = { current: new Map<string, () => void>() };
+    const addLog = vi.fn();
+    const poll = createCloudRunPoller({
+      cloudRunPollers: pollers, cloudRunPollGeneration: { current: 0 }, setLogs: vi.fn(), updateRun, addLog, t, teamId: 'team-a',
+    });
+    return { poll, addLog, stop: () => { for (const cancel of pollers.current.values()) cancel(); } };
+  }
+
+  it('waits out Retry-After instead of counting a 429 as a failed check', async () => {
+    const p = poller();
+    mocks.getCloudRunForPolling.mockRejectedValue(new CloudRunPollingError('http', 429, 45_000));
+    p.poll('limited');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.getCloudRunForPolling).toHaveBeenCalledOnce();
+
+    // Polls on schedule do not ask again before the wait is over.
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(mocks.getCloudRunForPolling).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.getCloudRunForPolling).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(200_000);
+    // Many 429s in a row never claim that updates are unavailable.
+    expect(p.addLog).not.toHaveBeenCalled();
+    expect(getRuns().find(run => run.run_id === 'limited')?.cloud_monitoring_warning).toBeUndefined();
+    p.stop();
+  });
+
+  it('waits a minute when the 429 does not say how long', async () => {
+    const p = poller();
+    mocks.getCloudRunForPolling.mockRejectedValueOnce(new CloudRunPollingError('http', 429))
+      .mockImplementation(async (runId: string) => snapshot(runId));
+    p.poll('limited');
+    await vi.advanceTimersByTimeAsync(RATE_LIMITED_WAIT_MS - CLOUD_RUN_POLL_VISIBLE_MS);
+    expect(mocks.getCloudRunForPolling).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(CLOUD_RUN_POLL_VISIBLE_MS);
+    expect(mocks.getCloudRunForPolling).toHaveBeenCalledTimes(2);
+    p.stop();
+  });
+
+  it('still counts other failed checks', async () => {
+    const p = poller();
+    mocks.getCloudRunForPolling.mockRejectedValue(new CloudRunPollingError('http', 503));
+    p.poll('down');
+    await vi.advanceTimersByTimeAsync(CLOUD_RUN_POLL_VISIBLE_MS * 3);
+    expect(p.addLog).toHaveBeenCalledWith(expect.objectContaining({ level: 'warn', message: t('console.actions.cloudStatusUnavailable') }));
+    p.stop();
+  });
+
+  it('reads Retry-After in seconds or as a date', () => {
+    expect(retryAfterMs('30', now)).toBe(30_000);
+    expect(retryAfterMs(new Date(now + 90_000).toUTCString(), now)).toBe(90_000);
+    expect(retryAfterMs('soon', now)).toBeUndefined();
+    expect(retryAfterMs(null, now)).toBeUndefined();
+  });
+});
+
+describe('cloud credits', () => {
+  it('shows the team\'s plan and credits while there is a cloud account, and forgets them after', async () => {
+    mocks.getCloudCredits.mockResolvedValue({ remaining: 40, monthlyCredits: 100, usedCredits: 60, plan: 'team' });
+    const view = renderHook(({ eligible, teamId }) => useCloudCredits({ eligible, teamId }), {
+      initialProps: { eligible: true, teamId: 'team-a' as string | null },
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(store.get(cloudAccountAtom)).toEqual({ plan: 'team', credits: { remaining: 40, total: 100 } });
+
+    view.rerender({ eligible: false, teamId: null });
+    expect(store.get(cloudAccountAtom)).toBeNull();
+    view.unmount();
+  });
+
+  it('asks nothing without a cloud account', async () => {
+    const view = renderHook(() => useCloudCredits({ eligible: false, teamId: null }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.getCloudCredits).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});
