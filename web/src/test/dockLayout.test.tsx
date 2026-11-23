@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, getDefaultStore, useAtomValue } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { apiGet, apiPost } from '../api/client';
 import LeftRail from '../components/layout/LeftRail';
 import { RightDock, type RightDockProps } from '../components/layout/EditorShell';
 import {
@@ -55,11 +56,14 @@ import type { Workflow } from '../types';
 import { installTestCommands } from './helpers/commands';
 
 // Stand-ins for the panels and drawers the docks hold: one that keeps a draft
-// and counts its mounts, one that shows itself as a dialog, one whose code
-// never arrives, and the right side's three.
+// and counts its mounts (the real Environment panel takes its place for the
+// test that sets `realEnvironmentPanel.on`), one that shows itself as a
+// dialog, one whose code never arrives, and the right side's three.
 const environmentMounts = vi.hoisted(() => ({ count: 0 }));
-vi.mock('../components/panels/EnvironmentPanel', async () => {
+const realEnvironmentPanel = vi.hoisted(() => ({ on: false }));
+vi.mock('../components/panels/EnvironmentPanel', async importOriginal => {
   const { useEffect, useState } = await import('react');
+  const { default: EnvironmentPanel } = await importOriginal<typeof import('../components/panels/EnvironmentPanel')>();
   function EnvironmentStandIn({ onClose }: { onClose: () => void }) {
     const [draft, setDraft] = useState('');
     useEffect(() => { environmentMounts.count += 1; }, []);
@@ -74,7 +78,9 @@ vi.mock('../components/panels/EnvironmentPanel', async () => {
       </div>
     );
   }
-  return { default: EnvironmentStandIn };
+  return {
+    default: (props: { onClose: () => void }) => (realEnvironmentPanel.on ? <EnvironmentPanel {...props} /> : <EnvironmentStandIn {...props} />),
+  };
 });
 vi.mock('../components/panels/RuntimeArtifactsPanel', () => ({
   default: () => <div className="rail-panel"><button type="button">Refresh artifacts</button></div>,
@@ -108,6 +114,8 @@ vi.mock('../collab', () => ({
 }));
 
 vi.mock('../api/client', () => ({
+  ApiError: class ApiError extends Error {},
+  apiDelete: vi.fn().mockRejectedValue(new Error('offline')),
   apiGet: vi.fn().mockRejectedValue(new Error('offline')),
   apiGetText: vi.fn().mockRejectedValue(new Error('offline')),
   apiPost: vi.fn().mockRejectedValue(new Error('offline')),
@@ -578,6 +586,34 @@ describe('the panel dock', () => {
     outside.focus();
     fireEvent.keyDown(outside, { key: 'Escape' });
     expect(store.get(openPanelsAtom)).toEqual(['environments']);
+  });
+
+  it('keeps the Environment panel open when Escape cancels a rename in it', async () => {
+    realEnvironmentPanel.on = true;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path !== '/manager/environments') throw new Error('offline');
+      return { environments: [{ id: 'env-1', name: 'analysis', path: '/envs/env-1', packages: [], package_count: 0, ready: true, status: 'ready' }] };
+    });
+    onTestFinished(() => {
+      realEnvironmentPanel.on = false;
+      vi.mocked(apiGet).mockReset().mockRejectedValue(new Error('offline'));
+    });
+    const { container } = render(<PanelDock host={host} />);
+    act(() => openPanel('environments'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const field = await screen.findByDisplayValue('analysis');
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: 'analysis-2' } });
+
+    // The key was the field's: the rename is dropped and the panel stays.
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.queryByDisplayValue('analysis-2')).not.toBeInTheDocument();
+    expect(screen.getByText('analysis')).toBeInTheDocument();
+    expect(vi.mocked(apiPost).mock.calls.filter(([path]) => path.includes('/rename'))).toEqual([]);
+    expect(store.get(openPanelsAtom)).toEqual(['environments']);
+    expect(container.querySelector('.rail-panel-wrap')).not.toBeNull();
   });
 
   it('shows a dialog panel without a dock frame and closes it from the dialog', async () => {

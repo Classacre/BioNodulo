@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { apiGet, apiPost, ApiError } from '../api/client';
 import { streamAIChat } from '../api/aiChat';
-import { Provider, createStore, getDefaultStore } from 'jotai';
+import { Provider, createStore, getDefaultStore, useAtomValue } from 'jotai';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../collab/cloudInvite';
 import type { Workflow } from '../types';
@@ -131,6 +131,79 @@ describe('AIWorkflowModal i18n', () => {
     expect(view.container.querySelector('.ai-drawer')).not.toBeNull();
     expect(hasOpenOverlay()).toBe(false);
     view.unmount();
+  });
+
+  it('stays open on Escape in the right dock while it holds an unsent message or a reply is on its way', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    const { RightDock } = await import('../components/layout/EditorShell');
+    const { rightDockAtom } = await import('../features/layout/dockLayout');
+    const { closeRightDock, openRightDock } = await import('../features/layout/layoutActions');
+    type DockProps = Parameters<typeof RightDock>[0];
+    const store = getDefaultStore();
+    onTestFinished(() => closeRightDock('ai'));
+    const wf = workflow();
+    function Dock() {
+      const id = useAtomValue(rightDockAtom);
+      return (
+        <RightDock
+          dock={id && { id, collapsed: false }}
+          runs={{} as DockProps['runs']}
+          comments={{} as DockProps['comments']}
+          workflow={wf}
+          applyWorkflow={() => undefined}
+          aiDrawerRef={() => undefined}
+        />
+      );
+    }
+    // What the canvas would do with the key (leave a subgraph, close a node's log).
+    const onWindowKey = vi.fn();
+    window.addEventListener('keydown', onWindowKey);
+    onTestFinished(() => window.removeEventListener('keydown', onWindowKey));
+    const view = render(<><header className="topbar"><button type="button" className="btn-ai">AI</button></header><Dock /></>);
+    act(() => openRightDock('ai'));
+    const box = () => screen.getByPlaceholderText<HTMLInputElement>('Ask about workflows... (Paste images directly)');
+    await screen.findByPlaceholderText('Ask about workflows... (Paste images directly)');
+
+    // An unsent message: the key is not the dock's, in the box or on a button beside it.
+    box().focus();
+    fireEvent.change(box(), { target: { value: 'UNSENT_DOCK_QUESTION' } });
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(box()).toHaveValue('UNSENT_DOCK_QUESTION');
+    expect(box()).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Send' }), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(box()).toHaveValue('UNSENT_DOCK_QUESTION');
+
+    // An attached file alone is unsent too.
+    fireEvent.change(box(), { target: { value: '' } });
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['data'], 'UNSENT_DOCK.csv', { type: 'text/csv' })] } });
+    await screen.findByText('UNSENT_DOCK.csv');
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(screen.getByText('UNSENT_DOCK.csv')).toBeInTheDocument();
+
+    // A reply on its way: Escape does not close the assistant, so the request is not aborted.
+    fireEvent.change(box(), { target: { value: 'SENT_DOCK_QUESTION' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const stop = (await screen.findAllByRole('button', { name: /Stop/ }))[0];
+    const signal = vi.mocked(streamAIChat).mock.calls.at(-1)![2];
+    expect(box()).toHaveValue('');
+    stop.focus();
+    fireEvent.keyDown(stop, { key: 'Escape' });
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(signal.aborted).toBe(false);
+    expect(onWindowKey).not.toHaveBeenCalled();
+
+    // Nothing unsent and nothing in flight: Escape closes the assistant and the AI button has the focus.
+    fireEvent.click(stop);
+    expect(await screen.findByText('Stopped by user.')).toBeInTheDocument();
+    box().focus();
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBeNull();
+    expect(view.container.querySelector('.right-dock')).toBeNull();
+    expect(screen.getByRole('button', { name: 'AI' })).toHaveFocus();
   });
 
   it('keeps the popped-out window open when Escape cancels a session rename, and traps focus in it', async () => {

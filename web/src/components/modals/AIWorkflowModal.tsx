@@ -1183,6 +1183,21 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     </div>
   );
 
+  // In the drawer an Escape that nothing inside used closes the assistant (the
+  // right dock's rule), and closing unmounts this chat. One key press must not
+  // cost an unsent message, its attached files or a reply that is on its way,
+  // nor may the Escape that cancels an input method's composition: the key is
+  // claimed here then, wherever in the drawer the focus is (it does not reach
+  // the canvas either), and the assistant closes from its own buttons. The
+  // popped-out window is not drawn inside the drawer: its Escape puts the chat
+  // back, which loses nothing.
+  const keepOnEscape = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
+    if (!e.nativeEvent.isComposing && !sending && input.trim() === '' && attachments.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   // The popped-out window is a modal dialog: Escape or a click beside it puts
   // the chat back in the drawer. While the assistant is out of sight (the
   // window has no room for it) the chat waits, hidden, in the drawer and
@@ -1223,6 +1238,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
       className={`ai-drawer ${isResizing ? 'ai-drawer-resizing' : ''}`}
       style={viewportWidth > DRAWER_FULL_WIDTH_BREAKPOINT ? { width: drawerWidth } : undefined}
       onClick={e => e.stopPropagation()}
+      onKeyDown={keepOnEscape}
     >
       <div className="ai-drawer-resize-handle" onMouseDown={startResize} />
 
