@@ -11,13 +11,54 @@ export const NODE_PIN_H = 22;
 // measured at 100 %: a parameter row with its label and a 22 px control; a
 // text box under its label, one line tall and a line more for each further
 // line of its text, up to eight; a file path with Browse under its label; and
-// the padding above and below the fields.
+// the padding above and below the fields. A linked parameter is a label and a
+// "linked" pill on a shorter row.
 export const NODE_FIELD_ROW_H = 24;
+export const NODE_LINKED_ROW_H = 18;
 export const NODE_TEXT_FIELD_H = 50;
 export const NODE_TEXT_LINE_H = 18;
 export const NODE_TEXT_MAX_LINES = 8;
 export const NODE_FILE_FIELD_H = 46;
 export const NODE_FIELDS_PAD = 10;
+// Text on a node is 12 px Inter on 18 px lines. A text box wraps its text in
+// 182 px (194 px less its padding), a note in 242 px (260 px less border and
+// padding); a note's body has 6 px of padding above and below its text.
+export const NODE_TEXT_BOX_TEXT_W = 182;
+export const NODE_NOTE_TEXT_W = 242;
+export const NODE_NOTE_PAD = 12;
+// An average character of that font is 6.8 px wide and a space 3.3 px;
+// rounded up, so that an estimate errs towards a taller node. A tab stops at
+// every eighth space.
+const TEXT_CHAR_W = 7;
+const TEXT_SPACE_W = 3.5;
+const TEXT_TAB_W = 8 * TEXT_SPACE_W;
+
+/**
+ * How many lines `text` takes when wrapped in `width` px the way a text box or
+ * a note wraps it: at spaces and tabs, a word too long for a line moving to
+ * the next one and broken there. An estimate from average character widths.
+ */
+export function wrappedLineCount(text: string, width: number): number {
+  const perLine = Math.max(1, Math.floor(width / TEXT_CHAR_W));
+  let lines = 0;
+  for (const paragraph of text.split('\n')) {
+    lines += 1;
+    let used = 0;
+    for (const word of paragraph.match(/[^ \t]+|[ \t]/g) ?? []) {
+      if (word === '\t') used = (Math.floor(used / TEXT_TAB_W) + 1) * TEXT_TAB_W;
+      else if (word === ' ') used += TEXT_SPACE_W;
+      else if (used + word.length * TEXT_CHAR_W <= width) used += word.length * TEXT_CHAR_W;
+      else {
+        // The word starts a new line, and one too long for a line is broken.
+        if (used > 0) lines += 1;
+        const rest = (word.length - 1) % perLine + 1;
+        lines += (word.length - rest) / perLine;
+        used = rest * TEXT_CHAR_W;
+      }
+    }
+  }
+  return lines;
+}
 
 export interface WidgetEntry {
   key: string;
