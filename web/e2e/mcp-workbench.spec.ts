@@ -369,7 +369,7 @@ test('run review requires explicit paid confirmation before submitting through M
     workflowId, confirmCreditUse: true, expectedWorkflowUpdatedAt: f.row().updatedAt,
     inputs: { artifacts: { 'uploads/team-fixture/id__counts.tsv': { uploadKey: 'uploads/team-fixture/id__counts.tsv', kind: 'file' } } },
   });
-  await expect.poll(() => f.requests.filter(r => r.path === '/api/runs/55555555-5555-4555-8555-555555555555').length, { timeout: 16_000 }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => f.requests.filter(r => r.path.startsWith('/api/runs/55555555-5555-4555-8555-555555555555?logsFrom=')).length, { timeout: 16_000 }).toBeGreaterThanOrEqual(2);
   // Neither the Runs panel nor the console opens by itself on a run.
   await expect(f.app.locator('.bottom-console')).toHaveCount(0);
   await f.app.locator('.topbar').getByRole('button', { name: /^Runs/ }).click();
