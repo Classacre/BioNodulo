@@ -73,7 +73,7 @@ describe('App navigation and explicit collaboration identity', () => {
       expect.objectContaining({ id: 'new-variant', name: 'New template' }),
       { expectedUserId: 'user-a', expectedTeamId: 'team-a' },
     );
-    expect(website.submitCloudRun).toHaveBeenCalledWith('new-variant', undefined, undefined, undefined);
+    expect(website.submitCloudRun).toHaveBeenCalledWith('new-variant', undefined, undefined, undefined, undefined);
     expect(website.saveCloudWorkflow.mock.calls.every(([saved]) => saved.id === 'new-variant')).toBe(true);
     expect(hook.result.current.workflows.map(item => item.id)).toEqual(['startup-assembly', 'opened-other', 'new-variant']);
     expect(hook.result.current.workflows[0].nodes[0].id).toBe('node-startup-assembly');
