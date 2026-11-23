@@ -4,7 +4,7 @@
 import { dagreLayout, type DagreEdge, type DagreItem } from './dagreLayout';
 
 export interface PackOptions {
-  /** Width over height of the area the result should fill (the visible canvas). */
+  /** Width over height of the area the result is framed in (what a fit leaves of the canvas). */
   aspect?: number;
   /** Space between packed parts and between grid cells, in flow units. */
   gap?: number;
@@ -88,40 +88,75 @@ function gridPart(items: readonly DagreItem[], targetWidth: number, gap: number)
   return { width, height: y - gap, positions };
 }
 
-/**
- * Top-left positions for every item, packed from (0, 0). Parts are sorted by
- * height and laid into rows that fill up to the width at which the rows
- * together come out at the target aspect; the grid of single nodes follows.
- */
-export function packLayout(items: readonly DagreItem[], edges: readonly DagreEdge[], options: PackOptions = {}): Map<string, { x: number; y: number }> {
-  const aspect = options.aspect && Number.isFinite(options.aspect) && options.aspect > 0 ? options.aspect : DEFAULT_ASPECT;
-  const gap = options.gap ?? DEFAULT_GAP;
-  const result = new Map<string, { x: number; y: number }>();
-  if (!items.length) return result;
+interface Packed {
+  positions: Map<string, { x: number; y: number }>;
+  width: number;
+  height: number;
+}
 
-  const parts = connectedParts(items, edges);
-  const singles = parts.filter(part => part.length === 1).map(part => part[0]);
-  const linked = parts.filter(part => part.length > 1).map(part => layoutPart(part, edges));
-  const area = linked.reduce((sum, part) => sum + (part.width + gap) * (part.height + gap), 0)
-    + singles.reduce((sum, item) => sum + (item.width + gap) * (item.height + gap), 0);
-  const widest = Math.max(0, ...linked.map(part => part.width));
-  const rowWidth = Math.max(widest, Math.sqrt(area * aspect));
-
-  const order = [...linked].sort((a, b) => b.height - a.height);
+/** The linked parts in rows up to `rowWidth` wide, then the grid of single nodes. */
+function packRows(linked: readonly Part[], singles: readonly DagreItem[], rowWidth: number, gap: number): Packed {
+  const order = [...linked];
   if (singles.length) order.push(gridPart(singles, rowWidth, gap));
-
+  const positions = new Map<string, { x: number; y: number }>();
   let x = 0;
   let y = 0;
   let rowHeight = 0;
+  let width = 0;
   for (const part of order) {
     if (x > 0 && x + part.width > rowWidth) {
       x = 0;
       y += rowHeight + gap;
       rowHeight = 0;
     }
-    for (const [id, p] of part.positions) result.set(id, { x: Math.round(x + p.x), y: Math.round(y + p.y) });
+    for (const [id, p] of part.positions) positions.set(id, { x: Math.round(x + p.x), y: Math.round(y + p.y) });
+    width = Math.max(width, x + part.width);
     x += part.width + gap;
     rowHeight = Math.max(rowHeight, part.height);
   }
-  return result;
+  return { positions, width, height: y + rowHeight };
+}
+
+/** At most this many row widths are tried for a graph. */
+const MAX_ROW_WIDTHS = 48;
+
+/**
+ * Top-left positions for every item, packed from (0, 0). Parts are sorted by
+ * height and laid into rows, then the grid of single nodes follows. Rows hold
+ * whole parts, so the block's shape changes in steps with the row width: the
+ * widths at which one more part fits a row are tried, and the one whose block
+ * is largest when framed in an area of the target aspect is kept.
+ */
+export function packLayout(items: readonly DagreItem[], edges: readonly DagreEdge[], options: PackOptions = {}): Map<string, { x: number; y: number }> {
+  const aspect = options.aspect && Number.isFinite(options.aspect) && options.aspect > 0 ? options.aspect : DEFAULT_ASPECT;
+  const gap = options.gap ?? DEFAULT_GAP;
+  if (!items.length) return new Map();
+
+  const parts = connectedParts(items, edges);
+  const singles = parts.filter(part => part.length === 1).map(part => part[0]);
+  const linked = parts.filter(part => part.length > 1).map(part => layoutPart(part, edges)).sort((a, b) => b.height - a.height);
+
+  // The widths of rows of one, two, three ... parts in the order they are laid
+  // out; without linked parts, of one, two, three ... columns of single nodes.
+  const steps = linked.length > 0
+    ? linked.map(part => part.width)
+    : singles.map(() => Math.max(...singles.map(item => item.width)));
+  const widths: number[] = [];
+  let width = -gap;
+  for (const step of steps) {
+    width += step + gap;
+    widths.push(width);
+  }
+  const widest = Math.max(...steps);
+  const stride = Math.max(1, Math.ceil(widths.length / MAX_ROW_WIDTHS));
+  const candidates = widths.filter((candidate, index) => candidate >= widest && (index % stride === 0 || index === widths.length - 1));
+
+  // The zoom at which a block fits an area `aspect` wide and 1 high.
+  const fit = (packed: Packed) => Math.min(aspect / Math.max(packed.width, 1), 1 / Math.max(packed.height, 1));
+  let best = packRows(linked, singles, candidates[0], gap);
+  for (const candidate of candidates.slice(1)) {
+    const packed = packRows(linked, singles, candidate, gap);
+    if (fit(packed) > fit(best)) best = packed;
+  }
+  return best.positions;
 }

@@ -160,7 +160,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   const edits = useCanvasActions({
     view, hostRef, setRfNodes: graph.setNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
-    onNodesChange, onEdgesChange, fitView, pastePoint: placement.pastePoint, menuOpen: menu !== null,
+    onNodesChange, onEdgesChange, fitView, frameAspect: camera.frameAspect, pastePoint: placement.pastePoint, menuOpen: menu !== null,
     openProperties: setPropsNodeId, openComments: setCommentOpenNodeId,
   });
   const { actions, executeSelected, createGroupFromSelection, ungroupSelection, autoLayout, exitSubgraph } = edits;

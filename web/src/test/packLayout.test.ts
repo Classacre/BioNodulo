@@ -39,8 +39,9 @@ describe('packed arrange', () => {
       const positions = packLayout(items, edges, { aspect });
       const box = bounds(positions, items);
       expect(positions.size).toBe(160);
-      expect(box.width / box.height, `aspect ${aspect}`).toBeGreaterThan(0.5);
-      expect(box.width / box.height, `aspect ${aspect}`).toBeLessThan(3);
+      // The block has about the shape that was asked for, within what whole rows allow.
+      expect(box.width / box.height / aspect, `aspect ${aspect}`).toBeGreaterThan(0.7);
+      expect(box.width / box.height / aspect, `aspect ${aspect}`).toBeLessThan(1.45);
       expect(overlaps(positions, items)).toBe(false);
     }
   });
@@ -58,6 +59,20 @@ describe('packed arrange', () => {
     expect(highestSingle).toBeGreaterThan(lowestChain);
   });
 
+  it('picks the row width that leaves the nodes largest in the frame', () => {
+    const { items, edges } = sessionGraph();
+    // What a fit leaves of a 960 x 624 canvas: five chains to a row fit larger than four.
+    const frame = 874 / 542;
+    const zoom = (box: { width: number; height: number }) => Math.min(874 / box.width, 542 / box.height);
+    const chosen = bounds(packLayout(items, edges, { aspect: frame }), items);
+    expect(chosen.width).toBe(5 * 820 + 4 * 60);
+    // No other number of chains to a row does better; a nearly square frame takes fewer.
+    for (const aspect of [0.4, 0.8, 1.2, 2.4, 4]) {
+      expect(zoom(bounds(packLayout(items, edges, { aspect }), items)), `aspect ${aspect}`).toBeLessThanOrEqual(zoom(chosen) + 1e-9);
+    }
+    expect(bounds(packLayout(items, edges, { aspect: 1 }), items).width).toBeLessThan(chosen.width);
+  });
+
   it('lays the single nodes out in rows of even length', () => {
     const { items, edges } = sessionGraph();
     const positions = packLayout(items, edges, { aspect: 1024 / 700 });
@@ -68,8 +83,9 @@ describe('packed arrange', () => {
     }
     const lengths = [...rows.values()];
     expect(lengths.reduce((sum, length) => sum + length, 0)).toBe(40);
-    // Not rows of 13 and one node left over: four rows of ten.
-    expect(lengths).toEqual([10, 10, 10, 10]);
+    // Not full rows and one node left over: the last row is short by less than the number of rows.
+    expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThan(lengths.length);
+    expect(Math.min(...lengths)).toBeGreaterThan(1);
 
     // Seven nodes that fit five to a row make two rows either way: four and three, not five and two.
     const seven = Array.from({ length: 7 }, (_, index) => ({ id: `n${index}`, width: 200, height: 100 }));
