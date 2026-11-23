@@ -5079,7 +5079,8 @@ kbd {
   line-height: 1.4;
   padding: 1px 5px;
   border-radius: 3px;
-  background: rgba(0, 0, 0, 0.28);
+  /* Dark enough for its white text to reach 4.5:1 on the lightest node colour. */
+  background: rgba(0, 0, 0, 0.36);
   color: #fff;
 }
 
@@ -5120,7 +5121,7 @@ kbd {
   height: 18px;
   padding: 0 6px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.32);
+  background: rgba(0, 0, 0, 0.36);
   color: #fff;
   font-size: 10px;
   font-weight: 600;

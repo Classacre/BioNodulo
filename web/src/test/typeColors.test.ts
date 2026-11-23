@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { followReroutes } from '../components/canvas/model/toGraphNode';
 import { edgeLookCache, toRfEdge } from '../components/canvas/model/rfElements';
-import { NEUTRAL_TYPE_COLOR, textColorOn, typeColor } from '../utils/typeColors';
+import { DARK_TEXT_ON_COLOR, NEUTRAL_TYPE_COLOR, textColorOn, typeColor } from '../utils/typeColors';
 import type { WorkflowEdge } from '../types';
 
 describe('type colours', () => {
@@ -38,7 +38,7 @@ describe('type colours', () => {
   });
 
   it('picks the text colour that reads on a type colour', () => {
-    expect(textColorOn('#f59e0b')).toBe('#0f172a');
+    expect(textColorOn('#f59e0b')).toBe(DARK_TEXT_ON_COLOR);
     expect(textColorOn('#334155')).toBe('#ffffff');
     expect(textColorOn('not a colour')).toBe('#ffffff');
   });

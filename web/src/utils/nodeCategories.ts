@@ -13,7 +13,7 @@ export interface NodeCategory {
   labelKey: string;
   /** Position in the node library; lower comes first. */
   order: number;
-  /** Header colour of the category's nodes on the canvas (white text sits on it). */
+  /** Header colour of the category's nodes on the canvas (its title is dark or white, whichever reads better: textColorOn). */
   color: string;
   /** Expanded when the node library opens. */
   defaultOpen: boolean;

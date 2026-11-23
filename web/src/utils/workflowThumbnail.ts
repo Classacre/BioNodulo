@@ -21,8 +21,8 @@ import {
 } from './nodeLayout';
 import { resolveNodeOutputs } from './nodeOutputs';
 import { drawnParams, partitionParams } from './paramVisibility';
+import { textColorOn } from './typeColors';
 
-const WIDGET_ROW_H = 24;
 const WIDGET_BLOCK_PAD = 8;
 
 function isNote(node: WorkflowNode): boolean { return node.type === 'note'; }
@@ -73,7 +73,7 @@ function estimateHeight(node: WorkflowNode, meta: NodeMetadata | null, linked: r
   }
   interactive = Math.min(interactive, 8);
   const io = 3 * NODE_PIN_H;
-  const widgetBlock = interactive ? interactive * WIDGET_ROW_H + WIDGET_BLOCK_PAD : 0;
+  const widgetBlock = interactive ? interactive * NODE_FIELD_ROW_H + WIDGET_BLOCK_PAD : 0;
   return NODE_HEADER_H + io + widgetBlock + 24;
 }
 
@@ -227,9 +227,12 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     const maxChars = Math.max(6, Math.floor((NODE_WIDTH - 12) * scale / 6));
     const text = label.length > maxChars ? label.slice(0, maxChars - 1) + '…' : label;
     const fontSize = Math.max(9, 11 * scale);
+    // As on the canvas: dark on a light header, white on a dark one; a note's
+    // title sits on its pale tint over the dark card background.
+    const fill = isNote(node) ? '#ffffff' : textColorOn(color);
     body.push(
       `<text x="${(x0 + 6).toFixed(1)}" y="${(y0 + Math.max(10, NODE_HEADER_H * scale * 0.65)).toFixed(1)}" ` +
-      `font-family="Inter, sans-serif" font-weight="600" font-size="${fontSize.toFixed(1)}" fill="#ffffff">` +
+      `font-family="Inter, sans-serif" font-weight="600" font-size="${fontSize.toFixed(1)}" fill="${fill}">` +
       `${esc(text)}</text>`,
     );
   }
