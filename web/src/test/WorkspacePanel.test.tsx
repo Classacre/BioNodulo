@@ -144,7 +144,7 @@ describe('WorkspacePanel', () => {
 
     await waitFor(() => expect(screen.getByText('workflow.json')).toBeInTheDocument());
 
-    expect(screen.getByText('Espacio de trabajo')).toBeInTheDocument();
+    expect(screen.getByText('Archivos')).toBeInTheDocument();
     expect(screen.getByText('Raíz del espacio de trabajo')).toBeInTheDocument();
     expect(screen.getByText('/analysis')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();

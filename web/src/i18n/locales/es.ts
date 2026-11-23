@@ -73,7 +73,7 @@ const es = {
         quickAddDescription: 'Buscar un nodo y agregarlo en el centro del lienzo',
       },
       ai: {
-        open: 'Abrir constructor de flujos de trabajo con IA',
+        open: 'Mostrar u ocultar el asistente de IA',
       },
       cache: {
         toggle: 'Alternar almacenamiento temporal de ejecución',
@@ -114,7 +114,7 @@ const es = {
         clear: 'Limpiar cola pendiente',
       },
       rail: {
-        workspace: 'Abrir espacio de trabajo',
+        workspace: 'Abrir archivos',
         nodes: 'Abrir nodos',
         templates: 'Abrir plantillas',
         environment: 'Abrir entornos',
@@ -152,6 +152,7 @@ const es = {
         toggleLinks: 'Alternar visibilidad de enlaces',
         toggleSnapGrid: 'Alternar ajuste a cuadrícula',
         toggleLockViewport: 'Alternar bloqueo de vista',
+        focusMenu: 'Enfocar el menú de la aplicación',
         exitSubgraph: 'Salir del subgrafo',
       },
       workflow: {
@@ -372,7 +373,6 @@ const es = {
     batchFromSheet: 'Lote desde hoja...',
     runOnCloud: 'Ejecutar en la nube',
     aiAssistant: 'Asistente de IA',
-    openAiAssistant: 'Abrir asistente de IA',
     cloudCredits_one: '{{count}} crédito',
     cloudCredits_other: '{{count}} créditos',
     openFullScreen: 'Abrir a pantalla completa',
@@ -427,6 +427,17 @@ const es = {
   },
   helpMenu: {
     label: 'Ayuda',
+  },
+  appMenu: {
+    label: 'Menú',
+    file: 'Archivo',
+    edit: 'Editar',
+    view: 'Ver',
+    run: 'Ejecutar',
+    help: 'Ayuda',
+    align: 'Alinear y distribuir',
+    node: 'Nodo',
+    theme: 'Tema',
   },
   emptyCanvas: {
     regionLabel: 'Primeros pasos',
@@ -515,6 +526,7 @@ const es = {
       openTitle: 'Sesiones',
       menuTitle: 'Sesiones de chat',
       newSession: 'Nuevo',
+      renamePrompt: 'Nombre de esta sesión de chat',
       messageCount_one: '{{count}} mensaje',
       messageCount_other: '{{count}} mensajes',
     },
@@ -648,13 +660,14 @@ const es = {
   },
   panels: {
     nodes: 'Nodos',
-    workspace: 'Espacio de trabajo',
+    workspace: 'Archivos',
     templates: 'Plantillas',
     environment: 'Entorno',
     runtimeArtifacts: 'Artefactos runtime',
     settings: 'Ajustes',
     console: 'Consola',
     morePanels: 'Más paneles',
+    keepInRail: 'Mantener {{name}} en la barra',
     dockLeftDropzone: 'Acoplar a la izquierda',
     dockRightDropzone: 'Acoplar a la derecha',
     dockToLeftSide: 'Acoplar al lado izquierdo',
@@ -761,7 +774,7 @@ const es = {
     booleanLabelFalse: 'False',
   },
   workspace: {
-    title: 'Espacio de trabajo',
+    title: 'Archivos',
     tabLocal: 'Local',
     tabCloud: 'Nube',
     sendToCloud: 'Enviar a la nube',

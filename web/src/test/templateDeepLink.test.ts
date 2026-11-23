@@ -9,7 +9,7 @@ import {
 } from '../features/templates/templateDeepLink';
 import { setLanguage } from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
-import { openPanelsAtom, railTabAtom } from '../state/layoutAtoms';
+import { openPanelsAtom } from '../state/layoutAtoms';
 import { getTemplateUsageMap } from '../state/templateUsage';
 import type { TemplateInfo } from '../types';
 
@@ -95,7 +95,6 @@ describe('the boot hook', () => {
     window.history.replaceState(null, '', '/');
     dismissAllNotifications();
     store.set(openPanelsAtom, []);
-    store.set(railTabAtom, null);
     store.set(missingTemplateAtom, null);
     localStorage.clear();
   });
@@ -125,7 +124,7 @@ describe('the boot hook', () => {
     renderHook(() => useTemplateDeepLink(true, loadTemplate));
     await waitFor(() => expect(window.location.search).toBe(''));
     expect(loadTemplate).not.toHaveBeenCalled();
-    expect(store.get(railTabAtom)).toBe('templates');
+    expect(store.get(openPanelsAtom)).toEqual(['templates']);
     // Not a toast: that would be drawn under the gallery's backdrop.
     expect(getNotificationsSnapshot()).toEqual([]);
 

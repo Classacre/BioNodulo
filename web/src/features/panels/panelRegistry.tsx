@@ -68,6 +68,8 @@ export interface PanelDescriptor {
   titleKey: string;
   /** The toggle command's name in the palette and the shortcuts editor. */
   commandTitleKey: string;
+  /** Extra words the palette finds the toggle command by. */
+  keywords?: string[];
   /** A name in the ui/Icon registry. */
   icon: string;
   group: PanelGroup;
@@ -82,7 +84,11 @@ export interface PanelDescriptor {
   defaultBinding?: string;
   /** False hides the rail button and makes the command and its binding inert. */
   when?(ctx: CommandContext): boolean;
-  /** 'more' lists the panel in the rail's More menu instead of giving it a button. Default 'primary'. */
+  /**
+   * 'more' lists the panel in the rail's More menu instead of giving it a
+   * button; it then has a button while it is open or the user keeps it in the
+   * rail. Default 'primary'.
+   */
   rail?: 'primary' | 'more';
   /**
    * A count or a short mark on the rail button; null shows none. Called as a
@@ -103,25 +109,12 @@ export interface PanelDescriptor {
 
 export const PANELS: readonly PanelDescriptor[] = [
   {
-    id: 'data',
-    titleKey: 'panels.workspace',
-    commandTitleKey: 'commandPalette.commands.rail.workspace',
-    icon: 'folder',
-    group: 'workspace',
-    order: 10,
-    commandId: 'rail.workspace',
-    defaultBinding: 'Mod+1',
-    render: (host, frame) => (
-      <WorkspacePanel onClose={frame.close} onOpenSettings={() => frame.open('settings')} onImportWorkflow={host.importWorkflow} />
-    ),
-  },
-  {
     id: 'nodes',
     titleKey: 'panels.nodes',
     commandTitleKey: 'commandPalette.commands.rail.nodes',
-    icon: 'nodes',
+    icon: 'nodeGraph',
     group: 'workspace',
-    order: 20,
+    order: 10,
     commandId: 'rail.nodes',
     defaultBinding: 'Mod+2',
     // The panel's code may still be loading; what the user types meanwhile becomes its query.
@@ -151,12 +144,28 @@ export const PANELS: readonly PanelDescriptor[] = [
     commandTitleKey: 'commandPalette.commands.rail.templates',
     icon: 'template',
     group: 'workspace',
-    order: 30,
+    order: 20,
     commandId: 'rail.templates',
     defaultBinding: 'Mod+3',
     frame: 'dialog',
     render: (host, frame) => (
       <TemplatesPanel onClose={frame.close} onLoadTemplate={host.loadTemplate} objectInfo={host.objectInfo} />
+    ),
+  },
+  {
+    // The files of the workspace folder and of the cloud account. The ids
+    // keep the panel's first name: stored key bindings refer to rail.workspace.
+    id: 'data',
+    titleKey: 'panels.workspace',
+    commandTitleKey: 'commandPalette.commands.rail.workspace',
+    keywords: ['workspace'],
+    icon: 'folder',
+    group: 'workspace',
+    order: 30,
+    commandId: 'rail.workspace',
+    defaultBinding: 'Mod+1',
+    render: (host, frame) => (
+      <WorkspacePanel onClose={frame.close} onOpenSettings={() => frame.open('settings')} onImportWorkflow={host.importWorkflow} />
     ),
   },
   {
@@ -171,6 +180,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     commandId: 'rail.environment',
     defaultBinding: 'Mod+4',
     when: hostOnly,
+    rail: 'more',
     render: (_host, frame) => <EnvironmentPanel onClose={frame.close} />,
   },
   {
@@ -182,6 +192,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     order: 20,
     commandId: 'rail.runtimeArtifacts',
     when: hostOnly,
+    rail: 'more',
     render: (host, frame) => (
       <RuntimeArtifactsPanel onClose={frame.close} onResumeCheckpointSelect={host.selectResumeCheckpoint} />
     ),
@@ -196,6 +207,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     order: 10,
     commandId: 'rail.compute',
     when: ctx => ctx.signedIn,
+    rail: 'more',
     render: (host, frame) => (
       <ComputePanel onClose={frame.close} nodes={host.workflow.nodes} edges={host.workflow.edges} objectInfo={host.objectInfo} />
     ),

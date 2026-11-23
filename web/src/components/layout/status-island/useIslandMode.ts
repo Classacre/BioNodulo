@@ -9,6 +9,18 @@ const PEEK_QUIET_MS = 5000;
 /** How long a finished AI build's result stays peeked before folding. */
 const DONE_LINGER_MS = 8000;
 
+// The full panel is not a dialog: the canvas stays usable beside it. Its
+// Escape therefore comes through the editor's one Escape command, which only
+// runs when no dialog or menu is open and no text field has the focus.
+let foldFullIsland: (() => void) | null = null;
+
+/** Folds the status island's full panel; false when it was not open. */
+export function foldStatusIsland(): boolean {
+  if (!foldFullIsland) return false;
+  foldFullIsland();
+  return true;
+}
+
 /**
  * The island's state machine. It rests as the pill (min); news peeks (a new
  * AI build stage, a new toast, a toast that changed kind) and folds back after
@@ -101,14 +113,13 @@ export function useIslandMode(
     setMode('min');
   }, []);
 
-  // Escape folds a full panel.
+  // Escape folds a full panel (see foldStatusIsland).
   useEffect(() => {
     if (mode !== 'full') return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') collapse();
+    foldFullIsland = collapse;
+    return () => {
+      if (foldFullIsland === collapse) foldFullIsland = null;
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
   }, [mode, collapse]);
 
   return { mode, expand, collapse };

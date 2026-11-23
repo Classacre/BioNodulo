@@ -50,7 +50,7 @@ describe('controls removed with their backend routes', () => {
 
     render(<Provider><LeftRail /></Provider>);
 
-    expect(screen.getByRole('button', { name: /^Workspace/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Files/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /HPC/i })).not.toBeInTheDocument();
     const bindings = getKeybindingsSnapshot();
     expect(bindings.length).toBeGreaterThan(0);

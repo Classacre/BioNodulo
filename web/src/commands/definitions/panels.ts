@@ -8,6 +8,7 @@ export function panelToggleCommands(panels: readonly PanelDescriptor[]): Command
     id: panel.commandId,
     titleKey: panel.commandTitleKey,
     group: COMMAND_GROUPS.Panels,
+    keywords: panel.keywords,
     defaultBinding: panel.defaultBinding,
     when: panel.when,
     run: ctx => ctx.services.togglePanel(panel.id),

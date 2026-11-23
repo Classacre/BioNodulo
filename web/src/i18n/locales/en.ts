@@ -74,7 +74,7 @@ const en = {
         quickAddDescription: 'Search for a node and add it in the middle of the canvas',
       },
       ai: {
-        open: 'Open AI workflow builder',
+        open: 'Toggle AI assistant',
       },
       cache: {
         toggle: 'Toggle execution cache',
@@ -115,7 +115,7 @@ const en = {
         clear: 'Clear pending queue',
       },
       rail: {
-        workspace: 'Open workspace',
+        workspace: 'Open files',
         nodes: 'Open nodes',
         templates: 'Open templates',
         environment: 'Open environments',
@@ -153,6 +153,7 @@ const en = {
         toggleLinks: 'Toggle link visibility',
         toggleSnapGrid: 'Toggle snap-to-grid',
         toggleLockViewport: 'Toggle viewport lock',
+        focusMenu: 'Focus the application menu',
         exitSubgraph: 'Exit subgraph',
       },
       workflow: {
@@ -373,7 +374,6 @@ const en = {
     batchFromSheet: 'Batch from sheet...',
     runOnCloud: 'Run on Cloud',
     aiAssistant: 'AI Assistant',
-    openAiAssistant: 'Open AI assistant',
     cloudCredits_one: '{{count}} credit',
     cloudCredits_other: '{{count}} credits',
     openFullScreen: 'Open full screen',
@@ -428,6 +428,17 @@ const en = {
   },
   helpMenu: {
     label: 'Help',
+  },
+  appMenu: {
+    label: 'Menu',
+    file: 'File',
+    edit: 'Edit',
+    view: 'View',
+    run: 'Run',
+    help: 'Help',
+    align: 'Align and distribute',
+    node: 'Node',
+    theme: 'Theme',
   },
   emptyCanvas: {
     regionLabel: 'Getting started',
@@ -516,6 +527,7 @@ const en = {
       openTitle: 'Sessions',
       menuTitle: 'Chat Sessions',
       newSession: 'New',
+      renamePrompt: 'Name of this chat session',
       messageCount_one: '{{count}} message',
       messageCount_other: '{{count}} messages',
     },
@@ -649,13 +661,14 @@ const en = {
   },
   panels: {
     nodes: 'Nodes',
-    workspace: 'Workspace',
+    workspace: 'Files',
     templates: 'Templates',
     environment: 'Environment',
     runtimeArtifacts: 'Runtime artifacts',
     settings: 'Settings',
     console: 'Console',
     morePanels: 'More panels',
+    keepInRail: 'Keep {{name}} in the rail',
     dockLeftDropzone: 'Dock left',
     dockRightDropzone: 'Dock right',
     dockToLeftSide: 'Dock to left side',
@@ -762,7 +775,7 @@ const en = {
     booleanLabelFalse: 'False',
   },
   workspace: {
-    title: 'Workspace',
+    title: 'Files',
     tabLocal: 'Local',
     tabCloud: 'Cloud',
     sendToCloud: 'Send to cloud',

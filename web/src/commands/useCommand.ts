@@ -17,6 +17,8 @@ export interface CommandState {
   description: string | undefined;
   /** The first binding in effect, written for this platform; undefined when unassigned. */
   shortcut: string | undefined;
+  /** The same binding in the form aria-keyshortcuts takes (`Control+Shift+Z`). */
+  ariaKeyShortcuts: string | undefined;
   visible: boolean;
   enabled: boolean;
   checked: boolean;
@@ -37,13 +39,17 @@ export function useCommand(id: string): CommandState {
   const run = useCallback((args?: unknown) => executeCommand(id, args), [id]);
 
   if (!command || !isCommandVisible(command, ctx)) {
-    return { title: '', description: undefined, shortcut: undefined, visible: false, enabled: false, checked: false, run };
+    return {
+      title: '', description: undefined, shortcut: undefined, ariaKeyShortcuts: undefined,
+      visible: false, enabled: false, checked: false, run,
+    };
   }
   const binding = bindings.find(record => record.id === id)?.binding;
   return {
     title: commandTitle(command, t),
     description: commandDescription(command, t, ctx),
     shortcut: binding ? formatKeybinding(binding) : undefined,
+    ariaKeyShortcuts: binding ? binding.split('+').map(part => (part === 'Ctrl' ? 'Control' : part)).join('+') : undefined,
     visible: true,
     enabled: isCommandEnabled(command, ctx),
     checked: isCommandChecked(command, ctx),
