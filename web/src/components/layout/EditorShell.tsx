@@ -82,6 +82,8 @@ const RIGHT_DOCK_OPENER: Partial<Record<RightDockId, string>> = {
 
 export interface RightDockProps {
   dock: ShellLayout['rightDock'];
+  /** The assistant is open behind what the right side shows (or behind nothing): kept mounted, out of sight. */
+  assistantKept?: boolean;
   runs: EditorShellProps['runs'];
   comments: CollabModalContext;
   workflow: ModalShell['workflow'];
@@ -93,63 +95,79 @@ export interface RightDockProps {
  * The right side of the canvas: the Runs panel, the AI assistant or the
  * comments, one at a time (a rail panel docked on the right is the panel
  * dock's). Out of sight when the window has no room for it beside the left
- * panel, it stays mounted, so a draft or a scroll position is kept.
+ * panel, it stays mounted, so a draft or a scroll position is kept. An
+ * assistant that something else replaced stays mounted too, hidden and inert
+ * in an element of its own that takes no column, so its reply finishes and
+ * its unsent message waits; it is always the first child, so showing it again
+ * keeps the same element and the same chat.
  */
-export function RightDock({ dock, runs, comments, workflow, applyWorkflow, aiDrawerRef }: RightDockProps) {
+export function RightDock({ dock, assistantKept = false, runs, comments, workflow, applyWorkflow, aiDrawerRef }: RightDockProps) {
   const { t } = useTranslation();
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
-  if (!dock) return null;
-  const { id, collapsed } = dock;
-  const close = () => closeRightDock(id);
+  if (!dock && !assistantKept) return null;
+  const assistantShown = dock?.id === 'ai';
+  const assistantHidden = !assistantShown || dock.collapsed;
 
   // Escape closes the panel that holds the focus, unless something inside
   // used the key for itself, and gives the focus back to the panel's button.
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const escapeCloses = (id: RightDockId) => (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     event.stopPropagation();
-    close();
+    closeRightDock(id);
     const opener = RIGHT_DOCK_OPENER[id];
     if (opener) document.querySelector<HTMLElement>(opener)?.focus();
   };
+  const frame = (id: RightDockId, collapsed: boolean) => ({
+    className: `right-dock ${collapsed ? 'is-collapsed' : ''}`,
+    'data-dock': id,
+    inert: collapsed,
+    'aria-hidden': collapsed || undefined,
+    onKeyDown: escapeCloses(id),
+  });
+  const closeAssistant = () => closeRightDock('ai');
 
   return (
-    <div
-      className={`right-dock ${collapsed ? 'is-collapsed' : ''}`}
-      data-dock={id}
-      inert={collapsed}
-      aria-hidden={collapsed || undefined}
-      onKeyDown={onKeyDown}
-    >
-      {id === 'runs' && <RunsDrawer open onClose={close} {...runs} />}
-      {id === 'ai' && (
-        <LazySurface name={t('errorBoundary.dialogName')} onClose={close}>
-          <AIWorkflowModal
-            presentationHidden={collapsed}
-            drawerRef={aiDrawerRef}
-            workflow={workflow}
-            onClose={close}
-            onApplyWorkflow={applyWorkflow}
-          />
-        </LazySurface>
+    <>
+      {(assistantShown || assistantKept) && (
+        <div
+          {...(assistantShown
+            ? frame('ai', assistantHidden)
+            : { className: 'right-dock-kept', inert: true, 'aria-hidden': true })}
+        >
+          <LazySurface name={t('errorBoundary.dialogName')} onClose={closeAssistant}>
+            <AIWorkflowModal
+              presentationHidden={assistantHidden}
+              drawerRef={aiDrawerRef}
+              workflow={workflow}
+              onClose={closeAssistant}
+              onApplyWorkflow={applyWorkflow}
+            />
+          </LazySurface>
+        </div>
       )}
-      {id === 'comments' && (
-        <CommentsPanel
-          workflowId={comments.activeWorkflowId}
-          comments={comments.comments}
-          currentUser={comments.currentUser}
-          isOpen
-          onClose={close}
-          onFocusNode={nodeId => {
-            setSelectedNodeId(nodeId);
-            comments.focusNode(nodeId);
-          }}
-          onAddComment={comments.onAddComment}
-          onResolveComment={comments.onResolveComment}
-          onDeleteComment={comments.onDeleteComment}
-        />
+      {dock && dock.id !== 'ai' && (
+        <div {...frame(dock.id, dock.collapsed)}>
+          {dock.id === 'runs' && <RunsDrawer open onClose={() => closeRightDock('runs')} {...runs} />}
+          {dock.id === 'comments' && (
+            <CommentsPanel
+              workflowId={comments.activeWorkflowId}
+              comments={comments.comments}
+              currentUser={comments.currentUser}
+              isOpen
+              onClose={() => closeRightDock('comments')}
+              onFocusNode={nodeId => {
+                setSelectedNodeId(nodeId);
+                comments.focusNode(nodeId);
+              }}
+              onAddComment={comments.onAddComment}
+              onResolveComment={comments.onResolveComment}
+              onDeleteComment={comments.onDeleteComment}
+            />
+          )}
+        </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -185,6 +203,7 @@ export default function EditorShell({
 
       <RightDock
         dock={layout.rightDock}
+        assistantKept={layout.assistantKept}
         runs={runs}
         comments={collabModals}
         workflow={modalShell.workflow}

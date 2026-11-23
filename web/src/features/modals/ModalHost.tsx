@@ -52,10 +52,10 @@ function Loading({ id }: { id: ModalId }) {
 }
 
 /** Subscribes to the run list only while the comparison is open. */
-function OutputDiff({ onClose }: { onClose: () => void }) {
+function OutputDiff({ args, onClose }: { args?: ModalArgs['outputDiff']; onClose: () => void }) {
   const runs = useRuns();
   const Modal = MODALS.outputDiff.component;
-  return <Modal runs={runs} onClose={onClose} />;
+  return <Modal runs={runs} initialLeftRunId={args?.leftRunId} initialRightRunId={args?.rightRunId} onClose={onClose} />;
 }
 
 function BulkParams({ shell, args, onClose }: { shell: ModalShell; args: ModalArgs['bulkParams']; onClose: () => void }) {
@@ -76,7 +76,7 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
       return <Modal onImport={shell.importWorkflow} onClose={close} />;
     }
     case 'outputDiff':
-      return <OutputDiff onClose={close} />;
+      return <OutputDiff args={open.args as ModalArgs['outputDiff'] | undefined} onClose={close} />;
     case 'bulkParams':
       return <BulkParams shell={shell} args={open.args as ModalArgs['bulkParams']} onClose={close} />;
     case 'doctor': {

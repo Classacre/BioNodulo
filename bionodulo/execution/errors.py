@@ -24,10 +24,24 @@ OOM_STDERR_PATTERNS = (
 # - bash's job report "<shell>: line <n>: <pid> Killed <command>", e.g.
 #   "/bin/bash: line 1:  5145 Killed   bwa mem ref.fa reads.fq > out.sam".
 #   run_subprocess runs string commands with /bin/bash, so a multi-step command
-#   whose killed step is not the last one exits non-137 with only this line.
-# "Killed" inside other text ("Killed 3 duplicate reads") is a tool's ordinary
-# output and does not match. Applied to the lowered stderr.
-_SHELL_KILLED_LINE = re.compile(r"^\s*killed\s*$|^.*\bline \d+:\s+\d+\s+killed\b", re.MULTILINE)
+#   whose killed step is not the last one exits non-137 with only this line;
+# - the same report for a later member of a pipeline, which bash writes on an
+#   indented continuation line without "line <n>:", the member's command
+#   behind a "|": "     11577 Killed   | samtools sort -o out.bam -";
+# - zsh's "zsh: killed     bwa mem ..." (from a script file
+#   "run.zsh:3: 4242 killed     bwa mem ...") and the "Killed: 9" of macOS
+#   shells.
+# "Killed" inside other text ("Killed 3 duplicate reads", "worker killed by the
+# user") is a tool's ordinary output and does not match. Applied to the
+# lowered stderr.
+_SHELL_KILLED_LINE = re.compile(
+    r"^\s*killed(?::\s*9)?\s*$"
+    r"|^.*\bline \d+:\s+\d+\s+killed\b"
+    r"|^\s+\d+\s+killed\s+\|"
+    r"|^(?:\S*/)?zsh:\s+killed\b"
+    r"|^\S+:\d+:\s+\d+\s+killed\b",
+    re.MULTILINE,
+)
 OOM_EXIT_CODES = frozenset({137, -9})
 
 

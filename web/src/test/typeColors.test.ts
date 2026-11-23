@@ -3,7 +3,7 @@ import { followReroutes } from '../components/canvas/model/toGraphNode';
 import { edgeLookCache, toRfEdge } from '../components/canvas/model/rfElements';
 import { BUILT_IN_PALETTES, completePalette } from '../state/palettes';
 import {
-  ALL_TYPE_COLORS, NEUTRAL_TYPE_COLOR, PORT_RING_CONTRAST, contrastRatio, portColorVars, portRingColor, textColorOn, typeColor,
+  ALL_TYPE_COLORS, DARK_TEXT_ON_COLOR, NEUTRAL_TYPE_COLOR, PORT_RING_CONTRAST, contrastRatio, portColorVars, portRingColor, textColorOn, typeColor,
 } from '../utils/typeColors';
 import type { WorkflowEdge } from '../types';
 
@@ -41,7 +41,7 @@ describe('type colours', () => {
   });
 
   it('picks the text colour that reads on a type colour', () => {
-    expect(textColorOn('#f59e0b')).toBe('#0f172a');
+    expect(textColorOn('#f59e0b')).toBe(DARK_TEXT_ON_COLOR);
     expect(textColorOn('#334155')).toBe('#ffffff');
     expect(textColorOn('not a colour')).toBe('#ffffff');
   });

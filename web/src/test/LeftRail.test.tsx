@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LeftRail from '../components/layout/LeftRail';
-import { setLanguage } from '../i18n';
+import { PANELS } from '../features/panels/panelRegistry';
+import i18n, { setLanguage } from '../i18n';
 import { consoleOpenAtom, openPanelsAtom, railPinnedAtom } from '../state/layoutAtoms';
 import { setKeybinding } from '../state/keybindings';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -132,6 +133,34 @@ describe('LeftRail', () => {
     expect(screen.queryByRole('button', { name: 'More panels' })).not.toBeInTheDocument();
     expect(container.querySelectorAll('.rail-sep')).toHaveLength(0);
     expect(railLayout(container)).toEqual(['Nodes', 'Templates', 'Files', '~', 'Help', 'Console', 'Account', 'Settings']);
+  });
+
+  it('shows Cloud compute as a button of its own in the hosted editor, where More would hold nothing else', () => {
+    act(() => commands.setContext({ editorMode: true, signedIn: true }));
+    const { container } = render(<LeftRail />);
+    expect(railLayout(container)).toEqual([
+      'Nodes', 'Templates', 'Files', '|', 'Cloud compute', '~', 'Help', 'Console', 'Account', 'Settings',
+    ]);
+  });
+
+  it('calls each panel by one name on its rail button and in its command title', async () => {
+    for (const language of ['en', 'es'] as const) {
+      await setLanguage(language);
+      for (const panel of PANELS) {
+        const name = i18n.t(panel.titleKey).toLocaleLowerCase(language);
+        // "Open nodes", "Toggle settings": the command's title ends with the panel's name.
+        const title = i18n.t(panel.commandTitleKey).toLocaleLowerCase(language);
+        expect(title.endsWith(` ${name}`), `${language} ${panel.id}: "${title}" names "${name}"`).toBe(true);
+      }
+    }
+    await setLanguage('en');
+    act(() => commands.setContext({ signedIn: true }));
+    render(<LeftRail />);
+    const labels = [...document.querySelectorAll('nav.left-rail .rail-btn')].map(button => button.getAttribute('aria-label') ?? '');
+    for (const panel of PANELS.filter(candidate => candidate.rail !== 'more')) {
+      const name = i18n.t(panel.titleKey);
+      expect(labels.some(label => label === name || label.startsWith(`${name} (`)), panel.id).toBe(true);
+    }
   });
 
   it('hides the tooltip on a press and keeps it away until the pointer has left the button', () => {

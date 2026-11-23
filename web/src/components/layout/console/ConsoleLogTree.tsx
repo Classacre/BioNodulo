@@ -2,9 +2,13 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import type { TFunction } from 'i18next';
 import i18n from '../../../i18n';
 import Icon from '../../ui/Icon';
-import type { LogIndex, NodeLogGroup } from '../../../state/logs';
-import type { LogEntry, NodeStatus, RunRecord } from '../../../types';
-import { formatClock } from '../../../utils/runTime';
+import { copyText } from '../../../features/runs/runDetail';
+import type { LogIndex, NodeLogGroup, RunLogGroup } from '../../../state/logs';
+import type { LogEntry, NodeStatus, ObjectInfo, RunRecord } from '../../../types';
+import {
+  nodeTitle, runDisplayStatus, runDurationMs, runStartTime, runStatusIcon, runStatusLabel, runTitle, type NodeNaming,
+} from '../../../utils/runDisplay';
+import { formatClock, formatDuration } from '../../../utils/runTime';
 
 /** Newest lines shown for an open node before "Show earlier lines". */
 const LOG_RENDER_CAP = 250;
@@ -59,8 +63,44 @@ export function useLogTreeState(): LogTreeState {
   );
 }
 
-function runOpen(state: LogTreeState, runId: string): boolean {
-  return state.runChoices.get(runId) ?? runId === PIXI_INSTALL_RUN;
+/** The newest run is open unless the user closed it; the others are closed unless the user opened them. */
+function runOpen(state: LogTreeState, runId: string, newestRunId: string | undefined): boolean {
+  return state.runChoices.get(runId) ?? (runId === newestRunId || runId === PIXI_INSTALL_RUN);
+}
+
+function parsedTime(value: string | undefined): number | null {
+  const parsed = Date.parse(value ?? '');
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Run groups newest first: by the run's start (or end) time, else by the
+ * time of the group's latest line. Lines arrive in no useful order: history
+ * fetched at start lands after live lines. Of two groups with the same time,
+ * the one whose lines came later goes first.
+ */
+export function orderRunGroups(groups: readonly RunLogGroup[], runs: readonly RunRecord[]): RunLogGroup[] {
+  const records = new Map(runs.map(run => [run.run_id, run]));
+  const keyed = groups.map((group, arrival) => {
+    const record = records.get(group.runId);
+    let time = record ? parsedTime(runStartTime(record) ?? undefined) : null;
+    if (time === null) {
+      for (const node of group.nodes) {
+        for (const line of node.lines) {
+          const lineTime = parsedTime(line.entry.timestamp);
+          if (lineTime !== null && (time === null || lineTime > time)) time = lineTime;
+        }
+      }
+    }
+    return { group, arrival, time: time ?? Number.NEGATIVE_INFINITY };
+  });
+  keyed.sort((a, b) => (a.time === b.time ? b.arrival - a.arrival : b.time > a.time ? 1 : -1));
+  return keyed.map(entry => entry.group);
+}
+
+/** The newest run group: it opens by itself, and the console follows it. */
+export function newestRunGroupId(index: LogIndex, runs: readonly RunRecord[]): string | undefined {
+  return orderRunGroups(index.runs, runs)[0]?.runId;
 }
 
 function nodeOpen(state: LogTreeState, key: string, node: NodeLogGroup, status: NodeStatus['status'] | undefined): boolean {
@@ -114,39 +154,53 @@ interface ConsoleLogTreeProps {
   runs: RunRecord[];
   state: LogTreeState;
   showVerbose: boolean;
-  /** Node id to its title on the canvas; lines show the title instead of the id. */
-  nodeIdToName?: ReadonlyMap<string, string>;
+  /** Node titles and types of the open tabs; lines show a node's name instead of its id. */
+  nodeNames?: ReadonlyMap<string, NodeNaming>;
+  objectInfo?: ObjectInfo;
+  /** The run whose output folder the console header shows. */
+  selectedRunId?: string;
+  onSelectRun?: (runId: string) => void;
   t: TFunction;
 }
 
-export default function ConsoleLogTree({ index, runs, state, showVerbose, nodeIdToName, t }: ConsoleLogTreeProps) {
+export default function ConsoleLogTree({
+  index, runs, state, showVerbose, nodeNames, objectInfo, selectedRunId, onSelectRun, t,
+}: ConsoleLogTreeProps) {
+  const records = useMemo(() => new Map(runs.map(run => [run.run_id, run])), [runs]);
   const statusByRun = useMemo(() => new Map(runs.map(run => [
     run.run_id,
-    new Map((run.node_statuses ?? []).map(node => [node.node_id, node.status])),
+    new Map((run.node_statuses ?? []).map(node => [node.node_id, node])),
   ])), [runs]);
+  const ordered = useMemo(() => orderRunGroups(index.runs, runs), [index, runs]);
+  const newestRunId = ordered[0]?.runId;
+  const locale = i18n.language;
 
   // Share one line budget across the open nodes, newest groups first: the
   // console follows the bottom, and a run with many nodes must not mount tens
   // of thousands of lines.
   const allowance = useMemo(() => {
-    const open: Array<{ key: string; length: number }> = [];
-    for (const run of index.runs) {
-      if (!runOpen(state, run.runId)) continue;
-      const statuses = statusByRun.get(run.runId);
-      for (const node of run.nodes) {
-        const key = `${run.runId}:${node.nodeId}`;
-        if (nodeOpen(state, key, node, statuses?.get(node.nodeId))) open.push({ key, length: node.lines.length });
-      }
-    }
     const lines = new Map<string, number>();
     let remaining = LOG_RENDER_BUDGET;
-    for (let i = open.length - 1; i >= 0; i -= 1) {
-      const take = Math.min(open[i].length, LOG_RENDER_CAP, remaining);
-      lines.set(open[i].key, take);
-      remaining -= take;
+    for (const run of ordered) {
+      if (!runOpen(state, run.runId, newestRunId)) continue;
+      const statuses = statusByRun.get(run.runId);
+      // Within a run the latest nodes come last; they get their share first.
+      for (let i = run.nodes.length - 1; i >= 0; i -= 1) {
+        const node = run.nodes[i];
+        const key = `${run.runId}:${node.nodeId}`;
+        if (!nodeOpen(state, key, node, statuses?.get(node.nodeId)?.status)) continue;
+        const take = Math.min(node.lines.length, LOG_RENDER_CAP, remaining);
+        lines.set(key, take);
+        remaining -= take;
+      }
     }
     return lines;
-  }, [index, state, statusByRun]);
+  }, [ordered, newestRunId, state, statusByRun]);
+
+  const nameOf = (runId: string, nodeId: string): string => {
+    if (nodeId === 'unknown') return logFallbackLabel(t, nodeId);
+    return nodeTitle(nodeId, { naming: nodeNames?.get(nodeId), type: statusByRun.get(runId)?.get(nodeId)?.type, objectInfo });
+  };
 
   if (index.hostCount === 0 && index.solverCount === 0) {
     return <div className="console-empty">{t('console.emptyLogs')}</div>;
@@ -154,43 +208,74 @@ export default function ConsoleLogTree({ index, runs, state, showVerbose, nodeId
 
   return (
     <>
-      {index.runs.map(run => {
-        const isExpanded = runOpen(state, run.runId);
-        const runLabel = logFallbackLabel(t, run.runId);
+      {ordered.map(run => {
+        const isExpanded = runOpen(state, run.runId, newestRunId);
+        const record = records.get(run.runId);
         const statuses = statusByRun.get(run.runId);
+        const status = record ? runDisplayStatus(record) : null;
+        const duration = record && status !== 'queued' && status !== 'running' ? runDurationMs(record) : null;
+        const runLabel = record ? runTitle(record, t, locale) : logFallbackLabel(t, run.runId);
         return (
-          <div key={run.runId} className="console-log-group">
-            <button
-              className="console-log-group-header"
-              onClick={() => state.setRunOpen(run.runId, !isExpanded)}
-              title={isExpanded ? t('common.collapse') : t('common.expand')}
-            >
-              <Icon name={isExpanded ? 'chevronDown' : 'chevronRight'} size={12} />
-              <span className="console-log-group-title" title={runLabel !== run.runId ? run.runId : undefined}>{runLabel}</span>
-              <span className="console-log-group-count">
-                ({t('console.logGroupCount', { lines: run.lineCount, nodes: run.nodes.length })})
-              </span>
-            </button>
+          <div
+            key={run.runId}
+            className={`console-log-group${run.runId === selectedRunId ? ' is-selected' : ''}`}
+            data-run-id={run.runId}
+          >
+            <div className="console-log-group-header">
+              <button
+                type="button"
+                className="console-log-group-toggle"
+                aria-expanded={isExpanded}
+                onClick={() => {
+                  state.setRunOpen(run.runId, !isExpanded);
+                  onSelectRun?.(run.runId);
+                }}
+                title={run.runId}
+              >
+                <Icon name={isExpanded ? 'chevronDown' : 'chevronRight'} size={12} />
+                {status && (
+                  <span className={`console-log-group-status is-${status}`} role="img" aria-label={runStatusLabel(t, status)}>
+                    <Icon name={runStatusIcon(status)} size={12} />
+                  </span>
+                )}
+                <span className="console-log-group-title">{runLabel}</span>
+                {duration !== null && <span className="console-log-group-duration">{formatDuration(duration, locale)}</span>}
+                <span className="console-log-group-count">
+                  ({t('console.logGroupCount', { lines: run.lineCount, nodes: run.nodes.length })})
+                </span>
+              </button>
+              {record && (
+                <button
+                  type="button"
+                  className="btn btn-icon btn-xs console-log-copy-id"
+                  aria-label={t('console.copyRunId')}
+                  title={t('console.copyRunId')}
+                  onClick={() => { void copyText(run.runId); }}
+                >
+                  <Icon name="copy" size={11} />
+                </button>
+              )}
+            </div>
             {isExpanded && (
               <div className="console-log-group-body">
                 {run.nodes.map(node => {
                   const nodeKey = `${run.runId}:${node.nodeId}`;
-                  const isNodeExpanded = nodeOpen(state, nodeKey, node, statuses?.get(node.nodeId));
-                  const nodeTitle = nodeIdToName?.get(node.nodeId) ?? logFallbackLabel(t, node.nodeId);
+                  const isNodeExpanded = nodeOpen(state, nodeKey, node, statuses?.get(node.nodeId)?.status);
+                  const title = nameOf(run.runId, node.nodeId);
                   // Always show the tail: the newest output is by far the most useful.
                   const shown = isNodeExpanded
                     ? Math.min(node.lines.length, (allowance.get(nodeKey) ?? 0) + (state.nodeExtra.get(nodeKey) ?? 0))
                     : 0;
                   const hidden = node.lines.length - shown;
                   return (
-                    <div key={node.nodeId} className="console-log-node-group">
+                    <div key={node.nodeId} className="console-log-node-group" data-log-node={nodeKey}>
                       <button
                         className="console-log-node-header"
                         onClick={() => state.setNodeOpen(nodeKey, !isNodeExpanded)}
                         title={isNodeExpanded ? t('console.collapseNode') : t('console.expandNode')}
                       >
                         <Icon name={isNodeExpanded ? 'chevronDown' : 'chevronRight'} size={10} />
-                        <span className="console-log-node-title" title={nodeTitle !== node.nodeId ? node.nodeId : undefined}>{nodeTitle}</span>
+                        <span className="console-log-node-title" title={title !== node.nodeId ? node.nodeId : undefined}>{title}</span>
                         <span className="console-log-node-count">({node.lines.length})</span>
                       </button>
                       {isNodeExpanded && (
@@ -211,7 +296,7 @@ export default function ConsoleLogTree({ index, runs, state, showVerbose, nodeId
                                 key={line.key}
                                 entry={line.entry}
                                 detail={showVerbose ? line.detail : undefined}
-                                nodeLabel={nodeIdToName?.get(rawNodeId) ?? logFallbackLabel(t, rawNodeId)}
+                                nodeLabel={rawNodeId === node.nodeId ? title : nameOf(run.runId, rawNodeId)}
                                 t={t}
                               />
                             );

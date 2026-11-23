@@ -1,9 +1,8 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { RunRecord, CloudRunOutput } from '../../types';
-import { batchCountAtom } from '../../state/runAtoms';
+import type { RunRecord, CloudRunOutput, ObjectInfo } from '../../types';
 import { openModal } from '../../features/modals/modalRegistry';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';
@@ -14,13 +13,15 @@ import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
 import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { cloudPreviewKind, withoutCloudDownloadUrl } from '../../utils/cloudPreview';
-import { progressForRun, runStatusLabel, shortRunId, type RunProgress } from '../../utils/runDisplay';
+import type { NodeNaming } from '../../utils/runDisplay';
 import { isActiveRun, useRuns } from '../../state/runs';
-import { formatDateClock, formatDuration } from '../../utils/runTime';
+import { formatDateClock } from '../../utils/runTime';
+import RunFilters, { matchesRunFilter, type RunFilter } from './runs/RunFilters';
+import RunRow, { type QueueMoveDirection, type RunRowActions } from './runs/RunRow';
 
-type RunStatusFilter = 'all' | 'active' | 'completed' | 'error' | 'cancelled';
+export type { QueueMoveDirection } from './runs/RunRow';
+
 type HistoryBucketId = 'today' | 'yesterday' | 'pastWeek' | 'earlier' | `month:${number}` | `year:${number}`;
-export type QueueMoveDirection = 'up' | 'down';
 
 interface HistoryBucket {
   id: HistoryBucketId;
@@ -38,10 +39,11 @@ interface RunsDrawerProps {
   onClearQueue?: () => void;
   onClearHistory?: () => void;
   allowCompare?: boolean;
-}
-
-function filterLabel(t: TFunction, filter: RunStatusFilter): string {
-  return t(`runsDrawer.filters.${filter}`);
+  /** Node titles and types of the open tabs, for runs whose own workflow does not name a node. */
+  nodeNames?: ReadonlyMap<string, NodeNaming>;
+  objectInfo?: ObjectInfo;
+  /** Runs have an output folder on this computer (not in the hosted editor). */
+  outputFolders?: boolean;
 }
 
 function historyBucketLabel(t: TFunction, id: HistoryBucketId, locale?: string): string {
@@ -63,14 +65,6 @@ function historyBucketLabel(t: TFunction, id: HistoryBucketId, locale?: string):
   }
   if (id.startsWith('year:')) return id.slice('year:'.length);
   return id;
-}
-
-/** How long a finished run took: the reported duration, else its start to its end. */
-function runDuration(run: RunRecord): number | null {
-  if (typeof run.duration_ms === 'number' && Number.isFinite(run.duration_ms)) return run.duration_ms;
-  const started = Date.parse(run.start_time ?? '');
-  const ended = Date.parse(run.end_time ?? '');
-  return Number.isFinite(started) && Number.isFinite(ended) && ended >= started ? ended - started : null;
 }
 
 function runTimestamp(run: RunRecord): number {
@@ -109,136 +103,12 @@ function bucketHistory(history: RunRecord[]): HistoryBucket[] {
   return order.map(id => ({ id, runs: groups.get(id)! }));
 }
 
-function nodeProgressLabel(run: RunRecord, progress: RunProgress, t: TFunction): string {
-  const observedOnly = run.cloud_workflow_context !== undefined
-    && run.cloud_workflow_context?.executionNodeIds == null;
-  if (observedOnly) return progress.total > 0
-    ? t('console.observedNodeProgress', { completed: progress.completed, total: progress.total })
-    : t('console.noObservedNodes');
-  return progress.total > 0
-    ? t('console.nodeProgress', { completed: progress.completed, total: progress.total }) : t('console.noNodePlan');
-}
-
-function RunProgressBar({ progress, status, t }: { progress: RunProgress; status: RunRecord['status']; t: TFunction }) {
-  return (
-    <div className={`queue-progress is-${status}`} title={t('console.progressComplete', { percent: progress.percent })}>
-      <div className="queue-progress-fill" style={{ width: `${progress.percent}%` }} />
-    </div>
-  );
-}
-
-function RunActionButton({
-  title,
-  icon,
-  onClick,
-  disabled = false,
-}: {
-  title: string;
-  icon: string;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      className="btn btn-icon btn-sm queue-action-btn"
-      type="button"
-      title={title}
-      aria-label={title}
-      onClick={onClick}
-      disabled={disabled}
-    >
-      <Icon name={icon} size={12} />
-    </button>
-  );
-}
-
-function QueueRunCard({
-  run,
-  index,
-  totalRuns,
-  onCancelRun,
-  onRetryRun,
-  onMoveRun,
-  t,
-}: {
-  run: RunRecord;
-  index: number;
-  totalRuns: number;
-  onCancelRun?: (run: RunRecord) => void;
-  onRetryRun?: (run: RunRecord) => void;
-  onMoveRun?: (run: RunRecord, direction: QueueMoveDirection) => void;
-  t: TFunction;
-}) {
-  const { i18n } = useTranslation();
-  const progress = progressForRun(run);
-  const canCancel = run.status === 'pending' || run.status === 'running';
-  const canRetry = run.status === 'error' || run.status === 'cancelled';
-  const canMove = run.status === 'pending';
-
-  return (
-    <div className={`queue-run-card is-${run.status}`}>
-      <div className="queue-run-main">
-        <div className="queue-run-title-row">
-          <span className={`queue-status-pill is-${run.status}`}>{runStatusLabel(t, run.status)}</span>
-          <strong className="queue-run-name">{run.workflow_name || t('console.untitledWorkflow')}</strong>
-          <span className="queue-run-id" title={run.run_id}>{shortRunId(run.run_id)}</span>
-        </div>
-        <RunProgressBar progress={progress} status={run.status} t={t} />
-        <div className="queue-run-meta">
-          <span>{nodeProgressLabel(run, progress, t)}</span>
-          {progress.running > 0 && <span>{t('console.runningCount', { count: progress.running })}</span>}
-          {progress.pending > 0 && <span>{t('console.pendingCount', { count: progress.pending })}</span>}
-          {progress.failed > 0 && <span className="queue-run-error">{t('console.failedCount', { count: progress.failed })}</span>}
-        </div>
-        {run.options?.cloud === true && run.cloud_monitoring_warning && (
-          <div style={{ color: 'var(--text)', fontSize: 11, overflowWrap: 'anywhere' }}>
-            <div role="status">{run.cloud_monitoring_warning.message}</div>
-            {run.cloud_monitoring_warning.last_successful_check_at && (
-              <div>
-                {t('console.lastCloudStatusCheck')}{' '}
-                <time dateTime={run.cloud_monitoring_warning.last_successful_check_at}>
-                  {formatDateClock(run.cloud_monitoring_warning.last_successful_check_at, i18n.language)}
-                </time>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="queue-run-actions">
-        {onMoveRun && run.options?.cloud !== true && (
-          <>
-            <RunActionButton title={t('console.moveEarlier')} icon="chevronUp" onClick={() => onMoveRun(run, 'up')} disabled={!canMove || index === 0} />
-            <RunActionButton title={t('console.moveLater')} icon="chevronDown" onClick={() => onMoveRun(run, 'down')} disabled={!canMove || index === totalRuns - 1} />
-          </>
-        )}
-        {onRetryRun && canRetry && (
-          <RunActionButton title={run.options?.cloud === true ? t('console.openSavedWorkflow') : t('console.retryRun')} icon={run.options?.cloud === true ? 'folder' : 'play'} onClick={() => onRetryRun(run)} />
-        )}
-        {onCancelRun && canCancel && (
-          <RunActionButton title={t('console.cancelRun')} icon="stop" onClick={() => onCancelRun(run)} />
-        )}
-      </div>
-    </div>
-  );
-}
-
-// A run update replaces only that run's record, so memoised cards of the
-// other runs skip rendering (each card also holds three atom subscriptions).
-const HistoryRunCard = memo(function HistoryRunCard({ run, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEntry, t, locale }: {
-  run: RunRecord;
-  onRetryRun?: (run: RunRecord) => void;
-  onLoadRunWorkflow?: (run: RunRecord) => void;
-  onDeleteHistoryEntry?: (run: RunRecord) => void;
-  t: TFunction;
-  locale?: string;
-}) {
-  const progress = progressForRun(run);
-  const duration = runDuration(run);
+/** A cloud run's committed outputs, each downloaded through a fresh verified link. */
+function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: CloudRunOutput[] }; t: TFunction; locale?: string }) {
   const cloudConfig = useAtomValue(cloudConfigAtom);
   const invite = useAtomValue(cloudInviteSessionAtom);
   const openCloudPreview = useSetAtom(cloudPreviewSelectionAtom);
   const previewScope = !invite || invite.member ? cloudLogStorageKey(cloudConfig?.user?.id, cloudConfig?.team?.id) : null;
-  const canRetry = run.status === 'error' || run.status === 'cancelled' || run.status === 'completed';
   const [downloadError, setDownloadError] = useState('');
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const downloadOwnerKey = JSON.stringify([run.run_id, previewScope, cloudConfig?.user?.id, cloudConfig?.team?.id]);
@@ -270,60 +140,69 @@ const HistoryRunCard = memo(function HistoryRunCard({ run, onRetryRun, onLoadRun
     }
   };
   return (
-    <div className={`queue-run-card history-run-card is-${run.status}`}>
-      <div className="queue-run-main">
-        <div className="queue-run-title-row">
-          <span className={`queue-status-pill is-${run.status}`}>{runStatusLabel(t, run.status)}</span>
-          <strong className="queue-run-name">{run.workflow_name || t('console.untitledWorkflow')}</strong>
-          <span className="queue-run-id" title={run.run_id}>{shortRunId(run.run_id)}</span>
+    <div className="cloud-run-outputs" aria-label={t('runsDrawer.verifiedOutputsLabel')}>
+      <strong>{t('runsDrawer.verifiedOutputs', { count: run.cloud_outputs.length })}</strong>
+      {run.cloud_outputs.length === 0 && <span>{t('runsDrawer.noCommittedOutputs')}</span>}
+      {run.cloud_outputs.map(output => (
+        <div className="cloud-run-output" key={output.key}>
+          <span title={output.key}>{output.name}</span>
+          <span>{new Intl.NumberFormat(locale).format(output.size)} B</span>
+          {previewScope && cloudPreviewKind(output) && <button type="button" className="btn btn-sm"
+            aria-label={t('runsDrawer.previewOutput', { name: output.name })} onClick={() => openCloudPreview({ runId: run.run_id, output: withoutCloudDownloadUrl(output), scope: previewScope })}>{t('runsDrawer.preview')}</button>}
+          <button type="button" className="btn btn-sm" disabled={downloadingKey !== null}
+            aria-label={t('runsDrawer.downloadOutput', { name: output.name })} onClick={() => { void downloadOutput(output); }}>
+            {downloadingKey === output.key ? t('runsDrawer.opening') : t('runsDrawer.download')}
+          </button>
         </div>
-        <RunProgressBar progress={progress} status={run.status} t={t} />
-        <div className="queue-run-meta">
-          <span>{run.end_time ? formatDateClock(run.end_time, locale) : t('console.inProgress')}</span>
-          <span>{nodeProgressLabel(run, progress, t)}</span>
-          {typeof run.credits_used === 'number' && Number.isFinite(run.credits_used) && <span>{t('runsDrawer.creditsUsed', { credits: run.credits_used.toLocaleString(locale) })}</span>}
-          {duration !== null && <span>{formatDuration(duration, locale)}</span>}
-        </div>
-        {run.cloud_outputs && (
-          <div className="cloud-run-outputs" aria-label={t('runsDrawer.verifiedOutputsLabel')}>
-            <strong>{t('runsDrawer.verifiedOutputs', { count: run.cloud_outputs.length })}</strong>
-            {run.cloud_outputs.length === 0 && <span>{t('runsDrawer.noCommittedOutputs')}</span>}
-            {run.cloud_outputs.map(output => (
-              <div className="cloud-run-output" key={output.key}>
-                <span title={output.key}>{output.name}</span>
-                <span>{new Intl.NumberFormat(locale).format(output.size)} B</span>
-                {previewScope && cloudPreviewKind(output) && <button type="button" className="btn btn-sm"
-                  aria-label={t('runsDrawer.previewOutput', { name: output.name })} onClick={() => openCloudPreview({ runId: run.run_id, output: withoutCloudDownloadUrl(output), scope: previewScope })}>{t('runsDrawer.preview')}</button>}
-                <button type="button" className="btn btn-sm" disabled={downloadingKey !== null}
-                  aria-label={t('runsDrawer.downloadOutput', { name: output.name })} onClick={() => { void downloadOutput(output); }}>
-                  {downloadingKey === output.key ? t('runsDrawer.opening') : t('runsDrawer.download')}
-                </button>
-              </div>
-            ))}
-            {downloadError && <div className="queue-run-error" role="alert">{downloadError}</div>}
-          </div>
-        )}
-      </div>
-      <div className="queue-run-actions">
-        {onLoadRunWorkflow && run.options?.cloud !== true && (
-          <RunActionButton
-            title={t('console.loadWorkflow')}
-            icon="import"
-            onClick={() => onLoadRunWorkflow(run)}
-          />
-        )}
-        {onRetryRun && canRetry && (
-          <RunActionButton title={run.options?.cloud === true ? t('console.openSavedWorkflow') : t('console.retryRun')} icon={run.options?.cloud === true ? 'folder' : 'play'} onClick={() => onRetryRun(run)} />
-        )}
-        {onDeleteHistoryEntry && run.options?.cloud !== true && (
-          <RunActionButton
-            title={t('console.deleteHistoryRun')}
-            icon="close"
-            onClick={() => onDeleteHistoryEntry(run)}
-          />
-        )}
-      </div>
+      ))}
+      {downloadError && <div className="queue-run-error" role="alert">{downloadError}</div>}
     </div>
+  );
+}
+
+// A run update replaces only that run's record, so memoised cards of the
+// other runs skip rendering (a cloud card also holds three atom subscriptions).
+const RunCard = memo(function RunCard({ run, expanded, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale }: {
+  run: RunRecord;
+  expanded: boolean;
+  onToggle: (runId: string) => void;
+  actions: RunRowActions;
+  queuePosition?: { index: number; count: number };
+  names?: ReadonlyMap<string, NodeNaming>;
+  objectInfo?: ObjectInfo;
+  outputFolder: boolean;
+  t: TFunction;
+  locale?: string;
+}) {
+  const warning = run.options?.cloud === true ? run.cloud_monitoring_warning : undefined;
+  return (
+    <RunRow
+      run={run}
+      expanded={expanded}
+      onToggle={onToggle}
+      actions={actions}
+      queuePosition={queuePosition}
+      names={names}
+      objectInfo={objectInfo}
+      outputFolder={outputFolder}
+      t={t}
+      locale={locale}
+    >
+      {warning && (
+        <div className="run-row-note">
+          <div role="status">{warning.message}</div>
+          {warning.last_successful_check_at && (
+            <div>
+              {t('console.lastCloudStatusCheck')}{' '}
+              <time dateTime={warning.last_successful_check_at}>
+                {formatDateClock(warning.last_successful_check_at, locale)}
+              </time>
+            </div>
+          )}
+        </div>
+      )}
+      {run.cloud_outputs && <CloudOutputs run={run as RunRecord & { cloud_outputs: CloudRunOutput[] }} t={t} locale={locale} />}
+    </RunRow>
   );
 });
 
@@ -343,63 +222,80 @@ function RunsDrawerBody({
   onClearQueue,
   onClearHistory,
   allowCompare = true,
+  nodeNames,
+  objectInfo,
+  outputFolders = true,
 }: Omit<RunsDrawerProps, 'open'>) {
   const { t, i18n } = useTranslation();
-  const history = useRuns();
-  const queue = useMemo(() => history.filter(isActiveRun), [history]);
-  const batchCount = useAtomValue(batchCountAtom);
+  // Every run is listed, whoever started it: any of them can be followed and cancelled from here.
+  const runs = useRuns();
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<RunStatusFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<RunFilter>('all');
   const [collapsedHistoryBuckets, setCollapsedHistoryBuckets] = useState<Set<HistoryBucketId>>(new Set());
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
 
-  const queueIds = useMemo(() => new Set(queue.map(run => run.run_id)), [queue]);
-  const historicalRuns = useMemo(
-    () => history.filter(run => !queueIds.has(run.run_id) && !isActiveRun(run)),
-    [history, queueIds],
-  );
+  const queue = useMemo(() => runs.filter(isActiveRun), [runs]);
+  const historicalRuns = useMemo(() => runs.filter(run => !isActiveRun(run)), [runs]);
   const allRuns = useMemo(() => [...queue, ...historicalRuns], [queue, historicalRuns]);
   const filteredRuns = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     return allRuns.filter(run => {
-      if (statusFilter === 'active' && !isActiveRun(run)) return false;
-      if (statusFilter !== 'all' && statusFilter !== 'active' && run.status !== statusFilter) return false;
+      if (!matchesRunFilter(run, statusFilter)) return false;
       if (!trimmed) return true;
       const name = (run.workflow_name || '').toLowerCase();
       return name.includes(trimmed) || run.run_id.toLowerCase().includes(trimmed);
     });
   }, [allRuns, query, statusFilter]);
   const filteredQueue = filteredRuns.filter(isActiveRun);
-  const filteredHistory = filteredRuns.filter(run => !isActiveRun(run));
+  const filteredHistory = useMemo(() => filteredRuns.filter(run => !isActiveRun(run)), [filteredRuns]);
   const historyBuckets = useMemo(() => bucketHistory(filteredHistory), [filteredHistory]);
-  const counts = useMemo(() => {
-    const next: Record<RunStatusFilter, number> = {
-      all: allRuns.length,
-      active: queue.length,
-      completed: 0,
-      error: 0,
-      cancelled: 0,
-    };
-    for (const run of historicalRuns) {
-      if (run.status === 'completed') next.completed += 1;
-      else if (run.status === 'error') next.error += 1;
-      else if (run.status === 'cancelled') next.cancelled += 1;
-    }
-    return next;
-  }, [allRuns.length, historicalRuns, queue.length]);
-  const queueStats = queue.reduce((stats, run) => {
-    if (run.status === 'running') stats.running += 1;
-    else if (run.status === 'pending') stats.pending += 1;
-    else if (run.status === 'error') stats.failed += 1;
-    return stats;
-  }, { running: 0, pending: 0, failed: 0 });
+  const waitingLocal = useMemo(() => filteredQueue.filter(run => run.status === 'pending' && run.options?.cloud !== true), [filteredQueue]);
+
+  // The comparison picks two local runs that finished or failed; this one and the newest other one.
+  const comparable = useMemo(
+    () => historicalRuns.filter(run => run.options?.cloud !== true && (run.status === 'completed' || run.status === 'error')),
+    [historicalRuns],
+  );
+  const comparableRef = useRef(comparable);
+  comparableRef.current = comparable;
+  const onCompareRun = useCallback((run: RunRecord) => {
+    const other = comparableRef.current.find(candidate => candidate.run_id !== run.run_id);
+    openModal('outputDiff', { leftRunId: run.run_id, rightRunId: other?.run_id });
+  }, []);
+
+  const actions = useMemo<RunRowActions>(() => ({
+    onCancelRun, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEntry, onMoveRun,
+    onCompareRun: allowCompare ? onCompareRun : undefined,
+  }), [onCancelRun, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEntry, onMoveRun, allowCompare, onCompareRun]);
+
+  const toggleRun = useCallback((runId: string) => {
+    setExpandedRunId(previous => previous === runId ? null : runId);
+  }, []);
 
   const toggleHistoryBucket = (id: HistoryBucketId) => {
     setCollapsedHistoryBuckets(prev => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
+
+  const card = (run: RunRecord, queuePosition?: { index: number; count: number }) => (
+    <RunCard
+      key={run.run_id}
+      run={run}
+      expanded={expandedRunId === run.run_id}
+      onToggle={toggleRun}
+      actions={actions}
+      queuePosition={queuePosition}
+      names={nodeNames}
+      objectInfo={objectInfo}
+      outputFolder={outputFolders}
+      t={t}
+      locale={i18n.language}
+    />
+  );
 
   return (
     <aside className="runs-drawer" role="complementary" aria-label={t('runsDrawer.title')}>
@@ -422,30 +318,7 @@ function RunsDrawerBody({
           onChange={event => setQuery(event.target.value)}
           aria-label={t('runsDrawer.filterLabel')}
         />
-        <div className="history-status-filters runs-drawer-filters" role="group" aria-label={t('runsDrawer.statusFilterLabel')}>
-          {(['all', 'active', 'completed', 'error', 'cancelled'] as RunStatusFilter[]).map(filter => (
-            <button
-              key={filter}
-              type="button"
-              className={`history-status-chip ${statusFilter === filter ? 'is-active' : ''} is-${filter}`}
-              onClick={() => setStatusFilter(filter)}
-              title={t(filter === 'all' ? 'console.showAllRuns' : 'console.showStatusRuns', { status: filterLabel(t, filter).toLowerCase() })}
-            >
-              {filterLabel(t, filter)}
-              <span className="history-status-chip-count">{counts[filter]}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="runs-drawer-summary">
-        <span className="queue-summary-item"><strong>{batchCount}</strong> {t('console.batchCount', { count: batchCount })}</span>
-        <span className="queue-summary-item"><strong>{queueStats.running}</strong> {t('runsDrawer.summary.running')}</span>
-        <span className="queue-summary-item"><strong>{queueStats.pending}</strong> {t('runsDrawer.summary.pending')}</span>
-        <span className="queue-summary-item"><strong>{counts.completed}</strong> {t('runsDrawer.summary.completed')}</span>
-        {queueStats.failed + counts.error > 0 && (
-          <span className="queue-summary-item is-error"><strong>{queueStats.failed + counts.error}</strong> {t('runsDrawer.summary.error')}</span>
-        )}
+        <RunFilters runs={allRuns} value={statusFilter} onChange={setStatusFilter} t={t} />
       </div>
 
       <div className="runs-drawer-actions">
@@ -457,8 +330,8 @@ function RunsDrawerBody({
         {allowCompare && <button
           type="button"
           className="btn btn-sm btn-ghost"
-          onClick={() => openModal('outputDiff')}
-          disabled={!historicalRuns.some(run => run.options?.cloud !== true)}
+          onClick={() => openModal('outputDiff', {})}
+          disabled={comparable.length === 0}
           title={t('console.compareRunsTitle')}
         >
           <Icon name="layers" size={12} /> {t('console.compareRuns')}
@@ -472,25 +345,19 @@ function RunsDrawerBody({
 
       <div className="runs-drawer-body">
         {filteredRuns.length === 0 ? (
-          <div className="runs-drawer-empty">{query.trim() ? t('console.historyNoMatches') : t('runsDrawer.empty')}</div>
+          <div className="runs-drawer-empty">
+            {allRuns.length > 0 ? t('console.historyNoMatches') : t('runsDrawer.empty')}
+          </div>
         ) : (
           <>
             {filteredQueue.length > 0 && (
               <section className="runs-drawer-section">
                 <div className="runs-drawer-section-title">{t('runsDrawer.activeSection')}</div>
                 <div className="queue-run-list">
-                  {filteredQueue.map((run, index) => (
-                    <QueueRunCard
-                      key={run.run_id}
-                      run={run}
-                      index={index}
-                      totalRuns={filteredQueue.length}
-                      onCancelRun={onCancelRun}
-                      onRetryRun={onRetryRun}
-                      onMoveRun={onMoveRun}
-                      t={t}
-                    />
-                  ))}
+                  {filteredQueue.map(run => {
+                    const index = waitingLocal.indexOf(run);
+                    return card(run, index >= 0 ? { index, count: waitingLocal.length } : undefined);
+                  })}
                 </div>
               </section>
             )}
@@ -514,17 +381,7 @@ function RunsDrawerBody({
                         </button>
                         {!collapsed && (
                           <div className="queue-run-list history-run-list">
-                            {bucket.runs.map(run => (
-                              <HistoryRunCard
-                                key={run.run_id}
-                                run={run}
-                                onRetryRun={onRetryRun}
-                                onLoadRunWorkflow={onLoadRunWorkflow}
-                                onDeleteHistoryEntry={onDeleteHistoryEntry}
-                                t={t}
-                                locale={i18n.language}
-                              />
-                            ))}
+                            {bucket.runs.map(run => card(run))}
                           </div>
                         )}
                       </section>

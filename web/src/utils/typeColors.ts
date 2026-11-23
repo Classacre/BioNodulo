@@ -53,32 +53,44 @@ export function typeColor(type: string | null | undefined): string {
 /** Every colour typeColor gives, for checks over all of them. */
 export const ALL_TYPE_COLORS: readonly string[] = [...new Set([NEUTRAL_TYPE_COLOR, ...Object.values(TYPE_COLORS), ...FALLBACK_PALETTE])];
 
+/**
+ * The dark text on a light colour. Darker than the theme's text: the
+ * mid-light violets and indigos of the node categories reach 4.5:1 only with
+ * a near-black on them, and white does not reach it there either.
+ */
+export const DARK_TEXT_ON_COLOR = '#020617';
+
 const rgbOf = (color: string): [number, number, number] | null => {
   const hex = /^#([0-9a-f]{6})$/i.exec(color)?.[1];
   return hex ? [0, 2, 4].map(offset => parseInt(hex.slice(offset, offset + 2), 16)) as [number, number, number] : null;
 };
 
-/** The WCAG relative luminance of a `#rrggbb` colour. */
-function luminanceOf(rgb: readonly number[]): number {
-  const channel = (value: number) => {
+/** WCAG relative luminance of a `#rrggbb` colour, null for anything else. */
+function luminanceOf(color: string): number | null {
+  const rgb = rgbOf(color);
+  if (!rgb) return null;
+  const [r, g, b] = rgb.map(value => {
     const c = value / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** The WCAG contrast ratio of two `#rrggbb` colours (1 to 21). */
+const DARK_TEXT_LUMINANCE = luminanceOf(DARK_TEXT_ON_COLOR) ?? 0;
+
+/** The WCAG contrast ratio of two `#rrggbb` colours (1 to 21); anything else counts as black. */
 export function contrastRatio(a: string, b: string): number {
-  const [x, y] = [luminanceOf(rgbOf(a) ?? [0, 0, 0]), luminanceOf(rgbOf(b) ?? [0, 0, 0])].sort((p, q) => q - p);
+  const [x, y] = [luminanceOf(a) ?? 0, luminanceOf(b) ?? 0].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
 }
 
-/** Dark or white text, whichever reads better on a `#rrggbb` background. */
+/** Dark or white text, whichever has the higher contrast on a `#rrggbb` background. */
 export function textColorOn(background: string): string {
-  const rgb = rgbOf(background);
-  if (!rgb) return '#ffffff';
-  // The luminance where white and near-black text have equal contrast.
-  return luminanceOf(rgb) > 0.179 ? '#0f172a' : '#ffffff';
+  const luminance = luminanceOf(background);
+  if (luminance === null) return '#ffffff';
+  const onDark = (luminance + 0.05) / (DARK_TEXT_LUMINANCE + 0.05);
+  const onWhite = 1.05 / (luminance + 0.05);
+  return onDark > onWhite ? DARK_TEXT_ON_COLOR : '#ffffff';
 }
 
 /** The contrast a free port's ring keeps with the surfaces it is drawn on (WCAG, for a part of a control). */

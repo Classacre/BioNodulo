@@ -211,14 +211,112 @@ names); a small table in `cache.py` does it for builtin nodes whose name
 misleads (the VEP `cache_dir` and the BUSCO `download_path` are databases the
 node reads).
 
-A failed node's reason in `run_metadata.json` is masked with
-`redact_error_text` (`bionodulo/core/credentials.py`): token shapes, basic
+### Secrets in what a run shows and stores
+
+Command text and error text are masked where they leave the engine, with
+`redact_error_text` (`bionodulo/core/credentials.py`). The places are:
+
+- the `[subprocess] Starting:` log event of every tool (`run_subprocess`), and
+  the server log line of a command node;
+- the messages of the command errors (`CommandExecutionError`, its
+  out-of-memory form and `CommandCancelledError`);
+- a failed node's reason and traceback: the `node_error` event, the durable
+  run event, the node's result that the run queue keeps and
+  `GET /api/runs/{id}` and `/api/history` serve, `run_metadata.json` (read by
+  `GET /api/runs/{id}/logs` and copied into the RO-Crate), and the error
+  outputs of a node set to continue on failure;
+- the reason a try/catch node hands to its catch branch, the per-iteration
+  errors of a loop and its `node_error` events, and a `queue_error`.
+
+The cloud worker forwards the engine's events as they are emitted, so the
+website stores the masked text too. What is not changed: the command that is
+executed, the values nodes hand to each other, and a tool's own stdout and
+stderr (its log files and their log events). A tool that prints a secret
+prints it; the engine does not rewrite tool output. A password typed into a
+node parameter is part of the workflow document, which a run keeps whole to
+reopen and retry it; the credential store (`credential://`) keeps it out.
+
+The mask recognises a secret for certain: token shapes, basic
 authentication, a value after a secret keyword (`--password x`,
-`DB_PASSWORD=x`), the password of `curl -u user:password` and of
-`sshpass -p password`, URL user info and the query of a signed URL. Checksums,
-plain queries and paths stay readable. Output summaries use the broader
-`redact_secret_text`, which also masks every URL query and long
-random-looking runs.
+`DB_PASSWORD=x`, `PGPASSWORD=x`, `DB_PWD=x`, a connection string's
+`Pwd=x`), the password of `curl -u user:password` (also `--user`, `-U`,
+`--proxy-user`) and of `sshpass -p password`, URL user info and the query of
+a signed URL. Checksums, plain queries, paths, the shell's `pwd: /path` and
+`PWD=/path`, a file such as `/etc/passwd` and a parser's
+`unexpected token: ATG` stay readable. Masking takes time linear in the
+length of the text. Output summaries use the broader `redact_secret_text`,
+which also masks every URL query and long random-looking runs.
+
+Masking comes before quoting. A command given as an argument list is masked
+argument by argument (`redact_argument_list` in `credentials.py`), each as
+the program gets it, so a value is masked to the end of its argument
+whatever it holds (a quote, a blank, a line break):
+
+- the argument after curl's `-u`, `--user`, `-U`, `--proxy-user` and after
+  sshpass's `-p`, and the value attached to them (`-ualice:x`,
+  `--user=alice:x`, `-px`);
+- the password attached to `-p` of the MySQL and MariaDB clients (`mysql`,
+  `mysqldump`, `mysqladmin`, `mysqlimport`, `mariadb`, `mariadb-dump`:
+  `-px`; a bare `-p` prompts and `-P` is the port), and the argument after
+  `-p` (or attached to it) of `docker login`, `podman login` and `az login`;
+  the program is known by its base name, behind a path or `env NAME=value`
+  too;
+- the argument after an option that names a secret (`--password`,
+  `--db-password`, `--token`, `--api-key`) and what follows its `=`;
+- an argument that is `NAME=value` or `Name: value` with a secret's name
+  (`PGPASSWORD=x`, `-ePGPASSWORD=x`, `--env=API_TOKEN=x`, `X-Api-Key: x`),
+  to its end, and such a pair inside a list of pairs (`user=a&password=x`,
+  `Server=db;Pwd=x;`, `host=db password=x`), to the list's separator;
+- the user info of an argument that is a URL, or that ends in one
+  (`--index-url=https://user:x@host/`).
+
+What the text rules above find inside one argument is masked as well; the
+argument after `-c` of a shell or Python (`bash -c`, `sh -lc`,
+`bash -o pipefail -c`, `python -c`) is a script and is read with the text
+rules and the URL rule only. To any other program `-c` is an ordinary flag
+(`wget -c`, `pg_dump -c`, `git -c name=value`), and the argument after it is
+read like any other. `display_command` in `subprocess_runner.py` then shows
+the masked arguments as one POSIX shell line, on Windows too: an argument is
+quoted like `shlex.quote`, one holding an apostrophe is written in double
+quotes, the mask's asterisks need no quotes (`curl -u alice:*** URL`). That
+line is for display only; the tool gets the list. The engine does the same
+in the two places where it quotes a command itself: the argument list of a
+shell node (`SHELL = True`), which it joins to one shell command line, and a
+shell command that it wraps into `bash -c '...'` to run it inside an
+environment.
+
+A command given as one string (a node's own shell command, the generic
+command node) is read with the text rules, like any error text. They read a
+command line like a shell: a backslash line continuation joins lines, a
+separator inside quotes does not end the command, a quoted password is
+masked up to the quote that ends its word (`'it'"'"'s'` and `"it\"s"`
+included), and an option quoted together with its value is read as one
+(`'--password=two words'`, `'-ualice:two words'`). Known limits of the text
+rules, which hold for a shell string and for the text inside one argument:
+
+- a secret that holds a line break is shown from the break on;
+- `'NAME=two words'` (a name, not an option, quoted together with its value)
+  and `'Name: two words'` are masked up to the first blank, because such a
+  word may also be a whole command (`'PGPASSWORD=x psql -h db'`); so is a
+  pair that is not the first thing in a quoted word (`'user=a&password=x y'`);
+- the user info of a URL is not found when it holds a quote, a blank or an
+  angle bracket;
+- the value after an option and a blank is not masked when it begins with
+  `-` (`--password -x`);
+- a flag and its value in one double-quoted word (`"-ualice:x y"`) is not
+  read for curl and sshpass;
+- what no rule names is not masked: an `Authorization` header with a scheme
+  other than Basic or Bearer, SQL (`PASSWORD 'x'`), a password in the source
+  text of a script; in a shell string (not in an argument list) also
+  `mysql -pSECRET`, `docker login -p`, `podman login -p` and `az login -p`.
+
+Limits in an argument list: the argument after a secret option is left alone
+when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
+false, none or null as a whole (`no Kq8Wj5` is a value, masked); an argument that begins with a secret's name is masked
+to its end even when it is a command given to `ssh` (`ssh host
+'PGPASSWORD=x psql'` shows `PGPASSWORD=***`); a URL password that holds `/`,
+`?` or `#` is found only when what stands before that character is not a
+host and port (`name:digits`, or an empty port).
 
 ## Node registry
 

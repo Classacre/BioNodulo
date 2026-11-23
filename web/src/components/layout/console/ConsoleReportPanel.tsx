@@ -4,29 +4,30 @@ import Icon from '../../ui/Icon';
 import { apiGetText } from '../../../api/client';
 import { logError } from '../../../state/logging';
 import { appPath } from '../../../utils/appBase';
-import { runStatusLabel } from '../../../utils/runDisplay';
+import { runDisplayStatus, runStatusLabel } from '../../../utils/runDisplay';
 import type { RunRecord } from '../../../types';
 import { openInWindow } from './openInWindow';
 
-/** The provenance report of a finished local run, rendered by the host. */
-export default function ConsoleReportPanel({ history, t }: { history: RunRecord[]; t: TFunction }) {
+/**
+ * The provenance report of a finished local run, rendered by the host: the
+ * console's selected run when it has finished, else the newest finished run.
+ */
+export default function ConsoleReportPanel({ history, selectedRunId: consoleRunId, onSelectRun, t }: {
+  history: RunRecord[];
+  selectedRunId: string | null;
+  onSelectRun: (runId: string) => void;
+  t: TFunction;
+}) {
   const completed = useMemo(
     () => history.filter(r => r.status === 'completed' || r.status === 'error' || r.status === 'cancelled'),
     [history],
   );
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(completed[0]?.run_id ?? null);
+  // A run deleted from history, or one still running, falls back to the newest finished run.
+  const selectedRunId = completed.some(run => run.run_id === consoleRunId) ? consoleRunId : completed[0]?.run_id ?? null;
   const [reportHtml, setReportHtml] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    // A run deleted from history leaves a selection whose report no longer exists.
-    if (selectedRunId !== null && !completed.some(run => run.run_id === selectedRunId)) {
-      setSelectedRunId(completed[0]?.run_id ?? null);
-    } else if (selectedRunId === null && completed.length > 0) {
-      setSelectedRunId(completed[0].run_id);
-    }
-  }, [completed, selectedRunId]);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!selectedRunId) {
@@ -52,7 +53,7 @@ export default function ConsoleReportPanel({ history, t }: { history: RunRecord[
       }
     }
     return () => { cancelled = true; };
-  }, [selectedRunId, t]);
+  }, [selectedRunId, attempt, t]);
 
   const downloadManifest = () => {
     if (!selectedRunId) return;
@@ -77,11 +78,11 @@ export default function ConsoleReportPanel({ history, t }: { history: RunRecord[
           id="console-report-run"
           className="console-report-select"
           value={selectedRunId ?? ''}
-          onChange={event => setSelectedRunId(event.target.value || null)}
+          onChange={event => { if (event.target.value) onSelectRun(event.target.value); }}
         >
           {completed.map(run => (
             <option key={run.run_id} value={run.run_id}>
-              {run.workflow_name || run.run_id} - {runStatusLabel(t, run.status)}
+              {run.workflow_name || run.run_id} - {runStatusLabel(t, runDisplayStatus(run))}
             </option>
           ))}
         </select>
@@ -108,7 +109,12 @@ export default function ConsoleReportPanel({ history, t }: { history: RunRecord[
       </div>
       <div className="console-report-frame">
         {loading && <div className="console-report-status">{t('console.loadingReport')}</div>}
-        {error && !loading && <div className="console-report-error">{error}</div>}
+        {error && !loading && (
+          <div className="console-report-error" role="alert">
+            <span>{error}</span>
+            <button type="button" className="btn btn-sm" onClick={() => setAttempt(value => value + 1)}>{t('common.retry')}</button>
+          </div>
+        )}
         {!loading && !error && reportHtml && (
           <iframe title={t('console.runReportTitle')} srcDoc={reportHtml} sandbox="" />
         )}

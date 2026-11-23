@@ -28,6 +28,8 @@ export type ModalId = keyof typeof MODALS;
 export interface ModalArgs {
   /** The nodes to edit together: the selection when the dialog opened. */
   bulkParams: { nodeIds: readonly string[] };
+  /** The two runs the comparison opens on; the newest comparable runs when left out. */
+  outputDiff: { leftRunId?: string; rightRunId?: string };
   /** How the Atlas adds a node; it shows the shell's catalogue. */
   toolAtlas: { onAddNode: (meta: NodeMetadata) => void };
 }

@@ -91,6 +91,25 @@ describe('NodeLogsPopover', () => {
     expect(screen.getByText('1 line')).toBeInTheDocument();
   });
 
+  it('leaves out the runs of another workflow that reuses the node id', () => {
+    const run = (run_id: string, workflow_id: string): RunRecord => ({
+      run_id, workflow_id, status: 'completed', workflow_name: run_id, node_statuses: [], node_outputs: {},
+      execution_plan: [], previews: {}, artifacts: {},
+    });
+    const open = { id: 'wf-open', name: 'Open', version: '2.0', app: 'bionodulo', nodes: [], edges: [], groups: [] } as unknown as Workflow;
+    renderWith([
+      entry('node-a', 'own run line', 'info', 'run-own', '2026-08-02T11:00:00.000Z'),
+      entry('node-a', 'imported copy line', 'info', 'run-copy', '2026-08-02T12:00:00.000Z'),
+      entry('node-a', 'unknown run line', 'info', 'run-unknown', '2026-08-02T10:00:00.000Z'),
+    ], 'node-a', store => {
+      store.set(runsAtom, [run('run-copy', 'wf-copy'), run('run-own', 'wf-open')]);
+      store.set(canvasRunScopeAtom, { workflow: open, editorMode: false, cloudSources: new Map() });
+    });
+    expect(screen.getByText('own run line')).toBeInTheDocument();
+    expect(screen.queryByText('imported copy line')).not.toBeInTheDocument();
+    expect(screen.getByText('unknown run line')).toBeInTheDocument();
+  });
+
   it('shows times as local clock times, not UTC slices', () => {
     const { container } = renderWith([entry('node-a', 'alpha')]);
     const shown = container.querySelector('.node-logs-popover-time')?.textContent;

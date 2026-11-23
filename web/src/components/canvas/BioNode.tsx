@@ -68,6 +68,8 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
   const status = inactive ? undefined : runStatus;
   const referenceOnly = isGeneratedRegistryNodeId(g.type)
     || g.meta?.registry_origin?.execution_status === 'definition_only';
+  // The title and the icons of the header are dark on a light colour, white on a dark one.
+  const headerText = textColorOn(g.color);
   const updateNodeInternals = useUpdateNodeInternals();
   const handleKey = JSON.stringify([
     g.collapsed, g.linkedParams,
@@ -139,11 +141,8 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
         />
       )}
 
-      <div className="bio-node-header" style={{
-        height: NODE_HEADER_H, background: g.color,
-        // A note is a light card: its title is dark on light colours.
-        ...(g.type === 'note' ? { color: textColorOn(g.color) } : null),
-      }}>
+      <div className="bio-node-header" data-text={headerText === '#ffffff' ? 'light' : 'dark'}
+        style={{ height: NODE_HEADER_H, background: g.color, color: headerText }}>
         {g.isSubgraph && <span className="bio-node-subgraph-chip">{t('canvas.subgraphChip')}</span>}
         {referenceOnly && <span className="bio-node-subgraph-chip" title={t('registry.definitionOnly')}>{t('registry.referenceChip')}</span>}
         <InlineTitle nodeId={id} title={g.title} className="bio-node-title" canvasTooltip onCommit={title => actions?.setTitle(id, title)} />
