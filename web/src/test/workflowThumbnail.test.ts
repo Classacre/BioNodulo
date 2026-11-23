@@ -4,13 +4,25 @@ import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { nodeColor } from '../utils/nodeColor';
 import { findNodeCategory } from '../utils/nodeCategories';
-import { NODE_WIDTH } from '../utils/nodeLayout';
+import { NODE_FIELD_ROW_H, NODE_WIDTH } from '../utils/nodeLayout';
+import { DARK_TEXT_ON_COLOR } from '../utils/typeColors';
 import { renderWorkflowThumbnail } from '../utils/workflowThumbnail';
 
 function svgOf(nodes: WorkflowNode[], objectInfo?: ObjectInfo): string {
   const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Thumb', nodes, edges: [] } as unknown as Workflow;
   const url = renderWorkflowThumbnail(workflow, { objectInfo });
   return decodeURIComponent(url.slice(url.indexOf(',') + 1));
+}
+
+// One node fills the default 640 x 400 thumbnail with a 24 px margin, so
+// its drawn height gives back the height it was given.
+function heightOf(node: WorkflowNode, objectInfo?: ObjectInfo): number {
+  const svg = svgOf([node], objectInfo);
+  const drawn = Number(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="([\d.]+)"/.exec(svg.slice(svg.indexOf('<rect', 10)))![1]);
+  // drawn = h * min(640 / (NODE_WIDTH + 48), 400 / (h + 48)): the width
+  // decides the scale unless the node is too tall for that.
+  const byWidth = drawn / (640 / (NODE_WIDTH + 48));
+  return Math.round(400 / (byWidth + 48) >= 640 / (NODE_WIDTH + 48) ? byWidth : (48 * drawn) / (400 - drawn));
 }
 
 // A thumbnail stands for the canvas, so a node keeps the colour it has there.
@@ -35,6 +47,19 @@ describe('workflow thumbnail colours', () => {
     expect(svg).toContain('stroke="#123456"');
     expect(svg).not.toContain('#ec4899');
   });
+
+  it('writes a title dark on a light header and white on a dark one, as the canvas does', () => {
+    const titleFill = (color: string) => /<text [^>]*fill="([^"]+)">fastp<\/text>/
+      .exec(svgOf([{ id: 't', type: 'fastp', position: [0, 0], params: {}, ui: { color, title: 'fastp' } }]))?.[1];
+    expect(titleFill('#f59e0b')).toBe(DARK_TEXT_ON_COLOR);
+    expect(titleFill('#475569')).toBe('#ffffff');
+  });
+
+  it('guesses a node without catalogue entry from its stored values, a row each', () => {
+    const tall = heightOf({ id: 'x', type: 'unknown_tool', position: [0, 0], params: { a: 1, b: 'two', c: true } });
+    const short = heightOf({ id: 'y', type: 'unknown_tool', position: [0, 0], params: { a: 1 } });
+    expect(tall - short).toBe(2 * NODE_FIELD_ROW_H);
+  });
 });
 
 describe('workflow thumbnails drawn with the node catalogue', () => {
@@ -47,22 +72,11 @@ describe('workflow thumbnails drawn with the node catalogue', () => {
     expect(svg).not.toContain('stroke="#ec4899"');
   });
 
-  // One node fills the default 640 x 400 thumbnail with a 24 px margin, so
-  // its drawn height gives back the height it was given.
-  function heightOf(node: WorkflowNode): number {
-    const svg = svgOf([node], catalogue);
-    const drawn = Number(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="([\d.]+)"/.exec(svg.slice(svg.indexOf('<rect', 10)))![1]);
-    // drawn = h * min(640 / (NODE_WIDTH + 48), 400 / (h + 48)): the width
-    // decides the scale unless the node is too tall for that.
-    const byWidth = drawn / (640 / (NODE_WIDTH + 48));
-    return Math.round(400 / (byWidth + 48) >= 640 / (NODE_WIDTH + 48) ? byWidth : (48 * drawn) / (400 - drawn));
-  }
-
   it('sizes a node as the canvas draws it at 100 %', () => {
     // Measured in the editor: an Integer is 92 px, fastp 256, String Operations with "14 more" 210.
-    expect(heightOf({ id: 'n', type: 'integer_primitive', position: [0, 0], params: { value: 3 } })).toBe(92);
-    expect(heightOf({ id: 't', type: 'fastp', position: [0, 0], params: {} })).toBe(256);
-    expect(heightOf({ id: 'o', type: 'string_operations', position: [0, 0], params: { operation: 'concat' } })).toBe(210);
-    expect(heightOf({ id: 's', type: 'string_primitive', position: [0, 0], params: { value: 'a\nb\nc' } })).toBe(154);
+    expect(heightOf({ id: 'n', type: 'integer_primitive', position: [0, 0], params: { value: 3 } }, catalogue)).toBe(92);
+    expect(heightOf({ id: 't', type: 'fastp', position: [0, 0], params: {} }, catalogue)).toBe(256);
+    expect(heightOf({ id: 'o', type: 'string_operations', position: [0, 0], params: { operation: 'concat' } }, catalogue)).toBe(210);
+    expect(heightOf({ id: 's', type: 'string_primitive', position: [0, 0], params: { value: 'a\nb\nc' } }, catalogue)).toBe(154);
   });
 });

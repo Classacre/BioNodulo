@@ -4,7 +4,7 @@ import type { ComponentProps } from 'react';
 import { describe, expect, it } from 'vitest';
 import BioNode from '../components/canvas/BioNode';
 import type { GraphNode } from '../components/canvas/canvasModel';
-import { textColorOn } from '../utils/typeColors';
+import { DARK_TEXT_ON_COLOR, textColorOn } from '../utils/typeColors';
 
 function note(collapsed: boolean): GraphNode {
   return {
@@ -47,8 +47,8 @@ describe('note header', () => {
   it('has dark text on its amber, and light text on a dark colour a user picked', () => {
     const { container } = renderNode({ ...note(false), color: '#f59e0b' });
     const header = container.querySelector<HTMLElement>('.bio-node-header')!;
-    expect(header.style.color).toBe('rgb(15, 23, 42)');
-    expect(textColorOn('#f59e0b')).toBe('#0f172a');
+    expect(header.style.color).toBe('rgb(2, 6, 23)');
+    expect(textColorOn('#f59e0b')).toBe(DARK_TEXT_ON_COLOR);
     container.remove();
     const dark = renderNode({ ...note(false), color: '#1e293b' }).container;
     expect(dark.querySelector<HTMLElement>('.bio-node-header')!.style.color).toBe('rgb(255, 255, 255)');
