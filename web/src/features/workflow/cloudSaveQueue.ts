@@ -7,16 +7,36 @@
 // request, so a lost response or a reload resolves to the same row. Every save
 // names the revision of the row it was made from, so two editors of one row
 // cannot overwrite each other unseen.
+//
+// A tab with a row is in one of these states:
+//   clean      the row holds the tab's content; it has no save state
+//   scheduled  edited; a timer will send it ('pending')
+//   in flight  a request is out ('saving'); a newer edit waits behind it as
+//              'pending' and is sent with the revision the first one returns
+//   failed     the last request failed ('error'): nothing is sent until the
+//              user retries or edits again
+//   conflict   the row holds someone else's newer content ('error' with
+//              conflict): nothing is sent until the tab loads that revision
+//              (adopt), and until then the tab counts as unsaved
+//   parked     the account or team changed: nothing is sent, and what was
+//              unsaved comes back as failed when they return
+//   retired    the queue of an account that left: its answers change nothing
+// A refused save is a conflict only when the row holds content that is neither
+// what this tab saved or sent itself nor a save from the tab's live room.
 
 import {
   cloudWorkflowRevision,
   createCloudWorkflow,
   getCloudWorkflow,
+  rowToWorkflow,
   saveCloudWorkflow,
   WebsiteApiError,
+  workflowDefinition,
   type CloudWriteContext,
+  type WorkflowRow,
 } from '../../api/website';
 import i18n from '../../i18n';
+import { getMcpRuntime } from '../../mcp/runtime';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
 import type { DocumentBaseline, SaveStatus, WorkflowDocuments } from './documents';
@@ -28,6 +48,16 @@ export type CloudSaveStates = Readonly<Record<string, CloudSaveState>>;
 
 const CLOUD_DRAFTS_KEY = 'bionodulo.cloud.drafts';
 const SAVE_DELAY_MS = 1200;
+// How often one save is sent again after its row turned out to have moved
+// without a conflict. In a live room every participant saves each change.
+const MAX_RESENDS = 3;
+
+/**
+ * Where work is kept while no account is known (signed out, or the account
+ * could not be read). The scope of an account always contains a dot, so the
+ * two cannot collide.
+ */
+export const SIGNED_OUT_SCOPE = 'signed-out';
 
 export function cloudScopeId(userId?: string, teamId?: string): string | null {
   if (!userId || !teamId) return null;
@@ -76,8 +106,59 @@ export function writeCloudDrafts(storageKey: string | null, drafts: Workflow[]):
   }
 }
 
+export function clearCloudDrafts(storageKey: string | null): void {
+  if (!storageKey) return;
+  lastDraftWrites.delete(storageKey);
+  try {
+    localStorage.removeItem(storageKey);
+  } catch (err) {
+    logError('cloud.workflows.drafts', err);
+  }
+}
+
 function sameInstant(a: string | undefined, b: string | undefined): boolean {
   return Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(item => stableJson(item)).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const fields = value as Record<string, unknown>;
+    return `{${Object.keys(fields).filter(name => fields[name] !== undefined).sort()
+      .map(name => `${JSON.stringify(name)}:${stableJson(fields[name])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+// Two independent 32-bit hashes and the length: enough to tell content apart,
+// not a defence against someone constructing a collision.
+function digest(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return `${text.length.toString(36)}.${(b >>> 0).toString(36)}.${(a >>> 0).toString(36)}`;
+}
+
+/**
+ * Identifies what a row holds once it has stored the content with this save
+ * key, and what a row that was read back holds. The website trims the name and
+ * the description and its store reorders the keys of the definition, so the
+ * save key of a row read back is not the key of the workflow that was sent.
+ * It is short, so a tab can remember every write whose outcome it does not
+ * know.
+ */
+export function storedContentId(saveKey: string): string {
+  const sent = JSON.parse(saveKey) as { name: string; description: string | null; definition: WorkflowRow['definition'] };
+  const stored = rowToWorkflow({
+    id: '', name: sent.name.trim(), description: sent.description?.trim() || null, definition: sent.definition,
+  });
+  return digest(stableJson([stored.name, stored.description || null, workflowDefinition(stored)]));
 }
 
 function statusOf(state: CloudSaveState | undefined): SaveStatus {
@@ -105,6 +186,8 @@ export interface ParkedQueue {
   states: CloudSaveStates;
   createdIds: Map<string, string>;
   closedDraftIds: Set<string>;
+  /** Per row, the content of the writes whose outcome was not known when the queue stopped. */
+  sent: Map<string, Set<string>>;
 }
 
 export class CloudSaveQueue {
@@ -115,6 +198,10 @@ export class CloudSaveQueue {
   private readonly queuedKeys = new Map<string, string>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly latestKeys = new Map<string, string>();
+  // Per row, the content of every write sent since its revision was last
+  // confirmed. A write can be stored and its answer lost, so a refusal of the
+  // next one may be about this tab's own earlier write.
+  private readonly sent = new Map<string, Set<string>>();
   private readonly createRequests = new Map<string, Promise<void>>();
   private readonly createFailed = new Set<string>();
   private readonly createdIds = new Map<string, string>();
@@ -220,6 +307,11 @@ export class CloudSaveQueue {
     return this.documents.savedKey(wf.id) !== workflowSaveKey(wf) || this.queuedKeys.has(wf.id);
   }
 
+  /** The revision a run of this row names, so the run is refused once the row holds something else. */
+  revision(id: string): string | undefined {
+    return this.documents.updatedAt(id);
+  }
+
   // --- Parking -------------------------------------------------------------
 
   /** Stops the queue and hands back what a later queue of the same account and team carries on from. */
@@ -233,6 +325,7 @@ export class CloudSaveQueue {
     return {
       serverIds: new Set(this.serverIds), baselines, states: this.states,
       createdIds: new Map(this.createdIds), closedDraftIds: new Set(this.closedDraftIds),
+      sent: new Map([...this.sent].map(([id, contents]) => [id, new Set(contents)])),
     };
   }
 
@@ -246,6 +339,7 @@ export class CloudSaveQueue {
     for (const [id, baseline] of parked?.baselines ?? []) this.documents.restoreBaseline(id, baseline);
     for (const [draftId, rowId] of parked?.createdIds ?? []) this.createdIds.set(draftId, rowId);
     for (const id of parked?.closedDraftIds ?? []) this.closedDraftIds.add(id);
+    for (const [id, contents] of parked?.sent ?? []) this.sent.set(id, new Set(contents));
     const states: Record<string, CloudSaveState> = { ...parked?.states };
     for (const wf of workflows) {
       const key = workflowSaveKey(wf);
@@ -283,6 +377,13 @@ export class CloudSaveQueue {
       // cloudPending = row still being created server-side; its temp id would 404.
       if (wf.cloudPending) continue;
       this.latestKeys.set(id, key);
+      // A newer revision of the row exists: nothing is sent until the tab has
+      // loaded it, and until then the tab is unsaved whatever it holds.
+      if (this.documents.isConflicted(id)) {
+        this.clearTimer(id);
+        this.setState(id, this.failed(id, key));
+        continue;
+      }
       // Switching tabs must not cancel another tab's pending save; only a
       // change of this tab's own content replaces its timer.
       if (this.scheduledKeys.get(id) !== key) this.clearTimer(id);
@@ -296,11 +397,6 @@ export class CloudSaveQueue {
       // Failed saves wait for an explicit retry; unrelated renders must not
       // silently clear the error or start an unbounded retry loop.
       if (this.states[id]?.key === key && this.states[id].phase === 'error') continue;
-      // A newer revision of the row exists: nothing is sent until it is loaded.
-      if (this.documents.isConflicted(id)) {
-        this.setState(id, this.failed(id, key));
-        continue;
-      }
       this.schedule(wf);
     }
   }
@@ -324,7 +420,9 @@ export class CloudSaveQueue {
   /**
    * Saves this content ahead of the debounce and reports the outcome, behind
    * any save of the tab already on its way. A run must not start from a row
-   * that does not hold what is on screen.
+   * that does not hold what is on screen. A row that already holds it is not
+   * written again: every write moves the row's revision, which everyone else
+   * who has the workflow open would then have to catch up with.
    */
   saveNow(wf: OpenWorkflow): Promise<void> {
     if (!this.alive()) return Promise.resolve();
@@ -334,6 +432,9 @@ export class CloudSaveQueue {
       return saveCloudWorkflow(wf, this.writeContext).then(() => undefined);
     }
     const key = workflowSaveKey(wf);
+    if (this.documents.savedKey(id) === key && !this.queuedKeys.has(id) && !this.documents.isConflicted(id)) {
+      return Promise.resolve();
+    }
     this.latestKeys.set(id, key);
     this.clearTimer(id);
     this.setState(id, { key, phase: 'pending' });
@@ -360,44 +461,175 @@ export class CloudSaveQueue {
   private async put(wf: OpenWorkflow, key: string): Promise<void> {
     const id = wf.id;
     if (!this.alive()) return;
-    if (this.latestKeys.get(id) === key && this.states[id]?.key === key) this.setState(id, { key, phase: 'saving' });
-    // In a live shared session every participant saves the same merged
-    // content, so a revision check would only set them against each other.
-    const expected = this.documents.isShared(id) ? undefined : this.documents.updatedAt(id);
     try {
-      if (!this.writeContext) throw new Error('Cloud write identity unavailable');
-      if (this.documents.isConflicted(id)) throw new Error(i18n.t('cloudSave.conflictMessage'));
-      const row = await saveCloudWorkflow(wf, expected === undefined
-        ? this.writeContext : { ...this.writeContext, expectedUpdatedAt: expected });
-      if (!this.alive()) return;
-      // The saved content is the baseline from here on, so an Undo to an
-      // older state is unsaved again.
-      this.documents.markSaved(id, key, this.documents.isShared(id) ? undefined : row?.updatedAt);
-      if (this.latestKeys.get(id) === key && this.states[id]?.key === key) this.clearStates([id]);
-    } catch (error) {
-      if (!this.alive()) return;
-      logError('cloud.workflows.save', error);
-      if (expected !== undefined && error instanceof WebsiteApiError && error.status === 409
-        && await this.rowChangedSince(id, expected)
-        && this.alive() && this.documents.updatedAt(id) === expected && !this.documents.isShared(id)) {
-        this.documents.setConflicted(id);
+      // An earlier write of the same content was confirmed while this one waited.
+      if (this.documents.savedKey(id) === key && !this.documents.isConflicted(id)) {
+        if (this.latestKeys.get(id) === key) this.clearStates([id]);
+        return;
       }
-      if (!this.alive()) return;
-      if (this.latestKeys.get(id) === key && this.states[id]?.key === key) this.setState(id, this.failed(id, key));
-      throw error;
+      if (this.latestKeys.get(id) === key && this.states[id]?.key === key) this.setState(id, { key, phase: 'saving' });
+      for (let resends = 0; ; resends += 1) {
+        const expected = this.documents.updatedAt(id);
+        try {
+          if (!this.writeContext) throw new Error('Cloud write identity unavailable');
+          if (this.documents.isConflicted(id)) throw new Error(i18n.t('cloudSave.conflictMessage'));
+          this.noteSent(id, key);
+          const row = await saveCloudWorkflow(wf, expected === undefined
+            ? this.writeContext : { ...this.writeContext, expectedUpdatedAt: expected });
+          if (!this.alive()) return;
+          this.confirm(id, key, row?.updatedAt);
+          return;
+        } catch (error) {
+          if (!this.alive()) return;
+          logError('cloud.workflows.save', error);
+          const refused = expected !== undefined && error instanceof WebsiteApiError && error.status === 409;
+          const outcome = refused ? await this.settleRefusal(id, key, expected, resends < MAX_RESENDS) : 'failed';
+          if (!this.alive()) return;
+          if (outcome === 'stored') return;
+          if (outcome === 'resend') continue;
+          // The state follows the newest content, which may have gone back to
+          // this write's while a later edit was pending.
+          if (this.latestKeys.get(id) === key) this.setState(id, this.failed(id, key));
+          throw error;
+        }
+      }
     } finally {
       if (this.alive() && this.queuedKeys.get(id) === key) this.queuedKeys.delete(id);
     }
   }
 
-  // The website answers 409 both to a stale revision and to a changed sign-in.
-  // Only a row that really moved on is a conflict, so the row is read again.
-  private async rowChangedSince(id: string, revision: string): Promise<boolean> {
+  private noteSent(id: string, key: string): void {
+    const contents = this.sent.get(id) ?? new Set<string>();
+    contents.add(storedContentId(key));
+    this.sent.set(id, contents);
+  }
+
+  /** The row holds the content with this key at this revision: the saved state from here on, so an Undo to an older state is unsaved again. */
+  private confirm(id: string, key: string, revision: string | undefined): void {
+    this.sent.delete(id);
+    this.documents.markSaved(id, key, revision);
+    if (!this.documents.isShared(id)) this.documents.settleRoom(id);
+    // Whatever key the state holds: the content may have gone back to this
+    // write's while a later edit was pending.
+    if (this.latestKeys.get(id) === key) this.clearStates([id]);
+  }
+
+  /** The tab's saves name this revision from here on. Nothing it sent against an older one can still be stored. */
+  private rebase(id: string, revision: string): void {
+    this.sent.delete(id);
+    this.documents.rebase(id, revision);
+    // Inside an MCP host the bridge names the revision of every write itself.
+    getMcpRuntime()?.acceptRevision(id, revision);
+  }
+
+  /**
+   * The website refused a save because the row is not at the revision the
+   * save named. The row is read again to see who moved it:
+   * - nobody (the website also answers 409 to a changed sign-in): a failed save;
+   * - this tab, with a write whose answer never arrived, or a write that left
+   *   the content as this tab last saved it: the tab goes on from the row's
+   *   revision;
+   * - someone in the tab's live room, where everyone saves the same merged
+   *   content: likewise, the last writer wins;
+   * - anyone else: a conflict.
+   */
+  private async settleRefusal(id: string, key: string, expected: string, mayResend: boolean): Promise<'stored' | 'resend' | 'failed'> {
+    let row: Workflow;
     try {
-      return !sameInstant(cloudWorkflowRevision(await getCloudWorkflow(id)), revision);
+      row = await getCloudWorkflow(id);
     } catch {
-      return false;
+      return 'failed';
     }
+    if (!this.alive() || this.documents.updatedAt(id) !== expected) return 'failed';
+    const revision = cloudWorkflowRevision(row);
+    if (!revision || sameInstant(revision, expected)) return 'failed';
+    const held = storedContentId(workflowSaveKey(row));
+    if (held === storedContentId(key)) {
+      getMcpRuntime()?.acceptRevision(id, revision);
+      this.confirm(id, key, revision);
+      return 'stored';
+    }
+    if (!this.isOwnContent(id, held) && !this.documents.isRoomFed(id)) {
+      this.documents.setConflicted(id);
+      return 'failed';
+    }
+    if (!mayResend) return 'failed';
+    this.rebase(id, revision);
+    return 'resend';
+  }
+
+  /** Whether a row holding this content holds what the tab last saved, or a write of the tab whose outcome is not known. */
+  private isOwnContent(id: string, held: string): boolean {
+    const savedKey = this.documents.savedKey(id);
+    return Boolean(this.sent.get(id)?.has(held)) || (savedKey !== undefined && storedContentId(savedKey) === held);
+  }
+
+  /**
+   * A newer revision of the row was seen while the tab holds unsaved changes.
+   * The tab goes on from that revision if the row holds what the tab saved or
+   * sent itself; anything else there is a conflict.
+   */
+  meetNewerRow(wf: OpenWorkflow, row: Workflow, revision: string): void {
+    if (!this.documents.isConflicted(wf.id) && this.isOwnContent(wf.id, storedContentId(workflowSaveKey(row)))) {
+      this.rebase(wf.id, revision);
+      return;
+    }
+    this.markConflict(wf);
+  }
+
+  /**
+   * A run was refused because the row is not at the revision the tab is based
+   * on. Resolves to the row's revision if the row still holds this content, or
+   * a save from the tab's live room, so the run can be submitted against it.
+   * Resolves to null when the tab itself has saved something else since: the
+   * refusal stands, and nothing is wrong with the tab. Otherwise the tab is in
+   * conflict and the run is not started.
+   */
+  async revisionForRun(wf: OpenWorkflow): Promise<string | null> {
+    const id = wf.id;
+    const key = workflowSaveKey(wf);
+    const row = await getCloudWorkflow(id);
+    if (!this.alive() || this.documents.savedKey(id) !== key) return null;
+    const revision = cloudWorkflowRevision(row);
+    if (revision && !this.documents.isConflicted(id)
+      && (storedContentId(workflowSaveKey(row)) === storedContentId(key) || this.documents.isRoomFed(id))) {
+      this.rebase(id, revision);
+      return revision;
+    }
+    this.markConflict(wf);
+    throw new Error(i18n.t('cloudSave.runStaleMessage'));
+  }
+
+  /**
+   * Names the tab that is in a live room with other people, or none. A tab
+   * that leaves its room takes the revision the room left the row at, so its
+   * next save is checked against that: a later change from outside the room
+   * is a conflict, and the last save of someone who was in the room is not.
+   */
+  setShared(id: string | null): void {
+    const previous = this.documents.shared();
+    this.documents.setShared(id);
+    if (previous && previous !== id && this.alive() && this.serverIds.has(previous)) void this.leaveRoom(previous);
+  }
+
+  // Behind the tab's writes, so none of them names a revision this read is about to replace.
+  private leaveRoom(id: string): Promise<void> {
+    const left = (this.chains.get(id) ?? Promise.resolve()).then(async () => {
+      if (!this.alive() || this.documents.isShared(id) || !this.documents.isRoomFed(id)) return;
+      const expected = this.documents.updatedAt(id);
+      try {
+        const revision = cloudWorkflowRevision(await getCloudWorkflow(id));
+        if (!this.alive() || this.documents.isShared(id) || this.documents.updatedAt(id) !== expected) return;
+        if (revision) this.rebase(id, revision);
+        this.documents.settleRoom(id);
+      } catch (error) {
+        // The tab stays marked as fed by its room, so a refusal of its next
+        // save is still settled as a save from that room.
+        logError('cloud.workflows.revision', error);
+      }
+    });
+    this.chains.set(id, left);
+    return left;
   }
 
   /** The row's newer content replaces the tab's: it is the saved state now, and nothing of the older content is sent. */
@@ -405,11 +637,13 @@ export class CloudSaveQueue {
     const id = remote.id;
     this.clearTimer(id);
     this.latestKeys.set(id, workflowSaveKey(remote));
+    this.sent.delete(id);
     this.documents.markSaved(id, workflowSaveKey(remote), revision);
+    if (!this.documents.isShared(id)) this.documents.settleRoom(id);
     this.clearStates([id]);
   }
 
-  /** A newer revision of the row exists while this tab has unsaved changes: they are kept, and no longer sent. */
+  /** A newer revision of the row exists that this tab does not hold: what it holds is kept, and no longer sent. */
   markConflict(wf: OpenWorkflow): void {
     this.clearTimer(wf.id);
     this.documents.setConflicted(wf.id);
@@ -467,6 +701,11 @@ export class CloudSaveQueue {
     return request;
   }
 
+  /** Whether the user closed this tab while this queue served the editor. */
+  wasClosed(id: string): boolean {
+    return this.closedDraftIds.has(id);
+  }
+
   /** The tabs were closed: nothing more is saved for them, and their drafts are forgotten. */
   close(ids: ReadonlySet<string>): void {
     for (const id of ids) {
@@ -474,6 +713,7 @@ export class CloudSaveQueue {
       this.createFailed.delete(id);
       this.clearTimer(id);
       this.latestKeys.delete(id);
+      this.sent.delete(id);
     }
     writeCloudDrafts(this.draftKey, readCloudDrafts(this.draftKey).filter(wf => !ids.has(wf.id)));
     this.clearStates(ids);

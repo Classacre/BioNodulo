@@ -33,22 +33,13 @@ function snapshot(workflow: Workflow): WorkflowHistorySnapshot {
   return { nodes: workflow.nodes, edges: workflow.edges, groups: workflow.groups, parameters: workflow.parameters };
 }
 
-// A snapshot's graph never changes after it is taken (only its viewport is
-// refreshed), so its signature is computed once rather than on every push.
-const signatures = new WeakMap<WorkflowHistorySnapshot, string>();
-
 function signature(value: WorkflowHistorySnapshot): string {
-  let sig = signatures.get(value);
-  if (sig === undefined) {
-    sig = JSON.stringify([
-      value.nodes.map(node => [node.id, node.type, node.position, node.params, node.ui]),
-      value.edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]),
-      value.groups.map(group => [group.id, group.name, group.position, group.width, group.height, group.color, group.collapsed]),
-      value.parameters ?? [],
-    ]);
-    signatures.set(value, sig);
-  }
-  return sig;
+  return JSON.stringify([
+    value.nodes.map(node => [node.id, node.type, node.position, node.params, node.ui]),
+    value.edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]),
+    value.groups.map(group => [group.id, group.name, group.position, group.width, group.height, group.color, group.collapsed]),
+    value.parameters ?? [],
+  ]);
 }
 
 /** The undo steps of one open document. */
@@ -63,6 +54,10 @@ export class DocumentHistory {
   private index = 0;
   private pending: Partial<Workflow> = {};
   private depth = 0;
+  // The signature of the step the history stands on, the one every new step
+  // is compared with. A signature is as long as the graph, so no other step
+  // keeps one: 50 steps in each of 20 documents would hold a thousand.
+  private tip: { step: WorkflowHistorySnapshot; signature: string } | null = null;
 
   constructor(workflow: Workflow) {
     this.workflow = workflow;
@@ -71,6 +66,18 @@ export class DocumentHistory {
 
   get hasPending(): boolean {
     return Object.keys(this.pending).length > 0;
+  }
+
+  /** Whether `next` holds the graph of `step`, the step the history stands on. `next` is that step from here on if it does not. */
+  private sameGraph(step: WorkflowHistorySnapshot, next: WorkflowHistorySnapshot): boolean {
+    // A change of the camera alone hands back the same arrays.
+    if (step.nodes === next.nodes && step.edges === next.edges && step.groups === next.groups
+      && step.parameters === next.parameters) return true;
+    const known = this.tip?.step === step ? this.tip.signature : signature(step);
+    const candidate = signature(next);
+    const same = known === candidate;
+    this.tip = same ? { step, signature: known } : { step: next, signature: candidate };
+    return same;
   }
 
   /** A change handed up by the canvas; it becomes a step with the next push. */
@@ -91,7 +98,7 @@ export class DocumentHistory {
     this.workflow = nextWorkflow;
     const next = { ...snapshot(nextWorkflow), viewport: viewport() };
     const tip = this.snapshots[this.index];
-    if (tip && signature(tip) === signature(next)) {
+    if (tip && this.sameGraph(tip, next)) {
       if (next.viewport) tip.viewport = next.viewport;
       return;
     }
@@ -139,7 +146,7 @@ export class DocumentHistory {
     this.workflow = workflow;
     if (this.hasPending) return;
     const shown = snapshot(workflow);
-    if (signature(this.snapshots[this.index]) === signature(shown)) return;
+    if (this.sameGraph(this.snapshots[this.index], shown)) return;
     if (this.snapshots.length === 1) {
       this.snapshots[0] = shown;
       return;
@@ -170,6 +177,7 @@ export class DocumentHistory {
   invalidate(): void {
     this.valid = false;
     this.pending = {};
+    this.tip = null;
     this.snapshots = [];
     this.index = -1;
     this.depth = 0;
@@ -186,6 +194,7 @@ export class WorkflowDocuments {
   private statuses = new Map<string, SaveStatus>();
   private localStatus: SaveStatus = 'saved';
   private sharedId: string | null = null;
+  private roomFed = new Set<string>();
   // Least recently opened first.
   private histories = new Map<string, DocumentHistory>();
   private historyOwner: unknown;
@@ -207,6 +216,7 @@ export class WorkflowDocuments {
     this.statuses.clear();
     this.localStatus = 'saved';
     this.sharedId = null;
+    this.roomFed.clear();
     this.viewports = null;
     this.changed();
     this.statusChanged();
@@ -255,6 +265,7 @@ export class WorkflowDocuments {
    * The content with this key is what is stored (loaded, imported, opened,
    * saved to the cloud, exported). `updatedAt` is the row revision that goes
    * with it; a save that reports none leaves none to check the next one against.
+   * It ends a conflict: the tab is at a revision of its row again.
    */
   markSaved(id: string, savedKey: string, updatedAt?: string): void {
     const previous = this.baselines.get(id);
@@ -264,21 +275,52 @@ export class WorkflowDocuments {
   }
 
   /**
-   * The document that is being edited live with other people, if any. Everyone
-   * in the session saves the same merged content to the same row, so those
-   * saves are not checked against a revision: each would refuse the others'.
-   * The first save after the session records a revision again.
+   * The document that is being edited live with other people, if any: its
+   * room is connected and someone else is in it. Everyone there saves the
+   * same merged content to the same row, so a save of theirs is not a
+   * conflict. The tab keeps its revision and any conflict it is in.
    */
   setShared(id: string | null): void {
     this.sharedId = id;
-    const previous = id ? this.baselines.get(id) : undefined;
-    if (!id || !previous || (previous.updatedAt === undefined && !previous.conflict)) return;
-    this.baselines.set(id, { ...previous, updatedAt: undefined, conflict: false });
-    this.changed();
+    if (id) this.roomFed.add(id);
   }
 
   isShared(id: string): boolean {
     return this.sharedId === id;
+  }
+
+  shared(): string | null {
+    return this.sharedId;
+  }
+
+  /** The tab took content from its room: what it holds is no longer only what this editor made of its row. */
+  noteRoomContent(id: string): void {
+    this.roomFed.add(id);
+  }
+
+  /**
+   * Whether the tab was in a live room, or took content from one, since its
+   * revision was last settled. A save of the row by someone in that room may
+   * have moved the revision without the tab hearing of it.
+   */
+  isRoomFed(id: string): boolean {
+    return this.roomFed.has(id);
+  }
+
+  settleRoom(id: string): void {
+    this.roomFed.delete(id);
+  }
+
+  /**
+   * The row moved to this revision without changing what the tab's content is
+   * based on: its saves name it from here on. A tab in conflict keeps the
+   * revision it was refused at.
+   */
+  rebase(id: string, updatedAt: string): void {
+    const previous = this.baselines.get(id);
+    if (!previous || previous.conflict || previous.updatedAt === updatedAt) return;
+    this.baselines.set(id, { ...previous, updatedAt });
+    this.changed();
   }
 
   setConflicted(id: string): void {
@@ -334,6 +376,7 @@ export class WorkflowDocuments {
       this.baselines.delete(from);
       this.baselines.set(to, baseline);
     }
+    if (this.roomFed.delete(from)) this.roomFed.add(to);
     const status = this.statuses.get(from);
     if (status) {
       this.statuses.delete(from);
@@ -356,6 +399,9 @@ export class WorkflowDocuments {
     }
     for (const id of this.statuses.keys()) {
       if (!openIds.has(id)) this.statuses.delete(id);
+    }
+    for (const id of this.roomFed) {
+      if (!openIds.has(id)) this.roomFed.delete(id);
     }
     if (dropped) this.changed();
   }
