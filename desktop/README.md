@@ -18,15 +18,16 @@ desktop/
       lib.rs           App builder, plugins, setup, the start / restart / failure paths
       main_window.rs   Main window: first page, hidden until painted, title, close
       commands.rs      #[tauri::command] handlers for the local pages
-      supervisor.rs    Spawn the backend, health wait, startup state, log capture
+      supervisor.rs    Spawn, watch and stop the backend; health wait, startup state, logs
       failure.rs       Classify a failed start (headline, detail, suggested fix)
       log_mask.rs      Mask credentials in every log line the shell keeps or shows
       backend_log.rs   backend.log in the platform log directory, with rotation
       provision.rs     First-run venv creation + dependency install via bundled uv
       wsl.rs           Private WSL2 distribution for local execution on Windows
       paths.rs         Dev vs. bundled asset/data path resolution
-      port.rs          Free-port discovery on loopback (prefers 8188)
-      settings.rs      Persisted app settings (firstRun, localExecution)
+      port.rs          The backend's port: the one used last time, else 8188 (8300 under WSL)
+      discovery.rs     backend.json, where other programs find the running backend
+      settings.rs      Persisted app settings (firstRun, localExecution, the backend ports)
       deeplink.rs      bionodulo:// deep-link handling
       security.rs      Navigation, deep-link and settings-write allowlists
     windows/hooks.nsh  NSIS hooks: enable WSL2 at install, guarded removal at uninstall
@@ -110,13 +111,70 @@ the user's data directory on first launch.
 ## Backend integration notes
 
 `main.py` accepts `--host`, `--port` and `--project-root`. The backend serves
-both its API and the web UI on one port. The shell picks a free loopback port
-(preferring 8188), loads `http://127.0.0.1:<port>`, and probes `/api/health`
-until the backend is live, with a 2 s per-request timeout and an overall budget
-of 60 s natively and 180 s under WSL2 (a cold VM boots first). Under WSL2 the
-distribution's own address is resolved alongside and probed too, for when
-loopback forwarding is broken. A backend that does not answer in time is
-stopped.
+both its API and the web UI on one port. The shell loads
+`http://127.0.0.1:<port>` and probes `/api/health` until the backend is live,
+with a 2 s per-request timeout and an overall budget of 60 s natively and 180 s
+under WSL2 (a cold VM boots first). Under WSL2 the backend listens on every
+interface of the distribution, and the distribution's own address is resolved
+before the start and probed after loopback, for when loopback forwarding is
+broken. A backend that does not answer in time is stopped.
+
+The backend is started with `BIONODULO_ALLOWED_HOSTS`, which turns on its Host
+allowlist against DNS rebinding: `localhost` (the loopback names) natively, and
+under WSL2 the loopback names plus the distribution's address when it is known.
+
+### Port
+
+The editor's origin is `http://127.0.0.1:<port>`, and the webview keeps local
+storage (drafts, preferences, the cloud sign-in) per origin, so the port stays
+the same from one launch to the next. The shell uses the port of the last
+successful start if it is free (waiting up to 3 s for it to be released after a
+stop), else 8188 (8300 under WSL2, where lower ports have a history of not
+being forwarded), else the first free port of the 50 after that, else any free
+port. The port is stored once the backend answers, under the internal settings
+keys `backendPort` (native) and `backendPortWsl`, kept apart so that switching
+local execution on or off moves neither. A start on a different port than last
+time is logged as a warning in `shell.log`: the editor then starts without the
+local data of the old origin. The cloud sign-in redirect is
+`http://127.0.0.1:<port>/api/desktop/callback` for whatever port is in use.
+
+### Discovery file
+
+While the backend runs, `backend.json` in the app data directory
+(`%APPDATA%\com.bionodulo.desktop` on Windows, `~/Library/Application
+Support/com.bionodulo.desktop` on macOS, `~/.local/share/com.bionodulo.desktop`
+on Linux) says where it is:
+
+```json
+{
+  "schema": 1,
+  "url": "http://127.0.0.1:8188",
+  "port": 8188,
+  "app_version": "0.1.1-alpha.10",
+  "started_at": 1764000000
+}
+```
+
+`url` is always the loopback URL, also when the shell itself reaches a WSL2
+backend through the distribution's address. `started_at` is Unix time in
+seconds. The file is written atomically (a temporary file, then a rename) once
+the backend answers, and removed when it stops, when it exits on its own and
+when the app quits; a start replaces one left behind by a shell that was
+killed. Readers (the desktop MCP server) must still confirm it with
+`GET <url>/api/health`.
+
+### Supervision
+
+Once the backend is ready the shell checks it every second. A backend that
+exits on its own shows the error page ("BioNodulo's backend stopped", kind
+`exited`) with Retry, instead of an editor whose requests fail. On Windows the
+native backend runs in a job object that ends it and everything it started
+(tool processes, a collaboration tunnel) when the shell exits, even when the
+shell crashes. Under WSL2 the process the shell starts is `wsl.exe`, and ending
+it does not reliably end the Linux process, so stopping sends
+`pkill -TERM -f` for this backend's command line inside the distribution, waits
+up to 10 s, then sends `pkill -KILL` and ends `wsl.exe`. On macOS and Linux
+stopping sends SIGTERM, then SIGKILL after 10 s.
 
 ## Development
 
