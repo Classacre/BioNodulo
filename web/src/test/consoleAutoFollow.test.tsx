@@ -5,7 +5,7 @@ import type { LogEntry, RunRecord } from '../types';
 import { logsAtom } from '../state/logs';
 import { runsAtom } from '../state/runs';
 
-const apiMocks = vi.hoisted(() => ({ apiGetText: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ apiGet: vi.fn(), apiGetText: vi.fn() }));
 vi.mock('../api/client', () => apiMocks);
 
 // The editor keeps at most this many lines (appendLog drops the oldest).
@@ -20,6 +20,8 @@ function runRecord(run_id: string): RunRecord {
 }
 
 beforeEach(async () => {
+  apiMocks.apiGet.mockReset();
+  apiMocks.apiGet.mockResolvedValue({});
   apiMocks.apiGetText.mockReset();
   apiMocks.apiGetText.mockResolvedValue('<p>report</p>');
   const { setLanguage } = await import('../i18n');

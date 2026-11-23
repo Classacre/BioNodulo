@@ -11,10 +11,10 @@ const workflow: Workflow = {
   id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'wf', description: '', nodes: [], edges: [], groups: [],
 };
 
-function renderBadge(statuses: NodeStatus[], nodeId = 'a', inactive = false) {
+function renderBadge(statuses: NodeStatus[], nodeId = 'a', inactive = false, status: RunRecord['status'] = 'running') {
   const store = createStore();
   const run: RunRecord = {
-    run_id: 'r1', workflow_id: 'wf-1', status: 'running', workflow_name: 'wf', execution_plan: statuses.map(node => node.node_id),
+    run_id: 'r1', workflow_id: 'wf-1', status, workflow_name: 'wf', execution_plan: statuses.map(node => node.node_id),
     node_statuses: statuses, node_outputs: {}, previews: {}, artifacts: {},
   };
   store.set(runsAtom, [run]);
@@ -49,6 +49,12 @@ describe('NodeRunBadge', () => {
     const { container } = renderBadge([{ node_id: 'a', status: 'running', started_at: '2026-11-12T10:00:00.000Z' }]);
     expect(container.querySelector('[role="status"], [aria-live]')).toBeNull();
     expect(container.querySelector('.node-run-badge-time')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('says a node still running in a stopped run is stopping, without a running clock', () => {
+    const { container } = renderBadge([{ node_id: 'a', status: 'running', started_at: '2026-11-12T10:00:00.000Z' }], 'a', false, 'cancelled');
+    expect(screen.getByRole('img', { name: 'Stopping' })).toBeInTheDocument();
+    expect(container.querySelector('.node-run-badge-time')?.textContent).toBe('Stopping');
   });
 
   it('says a node was stopped by a restart, not cancelled', () => {

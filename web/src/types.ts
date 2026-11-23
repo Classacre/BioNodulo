@@ -223,6 +223,14 @@ export interface NodeStatus {
   error?: string;
   skip_reason?: NodeSkipReason;
   log_url?: string;
+  /** The node's type, as the engine reported it with the status. */
+  type?: string;
+  /** What a bypassed node passed on: each output it filled and the input that filled it. */
+  passed?: Record<string, string>;
+  /** Outputs a bypassed node left empty. */
+  inactive_outputs?: string[];
+  /** Why a bypassed node passed nothing on. */
+  why_nothing_passed?: string;
 }
 
 /** A node output as the run keeps it: scalars as they came, anything else as capped JSON text. */

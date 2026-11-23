@@ -79,10 +79,11 @@ describe('RunsDrawer', () => {
     expect(drawer).toHaveClass('runs-drawer');
     expect(within(drawer).getByText('Queued workflow')).toBeInTheDocument();
     expect(within(drawer).getByText('Completed workflow')).toBeInTheDocument();
-    expect(within(drawer).getByText((_, element) => element?.textContent === '1 Pendiente')).toBeInTheDocument();
-    expect(within(drawer).getByText((_, element) => element?.textContent === '1 Completada')).toBeInTheDocument();
+    const filters = within(drawer).getByRole('radiogroup', { name: 'Filtrar ejecuciones por estado' });
+    expect(within(filters).getByRole('radio', { name: 'En ejecución 1' })).toBeInTheDocument();
+    expect(within(filters).getByRole('radio', { name: 'Terminadas 1' })).toBeInTheDocument();
 
-    fireEvent.click(within(drawer).getByTitle('Cancelar ejecución'));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Cancelar' }));
     expect(onCancelRun).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'pending-run-1' }));
 
     fireEvent.change(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' }), {
@@ -220,21 +221,21 @@ describe('RunsDrawer', () => {
     expect(within(drawer).getByText('1 pendiente')).toBeInTheDocument();
     expect(within(drawer).getByTitle('Mover antes')).toBeInTheDocument();
     expect(within(drawer).getByTitle('Mover después')).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Cancelar ejecución')).toBeInTheDocument();
+    expect(within(drawer).getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Limpiar cola' })).toBeInTheDocument();
     expect(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' })).toHaveAttribute('placeholder', 'Filtrar por nombre o ID de ejecución');
-    expect(within(drawer).getByRole('group', { name: 'Filtrar ejecuciones por estado' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Todas/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Activas/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Completadas/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Errores/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Canceladas/ })).toBeInTheDocument();
+    const statusFilters = within(drawer).getByRole('radiogroup', { name: 'Filtrar ejecuciones por estado' });
+    expect(within(statusFilters).getAllByRole('radio').map(radio => radio.textContent))
+      .toEqual(['Todas 2', 'En ejecución 1', 'Terminadas 1', 'Fallidas 0', 'Canceladas 0']);
+    expect(within(drawer).queryByText(/Errores|Completadas/)).not.toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Comparar ejecuciones' })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Limpiar historial' })).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Cargar este flujo de trabajo en una pestaña nueva')).toBeInTheDocument();
-    expect(within(drawer).queryByTitle('Cargar este workflow en una pestana nueva')).not.toBeInTheDocument();
-    expect(within(drawer).getByTitle('Reintentar ejecución')).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Eliminar esta ejecución del historial')).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Más acciones para Completed workflow' }));
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Abrir este flujo de trabajo en una pestaña nueva', 'Ejecutar de nuevo', 'Comparar con otra ejecución',
+      'Copiar la ruta de la carpeta de salida', 'Copiar el ID de la ejecución', 'Eliminar ejecución',
+    ]);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     expect(within(drawer).getByText('Hoy')).toBeInTheDocument();
 
     fireEvent.change(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' }), {
@@ -243,8 +244,7 @@ describe('RunsDrawer', () => {
 
     expect(within(drawer).getByText('Ninguna ejecución coincide con el filtro actual.')).toBeInTheDocument();
 
-    const filters = within(drawer).getByRole('group', { name: 'Filtrar ejecuciones por estado' });
-    fireEvent.click(within(filters).getByRole('button', { name: /Canceladas/ }));
+    fireEvent.click(within(statusFilters).getByRole('radio', { name: /Canceladas/ }));
     expect(within(drawer).getByText('Ninguna ejecución coincide con el filtro actual.')).toBeInTheDocument();
   });
 

@@ -275,6 +275,26 @@ const NODE_EVENTS = new Map<unknown, NodeEvent>(Object.entries({
   node_cache_hit: { status: 'cached', level: 'info', key: 'console.actions.nodeCacheHitLog' },
 } satisfies Record<string, NodeEvent>));
 
+/**
+ * What a node_bypass event says the node did: each output it filled and the
+ * input that filled it, the outputs it left empty, and why it passed nothing.
+ * Nothing else shows a bypass, so the run keeps it for the run detail.
+ */
+function bypassDetails(payload: Payload): Pick<NodeRunDetails, 'passed' | 'inactive_outputs' | 'why_nothing_passed'> {
+  const details: Pick<NodeRunDetails, 'passed' | 'inactive_outputs' | 'why_nothing_passed'> = {};
+  if (payload.passed && typeof payload.passed === 'object' && !Array.isArray(payload.passed)) {
+    details.passed = Object.fromEntries(Object.entries(payload.passed as Payload)
+      .filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+  }
+  if (Array.isArray(payload.inactive_outputs)) {
+    details.inactive_outputs = payload.inactive_outputs.filter((port): port is string => typeof port === 'string');
+  }
+  if (typeof payload.why_nothing_passed === 'string' && payload.why_nothing_passed) {
+    details.why_nothing_passed = payload.why_nothing_passed;
+  }
+  return details;
+}
+
 /** Times, outputs and skip reasons a node event carries besides its status. */
 function nodeRunDetails(type: unknown, payload: Payload, timestamp: string): Omit<NodeRunDetails, 'error'> {
   switch (type) {
@@ -288,7 +308,7 @@ function nodeRunDetails(type: unknown, payload: Payload, timestamp: string): Omi
     case 'node_skip':
       return { ended_at: timestamp, skip_reason: skipReasonFromEvent(payload.reason) };
     case 'node_bypass':
-      return { ended_at: timestamp, skip_reason: 'bypassed' };
+      return { ended_at: timestamp, skip_reason: 'bypassed', ...bypassDetails(payload) };
     default:
       return {};
   }

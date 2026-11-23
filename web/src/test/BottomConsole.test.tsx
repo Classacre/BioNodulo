@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry, RunRecord } from '../types';
 
 const apiMocks = vi.hoisted(() => ({
+  apiGet: vi.fn(),
   apiGetText: vi.fn(),
 }));
 
@@ -41,6 +42,8 @@ async function consoleStore(runs: RunRecord[] = [], logs: LogEntry[] = []) {
 
 describe('BottomConsole i18n', () => {
   beforeEach(() => {
+    apiMocks.apiGet.mockReset();
+    apiMocks.apiGet.mockResolvedValue({});
     apiMocks.apiGetText.mockReset();
     loggingMock.logError.mockReset();
   });
@@ -148,13 +151,14 @@ describe('BottomConsole i18n', () => {
     expect(screen.getByRole('button', { name: 'Registros' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cola (0)' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Historial (0)' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Previsualizaciones' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Salidas' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Previsualizaciones' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Informe' })).toBeInTheDocument();
     expect(screen.getByTitle('Cerrar consola')).toBeInTheDocument();
     expect(screen.getByText('Todavía no hay registros. Ejecuta un flujo de trabajo para verlos.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Previsualizaciones' }));
-    expect(screen.getByText('Todavía no hay previsualizaciones. Ejecuta un flujo de trabajo que genere gráficos o informes HTML.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Salidas' }));
+    expect(screen.getByText('Todavía no hay salidas que mostrar. Ejecuta un flujo de trabajo que genere gráficos o informes HTML.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Informe' }));
     expect(screen.getByText('Los informes de procedencia estarán disponibles cuando una ejecución termine o falle.')).toBeInTheDocument();
@@ -218,7 +222,7 @@ describe('BottomConsole i18n', () => {
       </Provider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Previsualizaciones/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Salidas/ }));
 
     expect(screen.getByRole('img', { name: 'Previsualización plot_node' })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Preview plot_node' })).not.toBeInTheDocument();
@@ -245,11 +249,9 @@ describe('BottomConsole i18n', () => {
       </Provider>,
     );
 
-    expect(screen.getByText('Desconocido')).toBeInTheDocument();
+    // The only run group is the newest, so it is open: its title, its node and its line all say Unknown.
+    expect(screen.getAllByText('Desconocido')).toHaveLength(2);
     expect(screen.queryByText('unknown')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Desconocido/ }));
-
     expect(screen.getByText('[Desconocido]')).toBeInTheDocument();
     expect(screen.queryByText('[unknown]')).not.toBeInTheDocument();
   });
@@ -271,7 +273,7 @@ describe('BottomConsole log tree', () => {
       logLine('align', 'ALIGN LINE'), logLine('sort', 'SORT LINE'), logLine('call', 'CALL LINE'),
     ]);
     render(<Provider store={store}><BottomConsole onClose={() => undefined} /></Provider>);
-    fireEvent.click(screen.getByRole('button', { name: /run-1/ }));
+    // The newest run is open from the start.
     expect(screen.getByText('ALIGN LINE')).toBeInTheDocument();
     expect(screen.getByText('SORT LINE')).toBeInTheDocument();
 
@@ -296,7 +298,6 @@ describe('BottomConsole log tree', () => {
     const logs = nodes.flatMap(nodeId => Array.from({ length: 300 }, (_, i) => logLine(nodeId, `${nodeId} line ${i}`)));
     const run = runRecord({ run_id: 'run-1', status: 'running', node_statuses: nodes.map(node_id => ({ node_id, status: 'running' as const })) });
     const { container } = render(<Provider store={await consoleStore([run], logs)}><BottomConsole onClose={() => undefined} /></Provider>);
-    fireEvent.click(screen.getByRole('button', { name: /run-1/ }));
 
     expect(container.querySelectorAll('.console-log-line')).toHaveLength(2000);
     // The newest eight nodes get their 250-line tail; the oldest two wait for a click.
