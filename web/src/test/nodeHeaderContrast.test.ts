@@ -9,6 +9,7 @@ import { render } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 import BioNode from '../components/canvas/BioNode';
+import SubgraphIONode from '../components/canvas/SubgraphIONode';
 import type { GraphNode } from '../components/canvas/canvasModel';
 import { DEFAULT_NODE_COLORS } from '../utils/nodeColor';
 import { NODE_CATEGORIES } from '../utils/nodeCategories';
@@ -82,5 +83,18 @@ describe('node header contrast', () => {
     const dark = header(tool('#475569'));
     expect(dark.style.color).toBe('rgb(255, 255, 255)');
     expect(dark.dataset.text).toBe('light');
+  });
+
+  it('colours the header of the Subgraph Inputs and Outputs panels like the subgraph node on the same indigo', () => {
+    for (const kind of ['inputs', 'outputs'] as const) {
+      const props = { id: `io-${kind}`, selected: false, data: { kind, ports: [] } };
+      const { container } = render(createElement(ReactFlowProvider, null, createElement(SubgraphIONode, props as never)));
+      const io = container.querySelector<HTMLElement>('.bio-node-header')!;
+      expect(io.style.color).toBe('rgb(2, 6, 23)');
+      expect(io.dataset.text).toBe('dark');
+      expect(contrast('#6366f1', DARK_TEXT_ON_COLOR)).toBeGreaterThanOrEqual(4.5);
+      // The subgraph node drawn through BioNode on that indigo gets the same title colour.
+      expect(header({ ...tool('#6366f1'), isSubgraph: true }).style.color).toBe(io.style.color);
+    }
   });
 });
