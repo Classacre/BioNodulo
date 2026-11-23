@@ -1,6 +1,7 @@
 mod backend_log;
 mod commands;
 mod deeplink;
+mod discovery;
 mod failure;
 mod log_mask;
 mod main_window;
@@ -82,6 +83,9 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(main_window::restored_state_flags())
+                // main_window restores the main window itself, in two steps,
+                // so that a maximized window does not appear before it paints.
+                .skip_initial_state(main_window::LABEL)
                 .build(),
         )
         .plugin(
@@ -292,18 +296,39 @@ pub fn show_startup_failure(app: &tauri::AppHandle, error_text: &str) {
     show_local_page(app, &format!("error.html?message={}", urlencoding_min(error_text)));
 }
 
-/// Show one of the bundled pages. A same-origin relative replace works whatever
-/// the platform's app host is (tauri://localhost, or http://tauri.localhost on
-/// Windows).
+/// Show one of the bundled pages, replacing the current page in the history.
 pub fn show_local_page(app: &tauri::AppHandle, page: &str) {
     let app2 = app.clone();
-    let script = format!("window.location.replace({})", serde_json::Value::from(page));
+    let page = page.to_string();
     let _ = app.run_on_main_thread(move || {
         if let Some(win) = app2.get_webview_window(main_window::LABEL) {
-            let _ = win.eval(&script);
+            let target = local_page_target(&page, win.url().ok().as_ref());
+            let _ = win.eval(&format!("window.location.replace({})", serde_json::Value::from(target)));
         }
     });
 }
+
+/// Where to send the window for a bundled page. From another bundled page a
+/// relative address works whatever the platform's app host is. From the
+/// editor, which the backend serves, it would name a page of the backend, so
+/// the bundled page's full address is used there.
+fn local_page_target(page: &str, current: Option<&tauri::Url>) -> String {
+    let on_bundled_page = current.map_or(true, |url| {
+        url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
+    });
+    if on_bundled_page {
+        page.to_string()
+    } else {
+        format!("{BUNDLED_PAGES_ORIGIN}/{page}")
+    }
+}
+
+/// Where Tauri serves the bundled pages (no development server is configured).
+const BUNDLED_PAGES_ORIGIN: &str = if cfg!(windows) {
+    "http://tauri.localhost"
+} else {
+    "tauri://localhost"
+};
 
 /// Navigate the main window on the main thread (Tauri window ops want it there).
 fn navigate_main(app: &tauri::AppHandle, url: &str) {
@@ -368,6 +393,31 @@ pub fn wsl_mode_enabled(app: &tauri::AppHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bundled_page_is_reached_from_the_editor_by_its_full_address() {
+        let editor = tauri::Url::parse("http://127.0.0.1:8188/?tab=2").unwrap();
+        assert_eq!(
+            local_page_target("error.html?message=x", Some(&editor)),
+            format!("{BUNDLED_PAGES_ORIGIN}/error.html?message=x")
+        );
+        let vm = tauri::Url::parse("http://172.24.60.3:8300/").unwrap();
+        assert!(local_page_target("error.html", Some(&vm)).starts_with(BUNDLED_PAGES_ORIGIN));
+        // The full address must be one the navigation guard lets through.
+        assert!(security::is_allowed_navigation(
+            &local_page_target("error.html", Some(&editor)),
+            Some("http://127.0.0.1:8188")
+        ));
+    }
+
+    #[test]
+    fn a_bundled_page_is_reached_from_another_by_a_relative_address() {
+        for current in ["http://tauri.localhost/loading.html", "tauri://localhost/first-run.html"] {
+            let current = tauri::Url::parse(current).unwrap();
+            assert_eq!(local_page_target("loading.html", Some(&current)), "loading.html");
+        }
+        assert_eq!(local_page_target("loading.html", None), "loading.html");
+    }
 
     #[test]
     fn error_message_encoding_keeps_non_ascii_text() {
