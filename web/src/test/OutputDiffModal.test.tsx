@@ -110,6 +110,46 @@ describe('OutputDiffModal i18n', () => {
     expect(screen.queryByText('completed')).not.toBeInTheDocument();
   });
 
+  it.each([
+    { language: 'en' as const, failed: 'Failed', skipped: 'Skipped', finished: 'Finished' },
+    { language: 'es' as const, failed: 'Fallido', skipped: 'Omitido', finished: 'Terminado' },
+  ])('reads the engine node words of a fetched run in the shared words ($language)', async ({ language, failed, skipped, finished }) => {
+    const { default: OutputDiffModal } = await import('../components/modals/OutputDiffModal');
+    const { setLanguage } = await import('../i18n');
+
+    await setLanguage(language);
+
+    // GET /api/runs/{id} returns node statuses as the engine records them in run metadata.
+    const engineStatuses = (statuses: Record<string, string>) =>
+      Object.entries(statuses).map(([node_id, status]) => ({ node_id, status })) as unknown as RunRecord['node_statuses'];
+    const failedRun = { ...rightRun, node_statuses: engineStatuses({ qc: 'failed', trim: 'muted', odd: 'unknown' }) };
+    const earlierRun = { ...leftRun, node_statuses: engineStatuses({ qc: 'resumed', trim: 'skipped_cancelled', odd: 'unknown' }) };
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      return new Response(JSON.stringify(url.includes('right-run-456') ? failedRun : earlierRun), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    render(
+      <OutputDiffModal
+        runs={[leftRun, rightRun]}
+        initialLeftRunId="left-run-123"
+        initialRightRunId="right-run-456"
+        onClose={() => undefined}
+      />,
+    );
+
+    const row = (text: string) => screen.getAllByText((_, node) => node?.classList.contains('diff-row') === true && node.textContent === text);
+    await waitFor(() => expect(row(`qc${finished}${failed}`)).toHaveLength(1));
+    expect(row(`trim${skipped}${skipped}`)).toHaveLength(1);
+    // A word the editor does not know stays as the engine wrote it, never an empty cell.
+    expect(row('oddunknownunknown')).toHaveLength(1);
+    expect(screen.queryByText('failed')).not.toBeInTheDocument();
+    expect(screen.queryByText('muted')).not.toBeInTheDocument();
+  });
+
   it('localizes left run fetch failures while logging the raw error', async () => {
     const { default: OutputDiffModal } = await import('../components/modals/OutputDiffModal');
     const { setLanguage } = await import('../i18n');

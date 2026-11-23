@@ -12,6 +12,7 @@ import { apiGet } from '../../api/client';
 import { safeValidateRunRecord } from '../../api/validators';
 import { runNodeStateLabel } from '../../features/runs/runDetail';
 import { logError } from '../../state/logging';
+import { normalizeNodeStatus } from '../../state/runs';
 import type { RunRecord } from '../../types';
 import { runDisplayStatus, runStatusLabel } from '../../utils/runDisplay';
 
@@ -161,7 +162,11 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
   const nodeStatusFor = (record: RunRecord | null, nodeId: string): string => {
     const status = record?.node_statuses?.find(s => s.node_id === nodeId);
     if (!status) return '';
-    return runNodeStateLabel(t, status.status);
+    // GET /api/runs/{id} carries the engine's own words (failed, muted,
+    // skipped_cancelled, ...); read them as the Runs panel does, and keep an
+    // unknown word as it is rather than showing an empty cell.
+    const normalized = normalizeNodeStatus(status.status);
+    return normalized ? runNodeStateLabel(t, normalized.status) : String(status.status);
   };
 
   const summaryMeta = (summary: RunSummary) => {
