@@ -401,13 +401,22 @@
   flex: 0 0 auto;
   color: var(--text-2);
 }
+/*
+ * The head gives way first, down to 2ch; then the tail (the run's own folder)
+ * is cut with an ellipsis inside its own box. The tail does not flex-shrink,
+ * so it never loses a pixel while the head still has room to give; its
+ * max-width caps it at what is left beside the shortest head. Nothing paints
+ * outside the path's box.
+ */
 .console-outputs-path {
   display: flex;
   min-width: 0;
+  overflow: hidden;
   font-family: 'JetBrains Mono', monospace;
   color: var(--text);
 }
 .console-outputs-path-head {
+  flex: 0 1 auto;
   min-width: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -415,5 +424,12 @@
 }
 .console-outputs-path-tail {
   flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.console-outputs-path-head + .console-outputs-path-tail {
+  max-width: calc(100% - 2ch);
 }

@@ -37,7 +37,9 @@ const ready = {
 
 const REASON = 'unknown operation: "uper" is not one of upper, lower, title, strip, length. '
   + 'Pick one of the listed operations in the node parameters and run the workflow again.';
-const RUN_DIR = 'C:/Users/researcher/BioNodulo/workspace/projects/variant-calling-2026/runs/r-live';
+// A real run folder: the workflow name, a timestamp and a short id, long enough
+// that the header has to shorten it at 1024 px.
+const RUN_DIR = String.raw`C:\Users\researcher\BioNodulo\workspace\projects\variant-calling-2026\runs\Run_controls_variant_calling_20261123_192624_c9ff95`;
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 3_600_000).toISOString();
@@ -241,7 +243,14 @@ test.describe('runs read after the fact', () => {
     await atEachSize(page, '3-console-after-failed-run', async () => {
       await expectNoOverlap(folder, console_.getByRole('button', { name: 'Report' }));
       await expectInside(folder, console_.locator('.console-tabs'));
+      const path = folder.locator('.console-outputs-path');
       await expect(folder.locator('.console-outputs-path-tail')).toBeVisible();
+      // The text itself, not just the group box, stays clear of the Copy button.
+      await expectNoOverlap(path, folder.getByRole('button', { name: 'Copy output folder path' }));
+      await expectInside(folder.locator('.console-outputs-path-tail'), path);
+      await expectInside(folder.locator('.console-outputs-path-head'), path);
+      // Nothing paints past the path's box: its children together fit in it.
+      expect(await path.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     });
 
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
