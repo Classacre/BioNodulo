@@ -16,7 +16,7 @@ export const TOOL_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.ai.open',
     group: COMMAND_GROUPS.Tools,
     defaultBinding: 'Mod+Shift+A',
-    run: ctx => ctx.services.openAI(),
+    run: ctx => ctx.services.toggleAI(),
   },
   {
     id: 'shortcuts.open',

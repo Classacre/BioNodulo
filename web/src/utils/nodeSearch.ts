@@ -66,12 +66,13 @@ export function useRecentNodes(
     [objectInfo, recentIds],
   );
 
+  // Stored at once, not from a state update: the panel that adds the node may
+  // close in the same update ("Close library after add"), and an update of a
+  // component that is gone never runs.
   const rememberNode = useCallback((meta: NodeMetadata) => {
-    setRecentIds(prev => {
-      const next = [meta.id, ...prev.filter(id => id !== meta.id)].slice(0, limit);
-      persistRecentNodeIds(storageKey, next);
-      return next;
-    });
+    const next = [meta.id, ...readRecentNodeIds(storageKey, limit).filter(id => id !== meta.id)].slice(0, limit);
+    persistRecentNodeIds(storageKey, next);
+    setRecentIds(next);
   }, [limit, storageKey]);
 
   const clearRecentNodes = useCallback(() => {

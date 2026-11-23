@@ -159,8 +159,9 @@ test('the palette lists String first, one title and one description line per row
 });
 
 test('Enter on a command word runs the command, and the Nodes panel finds a category, words in any order and a swapped-letter typo', async ({ page }) => {
-  const minimaps = page.locator('.react-flow__minimap');
-  const shown = await minimaps.count();
+  // An empty canvas draws no minimap: the command is seen in the setting it flips.
+  const minimapOn = () => page.evaluate(() => JSON.parse(localStorage.getItem('bionodulo.settings') ?? '{}')['bionodulo.showMinimap'] !== false);
+  expect(await minimapOn()).toBe(true);
   await page.keyboard.press('Control+K');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.getByRole('textbox', { name: 'Search commands' }).fill('minimap');
@@ -170,7 +171,7 @@ test('Enter on a command word runs the command, and the Nodes panel finds a cate
   await look(page, 'CP-13', 'palette-minimap');
   await page.keyboard.press('Enter');
   await expect(palette).toHaveCount(0);
-  await expect(minimaps).toHaveCount(shown ? 0 : 1);
+  await expect.poll(minimapOn).toBe(false);
   await expect(page.locator('.bio-node')).toHaveCount(0);
 
   await openNodes(page);

@@ -1,20 +1,19 @@
 // Layout state of the editor shell. Each atom has one writer:
-// features/layout/layoutActions.ts changes what is open, the shell's layout
-// hook publishes what it measured, and the console and the canvas register
-// their own elements. Everything else reads.
+// features/layout/layoutActions.ts changes what is open and the shell's layout
+// hook publishes what it measured. Everything else reads. What the right side
+// of the canvas holds is rightDockAtom in features/layout/dockLayout.ts.
 
 import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
+import type { DockSideName } from '../features/layout/dockLayout';
 import type { PanelId } from '../features/panels/panelRegistry';
 
-/** The panel whose rail button is lit; null when none is. The console is not a panel. */
-export const railTabAtom = atom<PanelId | null>(null);
-/** Open panels, least recently opened first. */
+/** Open panels, least recently opened first; each lights its rail button. The console is not a panel. */
 export const openPanelsAtom = atom<readonly PanelId[]>([]);
 /** The bottom console (logs, previews, report). */
 export const consoleOpenAtom = atom(false);
-/** The runs drawer (queue and history). */
-export const runsDrawerOpenAtom = atom(false);
+/** The side of the canvas something was opened on last: it stays when both sides do not fit. */
+export const lastDockSideAtom = atom<DockSideName>('left');
 
 const FOCUS_MODE_KEY = 'bionodulo.focus_mode';
 const LEGACY_FOCUS_MODE_KEY = 'bionodulo.focusMode';
@@ -120,26 +119,49 @@ export const rightDockedPanelsAtom = atomWithStorage<Record<string, true>>(
   PANEL_RIGHT_DOCKED_KEY, {}, storedRecord(rightDocked), { getOnInit: true },
 );
 
+const RAIL_PINNED_KEY = 'bionodulo.rail.pinned';
+
+const pinnedPanels = {
+  getItem(key: string, initialValue: readonly string[]): readonly string[] {
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : initialValue;
+    } catch {
+      return initialValue;
+    }
+  },
+  setItem(key: string, value: readonly string[]): void {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* quota or storage unavailable: the choice lasts for this session */
+    }
+  },
+  removeItem(key: string): void {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
+
+/** Panels of the rail's More menu that the user keeps as a rail button, by panel id. */
+export const railPinnedAtom = atomWithStorage<readonly string[]>(RAIL_PINNED_KEY, [], pinnedPanels, { getOnInit: true });
+
 export interface EditorBounds {
+  /** The window's width: what decides whether panels dock beside the canvas or lie over it. */
+  windowWidth: number;
+  /** The canvas: what is left of the window beside the rail and the docks, above the console. */
   width: number;
   height: number;
-  /** Distance of the editor area from the top of the window. */
-  top: number;
 }
 
-/** The editor area under the top bar and the tabs, as the shell last measured it. */
+/** The window and the canvas area, as the shell last measured them. */
 export const editorBoundsAtom = atom<EditorBounds>({
-  width: Math.max(0, window.innerWidth - 56),
-  height: window.innerHeight - 76,
-  top: 76,
+  windowWidth: window.innerWidth,
+  width: Math.max(0, window.innerWidth - 64),
+  height: Math.max(0, window.innerHeight - 76),
 });
 /** Width the AI drawer takes beside the canvas; 0 while it is closed or not on screen yet. */
 export const aiDrawerWidthAtom = atom(0);
-
-/** The console's element while it is mounted: where focus goes when the console hides a panel. */
-export const consoleElementAtom = atom<HTMLElement | null>(null);
-/**
- * The canvas controls on screen (zoom buttons, minimap), registered by the
- * canvas whenever they appear or go. The console keeps them in view above it.
- */
-export const canvasChromeAtom = atom<readonly HTMLElement[]>([]);

@@ -1,10 +1,10 @@
 import { atom } from 'jotai';
 
 // Collab overlay flags. Every other modal opens through the modal registry
-// (features/modals/modalRegistry).
+// (features/modals/modalRegistry); the comments panel is one of the things
+// the right side of the canvas holds (features/layout/dockLayout).
 export const showInviteDialogAtom = atom(false);
 export const showShareDialogAtom = atom(false);
-export const showCommentsAtom = atom(false);
 export const showVersionsAtom = atom(false);
 export const showAuditAtom = atom(false);
 

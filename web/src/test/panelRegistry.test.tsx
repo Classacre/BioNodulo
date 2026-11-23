@@ -124,7 +124,8 @@ describe('the panel table', () => {
 
     const button = screen.getByRole('button', { name: 'Save (Ctrl+9)' });
     const order = [...container.querySelectorAll('nav.left-rail .rail-btn')].map(element => element.getAttribute('aria-label'));
-    expect(order.indexOf('Save (Ctrl+9)')).toBe(order.indexOf('Environment (Ctrl+4)') - 1);
+    // The host group follows the workspace group, above More.
+    expect(order.slice(2, 5)).toEqual(['Files (Ctrl+1)', 'Save (Ctrl+9)', 'More panels']);
 
     fireEvent.click(button);
     expect(commands.services.togglePanel).toHaveBeenCalledExactlyOnceWith(PROBE_ID);
@@ -142,7 +143,7 @@ describe('the panel table', () => {
   });
 
   it('offers no More menu while every panel has a button', () => {
-    render(<LeftRail />);
+    render(<LeftRail panels={PANELS.filter(panel => panel.rail !== 'more')} />);
     expect(screen.queryByRole('button', { name: 'More panels' })).toBeNull();
   });
 

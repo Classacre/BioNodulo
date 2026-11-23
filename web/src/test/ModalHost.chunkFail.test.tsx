@@ -1,11 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { getDefaultStore } from 'jotai';
+import { getDefaultStore, useAtomValue } from 'jotai';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
+import { RightDock, type RightDockProps } from '../components/layout/EditorShell';
 import ErrorBoundary from '../components/layout/ErrorBoundary';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
+import { rightDockAtom } from '../features/layout/dockLayout';
+import { closeRightDock, openRightDock } from '../features/layout/layoutActions';
+import { shellLayoutAtom } from '../features/layout/shellLayout';
 import { ModalHost, type ModalShell } from '../features/modals/ModalHost';
 import { closeModal, isModalOpen, openModal } from '../features/modals/modalRegistry';
 import { hasOpenModalLayer } from '../state/dialogStack';
@@ -31,11 +35,11 @@ vi.mock('../features/modals/modalRegistry', async importOriginal => {
     ...original,
     MODALS: {
       ...original.MODALS,
-      export: { exclusive: true, component: failing('ExportModal') },
-      ai: { exclusive: false, component: failing('AIWorkflowModal') },
+      export: { component: failing('ExportModal') },
     },
   };
 });
+vi.mock('../components/modals/AIWorkflowModal', () => ({ default: () => { throw chunkError('AIWorkflowModal'); } }));
 vi.mock('../components/modals/ImageLightbox', () => ({ default: () => { throw chunkError('ImageLightbox'); } }));
 vi.mock('../components/canvas/NodePropertiesDialog', () => ({ default: () => { throw chunkError('NodePropertiesDialog'); } }));
 vi.mock('../api/client', () => ({
@@ -49,7 +53,7 @@ const store = getDefaultStore();
 
 const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'W', description: '', nodes: [], edges: [], groups: [] };
 const shell: ModalShell = {
-  workflow, objectInfo: {}, consoleExclusive: false, aiDrawerRef: vi.fn(), updateWorkflow: vi.fn(), importWorkflow: vi.fn(),
+  workflow, objectInfo: {}, updateWorkflow: vi.fn(), importWorkflow: vi.fn(),
   applyWorkflow: vi.fn(), submitBatch: vi.fn(), focusNode: vi.fn(), openRecent: vi.fn(), openCloudWorkflow: vi.fn(), newCloudWorkflow: vi.fn(),
 };
 
@@ -76,7 +80,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => {
     closeModal('export');
-    closeModal('ai');
+    closeRightDock('ai');
     store.set(lightboxOpenAtom, false);
   });
   cleanup();
@@ -116,12 +120,25 @@ describe('a registry modal whose code fails to load', () => {
     expectNothingLeftOpen();
   });
 
-  it('closes the AI drawer that could not load', async () => {
-    render(<ModalHost shell={shell} />);
-    act(() => openModal('ai'));
+  it('closes the AI assistant that could not load, and frees the right side', async () => {
+    function Dock() {
+      const { rightDock } = useAtomValue(shellLayoutAtom);
+      return (
+        <RightDock
+          dock={rightDock}
+          runs={{} as RightDockProps['runs']}
+          comments={{} as RightDockProps['comments']}
+          workflow={workflow}
+          applyWorkflow={vi.fn()}
+          aiDrawerRef={vi.fn()}
+        />
+      );
+    }
+    render(<Dock />);
+    act(() => openRightDock('ai'));
     await errorDialog();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    expect(isModalOpen('ai')).toBe(false);
+    expect(store.get(rightDockAtom)).toBeNull();
     expectNothingLeftOpen();
   });
 

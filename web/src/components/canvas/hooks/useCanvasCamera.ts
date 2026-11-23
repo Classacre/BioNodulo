@@ -14,7 +14,7 @@ import { toast } from '../../../state/notifications';
 import { readCachedViewport } from '../../../state/subgraphNav';
 import type { WorkflowNode } from '../../../types';
 import type { CanvasArea, FramePlacement, NodeBox } from '../canvasModel';
-import { DEFAULT_VIEWPORT, FIT_ALL, FIT_NODE, shouldFitOnOpen } from '../../../utils/cameraPolicy';
+import { DEFAULT_VIEWPORT, FIT_ALL, FIT_NODE, fitPadding, fitPaddingPx, shouldFitOnOpen, type Box, type FrameCover } from '../../../utils/cameraPolicy';
 import { builtFrom } from './useRfGraph';
 import type { SubgraphView } from './useSubgraphView';
 
@@ -59,9 +59,10 @@ export function useCanvasCamera({
   const workflowIdRef = useRef(workflowId ?? null); workflowIdRef.current = workflowId ?? null;
   const lockedRef = useRef(locked); lockedRef.current = locked;
 
-  // What covers the canvas: docked side panels, the banners at the top and
-  // the toast island at the bottom sit over it, so a frame keeps clear of them.
-  const coverage = useCallback(() => {
+  // What lies over the canvas: panels over its sides in a narrow window, the
+  // banners at the top, the status island at the bottom, and the zoom buttons
+  // and the minimap in its bottom corners. A frame keeps clear of them.
+  const coverage = useCallback((): FrameCover => {
     const host = hostRef.current;
     const box = host?.getBoundingClientRect();
     const style = host ? getComputedStyle(host) : null;
@@ -74,36 +75,60 @@ export function useCanvasCamera({
       if (!box || !element || element.height <= 0) return 0;
       return (edge === 'top' ? Math.max(0, element.bottom - box.top) : Math.max(0, box.bottom - element.top)) + 12;
     };
+    const corners = host && box
+      ? Array.from(host.querySelectorAll('.react-flow__controls, .react-flow__minimap'), element => {
+        const rect = element.getBoundingClientRect();
+        return { x: rect.left - box.left, y: rect.top - box.top, width: rect.width, height: rect.height };
+      })
+      : [];
     return {
       width: box?.width || window.innerWidth,
       height: box?.height || window.innerHeight,
-      top: clearance('.banner-stack', 'top'),
-      bottom: clearance('.island', 'bottom'),
-      left: inset('--left-panel-inset'),
-      right: inset('--right-panel-inset'),
+      edges: {
+        top: clearance('.banner-stack', 'top'),
+        bottom: clearance('.island', 'bottom'),
+        left: inset('--left-panel-inset'),
+        right: inset('--right-panel-inset'),
+      },
+      corners,
     };
   }, [hostRef]);
 
-  // The padding of a fit: `ratio` is React Flow's padding share, added to
-  // each side on top of what covers it.
-  const framePadding = useCallback((ratio: number) => {
-    const covered = coverage();
-    const share = (size: number) => Math.floor((size - size / (1 + ratio)) * 0.5);
-    return {
-      top: `${Math.max(share(covered.height), covered.top)}px`,
-      bottom: `${Math.max(share(covered.height), covered.bottom)}px`,
-      left: `${share(covered.width) + covered.left}px`,
-      right: `${share(covered.width) + covered.right}px`,
-    } as const;
+  // The padding of a fit of `boxes` (flow coordinates): see fitPadding.
+  const framePadding = useCallback((ratio: number, boxes: readonly Box[] = []) => {
+    const { minZoom } = store.getState();
+    return fitPaddingPx(coverage(), ratio, boxes, { min: minZoom, max: FIT_ALL.maxZoom });
+  }, [coverage, store]);
+
+  // Width over height of what a fit leaves of the canvas: the shape Arrange packs a graph into.
+  const frameAspect = useCallback((): number | undefined => {
+    const cover = coverage();
+    const padding = fitPadding(cover, FIT_ALL.padding);
+    const width = cover.width - padding.left - padding.right;
+    const height = cover.height - padding.top - padding.bottom;
+    return width > 0 && height > 0 ? width / height : undefined;
   }, [coverage]);
 
+  // Where the nodes are, as React Flow measured them; `ids` narrows it to those nodes.
+  const measuredBoxes = useCallback((ids?: readonly string[]): Box[] => {
+    const { nodeLookup } = store.getState();
+    const boxes: Box[] = [];
+    for (const id of ids ?? nodeLookup.keys()) {
+      const internal = nodeLookup.get(id);
+      const { width, height } = internal?.measured ?? {};
+      if (!internal || internal.hidden || !width || !height) continue;
+      boxes.push({ ...internal.internals.positionAbsolute, width, height });
+    }
+    return boxes;
+  }, [store]);
+
   const visibleArea = useCallback((): CanvasArea => {
-    const covered = coverage();
+    const { width, height, edges } = coverage();
     return {
-      left: covered.left,
-      top: covered.top,
-      width: Math.max(0, covered.width - covered.left - covered.right),
-      height: Math.max(0, covered.height - covered.top - covered.bottom),
+      left: edges.left,
+      top: edges.top,
+      width: Math.max(0, width - edges.left - edges.right),
+      height: Math.max(0, height - edges.top - edges.bottom),
     };
   }, [coverage]);
 
@@ -118,11 +143,11 @@ export function useCanvasCamera({
     }
     rf.fitView({
       ...FIT_ALL,
-      padding: framePadding(FIT_ALL.padding),
+      padding: framePadding(FIT_ALL.padding, measuredBoxes(options?.nodes?.map(node => node.id))),
       ...options,
       maxZoom: Math.min(options?.maxZoom ?? FIT_ALL.maxZoom, FIT_ALL.maxZoom),
     });
-  }, [rf, refs, framePadding]);
+  }, [rf, refs, framePadding, measuredBoxes]);
 
   // Framing a workflow that was opened into a tab. A request names the
   // workflow and waits until the canvas shows its nodes, measured: the open
@@ -166,7 +191,7 @@ export function useCanvasCamera({
     }
     const viewport = getViewportForBounds(
       rf.getNodesBounds(shown.map(box => box.id)), state.width, state.height, state.minZoom,
-      Math.min(state.maxZoom, FIT_ALL.maxZoom), framePadding(FIT_ALL.padding),
+      Math.min(state.maxZoom, FIT_ALL.maxZoom), framePadding(FIT_ALL.padding, shown),
     );
     void rf.setViewport(viewport);
   }, [rf, store, refs, rfNodesRef, framePadding, visibleArea]);
@@ -184,6 +209,34 @@ export function useCanvasCamera({
   const dropFrameOnUserMove = useCallback((event: MouseEvent | TouchEvent | null) => {
     if (event) frameRequestRef.current = null;
   }, []);
+
+  // The canvas changes size when a panel docks beside it, the console opens
+  // or the window is resized. The view keeps its centre, so the part of the
+  // graph the user was looking at stays in the middle of what is left. Where
+  // a panel lies over the canvas (a narrow window) the graph stays where it
+  // is on the screen instead, as it does when that panel opens. A frame that
+  // is still waiting places the camera itself, and a locked view is left alone.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const { edges } = coverage();
+      return { width: host.clientWidth, height: host.clientHeight, left: host.getBoundingClientRect().left, covered: edges.left > 0 || edges.right > 0 };
+    };
+    let last = measure();
+    const observer = new ResizeObserver(() => {
+      const next = measure();
+      const dx = next.covered || last.covered ? last.left - next.left : (next.width - last.width) / 2;
+      const dy = (next.height - last.height) / 2;
+      const wasLaidOut = last.width > 0 && last.height > 0;
+      last = next;
+      if (!wasLaidOut || (!dx && !dy) || !next.width || !next.height || frameRequestRef.current || lockedRef.current) return;
+      const { x, y, zoom } = rf.getViewport();
+      void rf.setViewport({ x: x + dx, y: y + dy, zoom });
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [rf, hostRef, coverage]);
 
   // Select the node as well as frame it, so the node a message points at is
   // the one the toolbar and the keyboard act on. The frame leaves out the
@@ -271,6 +324,6 @@ export function useCanvasCamera({
 
   return {
     fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect,
-    dropFrameOnUserMove,
+    dropFrameOnUserMove, frameAspect,
   };
 }

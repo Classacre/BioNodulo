@@ -24,9 +24,10 @@ test('workspace drops and clipboard uploads populate the executable Input File f
   });
 
   await editorHost.open();
-  await page.locator('nav.left-rail').getByRole('button', { name: /^Workspace/ }).click();
+  await page.locator('nav.left-rail').getByRole('button', { name: /^Files/ }).click();
   await page.getByText('fixtures', { exact: true }).dblclick();
-  await page.getByText('counts.tsv', { exact: true }).dragTo(page.locator('.react-flow__pane'));
+  // Dropped beside the start card, which sits in the middle of the canvas the open panel leaves.
+  await page.getByText('counts.tsv', { exact: true }).dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 80, y: 80 } });
   await expect(page.locator('.react-flow__node')).toHaveCount(1);
   await page.evaluate(() => {
     const data = new DataTransfer();

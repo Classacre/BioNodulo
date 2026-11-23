@@ -132,7 +132,12 @@ export function defineSetting<const D extends SettingDefinition>(definition: D):
 const hostOnly = (ctx: SettingsContext) => !ctx.editorMode;
 
 export const SETTINGS = [
-  // Appearance
+  // Appearance: the theme first, as what people open this section for.
+  defineSetting({
+    key: 'appearance.palette', section: 'appearance', type: 'custom', row: 'palette',
+    labelKey: 'settings.palette', descriptionKey: 'settings.appearance.paletteDescription',
+    aliases: ['theme', 'color', 'swatch', 'dark', 'light', 'export', 'import'],
+  }),
   defineSetting({
     key: 'bionodulo.tooltipsEnabled', section: 'appearance', type: 'boolean', default: true,
     labelKey: 'settings.appearance.tooltips', descriptionKey: 'settings.appearance.tooltipsDescription',
@@ -156,11 +161,6 @@ export const SETTINGS = [
     labelKey: 'settings.appearance.showSystemStats', descriptionKey: 'settings.appearance.showSystemStatsDescription',
     aliases: ['cpu', 'memory', 'ram', 'gpu', 'system', 'stats', 'load', 'status'],
     when: hostOnly,
-  }),
-  defineSetting({
-    key: 'appearance.palette', section: 'appearance', type: 'custom', row: 'palette',
-    labelKey: 'settings.palette', descriptionKey: 'settings.appearance.paletteDescription',
-    aliases: ['theme', 'color', 'swatch', 'dark', 'light', 'export', 'import'],
   }),
   defineSetting({
     key: 'appearance.paletteMaker', section: 'appearance', type: 'custom', row: 'paletteMaker',

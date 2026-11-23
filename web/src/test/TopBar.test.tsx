@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cloudAccountAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
-import { openPanelsAtom, railTabAtom, runsDrawerOpenAtom } from '../state/layoutAtoms';
+import { rightDockAtom } from '../features/layout/dockLayout';
+import { openPanelsAtom } from '../state/layoutAtoms';
 import { connectionStatusAtom, setRuns } from '../state/runs';
 import type { RunRecord } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -41,8 +42,7 @@ describe('TopBar', () => {
     vi.useRealTimers();
     setRuns([]);
     store.set(openPanelsAtom, []);
-    store.set(railTabAtom, null);
-    store.set(runsDrawerOpenAtom, false);
+    store.set(rightDockAtom, null);
     store.set(connectionStatusAtom, 'closed');
     store.set(cloudConfigAtom, null);
     store.set(cloudAccountAtom, null);
@@ -97,7 +97,7 @@ describe('TopBar', () => {
     fireEvent.click(runs);
     expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
     expect(commands.services.toggleConsole).not.toHaveBeenCalled();
-    act(() => store.set(runsDrawerOpenAtom, true));
+    act(() => store.set(rightDockAtom, 'runs'));
     expect(runs).toHaveAttribute('aria-pressed', 'true');
 
     // The label follows the binding table, not a constant.
@@ -120,15 +120,19 @@ describe('TopBar', () => {
   it('opens the AI assistant and the export dialog through their commands', async () => {
     await renderTopBar();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open AI assistant (Ctrl+Shift+A)' }));
-    expect(commands.services.openAI).toHaveBeenCalledOnce();
+    const assistant = screen.getByRole('button', { name: 'AI Assistant (Ctrl+Shift+A)' });
+    expect(assistant).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(assistant);
+    expect(commands.services.toggleAI).toHaveBeenCalledOnce();
+    // A toggle: it shows whether the assistant is what the right side holds.
+    act(() => store.set(rightDockAtom, 'ai'));
+    expect(assistant).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Export workflow (Ctrl+E)' }));
     expect(commands.services.openDialog).toHaveBeenCalledExactlyOnceWith('export');
   });
 
   it('disables Run and the menu run actions whenever the run command may not run: a view-only guest or a run in flight', async () => {
-    const onRunOnCloud = vi.fn();
-    await renderTopBar({ onRunOnCloud });
+    await renderTopBar();
     const run = screen.getByRole('button', { name: /^Run workflow/ });
     expect(run).toBeEnabled();
 
@@ -150,7 +154,7 @@ describe('TopBar', () => {
     act(() => commands.setContext({ submittingRun: false }));
     fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
     fireEvent.click(screen.getByRole('menuitem', { name: /Run on Cloud/ }));
-    expect(onRunOnCloud).toHaveBeenCalledOnce();
+    expect(commands.services.runOnCloud).toHaveBeenCalledOnce();
   });
 
   it('shows the cloud account and its credits only in cloud mode with a signed-in user', async () => {
@@ -205,7 +209,6 @@ describe('TopBar', () => {
     // Choosing a checkpoint opens the runtime artifacts panel, where they are listed.
     openMore();
     fireEvent.click(screen.getByRole('menuitem', { name: /Choose checkpoint/ }));
-    expect(store.get(railTabAtom)).toBe('runtimeArtifacts');
     expect(store.get(openPanelsAtom)).toEqual(['runtimeArtifacts']);
 
     openMore();
@@ -270,10 +273,16 @@ describe('TopBar', () => {
     const increase = screen.getByRole('button', { name: 'Increase batch count' });
     const lastControl = screen.getByRole('menuitem', { name: /More/ });
 
+    const cloud = screen.getByRole('menuitem', { name: /Run on Cloud/ });
+
     expect(firstControl).toHaveFocus();
     fireEvent.keyDown(firstControl, { key: 'ArrowDown' });
+    expect(cloud).toHaveFocus();
+    fireEvent.keyDown(cloud, { key: 'ArrowDown' });
     expect(increase).toHaveFocus();
     fireEvent.keyDown(increase, { key: 'ArrowUp' });
+    expect(cloud).toHaveFocus();
+    fireEvent.keyDown(cloud, { key: 'ArrowUp' });
     expect(firstControl).toHaveFocus();
     fireEvent.keyDown(firstControl, { key: 'End' });
     expect(lastControl).toHaveFocus();
@@ -294,17 +303,33 @@ describe('TopBar', () => {
   });
 
   describe('when run events stop arriving', () => {
-    it('says nothing while the socket was never started, or for a short drop', async () => {
+    it('says nothing while the socket was never started, while it makes its first connection, or for a short drop', async () => {
       vi.useFakeTimers();
       await act(async () => { await renderTopBar(); });
       act(() => { vi.advanceTimersByTime(5_000); });
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+      // A backend that is slow to accept the first socket: nothing was lost yet.
+      act(() => store.set(connectionStatusAtom, 'reconnecting'));
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      act(() => store.set(connectionStatusAtom, 'open'));
 
       act(() => store.set(connectionStatusAtom, 'reconnecting'));
       act(() => { vi.advanceTimersByTime(1_500); });
       act(() => store.set(connectionStatusAtom, 'open'));
       act(() => { vi.advanceTimersByTime(5_000); });
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('says "Live updates paused" when the socket gave up without ever connecting', async () => {
+      vi.useFakeTimers();
+      await act(async () => { await renderTopBar(); });
+      act(() => store.set(connectionStatusAtom, 'reconnecting'));
+      act(() => { vi.advanceTimersByTime(30_000); });
+      act(() => store.set(connectionStatusAtom, 'closed'));
+      act(() => { vi.advanceTimersByTime(2_100); });
+      expect(screen.getByRole('status')).toHaveTextContent('Live updates paused');
     });
 
     it('says "Reconnecting..." after two seconds, and "Live updates paused" once the socket gave up', async () => {

@@ -1,3 +1,4 @@
+import '../../styles/ux/shell.css';
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
@@ -41,7 +42,11 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     if (renaming) renameRef.current?.focus();
   }, [renaming]);
 
-  // Track left/right overflow so we know when to show the scroll arrows.
+  // Track left/right overflow so we know when to show the scroll arrows. A
+  // scroll button that appears takes its width from the strip: the open tab
+  // is brought back into what is left.
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
     const node = stripRef.current;
     if (!node) return;
@@ -52,7 +57,13 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     };
     update();
     node.addEventListener('scroll', update);
-    const observer = new ResizeObserver(update);
+    let width = node.clientWidth;
+    const observer = new ResizeObserver(() => {
+      update();
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      tabRefs.current[activeRef.current]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
     observer.observe(node);
     return () => {
       node.removeEventListener('scroll', update);
@@ -120,19 +131,22 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
 
   const displayName = (name: string) => (isUntitledWorkflowName(name) ? t('common.untitled') : name);
 
+  // The scroll buttons and "+" sit beside the scrolling strip, not in it:
+  // they never cover a tab's name, and "+" is on screen however many tabs
+  // are open.
   return (
-    <div className="workflow-tabs" ref={stripRef}>
+    <div className="workflow-tabs">
       {overflow.left && (
         <button
           className="wf-tab wf-tab-scroll"
           onClick={() => scrollBy(-160)}
           title={t('workflowTabs.scrollLeft')}
           aria-label={t('workflowTabs.scrollLeft')}
-          style={{ position: 'sticky', left: 0, zIndex: 2, padding: '0 6px' }}
         >
           <Icon name="chevronLeft" size={14} />
         </button>
       )}
+      <div className="workflow-tabs-strip" ref={stripRef}>
       {tabs.map((tab, i) => (
         <button
           key={tab.id}
@@ -178,20 +192,20 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
           )}
         </button>
       ))}
-      <button className="wf-tab" onClick={onAdd} title={t('topbar.newWorkflow')} aria-label={t('workflowTabs.newWorkflowTab')}>
-        <Icon name="plus" size={14} />
-      </button>
+      </div>
       {overflow.right && (
         <button
           className="wf-tab wf-tab-scroll"
           onClick={() => scrollBy(160)}
           title={t('workflowTabs.scrollRight')}
           aria-label={t('workflowTabs.scrollRight')}
-          style={{ position: 'sticky', right: 0, zIndex: 2, padding: '0 6px' }}
         >
           <Icon name="chevronRight" size={14} />
         </button>
       )}
+      <button className="wf-tab wf-tab-add" onClick={onAdd} title={t('topbar.newWorkflow')} aria-label={t('workflowTabs.newWorkflowTab')}>
+        <Icon name="plus" size={14} />
+      </button>
 
       {menu && menuIndex >= 0 && (
         <ContextMenu

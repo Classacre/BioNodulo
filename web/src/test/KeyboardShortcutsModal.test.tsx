@@ -124,7 +124,7 @@ describe('KeyboardShortcutsModal', () => {
 
     expect(screen.queryByText('Open environments')).not.toBeInTheDocument();
     expect(screen.queryByText('Run selected nodes')).not.toBeInTheDocument();
-    expect(screen.getByText('Open workspace')).toBeInTheDocument();
+    expect(screen.getByText('Open files')).toBeInTheDocument();
   });
 
   it('does not count a hidden command as a conflict', () => {

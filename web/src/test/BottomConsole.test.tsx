@@ -106,57 +106,29 @@ describe('BottomConsole i18n', () => {
     expect(screen.getByRole('region')).toHaveStyle({ height });
   });
 
-  it('writes its measured height to the shell and reports only when the canvas controls stop or start fitting', async () => {
+  it('is resized by dragging its top edge, closes from its button, and sets nothing on the shell around it', async () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const { default: BottomConsole } = await import('../components/layout/BottomConsole');
     localStorage.setItem('bionodulo.console.height', '430');
-    let cap = 644; let visible = true;
-    let notify: () => void = () => undefined;
-    const disconnect = vi.fn();
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(callback: () => void) { notify = callback; }
-      observe() {} disconnect = disconnect;
-    });
-    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return { x: 0, y: 0, top: 0, left: 0, right: 240, bottom: 0, width: 240,
-        height: visible ? Math.min(parseFloat(this.style.height) || 0, cap) : 0,
-        toJSON: () => ({}) };
-    });
-    const onFits = vi.fn(); const onClose = vi.fn();
-    const shell = (canvasHeight: number) => (
+    const onClose = vi.fn();
+    render(
       <Provider>
         <div className="app-shell" data-testid="shell">
-          <BottomConsole canvasHeight={canvasHeight} onClose={onClose} onChromeFitsChange={onFits} />
+          <BottomConsole onClose={onClose} />
         </div>
-      </Provider>
+      </Provider>,
     );
-    const view = render(shell(644));
-    const consoleHeight = () => screen.getByTestId('shell').style.getPropertyValue('--console-height');
     const handle = screen.getByRole('separator');
-    expect(consoleHeight()).toBe('430px');
-    expect(onFits.mock.calls).toEqual([[true]]);
+    expect(screen.getByRole('region', { name: 'Console' })).toHaveStyle({ height: '430px' });
 
     fireEvent.pointerDown(handle, { clientY: 400, pointerId: 1, button: 0 });
     fireEvent.pointerMove(handle, { clientY: 320, pointerId: 1 }); fireEvent.pointerUp(handle, { pointerId: 1 });
-    notify();
     expect(screen.getByRole('region', { name: 'Console' })).toHaveStyle({ height: '510px' });
-    expect(consoleHeight()).toBe('510px');
-    expect(onFits.mock.calls).toEqual([[true], [false]]);
-
-    // The canvas shrinks: CSS caps the console at the canvas height.
-    cap = 360; view.rerender(shell(360)); notify();
-    expect(consoleHeight()).toBe('360px');
-    expect(onFits).toHaveBeenCalledTimes(2);
-    visible = false; notify();
-    expect(consoleHeight()).toBe('0px');
-    expect(onFits).toHaveBeenLastCalledWith(true);
-    visible = true; notify();
-    expect(onFits).toHaveBeenLastCalledWith(false);
+    expect(localStorage.getItem('bionodulo.console.height')).toBe('510');
+    // The console is a row of the shell's grid: the canvas above it needs no measurement from it.
+    expect(screen.getByTestId('shell').getAttribute('style')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Close console' })); expect(onClose).toHaveBeenCalledOnce();
-    view.unmount(); expect(disconnect).toHaveBeenCalledOnce();
-    expect(onFits).toHaveBeenLastCalledWith(true);
-    rect.mockRestore();
   });
 
   it('renders console tabs and empty states from the active locale', async () => {

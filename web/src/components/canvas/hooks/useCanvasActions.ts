@@ -36,6 +36,8 @@ interface CanvasActionsInput {
   onNodesChange: (nodes: WorkflowNode[]) => void;
   onEdgesChange: (edges: WorkflowEdge[]) => void;
   fitView: (options?: FitViewOptions) => void;
+  /** Width over height of what a fit leaves of the canvas. */
+  frameAspect: () => number | undefined;
   /** Where a paste goes when no point is given. */
   pastePoint: () => { point: FlowPoint; centred: boolean };
   /** A context menu is open: it owns Escape. */
@@ -46,7 +48,7 @@ interface CanvasActionsInput {
 
 export function useCanvasActions({
   view, hostRef, setRfNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
-  onNodesChange, onEdgesChange, fitView, pastePoint, menuOpen, openProperties, openComments,
+  onNodesChange, onEdgesChange, fitView, frameAspect, pastePoint, menuOpen, openProperties, openComments,
 }: CanvasActionsInput) {
   const { t } = useTranslation();
   const tRef = useRef(t); tRef.current = t;
@@ -72,20 +74,19 @@ export function useCanvasActions({
     onExecuteSelectedRef.current?.(path.length > 0 ? [path[0]] : ids);
   }, [refs, selectedIdsRef]);
 
-  // Lays out with the sizes React Flow measured, into a block shaped like the
-  // canvas, then frames the result.
+  // Lays out with the sizes React Flow measured, into the block that is
+  // largest in the frame a fit leaves of the canvas, then frames the result.
   const autoLayout = useCallback(() => {
-    const host = hostRef.current?.getBoundingClientRect();
     emitNodes(arrangeNodes(refs.nodes.current, refs.edges.current, n => {
       const rfn = rf.getNode(n.id);
       return {
         width: rfn?.measured?.width ?? n.ui?.width ?? NODE_WIDTH,
         height: rfn?.measured?.height ?? n.ui?.height ?? 80,
       };
-    }, host && host.height > 0 ? host.width / host.height : undefined));
+    }, frameAspect()));
     onPushHistory();
     requestAnimationFrame(() => fitView());
-  }, [rf, refs, hostRef, emitNodes, onPushHistory, fitView]);
+  }, [rf, refs, frameAspect, emitNodes, onPushHistory, fitView]);
 
   // A new group asks for its name at once.
   const createGroupFromSelection = useCallback(() => {

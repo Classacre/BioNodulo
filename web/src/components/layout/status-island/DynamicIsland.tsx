@@ -23,8 +23,7 @@
 // max-height and opacity with a snappy spring-ish curve.
 
 import '../../../styles/ux/run-button.css';
-import { useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Workflow } from '../../../types';
 import { useNotifications } from '../../../state/notifications';
@@ -35,8 +34,6 @@ import { useIslandMode } from './useIslandMode';
 import { useWorkflowSummary, WorkflowStats } from './WorkflowStats';
 
 interface DynamicIslandProps {
-  /** Move only rendered markup; keep the island's state owner stable in App. */
-  portalTarget?: HTMLElement | null;
   workflow: Workflow;
   /** Hidden when focus mode is on; the workflow tabs row already shows the name. */
   hidden?: boolean;
@@ -51,7 +48,7 @@ interface DynamicIslandProps {
   doi?: DoiTelemetry;
 }
 
-export default function DynamicIsland({ workflow, hidden, systemStats = true, doi, portalTarget }: DynamicIslandProps) {
+export default function DynamicIsland({ workflow, hidden, systemStats = true, doi }: DynamicIslandProps) {
   const { t } = useTranslation();
   const stats = useWorkflowSummary(workflow);
   const notifications = useNotifications();
@@ -74,14 +71,13 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
   if (stats.nodes === 0 && !sys && !showDoi && notifications.length === 0) return null;
 
   const latestNotification = notifications[0] ?? null;
-  const renderIsland = (content: ReactNode) => portalTarget ? createPortal(content, portalTarget) : content;
 
   // --- min / peek share the pill chrome; full is the panel ------------------
   if (mode !== 'full') {
     const sysSummary = sys
       ? ` · ${sys.cpu_percent.toFixed(0)}% ${t('workflowStats.cpuLabel')} · ${sys.ram_percent.toFixed(0)}% ${t('workflowStats.ramLabel')}`
       : '';
-    return renderIsland(
+    return (
       <div className={`island island-${mode}`} role="status" aria-live="polite">
         <div className="island-pill-row">
           <button
@@ -115,11 +111,11 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
               : latestNotification && <NotificationPeek notification={latestNotification} onOpen={() => open('notifications')} />}
           </div>
         )}
-      </div>,
+      </div>
     );
   }
 
-  return renderIsland(
+  return (
     <div className={`island island-full${systemErrored && !sys ? ' is-stale' : ''}`} role="status" aria-live="polite">
       <button
         type="button"
@@ -143,6 +139,6 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
           )}
         </>
       )}
-    </div>,
+    </div>
   );
 }
