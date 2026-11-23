@@ -20,6 +20,16 @@ class _Cache:
         self.closed = True
 
 
+def _builder(events: list[str], executor: Any) -> Any:
+    def build_executor(workspace: Path, **kwargs: Any) -> Any:
+        events.append("build")
+        executor.workspace = workspace
+        assert kwargs == {}
+        return executor
+
+    return build_executor
+
+
 @pytest.mark.asyncio
 async def test_hpc_runner_closes_cache_after_success(
     tmp_path: Path,
@@ -28,17 +38,8 @@ async def test_hpc_runner_closes_cache_after_success(
     events: list[str] = []
     cache = _Cache(tmp_path / "workspace" / "cache", events)
 
-    class Registry:
-        def __init__(self) -> None:
-            events.append("registry")
-
-        def load_builtin_nodes(self) -> None:
-            raise AssertionError("the job resolves its nodes on demand")
-
     class Executor:
-        def __init__(self, **kwargs: Any) -> None:
-            events.append("executor-init")
-            assert kwargs["cache_dir"] == tmp_path / "workspace" / "cache"
+        def __init__(self) -> None:
             self.cache = cache
 
         async def execute(self, **kwargs: Any) -> dict[str, Any]:
@@ -46,14 +47,10 @@ async def test_hpc_runner_closes_cache_after_success(
             assert kwargs["run_id"] == "run-1"
             return {"status": "completed"}
 
+    executor = Executor()
     workflow_path = tmp_path / "workflow.json"
     workflow_path.write_text('{"nodes": [], "edges": []}', encoding="utf-8")
-    monkeypatch.setattr(
-        hpc_job_runner,
-        "NodeRegistry",
-        SimpleNamespace(create_isolated=lambda: Registry()),
-    )
-    monkeypatch.setattr(hpc_job_runner, "WorkflowExecutor", Executor)
+    monkeypatch.setattr(hpc_job_runner, "build_executor", _builder(events, executor))
 
     result = await hpc_job_runner._execute(
         SimpleNamespace(
@@ -64,8 +61,9 @@ async def test_hpc_runner_closes_cache_after_success(
     )
 
     assert result == {"status": "completed"}
+    assert executor.workspace == tmp_path / "workspace"
     assert cache.closed
-    assert events == ["registry", "executor-init", "execute", "cache-close"]
+    assert events == ["build", "execute", "cache-close"]
 
 
 @pytest.mark.asyncio
@@ -76,16 +74,8 @@ async def test_hpc_runner_closes_cache_and_preserves_execution_failure(
     events: list[str] = []
     cache = _Cache(tmp_path / "workspace" / "cache", events)
 
-    class Registry:
-        def __init__(self) -> None:
-            events.append("registry")
-
-        def load_builtin_nodes(self) -> None:
-            raise AssertionError("the job resolves its nodes on demand")
-
     class Executor:
-        def __init__(self, **_kwargs: Any) -> None:
-            events.append("executor-init")
+        def __init__(self) -> None:
             self.cache = cache
 
         async def execute(self, **_kwargs: Any) -> dict[str, Any]:
@@ -94,12 +84,7 @@ async def test_hpc_runner_closes_cache_and_preserves_execution_failure(
 
     workflow_path = tmp_path / "workflow.json"
     workflow_path.write_text('{"nodes": [], "edges": []}', encoding="utf-8")
-    monkeypatch.setattr(
-        hpc_job_runner,
-        "NodeRegistry",
-        SimpleNamespace(create_isolated=lambda: Registry()),
-    )
-    monkeypatch.setattr(hpc_job_runner, "WorkflowExecutor", Executor)
+    monkeypatch.setattr(hpc_job_runner, "build_executor", _builder(events, Executor()))
 
     with pytest.raises(RuntimeError, match="workflow failed"):
         await hpc_job_runner._execute(
@@ -111,4 +96,4 @@ async def test_hpc_runner_closes_cache_and_preserves_execution_failure(
         )
 
     assert cache.closed
-    assert events == ["registry", "executor-init", "execute", "cache-close"]
+    assert events == ["build", "execute", "cache-close"]
