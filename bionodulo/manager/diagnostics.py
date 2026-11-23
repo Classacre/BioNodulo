@@ -8,11 +8,23 @@ from __future__ import annotations
 import copy
 import logging
 import shutil
+import sys
 import threading
 import time
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# The Python Code node runs user code under bubblewrap, which exists for Linux
+# only. bwrap itself comes from the workflow's Pixi environment (the node lists
+# it among its packages); the setuid helpers that map user ids into the sandbox
+# do not, and must be installed on a Linux host (the uidmap package).
+_SANDBOX_HELPERS = {
+    "bwrap": "Bubblewrap sandbox for the Python Code node",
+    "newuidmap": "User namespace UID mapping helper for bubblewrap",
+    "newgidmap": "User namespace GID mapping helper for bubblewrap",
+}
+_HOST_SANDBOX_HELPERS = ("newuidmap", "newgidmap")
 
 # About 300 ms of PATH probes per call, and the editor asks on every boot.
 # The lock makes concurrent cold callers share one computation.
@@ -56,10 +68,7 @@ def _compute_host_diagnostics() -> dict[str, Any]:
 
     import psutil
 
-    from bionodulo.manager.runtime_installer import get_pixi_path
-    # Imported here: the node module pulls in the node tree, which the
-    # server should not load just to import this module.
-    from bionodulo.nodes.builtin.python_code import sandbox_prerequisite_status
+    from bionodulo.environments.pixi import PIXI_VERSION, get_pixi_path, warn_if_unpinned
 
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage("/")
@@ -83,12 +92,17 @@ def _compute_host_diagnostics() -> dict[str, Any]:
 
     # Pixi
     pixi_path = get_pixi_path()
+    pixi_description = "Pixi package manager"
+    if pixi_path is not None:
+        version = warn_if_unpinned(pixi_path)
+        if version is not None and version != PIXI_VERSION:
+            pixi_description += f" ({version} found; environment locks are made with {PIXI_VERSION})"
     checks["pixi"] = {
         "available": pixi_path is not None,
         "path": str(pixi_path) if pixi_path else None,
         "required": True,
         "auto_installable": True,
-        "description": "Pixi package manager",
+        "description": pixi_description,
     }
     if not checks["pixi"]["available"]:
         missing_required.append("pixi")
@@ -117,9 +131,9 @@ def _compute_host_diagnostics() -> dict[str, Any]:
     if not checks["Rscript"]["available"]:
         missing_optional.append("Rscript")
 
-    checks.update(sandbox_prerequisite_status())
-    for executable in ("bwrap", "newuidmap", "newgidmap"):
-        if not checks[executable]["available"]:
+    checks.update(_sandbox_helper_checks(sys.platform))
+    for executable in _HOST_SANDBOX_HELPERS:
+        if checks[executable]["required"] and not checks[executable]["available"]:
             missing_required.append(executable)
 
     all_ready = len(missing_required) == 0
@@ -149,3 +163,29 @@ def _compute_host_diagnostics() -> dict[str, Any]:
             },
         },
     }
+
+
+def _sandbox_helper_checks(host_platform: str) -> dict[str, dict[str, Any]]:
+    """The Python Code sandbox's helpers, required only where the sandbox can run.
+
+    On Linux the uid and gid mapping helpers must be on the host; bwrap is
+    reported but not required, because the workflow environment provides it.
+    Elsewhere the sandbox cannot run at all, so nothing is required and each
+    row says why.
+    """
+    on_linux = host_platform.startswith("linux")
+    checks: dict[str, dict[str, Any]] = {}
+    for executable, description in _SANDBOX_HELPERS.items():
+        path = shutil.which(executable)
+        if not on_linux:
+            description = f"{description}; not used here: the Python Code node runs only on Linux"
+        elif executable not in _HOST_SANDBOX_HELPERS:
+            description = f"{description}; installed with the workflow environment"
+        checks[executable] = {
+            "available": path is not None,
+            "path": path,
+            "required": on_linux and executable in _HOST_SANDBOX_HELPERS,
+            "auto_installable": False,
+            "description": description,
+        }
+    return checks
