@@ -1025,8 +1025,8 @@ const es = {
       showGridDescription: 'Dibujar la cuadrícula de fondo en el lienzo',
       showComments: 'Mostrar comentarios',
       showCommentsDescription: 'Mostrar los indicadores de comentarios en los nodos',
-      closeLibraryAfterAdd: 'Cerrar la biblioteca de nodos al añadir',
-      closeLibraryAfterAddDescription: 'Oculta la biblioteca de nodos tras añadir uno, liberando espacio en el lienzo.',
+      closeLibraryAfterAdd: 'Cerrar Nodos al añadir',
+      closeLibraryAfterAddDescription: 'Oculta el panel Nodos tras añadir uno, liberando espacio en el lienzo.',
       debugOverlay: 'Superposición de depuración',
       debugOverlayDescription: 'Mostrar la información de depuración de React Flow (ids, posiciones, viewport) sobre los nodos',
       showControls: 'Mostrar controles',
@@ -1244,6 +1244,10 @@ const es = {
     actions: {
       cancelRunTitle: '¿Cancelar ejecución?',
       cancelRunMessage: '¿Cancelar {{name}}?',
+      cancelRunsTitle: '¿Cancelar ejecuciones?',
+      cancelRunsMessage_one: '¿Cancelar {{count}} ejecución de {{name}}?',
+      cancelRunsMessage_other: '¿Cancelar las {{count}} ejecuciones de {{name}}?',
+      cancelRunsConfirm: 'Cancelar ejecuciones',
       clearQueueTitle: '¿Limpiar cola?',
       clearQueueMessage: '¿Quitar todas las ejecuciones pendientes de la cola?',
       clearHistoryTitle: '¿Limpiar historial?',
@@ -1435,12 +1439,6 @@ const es = {
     picker: {
       emptyOption: '- elige una ejecución -',
       optionLabel: '{{name}} - {{status}} - {{runId}}',
-    },
-    status: {
-      completed: 'completada',
-      error: 'error',
-      cancelled: 'cancelada',
-      running: 'en ejecución',
     },
     errors: {
       title: 'Errores',

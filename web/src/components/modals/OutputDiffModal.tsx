@@ -10,8 +10,11 @@ import { useTranslation } from 'react-i18next';
 import { Dialog } from '../ui/Dialog';
 import { apiGet } from '../../api/client';
 import { safeValidateRunRecord } from '../../api/validators';
+import { runNodeStateLabel } from '../../features/runs/runDetail';
 import { logError } from '../../state/logging';
+import { normalizeNodeStatus } from '../../state/runs';
 import type { RunRecord } from '../../types';
+import { runDisplayStatus, runStatusLabel } from '../../utils/runDisplay';
 
 interface OutputDiffModalProps {
   runs: RunRecord[]; // recent runs the user can pick from
@@ -23,18 +26,20 @@ interface OutputDiffModalProps {
 interface RunSummary {
   id: string;
   status: string;
+  statusLabel: string;
   workflowName: string;
   startTime?: string;
   nodeCount: number;
   artifactCount: number;
 }
 
-function summarise(record: RunRecord | null, untitled: string): RunSummary | null {
+function summarise(record: RunRecord | null, t: TFunction): RunSummary | null {
   if (!record) return null;
   return {
     id: record.run_id,
     status: record.status,
-    workflowName: record.workflow_name || untitled,
+    statusLabel: runStatusLabel(t, runDisplayStatus(record)),
+    workflowName: record.workflow_name || t('common.untitled'),
     startTime: record.start_time,
     nodeCount: record.node_statuses?.length ?? 0,
     artifactCount: Object.keys(record.artifacts || {}).length,
@@ -48,16 +53,6 @@ function statusChip(status: string): string {
     case 'cancelled': return 'diff-status diff-status-warn';
     case 'running': return 'diff-status diff-status-run';
     default: return 'diff-status';
-  }
-}
-
-function statusLabel(status: string, t: TFunction): string {
-  switch (status) {
-    case 'completed': return t('outputDiff.status.completed');
-    case 'error': return t('outputDiff.status.error');
-    case 'cancelled': return t('outputDiff.status.cancelled');
-    case 'running': return t('outputDiff.status.running');
-    default: return status;
   }
 }
 
@@ -145,8 +140,8 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
     return () => { cancelled = true; };
   }, [rightId, t]);
 
-  const leftSummary = summarise(leftRecord, t('common.untitled'));
-  const rightSummary = summarise(rightRecord, t('common.untitled'));
+  const leftSummary = summarise(leftRecord, t);
+  const rightSummary = summarise(rightRecord, t);
 
   // Collect the union of node ids so we can line up "node X ran here, didn't
   // there" rows even when one side has nodes the other doesn't.
@@ -167,7 +162,11 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
   const nodeStatusFor = (record: RunRecord | null, nodeId: string): string => {
     const status = record?.node_statuses?.find(s => s.node_id === nodeId);
     if (!status) return '';
-    return statusLabel(String(status.status), t);
+    // GET /api/runs/{id} carries the engine's own words (failed, muted,
+    // skipped_cancelled, ...); read them as the Runs panel does, and keep an
+    // unknown word as it is rather than showing an empty cell.
+    const normalized = normalizeNodeStatus(status.status);
+    return normalized ? runNodeStateLabel(t, normalized.status) : String(status.status);
   };
 
   const summaryMeta = (summary: RunSummary) => {
@@ -181,7 +180,7 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
 
   const runOptionLabel = (run: RunRecord) => t('outputDiff.picker.optionLabel', {
     name: (run.workflow_name || t('common.untitled')).slice(0, 30),
-    status: statusLabel(run.status, t),
+    status: runStatusLabel(t, runDisplayStatus(run)),
     runId: run.run_id.slice(0, 8),
   });
 
@@ -225,7 +224,7 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
           {leftSummary ? (
             <>
               <div className="diff-summary-title">{leftSummary.workflowName}</div>
-              <div className={statusChip(leftSummary.status)}>{statusLabel(leftSummary.status, t)}</div>
+              <div className={statusChip(leftSummary.status)}>{leftSummary.statusLabel}</div>
               <div className="diff-summary-meta">
                 {summaryMeta(leftSummary)}
               </div>
@@ -236,7 +235,7 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
           {rightSummary ? (
             <>
               <div className="diff-summary-title">{rightSummary.workflowName}</div>
-              <div className={statusChip(rightSummary.status)}>{statusLabel(rightSummary.status, t)}</div>
+              <div className={statusChip(rightSummary.status)}>{rightSummary.statusLabel}</div>
               <div className="diff-summary-meta">
                 {summaryMeta(rightSummary)}
               </div>

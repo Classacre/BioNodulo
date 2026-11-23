@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialogHost } from '../components/ui';
-import { templateReplaceScope, useConfirmTemplateReplace } from '../components/panels/templateReplace';
+import { templateLinkFillsOpenTab, templateReplaceScope, useConfirmTemplateReplace } from '../components/panels/templateReplace';
+import { emptyWorkflow } from '../features/workflow/openWorkflow';
 import TemplatesPanel from '../components/panels/TemplatesPanel';
 import type { TemplateInfo, Workflow } from '../types';
 
@@ -158,5 +159,22 @@ describe('templateReplaceScope', () => {
     expect(templateReplaceScope({ collabSession: false, hostedEditor: true, nodeCount: 2 })).toBe('cloud');
     expect(templateReplaceScope({ collabSession: false, hostedEditor: false, nodeCount: 2 })).toBeNull();
     expect(templateReplaceScope({ collabSession: true, hostedEditor: true, nodeCount: 0 })).toBeNull();
+  });
+});
+
+describe('a template opened from a link', () => {
+  it('fills the open tab only when that tab is blank and untouched', () => {
+    expect(templateLinkFillsOpenTab(emptyWorkflow(), false)).toBe(true);
+  });
+
+  it('never replaces a tab that holds a workflow, a cloud workflow included, or unsaved work', () => {
+    // The hosted editor's last cloud workflow, restored on load.
+    expect(templateLinkFillsOpenTab(workflow(3), false)).toBe(false);
+    // Blank but with unsaved edits, renamed, described, or still getting its cloud row.
+    expect(templateLinkFillsOpenTab(emptyWorkflow(), true)).toBe(false);
+    expect(templateLinkFillsOpenTab({ ...emptyWorkflow(), name: 'My alignment' }, false)).toBe(false);
+    expect(templateLinkFillsOpenTab({ ...emptyWorkflow(), description: 'Notes for later' }, false)).toBe(false);
+    expect(templateLinkFillsOpenTab({ ...emptyWorkflow(), parameters: [{ name: 'sample', type: 'STRING' }] } as Workflow, false)).toBe(false);
+    expect(templateLinkFillsOpenTab({ ...emptyWorkflow(), cloudPending: true }, false)).toBe(false);
   });
 });

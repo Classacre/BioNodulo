@@ -1,6 +1,7 @@
 import { useCallback, useRef, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { confirmDialog } from '../../state/dialogs';
+import { isSubstantiveDraft } from '../../features/workflow/openWorkflow';
 import type { TemplateInfo, Workflow } from '../../types';
 
 /** Whose copy a template load overwrites: everyone's in a shared session, or the saved cloud workflow. */
@@ -21,6 +22,16 @@ export function templateReplaceScope({ collabSession, hostedEditor, nodeCount }:
   if (collabSession) return 'session';
   if (hostedEditor) return 'cloud';
   return null;
+}
+
+/**
+ * Whether a template opened from a link fills the open tab: only a blank tab
+ * nobody touched (no content, the default name, nothing unsaved). Anything
+ * else, a cloud workflow or unsaved work included, stays as it is and the
+ * template opens in a new tab.
+ */
+export function templateLinkFillsOpenTab(workflow: Workflow, unsaved: boolean): boolean {
+  return !unsaved && !isSubstantiveDraft(workflow);
 }
 
 /**

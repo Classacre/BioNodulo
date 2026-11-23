@@ -4,7 +4,9 @@ import type { TFunction } from 'i18next';
 import { CommandButton } from '../../../commands/CommandButton';
 import Icon from '../../ui/Icon';
 import { derivePreviews } from '../console/ConsolePreviewGrid';
-import { copyText, runDetailNodes, useRunDetail, type RunDetailNode, type RunNodeState } from '../../../features/runs/runDetail';
+import {
+  copyText, runDetailNodes, runNodeStateLabel, useRunDetail, type RunDetailNode, type RunNodeState,
+} from '../../../features/runs/runDetail';
 import { canvasRunScopeAtom } from '../../../state/runs';
 import { htmlPreviewStateAtom, openLightboxAtom } from '../../../state/lightboxAtoms';
 import type { NodeSkipReason, ObjectInfo, RunRecord } from '../../../types';
@@ -23,16 +25,6 @@ const STATE_ICONS: Record<RunNodeState, string> = {
   notRun: 'minus',
 };
 
-const STATE_KEYS: Record<RunNodeState, string> = {
-  pending: 'runDetail.state.pending',
-  running: 'runDetail.state.running',
-  stopping: 'runDetail.state.stopping',
-  cached: 'runDetail.state.cached',
-  completed: 'runDetail.state.completed',
-  error: 'runDetail.state.error',
-  skipped: 'runDetail.state.skipped',
-  notRun: 'runDetail.state.notRun',
-};
 
 const SKIP_KEYS: Record<NodeSkipReason, string> = {
   'upstream-failed': 'runDetail.skip.upstreamFailed',
@@ -51,7 +43,7 @@ function stateIcon(node: RunDetailNode): string {
 
 /** The node's state as a word, and the tag shown beside its name (cached, bypassed, stopping...). */
 function stateWords(node: RunDetailNode, t: TFunction): { label: string; tag: string | null } {
-  const label = t(STATE_KEYS[node.state]);
+  const label = runNodeStateLabel(t, node.state);
   if (node.state === 'skipped' && node.skipReason) return { label, tag: t(SKIP_KEYS[node.skipReason]) };
   if (node.state === 'cached' || node.state === 'stopping' || node.state === 'notRun') return { label, tag: label };
   return { label, tag: null };

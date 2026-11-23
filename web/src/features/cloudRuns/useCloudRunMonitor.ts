@@ -24,7 +24,7 @@ import { cloudRunWorkflowKey, isTerminalCloudStatus, mapCloudRunStatus } from '.
 import { runFeedback } from '../runFeedback/runFeedback';
 import { createCloudRunPoller, type CloudRunPollContext } from '../runs/pollCloudRun';
 import { revealRunsOnStart } from '../runs/runProgress';
-import { lostSubmissionRun } from '../runs/runOwnership';
+import { lostSubmissionRun, rememberOwnRun } from '../runs/runOwnership';
 import { claimRun } from '../runs/runSubmission';
 
 /** When the team's runs are read again after a submission whose answer was lost. */
@@ -44,10 +44,12 @@ export interface CloudRunMonitor {
   /**
    * A cloud submission failed. When its answer was lost (`lostWorkflowId`, the
    * cloud workflow it submitted), the run it may have started is looked for in
-   * the team's runs and, when it is the only candidate, taken as this
-   * person's: nothing is submitted again.
+   * the team's runs and, when it is the only candidate the website says this
+   * person submitted, taken as theirs: nothing is submitted again. Found, it
+   * is listed as a run of `documentId`, the tab it was started from (on the
+   * desktop not the cloud row), so the Run button of that tab shows it.
    */
-  reconcileSubmission: (lostWorkflowId?: string) => void;
+  reconcileSubmission: (lostWorkflowId?: string, documentId?: string) => void;
 }
 
 export interface CloudRunMonitorOptions {
@@ -154,14 +156,23 @@ export function useCloudRunMonitor({
   }, [activeWorkflowId, editorMode, teamMember, poll]);
 
   // `follow`: a run to poll even when it has already ended, so that its end is
-  // reported (the run of a lost submission that has been found again).
-  const registerSummaries = useCallback((summaries: CloudRunSummary[], follow?: string) => {
+  // reported (the run of a lost submission that has been found again), and the
+  // workflow it was started from when that is not its cloud row (a desktop tab).
+  const registerSummaries = useCallback((summaries: CloudRunSummary[], follow?: { runId: string; workflowId?: string }) => {
     // Registration prepends; newest-first API results are reversed so the most
     // recent runs stay at the top of the Runs panel.
     for (const summary of [...summaries].reverse()) {
+      const followed = summary.id === follow?.runId;
       const restored = restoredRecord(summary);
+      if (followed && follow?.workflowId) restored.workflow_id = follow.workflowId;
+      const going = !isTerminalCloudStatus(summary.status);
+      // A run this person submitted is theirs here too (after a reload, from
+      // another device): Stop reaches it and the poller tells how it ends. One
+      // that has ended already is history, not news. Inside an MCP host the
+      // host's runs stay the host's.
+      if (going && summary.mine === true && !getMcpRuntime()) rememberOwnRun(summary.id);
       addRun(restored);
-      if (!isTerminalCloudStatus(summary.status) || summary.id === follow) {
+      if (going || followed) {
         poll(summary.id, {
           workflow_id: restored.workflow_id, workflow_name: restored.workflow_name, start_time: restored.start_time,
         });
@@ -169,7 +180,7 @@ export function useCloudRunMonitor({
     }
   }, [poll]);
 
-  const reconcileSubmission = useCallback((lostWorkflowId?: string) => {
+  const reconcileSubmission = useCallback((lostWorkflowId?: string, documentId?: string) => {
     // The hosted editor lists the team's runs as it does after a reload. A
     // desktop lists nobody's runs, so it looks only for its own lost one.
     if (editorMode ? !teamMember : !lostWorkflowId) return;
@@ -195,8 +206,9 @@ export function useCloudRunMonitor({
             lost = null;
             claimRun(summary.id, summary.workflowName || '');
           }
-          if (editorMode) registerSummaries(summaries, summary?.id);
-          else if (summary) registerSummaries([summary], summary.id);
+          const follow = summary ? { runId: summary.id, workflowId: documentId } : undefined;
+          if (editorMode) registerSummaries(summaries, follow);
+          else if (summary) registerSummaries([summary], follow);
         }).catch(error => logError('cloud.runs.reconcile', error));
       }, delay);
       reconcileTimers.current.add(timer);
@@ -206,7 +218,7 @@ export function useCloudRunMonitor({
 
   // After a reload the hosted editor lists the team's recent cloud runs and
   // follows the unfinished ones. A run a teammate started is listed, not made
-  // this person's.
+  // this person's; an unfinished one they started is theirs again.
   useEffect(() => {
     if (getMcpRuntime() || !editorMode || !teamMember) return;
     const scope = `${userId}:${teamId}`;

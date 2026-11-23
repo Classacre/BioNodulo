@@ -5,10 +5,11 @@
 // end-of-run messages are for own runs only; the Runs panel lists every run
 // and can cancel any of them.
 //
-// Neither the engine's run records nor the website's run summaries say who
-// submitted a run, so the editor remembers the ids of the runs it submitted,
-// per browser profile and, like the rest of its storage, per account and team.
-// A run submitted from another window of the same profile is own too.
+// The engine's run records do not say who submitted a run, so the editor
+// remembers the ids of the runs it submitted, per browser profile and, like the
+// rest of its storage, per account and team. A run submitted from another
+// window of the same profile is own too. The website's run summaries say
+// whether the caller submitted a run (`mine`); an older website does not.
 
 import { atom, getDefaultStore } from 'jotai';
 import { useEffect } from 'react';
@@ -17,7 +18,11 @@ import { getRuns, isActiveRun } from '../../state/runs';
 import type { RunRecord } from '../../types';
 
 const STORAGE_BASE = 'bionodulo.runs.own.v1';
-/** Most run ids remembered; the oldest are forgotten first. */
+/**
+ * Run ids kept before any is forgotten. Ended runs go first, then runs the run
+ * list does not know, oldest first; a run known to be waiting or going is never
+ * forgotten, so more than this many of those are all kept.
+ */
 export const OWN_RUNS_LIMIT = 500;
 
 const store = getDefaultStore();
@@ -37,9 +42,24 @@ export function isOwnRunId(runId: string): boolean {
   return isOwnRun({ run_id: runId }, store.get(ownRunIdsAtom));
 }
 
-function bounded(ids: Iterable<string>): Set<string> {
+/** `ids` within the limit; `fresh`, ids being added now, are not forgotten for being unknown yet. */
+function bounded(ids: Iterable<string>, fresh: ReadonlySet<string> = new Set()): Set<string> {
   const list = [...new Set(ids)];
-  return new Set(list.slice(Math.max(0, list.length - OWN_RUNS_LIMIT)));
+  let excess = list.length - OWN_RUNS_LIMIT;
+  if (excess <= 0) return new Set(list);
+  const runs = new Map(getRuns().map(run => [run.run_id, run]));
+  const forgotten = new Set<string>();
+  const forget = (evictable: (id: string) => boolean) => {
+    for (const id of list) {
+      if (excess <= 0) return;
+      if (forgotten.has(id) || !evictable(id)) continue;
+      forgotten.add(id);
+      excess -= 1;
+    }
+  };
+  forget(id => { const run = runs.get(id); return run !== undefined && !isActiveRun(run); });
+  forget(id => !runs.has(id) && !fresh.has(id));
+  return new Set(list.filter(id => !forgotten.has(id)));
 }
 
 function readStored(key: string): string[] {
@@ -72,7 +92,8 @@ function persist(ids: ReadonlySet<string>): void {
 export function rememberOwnRun(runId: string): void {
   const own = store.get(ownRunIdsAtom);
   if (!runId || own.has(runId)) return;
-  const next = bounded([...own, runId]);
+  // A run the assistant queued is claimed before the run list has it.
+  const next = bounded([...own, runId], new Set([runId]));
   store.set(ownRunIdsAtom, next);
   persist(next);
 }
@@ -93,7 +114,10 @@ export function setOwnRunStorage(storageSuffix: string | null): void {
     return;
   }
   const carried = unknownBefore ? [...store.get(ownRunIdsAtom)] : [];
-  const next = bounded([...readStored(key), ...carried]);
+  // What was stored is what was going when it was written, and the run list
+  // may not be loaded yet to tell which of it has ended since: nothing is
+  // forgotten here, the next run remembered trims it.
+  const next = new Set([...readStored(key), ...carried]);
   store.set(ownRunIdsAtom, next);
   if (carried.length > 0) persist(next);
 }
@@ -106,7 +130,8 @@ export function useOwnRunStorage(storageSuffix: string | null): void {
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (storageKey === null || event.key !== storageKey) return;
-      store.set(ownRunIdsAtom, bounded([...store.get(ownRunIdsAtom), ...readStored(storageKey)]));
+      const theirs = readStored(storageKey);
+      store.set(ownRunIdsAtom, bounded([...store.get(ownRunIdsAtom), ...theirs], new Set(theirs)));
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
@@ -126,19 +151,21 @@ export interface LostSubmission {
 
 /**
  * The run a cloud submission started when its answer was lost: the one run of
- * the submitted workflow, created while that request could have been
- * admitted, that the editor did not know when it gave up waiting. With two or
- * more such runs nothing says which is this person's (a teammate may have
- * started the same workflow), and none is taken.
+ * the submitted workflow, submitted by this person (the summary's `mine`),
+ * created while that request could have been admitted, that the editor did
+ * not know when it gave up waiting. A summary that does not say who submitted
+ * it (an older website) is never taken: a teammate may have started the same
+ * workflow, and Stop would then cancel their run. With two or more candidates
+ * nothing says which one this request started, and none is taken.
  */
 export function lostSubmissionRun(
-  summaries: ReadonlyArray<Pick<CloudRunSummary, 'id' | 'workflowId' | 'createdAt'>>,
+  summaries: ReadonlyArray<Pick<CloudRunSummary, 'id' | 'workflowId' | 'createdAt' | 'mine'>>,
   { workflowId, knownRunIds, givenUpAt }: LostSubmission,
 ): string | null {
   const earliest = givenUpAt - CLOUD_RUN_SUBMISSION_TIMEOUT_MS - LOST_SUBMISSION_CLOCK_SLACK_MS;
   const latest = givenUpAt + LOST_SUBMISSION_CLOCK_SLACK_MS;
   const fresh = summaries.filter(summary => {
-    if (summary.workflowId !== workflowId || knownRunIds.has(summary.id)) return false;
+    if (summary.mine !== true || summary.workflowId !== workflowId || knownRunIds.has(summary.id)) return false;
     const createdAt = summary.createdAt ? Date.parse(summary.createdAt) : NaN;
     return createdAt >= earliest && createdAt <= latest;
   });

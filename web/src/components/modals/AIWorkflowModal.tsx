@@ -15,7 +15,7 @@ import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
-import { claimRun } from '../../features/runs/runSubmission';
+import { claimAssistantRun } from '../../features/runs/runSubmission';
 import { IDLE_ASSISTANT_REPLY, assistantReplyAtom } from '../../features/layout/dockLayout';
 import {
   AI_DRAWER_DEFAULT_WIDTH,
@@ -187,17 +187,6 @@ function apiErrorDetail(body: unknown): string | undefined {
     return messages.length ? messages.join('; ') : undefined;
   }
   return undefined;
-}
-
-/** The assistant's tools that queue a run; the run they queue is this person's. */
-const RUN_TOOLS = new Set(['run_workflow', 'retry_run']);
-
-/** The run a successful run tool queued, made this person's as if they had pressed Run. */
-function claimQueuedRun(step: AIChatStep, workflowName: string): void {
-  if (step.type !== 'tool_result' || step.status === 'error' || !step.name || !RUN_TOOLS.has(step.name)) return;
-  const payload = step.result?.result;
-  const runId = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).run_id : undefined;
-  if (typeof runId === 'string' && runId) claimRun(runId, step.name === 'run_workflow' ? workflowName : '');
 }
 
 function loadDrawerWidth(): number {
@@ -699,7 +688,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
         files: currentAttachments,
       }, event => {
         if (event.type === 'error') terminalError = true;
-        claimQueuedRun(event, workflow.name);
+        claimAssistantRun(event, workflow.name);
         const step: ChatStep = {
           ...event,
           workflow: event.workflow

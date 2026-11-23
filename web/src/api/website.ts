@@ -326,6 +326,8 @@ export interface CloudRunSummary {
   completedAt: string | null;
   durationMs: number | null;
   creditsUsed: number | null;
+  /** The caller submitted this run; absent from a website that does not say. */
+  mine?: boolean;
 }
 
 export const CLOUD_RUN_SNAPSHOT_TIMEOUT_MS = 20_000;

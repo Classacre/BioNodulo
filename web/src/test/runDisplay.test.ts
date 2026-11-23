@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import i18n, { setLanguage } from '../i18n';
-import type { NodeStatus, ObjectInfo, RunRecord } from '../types';
+import type { NodeStatus, ObjectInfo, RunRecord, Workflow } from '../types';
 import {
-  formatRunTime, nodeTitle, runDisplayStatus, runDurationMs, runStatusLabel, runTitle, type RunDisplayStatus,
+  formatRunTime, nodeNamingKey, nodeNamingsOf, nodeTitle, runDisplayStatus, runDurationMs, runStatusLabel, runTitle,
+  type RunDisplayStatus,
 } from '../utils/runDisplay';
 import { formatClock, formatDateClock } from '../utils/runTime';
 
@@ -102,5 +103,26 @@ describe('runDurationMs', () => {
     expect(runDurationMs({ start_time: '2026-11-24T10:00:00Z', end_time: '2026-11-24T10:00:03Z' })).toBe(3000);
     expect(runDurationMs({ start_time: '2026-11-24T10:00:03Z', end_time: '2026-11-24T10:00:00Z' })).toBeNull();
     expect(runDurationMs({})).toBeNull();
+  });
+});
+
+describe('the node names of the open tabs', () => {
+  const tab = (title: string, threads: number): Pick<Workflow, 'nodes'> => ({
+    nodes: [
+      { id: 'align_0a1b2c3d', type: 'bwa_mem', position: [0, 0], params: { threads }, ui: { title } },
+      { id: 'sort_0a1b2c3d', type: 'samtools_sort', position: [200, 0], params: {} },
+    ],
+  });
+
+  it('read the same after an edit that names nothing, so the map is not rebuilt', () => {
+    expect(nodeNamingKey([tab('Align', 8)])).toBe(nodeNamingKey([tab('Align', 16)]));
+    expect(nodeNamingKey([tab('Align', 8)])).not.toBe(nodeNamingKey([tab('Align reads', 8)]));
+  });
+
+  it('give each node its title and type', () => {
+    expect([...nodeNamingsOf(nodeNamingKey([tab(' Align ', 8)]))]).toEqual([
+      ['align_0a1b2c3d', { title: 'Align', type: 'bwa_mem' }],
+      ['sort_0a1b2c3d', { type: 'samtools_sort' }],
+    ]);
   });
 });

@@ -4,6 +4,7 @@
 // the mute and bypass warnings, the workflow it ran and its output folder).
 
 import { useEffect, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { atom, getDefaultStore } from 'jotai';
 import { apiGet } from '../../api/client';
 import i18n from '../../i18n';
@@ -138,6 +139,8 @@ export function hasStoredDetail(run: RunRecord): boolean {
 // One request per run and status: what a run stored changes when it ends.
 const MAX_CACHED = 100;
 const cache = new Map<string, Promise<StoredRunDetail>>();
+// The requests of `cache` that have answered.
+const answered = new Set<string>();
 
 function cacheKey(run: Pick<RunRecord, 'run_id' | 'status'>): string {
   return `${run.run_id}\n${run.status}`;
@@ -149,16 +152,29 @@ export function loadRunDetail(run: Pick<RunRecord, 'run_id' | 'status'>): Promis
   if (!request) {
     request = apiGet<unknown>(`/api/runs/${encodeURIComponent(run.run_id)}`).then(parseRunDetail);
     // A failed request is asked again next time instead of being remembered.
-    request.catch(() => { if (cache.get(key) === request) cache.delete(key); });
+    request.then(
+      () => { if (cache.get(key) === request) answered.add(key); },
+      () => { if (cache.get(key) === request) cache.delete(key); },
+    );
     cache.set(key, request);
-    if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value as string);
+    if (cache.size > MAX_CACHED) {
+      const oldest = cache.keys().next().value as string;
+      cache.delete(oldest);
+      answered.delete(oldest);
+    }
   }
   return request;
+}
+
+/** Whether the run's stored result has already been read, so showing it costs no request. */
+export function hasLoadedRunDetail(run: Pick<RunRecord, 'run_id' | 'status'>): boolean {
+  return answered.has(cacheKey(run));
 }
 
 /** For tests: forget every stored result. */
 export function clearRunDetailCache(): void {
   cache.clear();
+  answered.clear();
 }
 
 export interface RunDetailState {
@@ -194,6 +210,22 @@ export function useRunDetail(run: RunRecord | null, enabled = true): RunDetailSt
 
 /** How a node of a run is shown: its status, or stopping for one still running in a stopped run. */
 export type RunNodeState = NodeStatus['status'] | 'stopping' | 'notRun';
+
+const NODE_STATE_KEYS: Record<RunNodeState, string> = {
+  pending: 'runDetail.state.pending',
+  running: 'runDetail.state.running',
+  stopping: 'runDetail.state.stopping',
+  cached: 'runDetail.state.cached',
+  completed: 'runDetail.state.completed',
+  error: 'runDetail.state.error',
+  skipped: 'runDetail.state.skipped',
+  notRun: 'runDetail.state.notRun',
+};
+
+/** The word for a node's state in a run, wherever a run's nodes are listed. */
+export function runNodeStateLabel(t: TFunction, state: RunNodeState): string {
+  return t(NODE_STATE_KEYS[state]);
+}
 
 export interface RunDetailNode {
   nodeId: string;
@@ -246,10 +278,15 @@ export function runDetailNodes(run: RunRecord, stored?: StoredRunDetail | null):
   });
 }
 
-/** The node a failed run failed at and why, for the run's row; the run's own error when no node failed. */
-export function runFailure(run: RunRecord): { nodeId?: string; reason: string } | null {
-  const failed = runDetailNodes(run).find(node => node.state === 'error');
-  if (failed) return { nodeId: failed.nodeId, reason: firstLine(failed.error ?? '') };
+/**
+ * The node a failed run failed at and why, for the run's row, read like the
+ * run's detail reads it (with what the run stored, when that is known); the
+ * run's own error when no node failed. The reason is empty when the node left
+ * no error text.
+ */
+export function runFailure(run: RunRecord, stored?: StoredRunDetail | null): { nodeId?: string; type?: string; reason: string } | null {
+  const failed = runDetailNodes(run, stored).find(node => node.state === 'error');
+  if (failed) return { nodeId: failed.nodeId, type: failed.type, reason: firstLine(failed.error ?? '') };
   return run.error ? { reason: firstLine(failureReason(run.error)) } : null;
 }
 

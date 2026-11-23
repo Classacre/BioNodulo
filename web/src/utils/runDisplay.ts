@@ -3,7 +3,7 @@
 // table names each run status, so a run reads the same everywhere.
 
 import type { TFunction } from 'i18next';
-import type { NodeStatus, ObjectInfo, RunRecord } from '../types';
+import type { NodeStatus, ObjectInfo, RunRecord, Workflow } from '../types';
 import { formatClock, formatDateClock } from './runTime';
 
 /** How a run is described to people; the engine's own words differ (error, failed, interrupted). */
@@ -104,6 +104,25 @@ export function runDurationMs(run: Pick<RunRecord, 'duration_ms' | 'start_time' 
 export interface NodeNaming {
   title?: string;
   type?: string;
+}
+
+/**
+ * The titles and types of every node of `workflows`, as text: equal for two
+ * lists whose nodes are named the same, whatever else was edited. Read it back
+ * with nodeNamingsOf.
+ */
+export function nodeNamingKey(workflows: readonly Pick<Workflow, 'nodes'>[]): string {
+  const entries: Array<[string, NodeNaming]> = [];
+  for (const wf of workflows) {
+    for (const node of wf.nodes || []) {
+      if (node.id) entries.push([node.id, { title: node.ui?.title?.trim() || undefined, type: node.type }]);
+    }
+  }
+  return JSON.stringify(entries);
+}
+
+export function nodeNamingsOf(key: string): ReadonlyMap<string, NodeNaming> {
+  return new Map(JSON.parse(key) as Array<[string, NodeNaming]>);
 }
 
 // Node ids are '<type>_<8 hex>' since nodes got short ids, '<type>_<timestamp>'
