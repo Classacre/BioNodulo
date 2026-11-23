@@ -121,7 +121,7 @@ describe('console allocation and retained panel presentation', () => {
     fireEvent.click(screen.getByRole('button', { name: /Open AI assistant/ })); expect(commands.services.openAI).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Runs' })); expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
     expect(commands.services.toggleConsole).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Workspace (Ctrl+1)' })); expect(commands.services.togglePanel).toHaveBeenCalledExactlyOnceWith('data');
+    fireEvent.click(screen.getByRole('button', { name: 'Files (Ctrl+1)' })); expect(commands.services.togglePanel).toHaveBeenCalledExactlyOnceWith('data');
     // The layout decides what that toggle means: an open panel the console is hiding is revealed, not closed.
     expect(toggledRailPanel('data', 'data', true)).toBe('data');
     expect(toggledRailPanel('data', 'data', false)).toBeNull();

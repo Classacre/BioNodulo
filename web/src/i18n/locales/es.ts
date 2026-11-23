@@ -114,7 +114,7 @@ const es = {
         clear: 'Limpiar cola pendiente',
       },
       rail: {
-        workspace: 'Abrir espacio de trabajo',
+        workspace: 'Abrir archivos',
         nodes: 'Abrir nodos',
         templates: 'Abrir plantillas',
         environment: 'Abrir entornos',
@@ -660,13 +660,14 @@ const es = {
   },
   panels: {
     nodes: 'Nodos',
-    workspace: 'Espacio de trabajo',
+    workspace: 'Archivos',
     templates: 'Plantillas',
     environment: 'Entorno',
     runtimeArtifacts: 'Artefactos runtime',
     settings: 'Ajustes',
     console: 'Consola',
     morePanels: 'Más paneles',
+    keepInRail: 'Mantener {{name}} en la barra',
     dockLeftDropzone: 'Acoplar a la izquierda',
     dockRightDropzone: 'Acoplar a la derecha',
     dockToLeftSide: 'Acoplar al lado izquierdo',
@@ -773,7 +774,7 @@ const es = {
     booleanLabelFalse: 'False',
   },
   workspace: {
-    title: 'Espacio de trabajo',
+    title: 'Archivos',
     tabLocal: 'Local',
     tabCloud: 'Nube',
     sendToCloud: 'Enviar a la nube',

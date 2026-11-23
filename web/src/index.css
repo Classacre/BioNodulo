@@ -64,7 +64,7 @@ body {
 .app-shell {
   display: grid;
   grid-template-rows: 44px 32px 1fr;
-  grid-template-columns: 56px 1fr;
+  grid-template-columns: 64px 1fr;
   width: 100vw;
   height: 100vh;
   overflow: hidden;

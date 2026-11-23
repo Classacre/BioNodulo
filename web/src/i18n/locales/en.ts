@@ -115,7 +115,7 @@ const en = {
         clear: 'Clear pending queue',
       },
       rail: {
-        workspace: 'Open workspace',
+        workspace: 'Open files',
         nodes: 'Open nodes',
         templates: 'Open templates',
         environment: 'Open environments',
@@ -661,13 +661,14 @@ const en = {
   },
   panels: {
     nodes: 'Nodes',
-    workspace: 'Workspace',
+    workspace: 'Files',
     templates: 'Templates',
     environment: 'Environment',
     runtimeArtifacts: 'Runtime artifacts',
     settings: 'Settings',
     console: 'Console',
     morePanels: 'More panels',
+    keepInRail: 'Keep {{name}} in the rail',
     dockLeftDropzone: 'Dock left',
     dockRightDropzone: 'Dock right',
     dockToLeftSide: 'Dock to left side',
@@ -774,7 +775,7 @@ const en = {
     booleanLabelFalse: 'False',
   },
   workspace: {
-    title: 'Workspace',
+    title: 'Files',
     tabLocal: 'Local',
     tabCloud: 'Cloud',
     sendToCloud: 'Send to cloud',

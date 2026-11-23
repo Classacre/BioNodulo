@@ -120,6 +120,36 @@ export const rightDockedPanelsAtom = atomWithStorage<Record<string, true>>(
   PANEL_RIGHT_DOCKED_KEY, {}, storedRecord(rightDocked), { getOnInit: true },
 );
 
+const RAIL_PINNED_KEY = 'bionodulo.rail.pinned';
+
+const pinnedPanels = {
+  getItem(key: string, initialValue: readonly string[]): readonly string[] {
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : initialValue;
+    } catch {
+      return initialValue;
+    }
+  },
+  setItem(key: string, value: readonly string[]): void {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* quota or storage unavailable: the choice lasts for this session */
+    }
+  },
+  removeItem(key: string): void {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
+
+/** Panels of the rail's More menu that the user keeps as a rail button, by panel id. */
+export const railPinnedAtom = atomWithStorage<readonly string[]>(RAIL_PINNED_KEY, [], pinnedPanels, { getOnInit: true });
+
 export interface EditorBounds {
   width: number;
   height: number;
@@ -129,7 +159,7 @@ export interface EditorBounds {
 
 /** The editor area under the top bar and the tabs, as the shell last measured it. */
 export const editorBoundsAtom = atom<EditorBounds>({
-  width: Math.max(0, window.innerWidth - 56),
+  width: Math.max(0, window.innerWidth - 64),
   height: window.innerHeight - 76,
   top: 76,
 });

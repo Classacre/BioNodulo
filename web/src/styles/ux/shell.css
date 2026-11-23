@@ -29,3 +29,30 @@
 /* Every menu of the application menu lines its shortcuts up at the right edge. */
 .app-menu .bio-context-menu { min-width: 250px; }
 .app-menu .bio-context-item-hint { margin-left: 16px; }
+
+/* Rail: the three panels a workflow is built with carry their name. */
+.left-rail .rail-btn { flex: 0 0 auto; }
+.left-rail .rail-btn.has-label {
+  width: 58px;
+  height: 48px;
+  flex-direction: column;
+  gap: 3px;
+}
+.rail-btn-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 13px;
+}
+.rail-spacer { flex: 1 1 auto; min-height: 8px; }
+.rail-tooltip { display: inline-flex; align-items: center; gap: 8px; }
+.rail-tooltip kbd {
+  padding: 1px 5px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.18);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+}

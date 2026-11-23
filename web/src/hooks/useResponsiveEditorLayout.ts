@@ -13,7 +13,7 @@ export function useResponsiveEditorLayout(
   const { ai, runs, comments } = drawers;
   const closeRef = useRef(close);
   closeRef.current = close;
-  const [bounds, setBounds] = useState({ width: Math.max(0, window.innerWidth - 56), height: window.innerHeight - 76, top: 76 });
+  const [bounds, setBounds] = useState({ width: Math.max(0, window.innerWidth - 64), height: window.innerHeight - 76, top: 76 });
   // The AI drawer reports its element through aiDrawerRef when it mounts,
   // which is after its code has loaded, not when `ai` turns true. Without a
   // drawer on screen (loading, popped out to a window) it takes no width.
