@@ -50,6 +50,30 @@ export interface CloudLogFollower {
 }
 
 /**
+ * The text after the part of the received end that a capped, re-sent whole log
+ * still holds, or null when none of it survived.
+ *
+ * When just under a whole stored window went by, the head the website dropped
+ * cuts into the received end: the window then starts, right after its
+ * truncation line, with the lines of that end that survived. The website cuts
+ * at a line boundary and joins a batch with a newline, so the surviving part is
+ * a suffix of `tail` that starts after one of its newlines and is followed by a
+ * newline or by nothing. The longest such suffix is the one taken.
+ */
+function survivingEnd(tail: string, logs: string): string | null {
+  const head = `${LOG_TRUNCATION_LINE}\n`;
+  if (!tail || !logs.startsWith(head)) return null;
+  const body = logs.slice(head.length);
+  for (let newline = tail.indexOf('\n'); newline >= 0; newline = tail.indexOf('\n', newline + 1)) {
+    const suffix = tail.slice(newline + 1);
+    if (!suffix || !body.startsWith(suffix)) continue;
+    const rest = body.slice(suffix.length);
+    if (rest === '' || rest.startsWith('\n')) return rest;
+  }
+  return null;
+}
+
+/**
  * Follows the stored log of one cloud run across polls.
  *
  * An answer with `logsLength` carries the text after `logsFrom`, or with
@@ -79,7 +103,9 @@ export function createCloudLogFollower(): CloudLogFollower {
         tail = (tail + logs).slice(-LOG_OVERLAP_CHARS);
       } else {
         const at = tail ? logs.lastIndexOf(tail) : -1;
+        const survived = at < 0 ? survivingEnd(tail, logs) : null;
         if (at >= 0) fresh = logs.slice(at + tail.length);
+        else if (survived !== null) fresh = survived;
         // More than a whole stored window went by, or nothing was received yet.
         else if (!tail || logs.startsWith(`${LOG_TRUNCATION_LINE}\n`)) fresh = logs;
         else fresh = `${LOG_TRUNCATION_LINE}\n${logs}`;

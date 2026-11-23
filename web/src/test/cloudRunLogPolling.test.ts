@@ -200,6 +200,43 @@ describe('following a cloud run log by offset', () => {
     h.close();
   });
 
+  it('shows the lines that survive a gap of just under a whole window once, without a gap marker', async () => {
+    const cap = 20_000;
+    let checked = 0;
+    for (let survivors = 1; survivors <= 30; survivors += 1) {
+      serial = 0;
+      const server = new ServerLog(cap);
+      const h = harness(server);
+      server.append(workerLines(250));
+      h.open(); await vi.advanceTimersByTimeAsync(0);
+      const before = server.stored;
+      const firstHeld = server.heldLines();
+      // Every line has the same length, so a window holds a known number of whole lines.
+      const lineChars = before.indexOf('\n') + 1;
+      const windowLines = Math.floor((cap - LOG_TRUNCATION_LINE.length - 1) / lineChars);
+      server.append(workerLines(windowLines - survivors));
+      const held = server.heldLines();
+      const kept = held.filter(line => firstHeld.includes(line));
+      // The gap is in the band where part of the received end survives but not all of it.
+      expect(server.stored.startsWith(`${LOG_TRUNCATION_LINE}\n`)).toBe(true);
+      expect(server.stored.includes(before.slice(-LOG_OVERLAP_CHARS))).toBe(false);
+      expect(kept.length).toBeGreaterThan(0);
+      expect(kept).toEqual(firstHeld.slice(-kept.length));
+      await nextPoll();
+      expectFollowing(h.shown(), server);
+      expect(h.shown()).toEqual([...firstHeld, ...held.slice(kept.length)]);
+      expect(h.shown().filter(line => line === LOG_TRUNCATION_LINE)).toHaveLength(0);
+      // The next poll continues from the join.
+      server.append(workerLines(5));
+      await nextPoll();
+      expectFollowing(h.shown(), server);
+      expect(h.shown().filter(line => line === LOG_TRUNCATION_LINE)).toHaveLength(0);
+      h.close();
+      checked += 1;
+    }
+    expect(checked).toBe(30);
+  });
+
   it('starts at an already capped log after a reload, keeping the editor\'s own lines', async () => {
     const server = new ServerLog(20_000);
     const h = harness(server);
@@ -300,6 +337,20 @@ describe('the log follower', () => {
     const resent = `${LOG_TRUNCATION_LINE}\n${first.slice(-(LOG_OVERLAP_CHARS + 1))}\nnext line`;
     expect(follower.take({ logs: resent, logsLength: resent.length, logsReset: true })).toBe('\nnext line');
     expect(follower.offset).toBe(resent.length);
+  });
+
+  it('continues after the surviving part of the received end when the cut fell inside it', () => {
+    const follower = createCloudLogFollower();
+    const first = Array.from({ length: 100 }, (_, index) => `line ${String(index).padStart(3, '0')} ${'r'.repeat(40)}`).join('\n');
+    follower.take({ logs: first, logsLength: first.length, logsReset: false });
+    const surviving = first.slice(first.indexOf('line 090'));
+    const resent = `${LOG_TRUNCATION_LINE}\n${surviving}\nnext 1\nnext 2`;
+    expect(follower.take({ logs: resent, logsLength: resent.length, logsReset: true })).toBe('\nnext 1\nnext 2');
+    // A window that starts with a line equal to a received one but not followed by a join is a gap.
+    const follower2 = createCloudLogFollower();
+    follower2.take({ logs: 'a\nb\nc', logsLength: 5, logsReset: false });
+    const gap = `${LOG_TRUNCATION_LINE}\ncd\ne`;
+    expect(follower2.take({ logs: gap, logsLength: gap.length, logsReset: true })).toBe(gap);
   });
 
   it('does not add a second truncation line before a whole text that starts with one', () => {
