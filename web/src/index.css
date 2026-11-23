@@ -1291,8 +1291,9 @@ body.is-dragging-panel {
 }
 .bio-node.bio-node-shape-box { border-radius: 2px; }
 .bio-node.bio-node-shape-card { border-radius: 12px; }
-/* Node shadow toggle (canvas appearance setting). */
-.bio-no-node-shadow .bio-node { box-shadow: none; }
+/* Node shadow toggle (canvas appearance setting). A reroute's ring is drawn
+   with a shadow too, and stays. */
+.bio-no-node-shadow .bio-node:not(.bio-node-reroute) { box-shadow: none; }
 .bio-node.muted { filter: grayscale(1); opacity: 0.5; }
 .bio-node.muted .bio-node-title { text-decoration: line-through; }
 /* Bypassed: data passes through, so the node stays readable, tinted violet. */
@@ -1364,22 +1365,28 @@ body.is-dragging-panel {
 
 /* Interactive on-node widgets (toggles/sliders/selects/number/text/colour).
    The node auto-sizes to fit these — no fixed height. A row is 24 px tall
-   and its control 22 px, so rows need no gap. */
-.bio-node-widgets { display: flex; flex-direction: column; padding: 2px 8px 8px 0; }
+   and its control 22 px, so rows need no gap. The rows of a node share two
+   columns, the label and then the control, so every control of the node
+   starts at the same x: the label column is as wide as the longest label the
+   node shows (with the row's gutter), at most half the body. */
+.bio-node-widgets {
+  display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); column-gap: 8px;
+  padding: 2px 8px 8px 0;
+}
 /* Every parameter row has the 14 px gutter of a port row, whether or not its
    connection point shows, so a label never moves when the point appears. The
-   row anchors its target <Handle>, centred on the node's left edge. */
-.bio-widget-wrap { position: relative; padding-left: 14px; }
-/* Two columns after the gutter: the label, then the control, so every control
-   of a node starts at the same x. Text is the node's font size (12 px by
-   default). A label that does not fit ends in an ellipsis; the canvas tooltip
+   row anchors its target <Handle>, centred on the node's left edge, and lays
+   its label and control out on the node's columns. */
+.bio-widget-wrap { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; padding-left: 14px; }
+/* Text is the node's font size (12 px by default). A label at least 64 px
+   wide; one that does not fit ends in an ellipsis, and the canvas tooltip
    has it whole. */
 .bio-widget {
-  display: grid; grid-template-columns: minmax(64px, 40%) minmax(0, 1fr); column-gap: 8px; align-items: center;
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center;
   min-height: 24px; font-size: var(--bio-node-font-size, 12px); color: var(--muted); cursor: default;
 }
 .bio-widget-label {
-  min-width: 0;
+  min-width: 64px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .bio-widget input[type="text"],

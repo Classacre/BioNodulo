@@ -32,12 +32,23 @@ const body = workflowOf('Node body', [
   { id: 'e2', from: { node: 'ops', output: 'result' }, to: { node: 'show', input: 'value' } },
 ]);
 
+// Nodes of categories with a light colour (amber, green, cyan) and a dark one
+// (slate, deep teal), and a reroute.
+const headers = workflowOf('Header colours', [
+  { id: 'amber', type: 'fastp', position: [0, 0], params: {} },
+  { id: 'green', type: 'assembly_stats', position: [260, 0], params: {} },
+  { id: 'cyan', type: 'macs2_callpeak', position: [520, 0], params: {} },
+  { id: 'slate', type: 'file_info', position: [780, 0], params: {} },
+  { id: 'dark', type: 'html_report', position: [1040, 0], params: {} },
+  { id: 'dot', type: 'reroute', position: [1300, 40], params: {} },
+]);
+
 // Three shipped templates, the largest among them.
 const SHIPPED = ['robust_designer', 'rna_seq_pipeline', 'metagenomics_pipeline'];
 const shipped = Object.fromEntries(SHIPPED.map(id => [id,
   JSON.parse(readFileSync(new URL(`../../../templates/${id}.json`, import.meta.url), 'utf8')) as Workflow]));
 
-const TEMPLATES: Record<string, Workflow> = { body, ...shipped };
+const TEMPLATES: Record<string, Workflow> = { body, headers, ...shipped };
 
 const routes = (objectInfo: object): ApiRoutes => ({
   '/object_info': objectInfo,
@@ -144,6 +155,70 @@ test('a fastp node at 100 %: 12 px labels and fields in two columns, cut labels 
   await expect(trim.locator('.bio-node-port-label')).toHaveText(['Reads', 'Trimmed reads', 'Report', 'JSON report']);
   await look(page, PKG, '1-fastp-100');
   expect(errors.filter(line => line.includes('008'))).toEqual([]);
+});
+
+test('every control of a node starts at one x and the label column is as wide as its longest label, within half the body; no node changes size', async ({ editorHost, page }) => {
+  const ids = await openWorkflow(editorHost, page, 'body');
+  await frame(page, ids.ops);
+  await node(page, ids.ops).getByRole('button', { name: '14 more' }).click();
+  await expect(rows(page, ids.ops)).toHaveCount(16);
+  for (const key of ['trim', 'ops', 'num', 'flag']) {
+    const columns = await node(page, ids[key]).locator('.bio-node-widgets').evaluate(body => {
+      const rowsOf = [...body.querySelectorAll<HTMLElement>('.bio-widget:not(.bio-widget-block):not(.bio-widget-file)')];
+      const labels = rowsOf.map(row => row.querySelector<HTMLElement>('.bio-widget-label')!);
+      const controls = rowsOf.map(row => row.querySelector<HTMLElement>(':scope > :not(.bio-widget-label)')!);
+      const style = getComputedStyle(body);
+      const inner = body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return {
+        controlX: [...new Set(controls.map(control => Math.round(control.getBoundingClientRect().left)))],
+        widths: [...new Set(labels.map(label => label.clientWidth))],
+        longest: Math.max(...labels.map(label => label.scrollWidth)),
+        // Half the body, less the 14 px gutter of the rows.
+        cap: inner / 2 - 14,
+      };
+    });
+    expect(columns.controlX, key).toHaveLength(1);
+    expect(columns.widths, key).toHaveLength(1);
+    const expected = Math.min(Math.max(columns.longest, 64), columns.cap);
+    expect(Math.abs(columns.widths[0] - expected), `${key}: ${JSON.stringify(columns)}`).toBeLessThanOrEqual(1);
+  }
+  await frame(page, ids.ops);
+  await look(page, PKG, '9-long-labels');
+  // Width and height as measured in the editor before the label column
+  // followed its labels (the thumbnail estimates use the same numbers).
+  await node(page, ids.ops).getByRole('button', { name: '14 more' }).click();
+  await expect(rows(page, ids.ops)).toHaveCount(2);
+  const sizes = Object.fromEntries(await Promise.all(['trim', 'ops', 'num', 'text'].map(async key =>
+    [key, await node(page, ids[key]).evaluate(el => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight])] as const)));
+  expect(sizes).toEqual({ trim: [220, 256], ops: [220, 210], num: [220, 92], text: [220, 118] });
+});
+
+test('a node title is dark on a light header and white on a dark one, at 100 % and below half zoom; a reroute keeps its ring', async ({ editorHost, page }) => {
+  const ids = await openWorkflow(editorHost, page, 'headers', catalog);
+  const title = (key: string) => node(page, ids[key]).locator('.bio-node-title');
+  const check = async () => {
+    for (const key of ['amber', 'green', 'cyan']) await expect(title(key)).toHaveCSS('color', 'rgb(2, 6, 23)');
+    for (const key of ['slate', 'dark']) await expect(title(key)).toHaveCSS('color', 'rgb(255, 255, 255)');
+    for (const key of ['amber', 'green', 'cyan', 'slate', 'dark']) await expectContrast(title(key), 4.5);
+  };
+  const host = page.locator('.workflow-canvas-host');
+  await page.keyboard.press('Shift+1');
+  await page.waitForTimeout(300);
+  await expect(host).toHaveAttribute('data-lod', 'high');
+  await check();
+  await page.mouse.move(5, 5);
+  await look(page, PKG, '8a-header-colours');
+  await zoomTo(page, 0.4);
+  await expect(host).toHaveAttribute('data-lod', 'low');
+  await check();
+  const ring = () => node(page, ids.dot).locator('.bio-node-reroute').evaluate(el => getComputedStyle(el).boxShadow);
+  expect(await ring()).not.toBe('none');
+  const dot = (await node(page, ids.dot).boundingBox())!;
+  await page.mouse.click(dot.x + dot.width / 2, dot.y + dot.height / 2);
+  await expect(node(page, ids.dot).locator('.bio-node-reroute')).toHaveClass(/selected/);
+  expect(await ring()).not.toBe('none');
+  await page.mouse.move(5, 5);
+  await look(page, PKG, '8b-header-colours-40');
 });
 
 test('String Operations shows its operation and string and "14 more", opens the rest in place and keeps a changed one; "All" shows everything', async ({ editorHost, page }) => {
@@ -264,7 +339,7 @@ test('an Input File fills its path from Browse and from a Workspace row dropped 
 
   // A row dragged from the Workspace panel onto the field: the path, and no new node.
   const before = await page.locator('.react-flow__node').count();
-  await page.locator('nav.left-rail').getByRole('button', { name: /^Workspace/ }).click();
+  await page.locator('nav.left-rail').getByRole('button', { name: /^Files/ }).click();
   await page.getByText('data', { exact: true }).dblclick();
   await page.getByText('reference_genome_with_a_rather_long_file_name.fasta', { exact: true }).dragTo(path);
   await expect(path).toHaveValue('data/reference_genome_with_a_rather_long_file_name.fasta');
