@@ -51,7 +51,7 @@ export default function ConsolePreviewGrid({ previews, t }: { previews: ConsoleP
   const { images, html } = previews;
 
   if (images.length === 0 && html.length === 0) {
-    return <div className="console-empty">{t('console.emptyPreviews')}</div>;
+    return <div className="console-empty">{t('console.emptyOutputs')}</div>;
   }
 
   return (

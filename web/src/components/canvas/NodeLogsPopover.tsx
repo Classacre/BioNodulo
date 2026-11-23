@@ -12,6 +12,7 @@ import { useStore } from '@xyflow/react';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
 import { logIndexAtom } from '../../state/logs';
+import { foreignRunIdsAtom } from '../../state/runs';
 import { nodeResultAtomFamily, outputText } from '../../features/runFeedback/runResults';
 import Icon from '../ui/Icon';
 import type { LogEntry } from '../../types';
@@ -177,7 +178,12 @@ export default function NodeLogsPopover({
   );
   const nodeLogs = useAtomValue(nodeLinesAtom);
   const result = useAtomValue(nodeResultAtomFamily(nodeId));
-  const [newest, ...earlier] = useMemo(() => groupLinesByRun(nodeLogs), [nodeLogs]);
+  // Another open workflow can reuse this node id; its runs' lines are not this node's.
+  const foreignRuns = useAtomValue(foreignRunIdsAtom);
+  const [newest, ...earlier] = useMemo(
+    () => groupLinesByRun(nodeLogs).filter(group => !foreignRuns.has(group.runId)),
+    [nodeLogs, foreignRuns],
+  );
   const newestLines = newest?.lines ?? NO_LINES;
   const bodyRef = useRef<HTMLDivElement>(null);
 

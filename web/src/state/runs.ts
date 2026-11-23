@@ -181,6 +181,10 @@ export interface NodeRunDetails {
   ended_at?: string;
   skip_reason?: NodeSkipReason;
   outputs?: Record<string, NodeOutputValue>;
+  /** A bypassed node: what it passed on, what it left empty, and why it passed nothing. */
+  passed?: Record<string, string>;
+  inactive_outputs?: string[];
+  why_nothing_passed?: string;
 }
 
 /** Record one node's status (and its times, reason and outputs) on a run the editor already knows. */
@@ -261,6 +265,25 @@ export const canvasRunAtom = atom<RunRecord | null>(get => {
     ? canProjectCloudRunOntoWorkflow(run, workflow, cloudSources.get(run.run_id))
     : !editorMode && Boolean(workflow.id) && run.workflow_id === workflow.id) ?? null;
 });
+
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
+
+/**
+ * Runs known to belong to a workflow other than the open one. Node ids repeat
+ * across workflows (an imported copy keeps them), so a node's log lines are
+ * read without these runs.
+ */
+export const foreignRunIdsAtom = selectAtom(
+  atom(get => ({ workflowId: get(canvasRunScopeAtom).workflow?.id, runs: get(runsAtom) })),
+  ({ workflowId, runs }): ReadonlySet<string> => new Set(workflowId
+    ? runs.filter(run => run.workflow_id && run.workflow_id !== workflowId).map(run => run.run_id)
+    : []),
+  sameIds,
+);
 
 function sameStatusMap(a: ReadonlyMap<string, NodeStatus['status']>, b: ReadonlyMap<string, NodeStatus['status']>): boolean {
   if (a.size !== b.size) return false;

@@ -83,6 +83,7 @@ import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { setLogs } from './state/logs';
+import type { NodeNaming } from './utils/runDisplay';
 import { addRun, canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
 import { logTelemetry } from './state/telemetry';
@@ -1141,16 +1142,14 @@ export default function App() {
     return closeEvents;
   }, [authUserId, hostFeaturesEnabled]);
 
-  // Friendly name lookup for log lines: prefer the user-set node title, fall
-  // back to the type. Built from every node across every open workflow tab so
-  // logs from a historic run still resolve names from whichever tab still has
-  // the source node loaded.
-  const nodeIdToNameMap = useMemo(() => {
-    const map = new Map<string, string>();
+  // Node titles and types for the console and the Runs panel, from every node
+  // of every open tab, so lines and runs of earlier runs still name the nodes
+  // whichever tab holds them.
+  const nodeNames = useMemo(() => {
+    const map = new Map<string, NodeNaming>();
     for (const wf of workflows) {
       for (const node of wf.nodes || []) {
-        const name = (node.ui?.title && node.ui.title.trim()) || node.type;
-        if (node.id && name) map.set(node.id, name);
+        if (node.id) map.set(node.id, { title: node.ui?.title?.trim() || undefined, type: node.type });
       }
     }
     return map;
@@ -1874,6 +1873,9 @@ export default function App() {
         onClearQueue: editorMode ? undefined : handleClearQueue,
         onClearHistory: editorMode ? undefined : handleClearHistory,
         allowCompare: !editorMode,
+        nodeNames,
+        objectInfo,
+        outputFolders: !editorMode,
       }}
       banners={{
         hostStatus: !cloudMode && !editorMode && hostStatus && !hostStatus.ready ? hostStatus : null,
@@ -1941,7 +1943,7 @@ export default function App() {
         </ErrorBoundary>
       )}
       statusIsland={{ workflow: activeWorkflow, systemStats: hostFeaturesEnabled, doi: doiTelemetry }}
-      console={{ onClearLogs: clearLogs, nodeIdToName: nodeIdToNameMap, editorMode }}
+      console={{ onClearLogs: clearLogs, nodeNames, objectInfo, editorMode }}
       panelHost={panelHost}
       collabModals={{
         activeWorkflowId,

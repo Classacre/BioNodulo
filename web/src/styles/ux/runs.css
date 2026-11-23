@@ -1,0 +1,435 @@
+/* Runs read after the fact: the run rows of the Runs panel with their status
+   filters and the detail a row opens, and the console header that says where
+   the selected run's outputs are. The panel frame (.runs-drawer-*), the
+   progress bar and the console's log tree stay in index.css. */
+
+/* --- Status filters: one row of chips with counts ----------------------- */
+.run-filters {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+}
+.run-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  /* The chips share the row: a long translation shrinks its chip before the row wraps. */
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.run-filter-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.run-filter:hover {
+  border-color: var(--border-2);
+  color: var(--text);
+}
+.run-filter[aria-checked='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+.run-filter.is-failed[aria-checked='true'] {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.run-filter-count {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.run-filter[aria-checked='true'] .run-filter-count {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+}
+
+/* --- Run rows ------------------------------------------------------------ */
+.queue-run-card.run-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+}
+.queue-run-card.run-row.is-failed {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+.queue-run-card.run-row.is-expanded {
+  border-color: var(--border-2);
+}
+.run-row-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px 6px 4px;
+}
+.run-row-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.run-row-toggle:hover {
+  background: var(--surface-2);
+}
+.run-row-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.run-row-status {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--muted);
+}
+.run-row-status.is-running { color: var(--accent); }
+.run-row-status.is-finished { color: var(--success); }
+.run-row-status.is-failed { color: var(--danger); }
+.run-row-status.is-cancelled,
+.run-row-status.is-interrupted { color: var(--warning); }
+.run-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.run-row-text > .queue-run-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.run-row .queue-run-meta {
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.run-row-failure {
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  /* Two lines on the row; the detail has the whole reason. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.run-row .queue-run-actions {
+  gap: 4px;
+  margin-top: 1px;
+}
+.run-row-primary {
+  white-space: nowrap;
+}
+.run-row > .queue-progress {
+  margin: 0 10px 8px;
+}
+.run-row-note {
+  padding: 0 10px 8px;
+  color: var(--text);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.run-row > .cloud-run-outputs {
+  margin: 0 10px 8px;
+}
+
+/* --- Run detail ---------------------------------------------------------- */
+.run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 0 0 8px 8px;
+  font-size: 11px;
+}
+.run-detail-empty {
+  color: var(--text-2);
+}
+.run-detail-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.run-detail-node-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+}
+.run-detail-node-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.run-detail-node-icon.is-running,
+.run-detail-node-icon.is-stopping { color: var(--accent); }
+.run-detail-node-icon.is-completed,
+.run-detail-node-icon.is-cached { color: var(--success); }
+.run-detail-node-icon.is-error { color: var(--danger); }
+.run-detail-node-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.run-detail-node.is-error .run-detail-node-title {
+  color: var(--danger);
+  font-weight: 600;
+}
+.run-detail-tag {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.run-detail-node-duration {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.run-detail-failure {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 6px 18px;
+}
+.run-detail-reason {
+  max-height: 160px;
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.run-detail-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.run-detail-hint {
+  color: var(--text-2);
+  font-size: 10px;
+}
+.run-detail-note {
+  margin: 0 0 4px 18px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.run-detail-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.run-detail-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.run-detail-warning > :first-child {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--warning);
+}
+.run-detail-outputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.run-detail-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.run-detail-chip > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-detail-chip:hover {
+  border-color: var(--accent);
+}
+.run-detail-chip.is-file {
+  cursor: default;
+  color: var(--text-2);
+}
+.run-detail-chip.is-file:hover {
+  border-color: var(--border);
+}
+/* The label over the path; the path wraps beside its Copy button. */
+.run-detail-folder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 6px;
+}
+.run-detail-folder-label {
+  grid-column: 1 / -1;
+  color: var(--text-2);
+}
+.run-detail-folder-path {
+  min-width: 0;
+  padding-top: 2px;
+  overflow-wrap: anywhere;
+  font-family: 'JetBrains Mono', monospace;
+}
+.run-detail-folder .btn,
+.run-detail-load-error .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.run-detail-load-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--danger);
+}
+
+/* --- Console: run groups and the output folder in the header ------------- */
+.console-log-group.is-selected {
+  border-color: var(--border-2);
+}
+.console-log-group-status {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.console-log-group-status.is-running { color: var(--accent); }
+.console-log-group-status.is-finished { color: var(--success); }
+.console-log-group-status.is-failed { color: var(--danger); }
+.console-log-group-status.is-cancelled,
+.console-log-group-status.is-interrupted { color: var(--warning); }
+.console-log-group-duration {
+  flex: 0 0 auto;
+  color: var(--text-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.console-log-copy-id {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  opacity: 0.7;
+}
+.console-log-copy-id:hover,
+.console-log-copy-id:focus-visible {
+  opacity: 1;
+}
+.console-tabs > .console-outputs {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  /* Takes what the tabs leave and shrinks its path before it wraps. */
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: 11px;
+}
+.console-outputs-label {
+  flex: 0 0 auto;
+  color: var(--text-2);
+}
+/*
+ * The head gives way first, down to 2ch; then the tail (the run's own folder)
+ * is cut with an ellipsis inside its own box. The tail does not flex-shrink,
+ * so it never loses a pixel while the head still has room to give; its
+ * max-width caps it at what is left beside the shortest head. Nothing paints
+ * outside the path's box.
+ */
+.console-outputs-path {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--text);
+}
+.console-outputs-path-head {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console-outputs-path-tail {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console-outputs-path-head + .console-outputs-path-tail {
+  max-width: calc(100% - 2ch);
+}
