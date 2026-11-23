@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { apiGet, apiPost, ApiError } from '../api/client';
 import { streamAIChat } from '../api/aiChat';
@@ -377,6 +377,51 @@ describe('AIWorkflowModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Host disconnected');
     expect(streamAIChat).not.toHaveBeenCalled();
+  });
+
+  it('lists the sessions in a menu: arrow keys reach its rows, Escape closes it, and a rename is asked for in a dialog', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const { ConfirmDialogHost } = await import('../components/ui');
+    const view = render(<>
+      <ConfirmDialogHost />
+      <AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />
+    </>);
+    const sessions = screen.getByTitle('Sessions');
+    expect(sessions).toHaveAttribute('aria-haspopup', 'menu');
+    fireEvent.click(sessions);
+
+    // The shared menu: drawn over the page, not inside the drawer.
+    const menu = screen.getByRole('menu', { name: 'Chat Sessions' });
+    expect(view.container.contains(menu)).toBe(false);
+    expect(sessions).toHaveAttribute('aria-expanded', 'true');
+    const create = within(menu).getByRole('button', { name: /New/ });
+    const open = within(menu).getByRole('menuitemradio', { name: /New Chat/ });
+    expect(open).toHaveAttribute('aria-checked', 'true');
+    expect(create).toHaveFocus();
+    fireEvent.keyDown(create, { key: 'ArrowDown' });
+    expect(open).toHaveFocus();
+    fireEvent.keyDown(open, { key: 'ArrowDown' });
+    expect(within(menu).getByTitle('Rename')).toHaveFocus();
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(sessions).toHaveFocus();
+
+    // A press outside closes it too.
+    fireEvent.click(sessions);
+    fireEvent.mouseDown(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    fireEvent.click(sessions);
+    fireEvent.click(within(screen.getByRole('menu')).getByTitle('Rename'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    const prompt = await screen.findByRole('dialog', { name: 'Rename' });
+    fireEvent.change(within(prompt).getByRole('textbox'), { target: { value: 'Variant calling' } });
+    await act(async () => { fireEvent.click(within(prompt).getByRole('button', { name: 'Rename' })); await Promise.resolve(); });
+
+    fireEvent.click(sessions);
+    expect(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: /Variant calling/ })).toBeInTheDocument();
   });
 
   it('keeps the replacement session active after deleting the last chat', async () => {

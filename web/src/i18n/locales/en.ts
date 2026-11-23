@@ -527,6 +527,7 @@ const en = {
       openTitle: 'Sessions',
       menuTitle: 'Chat Sessions',
       newSession: 'New',
+      renamePrompt: 'Name of this chat session',
       messageCount_one: '{{count}} message',
       messageCount_other: '{{count}} messages',
     },

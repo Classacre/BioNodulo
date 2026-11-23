@@ -526,6 +526,7 @@ const es = {
       openTitle: 'Sesiones',
       menuTitle: 'Sesiones de chat',
       newSession: 'Nuevo',
+      renamePrompt: 'Nombre de esta sesión de chat',
       messageCount_one: '{{count}} mensaje',
       messageCount_other: '{{count}} mensajes',
     },

@@ -3,9 +3,11 @@ import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Dialog } from '../ui/Dialog';
+import { Menu, type MenuItem } from '../ui/Menu';
 import type { Workflow } from '../../types';
 import { apiGet, ApiError } from '../../api/client';
 import { streamAIChat, type AIChatStep } from '../../api/aiChat';
+import { promptDialog } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../ui';
 import { renderMarkdownToHtml } from '../../utils/markdown';
@@ -327,7 +329,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   const [skillIndex, setSkillIndex] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const sessionsButtonRef = useRef<HTMLButtonElement>(null);
   const resizeDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   // AbortController for the in-flight chat fetch — lets the user Stop a slow
   // tool-using turn instead of being forced to wait for it to finish.
@@ -427,17 +429,6 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Close menu on outside click
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setShowMenu(false);
-      }
-    }
-    if (showMenu && !presentationHidden) document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [showMenu, presentationHidden]);
-
   // Keep the highlighted skill inside the visible match list.
   useEffect(() => {
     setSkillIndex(i => Math.min(i, Math.max(skillMatches.length - 1, 0)));
@@ -499,6 +490,19 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     setRenamingId(s.id);
     setRenameValue(s.name);
   }, []);
+
+  // From the drawer's session menu the new name is asked for in a dialog: a
+  // field inside a menu would lose Escape, Home and End to the menu.
+  const renameFromMenu = useCallback(async (s: ChatSession) => {
+    setShowMenu(false);
+    const name = (await promptDialog({
+      title: t('common.rename'),
+      message: t('aiWorkflow.sessions.renamePrompt'),
+      defaultValue: s.name,
+      confirmLabel: t('common.rename'),
+    }))?.trim();
+    if (name) setSessions(prev => prev.map(session => (session.id === s.id ? { ...session, name } : session)));
+  }, [t]);
 
   const commitRename = useCallback(() => {
     if (!renamingId || !renameValue.trim()) {
@@ -862,6 +866,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
 
   // --- Shared JSX (drawer + pop-out render the same chat, same state) ------
 
+  // The popped-out window lists the sessions beside the chat, renamed in place.
   const sessionItems = sessions.map(s => (
     <div
       key={s.id}
@@ -912,14 +917,60 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     </div>
   ));
 
+  // The drawer's session menu: New, then a row per session whose buttons
+  // (open, rename, delete) are reached with the arrow keys like any menu row.
+  const sessionMenuItems: MenuItem[] = [
+    {
+      key: 'header',
+      kind: 'custom',
+      render: () => (
+        <div className="ai-session-menu-header">
+          <strong>{t('aiWorkflow.sessions.menuTitle')}</strong>
+          <button className="btn btn-primary btn-sm" onClick={createNewSession}>
+            <Icon name="plus" size={12} /> {t('aiWorkflow.sessions.newSession')}
+          </button>
+        </div>
+      ),
+    },
+    ...sessions.map((s): MenuItem => ({
+      key: s.id,
+      kind: 'custom',
+      render: () => (
+        <div className={`ai-session-item ${s.id === activeSessionId ? 'active' : ''}`}>
+          <button
+            type="button"
+            className="ai-session-open"
+            role="menuitemradio"
+            aria-checked={s.id === activeSessionId}
+            onClick={() => switchSession(s.id)}
+          >
+            <span className="ai-session-name">{s.name}</span>
+            <span className="ai-session-meta">{t('aiWorkflow.sessions.messageCount', { count: s.turns.length })}</span>
+          </button>
+          <div className="ai-session-actions">
+            <button className="btn btn-icon btn-xs" title={t('common.rename')} onClick={() => { void renameFromMenu(s); }}>
+              <Icon name="edit" size={10} />
+            </button>
+            <button className="btn btn-icon btn-xs" title={t('common.delete')} onClick={e => deleteSession(s.id, e)}>
+              <Icon name="trash" size={10} />
+            </button>
+          </div>
+        </div>
+      ),
+    })),
+  ];
+
   const renderHeader = (inPopout: boolean) => (
     <div className="ai-drawer-header">
       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         {!inPopout && !mcpRuntime && (
           <button
+            ref={sessionsButtonRef}
             className="btn btn-icon btn-sm"
             onClick={() => setShowMenu(!showMenu)}
             title={t('aiWorkflow.sessions.openTitle')}
+            aria-haspopup="menu"
+            aria-expanded={showMenu}
           >
             <Icon name="menu" size={16} />
           </button>
@@ -1165,17 +1216,14 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
       {/* Header */}
       {renderHeader(false)}
 
-      {/* Session Menu Dropdown */}
-      {showMenu && (
-        <div className="ai-session-menu" ref={menuRef}>
-          <div className="ai-session-menu-header">
-            <strong>{t('aiWorkflow.sessions.menuTitle')}</strong>
-            <button className="btn btn-primary btn-sm" onClick={createNewSession}>
-              <Icon name="plus" size={12} /> {t('aiWorkflow.sessions.newSession')}
-            </button>
-          </div>
-          <div className="ai-session-list">{sessionItems}</div>
-        </div>
+      {showMenu && !presentationHidden && (
+        <Menu
+          items={sessionMenuItems}
+          anchorRef={sessionsButtonRef}
+          label={t('aiWorkflow.sessions.menuTitle')}
+          className="ai-session-menu"
+          onClose={() => setShowMenu(false)}
+        />
       )}
 
       {/* Body */}

@@ -3119,21 +3119,31 @@ kbd {
 }
 
 /* AI Session Menu */
-.ai-session-menu {
-  position: absolute;
-  top: 48px;
-  left: 8px;
+/* The drawer's session menu (a ui/Menu): wider than a menu of commands, and it scrolls. */
+.bio-context-menu.ai-session-menu {
   width: 280px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.12);
-  z-index: 200;
-  display: flex;
-  flex-direction: column;
   max-height: 400px;
-  overflow: hidden;
+  overflow-y: auto;
 }
+.ai-session-menu .ai-session-item { padding: 0 6px 0 0; }
+.ai-session-menu .ai-session-item:focus-within .ai-session-actions { opacity: 1; }
+/* A session's row in that menu is a button, so the arrow keys reach it. */
+.ai-session-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 4px 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ai-session-open:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .ai-session-menu-header {
   display: flex;
   align-items: center;
