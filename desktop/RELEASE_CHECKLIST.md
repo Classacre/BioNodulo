@@ -35,6 +35,18 @@ draft is promoted, and on macOS and Linux where a check says so.
     `BioNodulo`. Reinstall, uninstall with it ticked: the distribution is gone.
 11. The installer's "already installed" page, run over an older version, says
     to choose "Do not uninstall" to keep local workflow results.
+12. With the editor open, end the backend's `python.exe` in Task Manager: within
+    a few seconds the window shows "BioNodulo's backend stopped" and Retry
+    opens the editor again on the same address, with its drafts.
+13. Start a program on port 8188 (for example `python -m http.server 8188`),
+    then start the app twice: both starts use the same other port, and
+    `shell.log` warns once that the port changed. `backend.json` in the app
+    data folder names that port while the app runs and is gone after it quits.
+14. With the editor open, end `BioNodulo.exe` in Task Manager: no `python.exe`
+    of the backend is left (natively). With local execution on, quit normally
+    and check `wsl -d BioNodulo -- pgrep -af main.py` prints nothing.
+15. Maximize the window, quit, start again: the window appears maximized,
+    without a flash of an empty or white window first.
 
 ## First release after 0.1.1-alpha.10
 
