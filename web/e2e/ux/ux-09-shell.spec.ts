@@ -594,7 +594,8 @@ test.describe('focus mode, tabs and small windows', () => {
     await page.setViewportSize(NARROW);
     await openWorkflow(editorHost, page);
     const add = page.locator('.workflow-tabs .wf-tab-add');
-    for (let count = 0; count < 9; count += 1) await add.click();
+    // The template link filled the blank tab the editor started with: ten more make eleven tabs.
+    for (let count = 0; count < 10; count += 1) await add.click();
     await settle(page);
     const strip = page.locator('.workflow-tabs-strip');
     const scrollers = page.locator('.workflow-tabs .wf-tab-scroll');
