@@ -1,5 +1,6 @@
 import { getDefaultStore } from 'jotai';
 import i18n from '../../i18n';
+import { foldStatusIsland } from '../../components/layout/status-island/useIslandMode';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { toast } from '../../state/notifications';
@@ -97,9 +98,10 @@ export const VIEW_COMMANDS: Command[] = [
   {
     // Steps out of the subgraph being edited, one level per press. Bindable,
     // but not a palette row: Escape inside the palette closes the palette.
-    // An open node log sits on top of the canvas without being modal (the
-    // editor's other keys keep working under it), so the same press closes
-    // that log first and leaves the subgraph open.
+    // The status island's full panel and an open node log sit on top of the
+    // canvas without being modal (the editor's other keys keep working under
+    // them), so the same press folds the panel or closes the log first and
+    // leaves the subgraph open.
     id: 'canvas.exitSubgraph',
     titleKey: 'commandPalette.commands.view.exitSubgraph',
     group: COMMAND_GROUPS.View,
@@ -108,6 +110,7 @@ export const VIEW_COMMANDS: Command[] = [
     allowRepeat: false,
     palette: false,
     run: ctx => {
+      if (foldStatusIsland()) return;
       const store = getDefaultStore();
       if (store.get(nodeLogsTargetAtom) !== null) {
         store.set(nodeLogsTargetAtom, null);
