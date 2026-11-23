@@ -2,22 +2,26 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import copy
+import errno
 import functools
 import importlib.util
 import inspect
+import io
 import json
 import logging
 import os
 import re
 import sys
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from bionodulo.ai.research_tools import RESEARCH_TOOLS
-from bionodulo.ai.skills import SKILL_TOOLS
+from bionodulo.ai.skills import SKILL_TOOLS, plain_name_refusal
 from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
 from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
@@ -43,10 +47,18 @@ class ToolContext:
     ):
         self.workflow = _normalize_workflow(workflow or {}, workflow_id)
         self.workflow_id = self.workflow.get("id") or workflow_id
+        # The workflow the request brought is the one the user has applied.
+        # Graph tools change only ``workflow``, a draft the user reviews; what
+        # is run or saved comes from here.
+        self.applied_workflow = copy.deepcopy(self.workflow)
         self.registry = registry
         self.settings = settings
         self.settings_manager = settings_manager
         self.run_queue = run_queue
+
+    def has_unapplied_changes(self) -> bool:
+        """Whether this turn's graph tools drafted something the user has not applied."""
+        return _normalize_workflow(self.workflow, self.workflow_id) != self.applied_workflow
 
     @property
     def executor(self) -> Any:
@@ -205,6 +217,64 @@ def _load_template_file(path: Path) -> dict[str, Any]:
     return _normalize_workflow(data)
 
 
+def _unapplied_draft_refusal() -> dict[str, Any]:
+    return {
+        "error": (
+            "This chat drafted workflow changes the user has not applied. Only the workflow as the user "
+            "applied it is run or saved: ask the user to review and apply the proposed changes, then try again."
+        ),
+        "unapplied_changes": True,
+    }
+
+
+def _discard(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("Could not remove the temporary file %s", path)
+
+
+def _temporary_sibling(target: Path) -> tuple[int, Path]:
+    """A new hidden file beside ``target``, open for writing, that no listing takes for a result."""
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".part")
+    return descriptor, Path(name)
+
+
+def _publish_new_file(temporary: Path, target: Path) -> None:
+    """Give a finished temporary file its final name, never replacing a file.
+
+    Raises FileExistsError when ``target`` exists. A hard link takes the name
+    atomically; where the file system has none, a rename does (on Windows a
+    rename never replaces, elsewhere the name is checked just before).
+    """
+    try:
+        os.link(temporary, target)
+    except FileExistsError:
+        raise
+    except OSError:
+        if os.name != "nt" and os.path.lexists(target):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target)) from None
+        os.rename(temporary, target)
+        return
+    _discard(temporary)
+
+
+def _write_new_text_file(target: Path, text: str) -> None:
+    """Write a file that must not exist yet, through a temporary name in its folder.
+
+    Raises FileExistsError when ``target`` exists. A failed or interrupted
+    write leaves nothing behind, so a partial file never has the final name.
+    """
+    descriptor, temporary = _temporary_sibling(target)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        _publish_new_file(temporary, target)
+    except BaseException:
+        _discard(temporary)
+        raise
+
+
 def _get_workflow_summary(ctx: ToolContext, full: bool | None = False, **kwargs: Any) -> dict[str, Any]:
     """Compact summary of the active workflow, plus its full JSON when ``full``.
 
@@ -261,12 +331,23 @@ def _failing_node(result: dict[str, Any], entry: dict[str, Any]) -> dict[str, An
     return None
 
 
+def _failure_logs(ctx: ToolContext, run_id: str, failing: dict[str, Any] | None) -> dict[str, Any]:
+    """The failing node's own log tail when it has one, else the run's."""
+    if failing and failing.get("id"):
+        logs = _read_run_logs(ctx, run_id, node_id=str(failing["id"]), tail=50)
+        if logs.get("log_tail"):
+            return logs
+    return _read_run_logs(ctx, run_id, tail=50)
+
+
 async def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    """Return diagnostic info from the most recent unsuccessful run.
+    """Return diagnostic info from the most recent unsuccessful run of the open workflow.
 
     History entries carry no node results or logs, so the run record supplies
     the failing node and error and the run's log files supply the tail. Saves
     the assistant from chasing the user for screenshots when something blew up.
+    When the open workflow has no unsuccessful run, the newest one of any
+    workflow is explained and the result says so.
     """
     queue = ctx.run_queue
     if queue is None or not hasattr(queue, "list_history"):
@@ -275,23 +356,31 @@ async def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, An
     # and active runs are newer than any finished one.
     active = queue.list_runs() if hasattr(queue, "list_runs") else []
     runs = [*active, *queue.list_history()]
-    failed = next((entry for entry in runs if entry.get("status") in _UNSUCCESSFUL_RUN_STATUSES), None)
-    if failed is None:
+    unsuccessful = [entry for entry in runs if entry.get("status") in _UNSUCCESSFUL_RUN_STATUSES]
+    if not unsuccessful:
         return {"failed_run": None, "message": "No failed, cancelled or interrupted runs in history."}
+    of_open_workflow = [entry for entry in unsuccessful if entry.get("workflow_id") == ctx.workflow_id]
+    failed = (of_open_workflow or unsuccessful)[0]
     run_id = str(failed.get("run_id"))
     record = queue.get_run(run_id) if hasattr(queue, "get_run") else None
     result = (record or {}).get("result") or {}
-    logs = await asyncio.to_thread(_read_run_logs, ctx, run_id, tail=50)
+    failing = _failing_node(result, failed)
+    logs = await asyncio.to_thread(_failure_logs, ctx, run_id, failing)
     # run_status and run_error, not status and error: the run's failure is
     # this tool's data, not a failure of the tool itself.
     return {
         "run_id": run_id,
+        "workflow_id": failed.get("workflow_id"),
         "workflow_name": failed.get("workflow_name"),
         "run_status": failed.get("status"),
         "run_error": str(result.get("error") or "")[:1000],
-        "failing_node": _failing_node(result, failed),
+        "failing_node": failing,
         "log_tail": logs.get("log_tail", []),
         **({"log_note": logs["error"]} if logs.get("error") else {}),
+        **({} if of_open_workflow else {"note": (
+            "The open workflow has no failed, cancelled or interrupted run. This is the newest one of another "
+            "workflow; say so when you explain it."
+        )}),
     }
 
 
@@ -797,11 +886,16 @@ def _save_as_template(
     tags: list[str] | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Persist the current workflow as a reusable template JSON file."""
+    """Save the applied workflow as a new template JSON file.
+
+    An existing template, shipped or saved earlier, is never replaced: a name
+    that is taken gets the first free numbered id (``rna_seq_pipeline_2``).
+    """
     if not str(name or "").strip():
         return {"error": "Template name must not be empty."}
-    wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
-    template = copy.deepcopy(wf)
+    if ctx.has_unapplied_changes():
+        return _unapplied_draft_refusal()
+    template = copy.deepcopy(ctx.applied_workflow)
     template["name"] = str(name)
     template["description"] = str(description or "")
     template["category"] = str(category or "Custom")
@@ -809,21 +903,39 @@ def _save_as_template(
     # A template carries no workflow id: every load gets a fresh one.
     template.pop("id", None)
 
-    slug = _slugify(name)
+    requested = _slugify(name)
     try:
         TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-        path = TEMPLATES_DIR / f"{slug}.json"
-        path.write_text(json.dumps(template, indent=2, default=str) + "\n", encoding="utf-8")
+        for number in range(1, 1000):
+            slug = requested if number == 1 else f"{requested}_{number}"
+            if number > 1:
+                # The gallery lists templates by name: keep the two apart there too.
+                template["name"] = f"{name} ({number})"
+            path = TEMPLATES_DIR / f"{slug}.json"
+            if os.path.lexists(path):
+                continue
+            try:
+                _write_new_text_file(path, json.dumps(template, indent=2, default=str) + "\n")
+            except FileExistsError:
+                continue
+            break
+        else:
+            return {"error": f"Too many templates are named '{requested}'; choose another name."}
     except OSError as exc:
         return {"error": f"Could not write template: {exc}"}
     return {
         "success": True,
         "template_name": slug,
+        "display_name": template["name"],
         "path": str(path),
         "category": template["category"],
         "node_count": len(template.get("nodes", [])),
         "group_count": len(template.get("groups", [])),
-        "note": "The template is now available to load_template and add_subgraph_instance.",
+        "note": (
+            "The template is now available to load_template and add_subgraph_instance."
+            + ("" if slug == requested else
+               f" A template '{requested}' already existed and was left as it was; this one is '{slug}'.")
+        ),
     }
 
 
@@ -1327,17 +1439,20 @@ async def _run_workflow(
     target_nodes: list[str] | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Queue the current workflow and return its run id at once.
+    """Queue the workflow as the user applied it and return its run id at once.
 
     The run goes through the same queue as a run started from the editor, so
     it shows in the run list, can be stopped there, and keeps running after
     the chat turn ends. Its progress is read with get_run_status and
-    read_run_logs.
+    read_run_logs. A graph drafted in this turn is never run: retrieved text
+    the model read could have put a command in it.
     """
     queue = ctx.run_queue
     if queue is None or not hasattr(queue, "submit"):
         return {"error": "No run queue is available in this context."}
-    workflow = copy.deepcopy(ctx.workflow)
+    if ctx.has_unapplied_changes():
+        return _unapplied_draft_refusal()
+    workflow = copy.deepcopy(ctx.applied_workflow)
     options: dict[str, Any] = {"target_nodes": [str(node) for node in target_nodes]} if target_nodes else {}
     # Validation may import node modules: keep it off the event loop.
     refusal = await asyncio.to_thread(_run_readiness, ctx, workflow, options)
@@ -1400,23 +1515,59 @@ def _read_run_logs(
         line_cap = 100
     line_cap = max(1, min(line_cap, 2000))
 
+    # The tail of the run's logs taken in node order, stdout before stderr:
+    # read from the last file backwards and only as far as the lines asked for,
+    # so a log of many gigabytes or a run of hundreds of nodes costs no more
+    # than the tail itself.
     lines: list[str] = []
+    budget = _LOG_TAIL_BUDGET
     node_dirs = [node_dir] if node_dir else sorted(p for p in run_dir.iterdir() if p.is_dir())
-    for node_dir in node_dirs:
-        if not node_dir.is_dir():
+    for directory in reversed(node_dirs):
+        if not directory.is_dir():
             continue
-        for stream in ("stdout", "stderr"):
-            log_path = node_dir / f"{stream}.log"
+        for stream in ("stderr", "stdout"):
+            if len(lines) >= line_cap or budget <= 0:
+                break
+            log_path = directory / f"{stream}.log"
             if not log_path.is_file():
                 continue
-            try:
-                content = log_path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            for line in content.splitlines():
-                if line.strip():
-                    lines.append(f"[{node_dir.name}/{stream}] {line}")
-    return {"run_id": run_id, "node_id": node_id, "log_tail": lines[-line_cap:]}
+            found, used = _tail_lines(log_path, line_cap - len(lines), budget)
+            budget -= used
+            lines[:0] = [f"[{directory.name}/{stream}] {line}" for line in found]
+    return {"run_id": run_id, "node_id": node_id, "log_tail": lines}
+
+
+#: Bytes read from the end of a run's log files by one read_run_logs call.
+_LOG_TAIL_BUDGET = 256 * 1024
+_LOG_TAIL_BLOCK = 32 * 1024
+
+
+def _tail_lines(path: Path, wanted: int, budget: int) -> tuple[list[str], int]:
+    """The last ``wanted`` non-blank lines of a log file, read backwards from its end.
+
+    Reads at most ``budget`` bytes and returns the lines, oldest first, with
+    the number of bytes read. A line whose start lies beyond the budget is
+    returned with a leading ``…``.
+    """
+    try:
+        with path.open("rb") as handle:
+            end = handle.seek(0, os.SEEK_END)
+            start = end
+            data = b""
+            while start > 0 and end - start < budget:
+                step = min(_LOG_TAIL_BLOCK, budget - (end - start), start)
+                start -= step
+                handle.seek(start)
+                data = handle.read(step) + data
+                # More than wanted: the first line may be cut, the rest are whole.
+                if sum(1 for line in data.decode("utf-8", errors="replace").splitlines() if line.strip()) > wanted:
+                    break
+    except OSError:
+        return [], 0
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if start > 0 and lines and lines[0].strip():
+        lines[0] = "…" + lines[0]
+    return [line for line in lines if line.strip()][-wanted:], end - start
 
 
 async def _retry_run(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, Any]:
@@ -1429,6 +1580,10 @@ async def _retry_run(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, 
     except Exception as exc:
         return {"error": f"Retry failed: {exc}"}
     return {"retried_from": run_id, "run_id": new_run_id}
+
+
+#: Names the custom-node loader imports as a single ``<name>.py`` file.
+_CUSTOM_NODE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,99}")
 
 
 def _custom_node_name_refusal(stem: str, folder: Path) -> str | None:
@@ -1475,36 +1630,47 @@ def _write_custom_node(
             base = Path(project_root) / base
     else:
         base = (Path(project_root) if project_root else REPO_ROOT) / "custom_nodes"
-    base.mkdir(parents=True, exist_ok=True)
-
-    safe_stem = "".join(ch if ch.isalnum() or ch in ("_",) else "_" for ch in Path(name).stem) or "custom_node"
-    refusal = _custom_node_name_refusal(safe_stem, base)
+    # The name is used as given or refused, never rewritten: the user is told
+    # which file holds the node, and the loader skips names starting with '_'.
+    name = str(name)
+    if not _CUSTOM_NODE_NAME_RE.fullmatch(name):
+        return {"error": (
+            f"'{name}' cannot be a custom-node name: use a letter followed by letters, digits or underscores "
+            "(at most 100 characters). The file is named exactly after it."
+        )}
+    refusal = plain_name_refusal(name) or _custom_node_name_refusal(name, base)
     if refusal:
         return {"error": refusal}
-    module_path = base / f"{safe_stem}.py"
-    req_path = base / f"{safe_stem}.requirements.txt"
+    base.mkdir(parents=True, exist_ok=True)
+    module_path = base / f"{name}.py"
+    req_path = base / f"{name}.requirements.txt"
     try:
-        # "x" never replaces a file another write put there in the meantime.
-        with module_path.open("x", encoding="utf-8") as handle:
-            handle.write(code)
-        written = [str(module_path)]
-        if requirements:
-            with req_path.open("x", encoding="utf-8") as handle:
-                handle.write("\n".join(str(r) for r in requirements) + "\n")
-            written.append(str(req_path))
+        _write_new_text_file(module_path, code)
     except FileExistsError:
-        return {"error": f"A custom node named '{safe_stem}' already exists; choose another name."}
+        return {"error": f"A custom node named '{name}' already exists; choose another name."}
     except OSError as exc:
         return {"error": f"Could not write custom node: {exc}"}
+    written = [str(module_path)]
+    if requirements:
+        try:
+            _write_new_text_file(req_path, "\n".join(str(r) for r in requirements) + "\n")
+        except OSError as exc:
+            # A module without the requirements it was written with would fail
+            # later and less clearly: take it back.
+            _discard(module_path)
+            if isinstance(exc, FileExistsError):
+                return {"error": f"A custom node named '{name}' already exists; choose another name."}
+            return {"error": f"Could not write custom node: {exc}"}
+        written.append(str(req_path))
     return {
         "success": True,
         "written": written,
-        "note": "Restart BioNodulo to register the new node.",
+        "note": f"Wrote {module_path.name}. Restart BioNodulo to register the node it defines.",
     }
 
 
 def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16000, **kwargs: Any) -> dict[str, Any]:
-    """Read a UTF-8 text file from inside the workspace (bounded, traversal-safe)."""
+    """Read the head of a UTF-8 text file inside the workspace (bounded, traversal-safe)."""
     root = _workspace_root(ctx).resolve()
     try:
         target = (root / path).resolve()
@@ -1521,13 +1687,19 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
         cap = max(256, min(int(max_bytes) if max_bytes is not None else 16000, 200_000))
     except (TypeError, ValueError):
         cap = 16000
+    # Only the head that is returned is read: data files run to gigabytes.
     try:
-        data = target.read_text(encoding="utf-8", errors="replace")
+        with target.open("rb") as handle:
+            raw = handle.read(cap)
+            whole = os.fstat(handle.fileno()).st_size <= len(raw)
     except OSError as exc:
         return {"error": f"Could not read file: {exc}"}
+    # Line endings read as in text mode; a character cut in two by the limit is
+    # left out rather than garbled.
+    decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")(errors="replace"), translate=True)
+    data = decoder.decode(raw, final=whole)
     data = _redact_structured_text(data, target.suffix.lower())
-    truncated = len(data) > cap
-    return {"path": path, "content": data[:cap], "truncated": truncated}
+    return {"path": path, "content": data[:cap], "truncated": not whole or len(data) > cap}
 
 
 def _redact_structured_text(text: str, suffix: str) -> str:
@@ -1664,7 +1836,10 @@ def _redact_secret_line(body: str) -> tuple[str, bool]:
             continue
         rest = body[position:]
         if not rest.strip():
-            continue
+            # The value sits on the more-indented lines below (a YAML plain
+            # scalar or mapping); a head cut off a larger file often lands here.
+            parts.append(rest)
+            return "".join(parts), True
         parts.append(rest if _BLOCK_SCALAR_RE.fullmatch(rest) else REDACTED)
         return "".join(parts), bool(_BLOCK_SCALAR_RE.fullmatch(rest))
     parts.append(body[position:])
@@ -1704,6 +1879,11 @@ async def _download_dataset(
     (e.g. SRR/ERR/DRR...), which is resolved to its FASTQ FTP links via the ENA
     portal. Returns the local path(s). Used by the paper-reproduction dataset
     sub-agent. Network egress is restricted to public hosts.
+
+    An existing file is never replaced: the call is refused before anything is
+    fetched. Each file streams into a hidden temporary file that gets its name
+    only once complete, so a download cut short (an error, the size limit, the
+    tool time limit) leaves nothing behind.
     """
     import httpx
 
@@ -1717,7 +1897,20 @@ async def _download_dataset(
     # One budget for the whole call: an accession can list several files.
     used = 0
 
-    async def _download_url(url: str, name: str | None = None) -> dict[str, Any]:
+    def _target(url: str, name: str | None) -> Path:
+        name = name or _url_file_name(url)
+        return data_dir / "".join(ch if ch.isalnum() or ch in ("_", "-", ".") else "_" for ch in name)
+
+    def _taken(targets: list[Path]) -> dict[str, Any] | None:
+        taken = [f"data/{target.name}" for target in targets if os.path.lexists(target)]
+        if not taken:
+            return None
+        return {"error": (
+            f"{', '.join(taken)} already exist{'s' if len(taken) == 1 else ''}; nothing was downloaded. An "
+            "existing file is never replaced: choose another dest_name, or ask the user to remove the file."
+        )}
+
+    async def _download_url(url: str, target: Path) -> dict[str, Any]:
         nonlocal used
         if not url.startswith(("http://", "https://", "ftp://")):
             return {"error": f"Unsupported URL scheme: {url}"}
@@ -1728,10 +1921,8 @@ async def _download_dataset(
             await assert_safe_url_async(fetch_url)  # SSRF guard
         except ValueError as exc:
             return {"error": str(exc)}
-        name = name or _url_file_name(fetch_url)
-        safe_name = "".join(ch if ch.isalnum() or ch in ("_", "-", ".") else "_" for ch in name)
-        target = data_dir / safe_name
         written = 0
+        partial: Path | None = None
         try:
             # event_hooks re-validate every redirect hop against the SSRF guard.
             async with httpx.AsyncClient(
@@ -1741,23 +1932,30 @@ async def _download_dataset(
             ) as client:
                 async with client.stream("GET", fetch_url) as resp:
                     resp.raise_for_status()
-                    with open(target, "wb") as handle:
+                    descriptor, partial = _temporary_sibling(target)
+                    with os.fdopen(descriptor, "wb") as handle:
                         async for chunk in resp.aiter_bytes(1024 * 256):
                             written += len(chunk)
                             if used + written > cap_bytes:
-                                handle.close()
-                                target.unlink(missing_ok=True)
                                 return {"error": f"Downloads exceeded the {max_mb} MB limit of this request."}
                             handle.write(chunk)
+            _publish_new_file(partial, target)
+            partial = None
+        except FileExistsError:
+            return {"error": f"data/{target.name} appeared while downloading and was left as it was."}
         except Exception as exc:
             return {"error": f"Download failed for {url}: {exc}"}
         finally:
             used += written
+            # Also on cancellation: the tool time limit cancels a long download.
+            if partial is not None:
+                _discard(partial)
         return {"path": str(target), "bytes": written}
 
     accession = source.strip()
     if accession.startswith(("http://", "https://", "ftp://")):
-        result = await _download_url(accession, dest_name)
+        target = _target(accession, dest_name)
+        result = _taken([target]) or await _download_url(accession, target)
         if "error" in result:
             return {"source": source, **result}
         return {"source": source, "downloaded": [result]}
@@ -1782,13 +1980,15 @@ async def _download_dataset(
                 ftp_links.extend(part for part in cols[-1].split(";") if part)
         if not ftp_links:
             return {"error": f"No FASTQ files found for accession {accession}", "source": source}
-        downloaded = []
-        for index, link in enumerate(ftp_links, start=1):
-            # ENA lists links without a scheme ("ftp.sra.ebi.ac.uk/..."): only a
-            # real scheme counts, not a host name that starts with "ftp".
-            url = link if link.startswith(("http://", "https://", "ftp://")) else f"https://{link}"
-            res = await _download_url(url, _numbered_file_name(dest_name, url, index, len(ftp_links)))
-            downloaded.append(res)
+        # ENA lists links without a scheme ("ftp.sra.ebi.ac.uk/..."): only a
+        # real scheme counts, not a host name that starts with "ftp".
+        urls = [link if link.startswith(("http://", "https://", "ftp://")) else f"https://{link}" for link in ftp_links]
+        targets = [_target(url, _numbered_file_name(dest_name, url, index, len(urls)))
+                   for index, url in enumerate(urls, start=1)]
+        refusal = _taken(targets)
+        if refusal:
+            return {"source": source, **refusal}
+        downloaded = [await _download_url(url, target) for url, target in zip(urls, targets)]
         return {"source": source, "accession": accession, "downloaded": downloaded}
 
     return {
@@ -1843,7 +2043,7 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "run_workflow",
-        "Validate the current workflow and put it in the run queue, like the Run button. Returns the run id at once; the run keeps going after your reply. Follow it with get_run_status and read_run_logs.",
+        "Validate the workflow as the user has applied it and put it in the run queue, like the Run button. Refused while this chat has drafted changes the user has not applied: ask the user to review and apply them first. Returns the run id at once; the run keeps going after your reply. Follow it with get_run_status and read_run_logs.",
         [
             ToolParameter("force", "boolean", "Ignore the cache and re-run every node", required=False, default=False),
             ToolParameter("target_nodes", "array", "Only run up to these node IDs (and their upstreams)", required=False, default=None),
@@ -1874,9 +2074,9 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "write_custom_node",
-        "Write a new Python custom-node module into the custom_nodes directory so a tool not covered by the built-in nodes can be used; it loads at the next start. Provide the full module source and any conda/pip requirements. The name must be new and must not be an importable Python module.",
+        "Write a new Python custom-node module into the custom_nodes directory so a tool not covered by the built-in nodes can be used; it loads at the next start. Provide the full module source and any conda/pip requirements. The name must be new, must not be an importable Python module, and is used exactly as the file name.",
         [
-            ToolParameter("name", "string", "Module/file name (without extension)"),
+            ToolParameter("name", "string", "Module/file name without extension: a letter, then letters, digits or underscores"),
             ToolParameter("code", "string", "Full Python source for the custom node module"),
             ToolParameter("requirements", "array", "conda/pip packages the node needs", required=False, default=None),
         ],
@@ -1885,7 +2085,7 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "read_workspace_file",
-        "Read a UTF-8 text file from inside the workspace (bounded, path-traversal safe). Use to inspect input data or a run's output files.",
+        "Read the start of a UTF-8 text file from inside the workspace (at most max_bytes are read; path-traversal safe). Use to inspect input data or a run's output files.",
         [
             ToolParameter("path", "string", "Path relative to the workspace root"),
             ToolParameter("max_bytes", "integer", "Maximum bytes to return", required=False, default=16000),
@@ -1894,7 +2094,7 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "download_dataset",
-        "Download a dataset into the workspace data directory from a direct URL or an ENA/SRA run accession (SRR/ERR/DRR...). Use to fetch a paper's referenced sequencing data.",
+        "Download a dataset into the workspace data directory from a direct URL or an ENA/SRA run accession (SRR/ERR/DRR...). Use to fetch a paper's referenced sequencing data. An existing file is never replaced (the call is refused). A download must finish within the tool time limit; one cut short leaves no file behind.",
         [
             ToolParameter("source", "string", "A download URL or an ENA/SRA run accession"),
             ToolParameter("dest_name", "string", "Optional local filename; with several files, a prefix numbered _1, _2, ...", required=False, default=None),
@@ -1965,7 +2165,7 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "save_as_template",
-        "Persist the current workflow (including its groups and outputs) as a reusable JSON template in the templates directory. The saved template is immediately available to load_template and add_subgraph_instance.",
+        "Save the workflow as the user has applied it (including its groups and outputs) as a new reusable JSON template in the templates directory. Refused while this chat has drafted changes the user has not applied. An existing template is never replaced: a name already taken gets a numbered id. The saved template is immediately available to load_template and add_subgraph_instance.",
         [
             ToolParameter("name", "string", "Template name"),
             ToolParameter("description", "string", "What the template does"),
@@ -2101,7 +2301,9 @@ async def aexecute_tool(name: str, arguments: dict[str, Any], ctx: ToolContext) 
 
     A synchronous tool may block (file reads, imports, subprocesses); in a
     thread it cannot stall other requests, and the caller's timeout can stop
-    waiting for it. Tools run one at a time, so the shared context is safe.
+    waiting for it. The thread works on its own copy of the draft, which
+    becomes the turn's draft only here, once the thread has answered: a call
+    the caller stopped waiting for changes nothing when it finishes later.
     """
     tool = get_tool(name)
     if not tool:
@@ -2113,9 +2315,13 @@ async def aexecute_tool(name: str, arguments: dict[str, Any], ctx: ToolContext) 
         if inspect.iscoroutinefunction(tool.execute):
             result = await tool.execute(ctx, **arguments)
         else:
-            result = await asyncio.to_thread(tool.execute, ctx, **arguments)
+            worker = copy.copy(ctx)
+            worker.workflow = copy.deepcopy(ctx.workflow)
+            result = await asyncio.to_thread(tool.execute, worker, **arguments)
             if inspect.isawaitable(result):
                 result = await result
+            if tool.mutates and not (isinstance(result, dict) and result.get("error")):
+                ctx.workflow = worker.workflow
         if isinstance(result, dict) and result.get("error"):
             return {"status": "error", "error": result["error"], "result": result}
         return {"status": "ok", "result": result, "mutates": tool.mutates}
