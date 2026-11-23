@@ -4,7 +4,14 @@
   "version": "0.1.1-alpha.10",
   "identifier": "com.bionodulo.desktop",
   "build": {
-    "frontendDist": "../frontend"
+    "frontendDist": [
+      "../frontend/error.html",
+      "../frontend/error.js",
+      "../frontend/first-run.html",
+      "../frontend/first-run.js",
+      "../frontend/loading.html",
+      "../frontend/loading.js"
+    ]
   },
   "app": {
     "withGlobalTauri": true,
@@ -40,7 +47,13 @@
     "windows": {
       "nsis": {
         "installMode": "perMachine",
-        "installerHooks": "./windows/hooks.nsh"
+        "installerHooks": "./windows/hooks.nsh",
+        "languages": [
+          "English"
+        ],
+        "customLanguageFiles": {
+          "English": "./windows/English.nsh"
+        }
       }
     }
   },

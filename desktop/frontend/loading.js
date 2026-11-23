@@ -65,7 +65,10 @@ function renderState(state) {
 
 // ---- log area ----
 const logEl = $("log");
-let shownSeq = 0;
+// Sequence number of the last line the backfill showed. Live lines can arrive
+// out of order (stdout and stderr are read by two tasks), so only this
+// watermark decides what was already shown: each line is emitted once.
+let backfillSeq = 0;
 
 function appendLog(text) {
   if (!text) return;
@@ -75,8 +78,7 @@ function appendLog(text) {
 }
 
 function appendBackendLine(entry) {
-  if (!entry || typeof entry.seq !== "number" || entry.seq <= shownSeq) return;
-  shownSeq = entry.seq;
+  if (!entry || typeof entry.seq !== "number" || entry.seq <= backfillSeq) return;
   appendLog(entry.line);
 }
 
@@ -115,7 +117,7 @@ subscribed
   .then(([state, logs]) => {
     if (logs && Array.isArray(logs.lines)) {
       for (const line of logs.lines) appendLog(line);
-      shownSeq = typeof logs.seq === "number" ? logs.seq : shownSeq;
+      if (typeof logs.seq === "number") backfillSeq = logs.seq;
     }
     renderState(state);
   })
