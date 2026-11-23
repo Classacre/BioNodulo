@@ -13,13 +13,15 @@ import asyncio
 import hashlib
 import json
 import logging
+import shlex
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from bionodulo.core.credentials import redact_error_text
+from bionodulo.core.credentials import redact_argument_list, redact_error_text
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
@@ -29,7 +31,7 @@ from bionodulo.execution.subprocess_runner import (
     display_command,
     run_subprocess,
 )
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, _shown_shell_command
 
 PASSWORD = "hunter2"
 USER = f"alice:{PASSWORD}"
@@ -318,53 +320,369 @@ async def test_an_argument_holding_an_ampersand_or_semicolon_does_not_end_the_co
     assert PASSWORD not in str(raised.value)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("user", ["alice:hunt'er2", "alice:'quoted1'"])
-async def test_a_password_holding_an_apostrophe_in_an_argument_list_is_masked_whole(
-    tmp_path: Path, user: str
-) -> None:
-    # Shell quoting writes an apostrophe as '"'"', which would end a
-    # single-quoted password early; such an argument is shown in double quotes.
+async def _starting_event_and_error(tmp_path: Path, arguments: list[str]) -> tuple[str, str]:
+    """Run a failing command that is given *arguments*; what its Starting event and its error say."""
     messages: list[str] = []
-    command = [sys.executable, "-c", "import sys; sys.exit(2)", "curl", "-u", user, URL]
-
     with pytest.raises(CommandExecutionError) as raised:
         await run_subprocess(
-            command,
+            [sys.executable, "-c", "import sys; sys.exit(2)", *arguments],
             stdout_path=tmp_path / "out.log",
             stderr_path=tmp_path / "err.log",
             emit=lambda _name, data: messages.append(data["message"]),
         )
+    return next(message for message in messages if message.startswith("[subprocess] Starting:")), str(raised.value)
 
-    starting = next(message for message in messages if message.startswith("[subprocess] Starting:"))
-    for shown in (starting, str(raised.value)):
-        assert '-u "alice:***"' in shown
-        for part in ("hunt", "er2", "quoted1"):
-            assert part not in shown
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("arguments", "shown"),
+    [
+        (["curl", "-u", "alice:hunt'er2", URL], "curl -u alice:*** "),
+        (["curl", "-u", "alice:'quoted1'", URL], "curl -u alice:*** "),
+        # The value attached to its option, in one argument.
+        (["curl", "--user=alice:hunt'er2", URL], "curl --user=alice:*** "),
+        (["curl", "-ualice:hunt'er2", URL], "curl -ualice:*** "),
+        (["mysql", "--password=p'w1secret", "db"], "mysql --password=*** db"),
+        (["sshpass", "-pa'b1quoted1", "ssh", "h"], "sshpass -p*** ssh h"),
+    ],
+)
+async def test_a_password_holding_an_apostrophe_in_an_argument_list_is_masked_whole(
+    tmp_path: Path, arguments: list[str], shown: str
+) -> None:
+    # The arguments are masked before they are quoted: quoted first, the
+    # apostrophe reads '"'"' and hides where the password ends.
+    for text in await _starting_event_and_error(tmp_path, arguments):
+        assert shown in text
+        for part in ("hunt", "er2", "quoted1", "w1secret"):
+            assert part not in text
 
 
 @pytest.mark.parametrize(
     ("argv", "shown"),
     [
-        (["curl", "-u", "alice:hunt'er2", URL], f'curl -u "alice:hunt\'er2" {URL}'),
+        (["curl", "-u", "alice:hunt'er2", URL], f"curl -u alice:*** {URL}"),
+        (["curl", "--user=alice:hunt'er2", URL], f"curl --user=alice:*** {URL}"),
+        (["curl", "-ualice:hunt'er2"], "curl -ualice:***"),
+        (["curl", "-sSualice:x'y"], "curl -sSualice:***"),
+        (["curl", "-U", "bob:it's", "--proxy-user=bob:it's", URL], f"curl -U bob:*** --proxy-user=bob:*** {URL}"),
         (["curl", "https://x.org/api?db=n&id=1"], "curl 'https://x.org/api?db=n&id=1'"),
+        (["curl", "https://alice:p'w \"1@x.org/api?db=n"], "curl 'https://***@x.org/api?db=n'"),
+        (["curl", "-H", "X-Api-Key: ab'c d", URL], f"curl -H 'X-Api-Key: ***' {URL}"),
         (["echo", "can't", "&&", "true"], "echo \"can't\" '&&' true"),
         (["printf", r"""it's "$HOME" `id` \n"""], r"""printf "it's \"\$HOME\" \`id\` \\n""" + '"'),
-        (["sshpass", "-p", "a'b1", "ssh", "h"], 'sshpass -p "a\'b1" ssh h'),
+        (["sshpass", "-p", "a'b1", "ssh", "h"], "sshpass -p *** ssh h"),
+        (["sshpass", "-pa'b1", "ssh", "-p", "2222", "h"], "sshpass -p*** ssh -p 2222 h"),
+        (["mysql", "--password=p'w1secret"], "mysql --password=***"),
+        (["mysql", "--password", "two words"], "mysql --password ***"),
+        (["tool", "--token=t'ok3n9", "--db-password", "p'w"], "tool --token=*** --db-password ***"),
+        (["env", "PGPASSWORD=p'w 1", "psql", "-h", "db"], "env PGPASSWORD=*** psql -h db"),
+        (["bash", "-c", "PGPASSWORD='p w' psql -h db | gzip"], "bash -c \"PGPASSWORD='***' psql -h db | gzip\""),
+        # An argument that begins with a secret's name is its value to the end.
+        (["ssh", "host", "PGPASSWORD=p w psql -h db"], "ssh host PGPASSWORD=***"),
+        (["docker", "run", "-ePGPASSWORD=p'w", "--env=API_TOKEN=t k", "img"], "docker run -ePGPASSWORD=*** --env=API_TOKEN=*** img"),
+        (["env", "DATABASE_URL=postgres://u:p'w@db/app", "run"], "env DATABASE_URL=postgres://***@db/app run"),
+        # A list of NAME=value pairs in one argument: a value ends at the list's separator.
+        (["curl", "--data", "user=al&password=p'w 1&x=2"], "curl --data 'user=al&password=***&x=2'"),
+        (["sqlcmd", "-S", "Server=db;Uid=sa;Pwd=p'w 1;Encrypt=yes;"], "sqlcmd -S 'Server=db;Uid=sa;Pwd=***;Encrypt=yes;'"),
+        (["psql", "host=db password=p'w dbname=g"], "psql 'host=db password=*** dbname=g'"),
+        (["sshpass", "-vp", "a b", "ssh", "h"], "sshpass -vp *** ssh h"),
+        # An argument that names the program is read like any other.
+        (["curl", "https://alice:p'w@curl.se/x", "-u", "bob:q r"], "curl https://***@curl.se/x -u bob:***"),
+        (["env", "PGPASSWORD=curl 'x", "/usr/bin/sshpass", "-p", "a b", "ssh", "h"], "env PGPASSWORD=*** /usr/bin/sshpass -p *** ssh h"),
+        (["tool", "--password", "-x9 Kq", "--token", "--verbose"], "tool --password *** --token --verbose"),
+        (["tool", "--json", '{"password": "ab\\"c d", "n": 1}'], """tool --json '{"password": "***", "n": 1}'"""),
         (["x", ""], "x ''"),
     ],
 )
 def test_an_argument_list_is_shown_as_one_shell_command_line(argv: list[str], shown: str) -> None:
     assert display_command(argv) == shown
+    assert len(shlex.split(shown)) == len(argv)
 
 
 def test_the_command_shown_for_an_argument_list_has_no_password_holding_a_quote() -> None:
-    for argv in (
-        ["curl", "-u", "alice:hunt'er2", URL],
-        ["curl", "--user", "bob:it's\"q9", URL],
-        ["curl", "-u", "al\"ice:p'w$x`y9", URL],
-        ["sshpass", "-p", "a'b1", "ssh", "h"],
+    for argv, password in (
+        (["curl", "-u", "alice:hunt'er2", URL], "hunt'er2"),
+        (["curl", "--user", "bob:it's\"q9", URL], "it's\"q9"),
+        (["curl", "-u", "al\"ice:p'w$x`y9", URL], "p'w$x`y9"),
+        (["sshpass", "-p", "a'b1", "ssh", "h"], "a'b1"),
+        (["sshpass", "-pa'b1", "ssh", "h"], "a'b1"),
     ):
         masked = redact_error_text(display_command(argv))
-        assert argv[2].split(":")[-1] not in masked
+        assert password not in masked
         assert "***" in masked
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["samtools", "view", "-u", "-b", "in.bam", "chr1:100-200"],
+        ["bwa", "mem", "-p", "ref.fa", "reads.fq"],
+        ["ssh", "-p", "22", "host"],
+        ["sshpass", "-f", "/run/secrets/pw", "ssh", "-p", "22", "host"],
+        ["sshpass", "-e", "rsync", "-a", "-p", "src", "host:dst"],
+        ["sudo", "-u", "postgres:postgres", "ls"],
+        ["docker", "run", "--user", "1000:1000", "img"],
+        ["curl", "-u", "admin", "-A", "Mozilla/5.0", "--user-agent=probe:1", "https://h:8443/x"],
+        ["curl", "https://eutils.ncbi.nlm.nih.gov/efetch.fcgi?db=nuccore&id=NM_000546.6", "-o", "file://C:/out/@a"],
+        ["tool", "--no-password", "--verbose", "--token-file", "/data/token.txt", "--use-token", "true"],
+        ["env", "PWD=/home/user/work", "OLDPWD=/home", "USE_TOKEN=no", "ls", "/etc/passwd"],
+        ["echo", "token: ATG at line 3", "pwd: /home/user"],
+    ],
+)
+def test_ordinary_arguments_are_shown_as_they_are(argv: list[str]) -> None:
+    assert redact_argument_list(argv) == argv
+    assert redact_error_text(display_command(argv)) == shlex.join(argv)
+
+
+# Each form in which a secret is handed to a program, as the argument list
+# that holds it.
+ARGUMENT_FORMS: dict[str, Any] = {
+    "curl -u": lambda secret: ["curl", "-u", f"alice:{secret}", URL],
+    "curl --user": lambda secret: ["curl", "-sS", "--user", f"alice:{secret}", URL],
+    "curl --user=": lambda secret: ["curl", f"--user=alice:{secret}", URL],
+    "curl -u attached": lambda secret: ["/usr/bin/curl", f"-ualice:{secret}", URL],
+    "curl -sSu attached": lambda secret: ["curl", f"-sSualice:{secret}", URL],
+    "curl -U": lambda secret: ["curl", "-x", "http://proxy:3128", "-U", f"alice:{secret}", URL],
+    "curl --proxy-user=": lambda secret: ["curl", f"--proxy-user=alice:{secret}", URL],
+    "sshpass -p": lambda secret: ["sshpass", "-v", "-p", secret, "ssh", "-p", "2222", "host"],
+    "sshpass -p attached": lambda secret: ["sshpass", f"-p{secret}", "ssh", "host"],
+    "--password": lambda secret: ["mysql", "--user", "admin", "--password", secret, "db"],
+    "--password=": lambda secret: ["mysql", f"--password={secret}", "db"],
+    "--db-password": lambda secret: ["tool", "--db-password", secret, "--threads", "4"],
+    "--token=": lambda secret: ["tool", f"--token={secret}"],
+    "--api-key": lambda secret: ["tool", "--api-key", secret],
+    "-pwd": lambda secret: ["tool", "-pwd", secret],
+    "PGPASSWORD=": lambda secret: ["env", f"PGPASSWORD={secret}", "psql", "-h", "db"],
+    "DB_PASSWORD=": lambda secret: ["env", f"DB_PASSWORD={secret}", "tool"],
+    "header": lambda secret: ["curl", "-H", f"X-Api-Key: {secret}", URL],
+    "URL": lambda secret: ["curl", f"https://alice:{secret}@x.org/data.tsv"],
+    "URL after =": lambda secret: ["pip", "install", f"--index-url=https://alice:{secret}@pypi.example.org/simple"],
+    "bash -c curl": lambda secret: ["bash", "-c", f"curl -sS -u {shlex.quote('alice:' + secret)} {URL} | gzip"],
+    "bash -c --password=": lambda secret: ["bash", "-c", f"mysql --password={shlex.quote(secret)} db < dump.sql"],
+    "bash -c PGPASSWORD=": lambda secret: ["bash", "-c", f"PGPASSWORD={shlex.quote(secret)} psql -h db"],
+    "bash -c sshpass": lambda secret: ["bash", "-c", f"sshpass -p {shlex.quote(secret)} ssh host ls"],
+}
+# A secret for each character that quoting or a rule could stumble over.
+SECRET_CHARACTERS = {
+    "apostrophe": "'",
+    "double quote": '"',
+    "blank": " ",
+    "tab": "\t",
+    "line break": "\n",
+    "backslash": "\\",
+    "dollar": "$",
+    "backtick": "`",
+    "semicolon": ";",
+    "ampersand": "&",
+    "bar": "|",
+    "equals": "=",
+    "colon": ":",
+    "at": "@",
+    "hash": "#",
+    "letter": "ñ",
+    "plain": "",
+}
+# Known limit: the text rules read a script (the argument of bash -c) line by
+# line, so a secret that holds a line break is shown from that break on.
+NOT_MASKED = {(form, "line break") for form in ARGUMENT_FORMS if form.startswith("bash -c")}
+SECRET_MATRIX = [
+    pytest.param(form, f"Zq7x{character}Kv9w", id=f"{form} / {name}")
+    for form in ARGUMENT_FORMS
+    for name, character in SECRET_CHARACTERS.items()
+    if (form, name) not in NOT_MASKED
+]
+
+
+def _pieces(secret: str) -> list[str]:
+    """Every three characters of *secret* that stand side by side."""
+    return [secret[start : start + 3] for start in range(len(secret) - 2)]
+
+
+@pytest.mark.parametrize(("form", "secret"), SECRET_MATRIX)
+def test_no_form_of_argument_shows_a_piece_of_its_secret(form: str, secret: str) -> None:
+    argv = ARGUMENT_FORMS[form](secret)
+
+    shown = display_command(argv)
+
+    assert [piece for piece in _pieces(secret) if piece in shown] == []
+    assert "***" in shown
+    assert len(shlex.split(shown)) == len(argv)
+    assert redact_error_text(shown) == shown
+
+
+@pytest.mark.parametrize("form", ARGUMENT_FORMS)
+@pytest.mark.parametrize("secret", ["'Zq7xKv9w", "Zq7xKv9w'", '"Zq7xKv9w', "Zq7xKv9w\\", " Zq7xKv9w", "-Zq7x Kv9w"])
+def test_a_secret_that_begins_or_ends_with_a_quote_is_masked_whole(form: str, secret: str) -> None:
+    shown = display_command(ARGUMENT_FORMS[form](secret))
+
+    assert [piece for piece in _pieces(secret) if piece in shown] == []
+
+
+def test_what_the_text_rules_find_inside_one_argument_is_masked_in_it() -> None:
+    token = "ghp_" + "Zx9Qw7Er5Ty3Ui1Op0As2Df4Gh6Jk8"
+    unfinished_key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow"
+    argv = ["tool", token, "-H", "Authorization: Bearer abcdef0123456789", unfinished_key, "c d"]
+
+    assert redact_argument_list(argv) == ["tool", "***", "-H", "Authorization: ***", "***", "c d"]
+    # The key ends with its own argument: read in the joined line, it would
+    # run on to the end of the command.
+    assert display_command(argv) == "tool *** -H 'Authorization: ***' *** 'c d'"
+    # A caller that reads the arguments with the text rules itself gets them
+    # with only the rules that need to know where an argument ends.
+    assert redact_argument_list(["curl", "-u", "al:p w", token], text_rules=False) == ["curl", "-u", "al:***", token]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("form", "character"),
+    [
+        ("curl --user=", "'"),
+        ("curl -sSu attached", "'"),
+        ("curl -U", '"'),
+        ("sshpass -p attached", "'"),
+        ("--password", "`"),
+        ("--password=", "'"),
+        ("PGPASSWORD=", " "),
+        ("header", "\n"),
+        ("URL", '"'),
+        ("URL after =", "#"),
+        ("bash -c curl", "'"),
+        ("bash -c PGPASSWORD=", "&"),
+    ],
+)
+async def test_the_real_runner_shows_no_piece_of_a_secret(tmp_path: Path, form: str, character: str) -> None:
+    secret = f"Zq7x{character}Kv9w"
+
+    for text in await _starting_event_and_error(tmp_path, ARGUMENT_FORMS[form](secret)):
+        assert [piece for piece in _pieces(secret) if piece in text] == []
+        assert "***" in text
+
+
+LONG_ARGUMENT_LISTS = {
+    "20,000 file names": ["cat", *(f"s{number:05d}.fq" for number in range(20_000))],
+    "20,000 arguments with secrets": ["curl", *["-u", "al:hunter2", "--password=x1", "PGPASSWORD=p1"] * 5_000],
+    "20,000 secret options": ["tool", *["--password"] * 20_000],
+    "20,000 quoted arguments": ["echo", *['it\'s "b"'] * 20_000],
+    "one 200 KB argument": ["echo", "a" * 200_000],
+    "one 200 KB password": ["curl", "-u", "alice:" + "x'y " * 50_000],
+    "one 200 KB attached password": ["tool", "--password=" + "p'w " * 50_000],
+    "one 200 KB URL": ["curl", "https://alice:" + "p/w#" * 50_000 + "@host/x"],
+    "one 200 KB dotted name": ["tool", "a.b-c_d." * 25_000],
+    "one 200 KB option": ["tool", "--" + "a-" * 100_000],
+    "one 200 KB list of pairs": ["tool", "a=b&" * 50_000],
+    "one 200 KB script": ["bash", "-c", "curl -u 'a:b'\"'\"'c' https://x; " * 6_000],
+    "one 200 KB argument of quotes": ["echo", "'\"" * 100_000],
+}
+
+
+@pytest.mark.parametrize("argv", LONG_ARGUMENT_LISTS.values(), ids=LONG_ARGUMENT_LISTS.keys())
+def test_showing_a_long_argument_list_stays_fast(argv: list[str]) -> None:
+    # The same bound as for 200 KB of text. The processor time of the best of
+    # three runs, so that a busy machine does not fail it.
+    def shown_once() -> float:
+        started = time.process_time()
+        display_command(argv)
+        return time.process_time() - started
+
+    assert min(shown_once() for _ in range(3)) < 0.5
+
+
+def _context(tmp_path: Path, events: list[dict[str, Any]], env_prefix: list[str]) -> ExecutionContext:
+    return ExecutionContext(
+        run_id="run",
+        node_id="fetch",
+        node_type="download",
+        node_dir=tmp_path,
+        workspace_dir=tmp_path,
+        params={},
+        api_secrets={},
+        emit=lambda _name, data: events.append(data),
+        cancel_event=asyncio.Event(),
+        env_prefix=env_prefix,
+    )
+
+
+# Stands in for "pixi run -e qc --": whatever follows it, it fails.
+FAILING_PREFIX = [sys.executable, "-c", "raise SystemExit(2)", "--"]
+
+
+@pytest.mark.asyncio
+async def test_a_shell_command_wrapped_for_an_environment_is_masked_before_it_is_quoted(tmp_path: Path) -> None:
+    # Quoted as the argument of bash -c, -u 'alice:a b' reads
+    # -u '"'"'alice:a b'"'"', where no rule finds the password.
+    events: list[dict[str, Any]] = []
+    secrets = ("Zq7x Kv9w", "Jm4p!Wr8t", "Hb2n'Xc6v")
+    command = f"curl -sS -u 'alice:{secrets[0]}' --password '{secrets[1]}' --token 'Hb2n'\"'\"'Xc6v' https://x.org/a"
+
+    with pytest.raises(CommandExecutionError) as raised:
+        await _context(tmp_path, events, FAILING_PREFIX).run_command(command)
+
+    starting = next(event["message"] for event in events if event["message"].startswith("[subprocess] Starting:"))
+    for text in (starting, str(raised.value)):
+        assert "-- bash -c \"curl -sS -u 'alice:***' --password '***' --token '***' https://x.org/a\"" in text
+        assert [piece for secret in secrets for piece in _pieces(secret) if piece in text] == []
+
+
+@pytest.mark.parametrize(
+    ("tokens", "shown"),
+    [
+        (
+            ["curl", "--user=alice:two words", URL, "|", "gzip", ">", "out file.gz"],
+            f"curl --user=alice:*** {URL} | gzip > 'out file.gz'",
+        ),
+        (["curl", "-ualice:it's", URL, "2>", "err.log", "&&", "sshpass", "-pa b", "ssh", "h"], f"curl -ualice:*** {URL} 2> err.log && sshpass -p*** ssh h"),
+        (["mysql", "--password=a b", "db", "<", "dump.sql"], "mysql --password=*** db < dump.sql"),
+        (["env", "PGPASSWORD=a'b", "psql", ";", "curl", "https://al:p w@x.org/a"], "env PGPASSWORD=*** psql ; curl https://***@x.org/a"),
+        # Each command of the line is read on its own: -u is curl's only in curl's command.
+        (
+            ["curl", "-s", URL, "|", "samtools", "view", "-u", "-", "chr1:100-200"],
+            f"curl -s {URL} | samtools view -u - chr1:100-200",
+        ),
+        (["cat", "<(zcat 'a b.gz')", "|", "sort", "-u", "-t:"], "cat <(zcat 'a b.gz') | sort -u -t:"),
+    ],
+)
+def test_the_command_line_shown_for_a_shell_node_is_masked_before_it_is_joined(tokens: list[str], shown: str) -> None:
+    assert _shown_shell_command(tokens) == shown
+    assert redact_error_text(shown) == shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("env_prefix", [[], FAILING_PREFIX], ids=["no environment", "inside an environment"])
+async def test_a_shell_node_shows_no_piece_of_a_secret_that_its_joined_command_line_quotes(
+    tmp_path: Path, env_prefix: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    # The node gives a list; the engine joins it to a shell command line, in
+    # which "--user=alice:Zq7x Kv9w" reads '--user=alice:Zq7x Kv9w'.
+    secrets = ("Zq7x Kv9w", "Jm4p'Wr8t", "Hb2n\"Xc6v", "Gd5s Lf1y")
+
+    class Fetch(CommandNode):
+        NODE_ID = "masked_shell_fetch"
+        SHELL = True
+        RETURN_TYPES = ("FILE",)
+        RETURN_NAMES = ("table",)
+
+        @classmethod
+        def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+            return [
+                sys.executable,
+                "-c",
+                "raise SystemExit(2)",
+                "curl",
+                f"--user=alice:{secrets[0]}",
+                f"-Ubob:{secrets[1]}",
+                f"--password={secrets[2]}",
+                f"https://carol:{secrets[3]}@x.org/a",
+                "2>",
+                "err.log",
+            ]
+
+    events: list[dict[str, Any]] = []
+    caplog.set_level(logging.INFO, logger="bionodulo.nodes.command_node")
+
+    with pytest.raises(CommandExecutionError) as raised:
+        await Fetch().run(context=_context(tmp_path, events, env_prefix), output_dir=tmp_path)
+
+    starting = next(event["message"] for event in events if event["message"].startswith("[subprocess] Starting:"))
+    for text in (starting, str(raised.value), caplog.text):
+        assert "curl --user=alice:*** -Ubob:*** --password=*** https://***@x.org/a 2> err.log" in text
+        assert [piece for secret in secrets for piece in _pieces(secret) if piece in text] == []

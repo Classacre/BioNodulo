@@ -37,6 +37,31 @@ BOTH = pytest.mark.parametrize("mask", [redact_error_text, redact_secret_text], 
         ("mysql --user admin --password hunter2 -h db", "mysql --user admin --password *** -h db"),
         ("mysql --password=hunter2", "mysql --password=***"),
         ("vsearch --db-password 'two words' --threads 4", "vsearch --db-password '***' --threads 4"),
+        # An apostrophe inside single quotes ('"'"' or '\''), in a quoted value
+        # and in an option quoted together with its value.
+        ("mysql --password 'hunter2'\"'\"'s' db", "mysql --password '***' db"),
+        ("mysql --password=''\"'\"'hunter2' db", "mysql --password='***' db"),
+        ("mysql --password='hunter2'\\''s two' db", "mysql --password='***' db"),
+        ("mysql '--password=hunter2'\"'\"'s' db", "mysql '--password=***' db"),
+        ("PGPASSWORD='hunter2'\"'\"'s' psql -h db", "PGPASSWORD='***' psql -h db"),
+        # An option quoted together with its value as one word, as shlex.quote
+        # and the repr of an argument list write it.
+        ("mysql '--password=hunter2 two' db", "mysql '--password=***' db"),
+        ('mysql "--password=hunter2\'s two" db', 'mysql "--password=***" db'),
+        (
+            "Command '['mysql', '--password=hunter2 two', 'db']' returned non-zero exit status 1.",
+            "Command '['mysql', '--password=***', 'db']' returned non-zero exit status 1.",
+        ),
+        ("java -Dspring.datasource.password=hunter2 -jar app.jar", "java -Dspring.datasource.password=*** -jar app.jar"),
+        # A quoted word that begins NAME=value may be a whole command, which stays.
+        ("bash -c 'PGPASSWORD=hunter2 psql -h db'", "bash -c 'PGPASSWORD=*** psql -h db'"),
+        (
+            "Command 'PGPASSWORD=hunter2 psql -h db' returned non-zero exit status 2.",
+            "Command 'PGPASSWORD=*** psql -h db' returned non-zero exit status 2.",
+        ),
+        # A double-quoted value is read past an escaped quote.
+        ('mysql --password "hunter2\\"s two" db', 'mysql --password "***" db'),
+        ('{"password": "hunter2\\"x", "retries": 3}', '{"password": "***", "retries": 3}'),
         ("DB_PASSWORD=tiger123", "DB_PASSWORD=***"),
         ("export AWS_SECRET_ACCESS_KEY=abc/def", "export AWS_SECRET_ACCESS_KEY=***"),
         ("Server=db;User Id=admin;Password=tiger123;", "Server=db;User Id=admin;Password=***;"),
@@ -57,6 +82,12 @@ BOTH = pytest.mark.parametrize("mask", [redact_error_text, redact_secret_text], 
         ("Server=db;User Id=sa;Pwd=hunter2;", "Server=db;User Id=sa;Pwd=***;"),
         ("pwd=hunter2", "pwd=***"),
         ('PWD = "s3cret"', 'PWD = "***"'),
+        # A name that ends in "password" or "passwd" without a separator.
+        ("PGPASSWORD=hunter2 psql -h db -U admin genomes", "PGPASSWORD=*** psql -h db -U admin genomes"),
+        ("export PGPASSWORD='hunter2 two'", "export PGPASSWORD='***'"),
+        ("DBPASSWD=hunter2 ./load.sh", "DBPASSWD=*** ./load.sh"),
+        ("userPassword: hunter2", "userPassword: ***"),
+        ("tool --dbpassword hunter2 --threads 4", "tool --dbpassword *** --threads 4"),
         ("PASSWORD: hunter2", "PASSWORD: ***"),
         ("spring.datasource.password=hunter2", "spring.datasource.password=***"),
         ("GITHUB_TOKEN: hunter", "GITHUB_TOKEN: ***"),
@@ -97,6 +128,12 @@ def test_a_value_after_its_secret_keyword_is_masked(mask: Any, text: str, masked
         "PWD=C:\\Users\\me\\work",
         "PWD=~/work OLDPWD=./run1",
         "PWD='/data/run 1'",
+        "OLDPWD=results MYPWD=x",
+        "sudo: a password is required",
+        "pg_dump: error: connection failed: no password supplied",
+        "curl --user-agent=probe:1 -A x:y https://h/x",
+        "tool '--use-token=true' \"--no-password=yes\" '--token-file=/data/my token.txt'",
+        "ssh '-p 2222' host 'ls -u'",
         "Access denied for user 'admin'@'10.0.0.5' (using password: YES)",
         "C:\\Users\\me\\.config\\token: Access is denied",
     ],
@@ -148,6 +185,25 @@ def test_ordinary_text_near_a_keyword_survives(mask: Any, text: str) -> None:
         ('curl -u "al\\"ice:hunter2\'s" https://x', 'curl -u "al\\"ice:***" https://x'),
         ('curl -u alice:"hunter2 two" https://x', "curl -u alice:*** https://x"),
         ("sshpass -p \"hunter2's\" ssh host", 'sshpass -p "***" ssh host'),
+        # The proxy's user flag.
+        ("curl -x http://proxy:3128 -U bob:hunter2 https://h/x", "curl -x http://proxy:3128 -U bob:*** https://h/x"),
+        ("curl --proxy-user bob:hunter2 https://h/x", "curl --proxy-user bob:*** https://h/x"),
+        ("curl --proxy-user='bob:hunter2 two' https://h/x", "curl --proxy-user='bob:***' https://h/x"),
+        # An apostrophe inside single quotes, as shlex.quote writes it and as
+        # written by hand: the password ends where its shell word ends.
+        ("curl -u 'alice:hunter2'\"'\"'s' https://x", "curl -u 'alice:***' https://x"),
+        ("curl -u 'alice:'\"'\"'hunter2' https://x", "curl -u 'alice:***' https://x"),
+        ("curl -u 'alice:hunter2'\"'\"'' https://x", "curl -u 'alice:***' https://x"),
+        ("curl -u 'alice:hunter2'\\''s two' https://x", "curl -u 'alice:***' https://x"),
+        ("sshpass -p 'hunter2'\"'\"'s' ssh host", "sshpass -p '***' ssh host"),
+        ("sshpass -p ''\"'\"'hunter2' ssh host", "sshpass -p '***' ssh host"),
+        ("curl -u 'o'\"'\"'brien:hunter2 two' https://x", "curl -u 'o'\"'\"'brien:***' https://x"),
+        # The flag quoted together with its value as one word.
+        ("curl '--user=alice:hunter2 two' https://x", "curl '--user=alice:***' https://x"),
+        ("curl -sS '-ualice:hunter2'\"'\"'s' https://x", "curl -sS '-ualice:***' https://x"),
+        ("curl '--proxy-user=bob:hunter2!' https://x", "curl '--proxy-user=bob:***' https://x"),
+        ("sshpass '-phunter2 two' ssh host", "sshpass '-p***' ssh host"),
+        ("sshpass -v '-phunter2'\"'\"'s' ssh host", "sshpass -v '-p***' ssh host"),
         # pixi runs a shell command as one quoted argument of bash -c.
         (
             "pixi run -e qc -- bash -c 'curl -H '\"'\"'X: a;b'\"'\"' -u alice:hunter2 https://x'",
@@ -207,6 +263,24 @@ ADVERSARIAL_COMMANDS = {
     "a dotted name": "a.b-c_d.",
     "keyword-like paths": "/etc/passwd: /tok/token: ",
     "sshpass continued options": "sshpass \\\n -P x ",
+    "apostrophes inside single quotes": "curl -u 'a:b'\"'\"'c' ",
+    "an unfinished apostrophe inside single quotes": "curl -u 'a:b'\"x ",
+    "escaped apostrophes inside single quotes": "curl -u 'a:b'\\''c' ",
+    "a quoted value and a double-quoted word": "--password 'x'\"y\" ",
+    "a bare value and an unfinished apostrophe": "password=a'\"b ",
+    "sshpass and an unfinished apostrophe": "sshpass -p 'a'\\",
+    "backslashes after a quoted value": "password='a'\\\\",
+    "proxy user flags without a password": "curl -U a ",
+    "unfinished quoted options": "'--password=a ",
+    "unfinished double-quoted options": '"--token=a ',
+    "unfinished quoted user flags": "curl '-ua:b ",
+    "quoted user flags without a password": "curl '--user=a' ",
+    "unfinished quoted sshpass passwords": "sshpass '-pa ",
+    "an unfinished double-quoted value": 'password="a ',
+    "escapes in a double-quoted value": 'token="a\\"',
+    "a long word": "a",
+    "words that end in password": "xpassword",
+    "names that end in password": "apassword bpasswd=",
 }
 
 
@@ -379,6 +453,12 @@ TOOL_FAILURES = {
     "psql url": (
         "psql postgresql://admin:hunter2@db.internal:5432/genomes -c 'select 1'",
         "psql postgresql://***@db.internal:5432/genomes -c 'select 1'",
+    ),
+    "psql environment": (
+        "PGPASSWORD=hunter2 psql -h db.internal -U admin genomes -c 'select 1'\n"
+        'psql: error: FATAL:  password authentication failed for user "admin"',
+        "PGPASSWORD=*** psql -h db.internal -U admin genomes -c 'select 1'\n"
+        'psql: error: FATAL:  password authentication failed for user "admin"',
     ),
     "bash cd": ("/bin/bash: line 3: cd: /data/run1: No such file or directory\npwd: /home/user/work",),
     "parser": ("parse error: unexpected token: ATG at line 3 of samples.json",),

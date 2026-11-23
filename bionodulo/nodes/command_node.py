@@ -16,19 +16,47 @@ import threading
 from pathlib import Path
 from typing import Any, ClassVar, Optional, Union
 
-from bionodulo.core.credentials import redact_error_text
-from bionodulo.execution.subprocess_runner import display_command
+from bionodulo.core.credentials import redact_argument_list, redact_error_text
+from bionodulo.execution.subprocess_runner import display_command, quote_shown_argument
 from bionodulo.nodes.base import BaseNode
 
 logger = logging.getLogger(__name__)
 
 # Shell metacharacters that must NOT be quoted when building a shell command string.
 _SHELL_METACHARS = {">", ">>", "|", "||", "&&", ";", "<", "<<", "$(", "${", "`", "&"}
+# Those of them that end one command and start the next.
+_COMMAND_SEPARATORS = {"|", "||", "&&", ";", "&"}
 _FD_REDIRECT_RE = re.compile(r"^\d*(?:<>|>>|>|<|>&|<&|&>)[^\s]*$")
 # Process substitution ( <(...) / >(...) ) is emitted by node templates with any
 # embedded user value already shlex-quoted inside, so the whole construct must
 # stay bare for bash to interpret it.
 _PROCESS_SUB_RE = re.compile(r"^[<>]\(.*\)$")
+
+
+def _is_shell_operator(token: str) -> bool:
+    return bool(token in _SHELL_METACHARS or _FD_REDIRECT_RE.match(token) or _PROCESS_SUB_RE.match(token))
+
+
+def _shown_shell_command(cmd: list[str]) -> str:
+    """The command line ``_shell_join`` writes, as it is shown in logs and error messages.
+
+    The arguments of each command are masked before they are quoted
+    (``redact_argument_list``): once ``--user=alice:two words`` reads
+    ``'--user=alice:two words'``, the text rules no longer find its password.
+    """
+    shown: list[str] = []
+    command: list[str] = []
+    for token in [*cmd, ";"]:
+        if token not in _COMMAND_SEPARATORS:
+            command.append(token)
+            continue
+        shown += [
+            masked if _is_shell_operator(argument) else quote_shown_argument(masked)
+            for argument, masked in zip(command, redact_argument_list(command))
+        ]
+        shown.append(token)
+        command = []
+    return " ".join(shown[:-1])
 
 
 def _shell_join(cmd: list[str]) -> str:
@@ -43,17 +71,7 @@ def _shell_join(cmd: list[str]) -> str:
     exact/whole-construct matches keeps the intended operators working while
     ensuring nothing else escapes quoting.
     """
-    parts: list[str] = []
-    for token in cmd:
-        if (
-            token in _SHELL_METACHARS
-            or _FD_REDIRECT_RE.match(token)
-            or _PROCESS_SUB_RE.match(token)
-        ):
-            parts.append(token)
-        else:
-            parts.append(shlex.quote(token))
-    return " ".join(parts)
+    return " ".join(token if _is_shell_operator(token) else shlex.quote(token) for token in cmd)
 
 
 class NodeConfigError(ValueError):
@@ -431,7 +449,10 @@ class CommandNode(BaseNode):
             # When SHELL=True, join command list so shell operators (>, |) work.
             # Arguments with whitespace or special chars are safely quoted;
             # shell metacharacters themselves are left bare.
+            # What is shown for it is made from the list, masked before quoting.
+            shown_cmd: str | None = None
             if getattr(self.__class__, "SHELL", False) and isinstance(cmd, list):
+                shown_cmd = _shown_shell_command(cmd)
                 cmd = _shell_join(cmd)
 
             cwd = self.__class__.WORKING_DIR or (
@@ -446,12 +467,14 @@ class CommandNode(BaseNode):
                 logger.info(
                     "[%s] Executing: %s",
                     self.__class__.NODE_ID,
-                    redact_error_text(cmd if isinstance(cmd, str) else display_command(cmd)),
+                    redact_error_text(shown_cmd or (cmd if isinstance(cmd, str) else display_command(cmd))),
                 )
 
                 # Execute via context if available
                 if context is not None and hasattr(context, "run_command"):
                     command_kwargs: dict[str, Any] = {"env": node_env, "cwd": cwd}
+                    if shown_cmd is not None:
+                        command_kwargs["shown_cmd"] = shown_cmd
                     if stdout_path is not None:
                         command_kwargs["stdout_path"] = stdout_path
                     if stderr_path is not None:
@@ -475,6 +498,7 @@ class CommandNode(BaseNode):
                             if stderr_path is not None
                             else Path(output_dir) / "stderr.log" if output_dir else None
                         ),
+                        shown_cmd=shown_cmd,
                     )
 
             if result.get("returncode", 0) != 0:

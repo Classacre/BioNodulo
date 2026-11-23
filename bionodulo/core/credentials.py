@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from typing import Any, Mapping
+from functools import lru_cache
+from typing import Any, Iterable, Mapping
 
 REDACTED = "***"
 CREDENTIAL_REFERENCE_PREFIX = "credential://"
@@ -89,20 +90,25 @@ def redact_tree(value: Any, *, parent_key: Any = "") -> Any:
 # Secrets that give themselves away by their shape, whatever name they sit
 # under: PEM private keys, bearer headers, JSON web tokens and the prefixed
 # keys of common providers (OpenAI, Anthropic, Stripe, GitHub, GitLab, Slack,
-# AWS access key ids, Google, Hugging Face).
+# AWS access key ids, Google, Hugging Face). The word boundary stands once in
+# front of the prefixes, not in each of them: the match is the same and takes
+# a sixth of the time, since a branch that starts with a letter is given up at
+# once where the text has another one.
 _SECRET_SHAPE_RE = re.compile(
     r"""
       -----BEGIN[ ][A-Z ]*PRIVATE[ ]KEY-----.*?(?:-----END[ ][A-Z ]*PRIVATE[ ]KEY-----|\Z)
-    | \bBearer\s+[A-Za-z0-9._~+/=-]{8,}
-    | \beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}
-    | \b[sr]k[-_][A-Za-z0-9_-]{16,}
-    | \bgh[pousr]_[A-Za-z0-9]{20,}
-    | \bgithub_pat_[A-Za-z0-9_]{20,}
-    | \bglpat-[A-Za-z0-9_-]{16,}
-    | \bxox[abeprs]-[A-Za-z0-9-]{10,}
-    | \bA[KS]IA[0-9A-Z]{16}\b
-    | \bAIza[0-9A-Za-z_-]{30,}
-    | \bhf_[A-Za-z0-9]{20,}
+    | \b(?:
+          Bearer\s+[A-Za-z0-9._~+/=-]{8,}
+        | eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}
+        | [sr]k[-_][A-Za-z0-9_-]{16,}
+        | gh[pousr]_[A-Za-z0-9]{20,}
+        | github_pat_[A-Za-z0-9_]{20,}
+        | glpat-[A-Za-z0-9_-]{16,}
+        | xox[abeprs]-[A-Za-z0-9-]{10,}
+        | A[KS]IA[0-9A-Z]{16}\b
+        | AIza[0-9A-Za-z_-]{30,}
+        | hf_[A-Za-z0-9]{20,}
+      )
     """,
     re.VERBOSE | re.DOTALL,
 )
@@ -120,23 +126,60 @@ _SECRET_SHAPE_RE = re.compile(
 # directory ("pwd: /home/user", "PWD=/data"); it names a password as a flag
 # (--pwd), as the end of a longer name (DB_PWD, MYSQL_PWD) and as "Pwd=" with a
 # value that is not a path (an ODBC connection string's "Uid=sa;Pwd=x;", R's
-# PWD = "x").
-_SECRET_KEYWORD = r"(?:password|passwd|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
+# PWD = "x"). A name may end in "password" or "passwd" without a separator
+# (PGPASSWORD=x, DBPASSWD=x, userPassword: x); "pwd" may not, so OLDPWD=/home
+# stays.
+#
+# A quoted value is read to its closing quote: a double-quoted one past an
+# escaped quote ("it\"s"), a single-quoted one to the end of its shell word
+# (_SINGLE_QUOTED), and so is a bare value that stands inside a quoted word
+# ('--password=it'"'"'s').
+_SECRET_KEYWORD = (
+    r"(?:[A-Za-z0-9]*(?:password|passwd)|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
+)
+# The inside of a double-quoted span, where a backslash escapes the next
+# character; a single-quoted span has no escapes.
+_DOUBLE_QUOTED = r'(?:[^"\\\n]|\\.)'
+# An apostrophe inside a single-quoted shell word, as shlex.quote writes it
+# ('"'"') or as written by hand ('\''): the quotes close, the apostrophe
+# stands in double quotes or behind a backslash, and the quotes open again.
+_QUOTE_BREAK = rf"""'(?:\\.|"{_DOUBLE_QUOTED}*")+'"""
+# One character of a single-quoted shell word, up to the quote that ends the
+# word. A password is read with it, so one holding an apostrophe is masked
+# whole and not up to its first quote.
+_SINGLE_QUOTED = rf"(?:[^'\n]|{_QUOTE_BREAK})"
+# The two ways a secret is named: as an option, and as the name in front of
+# "=" or ":". redact_argument_list reads single arguments with the same names.
+_OPTION_NAME = rf"--?(?:[A-Za-z0-9]+[._-])*(?:{_SECRET_KEYWORD}|pwd)"
+_ASSIGNED_NAME = (
+    rf"""(?:(?:(?:[A-Za-z0-9]+[._-])*{_SECRET_KEYWORD}|(?:[A-Za-z0-9]+[._-])+pwd)["']?[ \t]*[=:][ \t]*"""
+    r"""|pwd["']?[ \t]*=[ \t]*(?!["']?(?:[/~\\]|\.\.?[/\\]|[A-Za-z]:[/\\])))"""
+)
 _KEYWORD_VALUE_RE = re.compile(
     rf"""
     (?<![A-Za-z0-9_./\\-])
     (
-        --?(?:[A-Za-z0-9]+[_-])*(?:{_SECRET_KEYWORD}|pwd)(?:=|\s+(?!-))
-      | (?:(?:[A-Za-z0-9]+[._-])*{_SECRET_KEYWORD}|(?:[A-Za-z0-9]+[._-])+pwd)["']?[ \t]*[=:][ \t]*
-      | pwd["']?[ \t]*=[ \t]*(?!["']?(?:[/~\\]|\.\.?[/\\]|[A-Za-z]:[/\\]))
+        {_OPTION_NAME}(?:=|\s+(?!-))
+      | {_ASSIGNED_NAME}
     )
     (
-        "(?=[^"\n]*[A-Za-z0-9])[^"\n]+
-      | '(?=[^'\n]*[A-Za-z0-9])[^'\n]+
-      | (?=[^\s;&'"]*[A-Za-z0-9])[^\s;&'"]+
+        "(?={_DOUBLE_QUOTED}*[A-Za-z0-9]){_DOUBLE_QUOTED}+
+      | '(?:(?=[^'\n]*[A-Za-z0-9])|(?=[^'\n]*{_QUOTE_BREAK})){_SINGLE_QUOTED}+
+      | (?=[^\s;&'"]*[A-Za-z0-9])[^\s;&'"]+(?:{_QUOTE_BREAK}{_SINGLE_QUOTED}*)?
     )
     """,
     re.IGNORECASE | re.VERBOSE,
+)
+# An option quoted together with its value as one word, as shlex.quote and
+# the repr of an argument list write one whose value holds a blank:
+# '--password=two words', "--token=it's". The value ends where the quoted word
+# ends. A quoted word that begins NAME=value is not read this way: it may be a
+# whole command ('PGPASSWORD=x psql -h db').
+_QUOTED_OPTION_RE = re.compile(
+    rf"""(?<![A-Za-z0-9_./\\-])(?:"""
+    rf"""'(?P<single>{_OPTION_NAME}=)(?P<single_value>{_SINGLE_QUOTED}+)"""
+    rf"""|"(?P<double>{_OPTION_NAME}=)(?P<double_value>{_DOUBLE_QUOTED}+))""",
+    re.IGNORECASE,
 )
 # A parser names what it did not expect: "unexpected token: ATG", "invalid
 # token: 'EOF'". After the bare word "token" and a colon, a plain word (lower
@@ -152,12 +195,12 @@ _NO_VALUE_RE = re.compile(r"""["']?(?:yes|no|true|false|none|null)[.,:!?)\]]*"""
 # base64 encoded: short, so no other rule recognises it.
 _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+""", re.IGNORECASE)
 # A password handed to a command on its own flag, which no keyword names:
-# "curl -u user:password" (also --user, --user=, short flags run together
-# such as -su, and a quoted value) and "sshpass -p password". Only these two
-# commands are read, and only within one command of a pipeline, because -u
-# and -p mean something else to most tools (samtools -u, bwa -p, mkdir -p,
-# ssh -p 22). The user name stays; a quoted password is masked up to its
-# closing quote.
+# "curl -u user:password" (also --user, --user=, the proxy's -U and
+# --proxy-user, short flags run together such as -su, and a quoted value) and
+# "sshpass -p password". Only these two commands are read, and only within
+# one command of a pipeline, because -u and -p mean something else to most
+# tools (samtools -u, bwa -p, mkdir -p, ssh -p 22). The user name stays; a
+# quoted password is masked up to the quote that ends its word.
 #
 # The command line is read the way a shell reads it: a backslash before a line
 # break continues the command on the next line (the usual way to write a long
@@ -168,35 +211,39 @@ _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0
 # Masking stays linear in the length of the text: no part of it is read again
 # from each "curl" or "sshpass" in front of it.
 _CURL_WORD_RE = re.compile(r"\bcurl\b")
-# The inside of a double-quoted span, where a backslash escapes the next
-# character; a single-quoted span has no escapes.
-_DOUBLE_QUOTED = r'(?:[^"\\\n]|\\.)'
 _COMMAND_TOKEN_RE = re.compile(rf"""\\(?:\r?\n|.)|'[^'\n]*'|"{_DOUBLE_QUOTED}*"|(?P<end>[\n|;&])""")
 # Blanks between words, a backslash line continuation included.
 _GAP = r"(?:[ \t]|\\\r?\n)"
 # An unquoted shell word, which may hold quoted parts (alice:"pass word").
 _SHELL_WORD = rf"""(?:[^\s"'\\]|\\.|"{_DOUBLE_QUOTED}*"|'[^'\n]*')+"""
 # The user flag, the user name and its colon, then the password. Letters in
-# front of the "u" are other short options run together with it; they exclude
-# "u", so the first "u" is the flag and nothing is tried twice. A quoted value
-# opens its quote before the user name and its password ends at that same
-# quote, whatever other quote it holds; inside double quotes the user name
-# may hold an escaped character ("al\"ice:pw").
+# front of the "u" (or the proxy's "U") are other short options run together
+# with it; they exclude both, so the first one is the flag and nothing is
+# tried twice. A quoted value opens its quote before the user name and its
+# password ends where that quoted word ends, whatever other quote it holds;
+# inside double quotes the user name may hold an escaped character
+# ("al\"ice:pw"). The long flag is followed by "=" or a blank, so
+# --user-agent=x:y is not one.
+_CURL_SHORT_USER = r"-[A-TV-Za-tv-z]*[uU]"
+_CURL_LONG_USER = r"--(?:proxy-)?user"
 _CURL_USER_RE = re.compile(
-    rf"""\s(?:-[A-Za-tv-z]*u|--user)(?:=|{_GAP}*)"""
+    rf"""\s(?:(?:{_CURL_SHORT_USER}(?:=|{_GAP}*)|{_CURL_LONG_USER}(?:=|{_GAP}+))"""
     rf"""(?:"(?:[^:"\\\n]|\\.)*:(?P<double>{_DOUBLE_QUOTED}+)"""
-    r"""|'[^:'\n]*:(?P<single>[^'\n]+)"""
+    rf"""|'(?:[^:'\n]|{_QUOTE_BREAK})*:(?P<single>{_SINGLE_QUOTED}+)"""
     rf"""|[^\s:"']*:(?P<bare>{_SHELL_WORD}))"""
+    # The flag quoted together with its value as one word ('-ualice:two words').
+    rf"""|'(?:{_CURL_SHORT_USER}|{_CURL_LONG_USER}=)(?:[^:'\n]|{_QUOTE_BREAK})*:(?P<quoted>{_SINGLE_QUOTED}+))"""
 )
 # sshpass and the options it takes before -p, each read once, then -p and the
 # password. Without a -p the match still takes the options, so a long run of
 # them is not read again from the next "sshpass" among them.
 _SSHPASS_RE = re.compile(
     rf"""\bsshpass(?:(?:\s|\\\r?\n)+-(?:[fdP]{_GAP}*\S+|[ehvV]\S*))*"""
-    rf"""(?:(?:\s|\\\r?\n)+-p{_GAP}*"""
-    rf"""(?:"(?P<double>{_DOUBLE_QUOTED}+)|'(?P<single>[^'\n]+)|(?P<bare>{_SHELL_WORD})))?"""
+    rf"""(?:(?:\s|\\\r?\n)+(?:-p{_GAP}*"""
+    rf"""(?:"(?P<double>{_DOUBLE_QUOTED}+)|'(?P<single>{_SINGLE_QUOTED}+)|(?P<bare>{_SHELL_WORD}))"""
+    rf"""|'-p(?P<quoted>{_SINGLE_QUOTED}+)))?"""
 )
-_PASSWORD_GROUPS = ("double", "single", "bare")
+_PASSWORD_GROUPS = ("double", "single", "bare", "quoted")
 # scheme://, optional user info, host and path, optional query string. The
 # scheme is bounded so a long dotted word is not rescanned from every dot.
 _URL_RE = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{1,15}://)([^\s/?#@'"<>]*@)?([^\s?#'"<>]*)(\?[^\s#'"<>]*)?""")
@@ -222,6 +269,8 @@ def _mask_url(match: re.Match[str]) -> str:
     return f"{scheme}{f'{REDACTED}@' if user_info else ''}{location}{f'?{REDACTED}' if query else ''}"
 
 
+# The same few parameter names come back in every URL of a long command.
+@lru_cache(maxsize=256)
 def _signs_a_url(name: str) -> bool:
     return is_secret_key(name) or not _SIGNATURE_PARTS.isdisjoint(re.split(r"[-_.]", name.lower()))
 
@@ -246,6 +295,7 @@ def _mask_secret_words(text: str) -> str:
     text = _BASIC_AUTH_RE.sub(rf"\g<1>{REDACTED}", text)
     text = _mask_curl_passwords(text)
     text = _SSHPASS_RE.sub(_mask_sshpass_password, text)
+    text = _QUOTED_OPTION_RE.sub(_mask_quoted_option, text)
     return _KEYWORD_VALUE_RE.sub(_mask_keyword_value, text)
 
 
@@ -289,9 +339,23 @@ def _mask_sshpass_password(match: re.Match[str]) -> str:
     return f"{match.string[match.start():start]}{REDACTED}"
 
 
+def _is_no_secret(name: str, value: str) -> bool:
+    """Whether the word after a secret's name says something else: a yes or no, or what a parser met after "token:"."""
+    return bool(
+        _NO_VALUE_RE.fullmatch(value) or (_TOKEN_COLON_RE.fullmatch(name) and _PLAIN_WORD_RE.fullmatch(value))
+    )
+
+
+def _mask_quoted_option(match: re.Match[str]) -> str:
+    quote = "'" if match.group("single") else '"'
+    name = match.group("single") or match.group("double")
+    value = match.group("single_value") or match.group("double_value")
+    return f"{quote}{name}{REDACTED}" if _is_secret_value(value, name) else match.group(0)
+
+
 def _mask_keyword_value(match: re.Match[str]) -> str:
     name, value = match.groups()
-    if _NO_VALUE_RE.fullmatch(value) or (_TOKEN_COLON_RE.fullmatch(name) and _PLAIN_WORD_RE.fullmatch(value)):
+    if _is_no_secret(name, value):
         return match.group(0)
     # A quoted value is masked up to its closing quote, which stays.
     quote = value[0] if value[0] in "\"'" else ""
@@ -358,6 +422,173 @@ def redact_error_text(text: str) -> str:
     an image digest is what the user needs to act on the failure.
     """
     return _URL_RE.sub(_mask_signed_url, _mask_secret_words(text))
+
+
+# A command given as an argument list is masked argument by argument, before
+# anything quotes it: where a value ends is then known, whatever characters a
+# password holds. The names and flags are those of the text rules above.
+# The curl rule knows its command by the word "curl" (_CURL_WORD_RE), as in a
+# text; sshpass is the argument that names the program.
+_SSHPASS_PROGRAM_RE = re.compile(r"(?:\A|[/\\])sshpass(?:\.exe)?\Z", re.IGNORECASE)
+_CURL_USER_ARGUMENT_RE = re.compile(rf"({_CURL_LONG_USER}(?:=|\Z)|{_CURL_SHORT_USER})(.*)", re.DOTALL)
+_SECRET_OPTION_RE = re.compile(_OPTION_NAME, re.IGNORECASE)
+# NAME=value and "Name: value", also as the value of another option
+# (--env=PGPASSWORD=x).
+_SECRET_ASSIGNMENT_RE = re.compile(
+    rf"((?:--?[A-Za-z][A-Za-z0-9_.-]*=)?(?:{_OPTION_NAME}=|{_ASSIGNED_NAME}))(.+)", re.IGNORECASE | re.DOTALL
+)
+# The separators of a list of NAME=value pairs given as one argument, each in
+# a group so that splitting keeps them.
+_PAIR_SEPARATORS = (re.compile("(&)"), re.compile("(;)"), re.compile(r"(\s+)"))
+# What stands after a secret option is its value unless it reads as the next
+# option ("--no-password --verbose", "--use-token -v").
+_OPTION_SHAPED_RE = re.compile(r"--[A-Za-z][A-Za-z0-9_.-]*(?:=.*)?|-[A-Za-z]", re.DOTALL)
+# What stands after -c (bash -c, sh -lc, python -c) is a script, not one
+# value: one that begins "PGPASSWORD=x psql ..." keeps the rest of its text.
+_SCRIPT_OPTION_RE = re.compile(r"-[A-Za-z]*c")
+# A URL that is an argument, or the value attached to an option or a name
+# (--index-url=URL, DATABASE_URL=URL, --env=DATABASE_URL=URL, -xURL).
+_URL_ARGUMENT_RE = re.compile(r"((?:(?:[^=\s]*=){1,2}|-[A-Za-z])?[A-Za-z][A-Za-z0-9+.-]{1,15}://)(.*)", re.DOTALL)
+_AUTHORITY_END_RE = re.compile(r"[/?#]")
+
+
+def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True) -> list[str]:
+    """Mask the secrets in a command given as an argument list; one masked argument for each one given.
+
+    Each argument is read as the program gets it, so a value is masked up to
+    the end of its argument whatever it holds (a quote, a blank, a line
+    break): the password of ``user:password`` after curl's ``-u``, ``--user``,
+    ``-U`` and ``--proxy-user``, separate or attached (``-uuser:password``,
+    ``--user=user:password``); the argument after sshpass's ``-p`` and what
+    is attached to it; the argument after an option that names a secret
+    (``--password``, ``--db-password``, ``--token``, ``--api-key``) and what
+    follows its ``=``; the value of an argument that is ``NAME=value`` or
+    ``Name: value`` with a secret's name (``PGPASSWORD=x``, ``X-Api-Key: x``);
+    and the user info of a URL argument. Everything :func:`redact_error_text`
+    recognises inside one argument (an authorization header, a token, a
+    signed URL) is masked as well. The argument after ``-c`` is a script
+    (``bash -c``), read with those text rules only. Quote the result for
+    display afterwards, never before. A caller that reads the arguments with
+    the text rules itself (``display_command``) turns them off here.
+    """
+    shown: list[str] = []
+    after_curl = False
+    sshpass_options = False
+    expected = ""
+    for argument in map(str, arguments):
+        value_of, expected = expected, ""
+        curl_flags, after_curl = after_curl, after_curl or bool(_CURL_WORD_RE.search(argument))
+        if value_of == "user":
+            shown.append(_mask_user_password(argument))
+            continue
+        if value_of == "password" and argument:
+            shown.append(REDACTED)
+            continue
+        if value_of == "secret" and _is_secret_value(argument):
+            shown.append(REDACTED)
+            continue
+        if sshpass_options and not value_of:
+            # sshpass's own options; the first other word is the command it runs.
+            if argument.startswith("-"):
+                argument, expected = _mask_sshpass_option(argument)
+                shown.append(argument)
+                continue
+            sshpass_options = False
+        if _SSHPASS_PROGRAM_RE.search(argument):
+            sshpass_options = True
+        if curl_flags and (user_flag := _CURL_USER_ARGUMENT_RE.fullmatch(argument)):
+            flag, user = user_flag.groups()
+            expected = "" if user else "user"
+            shown.append(flag + _mask_user_password(user))
+            continue
+        if _SECRET_OPTION_RE.fullmatch(argument):
+            expected = "secret"
+        elif _SCRIPT_OPTION_RE.fullmatch(argument):
+            expected = "script"
+        elif value_of != "script":
+            masked = _mask_secret_pair(argument)
+            if masked != argument:
+                shown.append(masked)
+                continue
+            argument = _mask_url_user_info(_mask_secret_pairs(argument))
+        shown.append(redact_error_text(argument) if text_rules else argument)
+    return shown
+
+
+def _mask_user_password(user: str) -> str:
+    """Mask what follows the first colon of curl's ``user:password``."""
+    name, colon, password = user.partition(":")
+    return f"{name}:{REDACTED}" if password else user
+
+
+def _mask_sshpass_option(option: str) -> tuple[str, str]:
+    """One option argument of sshpass with its password masked, and what the next argument is.
+
+    Options may run together (``-vp``); ``-p``, ``-f``, ``-d`` and ``-P`` take
+    what follows them in the argument, or else the next argument.
+    """
+    for position, letter in enumerate(option[1:], start=2):
+        if letter == "p":
+            return (f"{option[:position]}{REDACTED}", "") if option[position:] else (option, "password")
+        if letter in "fdP":
+            return option, "" if option[position:] else "value"
+    return option, ""
+
+
+def _is_secret_value(value: str, name: str = "") -> bool:
+    """Whether an argument, or the rest of one, is the value of the secret named in front of it."""
+    words = value.split(None, 1)
+    return bool(words) and not _is_no_secret(name, words[0]) and not (not name and _OPTION_SHAPED_RE.fullmatch(value))
+
+
+def _mask_secret_pairs(argument: str) -> str:
+    """Mask the secret values of an argument that is a list of NAME=value pairs.
+
+    Form data (``user=a&password=x``), a connection string
+    (``Server=db;Pwd=x;``) and ``host=db password=x``: a value ends at the
+    separator of the list, whatever else it holds.
+    """
+    if "=" not in argument:
+        return argument
+    for separator in _PAIR_SEPARATORS:
+        parts = separator.split(argument)
+        if len(parts) > 1 and all("=" in pair for pair in parts[::2] if pair):
+            return "".join(_mask_secret_pair(part) for part in parts)
+    return argument
+
+
+def _mask_secret_pair(pair: str) -> str:
+    """Mask the value of ``NAME=value`` or ``Name: value`` when the name is a secret's."""
+    assignment = _SECRET_ASSIGNMENT_RE.fullmatch(pair)
+    if assignment and _is_secret_value(assignment.group(2), assignment.group(1)):
+        return assignment.group(1) + REDACTED
+    return pair
+
+
+def _mask_url_user_info(argument: str) -> str:
+    """Mask the user info of an argument that is a URL, found the way a URL is parsed.
+
+    The text rule stops at a quote, a blank or a bracket. Here the user info
+    ends at the last "@" of the authority, whatever stands before it. A "/",
+    "?" or "#" ends the authority unless what it leaves is ``name:word`` with
+    a word that is no port number: then the password holds that character,
+    and the user info ends at the last "@" of the argument.
+    """
+    match = _URL_ARGUMENT_RE.fullmatch(argument)
+    if match is None:
+        return argument
+    scheme, rest = match.groups()
+    end = _AUTHORITY_END_RE.search(rest)
+    authority = rest[: end.start()] if end else rest
+    at = authority.rfind("@")
+    if at < 0:
+        _, colon, port = authority.partition(":")
+        if not colon or not port or port.isdigit() or authority.startswith("["):
+            return argument
+        at = rest.rfind("@")
+        if at < 0:
+            return argument
+    return f"{scheme}{REDACTED}@{rest[at + 1:]}"
 
 
 def merge_api_secrets(

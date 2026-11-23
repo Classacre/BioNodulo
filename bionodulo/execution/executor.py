@@ -51,7 +51,7 @@ from bionodulo.execution.errors import (
     NodeMemoryError,
     NodeTimeoutError,
 )
-from bionodulo.execution.subprocess_runner import CommandCancelledError, run_subprocess
+from bionodulo.execution.subprocess_runner import CommandCancelledError, display_command, run_subprocess
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
     bypass_assignment,
@@ -286,12 +286,15 @@ class ExecutionContext:
         stderr_path: str | Path | None = None,
         stdout_binary: bool = False,
         stdout_max_bytes: int | None = None,
+        shown_cmd: str | None = None,
     ) -> dict[str, Any]:
         """Run a subprocess command within this execution context.
 
         If ``env_prefix`` is set, commands are wrapped for isolated execution.
         Stream paths default to the node's existing ``stdout.log`` and
-        ``stderr.log`` files.
+        ``stderr.log`` files. ``shown_cmd`` is the command line to show for a
+        shell command that the caller joined from an argument list and masked
+        before quoting it.
         """
         if stdout_path is None:
             stdout_path = self.node_dir / "stdout.log"
@@ -299,6 +302,11 @@ class ExecutionContext:
             stderr_path = self.node_dir / "stderr.log"
 
         wrapped_cmd: str | list[str] = self._wrap_with_env_prefix(cmd, self.env_prefix)
+        # A shell command wrapped for an environment is quoted as one argument
+        # of "bash -c". Its secrets are masked before that quoting, which
+        # would hide them from the mask (-u 'a:b c' reads -u '"'"'a:b c'"'"').
+        if self.env_prefix and isinstance(cmd, str):
+            shown_cmd = display_command([*self.env_prefix, "bash", "-c", shown_cmd or cmd])
 
         return await run_subprocess(
             cmd=wrapped_cmd,
@@ -312,6 +320,7 @@ class ExecutionContext:
             cancel_event=self.cancel_event,
             **({"stdout_binary": True} if stdout_binary else {}),
             **({"stdout_max_bytes": stdout_max_bytes} if stdout_max_bytes is not None else {}),
+            shown_cmd=shown_cmd,
         )
 
 

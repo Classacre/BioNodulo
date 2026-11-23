@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from bionodulo.core.credentials import redact_error_text
+from bionodulo.core.credentials import REDACTED, redact_argument_list, redact_error_text
 from bionodulo.execution.errors import (
     NodeCancelledError,
     NodeExitCodeError,
@@ -285,22 +285,40 @@ async def _terminate_process(process: "asyncio.subprocess.Process") -> None:
 
 
 _DOUBLE_QUOTE_ESCAPED_RE = re.compile(r'([\\"$`])')
+# What shlex.quote leaves bare.
+_NEEDS_QUOTES_RE = re.compile(r"[^\w@%+=:,./-]", re.ASCII)
 
 
 def display_command(cmd: Iterable[object]) -> str:
-    """Show an argument list as one POSIX shell command line, for logs and error messages only.
+    """Show an argument list as one POSIX shell command line with its secrets masked, for logs and error messages only.
 
-    Each argument is quoted like ``shlex.quote``, so an argument holding a
-    blank, "&", ";" or "|" stays one word and the password mask sees where it
-    ends. An argument holding an apostrophe is written in double quotes with
-    backslash, double quote, "$" and backtick escaped instead: ``shlex.quote``
-    would write it ``'alice:hunt'"'"'er2'``, and the mask, which ends a
-    single-quoted password at its first apostrophe, would show the rest.
+    Masking comes before quoting: quoting a password first would hide where
+    it ends (``'alice:hunt'"'"'er2'``). So each argument is masked as the
+    program gets it (``redact_argument_list``), and one that has to be quoted
+    is read with the text rules before it is. Each argument is then quoted
+    like ``shlex.quote``, so one holding a blank, "&", ";" or "|" stays one
+    word; the mask's own asterisks need no quotes (``-u alice:***``); and an
+    argument holding an apostrophe is written in double quotes with
+    backslash, double quote, "$" and backtick escaped, which reads better
+    than ``'can'"'"'t'``. The text rules then read the whole line, as they
+    read a command given as one string.
     """
-    return " ".join(_display_argument(str(part)) for part in cmd)
+    return redact_error_text(
+        " ".join(
+            argument if _is_shown_bare(argument) else quote_shown_argument(redact_error_text(argument))
+            for argument in redact_argument_list(cmd, text_rules=False)
+        )
+    )
 
 
-def _display_argument(argument: str) -> str:
+def _is_shown_bare(argument: str) -> bool:
+    return bool(argument) and not _NEEDS_QUOTES_RE.search(argument.replace(REDACTED, ""))
+
+
+def quote_shown_argument(argument: str) -> str:
+    """Quote one argument, already masked, for the command line that is shown."""
+    if _is_shown_bare(argument):
+        return argument
     if "'" not in argument:
         return shlex.quote(argument)
     return '"' + _DOUBLE_QUOTE_ESCAPED_RE.sub(r"\\\1", argument) + '"'
@@ -319,6 +337,7 @@ async def run_subprocess(
     cancel_event: asyncio.Event | None = None,
     stdout_binary: bool = False,
     stdout_max_bytes: int | None = None,
+    shown_cmd: str | None = None,
 ) -> dict[str, Any]:
     """Run an external command asynchronously with streaming log capture.
 
@@ -341,6 +360,9 @@ async def run_subprocess(
             The in-memory stdout text is empty in this mode.
         stdout_max_bytes: Optional positive artifact byte limit; exceeding it
             terminates the process group without writing excess artifact bytes.
+        shown_cmd: The command line to show in the log event and in error
+            messages instead of *cmd*, from a caller that quoted *cmd*
+            itself and masked it before doing so (see ``display_command``).
 
     Returns:
         Dictionary with ``returncode``, ``stdout_path``, ``stderr_path`` and a
@@ -391,15 +413,16 @@ async def run_subprocess(
     # The command line leaves the engine in the log event below and in the
     # message of every error raised here, so it leaves with its passwords
     # masked; the process itself gets the command as given. An argument list
-    # is shown with POSIX shell quoting on every platform, so the mask sees
-    # where each argument ends: an argument holding a blank, "&", ";" or "|"
-    # is quoted ("-H 'Accept: a; q=1'", "'https://h/x?db=n&id=1' -u alice:pw").
-    # Windows quoting (list2cmdline) leaves "&" and ";" bare, which would read
-    # as a command end. The text is for display only (see display_command).
-    if isinstance(cmd, str):
+    # is masked argument by argument and then shown with POSIX shell quoting
+    # on every platform (see display_command): an argument holding a blank,
+    # "&", ";" or "|" is quoted ("-H 'Accept: a; q=1'"), where Windows
+    # quoting (list2cmdline) would leave "&" and ";" bare.
+    if shown_cmd is not None:
+        shown_cmd = redact_error_text(shown_cmd)
+    elif isinstance(cmd, str):
         shown_cmd = redact_error_text(cmd)
     else:
-        shown_cmd = redact_error_text(display_command(cmd))
+        shown_cmd = display_command(cmd)
 
     def _emit(level: str, message: str) -> None:
         if emit:
