@@ -311,6 +311,21 @@ describe('parameters in layers', () => {
     expect(rows(container)).toEqual(['operation', 'string']);
   });
 
+  it('lays the node out afresh when it is closed and opened again with the focus still in it', () => {
+    const { rerender, container } = body({ operation: 'replace' }, 'more');
+    const count = within(container.querySelector<HTMLElement>('[data-widget="count"]')!).getByRole('textbox');
+    act(() => count.focus());
+    rerender({ operation: 'replace', count: 2 }, 'more');
+    const toggle = screen.getByRole('button', { name: 'canvas.params.more:14' });
+    act(() => toggle.focus());
+    fireEvent.click(toggle);
+    rerender({ operation: 'replace', count: 2 }, undefined);
+    expect(rows(container)).toEqual(['operation', 'string', 'count']);
+    fireEvent.click(screen.getByRole('button', { name: 'canvas.params.more:13' }));
+    rerender({ operation: 'replace', count: 2 }, 'more');
+    expect(rows(container).slice(0, 4)).toEqual(['operation', 'string', 'count', 'string_b']);
+  });
+
   it('always shows a linked parameter, with its connection point', () => {
     const { container } = body({ operation: 'concat' }, undefined, ['delimiter']);
     expect(rows(container)).toEqual(['operation', 'string', 'delimiter']);

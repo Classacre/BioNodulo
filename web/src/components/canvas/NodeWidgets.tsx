@@ -106,7 +106,7 @@ function NodeWidgetsComponent({ nodeId, meta, params, linked, layers, expanded }
   const low = useAtomValue(canvasLowDetailAtom);
   // The layers as they were when the focus came in. Opening or closing the
   // node lays it out afresh: a parameter set while it was open is shown
-  // once it is closed.
+  // once it is closed, and stays there when it is opened again.
   const [held, setHeld] = useState<{ expanded: ParamsExpanded | undefined; layers: Map<string, Layer> } | null>(null);
   const holding = held && held.expanded === expanded ? held.layers : null;
   const drawn = heldLayers(layers, holding, linked, meta);
@@ -148,7 +148,7 @@ function NodeWidgetsComponent({ nodeId, meta, params, linked, layers, expanded }
   const toggle = (id: Layer, open: boolean, text: string, next: ParamsExpanded | undefined) => (
     <div className="bio-params-toggle-row" key={`toggle-${id}`}>
       <button type="button" className="bio-params-toggle nodrag nopan" aria-expanded={open}
-        onClick={() => actions.setParamsExpanded(nodeId, next)}>
+        onClick={() => { setHeld(null); actions.setParamsExpanded(nodeId, next); }}>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
         <span>{text}</span>
       </button>
