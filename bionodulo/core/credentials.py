@@ -443,9 +443,26 @@ _PAIR_SEPARATORS = (re.compile("(&)"), re.compile("(;)"), re.compile(r"(\s+)"))
 # What stands after a secret option is its value unless it reads as the next
 # option ("--no-password --verbose", "--use-token -v").
 _OPTION_SHAPED_RE = re.compile(r"--[A-Za-z][A-Za-z0-9_.-]*(?:=.*)?|-[A-Za-z]", re.DOTALL)
-# What stands after -c (bash -c, sh -lc, python -c) is a script, not one
-# value: one that begins "PGPASSWORD=x psql ..." keeps the rest of its text.
+# Programs that the password reaches on a flag no keyword names, the program
+# matched by its base name (also behind a path and env NAME=value): the
+# MySQL and MariaDB clients take it attached to -p (a bare -p prompts for it,
+# -P is the port); docker login, podman login and az login take it after -p.
+_MYSQL_PROGRAM_RE = re.compile(
+    r"(?:\A|[/\\])(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)(?:\.exe)?\Z", re.IGNORECASE
+)
+_LOGIN_PROGRAM_RE = re.compile(r"(?:\A|[/\\])(?:docker|podman|az)(?:\.exe|\.cmd)?\Z", re.IGNORECASE)
+_ATTACHED_P_RE = re.compile(r"-p(?=.)", re.DOTALL)
+# What stands after -c is a script, not one value, when a shell or Python
+# runs it (bash -c, sh -lc, python -c): one that begins "PGPASSWORD=x psql
+# ..." keeps the rest of its text. That holds while every argument since the
+# program has been one of its options (a shell's -o takes a value:
+# bash -o pipefail -c). To other programs -c is an ordinary flag (wget -c,
+# pg_dump -c, git -c name=value), and the next argument is read like any other.
+_SCRIPT_PROGRAM_RE = re.compile(
+    r"(?:\A|[/\\])(?:(?P<shell>(?:ba|da|z|k|a)?sh)|python[0-9.]*)(?:\.exe)?\Z", re.IGNORECASE
+)
 _SCRIPT_OPTION_RE = re.compile(r"-[A-Za-z]*c")
+_SHELL_VALUE_OPTION_RE = re.compile(r"-[A-Za-z]*[oO]")
 # A URL that is an argument, or the value attached to an option or a name
 # (--index-url=URL, DATABASE_URL=URL, --env=DATABASE_URL=URL, -xURL).
 _URL_ARGUMENT_RE = re.compile(r"((?:(?:[^=\s]*=){1,2}|-[A-Za-z])?[A-Za-z][A-Za-z0-9+.-]{1,15}://)(.*)", re.DOTALL)
@@ -464,20 +481,34 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
     (``--password``, ``--db-password``, ``--token``, ``--api-key``) and what
     follows its ``=``; the value of an argument that is ``NAME=value`` or
     ``Name: value`` with a secret's name (``PGPASSWORD=x``, ``X-Api-Key: x``);
-    and the user info of a URL argument. Everything :func:`redact_error_text`
-    recognises inside one argument (an authorization header, a token, a
-    signed URL) is masked as well. The argument after ``-c`` is a script
-    (``bash -c``), read with those text rules only. Quote the result for
-    display afterwards, never before. A caller that reads the arguments with
-    the text rules itself (``display_command``) turns them off here.
+    the password attached to ``-p`` of the MySQL and MariaDB clients
+    (``mysql -px``) and the argument after ``-p`` of ``docker login``,
+    ``podman login`` and ``az login``; and the user info of a URL argument.
+    Everything :func:`redact_error_text` recognises inside one argument (an
+    authorization header, a token, a signed URL) is masked as well. The
+    argument after ``-c`` of a shell or Python (``bash -c``, ``python -c``)
+    is a script, read with those text rules and the URL rule only. Quote the
+    result for display afterwards, never before. A caller that reads the
+    arguments with the text rules itself (``display_command``) turns them off
+    here.
     """
     shown: list[str] = []
-    after_curl = False
+    after_curl = after_mysql = after_login = False
+    login_program = False
     sshpass_options = False
+    # "shell" or "python" while every argument since such a program has been one of its options.
+    script_options = ""
     expected = ""
     for argument in map(str, arguments):
         value_of, expected = expected, ""
         curl_flags, after_curl = after_curl, after_curl or bool(_CURL_WORD_RE.search(argument))
+        opens_script = bool(script_options) and not value_of and bool(_SCRIPT_OPTION_RE.fullmatch(argument))
+        if script_program := _SCRIPT_PROGRAM_RE.search(argument):
+            script_options = "shell" if script_program.group("shell") else "python"
+        elif value_of != "shell option" and (value_of or not argument.startswith("-")):
+            script_options = ""
+        elif script_options == "shell" and not value_of and _SHELL_VALUE_OPTION_RE.fullmatch(argument):
+            expected = "shell option"
         if value_of == "user":
             shown.append(_mask_user_password(argument))
             continue
@@ -496,6 +527,18 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
             sshpass_options = False
         if _SSHPASS_PROGRAM_RE.search(argument):
             sshpass_options = True
+        after_mysql = after_mysql or bool(_MYSQL_PROGRAM_RE.search(argument))
+        if _LOGIN_PROGRAM_RE.search(argument):
+            login_program = True
+        elif login_program and argument == "login":
+            after_login = True
+        if not value_of and (after_mysql or after_login) and _ATTACHED_P_RE.match(argument):
+            shown.append(f"-p{REDACTED}")
+            continue
+        if not value_of and after_login and argument == "-p":
+            expected = "password"
+            shown.append(argument)
+            continue
         if curl_flags and (user_flag := _CURL_USER_ARGUMENT_RE.fullmatch(argument)):
             flag, user = user_flag.groups()
             expected = "" if user else "user"
@@ -503,9 +546,12 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
             continue
         if _SECRET_OPTION_RE.fullmatch(argument):
             expected = "secret"
-        elif _SCRIPT_OPTION_RE.fullmatch(argument):
+        elif opens_script:
             expected = "script"
-        elif value_of != "script":
+        elif value_of == "script":
+            # A URL is one whole argument, so this cannot cut a script.
+            argument = _mask_url_user_info(argument)
+        else:
             masked = _mask_secret_pair(argument)
             if masked != argument:
                 shown.append(masked)
@@ -536,9 +582,18 @@ def _mask_sshpass_option(option: str) -> tuple[str, str]:
 
 
 def _is_secret_value(value: str, name: str = "") -> bool:
-    """Whether an argument, or the rest of one, is the value of the secret named in front of it."""
+    """Whether an argument, or the rest of one, is the value of the secret named in front of it.
+
+    The whole value is read for a yes or no (``--use-token=true``), so a
+    passphrase that begins with one (``no Kq8Wj5``) is a secret; only a
+    parser's ``token: word`` is read by its first word.
+    """
     words = value.split(None, 1)
-    return bool(words) and not _is_no_secret(name, words[0]) and not (not name and _OPTION_SHAPED_RE.fullmatch(value))
+    if not words or _NO_VALUE_RE.fullmatch(value.strip()):
+        return False
+    if _TOKEN_COLON_RE.fullmatch(name) and _PLAIN_WORD_RE.fullmatch(words[0]):
+        return False
+    return bool(name) or not _OPTION_SHAPED_RE.fullmatch(value)
 
 
 def _mask_secret_pairs(argument: str) -> str:

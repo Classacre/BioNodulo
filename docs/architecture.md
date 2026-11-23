@@ -255,6 +255,12 @@ whatever it holds (a quote, a blank, a line break):
 - the argument after curl's `-u`, `--user`, `-U`, `--proxy-user` and after
   sshpass's `-p`, and the value attached to them (`-ualice:x`,
   `--user=alice:x`, `-px`);
+- the password attached to `-p` of the MySQL and MariaDB clients (`mysql`,
+  `mysqldump`, `mysqladmin`, `mysqlimport`, `mariadb`, `mariadb-dump`:
+  `-px`; a bare `-p` prompts and `-P` is the port), and the argument after
+  `-p` (or attached to it) of `docker login`, `podman login` and `az login`;
+  the program is known by its base name, behind a path or `env NAME=value`
+  too;
 - the argument after an option that names a secret (`--password`,
   `--db-password`, `--token`, `--api-key`) and what follows its `=`;
 - an argument that is `NAME=value` or `Name: value` with a secret's name
@@ -265,8 +271,11 @@ whatever it holds (a quote, a blank, a line break):
   (`--index-url=https://user:x@host/`).
 
 What the text rules above find inside one argument is masked as well; the
-argument after `-c` (`bash -c`, `python -c`) is a script and is read with
-the text rules only. `display_command` in `subprocess_runner.py` then shows
+argument after `-c` of a shell or Python (`bash -c`, `sh -lc`,
+`bash -o pipefail -c`, `python -c`) is a script and is read with the text
+rules and the URL rule only. To any other program `-c` is an ordinary flag
+(`wget -c`, `pg_dump -c`, `git -c name=value`), and the argument after it is
+read like any other. `display_command` in `subprocess_runner.py` then shows
 the masked arguments as one POSIX shell line, on Windows too: an argument is
 quoted like `shlex.quote`, one holding an apostrophe is written in double
 quotes, the mask's asterisks need no quotes (`curl -u alice:*** URL`). That
@@ -296,13 +305,14 @@ rules, which hold for a shell string and for the text inside one argument:
   `-` (`--password -x`);
 - a flag and its value in one double-quoted word (`"-ualice:x y"`) is not
   read for curl and sshpass;
-- what no rule names is not masked: `mysql -pSECRET`, `docker login -p`, an
-  `Authorization` header with a scheme other than Basic or Bearer, SQL
-  (`PASSWORD 'x'`), a password in the source text of a script.
+- what no rule names is not masked: an `Authorization` header with a scheme
+  other than Basic or Bearer, SQL (`PASSWORD 'x'`), a password in the source
+  text of a script; in a shell string (not in an argument list) also
+  `mysql -pSECRET`, `docker login -p`, `podman login -p` and `az login -p`.
 
 Limits in an argument list: the argument after a secret option is left alone
-when it reads as the next option (`--verbose`, `-v`) or as yes, no, true,
-false, none or null; an argument that begins with a secret's name is masked
+when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
+false, none or null as a whole (`no Kq8Wj5` is a value, masked); an argument that begins with a secret's name is masked
 to its end even when it is a command given to `ssh` (`ssh host
 'PGPASSWORD=x psql'` shows `PGPASSWORD=***`); a URL password that holds `/`,
 `?` or `#` is found only when what stands before that character is not a

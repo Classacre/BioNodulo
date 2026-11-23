@@ -377,6 +377,28 @@ async def test_a_password_holding_an_apostrophe_in_an_argument_list_is_masked_wh
         (["tool", "--token=t'ok3n9", "--db-password", "p'w"], "tool --token=*** --db-password ***"),
         (["env", "PGPASSWORD=p'w 1", "psql", "-h", "db"], "env PGPASSWORD=*** psql -h db"),
         (["bash", "-c", "PGPASSWORD='p w' psql -h db | gzip"], "bash -c \"PGPASSWORD='***' psql -h db | gzip\""),
+        # The argument after -c is a script only for a shell or Python, also
+        # behind its other options; to any other program -c is a flag.
+        (["/bin/sh", "-lc", "PGPASSWORD='p w' psql -h db | gzip"], "/bin/sh -lc \"PGPASSWORD='***' psql -h db | gzip\""),
+        (["bash", "-o", "pipefail", "-c", "PGPASSWORD='p w' psql | gzip"], "bash -o pipefail -c \"PGPASSWORD='***' psql | gzip\""),
+        (["python3", "-u", "-c", "TOKEN='abc1'; print(TOKEN)"], "python3 -u -c \"TOKEN='***'; print(TOKEN)\""),
+        (["bash", "-c", "https://alice:p'w@h/x"], "bash -c https://***@h/x"),
+        (["wget", "-c", "https://alice:Kq8'Wj5@h/x"], "wget -c https://***@h/x"),
+        (["pg_dump", "-c", "--dbname=postgresql://alice:Kq8'Wj5@db/app"], "pg_dump -c --dbname=postgresql://***@db/app"),
+        (["pg_dump", "-c", "postgresql://alice:Kq8'Wj5@db/app"], "pg_dump -c postgresql://***@db/app"),
+        (["tool", "-vc", "PGPASSWORD=Kq8'Wj5"], "tool -vc PGPASSWORD=***"),
+        (["git", "-c", "credential.password=Kq8'Wj5", "fetch"], "git -c credential.password=*** fetch"),
+        (["bash", "script.sh", "-c", "PGPASSWORD=Kq8'Wj5"], "bash script.sh -c PGPASSWORD=***"),
+        # A value that begins with a yes or no word is still a value.
+        (["mysql", "--password=no Kq8Wj5", "-h", "db"], "mysql --password=*** -h db"),
+        (["env", "PGPASSWORD=true story Kq8Wj5", "psql"], "env PGPASSWORD=*** psql"),
+        (["mysql", "--password", "no Kq8Wj5"], "mysql --password ***"),
+        # Named tools that take a password on -p.
+        (["mysql", "-h", "db", "-uroot", "-pKq8'Wj5", "app"], "mysql -h db -uroot -p*** app"),
+        (["env", "A=1", "C:\\Tools\\mariadb-dump.exe", "-pKq8 Wj5"], "env A=1 'C:\\Tools\\mariadb-dump.exe' -p***"),
+        (["docker", "login", "-u", "al", "-p", "Kq8'Wj5", "reg.example.org"], "docker login -u al -p *** reg.example.org"),
+        (["/usr/bin/podman", "login", "-pKq8'Wj5", "quay.io"], "/usr/bin/podman login -p*** quay.io"),
+        (["az", "login", "-u", "a@example.org", "-p", "Kq8 Wj5"], "az login -u a@example.org -p ***"),
         # An argument that begins with a secret's name is its value to the end.
         (["ssh", "host", "PGPASSWORD=p w psql -h db"], "ssh host PGPASSWORD=***"),
         (["docker", "run", "-ePGPASSWORD=p'w", "--env=API_TOKEN=t k", "img"], "docker run -ePGPASSWORD=*** --env=API_TOKEN=*** img"),
@@ -425,6 +447,14 @@ def test_the_command_shown_for_an_argument_list_has_no_password_holding_a_quote(
         ["curl", "-u", "admin", "-A", "Mozilla/5.0", "--user-agent=probe:1", "https://h:8443/x"],
         ["curl", "https://eutils.ncbi.nlm.nih.gov/efetch.fcgi?db=nuccore&id=NM_000546.6", "-o", "file://C:/out/@a"],
         ["tool", "--no-password", "--verbose", "--token-file", "/data/token.txt", "--use-token", "true"],
+        ["tool", "--password=none", "--use-token=true", "--secret", "no"],
+        ["mysql", "-h", "db", "-P", "3306", "-P3307", "-p", "app"],
+        ["docker", "run", "-p", "8080:80", "-pfoo", "img"],
+        ["podman", "run", "-p", "8080:80", "img"],
+        ["docker", "login", "-u", "alice", "--password-stdin", "registry.example.org"],
+        ["az", "vm", "list", "-p", "x"],
+        ["mkdir", "-p", "-pv", "out/dir"],
+        ["wget", "-c", "https://example.org/data.tsv"],
         ["env", "PWD=/home/user/work", "OLDPWD=/home", "USE_TOKEN=no", "ls", "/etc/passwd"],
         ["echo", "token: ATG at line 3", "pwd: /home/user"],
     ],
@@ -461,6 +491,18 @@ ARGUMENT_FORMS: dict[str, Any] = {
     "bash -c --password=": lambda secret: ["bash", "-c", f"mysql --password={shlex.quote(secret)} db < dump.sql"],
     "bash -c PGPASSWORD=": lambda secret: ["bash", "-c", f"PGPASSWORD={shlex.quote(secret)} psql -h db"],
     "bash -c sshpass": lambda secret: ["bash", "-c", f"sshpass -p {shlex.quote(secret)} ssh host ls"],
+    # After another program's -c the next argument is read like any other.
+    "wget -c URL": lambda secret: ["wget", "-c", f"https://alice:{secret}@h/x"],
+    "pg_dump -c --dbname=URL": lambda secret: ["pg_dump", "-c", f"--dbname=postgresql://alice:{secret}@db/app"],
+    "pg_dump -c URL": lambda secret: ["pg_dump", "-c", f"postgresql://alice:{secret}@db/app"],
+    "-vc PGPASSWORD=": lambda secret: ["tool", "-vc", f"PGPASSWORD={secret}"],
+    "git -c credential.password=": lambda secret: ["git", "-c", f"credential.password={secret}", "fetch"],
+    "mysql -p attached": lambda secret: ["mysql", "-h", "db", "-P", "3306", "-uadmin", f"-p{secret}", "app"],
+    "mysqldump -p behind env and a path": lambda secret: ["env", "TZ=UTC", "/usr/bin/mysqldump", f"-p{secret}", "app"],
+    "mariadb.exe -p": lambda secret: ["C:\\Tools\\mariadb.exe", f"-p{secret}"],
+    "docker login -p": lambda secret: ["docker", "login", "-u", "alice", "-p", secret, "registry.example.org"],
+    "podman login -p": lambda secret: ["podman", "login", "-p", secret, "quay.io"],
+    "az login -p": lambda secret: ["az", "login", "-u", "alice@example.org", "-p", secret],
 }
 # A secret for each character that quoting or a rule could stumble over.
 SECRET_CHARACTERS = {
@@ -511,7 +553,10 @@ def test_no_form_of_argument_shows_a_piece_of_its_secret(form: str, secret: str)
 
 
 @pytest.mark.parametrize("form", ARGUMENT_FORMS)
-@pytest.mark.parametrize("secret", ["'Zq7xKv9w", "Zq7xKv9w'", '"Zq7xKv9w', "Zq7xKv9w\\", " Zq7xKv9w", "-Zq7x Kv9w"])
+@pytest.mark.parametrize(
+    "secret",
+    ["'Zq7xKv9w", "Zq7xKv9w'", '"Zq7xKv9w', "Zq7xKv9w\\", " Zq7xKv9w", "-Zq7x Kv9w", "no Zq7xKv9w", "true story Zq7xKv9w"],
+)
 def test_a_secret_that_begins_or_ends_with_a_quote_is_masked_whole(form: str, secret: str) -> None:
     shown = display_command(ARGUMENT_FORMS[form](secret))
 
@@ -548,6 +593,11 @@ def test_what_the_text_rules_find_inside_one_argument_is_masked_in_it() -> None:
         ("URL after =", "#"),
         ("bash -c curl", "'"),
         ("bash -c PGPASSWORD=", "&"),
+        ("wget -c URL", "'"),
+        ("git -c credential.password=", "'"),
+        ("mysql -p attached", "'"),
+        ("docker login -p", " "),
+        ("az login -p", '"'),
     ],
 )
 async def test_the_real_runner_shows_no_piece_of_a_secret(tmp_path: Path, form: str, character: str) -> None:
