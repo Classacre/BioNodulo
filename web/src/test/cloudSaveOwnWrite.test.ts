@@ -346,8 +346,13 @@ describe('a run does not write a workflow that has no unsaved change', () => {
   it('sends nothing for a clean tab, waits for a save on its way, and saves what differs', async () => {
     const { queue } = editor();
     queue.trackServerRow(loaded, START);
+    // Not even for a moment does the tab count as unsaved.
+    const stateChanged = vi.fn();
+    const unsubscribe = queue.subscribe(stateChanged);
     await queue.saveNow(loaded);
+    unsubscribe();
     expect(site.puts).toEqual([]);
+    expect(stateChanged).not.toHaveBeenCalled();
     expect(queue.getStates()).toEqual({});
 
     // A save of the same content is on its way: the run waits for it and adds no second one.
