@@ -32,7 +32,7 @@ import NodeDownloadBar from './NodeDownloadBar';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import { paramLabel } from '../../utils/paramLabels';
 import { sameParamLayers } from '../../utils/paramVisibility';
-import { textColorOn, typeColor } from '../../utils/typeColors';
+import { portColorVars, textColorOn } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
 
@@ -47,7 +47,7 @@ type Port = GraphNode['inputs'][number];
 /** What every port handle carries: its colour and how the canvas finds it. */
 function portProps(direction: 'in' | 'out', port: { name: string; type: string }, style?: CSSProperties) {
   return {
-    style: { ...style, '--port-color': typeColor(port.type) } as CSSProperties,
+    style: { ...style, ...portColorVars(port.type) } as CSSProperties,
     'data-port': `${direction}:${port.name}`,
     'data-type': port.type,
   };

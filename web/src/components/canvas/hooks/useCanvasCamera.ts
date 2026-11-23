@@ -2,7 +2,8 @@
 // focusing a node, the camera a workflow or subgraph level opens with, and the
 // conversions between the screen and the flow. While the view is locked, a
 // fit, a focus or a zoom the user asks for leaves the camera alone and says
-// so, offering to unlock; opening a workflow still frames it.
+// so, offering to unlock, and a camera set from outside (an undo, following a
+// collaborator) is not applied; opening a workflow still frames it.
 import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
   getViewportForBounds, useReactFlow, useStoreApi,
@@ -266,7 +267,10 @@ export function useCanvasCamera({
     frameRequestRef.current = null;
     void rf.zoomTo(1, { duration: FIT_ALL.duration });
   }, [rf]);
+  // The camera an undo step or a followed collaborator brings: a locked view
+  // stays where it is, without a word, as the step itself is still undone.
   const setViewport = useCallback((vp: SavedViewport) => {
+    if (lockedRef.current) return;
     frameRequestRef.current = null;
     rf.setViewport({ x: vp.x, y: vp.y, zoom: vp.scale });
   }, [rf]);

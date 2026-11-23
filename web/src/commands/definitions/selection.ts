@@ -107,10 +107,8 @@ export const SELECTION_COMMANDS: Command[] = [
     clipboardEvent: 'cut',
   }, (actions, ids, { clipboardEvent }) => {
     if (clipboardEvent && copiesPageText()) return;
-    const payload = actions.copy(ids);
-    if (!payload) return;
-    writeClipboard(payload, clipboardEvent);
-    actions.remove(ids);
+    const payload = actions.cut(ids);
+    if (payload) writeClipboard(payload, clipboardEvent);
   }),
   {
     id: 'canvas.paste',
@@ -172,7 +170,9 @@ export const SELECTION_COMMANDS: Command[] = [
     allowRepeat: false,
   }, (actions, ids) => actions.toggleCollapse(ids)),
   {
-    // Also deletes the selected links, so it is not tied to a node selection.
+    // The key (and the palette) deletes the selected links as well, so it is
+    // not tied to a node selection; from a node's menu or the toolbar, which
+    // name the node, it deletes nodes and their own links only.
     id: 'canvas.delete',
     titleKey: 'canvas.menu.delete',
     group: COMMAND_GROUPS.Edit,
@@ -180,7 +180,9 @@ export const SELECTION_COMMANDS: Command[] = [
     altBindings: ['Backspace'],
     scope: 'canvas',
     allowRepeat: false,
-    run: (ctx, args) => { ctx.canvas?.actions.remove(selectionTargets(ctx, args)); },
+    run: (ctx, args) => {
+      ctx.canvas?.actions.remove(selectionTargets(ctx, args), { withSelectedLinks: !argsOf(args).nodeId });
+    },
   },
   ...ALIGN_EDGES.map(edge => selectionCommand({
     id: `canvas.align.${edge}`,

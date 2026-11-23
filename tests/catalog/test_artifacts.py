@@ -1,4 +1,3 @@
-import importlib
 import json
 import os
 import subprocess
@@ -9,8 +8,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from bionodulo.nodes.catalog.artifacts import ARTIFACT_REGISTRY, ARTIFACT_TYPES
 from bionodulo.nodes.contract.artifacts import (
+    ARTIFACT_REGISTRY,
+    ARTIFACT_TYPES,
     ArtifactContainer,
     ArtifactPort,
     ArtifactRegistry,
@@ -863,25 +863,9 @@ def test_registry_serialization_contains_only_declared_type_state() -> None:
     assert tuple(ArtifactRegistry.model_json_schema()["properties"]) == ("types",)
 
 
-def test_catalog_artifacts_imports_without_a_catalog_initializer() -> None:
-    catalog_artifacts = importlib.import_module("bionodulo.nodes.catalog.artifacts")
-
-    assert catalog_artifacts.ARTIFACT_TYPES is ARTIFACT_TYPES
-    assert catalog_artifacts.ARTIFACT_REGISTRY is ARTIFACT_REGISTRY
-
-
-@pytest.mark.parametrize(
-    "module_name",
-    (
-        "bionodulo.nodes.contract.artifacts",
-        "bionodulo.nodes.catalog.artifacts",
-    ),
-)
-def test_artifact_imports_do_not_load_or_register_legacy_nodes(
-    module_name: str,
-) -> None:
+def test_artifact_imports_do_not_load_or_register_legacy_nodes() -> None:
     result = run_fresh_python(
-        f"""
+        """
 import importlib
 import sys
 
@@ -890,7 +874,7 @@ legacy_modules = (
     "bionodulo.nodes.command_node",
     "bionodulo.nodes.registry",
 )
-importlib.import_module({module_name!r})
+importlib.import_module("bionodulo.nodes.contract.artifacts")
 loaded = tuple(name for name in legacy_modules if name in sys.modules)
 assert loaded == (), loaded
 """

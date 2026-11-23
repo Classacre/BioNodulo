@@ -12,7 +12,6 @@ WINDOWS_SKIP_MODULES = {
 WINDOWS_SKIP_TESTS = {
     "tests/catalog/test_parameters.py::test_json_accepts_128_nested_containers_across_recursive_operations[array]": "pydantic serialization depth behaves differently on Windows",
     "tests/catalog/test_parameters.py::test_json_accepts_128_nested_containers_across_recursive_operations[object]": "pydantic serialization depth behaves differently on Windows",
-    "tests/catalog/test_repository_worker_lock.py::test_boto3_stack_guard_uses_packaging_floor_marker_signature": "LF pinned bytes; Windows CRLF checkout",
     "tests/catalog/test_repository_worker_lock.py::test_repository_lock_contains_one_universal_boto3_stack": "LF pinned bytes; Windows CRLF checkout",
     "tests/nodes/alignment/test_bowtie2_hisat2_family.py::test_hisat2_fake_execution_stages_space_safe_inputs": "POSIX path assertion (Windows path separators)",
     "tests/nodes/alignment/test_minimap2_star_family.py::test_minimap2_index_models_the_native_mmi_file": "POSIX path assertion (Windows path separators)",

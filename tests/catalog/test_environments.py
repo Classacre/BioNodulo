@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -13,6 +14,151 @@ SHA_A = "sha256:" + "a" * 64
 SHA_B = "sha256:" + "b" * 64
 SHA_C = "sha256:" + "c" * 64
 SHA_D = "sha256:" + "d" * 64
+
+
+_ALLOWED_CONTRACT_IMPORT_MODULES = frozenset(
+    {
+        "__future__",
+        "bionodulo.nodes.contract._package_identity",
+        "bionodulo.nodes.contract.artifacts",
+        "bionodulo.nodes.contract.environments",
+        "enum",
+        "hashlib",
+        "ipaddress",
+        "json",
+        "math",
+        "pydantic",
+        "re",
+        "typing",
+        "urllib.parse",
+    }
+)
+
+
+_PROHIBITED_CALLS = frozenset(
+    {
+        "__import__",
+        "builtins.__import__",
+        "importlib.import_module",
+        "os.popen",
+        "os.system",
+        "shlex.join",
+    }
+)
+
+
+_PROHIBITED_MODULE_PREFIXES = (
+    "aiohttp",
+    "aiodocker",
+    "apptainer",
+    "bionodulo.execution",
+    "bionodulo.environments",
+    "bionodulo.manager.runtime_installer",
+    "bionodulo.nodes.base",
+    "bionodulo.nodes.builtin",
+    "bionodulo.nodes.command_node",
+    "bionodulo.nodes.legacy",
+    "bionodulo.nodes.registry",
+    "bionodulo.nodes.types",
+    "containerd",
+    "curl_cffi",
+    "docker",
+    "http.client",
+    "httpcore",
+    "httplib2",
+    "httpx",
+    "kubernetes",
+    "legacy",
+    "podman",
+    "pycurl",
+    "requests",
+    "shlex",
+    "singularity",
+    "spython",
+    "subprocess",
+    "urllib.request",
+    "urllib3",
+)
+
+
+def _dotted_ast_name(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _dotted_ast_name(node.value)
+        if parent is not None:
+            return f"{parent}.{node.attr}"
+    return None
+
+
+def _expand_ast_binding(value: str, bindings: dict[str, str]) -> str:
+    first, separator, remainder = value.partition(".")
+    seen: set[str] = set()
+    while first in bindings and first not in seen:
+        seen.add(first)
+        replacement = bindings[first]
+        value = replacement + (f".{remainder}" if separator else "")
+        first, separator, remainder = value.partition(".")
+    return value
+
+
+def _is_prohibited_reference(value: str) -> bool:
+    return (
+        value in _PROHIBITED_CALLS
+        or value == "_shell_join"
+        or value.endswith("._shell_join")
+        or any(value == prefix or value.startswith(prefix + ".") for prefix in _PROHIBITED_MODULE_PREFIXES)
+    )
+
+
+def _contract_ast_violations(source: str, *, filename: str) -> tuple[str, ...]:
+    tree = ast.parse(source, filename=filename)
+    bindings: dict[str, str] = {}
+    violations: set[str] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name not in _ALLOWED_CONTRACT_IMPORT_MODULES:
+                    violations.add(f"{filename}:{node.lineno}: prohibited import {alias.name}")
+                local_name = alias.asname or alias.name.split(".", 1)[0]
+                bindings[local_name] = alias.name if alias.asname else local_name
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level or module not in _ALLOWED_CONTRACT_IMPORT_MODULES:
+                violations.add(f"{filename}:{node.lineno}: prohibited import {module or '<relative>'}")
+            for alias in node.names:
+                if alias.name == "*":
+                    violations.add(f"{filename}:{node.lineno}: wildcard import")
+                    continue
+                bindings[alias.asname or alias.name] = f"{module}.{alias.name}"
+
+    assignments = sorted(
+        (node for node in ast.walk(tree) if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr))),
+        key=lambda node: (node.lineno, node.col_offset),
+    )
+    for node in assignments:
+        dotted = _dotted_ast_name(node.value)
+        if dotted is None:
+            continue
+        resolved = _expand_ast_binding(dotted, bindings)
+        targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
+        for target in targets:
+            if isinstance(target, ast.Name):
+                bindings[target.id] = resolved
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_shell_join":
+            violations.add(f"{filename}:{node.lineno}: prohibited helper _shell_join")
+        if isinstance(node, ast.Call):
+            dotted = _dotted_ast_name(node.func)
+            if dotted is None:
+                continue
+            resolved = _expand_ast_binding(dotted, bindings)
+            if _is_prohibited_reference(resolved):
+                violations.add(f"{filename}:{node.lineno}: prohibited call {resolved}")
+
+    return tuple(sorted(violations))
 
 
 def test_package_requirement_accepts_only_small_explicit_constraint_language() -> None:
@@ -1276,3 +1422,29 @@ def test_environment_module_is_declarative_and_isolated_from_execution_code() ->
         "legacy.executor",
     ):
         assert forbidden not in source
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "import subprocess as process\nprocess.run(('tool',))\n",
+        "from os import system as launch\nlaunch('tool')\n",
+        "import os as operating\nrunner = operating.popen\nrunner('tool')\n",
+        "from shlex import join as render\nrender(('tool',))\n",
+        "from urllib import request as web\nweb.urlopen('https://example.org')\n",
+        "import httpx as client\nclient.get('https://example.org')\n",
+        "import docker as runtime\nruntime.from_env()\n",
+        "from bionodulo.nodes.legacy import executor\nexecutor.run()\n",
+        "def _shell_join(tokens):\n    return ' '.join(tokens)\n_shell_join(('tool',))\n",
+        "loader = __import__\nloader('subprocess')\n",
+    ),
+)
+def test_ast_isolation_rejects_prohibited_aliases(source: str) -> None:
+    assert _contract_ast_violations(source, filename="synthetic.py")
+
+
+def test_environment_module_passes_ast_execution_isolation() -> None:
+    path = Path(env.__file__)
+    source = path.read_text(encoding="utf-8")
+
+    assert _contract_ast_violations(source, filename=str(path)) == ()

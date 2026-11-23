@@ -50,7 +50,7 @@ import { useCanvasActions } from './hooks/useCanvasActions';
 import { useCanvasCamera } from './hooks/useCanvasCamera';
 import { useCanvasMenu } from './hooks/useCanvasMenu';
 import { useCanvasPlacement } from './hooks/useCanvasPlacement';
-import { useCanvasSelection, useCursorBroadcast } from './hooks/useCanvasPresence';
+import { endOutsideTextSelection, useCanvasSelection, useCursorBroadcast } from './hooks/useCanvasPresence';
 
 export type { WorkflowCanvasRef };
 
@@ -150,7 +150,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     dropFrameOnUserMove: camera.dropFrameOnUserMove,
   });
 
-  const { menu, onNodeContextMenu, onEdgeContextMenu, onPaneContextMenu, openFor, close: closeMenu } = useCanvasMenu(graph.setNodes);
+  const { menu, onNodeContextMenu, onEdgeContextMenu, onPaneContextMenu, openFor, close: closeMenu } = useCanvasMenu(graph.setNodes, graph.setEdges);
   const [propsNodeId, setPropsNodeId] = useState<string | null>(null);
   const [commentOpenNodeId, setCommentOpenNodeId] = useState<string | null>(null);
   // Per-node log viewer, opened from the node context menu or a node's "View
@@ -162,7 +162,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const edits = useCanvasActions({
     view, hostRef, setRfNodes: graph.setNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
     onNodesChange, onEdgesChange, fitView, frameAspect: camera.frameAspect, pastePoint: placement.pastePoint, menuOpen: menu !== null,
-    openProperties: setPropsNodeId, openComments: setCommentOpenNodeId,
+    openProperties: setPropsNodeId, openComments: setCommentOpenNodeId, objectInfo,
   });
   const { actions, executeSelected, createGroupFromSelection, ungroupSelection, autoLayout, exitSubgraph } = edits;
   // Route React Flow's internal warnings/errors into the app log instead of the
@@ -199,6 +199,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         onMouseMove={event => { placement.trackPointer(event); if (collabSessionActive) cursor.onMouseMove(event); }}
         onMouseLeave={() => { placement.forgetPointer(); if (collabSessionActive) cursor.onMouseLeave(); }}
         onDoubleClick={placement.onHostDoubleClick}
+        onPointerDownCapture={endOutsideTextSelection}
       >
       <ReactFlow
         nodes={graph.nodes}

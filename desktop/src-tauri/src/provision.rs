@@ -408,10 +408,7 @@ async fn run_stream(
         cmd.env(k, v);
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.creation_flags(0x0800_0000);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to launch {exe}: {e}"))?;

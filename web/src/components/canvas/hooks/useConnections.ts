@@ -81,7 +81,10 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
 
   // Writes `next` as one undo step and returns how to take `made` back: the
   // link it was moved from comes back (`before`, for a moved link end), and so
-  // do the links its input gave up (`replaced`), which a toast names.
+  // do the links its input gave up (`replaced`), which a toast names. A link
+  // comes back only while it still makes sense: both its nodes are there, its
+  // input is free and it closes no loop; otherwise Undo says so (and a moved
+  // end that cannot go back stays where it is).
   const commitLink = useCallback((next: WorkflowEdge[], made: WorkflowEdge, before: WorkflowEdge | null, replaced: WorkflowEdge[]) => {
     emitEdges(next);
     onPushHistory();
@@ -92,10 +95,30 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       const now = current.find(e => e.id === made.id);
       // Changed since, by an edit or an undo: it is not this link any more.
       if (!now || !sameLink(now, made)) return;
+      const present = new Set(refs.nodes.current.map(n => n.id));
+      const levelPrefix = viewPrefix(refs.path.current);
+      const boundary = refs.path.current.length
+        ? { inputs: `${levelPrefix}${IO_INPUTS_TYPE}`, outputs: `${levelPrefix}${IO_OUTPUTS_TYPE}` }
+        : undefined;
+      const fits = (edge: WorkflowEdge, edges: readonly WorkflowEdge[]) => present.has(edge.from.node) && present.has(edge.to.node)
+        && !edges.some(e => sameSlot(e, edge))
+        && explainRefusal(
+          { fromNode: edge.from.node, fromType: 'source', toNode: edge.to.node, toType: 'target' },
+          { adjacency: adjacencyOf(edges), boundary },
+        ) === null;
       const rest = current.filter(e => e.id !== made.id);
+      if (before && !fits(before, rest)) {
+        toast.info(t('canvas.connection.notRestored'), { message: t('canvas.connection.notRestoredReason') });
+        return;
+      }
       if (before) rest.push(before);
-      emitEdges(rest.some(e => sameSlot(e, made)) ? rest : [...rest, ...replaced]);
+      let lost = 0;
+      for (const edge of replaced) {
+        if (fits(edge, rest)) rest.push(edge); else lost += 1;
+      }
+      emitEdges(rest);
       onPushHistory();
+      if (lost) toast.info(t('canvas.connection.notRestored'), { message: t('canvas.connection.notRestoredReason') });
     };
     const gaveUp = replaced.filter(edge => !sameLink(edge, made));
     if (gaveUp.length) {
@@ -237,6 +260,13 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
   // node's port list.
   const onConnectEnd = useCallback((event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
     const { fromNode, fromHandle, toHandle } = state;
+    // Let go of on the port it started from: a link given up, not one refused
+    // (and a moved link end stays where it was).
+    if (toHandle && fromHandle && toHandle.nodeId === fromHandle.nodeId && toHandle.id === fromHandle.id
+      && toHandle.type === fromHandle.type) {
+      if (reconnecting.current) reconnectRefused.current = true;
+      return;
+    }
     if (toHandle && !state.isValid && fromHandle) {
       if (reconnecting.current) reconnectRefused.current = true;
       const attempt: LinkAttempt = {
