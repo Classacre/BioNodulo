@@ -104,14 +104,17 @@ function sortRankedTemplates(items: RankedTemplate[], mode: TemplateSortMode): R
   return next;
 }
 
-function TemplateThumbnail({ template }: { template: TemplateCardInfo }) {
+function TemplateThumbnail({ template, objectInfo }: { template: TemplateCardInfo; objectInfo: ObjectInfo }) {
   const url = templateThumbnailUrl(template);
   const initials = template.name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase()).join('') || 'T';
 
   // When no server-supplied thumbnail URL exists, fetch the workflow JSON and
   // render an in-browser PNG (with the workflow embedded via tEXt) so a drag
-  // off the card lands a workflow-bearing PNG identical to an export.
+  // off the card lands a workflow-bearing PNG identical to an export. Templates
+  // carry no node metadata, so the catalogue colours and sizes its nodes; a
+  // card drawn before the catalogue arrived is drawn again once it has.
   const [renderedUrl, setRenderedUrl] = useState<string | null>(null);
+  const catalogue = Object.keys(objectInfo).length > 0 ? objectInfo : undefined;
   useEffect(() => {
     if (url || !template.filename) return;
     let cancelled = false;
@@ -122,12 +125,12 @@ function TemplateThumbnail({ template }: { template: TemplateCardInfo }) {
         if (cancelled) return;
         const workflow = (data.workflow ?? data) as unknown;
         if (!workflow || typeof workflow !== 'object') return;
-        const result = await getOrRenderTemplateThumbnail(template.id, workflow as never);
+        const result = await getOrRenderTemplateThumbnail(template.id, workflow as never, catalogue);
         if (result && !cancelled) setRenderedUrl(result.objectUrl);
       })
       .catch(() => { /* network/parse error — fall back to initials block */ });
     return () => { cancelled = true; };
-  }, [url, template.id, template.filename]);
+  }, [url, template.id, template.filename, catalogue]);
 
   const finalUrl = url || renderedUrl;
 
@@ -164,7 +167,7 @@ function TemplateCard({ template, needs, objectInfo, localUses, onLoad }: Templa
   const { t } = useTranslation();
   return (
     <article className="template-card">
-      <TemplateThumbnail template={template} />
+      <TemplateThumbnail template={template} objectInfo={objectInfo} />
       <div className="template-card-content">
         <div className="template-card-header">
           <h4>
