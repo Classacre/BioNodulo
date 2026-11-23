@@ -3,8 +3,8 @@ import { hasOpenOverlay } from '../state/overlays';
 import { getCommandContext } from './context';
 import { executeCommand, getCommand, isCommandVisible } from './registry';
 
-/** The text field a key press was aimed at, or null when it was not aimed at one. */
-function editableTarget(target: EventTarget | null): HTMLElement | null {
+/** The text field a key press (or a pointer press) was aimed at, or null when it was not aimed at one. */
+export function editableTarget(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof HTMLElement)) return null;
   const tag = target.tagName.toLowerCase();
   const editable = tag === 'input'

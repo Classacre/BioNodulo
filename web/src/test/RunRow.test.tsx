@@ -52,6 +52,42 @@ describe('RunRow', () => {
     expect(screen.queryByText(/Execution failed for/)).not.toBeInTheDocument();
   });
 
+  it('names the failed node alone when it left no reason, without a dangling colon', () => {
+    renderRow(run('error', {
+      execution_plan: ['samtools_sort_0a1b2c3d'],
+      node_statuses: [{ node_id: 'samtools_sort_0a1b2c3d', status: 'error', type: 'samtools_sort' }],
+    }));
+    expect(document.querySelector('.run-row-failure')).toHaveTextContent(/^Samtools Sort$/);
+  });
+
+  it('names the failed node as the run detail does, from the workflow the run was submitted with', async () => {
+    const failed = run('error', {
+      execution_plan: ['input_0a1b2c3d'],
+      node_statuses: [{ node_id: 'input_0a1b2c3d', status: 'error', type: 'input_file', error: 'No such file' }],
+    });
+    // An open tab holds another node under the same id.
+    const names = new Map([['input_0a1b2c3d', { title: 'Input File', type: 'input_file' }]]);
+    apiMocks.apiGet.mockResolvedValue({ workflow: { nodes: [{ id: 'input_0a1b2c3d', type: 'sample_sheet', ui: { title: 'Sample sheet' } }] } });
+    const onToggle = vi.fn();
+    const row = (expanded: boolean) => (
+      <Provider>
+        <RunRow run={failed} expanded={expanded} onToggle={onToggle} actions={{}} names={names} objectInfo={catalog}
+          outputFolder t={i18n.t} locale="en" />
+      </Provider>
+    );
+    const view = render(row(false));
+    // Nothing is fetched for a row nobody opened: it names the node from the open tabs.
+    expect(document.querySelector('.run-row-failure')).toHaveTextContent('Input File: No such file');
+    expect(apiMocks.apiGet).not.toHaveBeenCalled();
+
+    view.rerender(row(true));
+    await vi.waitFor(() => expect(view.container.querySelector('.run-row-failure')).toHaveTextContent('Sample sheet: No such file'));
+    // Closed again, it keeps the name the detail gave, with no second request.
+    view.rerender(row(false));
+    await vi.waitFor(() => expect(view.container.querySelector('.run-row-failure')).toHaveTextContent('Sample sheet: No such file'));
+    expect(apiMocks.apiGet).toHaveBeenCalledOnce();
+  });
+
   it('shows the run error when no node failed', () => {
     renderRow(run('error', { error: 'The workflow could not be resolved.\nmore' }));
     expect(screen.getByText('The workflow could not be resolved.')).toHaveClass('run-row-failure');

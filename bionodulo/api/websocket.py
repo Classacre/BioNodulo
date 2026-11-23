@@ -1,6 +1,9 @@
 """WebSocket endpoint for real-time execution updates.
 
-Subscribes to EventHub and broadcasts events as JSON to connected clients.
+A client receives ``connected``, then a ``snapshot`` of the run queue (waiting
+runs, and running runs with their nodes' live statuses), then every event the
+server publishes. A client too slow to keep up is sent a fresh snapshot in
+place of the events it missed.
 """
 
 from __future__ import annotations
@@ -12,19 +15,58 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from bionodulo.collab.auth import get_auth_ws
-from bionodulo.core.events import EventHub
+from bionodulo.core.events import EventHub, EventQueue
+from bionodulo.execution.events import CONNECTED, PING, PROTOCOL_VERSION, RESYNC, SNAPSHOT
 
 logger = logging.getLogger(__name__)
 
 websocket_router = APIRouter()
 
+# An idle connection gets a ping message this often, so proxies keep it open.
+KEEPALIVE_SECONDS = 30.0
+
+
+def _snapshot(websocket: WebSocket) -> dict[str, Any]:
+    run_queue = getattr(websocket.app.state, "run_queue", None)
+    return {
+        "type": SNAPSHOT,
+        "v": PROTOCOL_VERSION,
+        "data": {"queue": run_queue.queue_state() if run_queue is not None else None},
+    }
+
+
+async def _send_events(websocket: WebSocket, queue: EventQueue) -> None:
+    await websocket.send_json({"type": CONNECTED, "data": {}})
+    await websocket.send_json(_snapshot(websocket))
+    while True:
+        try:
+            event = await asyncio.wait_for(queue.get(), timeout=KEEPALIVE_SECONDS)
+        except asyncio.TimeoutError:
+            await websocket.send_json({"type": PING, "data": {}})
+            continue
+        if event.type == RESYNC:
+            await websocket.send_json(_snapshot(websocket))
+            continue
+        await websocket.send_json(
+            {"type": event.type, "data": event.data, "source": event.source, "event_id": event.event_id}
+        )
+
+
+async def _until_closed(websocket: WebSocket) -> None:
+    """Read (and ignore) what the client sends until it closes the connection."""
+    while True:
+        message = await websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            return
+
 
 @websocket_router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
-    """WebSocket endpoint for real-time execution event streaming.
+    """Stream run, node, log and install events to one client.
 
-    Connects to the EventHub and forwards events as JSON messages.
-    Handles client ping/pong for connection health checks.
+    The server sends a ``ping`` message after an idle interval and ignores
+    anything the client sends; the connection ends when the client closes it
+    or a send fails.
     """
     # The event stream (run logs, install progress) is core single-user
     # functionality. Only require a JWT when collaboration mode is on; in local
@@ -47,43 +89,29 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
     await websocket.accept()
 
-    # Access event_hub from app state
     event_hub: EventHub = websocket.app.state.event_hub
-    sub_id = ""
-
+    # Subscribed before the snapshot is taken, so nothing published after it
+    # is missed.
+    queue = event_hub.subscribe()
+    # Watching for the client's close as well as sending lets the handler end
+    # as soon as the client leaves, not at its next send.
+    tasks = {
+        asyncio.create_task(_send_events(websocket, queue)),
+        asyncio.create_task(_until_closed(websocket)),
+    }
     try:
-        sub_id = await event_hub.subscribe(filter_prefix="")
-        queue = event_hub._subscribers.get(sub_id)
-        if queue is None:
-            await websocket.close(code=1011, reason="Failed to create subscription")
-            return
-
-        await websocket.send_json({"type": "connected", "data": {}})
-
-        while True:
-            try:
-                event = await asyncio.wait_for(queue.get(), timeout=30.0)
-                message: dict[str, Any] = {
-                    "type": event.type,
-                    "data": event.data,
-                    "source": event.source,
-                    "event_id": event.event_id,
-                }
-                await websocket.send_json(message)
-            except asyncio.TimeoutError:
-                # Send ping to keep connection alive
-                try:
-                    await websocket.send_json({"type": "ping", "data": {}})
-                except Exception:
-                    break
-
-    except WebSocketDisconnect:
-        logger.debug("WebSocket client disconnected")
-    except Exception as exc:
-        logger.warning("WebSocket error: %s", exc)
+        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            error = None if task.cancelled() else task.exception()
+            if error is not None and not isinstance(error, WebSocketDisconnect):
+                logger.warning("WebSocket error: %s", error)
     finally:
-        if sub_id:
-            await event_hub.unsubscribe(sub_id)
+        event_hub.unsubscribe(queue)
+        for task in tasks:
+            task.cancel()
+        # asyncio.wait, unlike gather, raises a cancellation of this handler
+        # as its own, so the server's cancel scope recognises and absorbs it.
+        await asyncio.wait(tasks)
         try:
             await websocket.close()
         except Exception:

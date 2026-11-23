@@ -740,6 +740,38 @@ describe('the panel dock', () => {
     expect(store.get(openPanelsAtom)).toEqual([]);
   });
 
+  it('returns the focus to the control a rename was started from when Enter confirms it', async () => {
+    realEnvironmentPanel.on = true;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path !== '/manager/environments') throw new Error('offline');
+      return { environments: [{ id: 'env-1', name: 'analysis', path: '/envs/env-1', packages: [], package_count: 0, ready: true, status: 'ready' }] };
+    });
+    vi.mocked(apiPost).mockResolvedValue({});
+    onTestFinished(() => {
+      realEnvironmentPanel.on = false;
+      vi.mocked(apiGet).mockReset().mockRejectedValue(new Error('offline'));
+      vi.mocked(apiPost).mockReset();
+    });
+    render(<PanelDock host={host} />);
+    act(() => openPanel('environments'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Options' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const field = await screen.findByDisplayValue('analysis');
+    fireEvent.change(field, { target: { value: 'analysis-2' } });
+    await act(async () => { fireEvent.keyDown(field, { key: 'Enter' }); });
+
+    expect(vi.mocked(apiPost).mock.calls.filter(([path]) => path.includes('/rename'))).toEqual([
+      ['/manager/environments/env-1/rename', { name: 'analysis-2' }],
+    ]);
+    await waitFor(() => expect(screen.queryByDisplayValue('analysis-2')).not.toBeInTheDocument());
+    // The focus is not left on nothing: the next Escape still reaches the panel.
+    const options = screen.getByRole('button', { name: 'Options' });
+    expect(options).toHaveFocus();
+    fireEvent.keyDown(options, { key: 'Escape' });
+    expect(store.get(openPanelsAtom)).toEqual([]);
+  });
+
   it('shows a dialog panel without a dock frame and closes it from the dialog', async () => {
     const { container } = render(<PanelDock host={host} />);
     act(() => openPanel('templates'));

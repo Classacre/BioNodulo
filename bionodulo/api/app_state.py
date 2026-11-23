@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from bionodulo.collab.presence import PresenceManager
     from bionodulo.collab.rate_limiter import RateLimiter
     from bionodulo.environments.provision import DependencyInstaller
+    from bionodulo.execution.queue import RunQueue
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,11 @@ class AppState:
     @property
     def settings_manager(self) -> Any:
         return self.state.settings_manager
+
+    @property
+    def run_queue(self) -> RunQueue | None:
+        """The run queue; None in the shared editor, which executes nothing."""
+        return getattr(self.state, "run_queue", None)
 
     @property
     def cloud_settings(self) -> Any:

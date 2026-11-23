@@ -5,8 +5,12 @@
    rest of the node body. */
 
 /* A 10 px dot: a ring in the type colour while free, hollow on the node's own
-   background in either theme; filled once linked (index.css). */
+   background in either theme; filled once linked (index.css). The free ring
+   is the type colour taken just far enough towards dark (light palettes) or
+   light (dark ones) to keep 3:1 against the node and the canvas
+   (portColorVars in utils/typeColors.ts sets both). */
 .workflow-canvas-host .react-flow__handle.bio-handle {
+  --port-ring: var(--port-ring-light, var(--port-color, var(--muted)));
   width: 10px;
   height: 10px;
   min-width: 0;
@@ -16,7 +20,11 @@
   border-radius: 50%;
   transition: scale 80ms ease-out, opacity 80ms ease-out;
 }
+:root.dark .workflow-canvas-host .react-flow__handle.bio-handle {
+  --port-ring: var(--port-ring-dark, var(--port-color, var(--muted)));
+}
 .workflow-canvas-host .react-flow__handle.bio-handle:not(.connected):not(.connectingfrom) {
+  border-color: var(--port-ring);
   background: var(--xy-node-background-color, var(--xy-node-background-color-default));
 }
 /* A 24 px target around the dot. The dot's own box is what React Flow

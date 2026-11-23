@@ -9,23 +9,25 @@ import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { newNodeId, requestNodeSelection } from '../../../features/canvasInput/createNode';
 import { nodeForLink } from '../../../features/canvasInput/connectNewNode';
+import { newNodeSize } from '../../../features/canvasInput/placement';
 import type { QuickAddRequest } from '../../../features/canvasInput/quickAdd';
 import { nodeLogsTargetAtom } from '../../../features/runFeedback/runResults';
 import { toast } from '../../../state/notifications';
-import type { NodeMetadata, WorkflowEdge, WorkflowNode } from '../../../types';
+import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
 import { captureCanvasThumbnail } from '../../../utils/canvasThumbnail';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
 import { startTitleEdit } from '../InlineTitle';
-import { applyDeletion, deletionPlan } from '../model/groups';
+import { applyDeletion, deletionPlan, settleFrames } from '../model/groups';
 import { arrangeNodes, groupAround } from '../model/layout';
 import { GROUP_DEFAULT_COLOR } from '../model/rfElements';
-import { useSelectionEdits } from './useSelectionEdits';
+import { useSelectionEdits, type DeleteRequest } from './useSelectionEdits';
 import type { SubgraphView } from './useSubgraphView';
 
 interface CanvasActionsInput {
   view: SubgraphView;
+  objectInfo: ObjectInfo;
   hostRef: RefObject<HTMLDivElement | null>;
   setRfNodes: Dispatch<SetStateAction<RFNode[]>>;
   selectedIdsRef: RefObject<Set<string>>;
@@ -47,7 +49,7 @@ interface CanvasActionsInput {
 }
 
 export function useCanvasActions({
-  view, hostRef, setRfNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
+  view, objectInfo, hostRef, setRfNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
   onNodesChange, onEdgesChange, fitView, frameAspect, pastePoint, menuOpen, openProperties, openComments,
 }: CanvasActionsInput) {
   const { t } = useTranslation();
@@ -61,9 +63,9 @@ export function useCanvasActions({
   // whenever the workflow changes.
   const onExecuteSelectedRef = useRef(onExecuteSelected);
   onExecuteSelectedRef.current = onExecuteSelected;
-  const deleteRequestRef = useRef<Set<string> | null>(null);
+  const deleteRequestRef = useRef<DeleteRequest | null>(null);
   const edits = useSelectionEdits({
-    view, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, fitView,
+    view, objectInfo, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, fitView,
   });
 
   // Inside a subgraph, running a node runs its host subgraph node.
@@ -123,13 +125,17 @@ export function useCanvasActions({
   // Every delete goes through React Flow (the Delete command asks it to delete
   // the selection), so this guard decides for all of them: pinned nodes stay,
   // and a frame selected without any of its nodes goes alone. React Flow adds
-  // a frame's nodes to the delete itself; only the nodes asked for count.
+  // a frame's nodes to the delete itself, and the links of every node it was
+  // asked for; only the nodes and links asked for, and the links of the nodes
+  // that go, count.
   const onBeforeDelete = useCallback(async ({ nodes: delNodes, edges: delEdges }: { nodes: RFNode[]; edges: RFEdge[] }) => {
-    const requested = deleteRequestRef.current ?? new Set(delNodes.filter(n => n.selected).map(n => n.id));
+    const request = deleteRequestRef.current;
+    const requested = request?.nodes ?? new Set(delNodes.filter(n => n.selected).map(n => n.id));
     const plan = deletionPlan(refs.nodes.current, requested);
     if (plan.keptPinned.length) toast.info(tRef.current('canvas.pinnedKept'));
     const nodes = delNodes.filter(n => plan.gone.has(n.id));
-    const edges = delEdges.filter(e => e.selected || plan.gone.has(e.source) || plan.gone.has(e.target));
+    const asked = (e: RFEdge) => (request ? request.links.has(e.id) : e.selected);
+    const edges = delEdges.filter(e => asked(e) || plan.gone.has(e.source) || plan.gone.has(e.target));
     if (!nodes.length && !edges.length) return false;
     return { nodes, edges };
   }, [refs]);
@@ -171,13 +177,14 @@ export function useCanvasActions({
   }, [refs, setRfNodes, onNodesChange, onEdgesChange, onPushHistory]);
 
   // The node chosen in Quick Add, at the level on screen: where it was asked
-  // for and wired to the link it was opened from, node and link one undo step.
+  // for, in the frame it lands in, and wired to the link it was opened from,
+  // node and link one undo step.
   const addFromQuickAdd = useCallback((meta: NodeMetadata, request: QuickAddRequest) => {
     const { node, edges, port } = nodeForLink(meta, request.flow, request.pending, {
       prefix: viewPrefix(refs.path.current), edges: refs.edges.current,
     });
     onBeginHistory();
-    emitView([...refs.nodes.current, node], edges);
+    emitView(settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info)), edges);
     onEndHistory();
     requestNodeSelection([node.id]);
     if (request.pending && !port) {

@@ -33,7 +33,22 @@ survived, and retry events were unrecoverable.
    pruned to the last 1000 events, served via `GET /api/runs/{run_id}/events`.
    Node retries, typed node errors, cancellation markers, queue lifecycle
    transitions, and memory escalations are persisted. Existing databases
-   upgrade in place (`CREATE TABLE IF NOT EXISTS`).
+   upgrade in place (`CREATE TABLE IF NOT EXISTS`). The names written to it
+   are `DURABLE_EVENTS` in `bionodulo/execution/events.py`.
+
+   Runs and their event logs are the user's run history and stay durable:
+   only deleting a run or clearing the history (which delete its events with
+   it) removes them, plus the opt-in retention setting
+   `bionodulo.execution.runRetention` (default `0`, keep every run). With a
+   value N above 0, the finished runs beyond the N that finished last are
+   deleted with their events at start-up and whenever a run finishes (by
+   finish time, so a long run started before shorter ones is kept as long as
+   the in-memory history shows it); before the first
+   deletion the database is copied once to `runs.db.pre-prune-<YYYYMMDD>.bak`
+   beside it. `bionodulo.queueHistorySize` only bounds how many finished
+   runs are held in memory at start-up and while the server runs; older runs
+   stay in `runs.db` and are read from there (`GET /api/runs`,
+   `GET /api/runs/{run_id}`, its events and logs).
 4. **Recovery policy**: `execution.on_interrupt` setting
    (`BIONODULO_EXECUTION__ON_INTERRUPT`), default `manual` (today's
    behaviour). `auto_resume` resubmits checkpointed interrupted runs and

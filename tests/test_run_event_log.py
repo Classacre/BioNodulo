@@ -207,7 +207,7 @@ async def test_queue_persists_retry_and_typed_error_events(tmp_path: Path) -> No
         FlakyMemoryNode.calls = 0
         FlakyMemoryNode.fail_times = 1
         await queue.submit(_workflow(), run_id="run-retry")
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
 
         # Failure path: OOM every attempt -> node_error carries taxonomy code.
         # force=True so the node cache (primed by the successful retry run for
@@ -215,7 +215,7 @@ async def test_queue_persists_retry_and_typed_error_events(tmp_path: Path) -> No
         FlakyMemoryNode.calls = 0
         FlakyMemoryNode.fail_times = 99
         await queue.submit(_workflow(), run_id="run-fail", force=True)
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
     finally:
         # Shutdown closes the queue's store handle; reads below reopen the db
         # to prove the events are durable, not in-memory.
@@ -239,7 +239,7 @@ async def test_queue_persists_retry_and_typed_error_events(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
-async def test_run_dict_surfaces_event_count(tmp_path: Path) -> None:
+async def test_store_counts_the_events_of_a_queued_run(tmp_path: Path) -> None:
     FlakyMemoryNode.calls = 0
     FlakyMemoryNode.fail_times = 0
     store = RunStore(tmp_path / "runs.db")
@@ -255,11 +255,11 @@ async def test_run_dict_surfaces_event_count(tmp_path: Path) -> None:
             {"name": "counted", "nodes": [{"id": "flaky", "type": "flaky"}], "edges": []},
             run_id="run-count",
         )
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
 
-        entry = queue.get_run("run-count")
-        assert entry is not None
-        assert entry["event_count"] >= 3  # submit + start + finish
+        assert queue.get_run("run-count") is not None
+        assert store.event_count("run-count") >= 3  # submit + start + finish
+        assert store.event_count("run-count") == len(queue.get_run_events("run-count"))
         assert queue.get_run_events("run-count")[0]["type"] == "queue_submit"
     finally:
         await queue.shutdown()
@@ -308,13 +308,13 @@ async def test_queue_persists_node_progress_events(tmp_path: Path) -> None:
         FlakyMemoryNode.calls = 0
         FlakyMemoryNode.fail_times = 0  # never fail
         await queue.submit(_workflow(), run_id="run-fresh")
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
         # Run-independent output path -> identical cache key. First pass
         # executes; the second is a pure cache replay.
         await queue.submit(cache_wf, run_id="run-cached")
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
         await queue.submit(cache_wf, run_id="run-cached-2")
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
     finally:
         await queue.shutdown()
 

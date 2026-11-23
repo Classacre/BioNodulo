@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from bionodulo.api.app_state import app_state
 from bionodulo.core.paths import is_sensitive_workspace_path
 
 router = APIRouter()
@@ -60,10 +61,8 @@ async def get_preview(request: Request, run_id: str, node_id: str, path: str = "
     """
     if not path:
         # Try to look up from run record
-        queue = getattr(request.app.state, "run_queue", None)
-        run = None
-        if queue and hasattr(queue, "get_run"):
-            run = queue.get_run(run_id)
+        queue = app_state(request).run_queue
+        run = queue.get_run(run_id) if queue is not None else None
         if run and run.get("result"):
             result = run["result"]
             previews = result.get("previews", []) if isinstance(result.get("previews"), list) else []

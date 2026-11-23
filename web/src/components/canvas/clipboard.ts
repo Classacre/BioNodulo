@@ -13,14 +13,19 @@ import type { FlowPoint } from './canvasModel';
 export const CLIPBOARD_KIND = 'bionodulo/nodes';
 export const CLIPBOARD_STORAGE_KEY = 'bionodulo.clipboard';
 
+/** A link from a node outside the copy into it, with the type of the node it came from. */
+export interface IncomingLink extends WorkflowEdge {
+  fromType?: string;
+}
+
 export interface ClipboardPayload {
   v: 1;
   kind: typeof CLIPBOARD_KIND;
   nodes: WorkflowNode[];
   /** Links with both ends among `nodes`. */
   edges: WorkflowEdge[];
-  /** Links from nodes outside the copy into it; restored by Paste with links where their source still exists. */
-  incoming: WorkflowEdge[];
+  /** Links from nodes outside the copy into it; restored by Paste with links where their source still fits. */
+  incoming: IncomingLink[];
   /** Where the copied nodes were, in flow coordinates. */
   bbox: PlacementRect;
 }
@@ -37,14 +42,15 @@ const strip = (id: string, prefix: string) => (prefix && id.startsWith(prefix) ?
 
 /**
  * The payload of the selected nodes of a level. A selected group frame brings
- * the nodes in it; subgraph boundary panels and their links stay behind.
- * `prefix` is the id prefix of the level on screen ('' at the root).
+ * the nodes in it, unless `exact` (a cut copies just what it removes);
+ * subgraph boundary panels and their links stay behind. `prefix` is the id
+ * prefix of the level on screen ('' at the root).
  */
 export function serializeSelection(
   nodes: readonly WorkflowNode[],
   edges: readonly WorkflowEdge[],
   selectedIds: Iterable<string>,
-  { prefix = '', sizeOf = defaultNodeSize }: { prefix?: string; sizeOf?: SizeOf } = {},
+  { prefix = '', sizeOf = defaultNodeSize, exact = false }: { prefix?: string; sizeOf?: SizeOf; exact?: boolean } = {},
 ): ClipboardPayload | null {
   const ids = new Set<string>();
   const byId = new Map(nodes.map(node => [node.id, node]));
@@ -52,7 +58,7 @@ export function serializeSelection(
     const node = byId.get(id);
     if (node && !isIOPanelNode(node)) ids.add(id);
   }
-  let grew = true;
+  let grew = !exact;
   while (grew) {
     grew = false;
     for (const node of nodes) {
@@ -77,12 +83,16 @@ export function serializeSelection(
     to: { node: strip(edge.to.node, prefix), input: edge.to.input },
   });
   const levelEdges = edges.filter(edge => !isBoundaryEdgeId(edge.id, prefix));
+  const incoming = (edge: WorkflowEdge): IncomingLink => {
+    const fromType = byId.get(edge.from.node)?.type;
+    return fromType ? { ...copyEdge(edge), fromType } : copyEdge(edge);
+  };
   return {
     v: 1,
     kind: CLIPBOARD_KIND,
     nodes: picked.map(copyNode),
     edges: levelEdges.filter(edge => ids.has(edge.from.node) && ids.has(edge.to.node)).map(copyEdge),
-    incoming: levelEdges.filter(edge => !ids.has(edge.from.node) && ids.has(edge.to.node)).map(copyEdge),
+    incoming: levelEdges.filter(edge => !ids.has(edge.from.node) && ids.has(edge.to.node)).map(incoming),
     bbox: placementBounds(picked.map(node => ({ x: node.position[0], y: node.position[1], ...sizeOf(node) }))),
   };
 }
@@ -92,7 +102,16 @@ export interface Instantiated {
   edges: WorkflowEdge[];
   /** Payload id to the id of its new node. */
   idMap: Map<string, string>;
+  /** Links from outside asked for (`withIncoming`) that were not made again. */
+  unlinked: number;
 }
+
+/**
+ * Whether a link from outside may be made again: `link` runs from a node of
+ * the level pasted into to `target`, a new node; `fromType` is the type of the
+ * node it came from when it was copied.
+ */
+export type CanLink = (link: WorkflowEdge, target: WorkflowNode, fromType: string | undefined) => boolean;
 
 /** A link's id from its ends; unique because an input takes one link. */
 function linkId(from: WorkflowEdge['from'], to: WorkflowEdge['to']): string {
@@ -103,13 +122,12 @@ function linkId(from: WorkflowEdge['from'], to: WorkflowEdge['to']): string {
  * New nodes and links from a payload, with the top-left corner of what was
  * copied at `at`. Every node gets a fresh `<type>_<8 hex>` id (with the level's
  * `prefix`); links follow their nodes. With `withIncoming`, the links that came
- * in from outside are made again from those of their sources that `existing`
- * still has.
+ * in from outside are made again where `canLink` finds their source fits.
  */
 export function instantiate(
   payload: ClipboardPayload,
   at: FlowPoint,
-  { withIncoming = false, prefix = '', existing }: { withIncoming?: boolean; prefix?: string; existing?: ReadonlySet<string> } = {},
+  { withIncoming = false, prefix = '', canLink }: { withIncoming?: boolean; prefix?: string; canLink?: CanLink } = {},
 ): Instantiated {
   const dx = at.x - payload.bbox.x;
   const dy = at.y - payload.bbox.y;
@@ -133,16 +151,18 @@ export function instantiate(
     const ends = { from: { node: from, output: edge.from.output }, to: { node: to, input: edge.to.input } };
     edges.push({ id: linkId(ends.from, ends.to), ...ends });
   }
+  let unlinked = 0;
   if (withIncoming) {
+    const byId = new Map(nodes.map(node => [node.id, node]));
     for (const edge of payload.incoming) {
-      const source = `${prefix}${edge.from.node}`;
-      const to = idMap.get(edge.to.node);
-      if (!to || !existing?.has(source)) continue;
-      const ends = { from: { node: source, output: edge.from.output }, to: { node: to, input: edge.to.input } };
-      edges.push({ id: linkId(ends.from, ends.to), ...ends });
+      const target = byId.get(idMap.get(edge.to.node) ?? '');
+      const ends = { from: { node: `${prefix}${edge.from.node}`, output: edge.from.output }, to: { node: target?.id ?? '', input: edge.to.input } };
+      const link = { id: linkId(ends.from, ends.to), ...ends };
+      if (target && canLink?.(link, target, edge.fromType)) edges.push(link);
+      else unlinked += 1;
     }
   }
-  return { nodes, edges, idMap };
+  return { nodes, edges, idMap, unlinked };
 }
 
 /** The clipboard text of a payload. */
@@ -155,6 +175,13 @@ const isRect = (value: unknown): value is PlacementRect => {
   return Boolean(rect) && [rect!.x, rect!.y, rect!.width, rect!.height].every(Number.isFinite);
 };
 
+const isIncomingLink = (value: unknown): value is IncomingLink => {
+  const link = value as IncomingLink | null;
+  return Boolean(link) && typeof link!.from?.node === 'string' && typeof link!.from.output === 'string'
+    && typeof link!.to?.node === 'string' && typeof link!.to.input === 'string'
+    && (link!.fromType === undefined || typeof link!.fromType === 'string');
+};
+
 /** The payload in a clipboard text, or null for any other text. */
 export function parseClipboardText(text: string | null | undefined): ClipboardPayload | null {
   if (!text || !text.startsWith('{')) return null;
@@ -163,16 +190,19 @@ export function parseClipboardText(text: string | null | undefined): ClipboardPa
     if (!payload || payload.v !== 1 || payload.kind !== CLIPBOARD_KIND) return null;
     if (!Array.isArray(payload.nodes) || !payload.nodes.length || !Array.isArray(payload.edges)) return null;
     if (!isRect(payload.bbox)) return null;
-    return { ...payload, incoming: Array.isArray(payload.incoming) ? payload.incoming : [] } as ClipboardPayload;
+    // A link from outside that is not one is left out rather than failing the paste.
+    return { ...payload, incoming: Array.isArray(payload.incoming) ? payload.incoming.filter(isIncomingLink) : [] } as ClipboardPayload;
   } catch {
     return null;
   }
 }
 
-// The last copy of this tab, and whether the system clipboard may not hold it
-// (the write was refused, or has not finished yet).
+// The last copy of this tab; whether the system clipboard may not hold it
+// (the write was refused, or has not finished yet); and the last copy of this
+// tab that did reach the system clipboard.
 let lastCopy: string | null = null;
 let systemMayLag = false;
+let lastOnSystem: string | null = null;
 
 function remember(text: string): void {
   lastCopy = text;
@@ -207,11 +237,30 @@ export function writeClipboard(payload: ClipboardPayload, event?: ClipboardEvent
     event.clipboardData.setData('text/plain', text);
     event.preventDefault();
     systemMayLag = false;
+    lastOnSystem = text;
     return;
   }
   systemMayLag = true;
   if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
-  navigator.clipboard.writeText(text).then(() => { systemMayLag = false; }, () => { systemMayLag = true; });
+  navigator.clipboard.writeText(text).then(() => {
+    lastOnSystem = text;
+    // A later copy may have been made while this one was being written.
+    if (lastCopy === text) systemMayLag = false;
+  }, () => { systemMayLag = true; });
+}
+
+/**
+ * The payload a paste of `text`, read from the system clipboard, inserts. The
+ * system clipboard holds the newest copy unless this tab's last copy did not
+ * reach it: then a copy this tab put there before is older than this tab's
+ * last copy, which is pasted instead; anything else on it was copied since
+ * (in another tab, say) and wins.
+ */
+function newestPayload(text: string | null | undefined): ClipboardPayload | null {
+  const system = parseClipboardText(text);
+  if (!systemMayLag) return system;
+  if (system && text !== lastOnSystem) return system;
+  return remembered() ?? system;
 }
 
 export interface ClipboardRead {
@@ -231,11 +280,11 @@ export async function readClipboard(event?: ClipboardEvent | null): Promise<Clip
     const data = event.clipboardData;
     const hasFiles = (data.files?.length ?? 0) > 0 || Array.from(data.items ?? []).some(item => item.kind === 'file');
     if (hasFiles) return { payload: null, hasFiles: true };
-    return { payload: parseClipboardText(data.getData('text/plain')) ?? (systemMayLag ? remembered() : null), hasFiles: false };
+    return { payload: newestPayload(data.getData('text/plain')), hasFiles: false };
   }
   try {
     const text = await navigator.clipboard.readText();
-    return { payload: parseClipboardText(text) ?? (systemMayLag ? remembered() : null), hasFiles: false };
+    return { payload: newestPayload(text), hasFiles: false };
   } catch {
     return { payload: remembered(), hasFiles: false };
   }
@@ -245,6 +294,7 @@ export async function readClipboard(event?: ClipboardEvent | null): Promise<Clip
 export function resetClipboardMirror(): void {
   lastCopy = null;
   systemMayLag = false;
+  lastOnSystem = null;
   try {
     sessionStorage.removeItem(CLIPBOARD_STORAGE_KEY);
   } catch {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import json
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -295,6 +296,7 @@ def test_checkpoint_runtime_api_reports_downstream_resume_contract(
 def test_run_create_forwards_resolved_resume_checkpoint_to_queue(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
+    fake_run_queue,
 ) -> None:
     from server import create_app
 
@@ -326,19 +328,8 @@ def test_run_create_forwards_resolved_resume_checkpoint_to_queue(
         encoding="utf-8",
     )
 
-    class Queue:
-        def __init__(self) -> None:
-            self.submit_calls: list[dict[str, object]] = []
-
-        async def submit(self, **kwargs: object) -> str:
-            self.submit_calls.append(kwargs)
-            return str(kwargs.get("run_id", "queued"))
-
-        async def shutdown(self) -> None:
-            return None
-
     with TestClient(create_app()) as client:
-        queue = Queue()
+        queue = fake_run_queue()
         client.app.state.run_queue = queue
         response = client.post(
             "/api/runs",
@@ -362,6 +353,7 @@ def test_run_create_forwards_resolved_resume_checkpoint_to_queue(
 def test_run_create_dry_run_returns_preview_without_queue_submission(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
+    fake_run_queue,
 ) -> None:
     from server import create_app
 
@@ -370,6 +362,9 @@ def test_run_create_dry_run_returns_preview_without_queue_submission(
     class PreviewExecutor:
         def __init__(self) -> None:
             self.calls: list[dict[str, object]] = []
+
+        def check_semantics(self, workflow: dict[str, object], options: dict[str, object]) -> object:
+            return SimpleNamespace(ok=True, to_dict=dict)
 
         async def dry_run(self, **kwargs: object) -> dict[str, object]:
             self.calls.append(kwargs)
@@ -388,20 +383,8 @@ def test_run_create_dry_run_returns_preview_without_queue_submission(
                 ],
             }
 
-    class Queue:
-        def __init__(self) -> None:
-            self.executor = PreviewExecutor()
-            self.submit_calls: list[dict[str, object]] = []
-
-        async def submit(self, **kwargs: object) -> str:
-            self.submit_calls.append(kwargs)
-            return str(kwargs.get("run_id", "queued"))
-
-        async def shutdown(self) -> None:
-            return None
-
     with TestClient(create_app()) as client:
-        queue = Queue()
+        queue = fake_run_queue(executor=PreviewExecutor())
         client.app.state.run_queue = queue
         response = client.post(
             "/api/runs",
@@ -435,6 +418,7 @@ def test_run_create_dry_run_returns_preview_without_queue_submission(
 def test_run_manifest_uses_persisted_artifacts_when_queue_result_is_unavailable(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
+    fake_run_queue,
 ) -> None:
     from server import create_app
 
@@ -473,15 +457,8 @@ def test_run_manifest_uses_persisted_artifacts_when_queue_result_is_unavailable(
         encoding="utf-8",
     )
 
-    class EmptyQueue:
-        def get_run(self, _run_id: str) -> None:
-            return None
-
-        async def shutdown(self) -> None:
-            return None
-
     with TestClient(create_app()) as client:
-        client.app.state.run_queue = EmptyQueue()
+        client.app.state.run_queue = fake_run_queue()
         response = client.get("/api/runs/run-42/manifest")
 
     assert response.status_code == 200
@@ -853,6 +830,7 @@ def test_workflow_trigger_evaluate_redacts_secret_payload_values(
 def test_workflow_trigger_evaluate_endpoint_advances_due_schedule_after_submission(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
+    fake_run_queue,
 ) -> None:
     from server import create_app
 
@@ -877,19 +855,8 @@ def test_workflow_trigger_evaluate_endpoint_advances_due_schedule_after_submissi
         encoding="utf-8",
     )
 
-    class Queue:
-        def __init__(self) -> None:
-            self.submit_calls: list[dict[str, object]] = []
-
-        async def submit(self, **kwargs: object) -> str:
-            self.submit_calls.append(kwargs)
-            return str(kwargs["run_id"])
-
-        async def shutdown(self) -> None:
-            return None
-
     with TestClient(create_app()) as client:
-        queue = Queue()
+        queue = fake_run_queue()
         client.app.state.run_queue = queue
         first = client.post(
             "/api/workflow_triggers/evaluate",
@@ -928,6 +895,7 @@ def test_workflow_trigger_evaluate_endpoint_advances_due_schedule_after_submissi
 def test_workflow_trigger_submission_redacts_secret_metadata_but_preserves_raw_queue_options(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
+    fake_run_queue,
 ) -> None:
     from server import create_app
 
@@ -952,19 +920,8 @@ def test_workflow_trigger_submission_redacts_secret_metadata_but_preserves_raw_q
         encoding="utf-8",
     )
 
-    class Queue:
-        def __init__(self) -> None:
-            self.submit_calls: list[dict[str, object]] = []
-
-        async def submit(self, **kwargs: object) -> str:
-            self.submit_calls.append(kwargs)
-            return str(kwargs["run_id"])
-
-        async def shutdown(self) -> None:
-            return None
-
     with TestClient(create_app()) as client:
-        queue = Queue()
+        queue = fake_run_queue()
         client.app.state.run_queue = queue
         response = client.post(
             "/api/workflow_triggers/evaluate",

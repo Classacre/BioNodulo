@@ -4,9 +4,10 @@ import i18n from '../../i18n';
 import { createCancelRunsHandler } from '../../features/runs/runActions';
 import { ownRunIdsAtom } from '../../features/runs/runOwnership';
 import { activeRunAtom, activeRunsOfWorkflow } from '../../features/runs/runProgress';
+import { haltSubmission, runsLeftToSend } from '../../features/runs/runSubmission';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { confirmDialog } from '../../state/dialogs';
-import { getRuns, updateRun } from '../../state/runs';
+import { canvasRunScopeAtom, getRuns, updateRun } from '../../state/runs';
 import type { RunRecord } from '../../types';
 import { makeConsoleActionCopy } from '../../utils/consoleActionCopy';
 import { canSubmitRun, getCommandContext, type CommandContext } from '../context';
@@ -56,25 +57,41 @@ function runningLong(run: RunRecord, now: number): boolean {
   return run.status === 'running' && Number.isFinite(startedAt) && now - startedAt > CONFIRM_STOP_AFTER_MS;
 }
 
+/** Waiting runs first, so none of them starts when a running one ends. */
+function stopOrder(runs: RunRecord[]): RunRecord[] {
+  return [...runs.filter(run => run.status !== 'running'), ...runs.filter(run => run.status === 'running')];
+}
+
 /**
  * Stop the open workflow: every run of it that this person started and that is
- * waiting or going, through the same action as the Runs panel's cancel button.
- * Someone else's run is cancelled in the Runs panel only. The waiting runs go
- * first, so none of them starts when the running one ends. Only a run that has
- * been going for over a minute asks, and it asks before anything is cancelled:
- * declining leaves the whole batch as it was. Stopping several runs gives one
- * message that counts them.
+ * waiting or going, through the same action as the Runs panel's cancel button,
+ * and the runs of a batch not sent yet. Someone else's run is cancelled in the
+ * Runs panel only. Only a run that has been going for over a minute asks, and
+ * it asks before anything is stopped, naming how many runs go: declining
+ * leaves the whole batch as it was and lets it go on being sent. Once Stop
+ * goes ahead no run of the batch is sent any more, and the runs admitted
+ * meanwhile (while the question was open, or the one on its way) are
+ * cancelled too. Stopping several runs gives one message that counts them.
  */
 export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   const active = store.get(activeRunAtom);
-  if (!active) return;
-  const runs = activeRunsOfWorkflow(getRuns(), active.workflow_id, store.get(ownRunIdsAtom));
+  if (!active?.workflow_id) return;
+  const workflowId = active.workflow_id;
+  const ownActive = () => activeRunsOfWorkflow(getRuns(), workflowId, store.get(ownRunIdsAtom));
+  const runs = ownActive();
   const copy = makeConsoleActionCopy(i18n.t.bind(i18n) as TFunction);
   const asking = runs.find(run => runningLong(run, now));
-  if (asking && !await confirmDialog(copy.cancelRunDialog(asking))) return;
-  const waiting = runs.filter(run => run.status !== 'running');
-  const going = runs.filter(run => run.status === 'running');
-  await createCancelRunsHandler({ consoleActionCopy: copy, updateRun })([...waiting, ...going]);
+  if (asking) {
+    const count = runs.length + runsLeftToSend(workflowId);
+    // The runs of a batch are named after their place in it; the question is about all of them.
+    const name = store.get(canvasRunScopeAtom).workflow?.name || asking.workflow_name || asking.run_id;
+    if (!await confirmDialog(count > 1 ? copy.cancelRunsDialog(count, name) : copy.cancelRunDialog(asking))) return;
+  }
+  const sent = haltSubmission(workflowId);
+  const first = ownActive();
+  const firstIds = new Set(first.map(run => run.run_id));
+  const later = sent?.then(() => stopOrder(ownActive().filter(run => !firstIds.has(run.run_id))));
+  await createCancelRunsHandler({ consoleActionCopy: copy, updateRun })(stopOrder(first), later);
 }
 
 export const RUN_CONTROL_COMMANDS: Command[] = [

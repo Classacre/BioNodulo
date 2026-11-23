@@ -104,18 +104,31 @@ describe('pasting a copy', () => {
     expect(payload.nodes[0].id).toBe('a');
   });
 
-  it('brings back the links from outside only with links, and only from sources that still exist', () => {
+  it('brings back the links from outside only with links, and only where their source fits; it counts the others', () => {
     expect(instantiate(payload, { x: 0, y: 0 }).edges).toHaveLength(2);
-    const withLinks = instantiate(payload, { x: 0, y: 0 }, { withIncoming: true, existing: new Set(['source']) });
+    const asked: unknown[] = [];
+    const withLinks = instantiate(payload, { x: 0, y: 0 }, {
+      withIncoming: true,
+      canLink: (link, target, fromType) => { asked.push([link.from, target.id, fromType]); return true; },
+    });
     const incoming = withLinks.edges.find(e => e.from.node === 'source')!;
     expect(incoming.to.node).toBe(withLinks.idMap.get('a'));
     expect(incoming.to.input).toBe('reads');
-    expect(instantiate(payload, { x: 0, y: 0 }, { withIncoming: true, existing: new Set() }).edges).toHaveLength(2);
+    // It is asked about the source and output the copy recorded, with the type that source had.
+    expect(asked).toEqual([[{ node: 'source', output: 'trimmed' }, withLinks.idMap.get('a'), 'trim']]);
+    expect(withLinks.unlinked).toBe(0);
+
+    const refused = instantiate(payload, { x: 0, y: 0 }, { withIncoming: true, canLink: () => false });
+    expect(refused.edges).toHaveLength(2);
+    expect(refused.unlinked).toBe(1);
   });
 
   it('puts the level prefix on new ids, on link ids and on sources from outside', () => {
-    const made = instantiate(payload, { x: 0, y: 0 }, { prefix: 'sub.', withIncoming: true, existing: new Set(['sub.source']) });
+    const made = instantiate(payload, { x: 0, y: 0 }, {
+      prefix: 'sub.', withIncoming: true, canLink: link => link.from.node === 'sub.source',
+    });
 
+    expect(made.edges).toHaveLength(3);
     for (const n of made.nodes) expect(n.id.startsWith('sub.')).toBe(true);
     for (const e of made.edges) {
       expect(e.id.startsWith('sub.')).toBe(true);
@@ -141,6 +154,12 @@ describe('the clipboard', () => {
     for (const text of ['', 'hello', '{"bionodulo":{"v":2}}', '{not json', JSON.stringify({ bionodulo: { ...payload, nodes: [] } })]) {
       expect(parseClipboardText(text)).toBeNull();
     }
+  });
+
+  it('leaves out a link from outside that is not a link', () => {
+    const withIncoming = serializeSelection(nodes, edges, ['a'], { sizeOf: size })!;
+    const text = JSON.stringify({ bionodulo: { ...withIncoming, incoming: [...withIncoming.incoming, { from: 'source' }, null, { ...withIncoming.incoming[0], fromType: 3 }] } });
+    expect(parseClipboardText(text)!.incoming).toEqual(withIncoming.incoming);
   });
 
   it('writes a copy into the copy event a key fired, and keeps it in this tab', () => {

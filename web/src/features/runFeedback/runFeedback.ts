@@ -60,8 +60,8 @@ export interface RunFeedbackHost {
   showNode: (nodeId: string) => void;
   /** Bring the run's results into view. */
   showResults: (runId: string) => void;
-  /** Open the console, where a dry run's plan is logged. */
-  showConsole: () => void;
+  /** Open the console: on that run's lines when a run is named, else as it is (a dry run's plan). */
+  showConsole: (runId?: string) => void;
 }
 
 /** What a dry run planned: nodes that would execute and nodes whose result is already cached. */
@@ -186,6 +186,12 @@ function parseProgress(progress: unknown): { index: number; total: number } | nu
   if (typeof progress !== 'string') return null;
   const match = /^(\d+)\s*\/\s*(\d+)$/.exec(progress.trim());
   return match ? { index: Number(match[1]), total: Number(match[2]) } : null;
+}
+
+/** The run's start time an event carries (ISO text); another computer's clock may be ahead of `now`. */
+function startedAtOf(payload: Payload, now: number): number | undefined {
+  const at = typeof payload.started_at === 'string' ? Date.parse(payload.started_at) : NaN;
+  return Number.isFinite(at) ? Math.min(at, now) : undefined;
 }
 
 function shorten(text: string): string {
@@ -321,7 +327,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     } else {
       // No node to point at (a cloud run that failed while setting up): the
       // log is where the rest of the story is.
-      actions.push({ label: t('runFeedback.showLog'), onClick: () => host.showConsole() });
+      actions.push({ label: t('runFeedback.showLog'), onClick: () => host.showConsole(state.runId) });
     }
     if (state.error) {
       const full = failureReason(state.error);
@@ -386,11 +392,13 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     });
   };
 
-  const start = (state: RunState) => {
+  // `startedAt`: when the run started, for one already going when the editor
+  // first heard of it (a cloud run followed again after a reload).
+  const start = (state: RunState, startedAt?: number) => {
     if (PHASE_RANK[state.phase] >= PHASE_RANK.running) return;
     const wasQueued = state.phase === 'queued';
     state.phase = 'running';
-    state.startedAt ??= deps.now();
+    state.startedAt ??= startedAt ?? deps.now();
     // A queued toast already on screen turns into the progress toast.
     if (wasQueued && state.shown && deps.toasts.isShown(runToastId(state.runId))) {
       deps.toasts.notify(progressToast(state));
@@ -449,7 +457,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
         case 'queue_start':
         case 'start': {
           const state = stateOf(runId, true);
-          start(state);
+          start(state, startedAtOf(payload, deps.now()));
           armTimer(state);
           refreshProgress(state);
           return;

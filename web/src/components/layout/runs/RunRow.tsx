@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import Icon from '../../ui/Icon';
 import Menu, { type MenuItem } from '../../ui/Menu';
-import { copyText, hasStoredDetail, loadRunDetail, runFailure } from '../../../features/runs/runDetail';
+import {
+  copyText, hasLoadedRunDetail, hasStoredDetail, loadRunDetail, runFailure, useRunDetail,
+} from '../../../features/runs/runDetail';
 import { isActiveRun } from '../../../state/runs';
 import { toast } from '../../../state/notifications';
 import type { ObjectInfo, RunRecord } from '../../../types';
@@ -74,18 +76,23 @@ export default function RunRow({
   const progress = progressForRun(run);
   const started = runStartTime(run);
   const duration = active ? null : runDurationMs(run);
-  const failure = status === 'failed' ? runFailure(run) : null;
+  // A failed run names its node as its detail does, from the workflow the run
+  // was submitted with, once that is known (opened now or before): the open
+  // tabs may hold another node under the same id.
+  const { detail } = useRunDetail(run, status === 'failed' && (expanded || hasLoadedRunDetail(run)));
+  const failure = status === 'failed' ? runFailure(run, detail) : null;
   const name = run.workflow_name || t('console.untitledWorkflow');
   const detailId = `run-detail-${run.run_id}`;
   const local = !cloud && hasStoredDetail(run);
 
   const failedNode = failure?.nodeId
     ? nodeTitle(failure.nodeId, {
-      naming: names?.get(failure.nodeId),
-      type: run.node_statuses.find(node => node.node_id === failure.nodeId)?.type,
+      naming: detail?.naming.get(failure.nodeId) ?? names?.get(failure.nodeId),
+      type: failure.type,
       objectInfo,
     })
     : null;
+  const failureText = failedNode && failure?.reason ? `${failedNode}: ${failure.reason}` : failedNode ?? failure?.reason;
 
   const retryLabel = cloud ? t('console.openSavedWorkflow') : t('runsDrawer.retry');
   let primary: { label: string; icon: string; run: () => void } | null = null;
@@ -142,9 +149,9 @@ export default function RunRow({
           </span>
           <span className="run-row-text">
             <strong className="queue-run-name">{name}</strong>
-            {failure && (
-              <span className="run-row-failure" title={failure.reason}>
-                {failedNode ? `${failedNode}: ${failure.reason}` : failure.reason}
+            {failureText && (
+              <span className="run-row-failure" title={failure?.reason || undefined}>
+                {failureText}
               </span>
             )}
             <span className="queue-run-meta">

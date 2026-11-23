@@ -52,7 +52,7 @@ const desktopConfig: CloudConfig = { ...hostedConfig, editorMode: false, user: n
 function summary(id: string, patch: Partial<CloudRunSummary> = {}): CloudRunSummary {
   return {
     id, workflowId: 'wf-cloud', workflowName: 'Cloud QC', status: 'running', createdAt: new Date(now).toISOString(),
-    startedAt: null, completedAt: null, durationMs: null, creditsUsed: null, ...patch,
+    startedAt: null, completedAt: null, durationMs: null, creditsUsed: null, mine: false, ...patch,
   };
 }
 
@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 describe('restoring the team\'s cloud runs', () => {
-  it('lists them after a reload and follows only the unfinished ones, without making them this person\'s', async () => {
+  it('lists them after a reload and follows only the unfinished ones, without making a teammate\'s run this person\'s', async () => {
     mocks.listCloudRunSummaries.mockResolvedValue([
       summary('newest', { status: 'running' }),
       summary('older', { status: 'completed', completedAt: new Date(now).toISOString(), workflowId: 'wf-other' }),
@@ -109,6 +109,37 @@ describe('restoring the team\'s cloud runs', () => {
     expect(getRuns().map(run => [run.run_id, run.status])).toEqual([['newest', 'running'], ['older', 'completed']]);
     expect(polled()).toEqual(['newest']);
     expect(isOwnRunId('newest')).toBe(false);
+    view.unmount();
+  });
+
+  it('makes an unfinished run this person submitted theirs again, with its progress and one end message', async () => {
+    mocks.listCloudRunSummaries.mockResolvedValue([
+      summary('mine-going', { mine: true, startedAt: new Date(now - 5 * 60_000).toISOString() }),
+      summary('mine-ended', { mine: true, status: 'completed', completedAt: new Date(now - 60_000).toISOString() }),
+      summary('theirs', { status: 'running' }),
+    ]);
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    expect(isOwnRunId('mine-going')).toBe(true);
+    expect(isOwnRunId('theirs')).toBe(false);
+    // A run that ended while the page was closed is history: read once for its
+    // outputs (the open workflow's newest finished run), with no message.
+    expect(isOwnRunId('mine-ended')).toBe(false);
+    expect(polled().sort()).toEqual(['mine-ended', 'mine-going', 'theirs']);
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_RUN_POLL_VISIBLE_MS); });
+    const progress = getNotificationsSnapshot().filter(item => item.id === runToastId('mine-going'));
+    expect(progress).toHaveLength(1);
+    expect(progress[0].title).toMatch(/^Running Cloud QC/);
+
+    mocks.getCloudRunForPolling.mockImplementation(async (runId: string) => snapshot(runId, { status: 'completed' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_RUN_POLL_VISIBLE_MS); });
+    const ends = getNotificationsSnapshot().filter(item => item.id === runToastId('mine-going'));
+    expect(ends).toHaveLength(1);
+    // Timed from when the run started, not from the reload.
+    expect(ends[0]).toMatchObject({ tone: 'success', title: expect.stringMatching(/^Finished in 5 min/) });
+    expect(getNotificationsSnapshot().filter(item => item.id === runToastId('theirs'))).toEqual([]);
+    expect(getNotificationsSnapshot().filter(item => item.id === runToastId('mine-ended'))).toEqual([]);
     view.unmount();
   });
 
@@ -169,7 +200,7 @@ describe('a cloud submission whose answer was lost', () => {
     setRuns([{ run_id: 'known', status: 'completed', workflow_name: 'Cloud QC', node_statuses: [], node_outputs: {},
       execution_plan: [], previews: {}, artifacts: {}, options: { cloud: true } }]);
     mocks.listCloudRunSummaries.mockResolvedValue([
-      summary('found', { status: 'failed' }), summary('known', { status: 'completed' }),
+      summary('found', { status: 'failed', mine: true }), summary('known', { status: 'completed', mine: true }),
       summary('teammate', { workflowId: 'wf-other' }),
     ]);
     mocks.getCloudRunForPolling.mockImplementation(async (runId: string) => snapshot(runId, runId === 'found'
@@ -187,10 +218,39 @@ describe('a cloud submission whose answer was lost', () => {
     view.unmount();
   });
 
+  it('never takes a teammate\'s run of that workflow, even when it is the only new one', async () => {
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    mocks.listCloudRunSummaries.mockResolvedValue([summary('teammate', { status: 'running' })]);
+
+    act(() => view.result.current.reconcileSubmission('wf-cloud'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECONCILE_DELAYS_MS[3]); });
+
+    expect(isOwnRunId('teammate')).toBe(false);
+    expect(getRuns().map(run => run.run_id)).toEqual(['teammate']);
+    view.unmount();
+  });
+
+  it('takes nothing from a website that does not say who submitted a run', async () => {
+    const view = monitor();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const { mine: _mine, ...unsaid } = summary('unsaid', { status: 'failed' });
+    mocks.listCloudRunSummaries.mockResolvedValue([unsaid]);
+
+    act(() => view.result.current.reconcileSubmission('wf-cloud'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    expect(isOwnRunId('unsaid')).toBe(false);
+    expect(getNotificationsSnapshot()).toEqual([]);
+    view.unmount();
+  });
+
   it('takes nothing when two new runs of that workflow could be it', async () => {
     const view = monitor();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    mocks.listCloudRunSummaries.mockResolvedValue([summary('one'), summary('two')]);
+    mocks.listCloudRunSummaries.mockResolvedValue([
+      summary('one', { status: 'failed', mine: true }), summary('two', { status: 'failed', mine: true }),
+    ]);
 
     act(() => view.result.current.reconcileSubmission('wf-cloud'));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -205,17 +265,19 @@ describe('a cloud submission whose answer was lost', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(mocks.listCloudRunSummaries).not.toHaveBeenCalled();
 
-    act(() => view.result.current.reconcileSubmission('cloud-row'));
+    act(() => view.result.current.reconcileSubmission('cloud-row', 'local-tab'));
     await act(async () => { await vi.advanceTimersByTimeAsync(RECONCILE_DELAYS_MS[1]); });
     expect(mocks.listCloudRunSummaries).toHaveBeenCalledTimes(2);
     mocks.listCloudRunSummaries.mockResolvedValue([
-      summary('desktop-run', { workflowId: 'cloud-row', workflowName: 'Local QC', status: 'queued' }),
+      summary('desktop-run', { workflowId: 'cloud-row', workflowName: 'Local QC', status: 'queued', mine: true }),
       summary('teammate', { workflowId: 'shared-row' }),
     ]);
     await act(async () => { await vi.advanceTimersByTimeAsync(RECONCILE_DELAYS_MS[2] - RECONCILE_DELAYS_MS[1]); });
 
     expect(getRuns().map(run => run.run_id)).toEqual(['desktop-run']);
     expect(isOwnRunId('desktop-run')).toBe(true);
+    // A run of the tab it was started from, whose Run button shows it, also after polls.
+    expect(getRuns()[0].workflow_id).toBe('local-tab');
     // Its messages follow it: the snapshot says it is running.
     expect(runFeedback.phaseOf('desktop-run')).toBe('running');
     expect(polled()).toEqual(['desktop-run']);
@@ -230,6 +292,22 @@ describe('a cloud submission whose answer was lost', () => {
     act(() => view.result.current.reconcileSubmission());
     await act(async () => { await vi.advanceTimersByTimeAsync(RECONCILE_DELAYS_MS[3]); });
     expect(mocks.listCloudRunSummaries).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});
+
+describe('a desktop Run on Cloud run', () => {
+  it('stays a run of the tab it was started from when the snapshot names its cloud row', async () => {
+    const view = monitor({ editorMode: false, cloudConfig: desktopConfig, cloudLogsKey: null });
+    rememberOwnRun('desktop-run');
+    setRuns([{ run_id: 'desktop-run', workflow_id: 'local-tab', status: 'pending', workflow_name: 'Local QC', node_statuses: [],
+      node_outputs: {}, execution_plan: [], previews: {}, artifacts: {}, options: { cloud: true } }]);
+    mocks.getCloudRunForPolling.mockImplementation(async (runId: string) => snapshot(runId, { workflowId: 'cloud-row' }));
+
+    act(() => view.result.current.poll('desktop-run', { workflow_id: 'local-tab', workflow_name: 'Local QC' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_RUN_POLL_VISIBLE_MS * 2); });
+
+    expect(getRuns()[0]).toMatchObject({ status: 'running', workflow_id: 'local-tab' });
     view.unmount();
   });
 });

@@ -16,8 +16,9 @@ import { getSetting } from '../settings/store';
 import { nodeColor } from './nodeColor';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 import {
-  NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_PIN_H, NODE_TEXT_FIELD_H, NODE_TEXT_LINE_H,
-  NODE_TEXT_MAX_LINES, NODE_WIDTH, formatJsonWidgetValue, getInteractiveWidgetEntries, isInlineFileValueSpec,
+  NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_LINKED_ROW_H, NODE_NOTE_PAD, NODE_NOTE_TEXT_W,
+  NODE_PIN_H, NODE_TEXT_BOX_TEXT_W, NODE_TEXT_FIELD_H, NODE_TEXT_LINE_H, NODE_TEXT_MAX_LINES, NODE_WIDTH,
+  formatJsonWidgetValue, getInteractiveWidgetEntries, isInlineFileValueSpec, wrappedLineCount,
 } from './nodeLayout';
 import { resolveNodeOutputs } from './nodeOutputs';
 import { drawnParams, partitionParams } from './paramVisibility';
@@ -30,8 +31,8 @@ function isReroute(node: WorkflowNode): boolean { return node.type === 'reroute'
 
 function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown): number {
   if (spec.multiline || spec.type === 'JSON') {
-    const lines = formatJsonWidgetValue(value ?? spec.default).split('\n').length;
-    return NODE_TEXT_FIELD_H + (Math.min(Math.max(lines, 1), NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
+    const lines = wrappedLineCount(formatJsonWidgetValue(value ?? spec.default), NODE_TEXT_BOX_TEXT_W);
+    return NODE_TEXT_FIELD_H + (Math.min(lines, NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
   }
   return isInlineFileValueSpec(meta, key, spec) ? NODE_FILE_FIELD_H : NODE_FIELD_ROW_H;
 }
@@ -41,15 +42,15 @@ function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: un
  * parameters its body shows ("N more" and "Advanced" closed or open). A node
  * whose type is not in the catalogue is guessed from its stored values.
  */
-function estimateHeight(node: WorkflowNode, meta: NodeMetadata | null, linked: readonly string[]): number {
+export function estimateNodeHeight(node: WorkflowNode, meta: NodeMetadata | null, linked: readonly string[]): number {
   if (isReroute(node)) return 20;
-  if (isNote(node)) {
-    const text = String(node.params?.text || '');
-    const lines = Math.max(1, text.split('\n').length + Math.floor(text.length / 60));
-    return NODE_HEADER_H + Math.max(40, lines * 15 + 20);
-  }
   if (node.ui?.collapsed) return NODE_HEADER_H;
   if (node.ui?.height) return node.ui.height;
+  if (isNote(node)) {
+    const lines = wrappedLineCount(String(node.params?.text || ''), NODE_NOTE_TEXT_W);
+    // The header, the note's border, and its text with the padding around it.
+    return NODE_HEADER_H + 2 + NODE_NOTE_PAD + lines * NODE_TEXT_LINE_H;
+  }
   const params = node.params || {};
   if (meta) {
     const density = getSetting('bionodulo.canvas.paramDensity') === 'all' ? 'all' : 'compact';
@@ -57,15 +58,18 @@ function estimateHeight(node: WorkflowNode, meta: NodeMetadata | null, linked: r
     const expanded = node.ui?.paramsExpanded;
     const toggles = (layers.more.length > 0 ? 1 : 0)
       + (layers.advanced.length > 0 && (layers.more.length === 0 || expanded) ? 1 : 0);
-    const fields = drawnParams(layers, expanded).reduce((sum, { key, spec }) => sum + fieldHeight(meta, key, spec, params[key]), 0)
+    // A linked parameter is a label and a "linked" pill, whatever its field would be.
+    const fields = drawnParams(layers, expanded).reduce((sum, { key, spec }) =>
+      sum + (linked.includes(key) ? NODE_LINKED_ROW_H : fieldHeight(meta, key, spec, params[key])), 0)
       + toggles * NODE_FIELD_ROW_H;
     const fieldKeys = new Set(getInteractiveWidgetEntries(meta, params).map(entry => entry.key));
     const visible = getVisibleInputSpecs(meta, params);
     const inputs = Object.entries({ ...visible.required, ...visible.optional })
       .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(meta, key, spec)).length;
     const ports = Math.max(inputs, resolveNodeOutputs(meta, params).length) * NODE_PIN_H;
-    // The port rows' padding above them, and the node's border.
-    return NODE_HEADER_H + 2 + ports + (fields ? fields + NODE_FIELDS_PAD : 0) + 2;
+    // The port rows' padding above them, and the node's border (2 px wide on a subgraph).
+    const border = node.type === 'subgraph' ? 4 : 2;
+    return NODE_HEADER_H + 2 + ports + (fields ? fields + NODE_FIELDS_PAD : 0) + border;
   }
   let interactive = 0;
   for (const value of Object.values(params)) {
@@ -151,7 +155,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     const inputs = linkedTo.get(edge.to.node);
     if (inputs) inputs.push(edge.to.input); else linkedTo.set(edge.to.node, [edge.to.input]);
   }
-  const heights = new Map(nodes.map(node => [node.id, estimateHeight(node, metaOf(node), linkedTo.get(node.id) ?? [])]));
+  const heights = new Map(nodes.map(node => [node.id, estimateNodeHeight(node, metaOf(node), linkedTo.get(node.id) ?? [])]));
   const estimateOf = (node: WorkflowNode) => heights.get(node.id) ?? NODE_HEADER_H;
 
   let minX = Infinity;

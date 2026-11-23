@@ -98,7 +98,8 @@ describe('a cloud run reports its end like a local run', () => {
     // No node carries the error, so the log is where the rest of it is.
     expect(toast.actions.map(action => action.label)).toEqual(['Show log', 'Copy error']);
     toast.actions[0].onClick(toast.id);
-    expect(host.showConsole).toHaveBeenCalledOnce();
+    // The console opens on this run's lines.
+    expect(host.showConsole).toHaveBeenCalledExactlyOnceWith('run-fail');
     expect(runFeedback.phaseOf('run-fail')).toBe('failed');
 
     // The poller is asked about the run again (a reload of the run list, a
@@ -182,8 +183,8 @@ describe('a cloud run reports its end like a local run', () => {
     getCloudRunForPolling.mockResolvedValue(snapshot('run-restored', { status: 'running', logs: 'Worker callback received' }));
     poll('run-restored');
     await vi.advanceTimersByTimeAsync(PROGRESS_DELAY_MS);
-    // A run this page did not submit gets no progress message.
-    expect(toastsOf('run-restored')).toEqual([]);
+    // It is own, so it has its progress message as if this page had submitted it.
+    expect(toastsOf('run-restored').map(item => item.tone)).toEqual(['loading']);
 
     getCloudRunForPolling.mockResolvedValue(snapshot('run-restored', { status: 'failed', errorMessage: 'Out of memory' }));
     await vi.advanceTimersByTimeAsync(10_000);

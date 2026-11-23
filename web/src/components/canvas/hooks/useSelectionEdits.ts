@@ -1,21 +1,26 @@
-// The edits the selection commands make: copy and paste, duplicate, the
+// The edits the selection commands make: copy, cut and paste, duplicate, the
 // mute, bypass, pin and collapse toggles, colour, align and distribute,
 // rename, and what group frames offer. Each acts on the nodes it is given
 // (the commands pass the selection, or the node a menu was opened on) at the
 // level on screen, and is one history step.
 import { useCallback, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { useReactFlow, type FitViewOptions, type Node as RFNode } from '@xyflow/react';
+import { useTranslation } from 'react-i18next';
+import { portsOfNode } from '../../../features/canvasInput/connectNewNode';
 import { requestNodeSelection } from '../../../features/canvasInput/createNode';
-import { findFreePosition } from '../../../features/canvasInput/placement';
+import { findFreePosition, newNodeSize } from '../../../features/canvasInput/placement';
 import { getCanvasPlacementReader } from '../../../state/canvasViewport';
-import type { WorkflowNode } from '../../../types';
+import { toast } from '../../../state/notifications';
+import type { ObjectInfo, WorkflowNode } from '../../../types';
 import { isIOPanelNode, viewPrefix } from '../../../utils/subgraphView';
+import { typesCompatible } from '../../../utils/typeCompat';
 import { alignRects, distributeRects, type AlignEdge, type AlignRect, type DistributeAxis, type Moves } from '../alignment';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
-import { defaultNodeSize, instantiate, serializeSelection, type ClipboardPayload } from '../clipboard';
+import { defaultNodeSize, instantiate, serializeSelection, type CanLink, type ClipboardPayload } from '../clipboard';
 import { startTitleEdit } from '../InlineTitle';
-import { applyDeletion, deletionPlan, settleFrames } from '../model/groups';
+import { applyDeletion, cutPlan, deletionPlan, settleFrames } from '../model/groups';
 import { isFlagOn, withFlag } from '../model/nodeFlags';
+import { nodeMeta } from '../model/toGraphNode';
 import type { SubgraphView } from './useSubgraphView';
 
 /** How far a paste at the point of the previous one is moved down and right. */
@@ -27,26 +32,37 @@ const DUPLICATE_OFFSET = 40;
 const CENTRE_LIFT = 80;
 
 export type SelectionEdits = Pick<CanvasActions,
-  | 'copy' | 'paste' | 'duplicate' | 'toggleFlag' | 'toggleCollapse' | 'setColor' | 'rename'
+  | 'copy' | 'cut' | 'paste' | 'duplicate' | 'toggleFlag' | 'toggleCollapse' | 'setColor' | 'rename'
   | 'align' | 'distribute' | 'deleteFrame' | 'deleteGroup' | 'selectGroupContents' | 'remove'>;
+
+/**
+ * What a delete asked for: the nodes, so the frame rule can tell them from the
+ * nodes React Flow adds, and the selected links it takes along (none from a
+ * node's menu or toolbar, or a cut).
+ */
+export interface DeleteRequest {
+  nodes: Set<string>;
+  links: Set<string>;
+}
 
 interface SelectionEditsInput {
   view: SubgraphView;
+  objectInfo: ObjectInfo;
   setRfNodes: Dispatch<SetStateAction<RFNode[]>>;
   onPushHistory: () => void;
   onBeginHistory: () => void;
   onEndHistory: () => void;
   /** Where a paste goes when no point is given; see useCanvasPlacement. */
   pastePoint: () => { point: FlowPoint; centred: boolean };
-  /** The nodes a delete asked for, so the frame rule can tell them from the nodes React Flow adds. */
-  deleteRequestRef: RefObject<Set<string> | null>;
+  deleteRequestRef: RefObject<DeleteRequest | null>;
   fitView: (options?: FitViewOptions) => void;
 }
 
 export function useSelectionEdits({
-  view, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, fitView,
+  view, objectInfo, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, fitView,
 }: SelectionEditsInput): SelectionEdits {
   const rf = useReactFlow();
+  const { t } = useTranslation();
   const { refs, emitView, emitNodes } = view;
   const lastPasteRef = useRef<{ x: number; y: number; count: number } | null>(null);
 
@@ -54,6 +70,13 @@ export function useSelectionEdits({
     const measured = rf.getNode(node.id)?.measured;
     return measured?.width && measured.height ? { width: measured.width, height: measured.height } : defaultNodeSize(node);
   }, [rf]);
+  // A node not drawn yet is sized as a new node is placed: a little larger than it turns out.
+  const newSizeOf = useCallback((node: WorkflowNode) => {
+    const measured = rf.getNode(node.id)?.measured;
+    return measured?.width && measured.height
+      ? { width: measured.width, height: measured.height }
+      : newNodeSize(node, nodeMeta(node, objectInfo));
+  }, [rf, objectInfo]);
 
   return useMemo<SelectionEdits>(() => {
     const nodes = () => refs.nodes.current;
@@ -71,28 +94,45 @@ export function useSelectionEdits({
       onPushHistory();
     };
 
+    // A link from outside comes back from the node of this level with the id
+    // it came from only when that node is of the type it was and has the
+    // output the link names, of a type the input takes: another workflow or
+    // level may have an unrelated node of that id.
+    const canLink: CanLink = (link, target, fromType) => {
+      const source = nodes().find(node => node.id === link.from.node);
+      if (!source || (fromType && source.type !== fromType)) return false;
+      const output = portsOfNode(source, nodeMeta(source, objectInfo), 'output').find(port => port.name === link.from.output);
+      if (!output) return false;
+      const input = portsOfNode(target, nodeMeta(target, objectInfo), 'input').find(port => port.name === link.to.input);
+      return typesCompatible(output.type, input?.type ?? '');
+    };
+
     // Puts the copy where asked or, when something is there, at the nearest
-    // free spot; the new nodes become the selection. A copy too large for the
-    // view (a big snippet) is framed, so it is not added out of sight.
+    // free spot, in the frame it lands in; the new nodes become the selection.
+    // A copy too large for the view (a big snippet) is framed, so it is not
+    // added out of sight.
     const place = (payload: ClipboardPayload, desired: FlowPoint, withIncoming: boolean): WorkflowNode[] => {
       const reader = getCanvasPlacementReader();
       const visible = reader?.visibleRect() ?? null;
       const size = { width: payload.bbox.width, height: payload.bbox.height };
       const at = reader ? findFreePosition(desired, size, reader.occupiedRects(), visible, { grid: reader.snapGrid() }) : desired;
-      const made = instantiate(payload, at, { withIncoming, prefix: prefix(), existing: new Set(nodes().map(node => node.id)) });
-      onBeginHistory();
-      emitView([...nodes(), ...made.nodes], [...edges(), ...made.edges]);
-      onEndHistory();
+      const made = instantiate(payload, at, { withIncoming, prefix: prefix(), canLink });
       const ids = made.nodes.map(node => node.id);
+      const added = new Set(ids);
+      const next = settleFrames([...nodes(), ...made.nodes], added, newSizeOf);
+      onBeginHistory();
+      emitView(next, [...edges(), ...made.edges]);
+      onEndHistory();
       requestNodeSelection(ids);
+      if (made.unlinked) toast.info(t('canvas.pasteLinksLeftOut', { count: made.unlinked }));
       const inView = !visible || (at.x >= visible.x && at.y >= visible.y
         && at.x + size.width <= visible.x + visible.width && at.y + size.height <= visible.y + visible.height);
       if (!inView) fitView({ nodes: ids.map(id => ({ id })) });
-      return made.nodes;
+      return next.filter(node => added.has(node.id));
     };
 
-    // Moves the nodes; a moved frame takes the nodes in it along, and a node
-    // moved off its frame leaves it.
+    // Moves the nodes; a moved frame takes the nodes in it along, except a
+    // pinned one, and each moved node ends in the frame it lands in.
     const move = (moves: Moves) => {
       if (!moves.size) return;
       const deltas = new Map<string, { dx: number; dy: number }>();
@@ -102,7 +142,8 @@ export function useSelectionEdits({
       }
       const moved = new Set(deltas.keys());
       const next = nodes().map(node => {
-        const delta = deltas.get(node.id) ?? (node.parentId && !moves.has(node.id) ? deltas.get(node.parentId) : undefined);
+        const carried = node.parentId && !moves.has(node.id) && !node.ui?.pinned;
+        const delta = deltas.get(node.id) ?? (carried ? deltas.get(node.parentId!) : undefined);
         if (!delta) return node;
         moved.add(node.id);
         return { ...node, position: [node.position[0] + delta.dx, node.position[1] + delta.dy] as [number, number] };
@@ -114,8 +155,32 @@ export function useSelectionEdits({
       id: node.id, x: node.position[0], y: node.position[1], ...sizeOf(node), locked: Boolean(node.ui?.pinned),
     }));
 
+    const remove = (ids: readonly string[], { withSelectedLinks = false } = {}) => {
+      const request: DeleteRequest = {
+        nodes: new Set(editable(ids).map(node => node.id)),
+        links: new Set(withSelectedLinks ? rf.getEdges().filter(edge => edge.selected).map(edge => edge.id) : []),
+      };
+      deleteRequestRef.current = request;
+      void rf.deleteElements({
+        nodes: [...request.nodes].map(id => ({ id })),
+        edges: [...request.links].map(id => ({ id })),
+      }).finally(() => {
+        if (deleteRequestRef.current === request) deleteRequestRef.current = null;
+      });
+    };
+
     return {
       copy: ids => serializeSelection(nodes(), edges(), ids, { prefix: prefix(), sizeOf }),
+      // The copy holds exactly what the delete takes away, so a paste never
+      // doubles a node that stayed (a pinned one, say).
+      cut: ids => {
+        const plan = cutPlan(nodes(), editable(ids).map(node => node.id));
+        const payload = plan.gone.size
+          ? serializeSelection(nodes(), edges(), plan.gone, { prefix: prefix(), sizeOf, exact: true })
+          : null;
+        remove([...plan.asked]);
+        return payload;
+      },
       paste: (payload, { at, withIncoming = false } = {}) => {
         let desired = at;
         if (!desired) {
@@ -150,16 +215,7 @@ export function useSelectionEdits({
       },
       align: (ids, edge: AlignEdge) => move(alignRects(rects(ids), edge)),
       distribute: (ids, axis: DistributeAxis) => move(distributeRects(rects(ids), axis)),
-      remove: ids => {
-        const wanted = new Set(editable(ids).map(node => node.id));
-        deleteRequestRef.current = wanted;
-        void rf.deleteElements({
-          nodes: [...wanted].map(id => ({ id })),
-          edges: rf.getEdges().filter(edge => edge.selected).map(edge => ({ id: edge.id })),
-        }).finally(() => {
-          if (deleteRequestRef.current === wanted) deleteRequestRef.current = null;
-        });
-      },
+      remove,
       deleteFrame: groupId => {
         if (!nodes().some(node => node.id === groupId && node.type === 'group')) return;
         emitNodes(applyDeletion(nodes(), new Set([groupId])));
@@ -179,5 +235,8 @@ export function useSelectionEdits({
         }));
       },
     };
-  }, [rf, refs, emitView, emitNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, sizeOf, setRfNodes, deleteRequestRef, fitView]);
+  }, [
+    rf, t, objectInfo, refs, emitView, emitNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, sizeOf, newSizeOf,
+    setRfNodes, deleteRequestRef, fitView,
+  ]);
 }

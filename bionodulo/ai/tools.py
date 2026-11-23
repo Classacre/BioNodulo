@@ -354,11 +354,11 @@ async def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, An
     workflow is explained and the result says so.
     """
     queue = ctx.run_queue
-    if queue is None or not hasattr(queue, "list_history"):
+    if queue is None:
         return {"error": "No run history is available in this context."}
     # A stopped run stays among the active runs until its current node ends,
     # and active runs are newer than any finished one.
-    active = queue.list_runs() if hasattr(queue, "list_runs") else []
+    active = queue.list_runs()
     runs = [*active, *queue.list_history()]
     unsuccessful = [entry for entry in runs if entry.get("status") in _UNSUCCESSFUL_RUN_STATUSES]
     if not unsuccessful:
@@ -366,7 +366,7 @@ async def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, An
     of_open_workflow = [entry for entry in unsuccessful if entry.get("workflow_id") == ctx.workflow_id]
     failed = (of_open_workflow or unsuccessful)[0]
     run_id = str(failed.get("run_id"))
-    record = queue.get_run(run_id) if hasattr(queue, "get_run") else None
+    record = queue.get_run(run_id)
     result = (record or {}).get("result") or {}
     failing = _failing_node(result, failed)
     logs = await asyncio.to_thread(_failure_logs, ctx, run_id, failing)
@@ -1235,7 +1235,7 @@ def _add_subgraph_instance(
 def _get_run_events(ctx: ToolContext, run_id: str, limit: int | None = 50, **kwargs: Any) -> dict[str, Any]:
     """Durable per-run event log (queue lifecycle, node start/complete, retries)."""
     queue = ctx.run_queue
-    if queue is None or not hasattr(queue, "get_run_events"):
+    if queue is None:
         return {"error": "No run event log is available in this context."}
     try:
         count = max(1, min(int(limit) if limit is not None else 50, 1000))
@@ -1393,7 +1393,7 @@ def _get_system_stats(ctx: ToolContext, **kwargs: Any) -> dict[str, Any]:
 async def _get_run_history(ctx: ToolContext, limit: int | None = 10, **kwargs: Any) -> dict[str, Any]:
     """Recent run records (most recent first) from the live run queue."""
     queue = ctx.run_queue
-    if queue is None or not hasattr(queue, "list_history"):
+    if queue is None:
         return {"runs": [], "note": "No run queue is available in this context."}
     try:
         history = list(queue.list_history())
@@ -1452,7 +1452,7 @@ async def _run_workflow(
     the model read could have put a command in it.
     """
     queue = ctx.run_queue
-    if queue is None or not hasattr(queue, "submit"):
+    if queue is None:
         return {"error": "No run queue is available in this context."}
     if ctx.has_unapplied_changes():
         return _unapplied_draft_refusal()
@@ -1483,7 +1483,7 @@ async def _run_workflow(
 async def _get_run_status(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, Any]:
     """Status, error, node statuses and times of a run, without its workflow or outputs."""
     queue = ctx.run_queue
-    if queue is None or not hasattr(queue, "get_run"):
+    if queue is None:
         return {"error": "No run queue is available in this context."}
     record = queue.get_run(run_id)
     if not record:
@@ -1605,7 +1605,7 @@ def _tail_lines(path: Path, wanted: int, budget: int) -> tuple[list[str], int]:
 async def _retry_run(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, Any]:
     """Re-submit a previous run to the queue."""
     queue = ctx.run_queue
-    if queue is None or not hasattr(queue, "retry"):
+    if queue is None:
         return {"error": "No run queue is available in this context."}
     try:
         new_run_id = await queue.retry(run_id)
