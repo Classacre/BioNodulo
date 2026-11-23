@@ -30,7 +30,9 @@ the selected team's file listing; local filesystem staging is desktop-only.
 The existing workflow hook owns tabs, autosave, undo/redo and creation retries.
 Writes carry the saved revision. Eight-second polling adopts host changes in a
 clean tab; a changed remote revision preserves a dirty draft and offers explicit
-Load latest recovery. A stale read cannot advance a dirty draft's baseline.
+recovery: Load latest, or Save mine as a copy. A stale read cannot advance a
+dirty draft's baseline. Run does not write a workflow that has no unsaved
+change; it names the revision the tab is at.
 
 The shared AI panel sends messages to the host assistant, together with redacted
 workflow context. Failed sends are visible and retryable. It does not create a
