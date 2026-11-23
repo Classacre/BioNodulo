@@ -14,6 +14,7 @@ import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import { call, listCloudFiles, type CloudFile } from '../../api/website';
 import { startCloudDownload, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud } from '../../api/cloudFiles';
 import { getMcpRuntime } from '../../mcp/runtime';
+import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
 
 interface FileEntry {
   name: string;
@@ -30,13 +31,6 @@ interface WorkspacePanelProps {
   onClose: () => void;
   onOpenSettings?: () => void;
   onImportWorkflow?: (wf: any) => void;
-}
-
-// The workspace API returns paths relative to its configured root, using the
-// host's separators. An empty path requests that root; '/' is an absolute path.
-function workspaceRelativePath(path: string): string {
-  const normalized = path.replace(/\\/g, '/');
-  return normalized === '.' ? '' : normalized;
 }
 
 const runtimeIdentities = new WeakMap<object, number>();
@@ -383,9 +377,9 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                     className="workspace-file-row"
                     onContextMenu={(e) => openCloudMenu(e, f)}
                     onDoubleClick={() => { if (f.verificationPending) void verifyPendingUpload(f); else void downloadCloudFile(f); }}
-                    draggable={f.key.startsWith('uploads/') && !f.verificationPending}
+                    draggable={isUsableCloudUpload(f)}
                     onDragStart={e => {
-                      if (!alive.current || !cloudAllowed || !f.key.startsWith('uploads/') || f.verificationPending) return;
+                      if (!alive.current || !cloudAllowed || !isUsableCloudUpload(f)) return;
                       e.dataTransfer.setData('application/bionodulo-workspace-file', f.key);
                       e.dataTransfer.setData('text/plain', f.key);
                       e.dataTransfer.effectAllowed = 'copy';
