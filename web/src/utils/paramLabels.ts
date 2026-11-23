@@ -40,6 +40,20 @@ const TERMS: Record<string, string> = {
   phred: 'Phred',
   kmer: 'k-mer',
   'k-mer': 'k-mer',
+  pdb: 'PDB',
+  sra: 'SRA',
+  gc: 'GC',
+  hmm: 'HMM',
+  msa: 'MSA',
+  pca: 'PCA',
+  umap: 'UMAP',
+  fdr: 'FDR',
+  tpm: 'TPM',
+  otu: 'OTU',
+  asv: 'ASV',
+  api: 'API',
+  http: 'HTTP',
+  ftp: 'FTP',
 };
 
 function term(word: string): string {
