@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from bionodulo.nodes.contract.artifacts import ArtifactRegistry
+from bionodulo.nodes.contract.artifacts import ARTIFACT_REGISTRY, ArtifactRegistry
 from bionodulo.nodes.contract.model import NodeOwnership, NodeSpec
 
 
@@ -171,11 +171,6 @@ class CatalogCompiler:
         importer: Callable[[str], Any] | None = None,
     ) -> None:
         if artifact_registry is None:
-            # Import lazily to avoid a package-initialisation cycle:
-            # ``catalog.artifacts`` imports the contract models, while the
-            # contract package re-exports ``CatalogCompiler``.
-            from bionodulo.nodes.catalog.artifacts import ARTIFACT_REGISTRY
-
             artifact_registry = ARTIFACT_REGISTRY
         self.artifact_registry = artifact_registry
         self.importer = importer or importlib.import_module

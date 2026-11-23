@@ -35,12 +35,13 @@ SHA_C = "sha256:" + "c" * 64
 PLATFORM = ExecutionPlatform.LINUX_AMD64
 
 
-def test_catalog_artifacts_can_be_imported_first_in_a_fresh_interpreter() -> None:
+def test_contract_artifacts_can_be_imported_first_in_a_fresh_interpreter() -> None:
     completed = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import bionodulo.nodes.catalog.artifacts; import bionodulo.nodes.contract.cwl",
+            "import bionodulo.nodes.contract.artifacts; import bionodulo.nodes.contract.cwl; "
+            "import bionodulo.nodes.contract.cwl_reference; import bionodulo.nodes.contract.compiler",
         ],
         check=False,
         capture_output=True,
