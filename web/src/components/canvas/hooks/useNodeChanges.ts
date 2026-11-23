@@ -3,11 +3,10 @@
 // live positions back into the workflow. A drag that starts with Alt held
 // leaves a copy of what it drags behind, in the same step; a node dropped
 // mostly outside its group frame leaves the frame, and a frame grows to hold
-// the nodes dropped in it. Dragging the frame of a box selection is the same
-// drag as dragging one of its nodes.
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+// the nodes dropped in it.
+import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
-  applyNodeChanges, useReactFlow, useStoreApi, type Node as RFNode, type NodeChange, type NodePositionChange, type ReactFlowProps,
+  applyNodeChanges, useReactFlow, useStoreApi, type Node as RFNode, type NodeChange, type NodePositionChange,
 } from '@xyflow/react';
 import { workflowDocuments } from '../../../features/workflow/documents';
 import { cachePanelPositions } from '../../../state/subgraphNav';
@@ -26,9 +25,6 @@ export interface HelperLineState {
   horizontal?: number;
   vertical?: number;
 }
-
-/** React Flow's drag callbacks, for a node and for the frame of a box selection. */
-export type DragHandlers = Required<Pick<ReactFlowProps, 'onNodeDragStart' | 'onNodeDragStop' | 'onSelectionDragStart' | 'onSelectionDragStop'>>;
 
 interface NodeChangesInput {
   view: SubgraphView;
@@ -191,7 +187,7 @@ export function useNodeChanges({
 
   // Whether nodes are being dragged, for what hides during a drag.
   const [dragging, setDragging] = useState(false);
-  const onDragStart = useCallback((event: { altKey: boolean }, dragged: RFNode[]) => {
+  const onNodeDragStart = useCallback((event: MouseEvent | TouchEvent, _node: RFNode, dragged: RFNode[]) => {
     // The drag stop commits every live position, a pending nudge included.
     cancelNudgeCommit();
     isDraggingRef.current = true;
@@ -199,7 +195,7 @@ export function useNodeChanges({
     if (event.altKey) leaveCopy(dragged);
   }, [cancelNudgeCommit, isDraggingRef, leaveCopy]);
 
-  const onDragStop = useCallback(() => {
+  const onNodeDragStop = useCallback(() => {
     isDraggingRef.current = false;
     setDragging(false);
     setHelperLines({});
@@ -207,12 +203,5 @@ export function useNodeChanges({
     if (!commitLivePositions()) onDragEndUnmoved(shownCopies);
   }, [commitLivePositions, isDraggingRef, onDragEndUnmoved]);
 
-  const drag = useMemo<DragHandlers>(() => ({
-    onNodeDragStart: (event, _node, dragged) => onDragStart(event, dragged),
-    onNodeDragStop: onDragStop,
-    onSelectionDragStart: (event, dragged) => onDragStart(event, dragged),
-    onSelectionDragStop: onDragStop,
-  }), [onDragStart, onDragStop]);
-
-  return { helperLines, dragging, onNodesChange, drag };
+  return { helperLines, dragging, onNodesChange, onNodeDragStart, onNodeDragStop };
 }

@@ -216,7 +216,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         edgeTypes={EDGE_TYPES}
         onNodesChange={graph.onNodesChange}
         onEdgesChange={graph.onEdgesChange}
-        {...graph.drag}
+        onNodeDragStart={graph.onNodeDragStart}
+        onNodeDragStop={graph.onNodeDragStop}
         onConnect={connections.onConnect}
         onConnectEnd={connections.onConnectEnd}
         edgesReconnectable={settings.edgeReconnectable}

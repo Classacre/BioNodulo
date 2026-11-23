@@ -15,7 +15,7 @@ import {
 } from '../model/toGraphNode';
 import { edgeLookCache, toRfEdge, toRfNode } from '../model/rfElements';
 import type { CanvasSettings } from './useCanvasSettings';
-import { useNodeChanges, type DragHandlers, type HelperLineState } from './useNodeChanges';
+import { useNodeChanges, type HelperLineState } from './useNodeChanges';
 import type { SubgraphView } from './useSubgraphView';
 
 // What each React Flow node and edge was built from, keyed by its `data`
@@ -76,8 +76,8 @@ export interface RfGraph {
   dragging: boolean;
   onNodesChange: (changes: NodeChange[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
-  /** Dragging nodes, or the frame of a box selection. */
-  drag: DragHandlers;
+  onNodeDragStart: (event: MouseEvent | TouchEvent, node: RFNode, nodes: RFNode[]) => void;
+  onNodeDragStop: () => void;
 }
 
 export function useRfGraph({
@@ -299,7 +299,7 @@ export function useRfGraph({
   const onDragEndUnmoved = useCallback((shownCopies: boolean) => {
     if (shownCopies || reconcileSkippedRef.current) requestReconcile();
   }, []);
-  const { helperLines, dragging, onNodesChange, drag } = useNodeChanges({
+  const { helperLines, dragging, onNodesChange, onNodeDragStart, onNodeDragStop } = useNodeChanges({
     view, workflowId, snapToGrid, setRfNodes, isDraggingRef, onDragEndUnmoved, onPushHistory,
   });
 
@@ -314,6 +314,7 @@ export function useRfGraph({
     dragging,
     onNodesChange,
     onEdgesChange,
-    drag,
+    onNodeDragStart,
+    onNodeDragStop,
   };
 }
