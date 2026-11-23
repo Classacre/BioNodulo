@@ -2,6 +2,7 @@ mod backend_log;
 mod commands;
 mod deeplink;
 mod failure;
+mod log_mask;
 mod main_window;
 // Public so the venv-recovery integration test can ask the same question the
 // app asks, rather than a reimplementation of it that could drift.
@@ -22,7 +23,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{Manager, RunEvent};
-use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
 use supervisor::{PythonStatus, Supervisor};
 
@@ -92,6 +93,24 @@ pub fn run() {
                     Target::new(TargetKind::LogDir { file_name: Some("shell".into()) }),
                 ])
                 .level(log::LevelFilter::Info)
+                // The plugin's own layout, with credentials masked: the
+                // shell logs refused links and URLs, and shell.log is attached
+                // to bug reports like backend.log.
+                .format(|out, message, record| {
+                    let now = TimezoneStrategy::UseUtc.get_now();
+                    out.finish(format_args!(
+                        "[{:04}-{:02}-{:02}][{:02}:{:02}:{:02}][{}][{}] {}",
+                        now.year(),
+                        u8::from(now.month()),
+                        now.day(),
+                        now.hour(),
+                        now.minute(),
+                        now.second(),
+                        record.target(),
+                        record.level(),
+                        log_mask::mask_secrets(&message.to_string()),
+                    ))
+                })
                 .max_file_size(u128::from(backend_log::MAX_BYTES))
                 .rotation_strategy(RotationStrategy::KeepSome(backend_log::KEEP))
                 .build(),
@@ -221,9 +240,29 @@ pub async fn start_backend_and_load(app: &tauri::AppHandle) {
             set_backend_origin(&url);
             navigate_main(app, &url);
             flush_pending_deep_link(app);
+            show_notices(app, sup.take_notices());
         }
         Err(e) => show_startup_failure(app, &e),
     }
+}
+
+/// Tell the user, once, what did not stop the start (settings that could not
+/// be read). The local pages only show it when the start fails, and a start
+/// that succeeds leaves them at once.
+fn show_notices(app: &tauri::AppHandle, notices: Vec<String>) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    if notices.is_empty() {
+        return;
+    }
+    let mut dialog = app
+        .dialog()
+        .message(notices.join("\n\n"))
+        .title("BioNodulo")
+        .kind(MessageDialogKind::Warning);
+    if let Some(window) = app.get_webview_window(main_window::LABEL) {
+        dialog = dialog.parent(&window);
+    }
+    dialog.show(|_| {});
 }
 
 /// Stop whatever is left of the backend, show the loading page and start again.

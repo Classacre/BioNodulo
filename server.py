@@ -35,6 +35,7 @@ from bionodulo.api.gates import (
     TunnelExposureGuard,
     configured_hosts,
 )
+from bionodulo.api.log_masking import install_request_log_masking
 from bionodulo.api.settings_routes import settings_router
 from bionodulo.api.system_stats import prime_cpu_percent
 from bionodulo.core.config import CloudSettings, Settings, SettingsManager, env_flag
@@ -104,6 +105,10 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app() -> FastAPI:
+    # uvicorn has configured its loggers by the time it builds the app, in
+    # every way the app is started (main.py, the desktop shell,
+    # ``uvicorn server:app`` in the hosted editor).
+    install_request_log_masking()
     cloud_settings = CloudSettings.from_env()
     editor_mode = cloud_settings.editor_mode
 
