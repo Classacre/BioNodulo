@@ -23,7 +23,12 @@ from bionodulo.core.credentials import redact_error_text
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
-from bionodulo.execution.subprocess_runner import CommandCancelledError, CommandExecutionError, run_subprocess
+from bionodulo.execution.subprocess_runner import (
+    CommandCancelledError,
+    CommandExecutionError,
+    display_command,
+    run_subprocess,
+)
 from bionodulo.nodes.command_node import CommandNode
 
 PASSWORD = "hunter2"
@@ -311,3 +316,55 @@ async def test_an_argument_holding_an_ampersand_or_semicolon_does_not_end_the_co
     assert PASSWORD not in starting
     assert "-u alice:***" in str(raised.value)
     assert PASSWORD not in str(raised.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user", ["alice:hunt'er2", "alice:'quoted1'"])
+async def test_a_password_holding_an_apostrophe_in_an_argument_list_is_masked_whole(
+    tmp_path: Path, user: str
+) -> None:
+    # Shell quoting writes an apostrophe as '"'"', which would end a
+    # single-quoted password early; such an argument is shown in double quotes.
+    messages: list[str] = []
+    command = [sys.executable, "-c", "import sys; sys.exit(2)", "curl", "-u", user, URL]
+
+    with pytest.raises(CommandExecutionError) as raised:
+        await run_subprocess(
+            command,
+            stdout_path=tmp_path / "out.log",
+            stderr_path=tmp_path / "err.log",
+            emit=lambda _name, data: messages.append(data["message"]),
+        )
+
+    starting = next(message for message in messages if message.startswith("[subprocess] Starting:"))
+    for shown in (starting, str(raised.value)):
+        assert '-u "alice:***"' in shown
+        for part in ("hunt", "er2", "quoted1"):
+            assert part not in shown
+
+
+@pytest.mark.parametrize(
+    ("argv", "shown"),
+    [
+        (["curl", "-u", "alice:hunt'er2", URL], f'curl -u "alice:hunt\'er2" {URL}'),
+        (["curl", "https://x.org/api?db=n&id=1"], "curl 'https://x.org/api?db=n&id=1'"),
+        (["echo", "can't", "&&", "true"], "echo \"can't\" '&&' true"),
+        (["printf", r"""it's "$HOME" `id` \n"""], r"""printf "it's \"\$HOME\" \`id\` \\n""" + '"'),
+        (["sshpass", "-p", "a'b1", "ssh", "h"], 'sshpass -p "a\'b1" ssh h'),
+        (["x", ""], "x ''"),
+    ],
+)
+def test_an_argument_list_is_shown_as_one_shell_command_line(argv: list[str], shown: str) -> None:
+    assert display_command(argv) == shown
+
+
+def test_the_command_shown_for_an_argument_list_has_no_password_holding_a_quote() -> None:
+    for argv in (
+        ["curl", "-u", "alice:hunt'er2", URL],
+        ["curl", "--user", "bob:it's\"q9", URL],
+        ["curl", "-u", "al\"ice:p'w$x`y9", URL],
+        ["sshpass", "-p", "a'b1", "ssh", "h"],
+    ):
+        masked = redact_error_text(display_command(argv))
+        assert argv[2].split(":")[-1] not in masked
+        assert "***" in masked

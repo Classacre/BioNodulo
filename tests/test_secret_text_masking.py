@@ -145,6 +145,7 @@ def test_ordinary_text_near_a_keyword_survives(mask: Any, text: str) -> None:
         ("curl -u \"alice:hunter2's\" https://x", 'curl -u "alice:***" https://x'),
         ("curl -u 'alice:hunter2\"s' https://x", "curl -u 'alice:***' https://x"),
         ('curl -u "alice:hunter2\\"s" https://x', 'curl -u "alice:***" https://x'),
+        ('curl -u "al\\"ice:hunter2\'s" https://x', 'curl -u "al\\"ice:***" https://x'),
         ('curl -u alice:"hunter2 two" https://x', "curl -u alice:*** https://x"),
         ("sshpass -p \"hunter2's\" ssh host", 'sshpass -p "***" ssh host'),
         # pixi runs a shell command as one quoted argument of bash -c.

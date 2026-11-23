@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shlex
 import signal
 import subprocess
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from bionodulo.core.credentials import redact_error_text
 from bionodulo.execution.errors import (
@@ -283,6 +284,28 @@ async def _terminate_process(process: "asyncio.subprocess.Process") -> None:
         pass
 
 
+_DOUBLE_QUOTE_ESCAPED_RE = re.compile(r'([\\"$`])')
+
+
+def display_command(cmd: Iterable[object]) -> str:
+    """Show an argument list as one POSIX shell command line, for logs and error messages only.
+
+    Each argument is quoted like ``shlex.quote``, so an argument holding a
+    blank, "&", ";" or "|" stays one word and the password mask sees where it
+    ends. An argument holding an apostrophe is written in double quotes with
+    backslash, double quote, "$" and backtick escaped instead: ``shlex.quote``
+    would write it ``'alice:hunt'"'"'er2'``, and the mask, which ends a
+    single-quoted password at its first apostrophe, would show the rest.
+    """
+    return " ".join(_display_argument(str(part)) for part in cmd)
+
+
+def _display_argument(argument: str) -> str:
+    if "'" not in argument:
+        return shlex.quote(argument)
+    return '"' + _DOUBLE_QUOTE_ESCAPED_RE.sub(r"\\\1", argument) + '"'
+
+
 async def run_subprocess(
     cmd: str | list[str],
     cwd: str | Path | None = None,
@@ -372,11 +395,11 @@ async def run_subprocess(
     # where each argument ends: an argument holding a blank, "&", ";" or "|"
     # is quoted ("-H 'Accept: a; q=1'", "'https://h/x?db=n&id=1' -u alice:pw").
     # Windows quoting (list2cmdline) leaves "&" and ";" bare, which would read
-    # as a command end. The text is for display only.
+    # as a command end. The text is for display only (see display_command).
     if isinstance(cmd, str):
         shown_cmd = redact_error_text(cmd)
     else:
-        shown_cmd = redact_error_text(shlex.join(str(part) for part in cmd))
+        shown_cmd = redact_error_text(display_command(cmd))
 
     def _emit(level: str, message: str) -> None:
         if emit:

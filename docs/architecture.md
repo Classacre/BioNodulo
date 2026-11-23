@@ -243,7 +243,11 @@ of `curl -u user:password` and of `sshpass -p password`, URL user info and
 the query of a signed URL. It reads a command line like a shell: a
 backslash line continuation joins lines, a separator inside quotes does not
 end the command, and a quoted password is masked up to its own closing
-quote. Checksums, plain queries, paths, the shell's `pwd: /path` and
+quote. A command given as an argument list is shown as one POSIX shell line
+(`display_command` in `subprocess_runner.py`, on Windows too): each argument
+is quoted like `shlex.quote`, and one holding an apostrophe is written in
+double quotes, so the mask sees where each argument and each password ends.
+That line is for display only; the tool gets the list. Checksums, plain queries, paths, the shell's `pwd: /path` and
 `PWD=/path`, a file such as `/etc/passwd` and a parser's
 `unexpected token: ATG` stay readable. Masking takes time linear in the
 length of the text. Output summaries use the broader `redact_secret_text`,

@@ -180,10 +180,11 @@ _SHELL_WORD = rf"""(?:[^\s"'\\]|\\.|"{_DOUBLE_QUOTED}*"|'[^'\n]*')+"""
 # front of the "u" are other short options run together with it; they exclude
 # "u", so the first "u" is the flag and nothing is tried twice. A quoted value
 # opens its quote before the user name and its password ends at that same
-# quote, whatever other quote it holds.
+# quote, whatever other quote it holds; inside double quotes the user name
+# may hold an escaped character ("al\"ice:pw").
 _CURL_USER_RE = re.compile(
     rf"""\s(?:-[A-Za-tv-z]*u|--user)(?:=|{_GAP}*)"""
-    rf"""(?:"[^:"\n]*:(?P<double>{_DOUBLE_QUOTED}+)"""
+    rf"""(?:"(?:[^:"\\\n]|\\.)*:(?P<double>{_DOUBLE_QUOTED}+)"""
     r"""|'[^:'\n]*:(?P<single>[^'\n]+)"""
     rf"""|[^\s:"']*:(?P<bare>{_SHELL_WORD}))"""
 )

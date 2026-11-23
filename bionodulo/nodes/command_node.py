@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Optional, Union
 
 from bionodulo.core.credentials import redact_error_text
+from bionodulo.execution.subprocess_runner import display_command
 from bionodulo.nodes.base import BaseNode
 
 logger = logging.getLogger(__name__)
@@ -445,7 +446,7 @@ class CommandNode(BaseNode):
                 logger.info(
                     "[%s] Executing: %s",
                     self.__class__.NODE_ID,
-                    redact_error_text(cmd if isinstance(cmd, str) else shlex.join(map(str, cmd))),
+                    redact_error_text(cmd if isinstance(cmd, str) else display_command(cmd)),
                 )
 
                 # Execute via context if available
