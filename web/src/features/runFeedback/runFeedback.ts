@@ -127,6 +127,8 @@ interface RunState {
   claimed: boolean;
   /** It ended while it was not known as own; its outcome is shown if it turns out to be. */
   withheld: boolean;
+  /** A Stop of several runs is cancelling it: that it was cancelled is told once for all of them. */
+  held: boolean;
   timer?: unknown;
   /** A progress toast has been put up for this run. */
   shown: boolean;
@@ -141,12 +143,17 @@ export interface RunFeedback {
   onRunEvent: (type: string, payload: Payload) => void;
   /** The person cancelled the run from the editor, their own or someone else's; either gets the message. */
   onCancelled: (runId: string, name?: string) => void;
+  /**
+   * A Stop of several runs begins. Until the returned function is called with
+   * the runs it did cancel, none of these runs gets a message for being
+   * cancelled; then one message says how many were.
+   */
+  stopMany: (runIds: string[]) => (cancelled: Array<{ runId: string; name?: string }>) => void;
   /** The stored run was reloaded; a failure may now name its node. */
   onSnapshot: (runId: string) => void;
   /**
-   * The person cleared the queue: these runs ended without events of their
-   * own. Their toasts go quietly, since the editor already says the queue was
-   * cleared.
+   * These runs ended without events of their own: the person cleared the
+   * queue, or the editor stopped following them. Their toasts go quietly.
    */
   onCleared: (runIds: string[]) => void;
   /** A dry run answered with its plan; nothing was queued. */
@@ -171,6 +178,9 @@ const NO_HOST: RunFeedbackHost = {
 
 /** The one toast a dry run gets: a later dry run replaces it. */
 export const DRY_RUN_TOAST_ID = 'run:dry-run';
+
+/** The one toast of a Stop of several runs. */
+export const CANCELLED_RUNS_TOAST_ID = 'runs:cancelled';
 
 function parseProgress(progress: unknown): { index: number; total: number } | null {
   if (typeof progress !== 'string') return null;
@@ -201,7 +211,8 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     let state = runs.get(runId);
     if (!state) {
       state = {
-        runId, phase: 'queued', seenAt: deps.now(), nodeTypes: new Map(), tracked, claimed: false, withheld: false, shown: false,
+        runId, phase: 'queued', seenAt: deps.now(), nodeTypes: new Map(), tracked, claimed: false, withheld: false,
+        held: false, shown: false,
       };
       runs.set(runId, state);
       if (runs.size > REMEMBERED_RUNS) {
@@ -257,6 +268,19 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   const clearTimer = (state: RunState) => {
     if (state.timer !== undefined) deps.clearTimer(state.timer);
     state.timer = undefined;
+  };
+
+  const dismissShown = (state: RunState) => {
+    const id = runToastId(state.runId);
+    if (deps.toasts.isShown(id)) deps.toasts.dismiss(id);
+  };
+
+  /** The run ended as cancelled, and something else says so. */
+  const endQuietly = (state: RunState) => {
+    state.phase = 'cancelled';
+    state.endedAt = deps.now();
+    clearTimer(state);
+    dismissShown(state);
   };
 
   const armTimer = (state: RunState) => {
@@ -318,6 +342,11 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
 
   const finish = (state: RunState, phase: Exclude<RunPhase, 'queued' | 'running'>) => {
     if (isTerminalPhase(state.phase)) return;
+    if (phase === 'cancelled' && state.held) {
+      endQuietly(state);
+      refreshQueued();
+      return;
+    }
     state.phase = phase;
     const endedAt = deps.now();
     state.endedAt = endedAt;
@@ -487,6 +516,35 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       finish(state, 'cancelled');
     },
 
+    stopMany(runIds) {
+      const held = runIds.map(runId => {
+        const state = stateOf(runId, true);
+        state.held = true;
+        return state;
+      });
+      return cancelled => {
+        for (const state of held) state.held = false;
+        let first: RunState | undefined;
+        for (const { runId, name } of cancelled) {
+          const state = stateOf(runId, true);
+          if (name) state.name = state.name || name;
+          state.claimed = true;
+          first ??= state;
+          if (!isTerminalPhase(state.phase)) endQuietly(state);
+        }
+        refreshQueued();
+        if (!first) return;
+        deps.toasts.notify({
+          id: CANCELLED_RUNS_TOAST_ID,
+          tone: 'info',
+          title: deps.t()('runFeedback.cancelledMany', { count: cancelled.length }),
+          // Stop cancels the runs of the open workflow, so they share its name.
+          message: runName(first),
+          progress: null,
+        });
+      };
+    },
+
     onSnapshot(runId) {
       const state = runs.get(runId);
       if (!state || state.phase !== 'failed' || state.failedNodeId) return;
@@ -497,12 +555,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     onCleared(runIds) {
       for (const runId of runIds) {
         const state = stateOf(runId, false);
-        if (isTerminalPhase(state.phase)) continue;
-        state.phase = 'cancelled';
-        state.endedAt = deps.now();
-        clearTimer(state);
-        const id = runToastId(runId);
-        if (deps.toasts.isShown(id)) deps.toasts.dismiss(id);
+        if (!isTerminalPhase(state.phase)) endQuietly(state);
       }
       refreshQueued();
     },

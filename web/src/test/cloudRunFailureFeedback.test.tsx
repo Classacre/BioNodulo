@@ -5,7 +5,8 @@ import { PROGRESS_DELAY_MS, runFeedback, runToastId, type RunFeedbackHost } from
 import { createCloudRunPoller } from '../features/runs/pollCloudRun';
 import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import i18n from '../i18n';
-import { consoleOpenAtom, runsDrawerOpenAtom } from '../state/layoutAtoms';
+import { rightDockAtom, runsDrawerOpenAtom } from '../features/layout/dockLayout';
+import { consoleOpenAtom } from '../state/layoutAtoms';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { getRuns, setRuns, updateRun as updateStoredRun } from '../state/runs';
 import type { RunRecord } from '../types';
@@ -64,7 +65,7 @@ beforeEach(() => {
   host = { nodeTitle: () => undefined, showNode: vi.fn(), showResults: vi.fn(), showConsole: vi.fn() };
   runFeedback.setHost(host);
   store.set(consoleOpenAtom, false);
-  store.set(runsDrawerOpenAtom, false);
+  store.set(rightDockAtom, null);
 });
 
 afterEach(() => {

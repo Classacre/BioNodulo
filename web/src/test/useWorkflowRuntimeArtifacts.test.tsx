@@ -2,6 +2,7 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiGet, apiPost } from '../api/client';
 import { useWorkflowRuntimeArtifacts } from '../hooks/workflow/useWorkflowRuntimeArtifacts';
+import { isOwnRunId } from '../features/runs/runOwnership';
 
 const apiMocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -210,7 +211,10 @@ describe('useWorkflowRuntimeArtifacts', () => {
       due_schedule_count: 1,
       due_file_watch_triggers: [],
       due_file_watch_count: 0,
-      submitted_runs: [{ status: 'submitted', run_id: 'weekly-qc-run', target_workflow: 'weekly-qc' }],
+      submitted_runs: [
+        { status: 'submitted', run_id: 'weekly-qc-run', target_workflow: 'weekly-qc' },
+        { status: 'skipped', run_id: 'not-submitted', reason: 'workflow missing' },
+      ],
       submitted_run_count: 1,
       errors: [],
     });
@@ -229,6 +233,9 @@ describe('useWorkflowRuntimeArtifacts', () => {
     });
     expect(result.current.triggerEvaluation?.submitted_run_count).toBe(1);
     expect(result.current.triggerEvaluation?.submitted_runs[0].run_id).toBe('weekly-qc-run');
+    // Submitting them was this person's request: the run it queued is theirs.
+    expect(isOwnRunId('weekly-qc-run')).toBe(true);
+    expect(isOwnRunId('not-submitted')).toBe(false);
   });
 
   it('resolves checkpoints through the runtime artifact APIs', async () => {

@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 
-// Cloud-editor gating: editorMode keeps cloud Workspace files available while
+// Cloud-editor gating: editorMode keeps the cloud files available while
 // hiding machine-local panels and suppressing host-only boot polls.
 
 const editorConfig = {
@@ -22,23 +22,53 @@ test.beforeEach(({ editorHost }) => {
   });
 });
 
-test('shows cloud Workspace while hiding machine-local rail panels in editor mode', async ({ editorHost, page }) => {
+test('shows the cloud files while hiding machine-local rail panels in editor mode', async ({ editorHost, page }) => {
   const localWorkspaceCalls: string[] = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path.startsWith('/api/workspace/')) localWorkspaceCalls.push(path);
   });
   await editorHost.open();
-  // Nodes, Templates and cloud Workspace stay; machine-local panels go.
+  // Nodes, Templates and the cloud files stay; machine-local panels go.
   // Rail buttons carry a shortcut suffix in their accessible name, so match by
   // prefix rather than exact text.
-  await expect(page.getByRole('button', { name: /^Nodes/ })).toBeVisible();
-  await page.getByRole('button', { name: /^Workspace/ }).click();
+  const rail = page.locator('nav.left-rail');
+  await expect(rail.getByRole('button', { name: /^Nodes/ })).toBeVisible();
+  await rail.getByRole('button', { name: /^Files/ }).click();
   await expect(page.locator('.workspace-cloud')).toContainText('fixture.tsv');
   await expect(page.locator('.workspace-tabs')).toHaveCount(0);
   expect(localWorkspaceCalls).toEqual([]);
-  await expect(page.getByRole('button', { name: /^Environment/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Runtime artifacts/ })).toHaveCount(0);
+  await expect(rail.getByRole('button', { name: /^Environment/ })).toHaveCount(0);
+  await expect(rail.getByRole('button', { name: /^Runtime artifacts/ })).toHaveCount(0);
+  // The rail's More menu lists them on a local host; here only Cloud compute is left in it.
+  await rail.getByRole('button', { name: 'More panels' }).click();
+  await expect(page.getByRole('menu', { name: 'More panels' }).getByRole('menuitem')).toHaveText([/^Cloud compute/]);
+});
+
+test('lists no host-only entry in the application menu in editor mode', async ({ editorHost, page }) => {
+  await editorHost.open();
+  const open = async (name: string) => {
+    if (!(await page.getByRole('menu', { name: 'Menu', exact: true }).isVisible())) await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.getByRole('menu', { name: 'Menu', exact: true }).getByRole('menuitem', { name, exact: true }).hover();
+    const menu = page.getByRole('menu', { name, exact: true });
+    await expect(menu).toBeVisible();
+    return menu.locator(':scope > .bio-context-row > button .bio-context-item-label');
+  };
+
+  const run = await open('Run');
+  await expect(run).toHaveText(['Run workflow', 'Stop run', 'Batch from sample sheet...', 'Run workflow doctor', 'Clear console logs']);
+  for (const hostOnly of ['Run selected nodes', 'Run on Cloud', 'Toggle execution cache', 'Clear execution cache', 'Clear pending queue']) {
+    await expect(run.filter({ hasText: hostOnly })).toHaveCount(0);
+  }
+  const view = await open('View');
+  await expect(view.filter({ hasText: 'Open nodes' })).toHaveCount(1);
+  await expect(view.filter({ hasText: 'Open cloud compute' })).toHaveCount(1);
+  for (const hostOnly of ['Open environments', 'Open runtime artifacts']) {
+    await expect(view.filter({ hasText: hostOnly })).toHaveCount(0);
+  }
+  // The picker of the account's workflows belongs to this editor.
+  const file = await open('File');
+  await expect(file.filter({ hasText: 'Open workflow...' })).toHaveCount(1);
 });
 
 test('offers no host-only command in the palette, and their shortcuts do nothing, in editor mode', async ({ editorHost, page }) => {
@@ -46,7 +76,7 @@ test('offers no host-only command in the palette, and their shortcuts do nothing
   await expect(page.getByRole('button', { name: /^Run workflow/ })).toBeVisible();
 
   // Ctrl+4 swaps the rail to the Environment panel on a local host. Here it is
-  // not a shortcut, so the Workspace panel stays where it is.
+  // not a shortcut, so the Files panel stays where it is.
   await page.keyboard.press('Control+1');
   await expect(page.locator('.workspace-cloud')).toBeVisible();
   await page.keyboard.press('Control+4');
@@ -75,27 +105,31 @@ test('offers no host-only command in the palette, and their shortcuts do nothing
   await expect(titles.filter({ hasText: /execution cache/i })).toHaveCount(0);
 });
 
-test('shows User + Cloud-compute rail menus above settings when signed in', async ({ editorHost, page }) => {
+test('offers Cloud compute under More and Account above Settings when signed in', async ({ editorHost, page }) => {
   await editorHost.open();
   const rail = page.locator('nav.left-rail');
-  await expect(rail.getByRole('button', { name: /^Cloud compute/ })).toBeVisible();
   await expect(rail.getByRole('button', { name: /^Account/ })).toBeVisible();
+  // Cloud compute is one step away, with a rail button while it is open.
+  await expect(rail.getByRole('button', { name: /^Cloud compute/ })).toHaveCount(0);
+  await rail.getByRole('button', { name: 'More panels' }).click();
+  await page.getByRole('menu', { name: 'More panels' }).getByRole('menuitem', { name: 'Cloud compute' }).click();
+  await expect(rail.getByRole('button', { name: /^Cloud compute/ })).toHaveAttribute('aria-pressed', 'true');
 
-  // Both must sit above the settings cog (later in DOM order = lower in the rail).
+  // Account sits above the settings cog (later in DOM order = lower in the rail).
   const labels = await rail.locator('button').evaluateAll(els =>
     els.map(e => e.getAttribute('aria-label') || ''));
   const idxCompute = labels.findIndex(l => l.startsWith('Cloud compute'));
   const idxAccount = labels.findIndex(l => l.startsWith('Account'));
   const idxSettings = labels.findIndex(l => l.startsWith('Settings'));
   expect(idxCompute).toBeGreaterThan(-1);
-  expect(idxAccount).toBeGreaterThan(-1);
-  expect(idxSettings).toBeGreaterThan(idxCompute);
+  expect(idxAccount).toBeGreaterThan(idxCompute);
   expect(idxSettings).toBeGreaterThan(idxAccount);
 });
 
 test('Compute panel shows a live credits/hr quote', async ({ editorHost, page }) => {
   await editorHost.open();
-  await page.locator('nav.left-rail').getByRole('button', { name: /^Cloud compute/ }).click();
+  await page.locator('nav.left-rail').getByRole('button', { name: 'More panels' }).click();
+  await page.getByRole('menu', { name: 'More panels' }).getByRole('menuitem', { name: 'Cloud compute' }).click();
   // The panel legitimately shows the rate twice -- once as the headline quote
   // and once in the slider section footnote -- so any bare text match trips
   // strict mode. Scope to the panel body and take the headline, and assert the

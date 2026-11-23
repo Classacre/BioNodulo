@@ -5,7 +5,7 @@
 // graph, links, edits, camera, placement and Quick Add, context menus),
 // exposes the imperative handle and draws the canvas chrome, the one
 // selection toolbar among it.
-import { useCallback, useLayoutEffect, useRef, useState, forwardRef, useImperativeHandle, lazy, Suspense } from 'react';
+import { useCallback, useRef, useState, forwardRef, useImperativeHandle, lazy, Suspense } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, MiniMap, SelectionMode,
   useKeyPress, useReactFlow, type Node as RFNode,
@@ -17,7 +17,6 @@ import type { WorkflowNode, WorkflowEdge, ObjectInfo } from '../../types';
 import type { AwarenessState, Comment } from '../../collab/types';
 import { setSetting } from '../../settings/store';
 import { logError } from '../../state/logging';
-import { canvasChromeAtom } from '../../state/layoutAtoms';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { useNodeSelectionRequest } from '../../features/canvasInput/createNode';
 import { DEFAULT_VIEWPORT } from '../../utils/cameraPolicy';
@@ -128,14 +127,6 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const settings = useCanvasSettings();
   const locked = settings.viewportLocked;
   const hostRef = useRef<HTMLDivElement>(null);
-  // The bottom console keeps the zoom controls and the minimap in view above
-  // it; it measures the ones registered here, as they come and go.
-  const setCanvasChrome = useSetAtom(canvasChromeAtom);
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    setCanvasChrome(host ? Array.from(host.querySelectorAll<HTMLElement>('.react-flow__controls, .react-flow__minimap')) : []);
-  }, [setCanvasChrome, settings.showControls, showMinimap]);
-  useLayoutEffect(() => () => setCanvasChrome([]), [setCanvasChrome]);
   // While Space (React Flow's pan key) is held the graph ignores the pointer
   // (see .is-space-panning), so a drag that starts on a node pans as well.
   const spaceHeld = useKeyPress('Space', { preventDefault: false }) && !locked;
@@ -170,7 +161,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   const edits = useCanvasActions({
     view, hostRef, setRfNodes: graph.setNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
-    onNodesChange, onEdgesChange, fitView, pastePoint: placement.pastePoint, menuOpen: menu !== null,
+    onNodesChange, onEdgesChange, fitView, frameAspect: camera.frameAspect, pastePoint: placement.pastePoint, menuOpen: menu !== null,
     openProperties: setPropsNodeId, openComments: setCommentOpenNodeId,
   });
   const { actions, executeSelected, createGroupFromSelection, ungroupSelection, autoLayout, exitSubgraph } = edits;
@@ -270,7 +261,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           />
         )}
         {settings.showControls && <CanvasControls onFit={fitView} onArrange={autoLayout} locked={locked} />}
-        {showMinimap && <MiniMap className="bio-minimap" pannable={!locked} zoomable={!locked} nodeColor={MINIMAP_NODE_COLOR} />}
+        {/* A map of nothing is an empty white box: it waits for the first node. */}
+        {showMinimap && view.nodes.length > 0 && <MiniMap className="bio-minimap" pannable={!locked} zoomable={!locked} nodeColor={MINIMAP_NODE_COLOR} />}
         <SelectionToolbar selectedIds={toolbarIds} dragging={graph.dragging} onColor={actions.setColor} onMore={openFor} />
         {(graph.helperLines.horizontal !== undefined || graph.helperLines.vertical !== undefined) && (
           <HelperLines horizontal={graph.helperLines.horizontal} vertical={graph.helperLines.vertical} />

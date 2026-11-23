@@ -534,7 +534,7 @@ test.describe('rename and groups', () => {
 });
 
 test.describe('arrange, palette and snippets', () => {
-  test('Arrange packs 40 chains and 40 single nodes into a block and frames it, at a zoom above 0.2 in a 1440 x 900 window', async ({ editorHost, page }) => {
+  test('Arrange packs 40 chains and 40 single nodes into a block and frames it, at a zoom above 0.2 at both window sizes', async ({ editorHost, page }) => {
     await openTemplate(editorHost, page, 'big');
     // Arranged at each window size, as the block takes the shape of the canvas.
     for (const size of VIEWPORTS) {
@@ -558,8 +558,8 @@ test.describe('arrange, palette and snippets', () => {
       for (const id of await nodes(page).evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''))) {
         await expectInside(node(page, id), pane(page));
       }
-      // A smaller window holds the same block at a smaller zoom.
-      if (size.width === 1440) expect(await zoomOf(page)).toBeGreaterThan(0.2);
+      // The frame keeps clear of the minimap and the status pill without giving up the sides.
+      expect(await zoomOf(page)).toBeGreaterThan(0.2);
       await shoot(page, '7-160-nodes-after-arrange');
     }
   });

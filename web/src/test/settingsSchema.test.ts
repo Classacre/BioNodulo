@@ -50,6 +50,12 @@ describe('settings schema', () => {
     expect(SETTINGS_SECTIONS.map(section => section.id).filter(id => !used.has(id))).toEqual([]);
   });
 
+  it('opens Appearance with the theme, before the palette maker', () => {
+    const appearance = settingRows(desktop).filter(row => row.section === 'appearance').map(row => row.key);
+    expect(appearance[0]).toBe('appearance.palette');
+    expect(appearance.indexOf('appearance.palette')).toBeLessThan(appearance.indexOf('appearance.paletteMaker'));
+  });
+
   it('has defaults that its own rules accept', () => {
     for (const entry of entries) {
       if (entry.type === 'number') {

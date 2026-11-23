@@ -9,8 +9,8 @@ export type SizeOf = (node: WorkflowNode) => { width: number; height: number };
 
 /**
  * Arrange the top-level nodes: each connected part laid out left to right,
- * the parts packed into a block of the canvas's `aspect` (width over height),
- * starting where the arranged nodes started. Grouped nodes, groups, pinned
+ * the parts packed into the block that is largest in a frame of `aspect`
+ * (width over height), starting where the arranged nodes started. Grouped nodes, groups, pinned
  * nodes and subgraph panels keep their place: dagre has no notion of parent
  * and child, and a pinned node does not move.
  */

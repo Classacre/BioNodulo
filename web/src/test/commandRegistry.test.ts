@@ -277,12 +277,17 @@ describe('commands', () => {
       expect(findKeybindingConflicts(getKeybindingsSnapshot())).toEqual([]);
     });
 
-    it('include opening an existing workflow', async () => {
-      const { services } = install();
+    it('include opening an existing workflow, where there are workflows to pick from', async () => {
+      const installed = install();
 
       expect(getCommand('workflow.open')?.palette).not.toBe(false);
+      // The picker lists the account's cloud workflows; a local host has none.
+      await expect(executeCommand('workflow.open')).resolves.toBe(false);
+      expect(installed.services.openDialog).not.toHaveBeenCalled();
+
+      installed.setContext({ editorMode: true });
       await expect(executeCommand('workflow.open')).resolves.toBe(true);
-      expect(services.openDialog).toHaveBeenCalledExactlyOnceWith('openWorkflow');
+      expect(installed.services.openDialog).toHaveBeenCalledExactlyOnceWith('openWorkflow');
     });
 
     it('have no HPC panel command', () => {

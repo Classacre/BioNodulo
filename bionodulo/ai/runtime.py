@@ -6,6 +6,7 @@ manufactured. Tool execution is sequential because graph edits share a draft.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import time
 from collections.abc import Awaitable, Callable
@@ -59,49 +60,59 @@ async def run_turn(
     execute: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
     allowed_tools: set[str],
     truncate: Callable[[str], str],
-    on_step: Callable[[ChatStep], None] | None = None,
+    on_step: Callable[[ChatStep], Awaitable[None] | None] | None = None,
     max_rounds: int = 12,
     model_timeout: float = 90,
     tool_timeout: float = 45,
     request_timeout: float = 240,
 ) -> ChatResponse:
+    """Drive one assistant turn.
+
+    ``on_step`` receives every step as it happens. For a settled step it may
+    return an awaitable, which is awaited before the turn goes on; live
+    ``reply_delta`` text is delivered without waiting.
+    """
     response = ChatResponse(steps=[])
     failures: dict[str, int] = {}
     used_ids: set[str] = set()
 
-    def emit(step: ChatStep, *, transient: bool = False) -> None:
-        if not transient:
-            response.steps.append(step)
+    async def emit(step: ChatStep) -> None:
+        response.steps.append(step)
         if on_step:
-            on_step(step)
+            delivered = on_step(step)
+            if inspect.isawaitable(delivered):
+                await delivered
 
-    def propose() -> None:
+    def emit_delta(text: str, model_id: str) -> None:
+        if on_step:
+            on_step(ChatStep(type="reply_delta", content=text, id=model_id))
+
+    async def propose() -> None:
         if response.proposed_workflow is not None:
-            emit(ChatStep(type="propose_changes", workflow=response.proposed_workflow,
-                          description=response.proposed_description))
+            await emit(ChatStep(type="propose_changes", workflow=response.proposed_workflow,
+                                description=response.proposed_description))
 
     async with asyncio.timeout(request_timeout):
         for round_index in range(max_rounds + 1):
             model_id = f"model_{round_index}_{uuid4().hex[:8]}"
-            emit(ChatStep(type="status", content="Waiting for AI response…", id=model_id, status="running"))
+            await emit(ChatStep(type="status", content="Waiting for AI response…", id=model_id, status="running"))
             turn = await asyncio.wait_for(
-                model(messages, lambda text: emit(
-                    ChatStep(type="reply_delta", content=text, id=model_id), transient=True)),
+                model(messages, lambda text: emit_delta(text, model_id)),
                 timeout=model_timeout,
             )
             if not turn.tool_calls:
                 if not turn.content.strip():
                     raise RuntimeError("The model returned an empty response. Please retry.")
                 response.reply = turn.content.strip()
-                propose()
-                emit(ChatStep(type="reply", content=response.reply, id=model_id, status="completed"))
+                await propose()
+                await emit(ChatStep(type="reply", content=response.reply, id=model_id, status="completed"))
                 return response
 
             if turn.content.strip():
-                emit(ChatStep(type="commentary", content=turn.content.strip(), id=model_id))
+                await emit(ChatStep(type="commentary", content=turn.content.strip(), id=model_id))
             if round_index == max_rounds:
-                propose()
-                emit(ChatStep(type="error", content="The assistant reached its tool-round limit. Review the activity and continue with a smaller request.", status="error"))
+                await propose()
+                await emit(ChatStep(type="error", content="The assistant reached its tool-round limit. Review the activity and continue with a smaller request.", status="error"))
                 return response
 
             # Complete all tool-result envelopes before the next model request.
@@ -122,7 +133,7 @@ async def run_turn(
 
             for call in calls:
                 name, args, call_id = call["name"], call.get("arguments", {}), call["id"]
-                emit(ChatStep(type="tool_call", name=name, arguments=args, id=call_id, status="running"))
+                await emit(ChatStep(type="tool_call", name=name, arguments=args, id=call_id, status="running"))
                 started = time.monotonic()
                 result: dict[str, Any]
                 if name not in allowed_tools:
@@ -137,9 +148,9 @@ async def run_turn(
                     except Exception:
                         result = {"status": "error", "error": f"Tool {name} failed. Review its inputs and try again."}
                 failed = tool_failed(result)
-                emit(ChatStep(type="tool_result", name=name, result=result, id=call_id,
-                              status="error" if failed else "completed",
-                              duration_ms=round((time.monotonic() - started) * 1000)))
+                await emit(ChatStep(type="tool_result", name=name, result=result, id=call_id,
+                                    status="error" if failed else "completed",
+                                    duration_ms=round((time.monotonic() - started) * 1000)))
                 payload = result.get("result")
                 workflow = payload.get("workflow") if isinstance(payload, dict) else None
                 if not failed and result.get("mutates") is True and isinstance(workflow, dict):
@@ -150,7 +161,7 @@ async def run_turn(
                 fingerprint = name + json.dumps(args, sort_keys=True, default=str)
                 failures[fingerprint] = failures.get(fingerprint, 0) + 1 if failed else 0
                 if failures[fingerprint] >= 3:
-                    propose()
-                    emit(ChatStep(type="error", content=f"Stopped after the same {name} call failed three times. Review the tool errors before retrying.", status="error"))
+                    await propose()
+                    await emit(ChatStep(type="error", content=f"Stopped after the same {name} call failed three times. Review the tool errors before retrying.", status="error"))
                     return response
     return response

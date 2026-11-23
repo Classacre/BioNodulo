@@ -31,6 +31,8 @@ export type CommandSetting =
  */
 export interface CommandServices {
   runWorkflow(): void | Promise<void>;
+  /** Local editor only: run the open workflow on BioNodulo Cloud (asks for sign-in first). */
+  runOnCloud(): void | Promise<void>;
   newWorkflow(): void;
   closeActiveWorkflow(): void | Promise<void>;
   duplicateActiveWorkflow(): void;
@@ -51,7 +53,8 @@ export interface CommandServices {
   toggleConsole(): void;
   /** The runs drawer (queue and history). */
   toggleRunsDrawer(): void;
-  openAI(): void;
+  /** Shows the AI assistant beside the canvas, or closes it. */
+  toggleAI(): void;
   toggleFocusMode(): void;
   undo(): void;
   redo(): void;

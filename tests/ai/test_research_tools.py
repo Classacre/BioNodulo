@@ -539,3 +539,27 @@ async def test_clinicaltrials_search_error(monkeypatch: pytest.MonkeyPatch) -> N
     result = await research_tools._search_literature(ToolContext(), query="glioma", source="clinicaltrials")
     assert "error" in result
     assert "ClinicalTrials.gov search failed" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_searches_of_one_source_go_out_one_interval_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    waits: list[float] = []
+
+    async def recorded_sleep(seconds: float) -> None:
+        waits.append(seconds)
+        await asyncio.sleep(0)  # let the other searches run meanwhile, as a real wait would
+
+    monkeypatch.setattr(research_tools, "_SLEEP", recorded_sleep)
+    monkeypatch.setattr(research_tools, "_last_request_at", {})
+    interval = research_tools._HOST_MIN_INTERVAL_S["export.arxiv.org"]
+
+    await asyncio.gather(*(research_tools._throttle("https://export.arxiv.org/api/query?q=x") for _ in range(3)))
+    await research_tools._throttle("https://api.openalex.org/works")
+
+    # The first goes at once, the next two one and two intervals later; another
+    # source has its own pace.
+    assert len(waits) == 2
+    assert interval - 0.5 < waits[0] <= interval
+    assert 2 * interval - 0.5 < waits[1] <= 2 * interval

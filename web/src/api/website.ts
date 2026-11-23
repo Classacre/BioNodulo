@@ -52,24 +52,30 @@ interface ApiEnvelope<T> {
 
 export const CLOUD_RUN_SUBMISSION_TIMEOUT_MS = 180_000;
 export class CloudRunSubmissionError extends Error {
-  constructor(message: string, readonly outcomeUnknown: boolean) {
+  /** `workflowId`: the cloud workflow the request submitted, where a run it started would be listed. */
+  constructor(message: string, readonly outcomeUnknown: boolean, readonly workflowId?: string) {
     super(message);
     this.name = 'CloudRunSubmissionError';
   }
 }
 
 /** Bound run admission only. Aborting a response never proves no run exists. */
-async function submitRunRequest(init: RequestInit): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
+async function submitRunRequest(
+  workflowId: string,
+  init: RequestInit,
+): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const request = (async () => {
     const response = await websiteRequest('/runs', { ...init, signal: controller.signal });
     const body = await response.json().catch(() => null) as ApiEnvelope<Record<string, unknown>> | null;
     if (!response.ok || !body?.success) {
-      throw new CloudRunSubmissionError(body?.error || `Cloud run submission failed (${response.status})`, response.status >= 500 || response.ok);
+      throw new CloudRunSubmissionError(
+        body?.error || `Cloud run submission failed (${response.status})`, response.status >= 500 || response.ok, workflowId,
+      );
     }
     if (!body.data || typeof body.data.runId !== 'string' || !body.data.runId) {
-      throw new CloudRunSubmissionError('The cloud service returned an incomplete submission response.', true);
+      throw new CloudRunSubmissionError('The cloud service returned an incomplete submission response.', true, workflowId);
     }
     return body.data;
   })();
@@ -78,13 +84,13 @@ async function submitRunRequest(init: RequestInit): Promise<{ runId?: string; da
     // Promise.race observes late rejection; neither late response can resubmit.
     return await Promise.race([request, new Promise<never>((_, reject) => {
       deadline = setTimeout(() => {
-        reject(new CloudRunSubmissionError('The cloud run submission response timed out after 180 seconds.', true));
+        reject(new CloudRunSubmissionError('The cloud run submission response timed out after 180 seconds.', true, workflowId));
         controller.abort();
       }, CLOUD_RUN_SUBMISSION_TIMEOUT_MS);
     })]);
   } catch (error) {
     if (error instanceof CloudRunSubmissionError) throw error;
-    throw new CloudRunSubmissionError(error instanceof Error ? error.message : String(error), true);
+    throw new CloudRunSubmissionError(error instanceof Error ? error.message : String(error), true, workflowId);
   } finally {
     clearTimeout(deadline);
   }
@@ -265,7 +271,7 @@ export function submitCloudRun(
   inputs?: CloudRunInputs,
   parameters?: Record<string, unknown>,
 ): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
-  return submitRunRequest({
+  return submitRunRequest(workflowId, {
     method: 'POST',
     body: JSON.stringify({
       workflowId,
@@ -287,6 +293,13 @@ export interface CloudRunSnapshot {
   workflowContext?: CloudRunContext | null;
   status: string;
   logs: string;
+  /**
+   * Length of the whole stored log (JavaScript string length), the next
+   * `logsFrom`. Absent from a website that answers the whole log every time.
+   */
+  logsLength?: number;
+  /** `logs` is the whole stored log, not the text after `logsFrom`. */
+  logsReset?: boolean;
   errorMessage: string | null;
   outputLocation: string | null;
   durationMs: number | null;
@@ -311,14 +324,32 @@ export const CLOUD_RUN_SNAPSHOT_TIMEOUT_MS = 20_000;
 
 /** A monitoring failure does not establish the outcome of the actual run. */
 export class CloudRunPollingError extends Error {
-  constructor(readonly kind: 'timeout' | 'http' | 'invalid-response' | 'network' | 'aborted', readonly status?: number) {
+  constructor(
+    readonly kind: 'timeout' | 'http' | 'invalid-response' | 'network' | 'aborted',
+    readonly status?: number,
+    /** How long a 429 asks the caller to wait, when it says. */
+    readonly retryAfterMs?: number,
+  ) {
     super(kind === 'http' ? `Cloud status check failed (${status}).` : `Cloud status check ${kind}.`);
     this.name = 'CloudRunPollingError';
   }
 }
 
-/** Bound only active-run monitoring, including body parsing and non-abortable hosts. */
-export async function getCloudRunForPolling(runId: string, signal: AbortSignal): Promise<CloudRunSnapshot> {
+/** The wait a Retry-After header asks for, in seconds or as a date; undefined when it says nothing usable. */
+export function retryAfterMs(header: string | null, now: number = Date.now()): number | undefined {
+  if (!header) return undefined;
+  const value = header.trim();
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
+/**
+ * Bound only active-run monitoring, including body parsing and non-abortable hosts.
+ * With `logsFrom` the website answers only the log text after that offset (or
+ * the whole log with `logsReset`); an older website ignores it.
+ */
+export async function getCloudRunForPolling(runId: string, signal: AbortSignal, logsFrom?: number): Promise<CloudRunSnapshot> {
   if (signal.aborted) throw new CloudRunPollingError('aborted');
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -330,16 +361,21 @@ export async function getCloudRunForPolling(runId: string, signal: AbortSignal):
   };
   signal.addEventListener('abort', onAbort, { once: true });
   const request = (async () => {
-    const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}`, { signal: controller.signal });
-    if (!response.ok) throw new CloudRunPollingError('http', response.status);
+    const query = logsFrom === undefined ? '' : `?logsFrom=${logsFrom}`;
+    const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}${query}`, { signal: controller.signal });
+    if (!response.ok) {
+      throw new CloudRunPollingError('http', response.status,
+        response.status === 429 ? retryAfterMs(response.headers.get('Retry-After')) : undefined);
+    }
     let value: unknown;
     try { value = await response.json(); } catch { throw new CloudRunPollingError('invalid-response'); }
     const snapshot = value as CloudRunSnapshot | null;
     if (!snapshot || typeof snapshot !== 'object' || snapshot.id !== runId || typeof snapshot.logs !== 'string'
-      || !['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(snapshot.status)) {
+      || !['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(snapshot.status)
+      || (snapshot.logsLength !== undefined && !(Number.isSafeInteger(snapshot.logsLength) && snapshot.logsLength >= 0))) {
       throw new CloudRunPollingError('invalid-response');
     }
-    return { ...snapshot, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
+    return { ...snapshot, logsReset: snapshot.logsReset === true, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
   })();
   try {
     // Promise.race observes late rejection/settlement without adopting old data.

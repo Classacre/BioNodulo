@@ -158,10 +158,9 @@ function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNo
 
   return (
     <div className="comments-drawer" style={{
-      position: 'fixed', top: 'var(--editor-content-top, 76px)', right: 0, bottom: 0, width: 320, maxWidth: '100vw',
+      width: 320, maxWidth: '100vw',
       background: 'var(--surface)', borderLeft: '1px solid var(--border)',
-      zIndex: 260, display: 'flex', flexDirection: 'column', transition: 'transform 0.2s ease',
-      boxShadow: '-4px 0 12px rgba(0,0,0,0.15)',
+      display: 'flex', flexDirection: 'column',
     }}>
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>

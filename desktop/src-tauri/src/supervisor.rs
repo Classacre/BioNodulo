@@ -190,6 +190,17 @@ impl Supervisor {
         inner.startup.rev += 1;
     }
 
+    /// The notices, handed out once. A start that succeeds shows them in the
+    /// app; until then they stay on the state for the error page.
+    pub fn take_notices(&self) -> Vec<String> {
+        let mut inner = self.inner.lock().unwrap();
+        let notices = std::mem::take(&mut inner.startup.notices);
+        if !notices.is_empty() {
+            inner.startup.rev += 1;
+        }
+        notices
+    }
+
     pub fn progress(&self, app: &AppHandle, stage: &str, label: &str, done: bool) {
         self.handles().progress(app, stage, label, done, 0);
     }
@@ -647,24 +658,35 @@ impl SupervisorHandles {
     }
 
     fn append_log(&self, app: &AppHandle, line: String) {
+        let (seq, line) = self.record_line(line);
+        let _ = app.emit("python:log", serde_json::json!({ "seq": seq, "line": line }));
+    }
+
+    /// Keep one backend line in the buffer and backend.log; returns its
+    /// sequence number and the line as kept.
+    fn record_line(&self, line: String) -> (u64, String) {
         // wsl.exe writes its own messages as UTF-16; drop the NUL halves.
         let line = if line.contains('\0') { line.replace('\0', "") } else { line };
-        let seq = {
-            let mut inner = self.inner.lock().unwrap();
-            if inner.logs.len() >= MAX_LOG_LINES {
-                inner.logs.pop_front();
-            }
-            inner.logs.push_back(line.clone());
-            inner.log_seq += 1;
-            if let Some(file) = inner.log_file.as_mut() {
-                if let Err(error) = file.append(&line) {
-                    log::warn!("[supervisor] backend.log write failed, no longer writing: {error}");
-                    inner.log_file = None;
-                }
-            }
-            inner.log_seq
+        // Masked before the buffer, so backend.log, the pages and the
+        // diagnostics never see a credential the backend printed.
+        let masked = match crate::log_mask::mask_secrets(&line) {
+            std::borrow::Cow::Owned(masked) => Some(masked),
+            std::borrow::Cow::Borrowed(_) => None,
         };
-        let _ = app.emit("python:log", serde_json::json!({ "seq": seq, "line": line }));
+        let line = masked.unwrap_or(line);
+        let mut inner = self.inner.lock().unwrap();
+        if inner.logs.len() >= MAX_LOG_LINES {
+            inner.logs.pop_front();
+        }
+        inner.logs.push_back(line.clone());
+        inner.log_seq += 1;
+        if let Some(file) = inner.log_file.as_mut() {
+            if let Err(error) = file.append(&line) {
+                log::warn!("[supervisor] backend.log write failed, no longer writing: {error}");
+                inner.log_file = None;
+            }
+        }
+        (inner.log_seq, line)
     }
 }
 
@@ -729,6 +751,40 @@ mod tests {
         assert_eq!(sup.attempt_log_tail(40), ["this attempt"]);
         assert_eq!(sup.log_tail(40).len(), 3, "diagnostics still see everything");
         assert_eq!(sup.startup_state().recent_log, ["this attempt"]);
+    }
+
+    #[test]
+    fn notices_are_handed_out_once() {
+        let sup = Supervisor::default();
+        sup.add_notice("settings were reset".into());
+        let rev = sup.startup_state().rev;
+
+        assert_eq!(sup.take_notices(), ["settings were reset"]);
+        assert!(sup.take_notices().is_empty());
+        let state = sup.startup_state();
+        assert!(state.notices.is_empty());
+        assert!(state.rev > rev, "pages must see the change");
+    }
+
+    #[test]
+    fn the_access_token_never_reaches_the_buffer_or_backend_log() {
+        let dir = std::env::temp_dir().join("bn-supervisor-masked-log");
+        let _ = std::fs::remove_dir_all(&dir);
+        let sup = Supervisor::default();
+        sup.inner.lock().unwrap().log_file = Some(BackendLog::open(&dir).unwrap());
+        let handles = sup.handles();
+
+        let line = "INFO:     127.0.0.1:5000 - \"WebSocket /ws?token=abc.def.ghi\" [accepted]";
+        let (seq, kept) = handles.record_line(line.to_string());
+        handles.record_line("INFO:     Application startup complete.".to_string());
+
+        assert_eq!(seq, 1);
+        assert!(!kept.contains("abc.def.ghi"), "{kept}");
+        let (_, buffered) = sup.logs();
+        assert!(buffered.iter().all(|l| !l.contains("abc.def.ghi")), "{buffered:?}");
+        assert_eq!(buffered[1], "INFO:     Application startup complete.");
+        let written = std::fs::read_to_string(crate::backend_log::file_in(&dir)).unwrap();
+        assert!(written.contains("/ws?token=***") && !written.contains("abc.def.ghi"), "{written}");
     }
 
     #[test]

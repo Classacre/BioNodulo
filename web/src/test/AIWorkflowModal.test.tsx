@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { apiGet, apiPost, ApiError } from '../api/client';
 import { streamAIChat } from '../api/aiChat';
-import { Provider, createStore, getDefaultStore } from 'jotai';
+import { Provider, createStore, getDefaultStore, useAtomValue } from 'jotai';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../collab/cloudInvite';
 import type { Workflow } from '../types';
@@ -90,10 +90,9 @@ describe('AIWorkflowModal i18n', () => {
     runtimeMock.current = undefined;
   });
 
-  it('preserves console-suspended AI drafts and attachments and disables hidden popout Escape', async () => {
+  it('preserves the drafts and attachments of an assistant that is out of sight and disables hidden popout Escape', async () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
-    const { default: ConsolePanelSlot } = await import('../components/layout/ConsolePanelSlot');
     const { hasOpenOverlay } = await import('../state/overlays');
     const { installTestCommands } = await import('./helpers/commands');
     // Ctrl+Z reaches the graph only when no overlay is in the way.
@@ -101,9 +100,10 @@ describe('AIWorkflowModal i18n', () => {
     const onGraphUndo = commands.services.undo;
     const store = createStore(); store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
     const wf = workflow();
-    const content = (hidden: boolean) => <Provider store={store}><ConsolePanelSlot suspended={hidden}>
+    // The right dock keeps the assistant mounted while the window has no room for it.
+    const content = (hidden: boolean) => <Provider store={store}><div className="right-dock" inert={hidden}>
       <AIWorkflowModal workflow={wf} presentationHidden={hidden} onClose={() => undefined} onApplyWorkflow={() => undefined} />
-    </ConsolePanelSlot></Provider>;
+    </div></Provider>;
     const view = render(content(false));
     fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'UNSENT_CONSOLE_DRAFT' } });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['data'], 'UNSENT_CONSOLE.csv', { type: 'text/csv' })] } });
@@ -113,8 +113,8 @@ describe('AIWorkflowModal i18n', () => {
     expect(hasOpenOverlay()).toBe(true);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true }); expect(onGraphUndo).not.toHaveBeenCalled();
     await act(async () => { view.rerender(content(true)); await Promise.resolve(); });
-    expect(view.container.querySelector('.console-panel-slot')).toHaveAttribute('inert');
-    // While the console has the canvas, the window is not shown and claims nothing.
+    expect(view.container.querySelector('.right-dock')).toHaveAttribute('inert');
+    // While it is out of sight, the window is not shown and claims nothing.
     expect(document.querySelector('.ai-popout')).toBeNull();
     expect(hasOpenOverlay()).toBe(false);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true }); expect(onGraphUndo).toHaveBeenCalledOnce();
@@ -131,6 +131,79 @@ describe('AIWorkflowModal i18n', () => {
     expect(view.container.querySelector('.ai-drawer')).not.toBeNull();
     expect(hasOpenOverlay()).toBe(false);
     view.unmount();
+  });
+
+  it('stays open on Escape in the right dock while it holds an unsent message or a reply is on its way', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    const { RightDock } = await import('../components/layout/EditorShell');
+    const { rightDockAtom } = await import('../features/layout/dockLayout');
+    const { closeRightDock, openRightDock } = await import('../features/layout/layoutActions');
+    type DockProps = Parameters<typeof RightDock>[0];
+    const store = getDefaultStore();
+    onTestFinished(() => closeRightDock('ai'));
+    const wf = workflow();
+    function Dock() {
+      const id = useAtomValue(rightDockAtom);
+      return (
+        <RightDock
+          dock={id && { id, collapsed: false }}
+          runs={{} as DockProps['runs']}
+          comments={{} as DockProps['comments']}
+          workflow={wf}
+          applyWorkflow={() => undefined}
+          aiDrawerRef={() => undefined}
+        />
+      );
+    }
+    // What the canvas would do with the key (leave a subgraph, close a node's log).
+    const onWindowKey = vi.fn();
+    window.addEventListener('keydown', onWindowKey);
+    onTestFinished(() => window.removeEventListener('keydown', onWindowKey));
+    const view = render(<><header className="topbar"><button type="button" className="btn-ai">AI</button></header><Dock /></>);
+    act(() => openRightDock('ai'));
+    const box = () => screen.getByPlaceholderText<HTMLInputElement>('Ask about workflows... (Paste images directly)');
+    await screen.findByPlaceholderText('Ask about workflows... (Paste images directly)');
+
+    // An unsent message: the key is not the dock's, in the box or on a button beside it.
+    box().focus();
+    fireEvent.change(box(), { target: { value: 'UNSENT_DOCK_QUESTION' } });
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(box()).toHaveValue('UNSENT_DOCK_QUESTION');
+    expect(box()).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Send' }), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(box()).toHaveValue('UNSENT_DOCK_QUESTION');
+
+    // An attached file alone is unsent too.
+    fireEvent.change(box(), { target: { value: '' } });
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['data'], 'UNSENT_DOCK.csv', { type: 'text/csv' })] } });
+    await screen.findByText('UNSENT_DOCK.csv');
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(screen.getByText('UNSENT_DOCK.csv')).toBeInTheDocument();
+
+    // A reply on its way: Escape does not close the assistant, so the request is not aborted.
+    fireEvent.change(box(), { target: { value: 'SENT_DOCK_QUESTION' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const stop = (await screen.findAllByRole('button', { name: /Stop/ }))[0];
+    const signal = vi.mocked(streamAIChat).mock.calls.at(-1)![2];
+    expect(box()).toHaveValue('');
+    stop.focus();
+    fireEvent.keyDown(stop, { key: 'Escape' });
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(signal.aborted).toBe(false);
+    expect(onWindowKey).not.toHaveBeenCalled();
+
+    // Nothing unsent and nothing in flight: Escape closes the assistant and the AI button has the focus.
+    fireEvent.click(stop);
+    expect(await screen.findByText('Stopped by user.')).toBeInTheDocument();
+    box().focus();
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBeNull();
+    expect(view.container.querySelector('.right-dock')).toBeNull();
+    expect(screen.getByRole('button', { name: 'AI' })).toHaveFocus();
   });
 
   it('keeps the popped-out window open when Escape cancels a session rename, and traps focus in it', async () => {
@@ -377,6 +450,51 @@ describe('AIWorkflowModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Host disconnected');
     expect(streamAIChat).not.toHaveBeenCalled();
+  });
+
+  it('lists the sessions in a menu: arrow keys reach its rows, Escape closes it, and a rename is asked for in a dialog', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const { ConfirmDialogHost } = await import('../components/ui');
+    const view = render(<>
+      <ConfirmDialogHost />
+      <AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />
+    </>);
+    const sessions = screen.getByTitle('Sessions');
+    expect(sessions).toHaveAttribute('aria-haspopup', 'menu');
+    fireEvent.click(sessions);
+
+    // The shared menu: drawn over the page, not inside the drawer.
+    const menu = screen.getByRole('menu', { name: 'Chat Sessions' });
+    expect(view.container.contains(menu)).toBe(false);
+    expect(sessions).toHaveAttribute('aria-expanded', 'true');
+    const create = within(menu).getByRole('button', { name: /New/ });
+    const open = within(menu).getByRole('menuitemradio', { name: /New Chat/ });
+    expect(open).toHaveAttribute('aria-checked', 'true');
+    expect(create).toHaveFocus();
+    fireEvent.keyDown(create, { key: 'ArrowDown' });
+    expect(open).toHaveFocus();
+    fireEvent.keyDown(open, { key: 'ArrowDown' });
+    expect(within(menu).getByTitle('Rename')).toHaveFocus();
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(sessions).toHaveFocus();
+
+    // A press outside closes it too.
+    fireEvent.click(sessions);
+    fireEvent.mouseDown(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    fireEvent.click(sessions);
+    fireEvent.click(within(screen.getByRole('menu')).getByTitle('Rename'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    const prompt = await screen.findByRole('dialog', { name: 'Rename' });
+    fireEvent.change(within(prompt).getByRole('textbox'), { target: { value: 'Variant calling' } });
+    await act(async () => { fireEvent.click(within(prompt).getByRole('button', { name: 'Rename' })); await Promise.resolve(); });
+
+    fireEvent.click(sessions);
+    expect(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: /Variant calling/ })).toBeInTheDocument();
   });
 
   it('keeps the replacement session active after deleting the last chat', async () => {
@@ -887,6 +1005,34 @@ describe('AIWorkflowModal i18n', () => {
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
     expect(screen.getAllByText('Cancelled')).toHaveLength(2);
+  });
+
+  it('makes the runs the assistant queued this person\'s, and no run of a failed or other tool', async () => {
+    await import('../i18n');
+    const { isOwnRunId, ownRunIdsAtom } = await import('../features/runs/runOwnership');
+    const { runFeedback } = await import('../features/runFeedback/runFeedback');
+    onTestFinished(() => { getDefaultStore().set(ownRunIdsAtom, new Set<string>()); runFeedback.reset(); });
+    vi.mocked(streamAIChat).mockImplementationOnce(async (_request, onStep) => {
+      onStep({ type: 'tool_result', content: '', name: 'run_workflow', id: 'c1', status: 'completed',
+        result: { status: 'ok', result: { run_id: 'assistant-run', status: 'queued' } } });
+      onStep({ type: 'tool_result', content: '', name: 'retry_run', id: 'c2', status: 'completed',
+        result: { status: 'ok', result: { retried_from: 'old', run_id: 'assistant-retry' } } });
+      onStep({ type: 'tool_result', content: '', name: 'run_workflow', id: 'c3', status: 'error',
+        result: { status: 'error', error: 'refused', result: { run_id: 'refused-run' } } });
+      onStep({ type: 'tool_result', content: '', name: 'get_run_status', id: 'c4', status: 'completed',
+        result: { status: 'ok', result: { run_id: 'someone-elses' } } });
+      onStep({ type: 'reply', content: 'Queued.' });
+    });
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    render(<AIWorkflowModal workflow={workflow({ id: 'wf-open', name: 'RNA-seq QC' })} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'Run it' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+
+    expect(isOwnRunId('assistant-run')).toBe(true);
+    expect(isOwnRunId('assistant-retry')).toBe(true);
+    expect(runFeedback.phaseOf('assistant-run')).toBe('queued');
+    expect(isOwnRunId('refused-run')).toBe(false);
+    expect(isOwnRunId('someone-elses')).toBe(false);
   });
 
   it('logs unexpected chat failures and renders them as error turns too', async () => {

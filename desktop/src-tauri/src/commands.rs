@@ -50,6 +50,28 @@ pub async fn retry_start(app: AppHandle) -> Result<(), String> {
     crate::restart_through_loading(&app).await
 }
 
+/// Which environment "Repair environment" reinstalls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepairTarget {
+    /// The virtualenv inside the private WSL2 distribution, where the backend
+    /// runs when local execution is on.
+    Distribution,
+    /// The Windows (or native) venv, reinstalling its packages.
+    NativeUpdate,
+    /// The native venv is gone: build it from scratch.
+    NativeSetup,
+}
+
+/// Repair the runtime the backend actually runs in. Under WSL that is the
+/// distribution's venv, whatever state the native venv is in.
+pub fn repair_target(wsl_mode: bool, native_venv_exists: bool) -> RepairTarget {
+    match (wsl_mode, native_venv_exists) {
+        (true, _) => RepairTarget::Distribution,
+        (false, true) => RepairTarget::NativeUpdate,
+        (false, false) => RepairTarget::NativeSetup,
+    }
+}
+
 /// Reinstall the backend's packages, then start again. Offered when the
 /// backend stopped because a module was missing.
 #[tauri::command]
@@ -58,20 +80,29 @@ pub async fn repair_environment(app: AppHandle) -> Result<(), String> {
     if sup.status() == PythonStatus::Starting {
         return Err("BioNodulo is already starting.".into());
     }
+    let target = repair_target(
+        crate::wsl_mode_enabled(&app),
+        paths::venv_python(&paths::venv_path(&app)).exists(),
+    );
     // The packages cannot be replaced while the interpreter has them open.
     sup.stop().await?;
     sup.clear_failure(&app);
-    sup.progress(&app, "check_env", "Repairing the Python environment…", false);
+    let label = match target {
+        RepairTarget::Distribution => "Repairing the Linux environment…",
+        RepairTarget::NativeUpdate | RepairTarget::NativeSetup => "Repairing the Python environment…",
+    };
+    sup.progress(&app, "check_env", label, false);
     crate::show_local_page(&app, "loading.html");
     tauri::async_runtime::spawn(async move {
-        let venv = paths::venv_path(&app);
-        let repaired = if paths::venv_python(&venv).exists() {
-            provision::update_dependencies(&app).await
-        } else {
-            provision::setup(&app).await
+        let repaired = match target {
+            RepairTarget::Distribution => repair_distribution(&app).await,
+            RepairTarget::NativeUpdate => provision::update_dependencies(&app).await,
+            RepairTarget::NativeSetup => provision::setup(&app).await,
         };
         match repaired {
             Ok(()) => crate::start_backend_and_load(&app).await,
+            // "could not be repaired" sends the user to setup, which sets the
+            // distribution up again when it is missing.
             Err(e) => crate::show_startup_failure(
                 &app,
                 &format!("The Python environment could not be repaired: {e}"),
@@ -81,21 +112,59 @@ pub async fn repair_environment(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Everything a bug report about a failed start needs, with the user's home
-/// directory replaced by `~` so it can be pasted publicly.
+/// Reinstall the engine into the distribution's venv, the same install that
+/// local-execution setup runs.
+async fn repair_distribution(app: &AppHandle) -> Result<(), String> {
+    let readiness = crate::wsl::runtime::readiness().await;
+    if readiness != crate::wsl::WslReadiness::Ready {
+        return Err(readiness.message());
+    }
+    let backend = paths::backend_path(app);
+    crate::wsl::runtime::install_backend(&backend, |m| notify_wsl_progress(app, m)).await
+}
+
+fn notify_wsl_progress(app: &AppHandle, message: &str) {
+    let _ = tauri::Emitter::emit(
+        app,
+        "setup:progress",
+        provision::SetupProgress {
+            phase: "wsl".into(),
+            message: message.into(),
+            fraction: None,
+        },
+    );
+}
+
+/// Everything a bug report about a failed start needs, with credentials
+/// masked and the user's home directory replaced by `~` so it can be pasted
+/// publicly.
 #[tauri::command]
 pub fn get_diagnostics(app: AppHandle, sup: State<'_, Supervisor>) -> String {
-    let mut state = sup.startup_state();
+    let mut environment = provision::diagnostics(&app);
+    environment.push_str(&format!("\n  logs:    {}", paths::logs_path(&app).display()));
+    let home = app.path().home_dir().ok().map(|h| h.to_string_lossy().into_owned());
+    diagnostics_text(&environment, sup.startup_state(), &sup.log_tail(200), home.as_deref())
+}
+
+/// The text of [`get_diagnostics`]. Masking and redaction run over the whole
+/// text, after the startup state is serialised, so they also reach the paths
+/// and lines quoted inside its JSON strings.
+fn diagnostics_text(
+    environment: &str,
+    mut state: StartupState,
+    tail: &[String],
+    home: Option<&str>,
+) -> String {
     state.recent_log.clear();
-    let mut out = provision::diagnostics(&app);
-    out.push_str(&format!("\n  logs:    {}", paths::logs_path(&app).display()));
+    let mut out = environment.to_string();
     out.push_str("\n\nStartup state:\n");
     out.push_str(&serde_json::to_string_pretty(&state).unwrap_or_default());
     out.push_str("\n\nLast backend output:\n");
-    out.push_str(&sup.log_tail(200).join("\n"));
-    match app.path().home_dir() {
-        Ok(home) => failure::redact_home(&out, &home.to_string_lossy()),
-        Err(_) => out,
+    out.push_str(&tail.join("\n"));
+    let out = crate::log_mask::mask_secrets(&out).into_owned();
+    match home {
+        Some(home) => failure::redact_home(&out, home),
+        None => out,
     }
 }
 
@@ -207,6 +276,11 @@ pub async fn get_local_execution_status(app: AppHandle) -> Value {
 }
 
 /// Provision the private WSL2 distribution and install the engine into it.
+///
+/// A distribution that is already there is kept, with its workspace and
+/// results: only the engine is installed again. That is what "Run setup
+/// again" needs after a failed start, and what brings local execution back
+/// after the settings were reset.
 #[tauri::command]
 pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     if !cfg!(windows) {
@@ -215,27 +289,22 @@ pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     let data = paths::data_root(&app);
     let backend = paths::backend_path(&app);
 
-    let notify = |app: &AppHandle, message: &str| {
-        let _ = tauri::Emitter::emit(
-            app,
-            "setup:progress",
-            provision::SetupProgress {
-                phase: "wsl".into(),
-                message: message.into(),
-                fraction: None,
-            },
-        );
-    };
-
-    let handle = app.clone();
-    crate::wsl::runtime::provision(&data, |m| notify(&handle, m)).await?;
-    let handle = app.clone();
-    crate::wsl::runtime::install_backend(&backend, |m| notify(&handle, m)).await?;
+    let readiness = crate::wsl::runtime::readiness().await;
+    if needs_import(&readiness) {
+        crate::wsl::runtime::provision(&data, |m| notify_wsl_progress(&app, m)).await?;
+    }
+    crate::wsl::runtime::install_backend(&backend, |m| notify_wsl_progress(&app, m)).await?;
 
     // Only recorded once both steps succeeded: a half-provisioned distribution
     // that the app believes is ready fails every run instead of offering setup.
     settings::set_internal(&app, "localExecution", Value::Bool(true));
     Ok(())
+}
+
+/// Whether setup must import the distribution. `wsl --import` refuses a name
+/// that is taken, so a registered distribution is never imported again.
+pub fn needs_import(readiness: &crate::wsl::WslReadiness) -> bool {
+    *readiness != crate::wsl::WslReadiness::Ready
 }
 
 /// Remove the private distribution so setup can be retried from scratch.
@@ -316,5 +385,70 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     {
         let _ = &app;
         Err("Updates are only available in the desktop app.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wsl::WslReadiness;
+
+    #[test]
+    fn repair_acts_on_the_runtime_in_use() {
+        assert_eq!(repair_target(true, true), RepairTarget::Distribution);
+        assert_eq!(repair_target(true, false), RepairTarget::Distribution);
+        assert_eq!(repair_target(false, true), RepairTarget::NativeUpdate);
+        assert_eq!(repair_target(false, false), RepairTarget::NativeSetup);
+    }
+
+    #[test]
+    fn setup_keeps_a_distribution_that_is_already_there() {
+        assert!(!needs_import(&WslReadiness::Ready));
+        for readiness in [
+            WslReadiness::DistroMissing,
+            WslReadiness::Version1Only,
+            WslReadiness::NotInstalled,
+            WslReadiness::RebootRequired,
+        ] {
+            assert!(needs_import(&readiness), "{readiness:?}");
+        }
+    }
+
+    #[test]
+    fn diagnostics_show_no_home_directory_and_no_credentials() {
+        let home = r"C:\Users\Alice";
+        let state = StartupState {
+            stage: "check_env".into(),
+            label: "Checking C:/Users/Alice/AppData".into(),
+            error: Some(failure::classify_failure(
+                r#"Python interpreter not found at "C:\Users\Alice\AppData\Roaming\com.bionodulo.desktop\venv\Scripts\python.exe". Run first-run setup."#,
+                &[],
+            )),
+            notices: vec![
+                r"The unreadable copy was kept as C:\Users\Alice\AppData\Roaming\bionodulo-settings.json.corrupt-1."
+                    .into(),
+            ],
+            rev: 4,
+            recent_log: vec!["dropped from the report".into()],
+            ..Default::default()
+        };
+        let tail = [
+            r#"INFO:     127.0.0.1:5000 - "WebSocket /ws?token=abc.def.ghi" [accepted]"#,
+            r#"  File "c:\users\alice\AppData\x.py", line 1"#,
+            "wsl: /mnt/c/Users/Alice/project",
+            "GET file:///C:/Users/Alice/x and C%3A%5CUsers%5CAlice%5Cx and /C:/Users/Alice%20x",
+            "quoted: %2Fmnt%2Fc%2FUsers%2FAlice%2Fy",
+        ]
+        .map(String::from);
+
+        let out = diagnostics_text(r"venv: C:\Users\Alice\AppData\venv", state, &tail, Some(home));
+
+        assert!(!out.to_lowercase().contains("alice"), "{out}");
+        assert!(!out.contains("abc.def.ghi"), "{out}");
+        assert!(!out.contains("dropped from the report"), "{out}");
+        assert!(out.contains(r"venv: ~\AppData\venv"), "{out}");
+        assert!(out.contains(r#"not found at \"~\\AppData\\Roaming"#), "{out}");
+        assert!(out.contains("/ws?token=***"), "{out}");
+        assert!(out.contains("\"rev\": 4"), "{out}");
     }
 }

@@ -3,10 +3,13 @@
 Retrieved paper text can steer the model, so the assistant may write custom
 node modules, import skill folders or run the Feynman CLI only when the user
 switched on ``bionodulo.ai.allowCodeTools``. Each of those tools also keeps
-its own guard rails when allowed.
+its own guard rails when allowed: run_feynman, for one, never reaches a shell.
 """
 from __future__ import annotations
 
+import json
+import os
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -222,3 +225,106 @@ def test_import_skills_never_copies_a_skill_onto_itself(tmp_path: Path) -> None:
     assert result["status"] == "error"
     assert "onto itself" in result["result"]["errors"][0]["error"]
     assert "Keep me." in (installed / "SKILL.md").read_text(encoding="utf-8")
+
+
+# --- run_feynman ---------------------------------------------------------------------------
+
+# What npm's cmd-shim writes for a package binary on Windows.
+_NPM_SHIM = "\r\n".join([
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    "",
+    r'IF EXIST "%dp0%\node.exe" (',
+    r'  SET "_prog=%dp0%\node.exe"',
+    ") ELSE (",
+    '  SET "_prog=node"',
+    "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+    ")",
+    "",
+    r'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  '
+    r'"%dp0%\node_modules\@scope\feynman\bin\feynman.js" %*',
+    "",
+])
+
+
+def _injection(marker: Path) -> str:
+    return f'x" & echo PWNED> {marker} & "'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        [],
+        ["-c", "print(1)"],
+        ["ALPHA", "search", "x"],
+        ["alpha", "search", "--exec", "x"],
+        ["alpha", "search", "--mode=semantic", "x"],
+        ["alpha", "search", "--mode", "--exec"],
+        ["alpha", "search", "--mode"],
+        ["alpha", "search", "-rf"],
+        ["alpha", "search", "line\nbreak"],
+        ["alpha", "search", "x" * 2001],
+        ["alpha"] * 33,
+        "alpha search x",
+    ],
+)
+async def test_run_feynman_refuses_arguments_before_starting_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: Any,
+) -> None:
+    async def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("No process may start for refused arguments")
+
+    monkeypatch.setattr(skills, "_feynman_command", lambda: (["feynman"], None))
+    monkeypatch.setattr(skills.asyncio, "create_subprocess_exec", forbidden)
+
+    result = await aexecute_tool("run_feynman", {"args": args}, _ctx(tmp_path))
+
+    assert result["status"] == "error"
+    assert result["result"]["available"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name != "nt", reason="only Windows starts a .cmd file through cmd.exe")
+async def test_run_feynman_never_starts_a_command_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "feynman.cmd").write_bytes(b"@echo off\r\necho ARGS=%*\r\n")
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    marker = tmp_path / "marker.txt"
+
+    result = await aexecute_tool("run_feynman", {"args": ["alpha", "search", _injection(marker)]}, _ctx(tmp_path))
+
+    assert result["status"] == "error"
+    assert "cmd.exe" in result["error"]
+    assert not marker.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name != "nt" or shutil.which("node") is None,
+                    reason="needs Windows, where npm installs a .cmd shim, and node")
+async def test_run_feynman_starts_the_node_script_behind_an_npm_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    script = bin_dir / "node_modules" / "@scope" / "feynman" / "bin" / "feynman.js"
+    script.parent.mkdir(parents=True)
+    script.write_text("console.log(JSON.stringify(process.argv.slice(2)));\n", encoding="utf-8", newline="\n")
+    (bin_dir / "feynman.cmd").write_bytes(_NPM_SHIM.encode("ascii"))
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    marker = tmp_path / "marker.txt"
+    payload = _injection(marker)
+
+    result = await aexecute_tool(
+        "run_feynman", {"args": ["alpha", "search", "--mode", "semantic", payload]}, _ctx(tmp_path))
+
+    assert result["status"] == "ok", result
+    # The text reached the CLI as one argument, exactly; cmd.exe never read it.
+    assert json.loads(result["result"]["stdout"]) == ["alpha", "search", "--mode", "semantic", payload]
+    assert not marker.exists()

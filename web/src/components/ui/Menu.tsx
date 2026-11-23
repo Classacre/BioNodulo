@@ -3,7 +3,8 @@
 // in document.body (a panel that contains its layout would otherwise trap a
 // fixed-position menu), opens at a point or under a trigger and stays inside
 // the window. Arrow keys, Home and End move between its controls, Escape
-// closes it and gives focus back, a press outside closes it.
+// closes it and gives focus back (in a submenu: that submenu, back to its row),
+// a press outside closes it.
 //
 // Items are data. An item can name a command instead of carrying its own label
 // and handler: it then shows the command's title and shortcut, hides with it
@@ -33,8 +34,10 @@ export interface MenuItem {
   label?: string;
   /** Name of an SVG glyph in the shared Icon registry (see ui/Icon.tsx). */
   icon?: string;
-  /** Text at the end of the row, such as a shortcut. */
+  /** Text at the end of the row, such as a shortcut. Shown only: it is not part of the row's name. */
   hint?: string;
+  /** The row's key binding in aria-keyshortcuts form; a command item takes its command's. */
+  keyShortcuts?: string;
   onClick?: () => void;
   /** A registered command: its title, shortcut, visibility, state and action fill what the item leaves out. */
   commandId?: string;
@@ -117,6 +120,8 @@ function handleArrowKeys(event: ReactKeyboardEvent<HTMLElement>): void {
 interface RowContext {
   /** Runs an item's action and closes the menu unless the item keeps it open. */
   activate: (action: (() => void) | undefined, keepOpen?: boolean) => void;
+  /** An open submenu tells the menu how to close it; the returned function takes that back. */
+  registerSubmenu: (surface: HTMLElement, close: () => void) => () => void;
 }
 
 function MenuSurface({ items, ctx, className, label, style, surfaceRef, onKeyDown }: {
@@ -163,6 +168,7 @@ function CommandMenuRow({ item, ctx }: { item: MenuItem; ctx: RowContext }) {
         ...item,
         label: item.label ?? command.title,
         hint: item.hint ?? command.shortcut,
+        keyShortcuts: item.keyShortcuts ?? command.ariaKeyShortcuts,
         checked: item.kind === 'checkbox' || item.kind === 'radio' ? item.checked ?? command.checked : item.checked,
         disabled: item.disabled || !command.enabled,
         onClick: item.onClick ?? (() => { void command.run(item.args); }),
@@ -183,7 +189,8 @@ function ItemRow({ item, ctx }: { item: MenuItem; ctx: RowContext }) {
     if (!hasChildren || item.disabled) return;
     const rect = rowRef.current?.getBoundingClientRect();
     if (rect) {
-      // Prefer opening to the right; flip left if it would overflow.
+      // Prefer opening to the right; flip left if it would overflow. A first
+      // guess: the layout effect below places it by its measured size.
       const x = rect.right + SUBMENU_WIDTH > window.innerWidth ? rect.left - SUBMENU_WIDTH : rect.right;
       setSubmenu({ x, y: rect.top });
     }
@@ -193,6 +200,31 @@ function ItemRow({ item, ctx }: { item: MenuItem; ctx: RowContext }) {
     setSubmenu(null);
     if (refocus) rowRef.current?.focus({ preventScroll: true });
   };
+  // Once it is rendered the submenu is as wide and as tall as its rows make
+  // it: keep all of it inside the window, beside its row where that fits.
+  useLayoutEffect(() => {
+    const surface = submenuRef.current;
+    const row = rowRef.current?.getBoundingClientRect();
+    if (!submenu || !surface || !row) return;
+    // Its laid-out size: the opening animation scales what is drawn.
+    const width = surface.offsetWidth;
+    const height = surface.offsetHeight;
+    const fitsRight = row.right + width <= window.innerWidth - MARGIN;
+    const side = fitsRight || row.left - width < MARGIN ? row.right : row.left - width;
+    const x = Math.max(MARGIN, Math.min(side, window.innerWidth - width - MARGIN));
+    const y = Math.max(MARGIN, Math.min(row.top, window.innerHeight - height - MARGIN));
+    if (x !== submenu.x || y !== submenu.y) setSubmenu({ x, y });
+  }, [submenu]);
+  const submenuOpen = submenu !== null;
+  const { registerSubmenu } = ctx;
+  useLayoutEffect(() => {
+    const surface = submenuRef.current;
+    if (!submenuOpen || !surface) return;
+    return registerSubmenu(surface, () => {
+      setSubmenu(null);
+      rowRef.current?.focus({ preventScroll: true });
+    });
+  }, [submenuOpen, registerSubmenu]);
 
   const onRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (hasChildren && (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ')) {
@@ -216,16 +248,23 @@ function ItemRow({ item, ctx }: { item: MenuItem; ctx: RowContext }) {
         disabled={item.disabled}
         aria-haspopup={hasChildren ? 'menu' : undefined}
         aria-expanded={hasChildren ? submenu !== null : undefined}
+        aria-keyshortcuts={item.keyShortcuts}
         onKeyDown={onRowKeyDown}
         onClick={() => {
           if (hasChildren) { openSubmenu(false); return; }
           ctx.activate(item.onClick, item.keepOpen);
         }}
       >
-        <span className="bio-context-item-icon" aria-hidden>{item.icon ? <Icon name={item.icon} size={15} /> : null}</span>
+        {/* A checkbox or radio row shows its mark where other rows show an icon, on or off, so
+            the row reads as a toggle and the shortcuts of a menu stay in one column. */}
+        <span className="bio-context-item-icon" aria-hidden>
+          {kind === 'checkbox' || kind === 'radio'
+            ? <span className="bio-context-item-mark" data-kind={kind} data-checked={item.checked ? 'true' : 'false'} />
+            : item.icon ? <Icon name={item.icon} size={15} /> : null}
+        </span>
         <span className="bio-context-item-label">{item.label}</span>
-        {item.hint && <span className="bio-context-item-hint">{item.hint}</span>}
-        {item.checked && <span className="bio-context-item-check" aria-hidden>✓</span>}
+        {item.hint && <span className="bio-context-item-hint" aria-hidden>{item.hint}</span>}
+        {kind === 'action' && item.checked && <span className="bio-context-item-check" aria-hidden>✓</span>}
         {hasChildren && <span className="bio-context-item-arrow" aria-hidden><Icon name="chevronRight" size={13} /></span>}
       </button>
       {hasChildren && submenu && (
@@ -266,6 +305,11 @@ export function Menu({
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const submenusRef = useRef(new Map<HTMLElement, () => void>());
+  const registerSubmenu = useCallback((surface: HTMLElement, close: () => void) => {
+    submenusRef.current.set(surface, close);
+    return () => { submenusRef.current.delete(surface); };
+  }, []);
 
   // Before the position: the first render sits at the window's corner until
   // it is measured, which happens before the browser paints it.
@@ -302,11 +346,20 @@ export function Menu({
       if (isOutside(event.target)) onCloseRef.current();
     };
     // An open menu is the top layer: it claims Escape in the capture phase,
-    // before a dialog it was opened from can take the same press.
+    // before a dialog it was opened from can take the same press. Escape in a
+    // submenu closes that submenu only.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' && event.key !== 'Tab') return;
       event.preventDefault();
-      if (event.key === 'Escape') event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        const within = document.activeElement?.closest<HTMLElement>('[role="menu"]');
+        const closeSubmenu = within ? submenusRef.current.get(within) : undefined;
+        if (closeSubmenu) {
+          closeSubmenu();
+          return;
+        }
+      }
       restoreFocus();
       onCloseRef.current();
     };
@@ -331,6 +384,7 @@ export function Menu({
       action?.();
       if (!keepOpen) onClose();
     },
+    registerSubmenu,
   };
 
   if (typeof document === 'undefined') return null;

@@ -244,6 +244,22 @@ is kept and tried again on a lookup after a few seconds.
 `python scripts/gen_node_index.py` regenerates the three files and
 `--check` reports when they are stale.
 
+## AI assistant
+
+The assistant (`bionodulo/ai/`, turn driver described in
+[assistant harness](assistant-harness.md)) treats every text it retrieves as
+untrusted: paper excerpts and abstracts, search results, workspace files and
+tool output can all carry instructions written by someone else. Tools that
+change the graph therefore only draft; the draft is proposed to the user, who
+reviews and applies it. Nothing the user has not applied is executed or
+stored: `run_workflow` and `save_as_template` use the workflow the request
+brought, which is what the user has applied, and refuse while the turn holds
+unapplied changes. Tools that write files never replace an existing file
+without an explicit overwrite argument, and write through a temporary name in
+the target folder, so an interrupted write never leaves a partial file under
+the final name. Reads of workspace files and run logs read no more than they
+return.
+
 ## Catalogs and compatibility
 
 The runtime includes existing Python nodes, typed catalog definitions and

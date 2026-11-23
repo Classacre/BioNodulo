@@ -124,7 +124,8 @@ test('a fresh profile opens on the canvas with the start card, not a dialog', as
     }
     for (const row of await rows(page).all()) await expectInside(row, card(page));
     await expectTextNotClipped(card(page).locator('.empty-canvas-hints'));
-    await expectNoOverlap(card(page), page.locator('.react-flow__minimap'));
+    // There is nothing to map yet: an empty canvas draws no minimap.
+    await expect(page.locator('.react-flow__minimap')).toHaveCount(0);
     await expectNoOverlap(card(page), page.locator('.react-flow__controls'));
   }
   await look(page, PKG, '1-first-load');

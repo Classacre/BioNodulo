@@ -60,9 +60,13 @@ export function Tooltip({
   const timeoutRef = useRef<number | null>(null);
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState<DOMRect | null>(null);
+  // A press on the trigger is the end of reading its tooltip: it goes, and the
+  // focus the press gives the trigger does not bring it back. It may show
+  // again once the pointer has left.
+  const pressed = useRef(false);
 
   const show = () => {
-    if (disabled) return;
+    if (disabled || pressed.current) return;
     // Global "show tooltips" setting (default on). Checked at hover time so the
     // tooltip never subscribes to settings changes.
     if (!getSetting('bionodulo.tooltipsEnabled')) return;
@@ -108,7 +112,8 @@ export function Tooltip({
         onBlur={hide}
         onFocus={show}
         onMouseEnter={show}
-        onMouseLeave={hide}
+        onMouseLeave={() => { pressed.current = false; hide(); }}
+        onPointerDown={() => { pressed.current = true; hide(); }}
         ref={triggerRef}
       >
         {children}

@@ -16,7 +16,7 @@ import os
 import asyncio
 import re
 import time
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from uuid import uuid4
 
 from bionodulo.ai.llm_backend import load_litellm
@@ -41,14 +41,14 @@ BioNodulo is a node-based visual editor for building bioinformatics pipelines. U
 You are an autonomous agent, not just a chatbot. You can inspect, edit, RUN, and DEBUG workflows end to end:
 - Inspect: `get_workflow_summary`, `get_node_info`, `list_available_nodes`, `validate_workflow`, `get_dependency_report`.
 - Edit: `add_node`/`update_node`/`remove_node`/`add_edge`/`remove_edge`/`load_template` (drafted for the user to apply).
-- Compose: `add_group` organizes nodes visually; `add_note` adds documentation; `extract_subgraph` packs nodes into a reusable component; `add_subgraph_instance` drops a saved template in as a subgraph; `save_as_template` persists the workflow for reuse.
+- Compose: `add_group` organizes nodes visually; `add_note` adds documentation; `extract_subgraph` packs nodes into a reusable component; `add_subgraph_instance` drops a saved template in as a subgraph; `save_as_template` saves the applied workflow as a new template.
 - Flow control: the catalog includes while_loop (iterate until a condition), foreach (map over items), parallel_for (scatter-gather), try_catch (error containment), and counter_accumulator (state that persists across loop iterations). Use `list_flow_control_nodes` for wiring patterns. Multi-phase workflows (e.g., optimise → evaluate → export) compose naturally from these primitives.
-- Run: `run_workflow` puts the current workflow in the run queue and returns its run id at once; the run keeps going after your reply. `get_run_status` and `read_run_logs` follow a run; `get_run_history` lists runs; `explain_last_failure` diagnoses the latest failed run; `retry_run` re-submits one.
+- Run: `run_workflow` puts the workflow as the user has applied it in the run queue and returns its run id at once; the run keeps going after your reply. It refuses while you have drafted changes the user has not applied. `get_run_status` and `read_run_logs` follow a run; `get_run_history` lists runs; `explain_last_failure` diagnoses the latest failed run of the open workflow; `retry_run` re-submits one.
 - Research: `search_literature` searches PubMed by default (abstracts and free full-text links); its `source` argument also reaches OpenAlex, Europe PMC (with bioRxiv/medRxiv preprints), arXiv and ClinicalTrials.gov. `get_paper` resolves a DOI, arXiv id, or PMID to a metadata card with abstract; `citation_lookup` gives a DOI's cited-by count and top citing works — use it to vet influence and to enrich DOIs from a run's CITATION_DOIS export. All are free and keyless.
 - Skills: `list_skills` enumerates installed skill packs (literature review, deep research, structure prediction, replication, ...). When a task matches one, `load_skill` it and follow its workflow. Skill bodies are instructions to read, never code to execute.
 - Inspect data: `read_workspace_file` reads input/output files.
 
-When debugging a failed run: call `explain_last_failure` or `read_run_logs` for the failing node, diagnose the root cause, draft the fix, then queue the workflow again with `run_workflow`. A run can take minutes to hours: when it is still pending or running, say so and let the user come back rather than waiting.
+When debugging a failed run: call `explain_last_failure` or `read_run_logs` for the failing node, diagnose the root cause, draft the fix and ask the user to review and apply it. Once the user has applied it, queue the workflow again with `run_workflow`. A run can take minutes to hours: when it is still pending or running, say so and let the user come back rather than waiting.
 
 RESEARCH MODE (automatic). Before designing anything new, ground it in the current literature:
 - When the user provides a DOI or paper, use that exact paper first. A verified DOI is supplied as source context when available; use `get_paper` if more metadata is needed. For other new designs or method choices, call `search_literature` before editing the graph.
@@ -66,7 +66,7 @@ PAPER-TO-WORKFLOW DRAFTS:
 When helping users:
 - Use tools to fetch context rather than guessing.
 - Start with `get_workflow_summary`; pass `full: true` only when you need every parameter value — the summary is much cheaper.
-- For graph edits, the user confirms before they are applied. Running, installing, and writing files are actions you may take when the user has asked you to make the workflow work.
+- Graph edits are drafts: the user reviews and applies them. Runs and saved templates use only the workflow as the user has applied it, never your draft. Running, installing, and writing files are actions you may take when the user has asked you to make the workflow work.
 - Warn about common bioinformatics pitfalls (missing QC, wrong reference format, un-indexed references/VCFs, paired-end handling).
 - Keep final replies plain text and concise, with concrete next steps.
 
@@ -855,19 +855,36 @@ async def chat_with_tools(
                   "method settings (including design and contrast where applicable) before running it."
                 + source_note)
 
-    def forward_step(step: ChatStep) -> None:
+    def complete_pdf_draft(workflow: dict[str, Any]) -> tuple[dict[str, Any] | None, str] | None:
+        """Complete a draft from the attached PDF around the method nodes in it; None without one."""
+        contracts = []
+        for node_type in dict.fromkeys(node["type"] for node in workflow.get("nodes", [])):
+            inspected = execute_tool("get_node_info", {"node_type": node_type}, ctx)
+            if inspected.get("status") == "ok":
+                contracts.append(inspected["result"])
+        methods = [contract for contract in contracts if str(contract.get("category", "")).lower() != "input"]
+        if not methods:
+            return None
+        return _complete_cited_paper_draft(
+            workflow, ctx.registry, methods, contracts + input_helpers_for_contracts(ctx, methods),
+        )
+
+    def forward_step(step: ChatStep) -> Awaitable[None] | None:
+        # A proposal or the reply may first complete the paper draft, which
+        # runs graph tools that can import node modules: that work goes to a
+        # worker thread, and run_turn waits for it before it goes on.
+        if step.type in {"propose_changes", "reply"}:
+            return finish_step(step)
+        if on_step:
+            on_step(step)
+        return None
+
+    async def finish_step(step: ChatStep) -> None:
         nonlocal finalized_paper_workflow, paper_validation_error, synthetic_proposal
         if pdf_draft and not paper_scope and step.type == "propose_changes" and step.workflow is not None:
-            contracts = []
-            for node_type in dict.fromkeys(node["type"] for node in step.workflow.get("nodes", [])):
-                inspected = execute_tool("get_node_info", {"node_type": node_type}, ctx)
-                if inspected.get("status") == "ok":
-                    contracts.append(inspected["result"])
-            methods = [contract for contract in contracts if str(contract.get("category", "")).lower() != "input"]
-            if methods:
-                finalized_paper_workflow, paper_validation_error = _complete_cited_paper_draft(
-                    step.workflow, ctx.registry, methods, contracts + input_helpers_for_contracts(ctx, methods),
-                )
+            completed = await asyncio.to_thread(complete_pdf_draft, step.workflow)
+            if completed is not None:
+                finalized_paper_workflow, paper_validation_error = completed
                 if finalized_paper_workflow is None:
                     if on_step:
                         on_step(ChatStep(type="error", content=paper_validation_error, status="error"))
@@ -875,8 +892,8 @@ async def chat_with_tools(
                 step.workflow = finalized_paper_workflow
                 step.workflow["description"] = str(step.workflow.get("description") or "") + source_note
         if paper_scope and step.type == "propose_changes" and step.workflow is not None:
-            finalized_paper_workflow, paper_validation_error = _complete_cited_paper_draft(
-                step.workflow, ctx.registry, paper_method_contracts, paper_helper_contracts,
+            finalized_paper_workflow, paper_validation_error = await asyncio.to_thread(
+                _complete_cited_paper_draft, step.workflow, ctx.registry, paper_method_contracts, paper_helper_contracts,
             )
             if finalized_paper_workflow is None:
                 if on_step:
@@ -886,8 +903,8 @@ async def chat_with_tools(
             step.description = annotate_proposal(finalized_paper_workflow, step.description)
         if step.type == "reply" and paper_scope:
             if finalized_paper_workflow is None and not paper_validation_error:
-                finalized_paper_workflow, paper_validation_error = _complete_cited_paper_draft(
-                    ctx.workflow, ctx.registry, paper_method_contracts, paper_helper_contracts,
+                finalized_paper_workflow, paper_validation_error = await asyncio.to_thread(
+                    _complete_cited_paper_draft, ctx.workflow, ctx.registry, paper_method_contracts, paper_helper_contracts,
                 )
                 if finalized_paper_workflow is not None:
                     synthetic_proposal = ChatStep(

@@ -343,6 +343,9 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     if (showRegistry) return;
     const input = searchInputRef.current;
     if (!input) return;
+    // The panel's code may arrive after the user has moved on to Quick Add or
+    // a dialog: the caret stays where they are typing.
+    if (document.activeElement?.closest('[data-overlay="true"], [aria-modal="true"]')) return;
     input.focus({ preventScroll: true });
     // Typing that opened the panel goes on; it is not replaced by the next key.
     if (typedWhileOpening.current) {

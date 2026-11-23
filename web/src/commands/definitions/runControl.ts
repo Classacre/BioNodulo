@@ -1,7 +1,7 @@
 import { getDefaultStore } from 'jotai';
 import type { TFunction } from 'i18next';
 import i18n from '../../i18n';
-import { createCancelRunHandler } from '../../features/runs/runActions';
+import { createCancelRunsHandler } from '../../features/runs/runActions';
 import { ownRunIdsAtom } from '../../features/runs/runOwnership';
 import { activeRunAtom, activeRunsOfWorkflow } from '../../features/runs/runProgress';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
@@ -62,7 +62,8 @@ function runningLong(run: RunRecord, now: number): boolean {
  * Someone else's run is cancelled in the Runs panel only. The waiting runs go
  * first, so none of them starts when the running one ends. Only a run that has
  * been going for over a minute asks, and it asks before anything is cancelled:
- * declining leaves the whole batch as it was.
+ * declining leaves the whole batch as it was. Stopping several runs gives one
+ * message that counts them.
  */
 export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   const active = store.get(activeRunAtom);
@@ -71,10 +72,9 @@ export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   const copy = makeConsoleActionCopy(i18n.t.bind(i18n) as TFunction);
   const asking = runs.find(run => runningLong(run, now));
   if (asking && !await confirmDialog(copy.cancelRunDialog(asking))) return;
-  const cancel = createCancelRunHandler({ consoleActionCopy: copy, updateRun });
   const waiting = runs.filter(run => run.status !== 'running');
   const going = runs.filter(run => run.status === 'running');
-  for (const run of [...waiting, ...going]) await cancel(run, { confirm: false });
+  await createCancelRunsHandler({ consoleActionCopy: copy, updateRun })([...waiting, ...going]);
 }
 
 export const RUN_CONTROL_COMMANDS: Command[] = [

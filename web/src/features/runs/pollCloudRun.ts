@@ -1,5 +1,11 @@
 import type { TFunction } from 'i18next';
-import { call as callWebsite, getCloudOutputPreview, getCloudRunForPolling } from '../../api/website';
+import {
+  call as callWebsite,
+  CloudRunPollingError,
+  getCloudOutputPreview,
+  getCloudRunForPolling,
+  type CloudRunSnapshot,
+} from '../../api/website';
 import type { CloudRunOutput, LogEntry, RunRecord } from '../../types';
 import { cloudExecutedGraphOutput, parseCloudPreviewGraph } from '../../utils/cloudPreview';
 import {
@@ -15,6 +21,9 @@ import { runFeedback } from '../runFeedback/runFeedback';
 
 export type CloudRunPollContext = Partial<Pick<RunRecord, 'workflow_id' | 'workflow_name' | 'execution_plan' | 'start_time'>>;
 
+/** How long a 429 without a usable Retry-After pauses the polling of a run: the website counts requests per minute. */
+export const RATE_LIMITED_WAIT_MS = 60_000;
+
 export interface CloudRunPollerDeps {
   /** Stop functions of the active pollers, keyed by run id. */
   cloudRunPollers: { current: Map<string, () => void> };
@@ -25,6 +34,87 @@ export interface CloudRunPollerDeps {
   addLog: (entry: LogEntry) => void;
   t: TFunction;
   teamId: string | undefined;
+}
+
+/** First line of a stored cloud run log whose head the website dropped to keep it within its cap. */
+export const LOG_TRUNCATION_LINE = '[earlier log lines truncated]';
+
+/** How much of the end of the received log is kept to find where a re-sent whole log continues. */
+export const LOG_OVERLAP_CHARS = 2_000;
+
+export interface CloudLogFollower {
+  /** The `logsFrom` of the next request: the stored length received so far. */
+  readonly offset: number;
+  /** The text an answer adds to what was received before; '' when it adds nothing. */
+  take(snapshot: Pick<CloudRunSnapshot, 'logs' | 'logsLength' | 'logsReset'>): string;
+}
+
+/**
+ * The text after the part of the received end that a capped, re-sent whole log
+ * still holds, or null when none of it survived.
+ *
+ * When just under a whole stored window went by, the head the website dropped
+ * cuts into the received end: the window then starts, right after its
+ * truncation line, with the lines of that end that survived. The website cuts
+ * at a line boundary and joins a batch with a newline, so the surviving part is
+ * a suffix of `tail` that starts after one of its newlines and is followed by a
+ * newline or by nothing. The longest such suffix is the one taken.
+ */
+function survivingEnd(tail: string, logs: string): string | null {
+  const head = `${LOG_TRUNCATION_LINE}\n`;
+  if (!tail || !logs.startsWith(head)) return null;
+  const body = logs.slice(head.length);
+  for (let newline = tail.indexOf('\n'); newline >= 0; newline = tail.indexOf('\n', newline + 1)) {
+    const suffix = tail.slice(newline + 1);
+    if (!suffix || !body.startsWith(suffix)) continue;
+    const rest = body.slice(suffix.length);
+    if (rest === '' || rest.startsWith('\n')) return rest;
+  }
+  return null;
+}
+
+/**
+ * Follows the stored log of one cloud run across polls.
+ *
+ * An answer with `logsLength` carries the text after `logsFrom`, or with
+ * `logsReset` the whole stored text. A capped log is re-sent whole on every
+ * poll while its head moves on, so the new part is found by the last
+ * occurrence of the end received before. An answer without `logsLength`
+ * comes from a website that sends the whole log every time: what lies past
+ * the length received so far is new.
+ */
+export function createCloudLogFollower(): CloudLogFollower {
+  let offset = 0;
+  // The end of the stored text as the website holds it, not as the console shows it.
+  let tail = '';
+  return {
+    get offset() { return offset; },
+    take({ logs, logsLength, logsReset }) {
+      if (typeof logs !== 'string') return '';
+      let fresh: string;
+      if (typeof logsLength !== 'number') {
+        if (logs.length <= offset) return '';
+        fresh = logs.slice(offset);
+        offset = logs.length;
+        tail = logs.slice(-LOG_OVERLAP_CHARS);
+      } else if (!logsReset) {
+        fresh = logs;
+        offset = logsLength;
+        tail = (tail + logs).slice(-LOG_OVERLAP_CHARS);
+      } else {
+        const at = tail ? logs.lastIndexOf(tail) : -1;
+        const survived = at < 0 ? survivingEnd(tail, logs) : null;
+        if (at >= 0) fresh = logs.slice(at + tail.length);
+        else if (survived !== null) fresh = survived;
+        // More than a whole stored window went by, or nothing was received yet.
+        else if (!tail || logs.startsWith(`${LOG_TRUNCATION_LINE}\n`)) fresh = logs;
+        else fresh = `${LOG_TRUNCATION_LINE}\n${logs}`;
+        offset = logsLength;
+        tail = logs.slice(-LOG_OVERLAP_CHARS);
+      }
+      return fresh;
+    },
+  };
 }
 
 /**
@@ -55,12 +145,16 @@ export function createCloudRunPoller({
 }: CloudRunPollerDeps) {
   return (runId: string, context: CloudRunPollContext = {}) => {
     if (!runId || cloudRunPollers.current.has(runId)) return;
-    setLogs(previous => previous.filter(entry => entry.run_id !== runId));
+    // The worker's lines are read again from the start of the snapshot. The
+    // editor's own lines about the run (its submission and dashboard link) stay.
+    setLogs(previous => previous.filter(entry => entry.run_id !== runId || entry.node_id === 'engine'));
     const generation = cloudRunPollGeneration.current;
     let workflowId = context.workflow_id;
     let observedStatuses = deriveCloudNodeStatuses('');
     const lineRe = /^\[.*?\]\s+(\w+):\s+([\s\S]*)$/;
-    let lastLen = 0;
+    const log = createCloudLogFollower();
+    let sawLogText = false;
+    let announcedStreaming = false;
     let stopped = false;
     let stopPolling: (() => void) | null = null;
     const pollingController = new AbortController();
@@ -73,6 +167,8 @@ export function createCloudRunPoller({
     let unavailableAnnounced = false;
     let startupDelayAnnounced = false;
     let lastSuccessfulCheckAt: string | undefined;
+    // While the website's rate limit asks to wait, ticks ask nothing.
+    let rateLimitedUntil = 0;
     // The run was seen queued or running, so its end happens while the editor watches.
     let sawActive = false;
     const formatElapsed = () => {
@@ -89,12 +185,17 @@ export function createCloudRunPoller({
       });
     };
     const tick = async () => {
-      if (stopped) return;
+      if (stopped || Date.now() < rateLimitedUntil) return;
       let snap: Awaited<ReturnType<typeof getCloudRunForPolling>>;
       try {
-        snap = await getCloudRunForPolling(runId, pollingController.signal);
-      } catch {
+        snap = await getCloudRunForPolling(runId, pollingController.signal, log.offset);
+      } catch (error) {
         if (stopped || generation !== cloudRunPollGeneration.current) return;
+        // Too many requests from this address says nothing about the run.
+        if (error instanceof CloudRunPollingError && error.status === 429) {
+          rateLimitedUntil = Date.now() + (error.retryAfterMs ?? RATE_LIMITED_WAIT_MS);
+          return;
+        }
         consecutiveFailures += 1;
         if (consecutiveFailures >= 3) {
           const message = t('console.actions.cloudStatusUnavailable');
@@ -115,7 +216,11 @@ export function createCloudRunPoller({
         const serverCreatedAt = snap.createdAt ? Date.parse(snap.createdAt) : NaN;
         if (Number.isFinite(serverCreatedAt)) submittedAt = serverCreatedAt;
         workflowId = snap.workflowId || workflowId;
-        const hasLogs = typeof snap.logs === 'string' && snap.logs.trim().length > 0;
+        const fresh = log.take(snap);
+        // Once the log is followed only new text arrives, so whether any worker
+        // progress was received is remembered rather than read off this answer.
+        sawLogText ||= fresh.trim().length > 0;
+        const hasLogs = sawLogText;
         const delayedStartup = snap.status === 'queued' && !hasLogs && Date.now() - submittedAt >= 10 * 60_000;
         if (recovered) lifecycleLog(t('console.actions.cloudStatusRecovered', {
           status: snap.status,
@@ -142,12 +247,11 @@ export function createCloudRunPoller({
             }));
           }
         }
-        if (typeof snap.logs === 'string' && snap.logs.length > lastLen) {
-          if (lastLen === 0) {
+        if (fresh) {
+          if (!announcedStreaming) {
+            announcedStreaming = true;
             lifecycleLog(t('console.actions.cloudRunStreaming'));
           }
-          const fresh = snap.logs.slice(lastLen);
-          lastLen = snap.logs.length;
           for (const raw of fresh.split('\n')) {
             const line = raw.trim();
             if (!line) continue;
@@ -164,10 +268,10 @@ export function createCloudRunPoller({
             });
           }
         }
-        // Drive the runs drawer + canvas node coloring from the accumulated log
-        // blob (the only durable per-node record the snapshot carries).
+        // Drive the runs drawer + canvas node coloring from the log lines (the
+        // only durable per-node record the snapshot carries), folded in as they arrive.
         const mappedStatus = mapCloudRunStatus(snap.status);
-        const derived = deriveCloudNodeStatuses(typeof snap.logs === 'string' ? snap.logs : '', observedStatuses);
+        const derived = deriveCloudNodeStatuses(fresh, observedStatuses);
         observedStatuses = derived;
         const immutableContext = snap.workflowContext ?? null;
         const executionPlan = immutableContext?.executionNodeIds ?? [...derived.keys()];
@@ -218,7 +322,7 @@ export function createCloudRunPoller({
                 } catch { /* producer outputs remain available without a sink map */ }
               }
             } catch (error) {
-              addLog({ run_id: runId, node_id: 'cloud', level: 'warn', message: 'Run completed, but output verification is not available yet. Refresh the cloud files view to retry.',
+              addLog({ run_id: runId, node_id: 'cloud', level: 'warn', message: t('console.actions.cloudOutputsUnverified'),
                 detail: error instanceof Error ? error.message : String(error), timestamp: new Date().toISOString() });
             }
           }
