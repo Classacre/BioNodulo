@@ -9600,7 +9600,7 @@
       "type": "note",
       "position": [
         -560,
-        6020
+        6050
       ],
       "params": {
         "text": "LinearDesign license: LinearDesign (Zhang et al. 2023, Nat Comput Sci) is Microsoft Research code released under the MS-RSL license (research, non-commercial); the lineardesign_optimize node clones the pinned upstream commit on Linux workers only. B3 is therefore Linux-only, per-target (6 runs), continue-on-fail, and excluded from paired stats (single deterministic design per target gives no seed replicates); its scores are reported descriptively in per_subgraph.tsv."
@@ -9615,7 +9615,7 @@
       "type": "note",
       "position": [
         -560,
-        6260
+        6370
       ],
       "params": {
         "text": "PERSIST label column: degradation_coef_in_cell (GSE173083 barnalab/persist; Ma et al., PERSIST mRNA stability panel). 203 of 233 constructs carry a non-null label; rows with an empty label or empty CDS.sequence are dropped before training (filter_rows). RNA.sequence/X5UTR.sequence are U-RNA; CDS.sequence is DNA - the evaluator maps U->T internally where needed."
@@ -9645,7 +9645,7 @@
       "type": "note",
       "position": [
         560,
-        1620
+        1720
       ],
       "params": {
         "text": "GPU justification: dorado_basecaller with the RNA004 130bps hac v5.1.0 simplex model plus the m6A_DRACH modified-base model requires a CUDA device (device=auto). GRCh38 alignment happens inside dorado (reference wired to the faidx'd primary assembly), so the modBAM is genome-aligned for modkit extract and GLORI coordinate joining. The whole E4 group is a parallel gate branch: E1-E3 never wait on the GPU."
@@ -9692,7 +9692,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        500
+        600
       ],
       "params": {
         "value": "insulin\tdata/insulin_nm000207.fasta"
@@ -9709,7 +9709,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        560
+        780
       ],
       "params": {
         "value": "il12b\tdata/il12b_nm002187.fasta"
@@ -9726,7 +9726,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        620
+        940
       ],
       "params": {
         "value": "luc\tdata/luc_m15077.fasta"
@@ -9743,7 +9743,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        680
+        1080
       ],
       "params": {
         "value": "rbd\tdata/rbd_nc045512_22517_23185.fasta"
@@ -9760,7 +9760,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        740
+        1260
       ],
       "params": {
         "value": "wt1\tdata/wt1_nm000378.fasta"
@@ -9797,7 +9797,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        860
+        1420
       ],
       "params": {
         "value": "13"
@@ -9814,7 +9814,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        920
+        1560
       ],
       "params": {
         "value": "101"
@@ -9831,7 +9831,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        980
+        1700
       ],
       "params": {
         "value": "2024"
@@ -9848,7 +9848,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1040
+        1840
       ],
       "params": {
         "value": "4242"
@@ -9865,7 +9865,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1100
+        1980
       ],
       "params": {
         "value": "9001"
@@ -9882,7 +9882,7 @@
       "type": "merge",
       "position": [
         -860,
-        920
+        1480
       ],
       "params": {
         "num_inputs": 5,
@@ -9902,7 +9902,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1200
+        2120
       ],
       "params": {
         "value": "{\"cai\":1.0,\"structure\":1.0,\"gc\":1.0,\"immune\":1.0,\"mirna\":1.0}"
@@ -9919,7 +9919,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1260
+        2300
       ],
       "params": {
         "value": "{\"cai\":\"scores_1\",\"structure\":\"scores_2\",\"gc\":\"scores_3\",\"immune\":\"scores_4\",\"mirna\":\"scores_5\",\"learned\":\"scores_6\"}"
@@ -9936,7 +9936,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1340
+        2510
       ],
       "params": {
         "value": "no_cai\t{\"cai\":0.0}"
@@ -9953,7 +9953,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1400
+        2650
       ],
       "params": {
         "value": "no_structure\t{\"structure\":0.0}"
@@ -9970,7 +9970,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1460
+        2810
       ],
       "params": {
         "value": "no_gc\t{\"gc\":0.0}"
@@ -9987,7 +9987,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1520
+        2950
       ],
       "params": {
         "value": "no_immune\t{\"immune\":0.0}"
@@ -10004,7 +10004,7 @@
       "type": "string_primitive",
       "position": [
         -1120,
-        1580
+        3090
       ],
       "params": {
         "value": "no_mirna\t{\"mirna\":0.0}"
@@ -10021,7 +10021,7 @@
       "type": "merge",
       "position": [
         -860,
-        1400
+        2570
       ],
       "params": {
         "num_inputs": 5,
