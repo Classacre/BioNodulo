@@ -4611,10 +4611,20 @@ kbd {
 .bio-context-item.danger .bio-context-item-icon { opacity: 1; }
 .bio-context-item-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bio-context-item-check { flex: 0 0 auto; color: var(--accent); font-weight: 700; }
+/* A checkbox or radio row always shows its mark, so an item that is off still reads as a toggle. */
+.bio-context-item-mark {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; border: 1.5px solid var(--border-2); border-radius: 3px;
+  color: var(--surface); font-size: 10px; font-weight: 700; line-height: 1;
+}
+.bio-context-item-mark[data-kind="radio"] { border-radius: 50%; }
+.bio-context-item-mark[data-checked="true"] { border-color: var(--accent); background: var(--accent); }
+.bio-context-item-mark[data-kind="checkbox"][data-checked="true"]::before { content: '✓'; }
+.bio-context-item-mark[data-kind="radio"][data-checked="true"] { box-shadow: inset 0 0 0 2.5px var(--surface); }
 .bio-context-item-arrow { flex: 0 0 auto; display: inline-flex; align-items: center; opacity: 0.6; margin-right: -2px; }
 .bio-context-sep { height: 1px; margin: 4px 6px; background: var(--border); }
 .bio-context-row { position: relative; }
-.bio-context-submenu { position: fixed; max-height: 60vh; overflow-y: auto; }
+.bio-context-submenu { position: fixed; max-height: calc(100vh - 8px); overflow-y: auto; }
 .bio-context-item:focus-visible { outline: none; background: var(--surface-2, var(--border)); box-shadow: inset 0 0 0 1px var(--accent); }
 .bio-context-item.danger:focus-visible { background: rgba(239, 68, 68, 0.14); color: #ef4444; box-shadow: inset 0 0 0 1px #ef4444; }
 .bio-context-item-hint { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
