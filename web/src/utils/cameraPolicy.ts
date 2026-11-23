@@ -76,8 +76,9 @@ const px = (sides: Sides) => ({
  * The padding of a fit, per side, in pixels. `ratio` is React Flow's padding
  * share, kept on every side on top of what lies along that edge. When the
  * nodes (`boxes`, in flow coordinates) would then come to lie under a corner
- * overlay, the padding grows just enough to clear it: under the overlay or
- * beside it, whichever leaves the nodes larger. A corner is only made room
+ * overlay, the padding grows just enough to clear it: above the overlay,
+ * beside it, or, when the nodes leave height to spare, by moving them up at
+ * the same size; whichever leaves the nodes larger. A corner is only made room
  * for when a node would actually be under it, so a graph whose corner is
  * empty keeps the whole canvas.
  */
@@ -110,13 +111,22 @@ export function fitPadding(
     return { hit, zoom: view.zoom };
   };
 
-  // Each corner in the way is cleared by staying above it or beside it.
-  const waysAround = (corner: Box): Partial<Sides>[] => {
+  // Each corner in the way is cleared by staying above it or beside it. When
+  // the nodes are lower than the room left for them, moving them up at the
+  // same size can clear it too, as the nodes over a corner need not be the
+  // lowest ones: a bottom padding that takes up the spare height does that,
+  // since React Flow centres a fit and moves it only to meet a padding. (Beside
+  // a corner needs no such way: making room at the side costs no zoom when
+  // the width has room to spare.)
+  const waysAround = (corner: Box, padding: Sides, zoom: number): Partial<Sides>[] => {
     const onLeft = corner.x + corner.width / 2 < cover.width / 2;
-    return [
+    const ways: Partial<Sides>[] = [
       { bottom: cover.height - corner.y + CORNER_MARGIN },
       onLeft ? { left: corner.x + corner.width + CORNER_MARGIN } : { right: cover.width - corner.x + CORNER_MARGIN },
     ];
+    const up = Math.floor(cover.height - padding.top - bounds.height * zoom);
+    if (up > padding.bottom) ways.push({ bottom: up });
+    return ways;
   };
   // Making room for one corner moves the nodes, which can bring them under
   // another: every padding that still has a corner in the way is tried both
@@ -132,7 +142,7 @@ export function fitPadding(
         best = { padding, zoom: result.zoom, clear };
       }
       if (clear) continue;
-      for (const way of waysAround(result.hit[0])) {
+      for (const way of waysAround(result.hit[0], padding, result.zoom)) {
         next.push({
           top: padding.top,
           bottom: Math.max(padding.bottom, way.bottom ?? 0),
