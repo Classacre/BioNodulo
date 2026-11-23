@@ -4546,10 +4546,10 @@ kbd {
 .bio-context-item.danger .bio-context-item-icon { opacity: 1; }
 .bio-context-item-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bio-context-item-check { flex: 0 0 auto; color: var(--accent); font-weight: 700; }
-/* A checkbox or radio row always shows its mark, so an item that is off still reads as a toggle. */
+/* A checkbox or radio row always shows its mark, in the icon's place, so an item that is off still reads as a toggle. */
 .bio-context-item-mark {
   flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
-  width: 14px; height: 14px; border: 1.5px solid var(--border-2); border-radius: 3px;
+  box-sizing: border-box; width: 14px; height: 14px; border: 1.5px solid var(--border-2); border-radius: 3px;
   color: var(--surface); font-size: 10px; font-weight: 700; line-height: 1;
 }
 .bio-context-item-mark[data-kind="radio"] { border-radius: 50%; }

@@ -255,12 +255,16 @@ function ItemRow({ item, ctx }: { item: MenuItem; ctx: RowContext }) {
           ctx.activate(item.onClick, item.keepOpen);
         }}
       >
-        <span className="bio-context-item-icon" aria-hidden>{item.icon ? <Icon name={item.icon} size={15} /> : null}</span>
+        {/* A checkbox or radio row shows its mark where other rows show an icon, on or off, so
+            the row reads as a toggle and the shortcuts of a menu stay in one column. */}
+        <span className="bio-context-item-icon" aria-hidden>
+          {kind === 'checkbox' || kind === 'radio'
+            ? <span className="bio-context-item-mark" data-kind={kind} data-checked={item.checked ? 'true' : 'false'} />
+            : item.icon ? <Icon name={item.icon} size={15} /> : null}
+        </span>
         <span className="bio-context-item-label">{item.label}</span>
         {item.hint && <span className="bio-context-item-hint" aria-hidden>{item.hint}</span>}
-        {kind === 'checkbox' || kind === 'radio'
-          ? <span className="bio-context-item-mark" data-kind={kind} data-checked={item.checked ? 'true' : 'false'} aria-hidden />
-          : item.checked && <span className="bio-context-item-check" aria-hidden>✓</span>}
+        {kind === 'action' && item.checked && <span className="bio-context-item-check" aria-hidden>✓</span>}
         {hasChildren && <span className="bio-context-item-arrow" aria-hidden><Icon name="chevronRight" size={13} /></span>}
       </button>
       {hasChildren && submenu && (

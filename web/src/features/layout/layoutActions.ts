@@ -137,10 +137,6 @@ export function toggleAIDrawer(): void {
   toggleRightDock('ai');
 }
 
-export function closeAIDrawer(): void {
-  closeRightDock('ai');
-}
-
 export function toggleFocusMode(): void {
   store.set(focusModeAtom, on => !on);
 }

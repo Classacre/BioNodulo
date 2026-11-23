@@ -8,7 +8,7 @@ import { shellLayoutAtom, type ShellLayout } from './shellLayout';
 /** Below this the canvas has no room for the minimap beside the status island. */
 const MINIMAP_MIN_WIDTH = 520;
 /** Below this the minimap is drawn at three quarters of its size. */
-const MINIMAP_FULL_MIN_WIDTH = 900;
+const MINIMAP_FULL_MIN_WIDTH = 1000;
 /** Below this the canvas is too low for the zoom buttons and the minimap. */
 const CHROME_MIN_HEIGHT = 200;
 /** From this width on the status island sits in the middle of the canvas and still clears the minimap. */

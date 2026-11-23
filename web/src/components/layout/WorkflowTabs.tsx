@@ -42,7 +42,11 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     if (renaming) renameRef.current?.focus();
   }, [renaming]);
 
-  // Track left/right overflow so we know when to show the scroll arrows.
+  // Track left/right overflow so we know when to show the scroll arrows. A
+  // scroll button that appears takes its width from the strip: the open tab
+  // is brought back into what is left.
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
     const node = stripRef.current;
     if (!node) return;
@@ -53,7 +57,13 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     };
     update();
     node.addEventListener('scroll', update);
-    const observer = new ResizeObserver(update);
+    let width = node.clientWidth;
+    const observer = new ResizeObserver(() => {
+      update();
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      tabRefs.current[activeRef.current]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
     observer.observe(node);
     return () => {
       node.removeEventListener('scroll', update);
