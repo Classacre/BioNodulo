@@ -67,16 +67,23 @@ export const CONNECTION_NOTICE_DELAY_MS = 2000;
  * Whether the top bar should say that run events are not arriving: the
  * socket has been reconnecting, or has given up, for longer than a moment.
  * Before the socket was ever started (the hosted editor never has one) it
- * says nothing.
+ * says nothing, and "reconnecting" is said only of a socket that was
+ * connected before: its first attempt reports the same state, and a backend
+ * that is slow to accept it at start-up has lost nothing yet.
  */
 function useConnectionNotice(): Exclude<ConnectionStatus, 'open'> | null {
   const status = useAtomValue(connectionStatusAtom);
   const started = useRef(false);
+  const connected = useRef(false);
   const [settled, setSettled] = useState<ConnectionStatus | null>(null);
   useEffect(() => {
     if (status !== 'closed') started.current = true;
+    if (status === 'open') connected.current = true;
+    const quiet = status === 'open'
+      || (status === 'closed' && !started.current)
+      || (status === 'reconnecting' && !connected.current);
     const timer = window.setTimeout(() => {
-      setSettled(status === 'open' || (status === 'closed' && !started.current) ? null : status);
+      setSettled(quiet ? null : status);
     }, status === 'open' ? 0 : CONNECTION_NOTICE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [status]);

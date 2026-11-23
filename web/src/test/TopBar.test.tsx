@@ -303,17 +303,33 @@ describe('TopBar', () => {
   });
 
   describe('when run events stop arriving', () => {
-    it('says nothing while the socket was never started, or for a short drop', async () => {
+    it('says nothing while the socket was never started, while it makes its first connection, or for a short drop', async () => {
       vi.useFakeTimers();
       await act(async () => { await renderTopBar(); });
       act(() => { vi.advanceTimersByTime(5_000); });
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+      // A backend that is slow to accept the first socket: nothing was lost yet.
+      act(() => store.set(connectionStatusAtom, 'reconnecting'));
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      act(() => store.set(connectionStatusAtom, 'open'));
 
       act(() => store.set(connectionStatusAtom, 'reconnecting'));
       act(() => { vi.advanceTimersByTime(1_500); });
       act(() => store.set(connectionStatusAtom, 'open'));
       act(() => { vi.advanceTimersByTime(5_000); });
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('says "Live updates paused" when the socket gave up without ever connecting', async () => {
+      vi.useFakeTimers();
+      await act(async () => { await renderTopBar(); });
+      act(() => store.set(connectionStatusAtom, 'reconnecting'));
+      act(() => { vi.advanceTimersByTime(30_000); });
+      act(() => store.set(connectionStatusAtom, 'closed'));
+      act(() => { vi.advanceTimersByTime(2_100); });
+      expect(screen.getByRole('status')).toHaveTextContent('Live updates paused');
     });
 
     it('says "Reconnecting..." after two seconds, and "Live updates paused" once the socket gave up', async () => {
