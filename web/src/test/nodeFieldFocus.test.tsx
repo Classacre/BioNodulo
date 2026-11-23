@@ -143,6 +143,12 @@ describe('a commit on blur', () => {
 describe('a link made while zoomed out', () => {
   afterEach(() => { getDefaultStore().set(canvasLowDetailAtom, false); });
 
+  it('marks the canvas host with its level as soon as the canvas is there', async () => {
+    const view = render(<Editor changes={[]} initial={[{ id: 'a', type: 'text', position: [0, 0], params: {} }]} />);
+    await measured(view.container, ['a']);
+    expect(view.container.querySelector('.workflow-canvas-host')).toHaveAttribute('data-lod', 'high');
+  });
+
   it('is drawn when it ends on a shown parameter of a node measured while zoomed out', async () => {
     const api: { addNode?: (node: WorkflowNode) => void; setEdges?: (edges: WorkflowEdge[]) => void } = {};
     function LinkEditor() {

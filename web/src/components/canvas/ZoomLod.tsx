@@ -25,9 +25,10 @@ export default function ZoomLod({ hostRef }: { hostRef: RefObject<HTMLElement | 
   const updateNodeInternals = useUpdateNodeInternals();
   const wasLow = useRef(false);
 
+  const level = low ? 'low' : 'high';
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (host) host.dataset.lod = low ? 'low' : 'high';
+    if (host) host.dataset.lod = level;
     setLowDetail(low);
     const back = wasLow.current && !low;
     wasLow.current = low;
@@ -37,7 +38,14 @@ export default function ZoomLod({ hostRef }: { hostRef: RefObject<HTMLElement | 
     // batch, so a link dropped on one of them lands where it is drawn.
     const frame = requestAnimationFrame(() => updateNodeInternals(store.getState().nodes.map(node => node.id)));
     return () => cancelAnimationFrame(frame);
-  }, [low, hostRef, setLowDetail, store, updateNodeInternals]);
+  }, [low, level, hostRef, setLowDetail, store, updateNodeInternals]);
+  // When the canvas mounts, the host it sits in gets its ref only after the
+  // layout effects of its children, this one included: the level is written
+  // again once the host is there.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (host && host.dataset.lod !== level) host.dataset.lod = level;
+  }, [level, hostRef]);
 
   useEffect(() => () => setLowDetail(false), [setLowDetail]);
   return null;

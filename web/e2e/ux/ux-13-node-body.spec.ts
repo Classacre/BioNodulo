@@ -283,6 +283,9 @@ test('below half zoom a large template is titled blocks, and its links do not mo
   await openWorkflow(editorHost, page, 'metagenomics_pipeline', catalog);
   const host = page.locator('.workflow-canvas-host');
   await page.keyboard.press('Shift+1');
+  // The level is on the canvas from the start, before any zoom crosses it.
+  await page.waitForTimeout(400);
+  await expect(host).toHaveAttribute('data-lod', (await zoomOf(page)) < 0.5 ? 'low' : 'high');
   await zoomTo(page, 0.55);
   await expect(host).toHaveAttribute('data-lod', 'high');
   // Link paths in flow coordinates, to the pixel: React Flow measures the
@@ -314,6 +317,46 @@ test('below half zoom a large template is titled blocks, and its links do not mo
   await zoomTo(page, 0.6);
   await expect(host).toHaveAttribute('data-lod', 'high');
   expect(await paths()).toEqual(before);
+  expect(errors.filter(line => line.includes('008'))).toEqual([]);
+});
+
+test('below half zoom a link let go of on a node added there is drawn, without error 008', async ({ editorHost, page }) => {
+  const errors = watchConsole(page);
+  const ids = await openWorkflow(editorHost, page, 'body');
+  const host = page.locator('.workflow-canvas-host');
+  // The level is on the canvas from the start: this workflow opens above half
+  // zoom, so no zoom has crossed it yet.
+  await page.waitForTimeout(400);
+  expect(await zoomOf(page)).toBeGreaterThanOrEqual(0.5);
+  await expect(host).toHaveAttribute('data-lod', 'high');
+  await page.keyboard.press('Shift+1');
+  await zoomTo(page, 0.3);
+  await expect(host).toHaveAttribute('data-lod', 'low');
+  // A node added while zoomed out is measured without the connection points
+  // of its parameters that have no link.
+  const graph = await page.locator('.react-flow__node').evaluateAll(els => {
+    const rects = els.map(el => el.getBoundingClientRect());
+    return { right: Math.max(...rects.map(r => r.right)), top: Math.min(...rects.map(r => r.top)) };
+  });
+  await page.mouse.dblclick(graph.right + 120, graph.top + 40);
+  await page.locator('.quick-add-input').fill('String Operations');
+  await page.keyboard.press('Enter');
+  const added = page.locator(`.react-flow__node[data-id^="string_operations"]:not([data-id="${ids.ops}"])`);
+  await expect(added).toHaveCount(1);
+  await expect(added.locator('[data-port="in:string"]')).toHaveCount(0);
+  const edges = await page.locator('.react-flow__edge').count();
+
+  // A String let go of on its body goes to its first free text input.
+  const from = (await node(page, ids.text).locator('.react-flow__handle.source[data-handleid="value"]').boundingBox())!;
+  const to = (await added.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(page.locator('.react-flow__edge')).toHaveCount(edges + 1);
+  await expect(added.locator('[data-port="in:string"]')).toHaveCount(1);
+  await zoomTo(page, 1);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(edges + 1);
   expect(errors.filter(line => line.includes('008'))).toEqual([]);
 });
 
