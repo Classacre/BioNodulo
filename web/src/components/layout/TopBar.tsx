@@ -11,6 +11,7 @@ import { useCommand } from '../../commands/useCommand';
 import { openPanel } from '../../features/layout/layoutActions';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
+import { assistantMarkAtom } from '../../features/layout/shellLayout';
 import { batchCountAtom } from '../../state/runAtoms';
 import { connectionStatusAtom, queuedRunCountAtom, type ConnectionStatus } from '../../state/runs';
 import type { QueueMode } from '../../types';
@@ -126,6 +127,35 @@ function RunsButton() {
   );
 }
 
+const AI_BUTTON_LABEL_KEYS = {
+  replying: 'topbar.aiAssistantReplying',
+  replied: 'topbar.aiAssistantReplied',
+} as const;
+
+/**
+ * Shows and hides the assistant. While the assistant is out of sight, a mark
+ * on the button says that its reply is on its way or has arrived.
+ */
+function AIButton() {
+  const { t } = useTranslation();
+  const command = useCommand('ai.open');
+  const open = useAtomValue(aiDrawerOpenAtom);
+  const mark = useAtomValue(assistantMarkAtom);
+  const label = withShortcut(t(mark ? AI_BUTTON_LABEL_KEYS[mark] : 'topbar.aiAssistant'), command.shortcut);
+  return (
+    <button
+      className="btn btn-ai btn-sm"
+      onClick={() => { void command.run(); }}
+      title={label}
+      aria-label={label}
+      aria-pressed={open}
+    >
+      <Icon name="wand" size={14} />
+      {mark && <span className="btn-ai-mark" data-mark={mark} aria-hidden="true" />}
+    </button>
+  );
+}
+
 export default function TopBar({
   validationValid, validationErrors,
   queueMode = 'manual', onQueueModeChange,
@@ -143,8 +173,6 @@ export default function TopBar({
   // being submitted, never for a view-only guest.
   const canRun = useCommand('workflow.run').enabled;
   const exportCommand = useCommand('workflow.export');
-  const aiCommand = useCommand('ai.open');
-  const aiOpen = useAtomValue(aiDrawerOpenAtom);
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
 
   const clampedCount = Math.max(1, Math.min(99, batchCount));
@@ -330,15 +358,7 @@ export default function TopBar({
         >
           <Icon name="import" size={14} />
         </button>
-        <button
-          className="btn btn-ai btn-sm"
-          onClick={() => { void aiCommand.run(); }}
-          title={withShortcut(t('topbar.aiAssistant'), aiCommand.shortcut)}
-          aria-label={withShortcut(t('topbar.aiAssistant'), aiCommand.shortcut)}
-          aria-pressed={aiOpen}
-        >
-          <Icon name="wand" size={14} />
-        </button>
+        <AIButton />
       </div>
     </header>
   );

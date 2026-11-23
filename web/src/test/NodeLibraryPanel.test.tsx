@@ -76,8 +76,8 @@ describe('NodeLibraryPanel i18n', () => {
       />,
     );
 
-    expect(screen.getByText('Biblioteca de nodos')).toBeInTheDocument();
-    expect(screen.getByTitle('Cerrar biblioteca de nodos')).toBeInTheDocument();
+    expect(screen.getByText('Nodos')).toBeInTheDocument();
+    expect(screen.getByTitle('Cerrar nodos')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Buscar nodos...')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Buscar nodos' })).toBeInTheDocument();
     expect(screen.getByText('2 nodos disponibles')).toBeInTheDocument();

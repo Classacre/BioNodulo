@@ -72,7 +72,7 @@ describe('EnvironmentPanel i18n', () => {
 
     await waitFor(() => expect(screen.getByText('rna env')).toBeInTheDocument());
 
-    expect(screen.getByText('Entornos')).toBeInTheDocument();
+    expect(screen.getByText('Entorno')).toBeInTheDocument();
     expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle('Mostrar paquetes'));
