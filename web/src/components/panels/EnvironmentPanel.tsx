@@ -185,7 +185,10 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
                     value={renameValue}
                     onChange={e => setRenameValue(e.target.value)}
                     onBlur={() => handleRename(env.id)}
-                    onKeyDown={e => { if (e.key === 'Enter') handleRename(env.id); if (e.key === 'Escape') { e.preventDefault(); refocusOriginRef.current = true; setRenamingId(null); } }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') { refocusOriginRef.current = true; handleRename(env.id); }
+                      if (e.key === 'Escape') { e.preventDefault(); refocusOriginRef.current = true; setRenamingId(null); }
+                    }}
                   />
                 ) : (
                   <>

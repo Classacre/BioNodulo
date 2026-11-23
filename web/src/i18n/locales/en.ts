@@ -1026,8 +1026,8 @@ const en = {
       showGridDescription: 'Draw the background grid on the canvas',
       showComments: 'Show Comments',
       showCommentsDescription: 'Show comment pins on nodes',
-      closeLibraryAfterAdd: 'Close node library after adding',
-      closeLibraryAfterAddDescription: 'Hide the node library once a node is added, freeing canvas space.',
+      closeLibraryAfterAdd: 'Close Nodes after adding',
+      closeLibraryAfterAddDescription: 'Hide the Nodes panel once a node is added, freeing canvas space.',
       debugOverlay: 'Debug Overlay',
       debugOverlayDescription: 'Show React Flow debug info (node ids, positions, viewport) on top of nodes',
       showControls: 'Show Controls',
@@ -1245,6 +1245,10 @@ const en = {
     actions: {
       cancelRunTitle: 'Cancel run?',
       cancelRunMessage: 'Cancel {{name}}?',
+      cancelRunsTitle: 'Cancel runs?',
+      cancelRunsMessage_one: 'Cancel {{count}} run of {{name}}?',
+      cancelRunsMessage_other: 'Cancel all {{count}} runs of {{name}}?',
+      cancelRunsConfirm: 'Cancel runs',
       clearQueueTitle: 'Clear queue?',
       clearQueueMessage: 'Remove all pending runs from the queue?',
       clearHistoryTitle: 'Clear history?',
@@ -1436,12 +1440,6 @@ const en = {
     picker: {
       emptyOption: '- pick a run -',
       optionLabel: '{{name}} - {{status}} - {{runId}}',
-    },
-    status: {
-      completed: 'completed',
-      error: 'error',
-      cancelled: 'cancelled',
-      running: 'running',
     },
     errors: {
       title: 'Errors',

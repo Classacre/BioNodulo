@@ -32,14 +32,17 @@ export function clearTemplateDeepLink(): void {
 
 export interface TemplateDeepLinkActions {
   listTemplates(): Promise<TemplateInfo[]>;
-  /** The gallery's load: resolves false when the user keeps the open workflow. */
+  /**
+   * Opens the template: into the open tab only when that tab is blank and
+   * untouched, else in a new tab. Resolves false when nothing was opened.
+   */
   loadTemplate(template: TemplateInfo): Promise<boolean>;
   notFound(id: string): void;
 }
 
 export type TemplateDeepLinkResult = 'loaded' | 'kept' | 'missing';
 
-/** Opens the template `id` names, the way a click on its card in the gallery does. */
+/** Opens the template `id` names, never over a workflow that is open. */
 export async function openTemplateDeepLink(id: string, actions: TemplateDeepLinkActions): Promise<TemplateDeepLinkResult> {
   const template = (await actions.listTemplates()).find(candidate => candidate.id === id);
   if (!template) {

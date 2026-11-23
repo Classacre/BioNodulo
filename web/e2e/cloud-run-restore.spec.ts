@@ -290,7 +290,7 @@ test('a cloud run that fails before its first node ends with one failure toast t
   await expect(page.locator('.bottom-console')).toBeVisible();
   await expect(page.locator('.main-canvas .island')).toContainText('Worker refused the release attestation');
   await expect(page.locator('.bottom-console .island')).toHaveCount(0);
-  await page.locator('.bottom-console').getByRole('button', { name: 'Expand All', exact: true }).click();
+  // The console opens on that run's lines: nothing has to be expanded first.
   await expect(page.locator('.bottom-console')).toContainText('Worker refused the release attestation');
   expect(submissions).toBe(1);
 });

@@ -315,9 +315,11 @@ test('the largest template opens on its overview note at 0.75', async ({ editorH
   await shoot(page, '5-largest-landed');
 });
 
-test('?template= opens that template in a new tab and leaves the address bar clean', async ({ editorHost, page }) => {
+test('?template= opens that template in the blank tab the editor started with and leaves the address bar clean', async ({ editorHost, page }) => {
   await editorHost.open('/?template=fastq_qc_pipeline');
   await expect(page.locator('.workflow-tabs .wf-tab.active')).toContainText('FASTQ QC');
+  // Nothing was there to keep, so no empty tab is left beside it.
+  await expect(page.locator('.workflow-tabs .wf-tab:not(.wf-tab-scroll)')).toHaveCount(1);
   await expect(nodes(page).first()).toBeVisible();
   await expect.poll(() => new URL(page.url()).search).toBe('');
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(0.75);

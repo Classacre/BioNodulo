@@ -83,8 +83,8 @@ describe('OutputDiffModal i18n', () => {
     expect(screen.getByRole('dialog', { name: 'Comparar ejecuciones' })).toBeInTheDocument();
     expect(screen.getByText(/Ejecución A \(cargando...\)/)).toBeInTheDocument();
     expect(screen.getByText(/Ejecución B \(cargando...\)/)).toBeInTheDocument();
-    expect(screen.getAllByRole('option', { name: /completada - left-run/ })).toHaveLength(2);
-    expect(screen.getAllByRole('option', { name: /error - right-ru/ })).toHaveLength(2);
+    expect(screen.getAllByRole('option', { name: /Terminada - left-run/ })).toHaveLength(2);
+    expect(screen.getAllByRole('option', { name: /Fallida - right-ru/ })).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: 'Cerrar' }).length).toBeGreaterThan(0);
 
     await act(async () => {
@@ -94,14 +94,16 @@ describe('OutputDiffModal i18n', () => {
     await waitFor(() => expect(screen.getByText('Sin título')).toBeInTheDocument());
 
     expect(screen.getByText('Variant workflow')).toBeInTheDocument();
-    expect(screen.getAllByText('completada').length).toBeGreaterThan(0);
+    // The run and node states read as in the Runs panel.
+    expect(screen.getAllByText('Terminada').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Fallida').length).toBeGreaterThan(0);
     expect(screen.getByText(/1 nodo - 1 artefacto/)).toBeInTheDocument();
     expect(screen.getByText(/1 nodo - 0 artefactos/)).toBeInTheDocument();
     expect(screen.getAllByText(/iniciada/).length).toBeGreaterThan(0);
     expect(screen.getByText(`1 nodo - 1 artefacto - iniciada ${new Date(leftRun.start_time!).toLocaleString('es')}`)).toBeInTheDocument();
     expect(screen.queryByText(`1 nodo - 1 artefacto - iniciada ${new Date(leftRun.start_time!).toLocaleString()}`)).not.toBeInTheDocument();
     expect(screen.getByText('Estado por nodo (1)')).toBeInTheDocument();
-    expect(screen.getAllByText((_, node) => node?.textContent === 'aligncompletadaerror').length).toBeGreaterThan(0);
+    expect(screen.getAllByText((_, node) => node?.textContent === 'alignTerminadoFallido').length).toBeGreaterThan(0);
     expect(screen.getByText('Artefactos (1)')).toBeInTheDocument();
     expect(screen.getByText('Errores')).toBeInTheDocument();
     expect(screen.getByText('mensaje')).toBeInTheDocument();

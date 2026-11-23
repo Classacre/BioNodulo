@@ -8,7 +8,7 @@ import EditorShell from './components/layout/EditorShell';
 import ErrorBoundary from './components/layout/ErrorBoundary';
 import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/WorkflowCanvas';
 
-import { useConfirmTemplateReplace } from './components/panels/templateReplace';
+import { templateLinkFillsOpenTab, useConfirmTemplateReplace } from './components/panels/templateReplace';
 import { cloudLogStorageKey } from './hooks/cloud/useCloudLogStorage';
 
 // Cloud editor live collaboration (Yjs over the Cloudflare Durable-Objects
@@ -55,6 +55,7 @@ import {
   createMoveRunHandler,
   createRetryRunHandler,
 } from './features/runs/runActions';
+import { showRunLog } from './features/runs/runDetail';
 import { submitWorkflowRun, type RunSubmissionHost } from './features/runs/runSubmission';
 import { useRunQueueBootstrap } from './features/runs/useRunQueueBootstrap';
 import { useCloudCredits } from './features/cloudRuns/useCloudCredits';
@@ -83,7 +84,7 @@ import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { setLogs } from './state/logs';
-import type { NodeNaming } from './utils/runDisplay';
+import { nodeNamingKey, nodeNamingsOf } from './utils/runDisplay';
 import { addRun, canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
 import { logTelemetry } from './state/telemetry';
@@ -630,8 +631,10 @@ export default function App() {
   const suppressLocalSeedForWorkflowRef = useRef<string | null>(null);
   const activeWorkflowRef = useRef(activeWorkflow);
   const updateWorkflowRef = useRef(updateWorkflowFromRoom);
+  const dirtyIdsRef = useRef(dirtyIds);
 
   useEffect(() => { activeWorkflowRef.current = activeWorkflow; }, [activeWorkflow]);
+  useEffect(() => { dirtyIdsRef.current = dirtyIds; }, [dirtyIds]);
   useEffect(() => { updateWorkflowRef.current = updateWorkflowFromRoom; }, [updateWorkflowFromRoom]);
 
   // A shared workflow that fills an empty tab is framed once its nodes are
@@ -1144,16 +1147,10 @@ export default function App() {
 
   // Node titles and types for the console and the Runs panel, from every node
   // of every open tab, so lines and runs of earlier runs still name the nodes
-  // whichever tab holds them.
-  const nodeNames = useMemo(() => {
-    const map = new Map<string, NodeNaming>();
-    for (const wf of workflows) {
-      for (const node of wf.nodes || []) {
-        if (node.id) map.set(node.id, { title: node.ui?.title?.trim() || undefined, type: node.type });
-      }
-    }
-    return map;
-  }, [workflows]);
+  // whichever tab holds them. The map is rebuilt only when a name changes, not
+  // on every edit, so the memoised run rows and log lines that read it stay.
+  const nodeNamesKey = useMemo(() => nodeNamingKey(workflows), [workflows]);
+  const nodeNames = useMemo(() => nodeNamingsOf(nodeNamesKey), [nodeNamesKey]);
 
   const [promptBeforeInstall] = useSetting('bionodulo.dependencies.promptBeforeInstall');
   const [snapToGrid] = useSetting('bionodulo.snapToGrid');
@@ -1396,19 +1393,27 @@ export default function App() {
     workflowRef: activeWorkflowRef,
   });
   // Resolves false when the user keeps the open workflow, so the gallery stays open.
-  const handleLoadTemplate = useCallback(async (template: TemplateInfo): Promise<boolean> => {
-    if (!await confirmTemplateReplace(template)) return false;
+  // From the gallery, a template replaces the open workflow in a shared session
+  // and in the hosted editor (after asking), and opens a new tab elsewhere. A
+  // link is followed without the person having chosen the open tab: it fills
+  // that tab only when the tab is blank and untouched, and otherwise opens a
+  // new tab (in the hosted editor a new cloud workflow), so it never overwrites
+  // anything and needs no question.
+  const handleLoadTemplate = useCallback(async (template: TemplateInfo, source: 'gallery' | 'link' = 'gallery'): Promise<boolean> => {
+    const intoOpenTab = source === 'link'
+      ? templateLinkFillsOpenTab(activeWorkflowRef.current, dirtyIdsRef.current.has(activeWorkflowRef.current.id))
+      : collabSessionActive || editorMode;
+    if (source === 'gallery' && !await confirmTemplateReplace(template)) return false;
     logTelemetry('template.load', { id: template.id, name: template.name, category: template.category });
     const wf = await fetchTemplateWorkflow(template);
     if (!wf || browserStorageScopeRef.current !== browserStorageOwnership) {
       return true;
     }
     let openedId = activeWorkflowId;
-    if (collabSessionActive || editorMode) {
+    if (intoOpenTab) {
       // Keep the SAME workflow id and replace its content. Collab needs this so
       // a shared room stays on one id; the cloud editor needs it so the template
-      // persists to the DB-backed workflow (a new client-id tab would 404 on
-      // autosave and be lost on reload).
+      // persists to the workflow row the tab already has.
       const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
       // Replace the tab's document instead of shallow-merging it. A template
       // without parameters must not inherit runtime parameters from the
@@ -1439,7 +1444,8 @@ export default function App() {
 
   // ?template=<id> opens that template the way the gallery would, once the
   // open tabs are restored.
-  useTemplateDeepLink(settingsReady && configResolved && (!editorMode || cloudRestored), handleLoadTemplate);
+  const handleLoadTemplateLink = useCallback((template: TemplateInfo) => handleLoadTemplate(template, 'link'), [handleLoadTemplate]);
+  useTemplateDeepLink(settingsReady && configResolved && (!editorMode || cloudRestored), handleLoadTemplateLink);
 
   // Getting started lists recent workflows: a template loads into a tab, a
   // shared workflow is joined when collaboration is on.
@@ -1742,7 +1748,7 @@ export default function App() {
         if (last) canvasRef.current?.focusNode(last);
         else setRunsDrawerOpen(true);
       },
-      showConsole,
+      showConsole: runId => (runId ? showRunLog(runId) : showConsole()),
     });
     return () => runFeedback.setHost(null);
   }, [objectInfo]);
