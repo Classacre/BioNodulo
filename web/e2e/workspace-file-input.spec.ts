@@ -24,7 +24,7 @@ test('workspace drops and clipboard uploads populate the executable Input File f
   });
 
   await editorHost.open();
-  await page.locator('nav.left-rail').getByRole('button', { name: /^Workspace/ }).click();
+  await page.locator('nav.left-rail').getByRole('button', { name: /^Files/ }).click();
   await page.getByText('fixtures', { exact: true }).dblclick();
   await page.getByText('counts.tsv', { exact: true }).dragTo(page.locator('.react-flow__pane'));
   await expect(page.locator('.react-flow__node')).toHaveCount(1);

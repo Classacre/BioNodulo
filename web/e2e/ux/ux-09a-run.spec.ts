@@ -139,7 +139,7 @@ async function expectTopBarInOneRow(page: Page) {
   const parts: Locator[] = [
     page.getByRole('button', { name: /^Runs/ }),
     page.locator('.run-split-button'),
-    page.getByRole('button', { name: /Open AI assistant/ }),
+    page.getByRole('button', { name: /^AI Assistant/ }),
   ];
   const boxes = await Promise.all(parts.map(async part => (await part.boundingBox())!));
   const middle = boxes[0].y + boxes[0].height / 2;

@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import type { Request } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 const checkpointManifest = {
   exists: true,
@@ -47,70 +48,43 @@ const workflowTriggers = {
   ],
 };
 
-test.beforeEach(async ({ context, page }) => {
-  await context.addInitScript(() => {
-    window.localStorage.setItem('bionodulo.language', 'en');
-    window.localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true,
-      'bionodulo.getting_started.show_on_startup': false,
-    }));
-  });
-
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const path = url.pathname;
-    let payload: unknown = {};
-
-    if (path.endsWith('/api/checkpoints/manifest')) {
-      payload = checkpointManifest;
-    } else if (path.endsWith('/api/pause_requests') && request.method() === 'GET') {
-      payload = pauseRequests;
-    } else if (path.endsWith('/api/workflow_triggers') && request.method() === 'GET') {
-      payload = workflowTriggers;
-    } else if (path.endsWith('/api/checkpoints/resolve')) {
-      payload = {
-        found: true,
-        manifest_path: checkpointManifest.manifest_path,
-        checkpoint: checkpointManifest.manifest.checkpoints['/workspace/checkpoints/after_qc.json'],
-      };
-    } else if (path.endsWith('/api/workflow_triggers/evaluate')) {
-      payload = {
-        trigger_dir: workflowTriggers.trigger_dir,
-        due_schedule_triggers: workflowTriggers.triggers,
-        due_schedule_count: 1,
-        due_file_watch_triggers: [],
-        due_file_watch_count: 0,
-        // Required: the validator calls requireArray on submitted_runs, so
-        // omitting it threw ApiValidationError, the evaluation state was never
-        // set, and the counts silently never rendered.
-        submitted_runs: [],
-        errors: [],
-        scheduler_runner_contract_supported: true,
-        file_watch_runner_contract_supported: true,
-        run_submission_supported: false,
-      };
-    } else if (path.endsWith('/api/pause_requests/resolve')) {
-      payload = {
-        pause_request: {
-          ...pauseRequests.pause_requests[0],
-          status: 'approved',
-          approved: true,
-        },
-      };
-    } else if (path.endsWith('/api/object_info') || path.endsWith('/api/settings')) {
-      payload = {};
-    }
-
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(payload),
-    });
+test.beforeEach(({ editorHost }) => {
+  editorHost.api({
+    '/object_info': {},
+    '/checkpoints/manifest': checkpointManifest,
+    '/pause_requests': (request: Request) => (request.method() === 'GET' ? pauseRequests : {}),
+    '/workflow_triggers': (request: Request) => (request.method() === 'GET' ? workflowTriggers : {}),
+    '/checkpoints/resolve': {
+      found: true,
+      manifest_path: checkpointManifest.manifest_path,
+      checkpoint: checkpointManifest.manifest.checkpoints['/workspace/checkpoints/after_qc.json'],
+    },
+    '/workflow_triggers/evaluate': {
+      trigger_dir: workflowTriggers.trigger_dir,
+      due_schedule_triggers: workflowTriggers.triggers,
+      due_schedule_count: 1,
+      due_file_watch_triggers: [],
+      due_file_watch_count: 0,
+      // Required: the validator calls requireArray on submitted_runs, so
+      // omitting it threw ApiValidationError, the evaluation state was never
+      // set, and the counts silently never rendered.
+      submitted_runs: [],
+      errors: [],
+      scheduler_runner_contract_supported: true,
+      file_watch_runner_contract_supported: true,
+      run_submission_supported: false,
+    },
+    '/pause_requests/resolve': {
+      pause_request: {
+        ...pauseRequests.pause_requests[0],
+        status: 'approved',
+        approved: true,
+      },
+    },
   });
 });
 
-test('runtime artifacts panel exposes checkpoints, pause requests, and workflow triggers', async ({ page }) => {
+test('runtime artifacts panel exposes checkpoints, pause requests, and workflow triggers', async ({ editorHost, page }) => {
   const resolvedPauseRequests: unknown[] = [];
   let checkpointResolveUrl = '';
   let triggerEvaluationRequested = false;
@@ -124,8 +98,10 @@ test('runtime artifacts panel exposes checkpoints, pause requests, and workflow 
     }
   });
 
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Runtime artifacts' }).click();
+  await editorHost.open();
+  // The panel is one of the rail's More menu.
+  await page.locator('nav.left-rail').getByRole('button', { name: 'More panels' }).click();
+  await page.getByRole('menu', { name: 'More panels' }).getByRole('menuitem', { name: 'Runtime artifacts' }).click();
 
   await expect(page.getByRole('heading', { name: 'Checkpoints' })).toBeVisible();
   await expect(page.getByText('1 checkpoint')).toBeVisible();
