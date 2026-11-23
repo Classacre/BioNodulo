@@ -12,6 +12,8 @@ import {
   cloudWorkflowRevision, createCloudWorkflow, getCloudWorkflow, listCloudWorkflows, rowToWorkflow,
   type CloudWriteContext, type WorkflowRow,
 } from '../../api/website';
+import type { CloudRunTarget } from '../../api/runs';
+import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
@@ -20,11 +22,13 @@ import { toast } from '../../state/notifications';
 import { readOpenWorkflowRecord, readOpenWorkflows, writeOpenWorkflows } from '../../state/openWorkflows';
 import type { Workflow } from '../../types';
 import {
-  CloudSaveQueue, cloudDraftsKey, cloudScopeId, readCloudDrafts, writeCloudDrafts,
+  clearCloudDrafts, CloudSaveQueue, cloudDraftsKey, cloudScopeId, readCloudDrafts, SIGNED_OUT_SCOPE, writeCloudDrafts,
   type CloudSaveHost, type CloudSaveStates, type ParkedQueue,
 } from './cloudSaveQueue';
 import { workflowDocuments } from './documents';
-import { createRequestId, emptyWorkflow, isSubstantiveDraft, normalizeWorkflow, type OpenWorkflow } from './openWorkflow';
+import {
+  createRequestId, emptyWorkflow, isSubstantiveDraft, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
+} from './openWorkflow';
 import { useMcpRevisionPoller } from './useMcpRevisionPoller';
 
 /** The tab state the cloud session reads and rewrites. */
@@ -51,6 +55,7 @@ interface ParkedSession {
 }
 
 const NO_SAVE_STATES: CloudSaveStates = {};
+const SIGNED_OUT_DRAFTS_KEY = cloudDraftsKey(SIGNED_OUT_SCOPE);
 
 export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerChange }: {
   editorMode: boolean;
@@ -73,6 +78,14 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   );
   const cloudScopeRef = useRef(cloudScope);
   cloudScopeRef.current = cloudScope;
+  // The tab in which a share-link guest follows a room holds the inviting
+  // team's workflow, which that team's editors save: it is not work of this
+  // visitor that would be lost.
+  const inviteSession = useAtomValue(cloudInviteSessionAtom);
+  const guestRoomId = inviteSession && !inviteSession.member ? inviteSession.workflowId : null;
+  /** A tab holding work that cannot be saved anywhere while no account is known. */
+  const isSignedOutWork = useCallback((wf: OpenWorkflow) => isSubstantiveDraft(wf) && !isLocalHistory(wf)
+    && wf.id !== guestRoomId, [isLocalHistory, guestRoomId]);
 
   const mounted = useRef(true);
   useLayoutEffect(() => {
@@ -91,6 +104,12 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   const openTabsRecord = useRef<string | null>(null);
   const parkedSessions = useRef(new Map<string, ParkedSession>());
   const hiddenWorkflow = useRef(emptyWorkflow());
+  // Whether the work stored while no account was known has been opened in this stretch without one.
+  const signedOutDraftsOpened = useRef(false);
+  // Per conflicted tab, the creation key of its copy and the content it is for,
+  // so asking again for the same copy resolves to the row already created.
+  const copyRequests = useRef(new Map<string, { key: string; requestId: string }>());
+  const copying = useRef(new Set<string>());
 
   const [host] = useState<CloudSaveHost>(() => ({
     documents: workflowDocuments,
@@ -149,13 +168,28 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       });
     }
     const returning = scope ? parkedSessions.current.get(scope) : undefined;
-    // Only newly imported/edited pre-identity drafts may follow initial account
-    // discovery. Unchanged desktop history is never assigned a cloud owner.
-    const bootstrapDrafts = !previousScope && scope ? drafts : [];
-    if (bootstrapDrafts.length) writeCloudDrafts(cloudDraftsKey(scope), bootstrapDrafts);
-    const recovered = returning?.workflows ?? (bootstrapDrafts.length ? bootstrapDrafts : [emptyWorkflow()]);
+    // What was made while no account was known follows the account that signs
+    // in: the drafts open now, and those an earlier page stored. Unchanged
+    // desktop history is never assigned a cloud owner.
+    let arriving: OpenWorkflow[] = [];
+    if (!previousScope && scope) {
+      const open = new Set(drafts.map(wf => wf.id));
+      arriving = [...drafts, ...readCloudDrafts(SIGNED_OUT_DRAFTS_KEY).filter(wf => !open.has(wf.id))];
+    }
+    if (arriving.length) {
+      // Next to the drafts this account already has stored, never in their place.
+      const arrivingIds = new Set(arriving.map(wf => wf.id));
+      const stored = readCloudDrafts(cloudDraftsKey(scope)).filter(wf => !arrivingIds.has(wf.id));
+      if (writeCloudDrafts(cloudDraftsKey(scope), [...stored, ...arriving])) clearCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
+    }
+    const returningIds = new Set(returning?.workflows.map(wf => wf.id));
+    const recovered = returning ? [...returning.workflows, ...arriving.filter(wf => !returningIds.has(wf.id))]
+      : arriving.length ? arriving : [emptyWorkflow()];
+    signedOutDraftsOpened.current = false;
     const next = new CloudSaveQueue(scope, writeContext, host);
-    next.restore(returning?.queue, recovered);
+    // What a returning session left unsaved waits for a retry; what arrives
+    // with it gets its row like any new draft.
+    next.restore(returning?.queue, returning?.workflows ?? recovered);
     loadStarted.current = Boolean(returning?.restored);
     tabRecordReady.current = Boolean(returning?.tabRecordReady);
     setQueue(next);
@@ -310,6 +344,30 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     writeCloudDrafts(queue.draftKey, workflows.filter(wf => !queue.isServerBacked(wf.id) && isSubstantiveDraft(wf)));
   }, [workflows, editorMode, restored, scopeChanging, queue]);
 
+  // Without a known account nothing can be saved to the cloud. What is made
+  // then is kept in this browser under a scope of its own, opened again after
+  // a reload, and follows the account that signs in.
+  useEffect(() => {
+    if (!editorMode || scope || scopeChanging) return;
+    if (!signedOutDraftsOpened.current) {
+      signedOutDraftsOpened.current = true;
+      const open = new Set(workflows.map(wf => wf.id));
+      const stored = readCloudDrafts(SIGNED_OUT_DRAFTS_KEY).filter(wf => !open.has(wf.id));
+      if (stored.length) {
+        setWorkflows(prev => (prev.length === 1 && !isSubstantiveDraft(prev[0]) ? stored : [...prev, ...stored]));
+        return;
+      }
+    }
+    // A stored draft that is in no tab, and that the visitor did not close,
+    // lost its tab to something else (a room followed through a share link
+    // takes the open tab): it stays stored.
+    const open = new Set(workflows.map(wf => wf.id));
+    const stored = readCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
+    const drafts = [...stored.filter(wf => !open.has(wf.id) && !queue.wasClosed(wf.id)), ...workflows.filter(isSignedOutWork)];
+    if (drafts.length) writeCloudDrafts(SIGNED_OUT_DRAFTS_KEY, drafts);
+    else if (stored.length) clearCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
+  }, [workflows, editorMode, scope, scopeChanging, queue, isSignedOutWork, setWorkflows]);
+
   useEffect(() => {
     if (editorMode && !scopeChanging) queue.sync(workflows, restored);
   }, [workflows, editorMode, scopeChanging, restored, saveStates, queue]);
@@ -386,45 +444,92 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     setWorkflows(previous => previous.map(wf => wf.id === remote.id ? remote : wf));
   }, [queue, setWorkflows]);
 
-  /** Gives up this tab's unsaved changes for the newer revision someone else saved. */
-  const loadLatest = useCallback(async (id: string) => {
-    if (!queue.alive()) return;
+  /**
+   * Replaces what the tab holds with the newer revision someone else saved.
+   * The replaced graph is one Undo away. Resolves to whether it was loaded.
+   */
+  const loadLatest = useCallback(async (id: string): Promise<boolean> => {
+    if (!queue.alive()) return false;
     const runtime = getMcpRuntime();
     try {
       let row: Workflow;
       if (runtime) {
         const teamId = runtime.teamId;
         const hostRow = await runtime.host.tool<WorkflowRow>('get_workflow', { workflow_id: id, team_id: teamId });
-        if (!queue.alive() || runtime.teamId !== teamId) return;
+        if (!queue.alive() || runtime.teamId !== teamId) return false;
         if (!hostRow.updatedAt || hostRow.id !== id) throw new Error('Invalid cloud workflow revision');
         runtime.acceptRevision(id, hostRow.updatedAt);
         row = rowToWorkflow(hostRow);
       } else {
         row = await getCloudWorkflow(id);
       }
-      if (queue.alive()) adopt(normalizeWorkflow(row), cloudWorkflowRevision(row));
+      if (!queue.alive()) return false;
+      adopt(normalizeWorkflow(row), cloudWorkflowRevision(row));
+      return true;
     } catch (error) {
       logError('cloud.workflows.reload', error);
       toast.error(i18n.t('cloudSave.loadLatestFailedTitle'), {
         message: error instanceof Error ? error.message : i18n.t('cloudSave.loadLatestFailedMessage'),
       });
+      return false;
     }
   }, [queue, adopt]);
+
+  /**
+   * The way out of a conflict that keeps this tab's content: it becomes a new
+   * cloud workflow, opened in a tab of its own as saved, and the tab it came
+   * from then takes the newer revision of its row.
+   */
+  const saveAsCopy = useCallback(async (id: string) => {
+    const context = queue.writeContext;
+    const wf = current.current.find(item => item.id === id);
+    // A second press while the copy is being made must not open it twice.
+    if (!queue.alive() || !context || !wf || copying.current.has(id)) return;
+    const key = workflowSaveKey(wf);
+    const pending = copyRequests.current.get(id);
+    const requestId = pending?.key === key ? pending.requestId : createRequestId();
+    copyRequests.current.set(id, { key, requestId });
+    const name = i18n.t('cloudSave.copyName', { name: wf.name || i18n.t('common.untitled') });
+    copying.current.add(id);
+    try {
+      const copy = await createCloudWorkflow(name, { clientRequestId: requestId, workflow: { ...wf, name }, ...context });
+      if (!queue.alive()) return;
+      if (!copy.id) throw new Error('Cloud workflow has no ID');
+      if (!current.current.some(item => item.id === copy.id)) addCloudWorkflow(copy);
+      if (await loadLatest(id)) copyRequests.current.delete(id);
+    } catch (error) {
+      if (!queue.alive()) return;
+      logError('cloud.workflows.copy', error);
+      toast.error(i18n.t('cloudSave.copyFailedTitle'), { message: i18n.t('cloudSave.copyFailedMessage') });
+    } finally {
+      copying.current.delete(id);
+    }
+  }, [queue, current, addCloudWorkflow, loadLatest]);
 
   /** Saves a tab now and resolves once its row holds it; rejects when the save failed. */
   const saveNow = useCallback(async (wf: OpenWorkflow) => {
     await queue.saveNow(wf);
   }, [queue]);
 
-  /** Stores the definition a cloud run is about to use and resolves to its row. */
-  const persistForRun = useCallback(async (wf: Workflow): Promise<string> => {
+  /**
+   * Makes sure the row holds the definition a cloud run is about to use, and
+   * resolves to the row and the revision it holds it at. A row that already
+   * holds it is not written again.
+   */
+  const persistForRun = useCallback(async (wf: Workflow): Promise<CloudRunTarget> => {
     const context = queue.writeContext;
     if (!context) throw new Error('Cloud write identity unavailable');
     const id = wf.id || (await createCloudWorkflow(wf.name || i18n.t('common.untitled'), context)).id as string;
-    if (!queue.alive()) return id;
+    if (!queue.alive()) return { id };
     await queue.saveNow({ ...wf, id });
-    return id;
+    return { id, revision: queue.revision(id) };
   }, [queue]);
+
+  /** A run was refused for its revision: the row's revision now, if it still holds this definition. */
+  const revisionForRun = useCallback((wf: Workflow, id: string) => queue.revisionForRun({ ...wf, id }), [queue]);
+
+  /** Names the tab that is in a live room with someone else in it, or none. */
+  const setShared = useCallback((id: string | null) => queue.setShared(id), [queue]);
 
   useMcpRevisionPoller({
     activeId: workflows[activeIndex]?.id, enabled: restored && !scopeChanging, queue, current, adopt,
@@ -433,9 +538,12 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   const masked = editorMode && scopeChanging;
   return {
     queue, scopeChanging, masked, hiddenWorkflow: hiddenWorkflow.current,
+    // Set while this is a cloud editor without a known account: tells which tabs hold work that nothing saves.
+    signedOutWork: editorMode && !scope && !scopeChanging ? isSignedOutWork : null,
     saveStates: masked ? NO_SAVE_STATES : saveStates,
     restored: !scopeChanging && restored,
     loadError: !scopeChanging && loadError,
-    retryCloudSave, addCloudWorkflow, openCloudWorkflow, newCloudWorkflow, loadLatest, saveNow, persistForRun,
+    retryCloudSave, addCloudWorkflow, openCloudWorkflow, newCloudWorkflow, loadLatest, saveAsCopy, saveNow,
+    persistForRun, revisionForRun, setShared,
   };
 }

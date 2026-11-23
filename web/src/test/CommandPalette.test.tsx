@@ -170,7 +170,7 @@ describe('CommandPalette', () => {
     it.each([
       ['minimap', 'Toggle minimap'],
       ['grid', 'Toggle snap-to-grid'],
-      ['ai', 'Open AI workflow builder'],
+      ['ai', 'Toggle AI assistant'],
       ['tab', 'New workflow tab'],
       ['select', 'Run selected nodes'],
       ['workflow', 'Run workflow'],
@@ -208,6 +208,28 @@ describe('CommandPalette', () => {
     const names = optionNames();
     expect(names.length).toBeGreaterThanOrEqual(listPalettes().length);
     expect(names.filter(name => /^Use .+ palette$/.test(name))).toHaveLength(listPalettes().length);
+  });
+
+  it('finds a panel by the name it had before', async () => {
+    await setLanguage('en');
+    open();
+    for (const [old, title] of [['node library', 'Open nodes'], ['environments', 'Open environment'], ['workspace', 'Open files']]) {
+      search(old);
+      expect(optionNames()).toContain(title);
+    }
+  });
+
+  it('finds a panel by the Spanish name it had before', async () => {
+    await setLanguage('es');
+    try {
+      open();
+      for (const [old, title] of [['biblioteca de nodos', 'Abrir nodos'], ['entornos', 'Abrir entorno'], ['artefactos runtime', 'Abrir artefactos de ejecución']]) {
+        search(old);
+        expect(optionNames()).toContain(title);
+      }
+    } finally {
+      await setLanguage('en');
+    }
   });
 
   it('gives a row a title line and a description line, and says when nothing matches', () => {
@@ -362,7 +384,7 @@ describe('CommandPalette', () => {
     open();
     const hostOnly = [
       'Run selected nodes',
-      'Open environments',
+      'Open environment',
       'Open runtime artifacts',
       'Toggle execution cache',
       'Clear execution cache',

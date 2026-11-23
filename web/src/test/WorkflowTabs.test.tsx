@@ -51,4 +51,40 @@ describe('WorkflowTabs i18n', () => {
     expect(screen.getByText('Cerrar pestañas a la derecha')).toBeInTheDocument();
     expect(screen.getByText('Cerrar otras pestañas')).toBeInTheDocument();
   });
+
+  it('keeps the scroll buttons and "+" beside the scrolling strip, so they never cover a tab', async () => {
+    const { default: WorkflowTabs } = await import('../components/layout/WorkflowTabs');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    // jsdom lays nothing out: the strip is told it has more tabs than it shows.
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(2000);
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+    try {
+      const { container } = render(
+        <WorkflowTabs
+          tabs={Array.from({ length: 12 }, (_, index) => ({ id: `wf-${index}`, name: `Workflow ${index}`, dirty: false }))}
+          active={0}
+          onChange={() => undefined}
+          onClose={() => undefined}
+          onCloseMany={() => undefined}
+          onAdd={() => undefined}
+        />,
+      );
+      const bar = container.querySelector('.workflow-tabs')!;
+      const strip = bar.querySelector('.workflow-tabs-strip')!;
+      // Only the tabs scroll.
+      expect(strip.querySelectorAll('.wf-tab')).toHaveLength(12);
+      expect(strip.querySelector('.wf-tab-scroll, .wf-tab-add')).toBeNull();
+      const scrollRight = screen.getByRole('button', { name: 'Scroll tabs right' });
+      const add = screen.getByRole('button', { name: 'New workflow tab' });
+      expect(scrollRight.parentElement).toBe(bar);
+      expect(add.parentElement).toBe(bar);
+      // In reading order: the strip, the scroll button, then "+".
+      expect([...bar.children].filter(child => child === strip || child === scrollRight || child === add)).toEqual([strip, scrollRight, add]);
+      expect(scrollRight).not.toHaveAttribute('style');
+    } finally {
+      scrollWidth.mockRestore();
+      clientWidth.mockRestore();
+    }
+  });
 });

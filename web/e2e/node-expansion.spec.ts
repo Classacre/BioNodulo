@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { paramLabel } from '../src/utils/paramLabels';
 import { catalog as info, expect, test } from './fixtures';
 import { libraryResult } from './libraryResult';
 
@@ -50,8 +51,11 @@ for (const family of families) {
         await expect(dialog.locator('.bio-props-meta')).toContainText(info[id].category);
         await expect(dialog.locator('.bio-props-desc').first()).toHaveText(info[id].description);
         await expect(dialog).not.toContainText('[object Object]');
-        for (const key of Object.keys(info[id].input?.required || {})) {
-          await expect(dialog).toContainText(key);
+        // A parameter is listed by its label, a port by its name.
+        for (const [key, spec] of Object.entries(info[id].input?.required || {})) {
+          const options = Array.isArray(spec) ? spec[1] as { label?: string } | undefined : undefined;
+          const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          await expect(dialog).toContainText(new RegExp(`${escape(key)}|${escape(paramLabel(key, options))}`));
         }
         if (id === ids[0] || id === 'emboss_water' || id === 'seqkit_pair') {
           await page.screenshot({ path: `test-results/expanded-node-${id}.png`, animations: 'disabled' });

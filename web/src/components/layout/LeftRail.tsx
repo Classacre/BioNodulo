@@ -1,16 +1,17 @@
-import { Fragment, useRef, useState, type ReactNode } from 'react';
+import '../../styles/ux/shell.css';
+import { Fragment, type ReactNode } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Tooltip } from '../ui';
 import HelpMenu from './HelpMenu';
-import { Menu } from '../ui/Menu';
+import RailMore from './RailMore';
 import { useCommandContext } from '../../commands/context';
 import { isCommandVisible, useCommands } from '../../commands/registry';
 import { useCommand } from '../../commands/useCommand';
 import { useConsole } from '../../features/layout/layoutActions';
-import { PANELS, railOrder, type PanelDescriptor, type PanelGroup } from '../../features/panels/panelRegistry';
-import { railTabAtom } from '../../state/layoutAtoms';
+import { PANELS, railOrder, type PanelDescriptor } from '../../features/panels/panelRegistry';
+import { openPanelsAtom, railPinnedAtom } from '../../state/layoutAtoms';
 
 interface RailButtonProps {
   /** The command the button runs; a command hidden in this editor renders no button. */
@@ -18,45 +19,37 @@ interface RailButtonProps {
   active: boolean;
   icon: string;
   label: string;
+  /** Writes the name under the icon. */
+  showLabel?: boolean;
+  /** The panel the button opens: where focus returns when that panel closes. */
+  panelId?: string;
   badge?: ReactNode;
 }
 
-function RailButton({ commandId, active, icon, label, badge }: RailButtonProps) {
+function RailButton({ commandId, active, icon, label, showLabel = false, panelId, badge }: RailButtonProps) {
   const command = useCommand(commandId);
   if (!command.visible) return null;
   const { shortcut } = command;
-  const titleText = shortcut ? `${label} (${shortcut})` : label;
   return (
     <Tooltip
       placement="right"
       content={
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <span className="rail-tooltip">
           <span>{label}</span>
-          {shortcut && (
-            <kbd
-              style={{
-                fontFamily: 'JetBrains Mono, ui-monospace, monospace',
-                fontSize: 10,
-                padding: '1px 5px',
-                borderRadius: 3,
-                background: 'rgba(148,163,184,0.18)',
-                border: '1px solid rgba(148,163,184,0.35)',
-              }}
-            >
-              {shortcut}
-            </kbd>
-          )}
+          {shortcut && <kbd>{shortcut}</kbd>}
         </span>
       }
     >
       <button
-        className={`rail-btn ${active ? 'active' : ''}`}
+        className={`rail-btn ${showLabel ? 'has-label' : ''} ${active ? 'active' : ''}`}
         onClick={() => { void command.run(); }}
-        title={titleText}
-        aria-label={titleText}
+        aria-label={shortcut ? `${label} (${shortcut})` : label}
+        aria-pressed={active}
+        data-rail-panel={panelId}
         type="button"
       >
         <Icon name={icon} size={18} />
+        {showLabel && <span className="rail-btn-label" aria-hidden="true">{label}</span>}
         {badge}
       </button>
     </Tooltip>
@@ -70,7 +63,7 @@ function RailBadge({ useBadge }: { useBadge: () => number | string | null }) {
   return <span className="rail-badge" aria-hidden="true">{value}</span>;
 }
 
-function PanelButton({ panel, active }: { panel: PanelDescriptor; active: boolean }) {
+function PanelButton({ panel, active, showLabel }: { panel: PanelDescriptor; active: boolean; showLabel?: boolean }) {
   const { t } = useTranslation();
   return (
     <RailButton
@@ -78,89 +71,67 @@ function PanelButton({ panel, active }: { panel: PanelDescriptor; active: boolea
       active={active}
       icon={panel.icon}
       label={t(panel.titleKey)}
+      showLabel={showLabel}
+      panelId={panel.id}
       badge={panel.useBadge && <RailBadge useBadge={panel.useBadge} />}
     />
-  );
-}
-
-function MoreButton({ panels, active }: { panels: PanelDescriptor[]; active: boolean }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLButtonElement | null>(null);
-  const label = t('panels.morePanels');
-  return (
-    <>
-      <button
-        ref={anchor}
-        className={`rail-btn ${active ? 'active' : ''}`}
-        onClick={() => setOpen(current => !current)}
-        title={label}
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        type="button"
-      >
-        <Icon name="menu" size={18} />
-      </button>
-      {open && (
-        <Menu
-          items={panels.map(panel => ({ key: panel.id, commandId: panel.commandId, icon: panel.icon }))}
-          anchorRef={anchor}
-          label={label}
-          onClose={() => setOpen(false)}
-        />
-      )}
-    </>
   );
 }
 
 const Separator = () => <div className="rail-sep" />;
 
 /**
- * The rail: a button per panel the editor offers, grouped as the panel table
- * says, with Help and the console between the workspace panels and the
- * account panels. Panels marked 'more' share one menu at the end.
+ * The rail. At the top the panels a workflow is built with, named under their
+ * icons, then the panels of the More menu that are open or kept in the rail,
+ * and More itself (a lone panel of More is a button instead). At the bottom
+ * Help, the console and the account panels.
  */
 export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
   const { t } = useTranslation();
-  const railTab = useAtomValue(railTabAtom);
+  const openPanels = useAtomValue(openPanelsAtom);
+  const pinned = useAtomValue(railPinnedAtom);
   const { open: consoleOpen } = useConsole();
   const ctx = useCommandContext();
   const commands = useCommands();
 
   // A panel whose command is hidden here (host-only in the cloud editor,
-  // compute while signed out) has no button, and its group may be empty.
+  // compute while signed out) has no button and no row in More.
   const offered = railOrder(panels).filter(panel => {
     const command = commands.find(candidate => candidate.id === panel.commandId);
     return command !== undefined && isCommandVisible(command, ctx);
   });
-  const onRail = offered.filter(panel => panel.rail !== 'more');
-  const inMenu = offered.filter(panel => panel.rail === 'more');
-  const group = (name: PanelGroup) => onRail
-    .filter(panel => panel.group === name)
-    .map(panel => <PanelButton key={panel.id} panel={panel} active={railTab === panel.id} />);
+  const primary = offered.filter(panel => panel.rail !== 'more');
+  const more = offered.filter(panel => panel.rail === 'more');
+  const button = (panel: PanelDescriptor, showLabel = false) => (
+    <PanelButton key={panel.id} panel={panel} active={openPanels.includes(panel.id)} showLabel={showLabel} />
+  );
 
-  const sections: [string, ReactNode[]][] = ([
-    ['workspace', group('workspace')],
-    ['host', group('host')],
-    ['tools', [
-      <HelpMenu key="help" />,
-      <RailButton key="console" commandId="rail.console" active={consoleOpen} icon="console" label={t('panels.console')} />,
-    ]],
-    ['account', group('account')],
-    ['more', inMenu.length > 0
-      ? [<MoreButton key="more" panels={inMenu} active={inMenu.some(panel => panel.id === railTab)} />]
-      : []],
+  // A More menu with one row would be a step for nothing: that panel gets its
+  // button instead. What is kept in the rail stays stored for when More has
+  // several rows again.
+  const moreButtons = more.length === 1
+    ? [button(more[0])]
+    : [
+        ...more.filter(panel => pinned.includes(panel.id) || openPanels.includes(panel.id)).map(panel => button(panel)),
+        ...(more.length > 0 ? [<RailMore key="more" panels={more} />] : []),
+      ];
+  const top = ([
+    ['work', primary.filter(panel => panel.group !== 'account').map(panel => button(panel, true))],
+    ['more', moreButtons],
   ] satisfies [string, ReactNode[]][]).filter(([, buttons]) => buttons.length > 0);
 
   return (
     <nav className="left-rail">
-      {sections.map(([name, buttons], index) => (
+      {top.map(([name, buttons], index) => (
         <Fragment key={name}>
           {index > 0 && <Separator />}
           {buttons}
         </Fragment>
       ))}
+      <div className="rail-spacer" />
+      <HelpMenu />
+      <RailButton commandId="rail.console" active={consoleOpen} icon="console" label={t('panels.console')} />
+      {primary.filter(panel => panel.group === 'account').map(panel => button(panel))}
     </nav>
   );
 }

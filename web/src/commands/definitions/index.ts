@@ -11,6 +11,7 @@ import { ADD_NODE_PROVIDER, RECENT_WORKFLOWS_PROVIDER } from './providers';
 import { QUICK_ADD_COMMANDS } from './quickAdd';
 import { RUN_COMMANDS, RUN_SUPPORT_COMMANDS } from './run';
 import { RUN_CONTROL_COMMANDS } from './runControl';
+import { RUNS_COMMANDS } from './runs';
 import { SELECTION_COMMANDS } from './selection';
 import { TOOL_COMMANDS } from './tools';
 import { VIEW_COMMANDS } from './view';
@@ -25,6 +26,7 @@ export const APP_COMMANDS: readonly Command[] = [
   ...RUN_CONTROL_COMMANDS,
   ...WORKFLOW_COMMANDS,
   ...RUN_SUPPORT_COMMANDS,
+  ...RUNS_COMMANDS,
   ...EDIT_COMMANDS,
   ...SELECTION_COMMANDS,
   ...QUICK_ADD_COMMANDS,

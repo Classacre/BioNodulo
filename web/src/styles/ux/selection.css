@@ -75,6 +75,11 @@
   line-height: 20px;
   outline: none;
 }
+/* A light node colour has a dark title (BioNode), so its field is a light wash. */
+.bio-node-header[data-text="dark"] .bio-title-input {
+  border-color: rgba(2, 6, 23, 0.55);
+  background: rgba(255, 255, 255, 0.6);
+}
 .bio-group-node .bio-title-input {
   position: absolute;
   top: 4px;

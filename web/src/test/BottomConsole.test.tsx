@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry, RunRecord } from '../types';
 
 const apiMocks = vi.hoisted(() => ({
+  apiGet: vi.fn(),
   apiGetText: vi.fn(),
 }));
 
@@ -41,6 +42,8 @@ async function consoleStore(runs: RunRecord[] = [], logs: LogEntry[] = []) {
 
 describe('BottomConsole i18n', () => {
   beforeEach(() => {
+    apiMocks.apiGet.mockReset();
+    apiMocks.apiGet.mockResolvedValue({});
     apiMocks.apiGetText.mockReset();
     loggingMock.logError.mockReset();
   });
@@ -106,57 +109,29 @@ describe('BottomConsole i18n', () => {
     expect(screen.getByRole('region')).toHaveStyle({ height });
   });
 
-  it('writes its measured height to the shell and reports only when the canvas controls stop or start fitting', async () => {
+  it('is resized by dragging its top edge, closes from its button, and sets nothing on the shell around it', async () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const { default: BottomConsole } = await import('../components/layout/BottomConsole');
     localStorage.setItem('bionodulo.console.height', '430');
-    let cap = 644; let visible = true;
-    let notify: () => void = () => undefined;
-    const disconnect = vi.fn();
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(callback: () => void) { notify = callback; }
-      observe() {} disconnect = disconnect;
-    });
-    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return { x: 0, y: 0, top: 0, left: 0, right: 240, bottom: 0, width: 240,
-        height: visible ? Math.min(parseFloat(this.style.height) || 0, cap) : 0,
-        toJSON: () => ({}) };
-    });
-    const onFits = vi.fn(); const onClose = vi.fn();
-    const shell = (canvasHeight: number) => (
+    const onClose = vi.fn();
+    render(
       <Provider>
         <div className="app-shell" data-testid="shell">
-          <BottomConsole canvasHeight={canvasHeight} onClose={onClose} onChromeFitsChange={onFits} />
+          <BottomConsole onClose={onClose} />
         </div>
-      </Provider>
+      </Provider>,
     );
-    const view = render(shell(644));
-    const consoleHeight = () => screen.getByTestId('shell').style.getPropertyValue('--console-height');
     const handle = screen.getByRole('separator');
-    expect(consoleHeight()).toBe('430px');
-    expect(onFits.mock.calls).toEqual([[true]]);
+    expect(screen.getByRole('region', { name: 'Console' })).toHaveStyle({ height: '430px' });
 
     fireEvent.pointerDown(handle, { clientY: 400, pointerId: 1, button: 0 });
     fireEvent.pointerMove(handle, { clientY: 320, pointerId: 1 }); fireEvent.pointerUp(handle, { pointerId: 1 });
-    notify();
     expect(screen.getByRole('region', { name: 'Console' })).toHaveStyle({ height: '510px' });
-    expect(consoleHeight()).toBe('510px');
-    expect(onFits.mock.calls).toEqual([[true], [false]]);
-
-    // The canvas shrinks: CSS caps the console at the canvas height.
-    cap = 360; view.rerender(shell(360)); notify();
-    expect(consoleHeight()).toBe('360px');
-    expect(onFits).toHaveBeenCalledTimes(2);
-    visible = false; notify();
-    expect(consoleHeight()).toBe('0px');
-    expect(onFits).toHaveBeenLastCalledWith(true);
-    visible = true; notify();
-    expect(onFits).toHaveBeenLastCalledWith(false);
+    expect(localStorage.getItem('bionodulo.console.height')).toBe('510');
+    // The console is a row of the shell's grid: the canvas above it needs no measurement from it.
+    expect(screen.getByTestId('shell').getAttribute('style')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Close console' })); expect(onClose).toHaveBeenCalledOnce();
-    view.unmount(); expect(disconnect).toHaveBeenCalledOnce();
-    expect(onFits).toHaveBeenLastCalledWith(true);
-    rect.mockRestore();
   });
 
   it('renders console tabs and empty states from the active locale', async () => {
@@ -176,13 +151,14 @@ describe('BottomConsole i18n', () => {
     expect(screen.getByRole('button', { name: 'Registros' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cola (0)' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Historial (0)' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Previsualizaciones' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Salidas' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Previsualizaciones' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Informe' })).toBeInTheDocument();
     expect(screen.getByTitle('Cerrar consola')).toBeInTheDocument();
     expect(screen.getByText('Todavía no hay registros. Ejecuta un flujo de trabajo para verlos.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Previsualizaciones' }));
-    expect(screen.getByText('Todavía no hay previsualizaciones. Ejecuta un flujo de trabajo que genere gráficos o informes HTML.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Salidas' }));
+    expect(screen.getByText('Todavía no hay salidas que mostrar. Ejecuta un flujo de trabajo que genere gráficos o informes HTML.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Informe' }));
     expect(screen.getByText('Los informes de procedencia estarán disponibles cuando una ejecución termine o falle.')).toBeInTheDocument();
@@ -246,7 +222,7 @@ describe('BottomConsole i18n', () => {
       </Provider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Previsualizaciones/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Salidas/ }));
 
     expect(screen.getByRole('img', { name: 'Previsualización plot_node' })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Preview plot_node' })).not.toBeInTheDocument();
@@ -273,11 +249,9 @@ describe('BottomConsole i18n', () => {
       </Provider>,
     );
 
-    expect(screen.getByText('Desconocido')).toBeInTheDocument();
+    // The only run group is the newest, so it is open: its title, its node and its line all say Unknown.
+    expect(screen.getAllByText('Desconocido')).toHaveLength(2);
     expect(screen.queryByText('unknown')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Desconocido/ }));
-
     expect(screen.getByText('[Desconocido]')).toBeInTheDocument();
     expect(screen.queryByText('[unknown]')).not.toBeInTheDocument();
   });
@@ -299,7 +273,7 @@ describe('BottomConsole log tree', () => {
       logLine('align', 'ALIGN LINE'), logLine('sort', 'SORT LINE'), logLine('call', 'CALL LINE'),
     ]);
     render(<Provider store={store}><BottomConsole onClose={() => undefined} /></Provider>);
-    fireEvent.click(screen.getByRole('button', { name: /run-1/ }));
+    // The newest run is open from the start.
     expect(screen.getByText('ALIGN LINE')).toBeInTheDocument();
     expect(screen.getByText('SORT LINE')).toBeInTheDocument();
 
@@ -324,7 +298,6 @@ describe('BottomConsole log tree', () => {
     const logs = nodes.flatMap(nodeId => Array.from({ length: 300 }, (_, i) => logLine(nodeId, `${nodeId} line ${i}`)));
     const run = runRecord({ run_id: 'run-1', status: 'running', node_statuses: nodes.map(node_id => ({ node_id, status: 'running' as const })) });
     const { container } = render(<Provider store={await consoleStore([run], logs)}><BottomConsole onClose={() => undefined} /></Provider>);
-    fireEvent.click(screen.getByRole('button', { name: /run-1/ }));
 
     expect(container.querySelectorAll('.console-log-line')).toHaveLength(2000);
     // The newest eight nodes get their 250-line tail; the oldest two wait for a click.

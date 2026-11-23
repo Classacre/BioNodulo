@@ -217,3 +217,14 @@ describe('a live end of a run stopped by a restart', () => {
     });
   });
 });
+
+describe('a bypassed node', () => {
+  it('keeps what it passed on, what it left empty and why it passed nothing', () => {
+    setRuns([record({ run_id: 'r1' })]);
+    send('node_bypass', { run_id: 'r1', node_id: 'merge', passed: { out: 'left', bad: 7 }, inactive_outputs: ['log'] });
+    send('node_bypass', { run_id: 'r1', node_id: 'trim', passed: {}, why_nothing_passed: 'no input of type FASTQ' });
+    const [merge, trim] = getRuns()[0].node_statuses;
+    expect(merge).toMatchObject({ status: 'skipped', skip_reason: 'bypassed', passed: { out: 'left' }, inactive_outputs: ['log'] });
+    expect(trim).toMatchObject({ skip_reason: 'bypassed', passed: {}, why_nothing_passed: 'no input of type FASTQ' });
+  });
+});

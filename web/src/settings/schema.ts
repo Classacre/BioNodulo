@@ -132,7 +132,12 @@ export function defineSetting<const D extends SettingDefinition>(definition: D):
 const hostOnly = (ctx: SettingsContext) => !ctx.editorMode;
 
 export const SETTINGS = [
-  // Appearance
+  // Appearance: the theme first, as what people open this section for.
+  defineSetting({
+    key: 'appearance.palette', section: 'appearance', type: 'custom', row: 'palette',
+    labelKey: 'settings.palette', descriptionKey: 'settings.appearance.paletteDescription',
+    aliases: ['theme', 'color', 'swatch', 'dark', 'light', 'export', 'import'],
+  }),
   defineSetting({
     key: 'bionodulo.tooltipsEnabled', section: 'appearance', type: 'boolean', default: true,
     labelKey: 'settings.appearance.tooltips', descriptionKey: 'settings.appearance.tooltipsDescription',
@@ -156,11 +161,6 @@ export const SETTINGS = [
     labelKey: 'settings.appearance.showSystemStats', descriptionKey: 'settings.appearance.showSystemStatsDescription',
     aliases: ['cpu', 'memory', 'ram', 'gpu', 'system', 'stats', 'load', 'status'],
     when: hostOnly,
-  }),
-  defineSetting({
-    key: 'appearance.palette', section: 'appearance', type: 'custom', row: 'palette',
-    labelKey: 'settings.palette', descriptionKey: 'settings.appearance.paletteDescription',
-    aliases: ['theme', 'color', 'swatch', 'dark', 'light', 'export', 'import'],
   }),
   defineSetting({
     key: 'appearance.paletteMaker', section: 'appearance', type: 'custom', row: 'paletteMaker',
@@ -281,6 +281,15 @@ export const SETTINGS = [
     key: 'bionodulo.canvas.nodeFontSize', section: 'canvas', type: 'number', default: 12, min: 9, max: 18, step: 1, control: 'slider',
     labelKey: 'settings.canvas.nodeFontSize', descriptionKey: 'settings.canvas.nodeFontSizeDescription',
     aliases: ['font', 'size', 'text', 'node', 'label'],
+  }),
+  defineSetting({
+    key: 'bionodulo.canvas.paramDensity', section: 'canvas', type: 'select', default: 'compact',
+    options: [
+      { value: 'compact', labelKey: 'settings.canvas.paramDensityCompact' },
+      { value: 'all', labelKey: 'settings.canvas.paramDensityAll' },
+    ],
+    labelKey: 'settings.canvas.paramDensity', descriptionKey: 'settings.canvas.paramDensityDescription',
+    aliases: ['parameters', 'fields', 'widgets', 'advanced', 'more', 'optional', 'node'],
   }),
   defineSetting({
     key: 'bionodulo.canvas.panOnScroll', section: 'canvas', type: 'boolean', default: true,

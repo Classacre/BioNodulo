@@ -116,6 +116,34 @@ describe('DynamicIsland', () => {
     expect(screen.getByRole('button').className).toContain('island-pill');
   });
 
+  it('folds the full panel on Escape through the editor\'s Escape command, not while a dialog or a text field has the key', async () => {
+    const { installTestCommands } = await import('./helpers/commands');
+    const exitSubgraph = vi.fn();
+    const commands = installTestCommands({ canvas: { exitSubgraph } as never });
+    onTestFinished(commands.dispose);
+    render(<><DynamicIsland workflow={workflow} systemStats={false} /><input aria-label="A field" /></>);
+    fireEvent.click(screen.getByRole('button'));
+    expect(document.querySelector('.island-full')).not.toBeNull();
+
+    // A text field keeps its Escape.
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'A field' }), { key: 'Escape' });
+    expect(document.querySelector('.island-full')).not.toBeNull();
+    // So does an open dialog: only the top layer answers.
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    document.body.appendChild(overlay);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(document.querySelector('.island-full')).not.toBeNull();
+    overlay.remove();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(document.querySelector('.island-full')).toBeNull();
+    // The press folded the panel and did nothing else.
+    expect(exitSubgraph).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(exitSubgraph).toHaveBeenCalledOnce();
+  });
+
   it('asks the host for its load only while the setting to show it is on', async () => {
     apiMocks.apiGet.mockResolvedValue({
       system: { os: 'linux', cpu_count: 8, cpu_percent: 42, cpu_temp_c: null, ram_total: 16e9, ram_used: 8e9, ram_free: 8e9, ram_percent: 50 },

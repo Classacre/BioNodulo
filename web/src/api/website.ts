@@ -52,8 +52,11 @@ interface ApiEnvelope<T> {
 
 export const CLOUD_RUN_SUBMISSION_TIMEOUT_MS = 180_000;
 export class CloudRunSubmissionError extends Error {
-  /** `workflowId`: the cloud workflow the request submitted, where a run it started would be listed. */
-  constructor(message: string, readonly outcomeUnknown: boolean, readonly workflowId?: string) {
+  /**
+   * `workflowId`: the cloud workflow the request submitted, where a run it started would be listed.
+   * `status`: the HTTP status of a refusal (409 when the workflow is not at the revision the run named).
+   */
+  constructor(message: string, readonly outcomeUnknown: boolean, readonly workflowId?: string, readonly status?: number) {
     super(message);
     this.name = 'CloudRunSubmissionError';
   }
@@ -72,6 +75,7 @@ async function submitRunRequest(
     if (!response.ok || !body?.success) {
       throw new CloudRunSubmissionError(
         body?.error || `Cloud run submission failed (${response.status})`, response.status >= 500 || response.ok, workflowId,
+        response.status,
       );
     }
     if (!body.data || typeof body.data.runId !== 'string' || !body.data.runId) {
@@ -263,18 +267,22 @@ export interface CloudRunInputs {
 /**
  * Submit a run to the cloud Batch runner for an already-persisted workflow.
  * `compute` carries either a named preset (resourceProfile) or an arbitrary
- * custom CPU/RAM spec; the server validates it against the team's plan.
+ * custom CPU/RAM spec; the server validates it against the team's plan. With
+ * `expectedWorkflowUpdatedAt` the website refuses (409) to run a workflow that
+ * is not at that revision.
  */
 export function submitCloudRun(
   workflowId: string,
   compute?: RunComputeBody,
   inputs?: CloudRunInputs,
   parameters?: Record<string, unknown>,
+  expectedWorkflowUpdatedAt?: string,
 ): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
   return submitRunRequest(workflowId, {
     method: 'POST',
     body: JSON.stringify({
       workflowId,
+      ...(expectedWorkflowUpdatedAt ? { expectedWorkflowUpdatedAt } : {}),
       ...(compute ?? {}),
       ...(inputs ? { inputs } : {}),
       ...(parameters ? { parameters } : {}),
@@ -293,6 +301,13 @@ export interface CloudRunSnapshot {
   workflowContext?: CloudRunContext | null;
   status: string;
   logs: string;
+  /**
+   * Length of the whole stored log (JavaScript string length), the next
+   * `logsFrom`. Absent from a website that answers the whole log every time.
+   */
+  logsLength?: number;
+  /** `logs` is the whole stored log, not the text after `logsFrom`. */
+  logsReset?: boolean;
   errorMessage: string | null;
   outputLocation: string | null;
   durationMs: number | null;
@@ -337,8 +352,12 @@ export function retryAfterMs(header: string | null, now: number = Date.now()): n
   return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
-/** Bound only active-run monitoring, including body parsing and non-abortable hosts. */
-export async function getCloudRunForPolling(runId: string, signal: AbortSignal): Promise<CloudRunSnapshot> {
+/**
+ * Bound only active-run monitoring, including body parsing and non-abortable hosts.
+ * With `logsFrom` the website answers only the log text after that offset (or
+ * the whole log with `logsReset`); an older website ignores it.
+ */
+export async function getCloudRunForPolling(runId: string, signal: AbortSignal, logsFrom?: number): Promise<CloudRunSnapshot> {
   if (signal.aborted) throw new CloudRunPollingError('aborted');
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -350,7 +369,8 @@ export async function getCloudRunForPolling(runId: string, signal: AbortSignal):
   };
   signal.addEventListener('abort', onAbort, { once: true });
   const request = (async () => {
-    const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}`, { signal: controller.signal });
+    const query = logsFrom === undefined ? '' : `?logsFrom=${logsFrom}`;
+    const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}${query}`, { signal: controller.signal });
     if (!response.ok) {
       throw new CloudRunPollingError('http', response.status,
         response.status === 429 ? retryAfterMs(response.headers.get('Retry-After')) : undefined);
@@ -359,10 +379,11 @@ export async function getCloudRunForPolling(runId: string, signal: AbortSignal):
     try { value = await response.json(); } catch { throw new CloudRunPollingError('invalid-response'); }
     const snapshot = value as CloudRunSnapshot | null;
     if (!snapshot || typeof snapshot !== 'object' || snapshot.id !== runId || typeof snapshot.logs !== 'string'
-      || !['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(snapshot.status)) {
+      || !['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(snapshot.status)
+      || (snapshot.logsLength !== undefined && !(Number.isSafeInteger(snapshot.logsLength) && snapshot.logsLength >= 0))) {
       throw new CloudRunPollingError('invalid-response');
     }
-    return { ...snapshot, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
+    return { ...snapshot, logsReset: snapshot.logsReset === true, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
   })();
   try {
     // Promise.race observes late rejection/settlement without adopting old data.

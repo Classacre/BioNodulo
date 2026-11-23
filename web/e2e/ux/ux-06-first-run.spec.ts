@@ -124,7 +124,8 @@ test('a fresh profile opens on the canvas with the start card, not a dialog', as
     }
     for (const row of await rows(page).all()) await expectInside(row, card(page));
     await expectTextNotClipped(card(page).locator('.empty-canvas-hints'));
-    await expectNoOverlap(card(page), page.locator('.react-flow__minimap'));
+    // There is nothing to map yet: an empty canvas draws no minimap.
+    await expect(page.locator('.react-flow__minimap')).toHaveCount(0);
     await expectNoOverlap(card(page), page.locator('.react-flow__controls'));
   }
   await look(page, PKG, '1-first-load');
@@ -198,7 +199,7 @@ test('Help opens a menu; ? opens the shortcut sheet with the mouse and touchpad 
   const gestures = sheet.locator('.bn-ui-gesture-section');
   await gestures.scrollIntoViewIfNeeded();
   await expect(gestures.locator('.bn-ui-shortcut-section-title')).toHaveText('Mouse and touchpad');
-  await expect(gestures.locator('.bn-ui-gesture-row')).toHaveCount(9);
+  await expect(gestures.locator('.bn-ui-gesture-row')).toHaveCount(10);
   await look(page, PKG, '2-shortcut-sheet-gestures');
   await page.keyboard.press('Escape');
 

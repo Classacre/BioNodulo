@@ -276,7 +276,7 @@ test('full App export and structural import use the cloud editor adapter', async
 
 test('full App assistant sends workflow context and text to the MCP host', async ({ page }) => {
   const f = await fixture(page);
-  await f.app.getByRole('button', { name: /Open AI assistant/ }).click();
+  await f.app.getByRole('button', { name: /^AI Assistant/ }).click();
   const prompt = f.app.getByPlaceholder('Ask your host AI about this workflow...');
   await prompt.fill('Explain these normalization steps');
   await f.app.locator('.ai-input-row').getByRole('button', { name: /Send/ }).click();
@@ -289,7 +289,7 @@ test('full App assistant sends workflow context and text to the MCP host', async
 
 test('Workspace exposes team cloud files without local filesystem calls', async ({ page }) => {
   const f = await fixture(page);
-  await f.app.locator('nav.left-rail').getByRole('button', { name: /^Workspace/ }).click();
+  await f.app.locator('nav.left-rail').getByRole('button', { name: /^Files/ }).click();
   await expect(f.app.locator('.workspace-cloud')).toContainText('counts.tsv');
   await expect(f.app.locator('.workspace-tabs')).toHaveCount(0);
   expect(f.requests).toContainEqual(expect.objectContaining({ surface: 'website', path: '/api/files', method: 'GET' }));
@@ -300,7 +300,7 @@ test('Workspace exposes team cloud files without local filesystem calls', async 
 
 test('Workspace uploads through host presign and finalization, then binds the verified key for drag', async ({ page }) => {
   const f = await fixture(page);
-  await f.app.locator('nav.left-rail').getByRole('button', { name: /^Workspace/ }).click();
+  await f.app.locator('nav.left-rail').getByRole('button', { name: /^Files/ }).click();
   await f.app.getByLabel('Choose cloud files').setInputFiles({ name: 'staged.tsv', mimeType: 'text/tab-separated-values', buffer: Buffer.from('gene\tcount\na\t1\n') });
   await expect(f.app.locator('.workspace-file-list')).toContainText('staged.tsv');
   expect(f.calls.filter(call => call.name === 'get_upload_url')).toHaveLength(1);
@@ -369,7 +369,7 @@ test('run review requires explicit paid confirmation before submitting through M
     workflowId, confirmCreditUse: true, expectedWorkflowUpdatedAt: f.row().updatedAt,
     inputs: { artifacts: { 'uploads/team-fixture/id__counts.tsv': { uploadKey: 'uploads/team-fixture/id__counts.tsv', kind: 'file' } } },
   });
-  await expect.poll(() => f.requests.filter(r => r.path === '/api/runs/55555555-5555-4555-8555-555555555555').length, { timeout: 16_000 }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => f.requests.filter(r => r.path.startsWith('/api/runs/55555555-5555-4555-8555-555555555555?logsFrom=')).length, { timeout: 16_000 }).toBeGreaterThanOrEqual(2);
   // Neither the Runs panel nor the console opens by itself on a run.
   await expect(f.app.locator('.bottom-console')).toHaveCount(0);
   await f.app.locator('.topbar').getByRole('button', { name: /^Runs/ }).click();

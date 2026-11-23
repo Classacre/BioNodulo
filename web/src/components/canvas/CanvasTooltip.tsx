@@ -14,6 +14,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { getSetting } from '../../settings/store';
 import type { InputSpec, NodeMetadata } from '../../types';
+import { paramLabel } from '../../utils/paramLabels';
 import { textColorOn, typeColor } from '../../utils/typeColors';
 import { TooltipBubble } from '../ui/Tooltip';
 import type { GraphNode } from './canvasModel';
@@ -99,6 +100,8 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
   const key = element.dataset.widget;
   if (key === undefined || !nodeId) return null;
   const spec = specOf(g.meta, key);
+  // The label as the node shows it, whole, which a narrow node may cut short.
+  const label = paramLabel(key, spec);
   const description = firstLine(spec?.description || spec?.tooltip);
   const fallback = shown(spec?.default);
   const range = spec?.min !== undefined && spec?.max !== undefined ? t('canvas.tooltip.range', { min: spec.min, max: spec.max })
@@ -112,7 +115,7 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
     <div className="canvas-tip">
       <div className="canvas-tip-head">
         {/* The raw name, for a parameter whose label is not the name itself. */}
-        {spec?.label && spec.label !== key ? <><span>{spec.label}</span><span className="canvas-tip-key">{key}</span></> : <span className="canvas-tip-key">{key}</span>}
+        {label !== key ? <><span>{label}</span><span className="canvas-tip-key">{key}</span></> : <span className="canvas-tip-key">{key}</span>}
       </div>
       {description && <div className="canvas-tip-line">{description}</div>}
       {fallback !== undefined && <div className="canvas-tip-meta">{t('canvas.tooltip.defaultValue', { value: fallback })}</div>}

@@ -11,6 +11,11 @@ export const icons: Record<string, (props: { size?: number }) => JSX.Element> = 
       <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><line x1="10" y1="6.5" x2="14" y2="6.5" /><line x1="6.5" y1="10" x2="6.5" y2="14" /><line x1="10" y1="17.5" x2="14" y2="17.5" /><line x1="17.5" y1="10" x2="17.5" y2="14" />
     </svg>
   ),
+  nodeGraph: ({ size = 16 }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="3" width="9" height="7" rx="1.5" /><rect x="13" y="14" width="9" height="7" rx="1.5" /><path d="M11 6.5h3.5a3 3 0 0 1 3 3V14" /><path d="M13 17.5H9.5a3 3 0 0 1-3-3V10" />
+    </svg>
+  ),
   folder: ({ size = 16 }) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />

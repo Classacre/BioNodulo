@@ -1,4 +1,5 @@
 import { createContext } from 'react';
+import type { ParamsExpanded } from '../../utils/paramVisibility';
 
 // What a node draws that edits the workflow: its resize handles, its
 // parameter fields and its title. Passed via context — NOT via each node's
@@ -15,6 +16,8 @@ export interface BioNodeActions {
   setParam: (id: string, key: string, value: unknown, history?: boolean) => void;
   /** Rename a node or a group frame; '' brings back its default title. */
   setTitle: (id: string, title: string) => void;
+  /** Open a node's hidden parameters ("N more", "Advanced") or close them. Not an undo step. */
+  setParamsExpanded: (id: string, expanded: ParamsExpanded | undefined) => void;
 }
 
 export const BioNodeActionsContext = createContext<BioNodeActions | null>(null);

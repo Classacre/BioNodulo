@@ -12,7 +12,8 @@
 // Every port carries the colour of its data type and the attributes the
 // canvas reads it by (data-port, data-type): the drag feedback dims the ports
 // a link does not fit, and the canvas tooltip describes a port, the title and
-// a parameter, so none of them has a native title of its own.
+// a parameter, so none of them has a native title of its own. Port labels read
+// as words (utils/paramLabels); the tooltip keeps the raw name.
 import '../../styles/ux/selection.css';
 import '../../styles/ux/ports.css';
 import { memo, useContext, useEffect, useRef, type CSSProperties } from 'react';
@@ -29,7 +30,9 @@ import NodeWidgets from './NodeWidgets';
 import NodePreview, { CloudNodePreviewMenu } from './NodePreview';
 import NodeDownloadBar from './NodeDownloadBar';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
-import { typeColor } from '../../utils/typeColors';
+import { paramLabel } from '../../utils/paramLabels';
+import { sameParamLayers } from '../../utils/paramVisibility';
+import { textColorOn, typeColor } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
 
@@ -65,6 +68,8 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
   const status = inactive ? undefined : runStatus;
   const referenceOnly = isGeneratedRegistryNodeId(g.type)
     || g.meta?.registry_origin?.execution_status === 'definition_only';
+  // The title and the icons of the header are dark on a light colour, white on a dark one.
+  const headerText = textColorOn(g.color);
   const updateNodeInternals = useUpdateNodeInternals();
   const handleKey = JSON.stringify([
     g.collapsed, g.linkedParams,
@@ -136,7 +141,8 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
         />
       )}
 
-      <div className="bio-node-header" style={{ height: NODE_HEADER_H, background: g.color }}>
+      <div className="bio-node-header" data-text={headerText === '#ffffff' ? 'light' : 'dark'}
+        style={{ height: NODE_HEADER_H, background: g.color, color: headerText }}>
         {g.isSubgraph && <span className="bio-node-subgraph-chip">{t('canvas.subgraphChip')}</span>}
         {referenceOnly && <span className="bio-node-subgraph-chip" title={t('registry.definitionOnly')}>{t('registry.referenceChip')}</span>}
         <InlineTitle nodeId={id} title={g.title} className="bio-node-title" canvasTooltip onCommit={title => actions?.setTitle(id, title)} />
@@ -182,14 +188,14 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
                   className={`bio-handle bio-handle-in ${input.connected ? 'connected' : ''}`}
                   {...portProps('in', input)}
                 />
-                <span className="bio-node-port-label">{input.name}</span>
+                <span className="bio-node-port-label">{portLabel(g, input.name, 'in')}</span>
               </div>
             ))}
           </div>
           <div className="bio-node-outputs">
             {g.outputs.map(output => (
               <div className="bio-node-port bio-node-port-out" key={`out-${output.name}`} style={{ height: NODE_PIN_H }}>
-                <span className="bio-node-port-label">{output.name}</span>
+                <span className="bio-node-port-label">{portLabel(g, output.name, 'out')}</span>
                 <Handle
                   type="source"
                   position={Position.Right}
@@ -201,7 +207,10 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
             ))}
           </div>
         </div>
-        <NodeWidgets nodeId={id} meta={g.meta} params={g.params} linked={g.linkedParams} />
+        {g.paramLayers && (
+          <NodeWidgets nodeId={id} meta={g.meta} params={g.params} linked={g.linkedParams}
+            layers={g.paramLayers} expanded={g.paramsExpanded} />
+        )}
         <NodeRunResult nodeId={g.id} />
         {/* Inline run-output preview (image / mini-table / chip). Subscribes
             to the previews atom itself, so the memoized node does not
@@ -248,6 +257,12 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
       ) : null}
     </div>
   );
+}
+
+// A subgraph's ports are named after the inner ports they lead to, and keep those names.
+function portLabel(g: GraphNode, name: string, direction: 'in' | 'out'): string {
+  if (g.isSubgraph) return name;
+  return paramLabel(name, direction === 'in' ? g.meta?.input_types?.required?.[name] ?? g.meta?.input_types?.optional?.[name] : null);
 }
 
 /** The linked parameters that are not port rows already, with their types. */
@@ -314,7 +329,9 @@ function bioNodePropsEqual(prev: NodeProps, next: NodeProps): boolean {
     portsEqual(ga.headerInputs ?? [], gb.headerInputs ?? []) &&
     portsEqual(ga.headerOutputs ?? [], gb.headerOutputs ?? []) &&
     stringListEqual(ga.linkedParams, gb.linkedParams) &&
-    paramsEqual(ga.params, gb.params)
+    paramsEqual(ga.params, gb.params) &&
+    ga.paramsExpanded === gb.paramsExpanded &&
+    sameParamLayers(ga.paramLayers, gb.paramLayers)
   );
 }
 

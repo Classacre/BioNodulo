@@ -62,7 +62,7 @@ describe('a parameter fed by a link', () => {
     expect(fieldOf(linked)).toBeNull();
     expect(linked.querySelector('.react-flow__handle')).toHaveClass('connected');
     // The other parameters keep their fields.
-    expect(fieldOf(row(view.container, 'up', 'count'))).toHaveValue(3);
+    expect(fieldOf(row(view.container, 'up', 'count'))).toHaveValue('3');
 
     view.rerender(canvas([source, upper], []));
     await waitFor(() => expect(within(row(view.container, 'up', 'string')).queryByText('linked')).toBeNull());
@@ -91,7 +91,7 @@ describe('a parameter fed by a link', () => {
     await screen.findByText('Upper case');
 
     expect(handlesOf(view.container, 'up').filter(handle => handle.dataset.handleid === 'string')).toHaveLength(1);
-    expect(fieldOf(row(view.container, 'up', 'count'))).toHaveValue(3);
+    expect(fieldOf(row(view.container, 'up', 'count'))).toHaveValue('3');
     expect(onNodesChange).not.toHaveBeenCalled();
   });
 

@@ -10,32 +10,70 @@
 // interop), `rasterizeSvgToPng` converts the SVG to a PNG using an <img> +
 // one-shot canvas purely for image encoding.
 
-import type { Workflow, WorkflowNode } from '../types';
+import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import i18n from '../i18n';
+import { getSetting } from '../settings/store';
 import { nodeColor } from './nodeColor';
-import { NODE_HEADER_H, NODE_PIN_H, NODE_WIDTH } from './nodeLayout';
+import { getVisibleInputSpecs } from './nodeInputVisibility';
+import {
+  NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_PIN_H, NODE_TEXT_FIELD_H, NODE_TEXT_LINE_H,
+  NODE_TEXT_MAX_LINES, NODE_WIDTH, formatJsonWidgetValue, getInteractiveWidgetEntries, isInlineFileValueSpec,
+} from './nodeLayout';
+import { resolveNodeOutputs } from './nodeOutputs';
+import { drawnParams, partitionParams } from './paramVisibility';
+import { textColorOn } from './typeColors';
 
-const WIDGET_ROW_H = 24;
 const WIDGET_BLOCK_PAD = 8;
 
 function isNote(node: WorkflowNode): boolean { return node.type === 'note'; }
 function isReroute(node: WorkflowNode): boolean { return node.type === 'reroute'; }
 
-function estimateHeight(node: WorkflowNode): number {
+function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown): number {
+  if (spec.multiline || spec.type === 'JSON') {
+    const lines = formatJsonWidgetValue(value ?? spec.default).split('\n').length;
+    return NODE_TEXT_FIELD_H + (Math.min(Math.max(lines, 1), NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
+  }
+  return isInlineFileValueSpec(meta, key, spec) ? NODE_FILE_FIELD_H : NODE_FIELD_ROW_H;
+}
+
+/**
+ * The height of a node as the canvas draws it: its port rows and the
+ * parameters its body shows ("N more" and "Advanced" closed or open). A node
+ * whose type is not in the catalogue is guessed from its stored values.
+ */
+function estimateHeight(node: WorkflowNode, meta: NodeMetadata | null, linked: readonly string[]): number {
   if (isReroute(node)) return 20;
   if (isNote(node)) {
     const text = String(node.params?.text || '');
     const lines = Math.max(1, text.split('\n').length + Math.floor(text.length / 60));
     return NODE_HEADER_H + Math.max(40, lines * 15 + 20);
   }
+  if (node.ui?.collapsed) return NODE_HEADER_H;
+  if (node.ui?.height) return node.ui.height;
   const params = node.params || {};
+  if (meta) {
+    const density = getSetting('bionodulo.canvas.paramDensity') === 'all' ? 'all' : 'compact';
+    const layers = partitionParams(meta, params, linked, density, node.ui?.shownParams);
+    const expanded = node.ui?.paramsExpanded;
+    const toggles = (layers.more.length > 0 ? 1 : 0)
+      + (layers.advanced.length > 0 && (layers.more.length === 0 || expanded) ? 1 : 0);
+    const fields = drawnParams(layers, expanded).reduce((sum, { key, spec }) => sum + fieldHeight(meta, key, spec, params[key]), 0)
+      + toggles * NODE_FIELD_ROW_H;
+    const fieldKeys = new Set(getInteractiveWidgetEntries(meta, params).map(entry => entry.key));
+    const visible = getVisibleInputSpecs(meta, params);
+    const inputs = Object.entries({ ...visible.required, ...visible.optional })
+      .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(meta, key, spec)).length;
+    const ports = Math.max(inputs, resolveNodeOutputs(meta, params).length) * NODE_PIN_H;
+    // The port rows' padding above them, and the node's border.
+    return NODE_HEADER_H + 2 + ports + (fields ? fields + NODE_FIELDS_PAD : 0) + 2;
+  }
   let interactive = 0;
   for (const value of Object.values(params)) {
     if (value !== '' && value !== undefined && value !== null && typeof value !== 'object') interactive += 1;
   }
   interactive = Math.min(interactive, 8);
   const io = 3 * NODE_PIN_H;
-  const widgetBlock = interactive ? interactive * WIDGET_ROW_H + WIDGET_BLOCK_PAD : 0;
+  const widgetBlock = interactive ? interactive * NODE_FIELD_ROW_H + WIDGET_BLOCK_PAD : 0;
   return NODE_HEADER_H + io + widgetBlock + 24;
 }
 
@@ -63,14 +101,20 @@ export interface RenderOptions {
    * Useful for embedding the thumbnail in slide decks / docs.
    */
   transparent?: boolean;
+  /**
+   * The node catalogue. Saved workflows and templates mostly carry no node
+   * metadata, so without it a node is coloured from its type name alone and
+   * its height is guessed; with it, nodes have the colour and size of the canvas.
+   */
+  objectInfo?: ObjectInfo;
 }
 
 // Compact SVG thumbnail used to stamp recents in localStorage. SVG is plain
 // text, so a small graph serialises to a few KB — well under the origin quota
 // even across the full recents list.
-export function renderRecentThumbnail(workflow: Workflow): string {
+export function renderRecentThumbnail(workflow: Workflow, objectInfo?: ObjectInfo): string {
   try {
-    return renderWorkflowThumbnail(workflow, { width: 240, height: 150 });
+    return renderWorkflowThumbnail(workflow, { width: 240, height: 150, objectInfo });
   } catch {
     return '';
   }
@@ -101,13 +145,22 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     return svgDataUrl(width, height, body.join(''));
   }
 
+  const metaOf = (node: WorkflowNode): NodeMetadata | null => options.objectInfo?.[node.type] ?? node.node_info ?? null;
+  const linkedTo = new Map<string, string[]>();
+  for (const edge of workflow.edges || []) {
+    const inputs = linkedTo.get(edge.to.node);
+    if (inputs) inputs.push(edge.to.input); else linkedTo.set(edge.to.node, [edge.to.input]);
+  }
+  const heights = new Map(nodes.map(node => [node.id, estimateHeight(node, metaOf(node), linkedTo.get(node.id) ?? [])]));
+  const estimateOf = (node: WorkflowNode) => heights.get(node.id) ?? NODE_HEADER_H;
+
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const node of nodes) {
     const w = isReroute(node) ? 40 : NODE_WIDTH;
-    const h = estimateHeight(node);
+    const h = estimateOf(node);
     minX = Math.min(minX, node.position[0]);
     minY = Math.min(minY, node.position[1]);
     maxX = Math.max(maxX, node.position[0] + w);
@@ -128,8 +181,8 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     const b = byId.get(edge.to.node);
     if (!a || !b) continue;
     const aW = isReroute(a) ? 40 : NODE_WIDTH;
-    const aH = estimateHeight(a);
-    const bH = estimateHeight(b);
+    const aH = estimateOf(a);
+    const bH = estimateOf(b);
     const [x1, y1] = toScreen(a.position[0] + aW, a.position[1] + aH / 2);
     const [x2, y2] = toScreen(b.position[0], b.position[1] + bH / 2);
     const cd = Math.max(20, Math.hypot(x2 - x1, y2 - y1) * 0.25);
@@ -143,14 +196,14 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   // Nodes.
   for (const node of nodes) {
     const ui = node.ui || {};
-    const color = ui.color || nodeColor(node.node_info ?? { id: node.type });
+    const color = ui.color || nodeColor(metaOf(node) ?? { id: node.type });
     if (isReroute(node)) {
       const [cx, cy] = toScreen(node.position[0] + 20, node.position[1] + 10);
       const r = Math.max(3, 6 * scale);
       body.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${esc(color)}"/>`);
       continue;
     }
-    const nh = estimateHeight(node);
+    const nh = estimateOf(node);
     const [x0, y0] = toScreen(node.position[0], node.position[1]);
     const w = NODE_WIDTH * scale;
     const h = nh * scale;
@@ -174,9 +227,12 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     const maxChars = Math.max(6, Math.floor((NODE_WIDTH - 12) * scale / 6));
     const text = label.length > maxChars ? label.slice(0, maxChars - 1) + '…' : label;
     const fontSize = Math.max(9, 11 * scale);
+    // As on the canvas: dark on a light header, white on a dark one; a note's
+    // title sits on its pale tint over the dark card background.
+    const fill = isNote(node) ? '#ffffff' : textColorOn(color);
     body.push(
       `<text x="${(x0 + 6).toFixed(1)}" y="${(y0 + Math.max(10, NODE_HEADER_H * scale * 0.65)).toFixed(1)}" ` +
-      `font-family="Inter, sans-serif" font-weight="600" font-size="${fontSize.toFixed(1)}" fill="#ffffff">` +
+      `font-family="Inter, sans-serif" font-weight="600" font-size="${fontSize.toFixed(1)}" fill="${fill}">` +
       `${esc(text)}</text>`,
     );
   }

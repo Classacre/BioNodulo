@@ -1,5 +1,5 @@
-// Mounts the modal that is open in the registry, the AI drawer, and the
-// full-window previews, each only while it is open. Their code arrives on
+// Mounts the modal that is open in the registry and the full-window
+// previews, each only while it is open. Their code arrives on
 // first use (React.lazy). A modal whose code does not arrive, or that throws,
 // takes down only itself: its error is a dialog that closes it.
 
@@ -7,7 +7,6 @@ import { lazy } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { LazySurface } from '../../components/layout/ErrorBoundary';
-import ConsolePanelSlot from '../../components/layout/ConsolePanelSlot';
 import { Spinner } from '../../components/ui/Spinner';
 import { useRuns } from '../../state/runs';
 import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
@@ -15,7 +14,7 @@ import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxIndexAtom, lightboxOp
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import type { RecentWorkflow } from '../../state/recentWorkflows';
 import type { ObjectInfo, Workflow } from '../../types';
-import { closeModal, MODALS, useActiveModal, useModalOpen, type ModalArgs, type ModalId, type OpenModal } from './modalRegistry';
+import { closeModal, MODALS, useActiveModal, type ModalArgs, type ModalId, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
 
 const ImageLightbox = lazy(() => import('../../components/modals/ImageLightbox'));
@@ -26,12 +25,9 @@ const CloudOutputPreviewModal = lazy(() => import('../../components/modals/Cloud
 export interface ModalShell {
   workflow: Workflow;
   objectInfo: ObjectInfo;
-  /** The console has the canvas to itself: the AI drawer stays mounted but out of sight. */
-  consoleExclusive: boolean;
-  /** Receives the AI drawer's element while it is on screen, for the layout to measure. */
-  aiDrawerRef: (element: HTMLElement | null) => void;
   updateWorkflow: (next: Workflow) => void;
   importWorkflow: (workflow: Workflow) => void;
+  /** What the AI assistant does with a workflow it built. */
   applyWorkflow: (workflow: Workflow) => void;
   /** The workflow went out whole, in a file that can be imported again. */
   markExported: (workflow: Workflow) => void;
@@ -56,10 +52,10 @@ function Loading({ id }: { id: ModalId }) {
 }
 
 /** Subscribes to the run list only while the comparison is open. */
-function OutputDiff({ onClose }: { onClose: () => void }) {
+function OutputDiff({ args, onClose }: { args?: ModalArgs['outputDiff']; onClose: () => void }) {
   const runs = useRuns();
   const Modal = MODALS.outputDiff.component;
-  return <Modal runs={runs} onClose={onClose} />;
+  return <Modal runs={runs} initialLeftRunId={args?.leftRunId} initialRightRunId={args?.rightRunId} onClose={onClose} />;
 }
 
 function BulkParams({ shell, args, onClose }: { shell: ModalShell; args: ModalArgs['bulkParams']; onClose: () => void }) {
@@ -80,7 +76,7 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
       return <Modal onImport={shell.importWorkflow} onClose={close} />;
     }
     case 'outputDiff':
-      return <OutputDiff onClose={close} />;
+      return <OutputDiff args={open.args as ModalArgs['outputDiff'] | undefined} onClose={close} />;
     case 'bulkParams':
       return <BulkParams shell={shell} args={open.args as ModalArgs['bulkParams']} onClose={close} />;
     case 'doctor': {
@@ -115,8 +111,6 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
       const args = open.args as ModalArgs['toolAtlas'];
       return <Modal objectInfo={shell.objectInfo} onAddNode={args.onAddNode} onClose={close} />;
     }
-    case 'ai':
-      return null;
   }
 }
 
@@ -155,8 +149,6 @@ function Previews() {
 export function ModalHost({ shell }: { shell: ModalShell }) {
   const { t } = useTranslation();
   const active = useActiveModal();
-  const aiOpen = useModalOpen('ai');
-  const AIWorkflowModal = MODALS.ai.component;
   const name = t('errorBoundary.dialogName');
   return (
     <>
@@ -164,19 +156,6 @@ export function ModalHost({ shell }: { shell: ModalShell }) {
         <LazySurface key={active.id} name={name} fallback={<Loading id={active.id} />} onClose={() => closeModal(active.id)}>
           <ExclusiveModal open={active} shell={shell} />
         </LazySurface>
-      )}
-      {aiOpen && (
-        <ConsolePanelSlot suspended={shell.consoleExclusive}>
-          <LazySurface name={name} onClose={() => closeModal('ai')}>
-            <AIWorkflowModal
-              presentationHidden={shell.consoleExclusive}
-              drawerRef={shell.aiDrawerRef}
-              workflow={shell.workflow}
-              onClose={() => closeModal('ai')}
-              onApplyWorkflow={shell.applyWorkflow}
-            />
-          </LazySurface>
-        </ConsolePanelSlot>
       )}
       <Previews />
     </>

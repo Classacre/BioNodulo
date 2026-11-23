@@ -5,7 +5,7 @@
 
 import { atom, type Atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
-import { canvasRunAtom, canvasRunScopeAtom } from '../../state/runs';
+import { canvasRunAtom, canvasRunScopeAtom, isActiveRun } from '../../state/runs';
 import type { NodeOutputValue, NodeSkipReason, NodeStatus, RunRecord, Workflow, WorkflowNode } from '../../types';
 
 export type OutputKind = 'scalar' | 'path' | 'other';
@@ -119,6 +119,11 @@ export interface NodeResult {
   stale: boolean;
   /** The node whose failure stopped the run, for a skipped node's explanation. */
   failedNodeId: string | null;
+  /**
+   * Still running in a run that was stopped: the engine lets a running node
+   * finish, so it ends after its run did.
+   */
+  stopping: boolean;
 }
 
 const currentParamsAtom = atom(get => {
@@ -154,6 +159,7 @@ function resultFor(
     skipReason: node.skip_reason ?? null,
     stale,
     failedNodeId: failed,
+    stopping: node.status === 'running' && !isActiveRun(run),
   };
 }
 
@@ -162,7 +168,8 @@ function sameResult(a: NodeResult | null, b: NodeResult | null): boolean {
   if (!a || !b) return false;
   return a.runId === b.runId && a.status === b.status && a.error === b.error && a.outputs === b.outputs
     && a.previewPath === b.previewPath && a.startedAt === b.startedAt && a.endedAt === b.endedAt
-    && a.skipReason === b.skipReason && a.stale === b.stale && a.failedNodeId === b.failedNodeId;
+    && a.skipReason === b.skipReason && a.stale === b.stale && a.failedNodeId === b.failedNodeId
+    && a.stopping === b.stopping;
 }
 
 const resultAtoms = new Map<string, Atom<NodeResult | null>>();

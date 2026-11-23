@@ -1,17 +1,18 @@
-// The editor's chrome around the canvas: top bar, workflow tabs, rail, panels,
-// runs drawer, console, status island and the modal hosts. It owns the layout
-// (the layout atoms and what is derived from them) and the CSS variables the
-// rest of the styles position against; the app supplies data and handlers.
-// The grid in index.css places the top bar, tabs, rail and canvas, so those
-// stay direct children of the shell element.
+// The editor's chrome around the canvas: top bar, workflow tabs, rail, the two
+// docks, the console, the status island and the modal hosts. It owns the
+// layout (the layout atoms and what is derived from them) and the CSS
+// variables the rest of the styles position against; the app supplies data and
+// handlers. The shell element is a grid (styles/ux/shell.css): rail, left
+// dock, canvas and right dock side by side, the console in a row below them,
+// so everything placed in it stays a direct child of the shell element.
 
-import { useState, type ComponentProps, type DragEventHandler, type ReactNode } from 'react';
-import { useAtomValue } from 'jotai';
+import '../../styles/ux/shell.css';
+import { lazy, type ComponentProps, type DragEventHandler, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import BannerStack from './BannerStack';
 import BottomConsole from './BottomConsole';
-import ConsolePanelSlot from './ConsolePanelSlot';
-import ErrorBoundary from './ErrorBoundary';
+import ErrorBoundary, { LazySurface } from './ErrorBoundary';
 import LeftRail from './LeftRail';
 import RunsDrawer from './RunsDrawer';
 import TopBar, { type TopBarProps } from './TopBar';
@@ -19,21 +20,27 @@ import WorkflowTabs from './WorkflowTabs';
 import DynamicIsland from './status-island/DynamicIsland';
 import EmptyCanvasCard from '../canvas/EmptyCanvasCard';
 import TransferWindow from '../cloud/TransferWindow';
+import { CommentsPanel } from '../../collab';
 import { CollabModals, type CollabModalContext } from '../modals/Modals';
 import { CommandPaletteHost, ConfirmDialogHost } from '../ui';
 import { useCommand } from '../../commands/useCommand';
-import { hideConsole, setRunsDrawerOpen, showConsole } from '../../features/layout/layoutActions';
+import type { RightDock as RightDockId } from '../../features/layout/dockLayout';
+import { closeRightDock, hideConsole, showConsole } from '../../features/layout/layoutActions';
+import type { ShellLayout } from '../../features/layout/shellLayout';
 import { useShellLayout } from '../../features/layout/useShellLayout';
 import { useWindowTitle } from '../../features/layout/useWindowTitle';
 import { ModalHost, type ModalShell } from '../../features/modals/ModalHost';
 import PanelDock from '../../features/panels/PanelDock';
 import type { PanelHostContext } from '../../features/panels/panelRegistry';
-import { focusModeAtom, runsDrawerOpenAtom } from '../../state/layoutAtoms';
+import { focusModeAtom } from '../../state/layoutAtoms';
+import { selectedNodeIdAtom } from '../../state/uiAtoms';
+
+const AIWorkflowModal = lazy(() => import('../modals/AIWorkflowModal'));
 
 export interface EditorShellProps {
   topBar: TopBarProps;
   tabs: ComponentProps<typeof WorkflowTabs>;
-  /** What the runs drawer can do to a run; the shell opens and closes it. */
+  /** What the Runs panel can do to a run; the shell opens and closes it. */
   runs: Omit<ComponentProps<typeof RunsDrawer>, 'open' | 'onClose'>;
   banners: Omit<ComponentProps<typeof BannerStack>, 'onOpenConsole'>;
   /** The workflow canvas. */
@@ -42,12 +49,12 @@ export interface EditorShellProps {
   canvasEmpty: boolean;
   onCanvasDragOver: DragEventHandler<HTMLDivElement>;
   onCanvasDrop: DragEventHandler<HTMLDivElement>;
-  console: Omit<ComponentProps<typeof BottomConsole>, 'onClose' | 'canvasHeight' | 'onChromeFitsChange' | 'statusSlotRef'>;
-  statusIsland: Omit<ComponentProps<typeof DynamicIsland>, 'portalTarget' | 'hidden'>;
+  console: Omit<ComponentProps<typeof BottomConsole>, 'onClose'>;
+  statusIsland: Omit<ComponentProps<typeof DynamicIsland>, 'hidden'>;
   /** What the rail panels show and act on. */
   panelHost: PanelHostContext;
-  modalShell: Omit<ModalShell, 'consoleExclusive' | 'aiDrawerRef'>;
-  collabModals: Omit<CollabModalContext, 'consoleExclusive'>;
+  modalShell: ModalShell;
+  collabModals: CollabModalContext;
   /** Dialogs and overlays of features that live outside the chrome (sign-in, invites, DOI upload). */
   overlays?: ReactNode;
 }
@@ -67,19 +74,110 @@ function FocusModeExit() {
   );
 }
 
+/** The control each right-side panel is opened from: where focus returns when Escape closes it. */
+const RIGHT_DOCK_OPENER: Partial<Record<RightDockId, string>> = {
+  runs: '.topbar .runs-button',
+  ai: '.topbar .btn-ai',
+};
+
+export interface RightDockProps {
+  dock: ShellLayout['rightDock'];
+  /** The assistant is open behind what the right side shows (or behind nothing): kept mounted, out of sight. */
+  assistantKept?: boolean;
+  runs: EditorShellProps['runs'];
+  comments: CollabModalContext;
+  workflow: ModalShell['workflow'];
+  applyWorkflow: ModalShell['applyWorkflow'];
+  aiDrawerRef: (element: HTMLElement | null) => void;
+}
+
+/**
+ * The right side of the canvas: the Runs panel, the AI assistant or the
+ * comments, one at a time (a rail panel docked on the right is the panel
+ * dock's). Out of sight when the window has no room for it beside the left
+ * panel, it stays mounted, so a draft or a scroll position is kept. An
+ * assistant that something else replaced stays mounted too, hidden and inert
+ * in an element of its own that takes no column, so its reply finishes and
+ * its unsent message waits; it is always the first child, so showing it again
+ * keeps the same element and the same chat.
+ */
+export function RightDock({ dock, assistantKept = false, runs, comments, workflow, applyWorkflow, aiDrawerRef }: RightDockProps) {
+  const { t } = useTranslation();
+  const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
+  if (!dock && !assistantKept) return null;
+  const assistantShown = dock?.id === 'ai';
+  const assistantHidden = !assistantShown || dock.collapsed;
+
+  // Escape closes the panel that holds the focus, unless something inside
+  // used the key for itself, and gives the focus back to the panel's button.
+  const escapeCloses = (id: RightDockId) => (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeRightDock(id);
+    const opener = RIGHT_DOCK_OPENER[id];
+    if (opener) document.querySelector<HTMLElement>(opener)?.focus();
+  };
+  const frame = (id: RightDockId, collapsed: boolean) => ({
+    className: `right-dock ${collapsed ? 'is-collapsed' : ''}`,
+    'data-dock': id,
+    inert: collapsed,
+    'aria-hidden': collapsed || undefined,
+    onKeyDown: escapeCloses(id),
+  });
+  const closeAssistant = () => closeRightDock('ai');
+
+  return (
+    <>
+      {(assistantShown || assistantKept) && (
+        <div
+          {...(assistantShown
+            ? frame('ai', assistantHidden)
+            : { className: 'right-dock-kept', inert: true, 'aria-hidden': true })}
+        >
+          <LazySurface name={t('errorBoundary.dialogName')} onClose={closeAssistant}>
+            <AIWorkflowModal
+              presentationHidden={assistantHidden}
+              drawerRef={aiDrawerRef}
+              workflow={workflow}
+              onClose={closeAssistant}
+              onApplyWorkflow={applyWorkflow}
+            />
+          </LazySurface>
+        </div>
+      )}
+      {dock && dock.id !== 'ai' && (
+        <div {...frame(dock.id, dock.collapsed)}>
+          {dock.id === 'runs' && <RunsDrawer open onClose={() => closeRightDock('runs')} {...runs} />}
+          {dock.id === 'comments' && (
+            <CommentsPanel
+              workflowId={comments.activeWorkflowId}
+              comments={comments.comments}
+              currentUser={comments.currentUser}
+              isOpen
+              onClose={() => closeRightDock('comments')}
+              onFocusNode={nodeId => {
+                setSelectedNodeId(nodeId);
+                comments.focusNode(nodeId);
+              }}
+              onAddComment={comments.onAddComment}
+              onResolveComment={comments.onResolveComment}
+              onDeleteComment={comments.onDeleteComment}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function EditorShell({
   topBar, tabs, runs, banners, canvas, canvasEmpty, onCanvasDragOver, onCanvasDrop, console: consoleProps,
   statusIsland, panelHost, modalShell, collabModals, overlays,
 }: EditorShellProps) {
   const { t } = useTranslation();
-  // Only whether the canvas controls still fit above the console reaches the
-  // shell; the console writes its own height to --console-height.
-  const [consoleChromeFits, setConsoleChromeFits] = useState(true);
-  const [consoleStatusTarget, setConsoleStatusTarget] = useState<HTMLDivElement | null>(null);
-  const { layout, className, style, aiDrawerRef } = useShellLayout({ consoleChromeFits });
-  const runsDrawerOpen = useAtomValue(runsDrawerOpenAtom);
+  const { layout, className, style, canvasRef, aiDrawerRef } = useShellLayout({ canvasEmpty });
   const focusMode = useAtomValue(focusModeAtom);
-  const { open: consoleOpen, exclusive: consoleExclusive } = layout.console;
   const activeTab = tabs.tabs[tabs.active];
   useWindowTitle(activeTab?.name ?? t('common.untitled'), Boolean(activeTab?.dirty));
 
@@ -93,35 +191,36 @@ export default function EditorShell({
       <TopBar {...topBar} />
       <WorkflowTabs {...tabs} />
       <LeftRail />
+      <PanelDock host={panelHost} />
 
-      <ConsolePanelSlot suspended={consoleExclusive}>
-        <RunsDrawer open={runsDrawerOpen} onClose={() => setRunsDrawerOpen(false)} {...runs} />
-      </ConsolePanelSlot>
-
-      <div className="main-canvas" onDragOver={onCanvasDragOver} onDrop={onCanvasDrop}>
+      <div className="main-canvas" ref={canvasRef} onDragOver={onCanvasDragOver} onDrop={onCanvasDrop}>
         <BannerStack {...banners} onOpenConsole={showConsole} />
         {canvas}
         <EmptyCanvasCard empty={canvasEmpty} />
-        <DynamicIsland {...statusIsland} portalTarget={consoleOpen ? consoleStatusTarget : null} hidden={focusMode} />
-        <PanelDock host={panelHost} />
+        <DynamicIsland {...statusIsland} hidden={focusMode} />
         {focusMode && <FocusModeExit />}
-        {consoleOpen && (
-          <ErrorBoundary name="console" variant="inline">
-            <BottomConsole
-              {...consoleProps}
-              onClose={hideConsole}
-              canvasHeight={layout.bounds.height}
-              onChromeFitsChange={setConsoleChromeFits}
-              statusSlotRef={setConsoleStatusTarget}
-            />
-          </ErrorBoundary>
-        )}
       </div>
 
+      <RightDock
+        dock={layout.rightDock}
+        assistantKept={layout.assistantKept}
+        runs={runs}
+        comments={collabModals}
+        workflow={modalShell.workflow}
+        applyWorkflow={modalShell.applyWorkflow}
+        aiDrawerRef={aiDrawerRef}
+      />
+
+      {layout.consoleOpen && (
+        <ErrorBoundary name="console" variant="inline">
+          <BottomConsole {...consoleProps} onClose={hideConsole} />
+        </ErrorBoundary>
+      )}
+
       <ErrorBoundary name={t('errorBoundary.dialogName')} variant="overlay">
-        <CollabModals ctx={{ ...collabModals, consoleExclusive }} />
+        <CollabModals ctx={collabModals} />
       </ErrorBoundary>
-      <ModalHost shell={{ ...modalShell, consoleExclusive, aiDrawerRef }} />
+      <ModalHost shell={modalShell} />
     </div>
   );
 }

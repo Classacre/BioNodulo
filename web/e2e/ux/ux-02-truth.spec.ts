@@ -244,7 +244,8 @@ test.describe('the editor does not lie or jump', () => {
     await page.keyboard.type('sleep');
     await expect(searchNodes(page)).toHaveValue('sleep');
 
-    await page.locator('.react-flow__pane').click({ position: { x: 900, y: 500 } });
+    // The open panel has its own column: the canvas is what is left beside it.
+    await page.locator('.react-flow__pane').click({ position: { x: 500, y: 500 } });
     await page.keyboard.press('Control+F');
     await expect(searchNodes(page)).toBeFocused();
     await page.keyboard.type('string');

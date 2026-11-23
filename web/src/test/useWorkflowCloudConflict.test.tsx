@@ -103,7 +103,7 @@ describe('two editors saving the same cloud workflow', () => {
     expect([...result.current.dirtyIds]).toEqual(['wf']);
     await waitFor(() => expect(notice('wf')).toBeDefined());
     expect(notice('wf')).toMatchObject({ tone: 'warning', title: 'Someone else changed this workflow' });
-    expect(notice('wf')!.actions.map(action => action.label)).toEqual(['Load latest']);
+    expect(notice('wf')!.actions.map(action => action.label)).toEqual(['Load latest', 'Save mine as a copy']);
 
     // More edits stay in the tab and are not sent.
     act(() => result.current.updateWorkflow(0, { name: 'Mine, edited again' }));

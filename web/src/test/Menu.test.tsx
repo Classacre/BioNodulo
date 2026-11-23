@@ -131,6 +131,23 @@ describe('Menu', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
+  it('draws the mark of a checkbox or radio item that is off, so it still reads as a toggle', () => {
+    const items: MenuItem[] = [
+      { key: 'preview', kind: 'checkbox', label: 'Dry run', checked: false },
+      { key: 'cache', kind: 'checkbox', label: 'Cache', checked: true },
+      { key: 'manual', kind: 'radio', label: 'Manual', checked: false },
+      { key: 'plain', label: 'Plain' },
+    ];
+    render(<MenuButton items={items} />);
+    openMenu();
+    const mark = (name: string) => screen.getByRole(/Manual/.test(name) ? 'menuitemradio' : 'menuitemcheckbox', { name })
+      .querySelector('.bio-context-item-mark');
+    expect(mark('Dry run')).toHaveAttribute('data-checked', 'false');
+    expect(mark('Cache')).toHaveAttribute('data-checked', 'true');
+    expect(mark('Manual')).toHaveAttribute('data-kind', 'radio');
+    expect(screen.getByRole('menuitem', { name: 'Plain' }).querySelector('.bio-context-item-mark')).toBeNull();
+  });
+
   it('includes the buttons of a custom row in the arrow-key order', () => {
     const items: MenuItem[] = [
       { key: 'stepper', kind: 'custom', render: () => <div><button type="button">Fewer</button><button type="button">More</button></div> },
@@ -171,6 +188,30 @@ describe('Menu', () => {
     expect(row).toHaveFocus();
   });
 
+  it('closes only the submenu on Escape, back on its row, and the menu on the next Escape', async () => {
+    const items: MenuItem[] = [
+      { key: 'first', label: 'First' },
+      { key: 'theme', label: 'Theme', children: [{ key: 'light', label: 'Light' }, { key: 'dark', label: 'Dark' }] },
+    ];
+    render(<MenuButton items={items} />);
+    const trigger = openMenu();
+    const row = screen.getByRole('menuitem', { name: 'Theme' });
+    row.focus();
+    fireEvent.keyDown(row, { key: 'ArrowRight' });
+    await flushFrames();
+    expect(screen.getByRole('menuitem', { name: 'Light' })).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Light' }), { key: 'Escape' });
+    expect(screen.queryByRole('menuitem', { name: 'Light' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'First' })).toBeInTheDocument();
+    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.keyDown(row, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it('stays inside the window when opened near its edge', () => {
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.getAttribute('role') === 'menu'
@@ -201,6 +242,16 @@ describe('Menu items bound to commands', () => {
 
     fireEvent.click(item);
     expect(commands.services.openDialog).toHaveBeenCalledWith('export');
+  });
+
+  it('name the row by the command title alone and carry the binding as aria-keyshortcuts', () => {
+    render(<MenuButton items={[{ key: 'export', commandId: 'workflow.export' }, { key: 'doctor', commandId: 'workflow.doctor' }]} />);
+    openMenu();
+    // An exact name: the shortcut beside the title is not read out as part of it.
+    const item = screen.getByRole('menuitem', { name: 'Export workflow' });
+    expect(item).toHaveAttribute('aria-keyshortcuts', 'Control+E');
+    expect(item.querySelector('.bio-context-item-hint')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByRole('menuitem', { name: 'Run workflow doctor' })).not.toHaveAttribute('aria-keyshortcuts');
   });
 
   it('hide with a command that is not available here', () => {

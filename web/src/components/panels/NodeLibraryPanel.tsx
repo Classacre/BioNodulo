@@ -343,6 +343,9 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     if (showRegistry) return;
     const input = searchInputRef.current;
     if (!input) return;
+    // The panel's code may arrive after the user has moved on to Quick Add or
+    // a dialog: the caret stays where they are typing.
+    if (document.activeElement?.closest('[data-overlay="true"], [aria-modal="true"]')) return;
     input.focus({ preventScroll: true });
     // Typing that opened the panel goes on; it is not replaced by the next key.
     if (typedWhileOpening.current) {
@@ -596,7 +599,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   return (
     <div className="rail-panel node-library-panel">
       <div className="rail-panel-header">
-        <span>{t('nodeLibrary.title')}</span>
+        <span>{t('panels.nodes')}</span>
         <button className="btn btn-icon btn-sm" onClick={onClose} title={t('nodeLibrary.closeTitle')}>
           <Icon name="close" size={14} />
         </button>

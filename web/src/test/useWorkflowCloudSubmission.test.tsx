@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,8 +21,10 @@ vi.mock('../api/website', async importOriginal => ({
 vi.mock('../state/logging', () => loggingMocks);
 
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
-import { WebsiteApiError, workflowDefinition, type WorkflowRow } from '../api/website';
+import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow } from '../api/website';
 import { cloudConfigAtom } from '../state/appAtoms';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { writeOpenWorkflows } from '../state/openWorkflows';
 
 // The desktop app signed in to a cloud account: local mode, website at accountUrl.
 function desktopWrapper() {
@@ -56,6 +58,7 @@ const ACCOUNT_A: Account = { userId: 'user-a', teamId: 'team-a' };
  * The website's workflow routes as far as Run on Cloud uses them: a POST that
  * replays a creation key, a PUT that refuses a stale revision (409) or a
  * missing or other team's row (404), refusal of a changed sign-in, and /me.
+ * A run that names a revision is refused (409) unless the row is at it.
  */
 function fakeWebsite() {
   let clock = Date.parse('2026-11-12T10:00:00.000Z');
@@ -95,11 +98,39 @@ function fakeWebsite() {
     Object.assign(row, { name: wf.name, definition: workflowDefinition(wf), updatedAt: tick() });
     return copy(row);
   });
-  websiteMocks.submitCloudRun.mockImplementation(async (id: string) => ({ runId: `run-${id}` }));
+  websiteMocks.submitCloudRun.mockImplementation(async (
+    id: string, _compute?: unknown, _inputs?: unknown, _parameters?: unknown, expectedRevision?: string,
+  ) => {
+    if (expectedRevision !== undefined && expectedRevision !== rows.get(id)?.updatedAt) {
+      throw new CloudRunSubmissionError('Workflow changed after run review.', false, id, 409);
+    }
+    return { runId: `run-${id}` };
+  });
+  websiteMocks.listCloudWorkflows.mockImplementation(async () => [...rows.values()]
+    .filter(row => row.teamId === account.teamId).map(({ id, name }) => ({ id, name, description: null })));
+  websiteMocks.getCloudWorkflow.mockImplementation(async (id: string) => {
+    const row = rows.get(id);
+    if (!row || row.teamId !== account.teamId) throw new WebsiteApiError('Workflow not found', 404);
+    return rowToWorkflow(copy(row));
+  });
 
   return {
     rows,
     signIn(next: Account) { account = next; },
+    /** A workflow that already exists in the signed-in team. */
+    seed(id: string, wf: Workflow) {
+      const now = tick();
+      rows.set(id, { id, teamId: account.teamId, name: wf.name, description: null,
+        definition: workflowDefinition(wf), createdAt: now, updatedAt: now });
+    },
+    /** Another editor stores the row again without changing it, as editors did on every Run. */
+    resaveInCloud(id: string) {
+      rows.get(id)!.updatedAt = tick();
+    },
+    /** A teammate saves another version of the row from the hosted editor. */
+    saveInCloud(id: string, wf: Workflow) {
+      Object.assign(rows.get(id)!, { name: wf.name, definition: workflowDefinition(wf), updatedAt: tick() });
+    },
     /** A teammate edits and renames the row in the hosted editor. */
     editInCloud(id: string, name: string) {
       Object.assign(rows.get(id)!, { name, definition: { nodes: [{ id: 'cloud-node' }], edges: [] }, updatedAt: tick() });
@@ -156,11 +187,13 @@ describe('useWorkflow cloud submission', () => {
       expectedUserId: 'user-a', expectedTeamId: 'team-a',
     });
     expect(websiteMocks.saveCloudWorkflow).not.toHaveBeenCalled();
+    // The desktop has just written the row it runs, so the run names no revision.
     expect(websiteMocks.submitCloudRun).toHaveBeenCalledWith(
       'cloud-1',
       undefined,
       inputs,
       parameters,
+      undefined,
     );
   });
 
@@ -398,5 +431,92 @@ describe('useWorkflow cloud submission', () => {
     expect(websiteMocks.createCloudWorkflowRow).not.toHaveBeenCalled();
     expect(websiteMocks.saveCloudWorkflow).not.toHaveBeenCalled();
     expect(websiteMocks.submitCloudRun).not.toHaveBeenCalled();
+  });
+});
+
+describe('a run in the cloud editor', () => {
+  let website: ReturnType<typeof fakeWebsite>;
+  const shared: Workflow = { ...workflow, id: 'wf', name: 'Shared workflow', parameters: [] };
+
+  function cloudEditor() {
+    const store = createStore();
+    store.set(cloudConfigAtom, {
+      cloudMode: false, editorMode: true,
+      user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' },
+      plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
+    return renderHook(() => useWorkflow(), { wrapper });
+  }
+
+  const submittedRevisions = () => websiteMocks.submitCloudRun.mock.calls.map(call => call[4]);
+  const notice = () => getNotificationsSnapshot().find(notification => notification.id === 'cloud-save-wf');
+  const run = (result: { current: ReturnType<typeof useWorkflow> }) => act(async () => {
+    await result.current.submitRun(result.current.activeWorkflow);
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    dismissAllNotifications();
+    website = fakeWebsite();
+    website.seed('wf', shared);
+    writeOpenWorkflows(['wf'], 'user-a.team-a', 'wf');
+  });
+
+  it('does not write a workflow that has no unsaved change, and names the revision the tab is at', async () => {
+    const { result } = cloudEditor();
+    await waitFor(() => expect(result.current.activeWorkflow.name).toBe('Shared workflow'));
+    const revision = website.rows.get('wf')!.updatedAt;
+
+    await run(result);
+    await run(result);
+    expect(websiteMocks.saveCloudWorkflow).not.toHaveBeenCalled();
+    expect(website.rows.get('wf')!.updatedAt).toBe(revision);
+    expect(submittedRows()).toEqual(['wf', 'wf']);
+    expect(submittedRevisions()).toEqual([revision, revision]);
+    expect(result.current.cloudSaveStates).toEqual({});
+    expect([...result.current.dirtyIds]).toEqual([]);
+  });
+
+  it('saves an edited workflow first and runs the revision that save produced', async () => {
+    const { result } = cloudEditor();
+    await waitFor(() => expect(result.current.activeWorkflow.name).toBe('Shared workflow'));
+    act(() => result.current.updateWorkflow(0, { name: 'Edited' }));
+    await run(result);
+    expect(websiteMocks.saveCloudWorkflow).toHaveBeenCalledTimes(1);
+    expect(website.rows.get('wf')!.name).toBe('Edited');
+    expect(submittedRevisions()).toEqual([website.rows.get('wf')!.updatedAt]);
+  });
+
+  it('runs a workflow that a teammate only stored again, without a conflict', async () => {
+    const { result } = cloudEditor();
+    await waitFor(() => expect(result.current.activeWorkflow.name).toBe('Shared workflow'));
+    const opened = website.rows.get('wf')!.updatedAt;
+    website.resaveInCloud('wf');
+
+    await run(result);
+    expect(submittedRevisions()).toEqual([opened, website.rows.get('wf')!.updatedAt]);
+    expect(websiteMocks.saveCloudWorkflow).not.toHaveBeenCalled();
+    expect(result.current.cloudSaveStates).toEqual({});
+    expect(notice()).toBeUndefined();
+  });
+
+  it('refuses to run a tab that no longer holds what its row holds, and offers the latest version', async () => {
+    const { result } = cloudEditor();
+    await waitFor(() => expect(result.current.activeWorkflow.name).toBe('Shared workflow'));
+    website.saveInCloud('wf', { ...shared, name: 'Theirs' });
+
+    await expect(run(result)).rejects.toThrow('This workflow was changed elsewhere');
+    expect(websiteMocks.submitCloudRun).toHaveBeenCalledTimes(1);
+    expect(websiteMocks.saveCloudWorkflow).not.toHaveBeenCalled();
+    await waitFor(() => expect(notice()).toMatchObject({ title: 'Someone else changed this workflow' }));
+    expect(notice()!.actions.map(action => action.label)).toEqual(['Load latest', 'Save mine as a copy']);
+
+    await act(async () => { notice()!.actions[0].onClick('cloud-save-wf'); });
+    await waitFor(() => expect(result.current.activeWorkflow.name).toBe('Theirs'));
+    await run(result);
+    expect(submittedRevisions().at(-1)).toBe(website.rows.get('wf')!.updatedAt);
+    expect(submittedRows()).toEqual(['wf', 'wf']);
   });
 });

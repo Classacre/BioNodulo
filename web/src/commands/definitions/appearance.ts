@@ -1,6 +1,7 @@
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import {
   applyPalette,
+  getActivePaletteId,
   listPalettes,
   paletteDisplayName,
   setActivePaletteId,
@@ -27,6 +28,7 @@ function paletteCommands(palettes: ThemePalette[]): Command[] {
       group: COMMAND_GROUPS.Appearance,
       // People look for a palette as a theme ("dark theme").
       keywords: ['theme'],
+      checked: () => getActivePaletteId() === palette.id,
       run: () => {
         setActivePaletteId(palette.id);
         applyPalette(palette.id);

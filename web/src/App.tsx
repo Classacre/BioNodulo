@@ -67,7 +67,7 @@ import { workflowDocuments } from './features/workflow/documents';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import {
-  openAIDrawer,
+  toggleAIDrawer,
   openNodeSearch,
   openPanel,
   setRunsDrawerOpen,
@@ -83,6 +83,7 @@ import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { setLogs } from './state/logs';
+import type { NodeNaming } from './utils/runDisplay';
 import { addRun, canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
 import { logTelemetry } from './state/telemetry';
@@ -202,8 +203,8 @@ export default function App() {
   const settingsReady = useSettingsReady();
   const {
     workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, validation, resolveReport,
-    setWorkflow, updateWorkflow, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
-    openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow,
+    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
+    openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow, setSharedWorkflow,
     cloudSaveStates,
     validate, resolve, clearResolveReport, submitRun,
     cloudRestored, cloudLoadError,
@@ -602,11 +603,6 @@ export default function App() {
     && !requestedWorkflowPending
   ) ? activeWorkflowId : null;
   const collabSessionActive = Boolean(collabWorkflowId);
-  // Everyone in a live cloud session saves the same merged workflow to one
-  // row, so its saves are not held to a revision.
-  useEffect(() => {
-    workflowDocuments.setShared(editorMode ? collabWorkflowId : null);
-  }, [editorMode, collabWorkflowId]);
 
   const {
     doc: collabDoc,
@@ -621,13 +617,22 @@ export default function App() {
     offline: collabOffline,
   } = useCollab(collabWorkflowId, currentUser);
 
+  // Everyone in a live cloud session saves the same merged workflow to one
+  // row, so a save of theirs is not a conflict for the others. That holds only
+  // while the room is connected and someone else is in it: a tab alone in its
+  // room is checked like any other.
+  const liveRoomWorkflowId = editorMode && collabConnected && collabActiveUsers.length > 0 ? collabWorkflowId : null;
+  useEffect(() => {
+    setSharedWorkflow(liveRoomWorkflowId);
+  }, [setSharedWorkflow, liveRoomWorkflowId]);
+
   const bridgeRef = useRef<WorkflowYjsBridge | null>(null);
   const suppressLocalSeedForWorkflowRef = useRef<string | null>(null);
   const activeWorkflowRef = useRef(activeWorkflow);
-  const updateWorkflowRef = useRef(updateWorkflow);
+  const updateWorkflowRef = useRef(updateWorkflowFromRoom);
 
   useEffect(() => { activeWorkflowRef.current = activeWorkflow; }, [activeWorkflow]);
-  useEffect(() => { updateWorkflowRef.current = updateWorkflow; }, [updateWorkflow]);
+  useEffect(() => { updateWorkflowRef.current = updateWorkflowFromRoom; }, [updateWorkflowFromRoom]);
 
   // A shared workflow that fills an empty tab is framed once its nodes are
   // measured; the canvas leaves an empty tab at 100 % and never fits on a
@@ -1137,16 +1142,14 @@ export default function App() {
     return closeEvents;
   }, [authUserId, hostFeaturesEnabled]);
 
-  // Friendly name lookup for log lines: prefer the user-set node title, fall
-  // back to the type. Built from every node across every open workflow tab so
-  // logs from a historic run still resolve names from whichever tab still has
-  // the source node loaded.
-  const nodeIdToNameMap = useMemo(() => {
-    const map = new Map<string, string>();
+  // Node titles and types for the console and the Runs panel, from every node
+  // of every open tab, so lines and runs of earlier runs still name the nodes
+  // whichever tab holds them.
+  const nodeNames = useMemo(() => {
+    const map = new Map<string, NodeNaming>();
     for (const wf of workflows) {
       for (const node of wf.nodes || []) {
-        const name = (node.ui?.title && node.ui.title.trim()) || node.type;
-        if (node.id && name) map.set(node.id, name);
+        if (node.id) map.set(node.id, { title: node.ui?.title?.trim() || undefined, type: node.type });
       }
     }
     return map;
@@ -1553,6 +1556,7 @@ export default function App() {
   // after every commit, so a command always runs this render's handlers.
   const commandServices: CommandServices = {
     runWorkflow: handleRun,
+    runOnCloud: handleRunOnCloud,
     newWorkflow: createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab }),
     closeActiveWorkflow: () => requestCloseTabs([activeWorkflow.id]),
     duplicateActiveWorkflow: () => handleDuplicateTab(activeIndex),
@@ -1570,7 +1574,7 @@ export default function App() {
     openNodeSearch,
     toggleConsole,
     toggleRunsDrawer,
-    openAI: openAIDrawer,
+    toggleAI: toggleAIDrawer,
     toggleFocusMode,
     undo,
     redo,
@@ -1815,7 +1819,6 @@ export default function App() {
         validationErrors: validation.errors,
         queueMode,
         onQueueModeChange: setQueueMode,
-        onRunOnCloud: editorMode ? undefined : handleRunOnCloud,
         dryRunPreview,
         onDryRunPreviewChange: setDryRunPreview,
         onHostFullscreen: mcp?.host.canFullscreen?.() ? () => { void mcp.host.fullscreen?.().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); } : undefined,
@@ -1870,6 +1873,9 @@ export default function App() {
         onClearQueue: editorMode ? undefined : handleClearQueue,
         onClearHistory: editorMode ? undefined : handleClearHistory,
         allowCompare: !editorMode,
+        nodeNames,
+        objectInfo,
+        outputFolders: !editorMode,
       }}
       banners={{
         hostStatus: !cloudMode && !editorMode && hostStatus && !hostStatus.ready ? hostStatus : null,
@@ -1937,7 +1943,7 @@ export default function App() {
         </ErrorBoundary>
       )}
       statusIsland={{ workflow: activeWorkflow, systemStats: hostFeaturesEnabled, doi: doiTelemetry }}
-      console={{ onClearLogs: clearLogs, nodeIdToName: nodeIdToNameMap, editorMode }}
+      console={{ onClearLogs: clearLogs, nodeNames, objectInfo, editorMode }}
       panelHost={panelHost}
       collabModals={{
         activeWorkflowId,

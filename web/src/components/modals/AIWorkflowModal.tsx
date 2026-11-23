@@ -1,11 +1,13 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Dialog } from '../ui/Dialog';
+import { Menu, type MenuItem } from '../ui/Menu';
 import type { Workflow } from '../../types';
 import { apiGet, ApiError } from '../../api/client';
 import { streamAIChat, type AIChatStep } from '../../api/aiChat';
+import { promptDialog } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../ui';
 import { renderMarkdownToHtml } from '../../utils/markdown';
@@ -14,6 +16,7 @@ import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { claimRun } from '../../features/runs/runSubmission';
+import { IDLE_ASSISTANT_REPLY, assistantReplyAtom } from '../../features/layout/dockLayout';
 import {
   AI_DRAWER_DEFAULT_WIDTH,
   clampDrawerWidth,
@@ -288,6 +291,23 @@ function contextId(context: object): number {
   return id;
 }
 
+/**
+ * Tells the AI button what the assistant's reply is doing: on its way, or
+ * arrived while the assistant was out of sight, until it is shown again.
+ */
+function usePublishedReply(sending: boolean, hidden: boolean): void {
+  const setReply = useSetAtom(assistantReplyAtom);
+  const [unseen, setUnseen] = useState(false);
+  const [wasSending, setWasSending] = useState(sending);
+  if (wasSending !== sending) {
+    setWasSending(sending);
+    if (!sending && hidden) setUnseen(true);
+  }
+  if (unseen && !hidden) setUnseen(false);
+  useEffect(() => { setReply({ running: sending, unseen }); }, [sending, unseen, setReply]);
+  useEffect(() => () => setReply(IDLE_ASSISTANT_REPLY), [setReply]);
+}
+
 /** A changed owner replaces the whole chat before paint, including attachments. */
 export default function AIWorkflowModal(props: AIWorkflowModalProps) {
   const config = useAtomValue(cloudConfigAtom);
@@ -339,7 +359,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   const [skillIndex, setSkillIndex] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const sessionsButtonRef = useRef<HTMLButtonElement>(null);
   const resizeDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   // AbortController for the in-flight chat fetch — lets the user Stop a slow
   // tool-using turn instead of being forced to wait for it to finish.
@@ -372,9 +392,14 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   const skillMatches = skillQuery !== null ? filterSkills(skillQuery, availableSkills) : [];
   const skillDropdownVisible = skillQuery !== null && skillMatches.length > 0;
 
+  // Out of sight the chat is not scrolled: the drawer is not where it shows,
+  // and the latest turn is brought into view when it is shown again.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [turns, sending]);
+    if (!presentationHidden) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [turns, sending, presentationHidden]);
+  usePublishedReply(sending, presentationHidden);
+  // The session menu does not wait behind another occupant to open by itself later.
+  if (presentationHidden && showMenu) setShowMenu(false);
 
   // At most one write per SAVE_INTERVAL_MS, of the latest sessions, and still
   // while a reply streams: a turn saved mid-stream is what loadSessions marks
@@ -439,17 +464,6 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Close menu on outside click
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setShowMenu(false);
-      }
-    }
-    if (showMenu && !presentationHidden) document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [showMenu, presentationHidden]);
-
   // Keep the highlighted skill inside the visible match list.
   useEffect(() => {
     setSkillIndex(i => Math.min(i, Math.max(skillMatches.length - 1, 0)));
@@ -511,6 +525,19 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     setRenamingId(s.id);
     setRenameValue(s.name);
   }, []);
+
+  // From the drawer's session menu the new name is asked for in a dialog: a
+  // field inside a menu would lose Escape, Home and End to the menu.
+  const renameFromMenu = useCallback(async (s: ChatSession) => {
+    setShowMenu(false);
+    const name = (await promptDialog({
+      title: t('common.rename'),
+      message: t('aiWorkflow.sessions.renamePrompt'),
+      defaultValue: s.name,
+      confirmLabel: t('common.rename'),
+    }))?.trim();
+    if (name) setSessions(prev => prev.map(session => (session.id === s.id ? { ...session, name } : session)));
+  }, [t]);
 
   const commitRename = useCallback(() => {
     if (!renamingId || !renameValue.trim()) {
@@ -875,6 +902,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
 
   // --- Shared JSX (drawer + pop-out render the same chat, same state) ------
 
+  // The popped-out window lists the sessions beside the chat, renamed in place.
   const sessionItems = sessions.map(s => (
     <div
       key={s.id}
@@ -925,14 +953,60 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     </div>
   ));
 
+  // The drawer's session menu: New, then a row per session whose buttons
+  // (open, rename, delete) are reached with the arrow keys like any menu row.
+  const sessionMenuItems: MenuItem[] = [
+    {
+      key: 'header',
+      kind: 'custom',
+      render: () => (
+        <div className="ai-session-menu-header">
+          <strong>{t('aiWorkflow.sessions.menuTitle')}</strong>
+          <button className="btn btn-primary btn-sm" onClick={createNewSession}>
+            <Icon name="plus" size={12} /> {t('aiWorkflow.sessions.newSession')}
+          </button>
+        </div>
+      ),
+    },
+    ...sessions.map((s): MenuItem => ({
+      key: s.id,
+      kind: 'custom',
+      render: () => (
+        <div className={`ai-session-item ${s.id === activeSessionId ? 'active' : ''}`}>
+          <button
+            type="button"
+            className="ai-session-open"
+            role="menuitemradio"
+            aria-checked={s.id === activeSessionId}
+            onClick={() => switchSession(s.id)}
+          >
+            <span className="ai-session-name">{s.name}</span>
+            <span className="ai-session-meta">{t('aiWorkflow.sessions.messageCount', { count: s.turns.length })}</span>
+          </button>
+          <div className="ai-session-actions">
+            <button className="btn btn-icon btn-xs" title={t('common.rename')} onClick={() => { void renameFromMenu(s); }}>
+              <Icon name="edit" size={10} />
+            </button>
+            <button className="btn btn-icon btn-xs" title={t('common.delete')} onClick={e => deleteSession(s.id, e)}>
+              <Icon name="trash" size={10} />
+            </button>
+          </div>
+        </div>
+      ),
+    })),
+  ];
+
   const renderHeader = (inPopout: boolean) => (
     <div className="ai-drawer-header">
       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         {!inPopout && !mcpRuntime && (
           <button
+            ref={sessionsButtonRef}
             className="btn btn-icon btn-sm"
             onClick={() => setShowMenu(!showMenu)}
             title={t('aiWorkflow.sessions.openTitle')}
+            aria-haspopup="menu"
+            aria-expanded={showMenu}
           >
             <Icon name="menu" size={16} />
           </button>
@@ -1132,9 +1206,25 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     </div>
   );
 
+  // In the drawer an Escape that nothing inside used closes the assistant (the
+  // right dock's rule), and closing unmounts this chat. One key press must not
+  // cost an unsent message, its attached files or a reply that is on its way,
+  // nor may the Escape that cancels an input method's composition: the key is
+  // claimed here then, wherever in the drawer the focus is (it does not reach
+  // the canvas either), and the assistant closes from its own buttons. The
+  // popped-out window is not drawn inside the drawer: its Escape puts the chat
+  // back, which loses nothing.
+  const keepOnEscape = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
+    if (!e.nativeEvent.isComposing && !sending && input.trim() === '' && attachments.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   // The popped-out window is a modal dialog: Escape or a click beside it puts
-  // the chat back in the drawer. While the console has the canvas to itself
-  // the chat waits, hidden, in the drawer and comes back popped out.
+  // the chat back in the drawer. While the assistant is out of sight (the
+  // window has no room for it) the chat waits, hidden, in the drawer and
+  // comes back popped out.
   if (isPoppedOut && !presentationHidden) {
     return (
       <Dialog
@@ -1171,23 +1261,21 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
       className={`ai-drawer ${isResizing ? 'ai-drawer-resizing' : ''}`}
       style={viewportWidth > DRAWER_FULL_WIDTH_BREAKPOINT ? { width: drawerWidth } : undefined}
       onClick={e => e.stopPropagation()}
+      onKeyDown={keepOnEscape}
     >
       <div className="ai-drawer-resize-handle" onMouseDown={startResize} />
 
       {/* Header */}
       {renderHeader(false)}
 
-      {/* Session Menu Dropdown */}
       {showMenu && (
-        <div className="ai-session-menu" ref={menuRef}>
-          <div className="ai-session-menu-header">
-            <strong>{t('aiWorkflow.sessions.menuTitle')}</strong>
-            <button className="btn btn-primary btn-sm" onClick={createNewSession}>
-              <Icon name="plus" size={12} /> {t('aiWorkflow.sessions.newSession')}
-            </button>
-          </div>
-          <div className="ai-session-list">{sessionItems}</div>
-        </div>
+        <Menu
+          items={sessionMenuItems}
+          anchorRef={sessionsButtonRef}
+          label={t('aiWorkflow.sessions.menuTitle')}
+          className="ai-session-menu"
+          onClose={() => setShowMenu(false)}
+        />
       )}
 
       {/* Body */}

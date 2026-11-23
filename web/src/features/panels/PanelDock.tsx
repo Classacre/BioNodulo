@@ -1,19 +1,21 @@
-// Shows the open panels: docked against the left or right edge of the canvas,
-// floating over it, or as a dialog. Every docked and floating panel is one
-// keyed child of the same list, so moving a panel between the sides or
-// floating it keeps what the panel holds (a search, an open folder, a draft).
+// Shows the open panels: docked on the left or right of the canvas, floating
+// over it, or as a dialog. Every docked and floating panel is one keyed child
+// of the same list, so moving a panel between the sides or floating it keeps
+// what the panel holds (a search, an open folder, a draft); so does a panel
+// that steps out of sight because the window has no room for both sides.
 
+import '../../styles/ux/shell.css';
 import { Suspense, useCallback, useMemo, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useAtomValue } from 'jotai';
+import { flushSync } from 'react-dom';
+import { useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import ConsolePanelSlot from '../../components/layout/ConsolePanelSlot';
 import ErrorBoundary from '../../components/layout/ErrorBoundary';
+import { Dialog } from '../../components/ui/Dialog';
 import Icon from '../../components/ui/Icon';
 import { Spinner } from '../../components/ui/Spinner';
-import { consoleOpenAtom, floatingPanelsAtom, focusModeAtom, panelWidthsAtom, type FloatingPosition } from '../../state/layoutAtoms';
-import { consoleHidesRailPanel } from '../../utils/panelLayout';
+import { floatingPanelsAtom, openPanelsAtom, panelWidthsAtom, type FloatingPosition } from '../../state/layoutAtoms';
+import { PANEL_MIN_WIDTH } from '../layout/dockLayout';
 import {
-  PANEL_MIN_WIDTH,
   closePanel,
   openPanel,
   setFloatingPanel,
@@ -22,7 +24,7 @@ import {
   toggleFloatingPanel,
   togglePanelSide,
 } from '../layout/layoutActions';
-import { DEFAULT_PANEL_WIDTH, shellLayoutAtom } from '../layout/shellLayout';
+import { DEFAULT_PANEL_WIDTH, shellLayoutAtom, type PanelPlacement } from '../layout/shellLayout';
 import { getPanel, type PanelFrame, type PanelHostContext, type PanelId } from './panelRegistry';
 
 /** The keyboard resize handle's End key; dragging may go wider. */
@@ -40,6 +42,13 @@ function dockZone(clientX: number): DockZone {
 
 function panelFrame(id: PanelId): PanelFrame {
   return { close: () => closePanel(id), open: openPanel };
+}
+
+/** Focus goes back to where the panel was opened from: its rail button, or More when it has none. */
+function focusRailButton(id: PanelId): void {
+  const button = document.querySelector<HTMLElement>(`[data-rail-panel="${id}"]`)
+    ?? document.querySelector<HTMLElement>('[data-rail-more]');
+  button?.focus();
 }
 
 // A panel shown as a dialog has no slot to show its failure in: the failure
@@ -88,89 +97,132 @@ function handlePanelResizeKey(id: PanelId, width: number, isRight: boolean, even
   setPanelWidth(id, next);
 }
 
-interface DockFrameProps {
-  id: PanelId;
-  host: PanelHostContext;
-  /** Where the frame sits and how wide it is. */
-  style: CSSProperties;
-  width: number;
-  /** The width the user set, which the resize keys step from. */
-  storedWidth: number;
-  isRight: boolean;
-  /** Where a floating panel sits; undefined while it is docked. */
-  floating: FloatingPosition | undefined;
-  suspended: boolean;
-  dragging: boolean;
-  onDragStart(id: PanelId, clientX: number, clientY: number, origin: FloatingPosition): void;
+// Escape closes the panel that holds the focus and gives the focus back to
+// its rail button. A field inside that used the key for itself (reverting an
+// edit) keeps it; a field that closed the panel itself still gets the focus
+// moved for it.
+function handlePanelEscape(id: PanelId, event: ReactKeyboardEvent<HTMLElement>, isOpen: () => boolean) {
+  if (event.key !== 'Escape' || !event.currentTarget.contains(event.target as Node)) return;
+  const open = isOpen();
+  if (open && event.defaultPrevented) return;
+  event.preventDefault();
+  event.stopPropagation();
+  // The rail is drawn without the panel before the focus moves: a panel of
+  // the More menu loses its rail button as it closes.
+  flushSync(() => {
+    if (open) closePanel(id);
+  });
+  focusRailButton(id);
 }
 
-function DockFrame({ id, host, style, width, storedWidth, isRight, floating, suspended, dragging, onDragStart }: DockFrameProps) {
+interface DockFrameProps {
+  panel: PanelPlacement;
+  host: PanelHostContext;
+  /** The width the user set, which the resize keys step from. */
+  storedWidth: number;
+  /** Where a floating panel sits; undefined while it is docked. */
+  floating: FloatingPosition | undefined;
+  /** The canvas area a floating panel stays inside. */
+  area: { width: number; height: number };
+  dragging: boolean;
+  onDragStart(id: PanelId, clientX: number, clientY: number, origin: FloatingPosition): void;
+  isOpen(id: PanelId): boolean;
+}
+
+function DockFrame({ panel, host, storedWidth, floating, area, dragging, onDragStart, isOpen }: DockFrameProps) {
   const { t } = useTranslation();
+  const { id, width, collapsed } = panel;
+  const isRight = panel.placement === 'right';
   const label = t(getPanel(id).titleKey);
+  const style: CSSProperties = floating
+    ? {
+      left: Math.max(0, Math.min(floating.x, area.width - width)),
+      top: Math.max(0, Math.min(floating.y, area.height - 180)),
+      width,
+    }
+    : { width };
+  const className = [
+    'rail-panel-wrap',
+    floating ? 'floating' : isRight ? 'docked-right' : 'docked-left',
+    collapsed ? 'is-collapsed' : '',
+    dragging ? 'is-dragging' : '',
+  ].filter(Boolean).join(' ');
   return (
-    <ConsolePanelSlot suspended={suspended}>
-      <div
-        className={`rail-panel-wrap ${floating ? 'floating' : ''} ${isRight ? 'docked-right' : ''} ${dragging ? 'is-dragging' : ''}`}
-        style={style}
-      >
-        {floating && (
-          <div
-            className="rail-panel-drag-handle"
-            onMouseDown={event => onDragStart(id, event.clientX, event.clientY, floating)}
-            role="presentation"
-          />
-        )}
-        {/* Toolbar and content share one Suspense boundary so the float and
-            dock buttons do not show before the panel's code has loaded. */}
-        <Suspense fallback={<div className="panel-suspense-fallback"><Spinner size="lg" label={t('panels.loadingPanel', { name: label })} /></div>}>
-          <div className="rail-panel-toolbar">
-            {!floating && (
-              <button
-                className="rail-panel-dock-side"
-                onClick={() => togglePanelSide(id)}
-                title={isRight ? t('panels.dockToLeftSide') : t('panels.dockToRightSide')}
-                aria-label={isRight ? t('panels.moveToLeftSide') : t('panels.moveToRightSide')}
-                type="button"
-              >
-                <Icon name={isRight ? 'chevronLeft' : 'chevronRight'} size={13} />
-              </button>
-            )}
+    <div
+      className={className}
+      style={style}
+      data-panel={id}
+      inert={collapsed}
+      aria-hidden={collapsed || undefined}
+      onKeyDown={event => handlePanelEscape(id, event, () => isOpen(id))}
+    >
+      {floating && (
+        <div
+          className="rail-panel-drag-handle"
+          onMouseDown={event => onDragStart(id, event.clientX, event.clientY, floating)}
+          role="presentation"
+        />
+      )}
+      {/* Toolbar and content share one Suspense boundary so the float and
+          dock buttons do not show before the panel's code has loaded. */}
+      <Suspense fallback={<div className="panel-suspense-fallback"><Spinner size="lg" label={t('panels.loadingPanel', { name: label })} /></div>}>
+        <div className="rail-panel-toolbar">
+          {!floating && (
             <button
-              className="rail-panel-float"
-              onClick={() => toggleFloatingPanel(id)}
-              title={floating ? t('panels.dockPanel') : t('panels.floatPanel')}
+              className="rail-panel-dock-side"
+              onClick={() => togglePanelSide(id)}
+              title={isRight ? t('panels.dockToLeftSide') : t('panels.dockToRightSide')}
+              aria-label={isRight ? t('panels.moveToLeftSide') : t('panels.moveToRightSide')}
               type="button"
             >
-              <Icon name={floating ? 'dockPanel' : 'floatPanel'} size={13} />
+              <Icon name={isRight ? 'chevronLeft' : 'chevronRight'} size={13} />
             </button>
-          </div>
-          <PanelContent id={id} host={host} />
-        </Suspense>
-        <div
-          className={`rail-panel-resizer ${isRight ? 'on-left' : ''}`}
-          role="separator"
-          aria-label={t('panels.resizePanel', { name: label })}
-          aria-orientation="vertical"
-          aria-valuenow={width}
-          aria-valuemin={PANEL_MIN_WIDTH}
-          aria-valuemax={PANEL_KEYBOARD_MAX_WIDTH}
-          tabIndex={0}
-          onMouseDown={event => startPanelResize(id, event.clientX, width, isRight)}
-          onTouchStart={event => {
-            const touch = event.touches[0];
-            if (touch) startPanelResize(id, touch.clientX, width, isRight);
-          }}
-          onKeyDown={event => handlePanelResizeKey(id, storedWidth, isRight, event)}
-        />
-      </div>
-    </ConsolePanelSlot>
+          )}
+          <button
+            className="rail-panel-float"
+            onClick={() => toggleFloatingPanel(id)}
+            title={floating ? t('panels.dockPanel') : t('panels.floatPanel')}
+            type="button"
+          >
+            <Icon name={floating ? 'dockPanel' : 'floatPanel'} size={13} />
+          </button>
+        </div>
+        <PanelContent id={id} host={host} />
+      </Suspense>
+      <div
+        className={`rail-panel-resizer ${isRight ? 'on-left' : ''}`}
+        role="separator"
+        aria-label={t('panels.resizePanel', { name: label })}
+        aria-orientation="vertical"
+        aria-valuenow={width}
+        aria-valuemin={PANEL_MIN_WIDTH}
+        aria-valuemax={PANEL_KEYBOARD_MAX_WIDTH}
+        tabIndex={0}
+        onMouseDown={event => startPanelResize(id, event.clientX, width, isRight)}
+        onTouchStart={event => {
+          const touch = event.touches[0];
+          if (touch) startPanelResize(id, touch.clientX, width, isRight);
+        }}
+        onKeyDown={event => handlePanelResizeKey(id, storedWidth, isRight, event)}
+      />
+    </div>
   );
 }
 
+// While the panel's code is on its way the user can still leave: the wait is
+// a dialog with Close and Escape, not a bare overlay that holds the window
+// for as long as the request hangs.
 function DialogPanel({ id, host }: { id: PanelId; host: PanelHostContext }) {
   const { t } = useTranslation();
+  const loading = t('panels.loadingPanel', { name: t(getPanel(id).titleKey) });
   return (
-    <Suspense fallback={<div className="modal-overlay"><Spinner size="lg" label={t('panels.loadingPanel', { name: t(getPanel(id).titleKey) })} /></div>}>
+    <Suspense
+      fallback={(
+        <Dialog title={loading} onClose={() => closePanel(id)} size="sm">
+          <div className="panel-suspense-fallback"><Spinner size="lg" /></div>
+        </Dialog>
+      )}
+    >
       <PanelContent id={id} host={host} asDialog />
     </Suspense>
   );
@@ -182,8 +234,7 @@ export default function PanelDock({ host }: { host: PanelHostContext }) {
   const layout = useAtomValue(shellLayoutAtom);
   const widths = useAtomValue(panelWidthsAtom);
   const floats = useAtomValue(floatingPanelsAtom);
-  const consoleOpen = useAtomValue(consoleOpenAtom);
-  const focusMode = useAtomValue(focusModeAtom);
+  const store = useStore();
   const [drag, setDrag] = useState<{ id: PanelId; zone: DockZone } | null>(null);
 
   // A floating panel follows the pointer; dropped on a window edge it docks
@@ -203,42 +254,17 @@ export default function PanelDock({ host }: { host: PanelHostContext }) {
       document.body.classList.remove('is-dragging-panel');
       const zone = dockZone(event.clientX);
       if (zone) {
-        setFloatingPanel(id, null);
         setPanelSide(id, zone);
+        setFloatingPanel(id, null);
       }
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   }, []);
 
-  const { bounds, reservedDrawerWidth, console: consoleLayout } = layout;
-  const storedWidth = (id: PanelId) => widths[id] ?? DEFAULT_PANEL_WIDTH;
-  const frame = (id: PanelId, placement: 'left' | 'right' | 'float', offset: number, width: number) => {
-    const floating = placement === 'float' ? floats[id] : undefined;
-    const style: CSSProperties = floating
-      ? {
-        left: Math.max(0, Math.min(floating.x, bounds.width - reservedDrawerWidth - width)),
-        top: Math.max(0, Math.min(floating.y, bounds.height - 180)),
-        width,
-      }
-      : placement === 'right' ? { right: offset, width } : { left: offset, width };
-    return (
-      <DockFrame
-        key={id}
-        id={id}
-        host={host}
-        style={style}
-        width={width}
-        storedWidth={storedWidth(id)}
-        isRight={placement === 'right'}
-        floating={floating}
-        suspended={consoleHidesRailPanel(consoleLayout.exclusive, consoleOpen, focusMode, placement === 'float')}
-        dragging={drag?.id === id}
-        onDragStart={startDrag}
-      />
-    );
-  };
-  const floatingWidth = (id: PanelId) => Math.min(storedWidth(id), Math.max(0, bounds.width - reservedDrawerWidth));
+  // Asked while a key press is handled: what the panel itself just did to
+  // the open panels counts, before this component renders again.
+  const isOpen = (id: PanelId) => store.get(openPanelsAtom).includes(id);
 
   return (
     <>
@@ -254,10 +280,19 @@ export default function PanelDock({ host }: { host: PanelHostContext }) {
           </div>
         </>
       )}
-      {[
-        ...layout.docked.map(panel => frame(panel.id, panel.side, panel.offset, panel.width)),
-        ...layout.floating.map(id => frame(id, 'float', 0, floatingWidth(id))),
-      ]}
+      {layout.panels.map(panel => (
+        <DockFrame
+          key={panel.id}
+          panel={panel}
+          host={host}
+          storedWidth={widths[panel.id] ?? DEFAULT_PANEL_WIDTH}
+          floating={panel.placement === 'float' ? floats[panel.id] : undefined}
+          area={layout.bounds}
+          dragging={drag?.id === panel.id}
+          onDragStart={startDrag}
+          isOpen={isOpen}
+        />
+      ))}
       {layout.dialogs.map(id => <DialogPanel key={id} id={id} host={host} />)}
     </>
   );

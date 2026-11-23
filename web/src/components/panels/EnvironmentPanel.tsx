@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Menu } from '../ui/Menu';
@@ -57,6 +57,16 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
   const [renameValue, setRenameValue] = useState('');
   // The options button of the environment whose menu is open.
   const menuAnchorRef = useRef<HTMLButtonElement | null>(null);
+  // The options button a rename was started from, and whether the focus goes
+  // back to it once the field is gone: the field took the focus with it, and
+  // the next Escape has to reach the panel.
+  const renameOriginRef = useRef<HTMLButtonElement | null>(null);
+  const refocusOriginRef = useRef(false);
+  useLayoutEffect(() => {
+    if (renamingId !== null || !refocusOriginRef.current) return;
+    refocusOriginRef.current = false;
+    if (renameOriginRef.current?.isConnected) renameOriginRef.current.focus();
+  }, [renamingId]);
 
   const fetchEnvs = useCallback(async () => {
     setLoading(true);
@@ -128,6 +138,7 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
   };
 
   const startRename = (env: EnvInfo) => {
+    renameOriginRef.current = menuAnchorRef.current;
     setRenamingId(env.id);
     setRenameValue(env.name);
     setMenuOpenId(null);
@@ -136,7 +147,7 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
   return (
     <div className="rail-panel">
       <div className="rail-panel-header">
-        <span>{t('environment.managerTitle')}</span>
+        <span>{t('panels.environment')}</span>
         <button className="btn btn-icon" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}><Icon name="close" size={14} /></button>
       </div>
 
@@ -174,7 +185,7 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
                     value={renameValue}
                     onChange={e => setRenameValue(e.target.value)}
                     onBlur={() => handleRename(env.id)}
-                    onKeyDown={e => { if (e.key === 'Enter') handleRename(env.id); if (e.key === 'Escape') setRenamingId(null); }}
+                    onKeyDown={e => { if (e.key === 'Enter') handleRename(env.id); if (e.key === 'Escape') { e.preventDefault(); refocusOriginRef.current = true; setRenamingId(null); } }}
                   />
                 ) : (
                   <>
