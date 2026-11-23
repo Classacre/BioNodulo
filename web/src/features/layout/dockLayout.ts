@@ -3,7 +3,8 @@
 // rail panel the user moved there: one thing per side. In a wide window a dock
 // takes a column and the canvas is narrower; in a narrow one it lies over the
 // canvas. When both do not fit, the side opened last stays and the other steps
-// out of sight, still mounted, until there is room again.
+// out of sight, still mounted, until there is room again. An assistant that
+// another occupant replaced is kept the same way (assistantKeptAtom).
 
 import { atom } from 'jotai';
 
@@ -18,6 +19,28 @@ export const runsDrawerOpenAtom = atom(get => get(rightDockAtom) === 'runs');
 
 /** The AI assistant is what the right side shows. */
 export const aiDrawerOpenAtom = atom(get => get(rightDockAtom) === 'ai');
+
+/**
+ * The assistant was open when something else took the right side: it stays
+ * mounted, out of sight and inert, so a reply on its way finishes and an
+ * unsent message and its files are there when it is shown again. It stays so
+ * after that other occupant closes, until the AI button shows it or it is
+ * closed on purpose. Never true while the right side shows the assistant.
+ * Written only through features/layout/layoutActions.
+ */
+export const assistantKeptAtom = atom(false);
+
+/** What the assistant's reply is doing, published by the assistant while it is mounted. */
+export interface AssistantReply {
+  /** A reply is on its way. */
+  running: boolean;
+  /** A reply arrived while the assistant was out of sight, and it has not been shown since. */
+  unseen: boolean;
+}
+
+export const IDLE_ASSISTANT_REPLY: AssistantReply = { running: false, unseen: false };
+
+export const assistantReplyAtom = atom<AssistantReply>(IDLE_ASSISTANT_REPLY);
 
 /** From this window width on, an open panel takes a column instead of covering the canvas. */
 export const DOCK_MIN_WINDOW_WIDTH = 1100;

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Dialog } from '../ui/Dialog';
@@ -16,6 +16,7 @@ import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { claimRun } from '../../features/runs/runSubmission';
+import { IDLE_ASSISTANT_REPLY, assistantReplyAtom } from '../../features/layout/dockLayout';
 import {
   AI_DRAWER_DEFAULT_WIDTH,
   clampDrawerWidth,
@@ -290,6 +291,23 @@ function contextId(context: object): number {
   return id;
 }
 
+/**
+ * Tells the AI button what the assistant's reply is doing: on its way, or
+ * arrived while the assistant was out of sight, until it is shown again.
+ */
+function usePublishedReply(sending: boolean, hidden: boolean): void {
+  const setReply = useSetAtom(assistantReplyAtom);
+  const [unseen, setUnseen] = useState(false);
+  const [wasSending, setWasSending] = useState(sending);
+  if (wasSending !== sending) {
+    setWasSending(sending);
+    if (!sending && hidden) setUnseen(true);
+  }
+  if (unseen && !hidden) setUnseen(false);
+  useEffect(() => { setReply({ running: sending, unseen }); }, [sending, unseen, setReply]);
+  useEffect(() => () => setReply(IDLE_ASSISTANT_REPLY), [setReply]);
+}
+
 /** A changed owner replaces the whole chat before paint, including attachments. */
 export default function AIWorkflowModal(props: AIWorkflowModalProps) {
   const config = useAtomValue(cloudConfigAtom);
@@ -374,9 +392,14 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   const skillMatches = skillQuery !== null ? filterSkills(skillQuery, availableSkills) : [];
   const skillDropdownVisible = skillQuery !== null && skillMatches.length > 0;
 
+  // Out of sight the chat is not scrolled: the drawer is not where it shows,
+  // and the latest turn is brought into view when it is shown again.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [turns, sending]);
+    if (!presentationHidden) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [turns, sending, presentationHidden]);
+  usePublishedReply(sending, presentationHidden);
+  // The session menu does not wait behind another occupant to open by itself later.
+  if (presentationHidden && showMenu) setShowMenu(false);
 
   // At most one write per SAVE_INTERVAL_MS, of the latest sessions, and still
   // while a reply streams: a turn saved mid-stream is what loadSessions marks
@@ -1245,7 +1268,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
       {/* Header */}
       {renderHeader(false)}
 
-      {showMenu && !presentationHidden && (
+      {showMenu && (
         <Menu
           items={sessionMenuItems}
           anchorRef={sessionsButtonRef}

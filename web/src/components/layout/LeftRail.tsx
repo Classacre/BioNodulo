@@ -83,7 +83,8 @@ const Separator = () => <div className="rail-sep" />;
 /**
  * The rail. At the top the panels a workflow is built with, named under their
  * icons, then the panels of the More menu that are open or kept in the rail,
- * and More itself. At the bottom Help, the console and the account panels.
+ * and More itself (a lone panel of More is a button instead). At the bottom
+ * Help, the console and the account panels.
  */
 export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
   const { t } = useTranslation();
@@ -105,12 +106,18 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
     <PanelButton key={panel.id} panel={panel} active={openPanels.includes(panel.id)} showLabel={showLabel} />
   );
 
+  // A More menu with one row would be a step for nothing: that panel gets its
+  // button instead. What is kept in the rail stays stored for when More has
+  // several rows again.
+  const moreButtons = more.length === 1
+    ? [button(more[0])]
+    : [
+        ...more.filter(panel => pinned.includes(panel.id) || openPanels.includes(panel.id)).map(panel => button(panel)),
+        ...(more.length > 0 ? [<RailMore key="more" panels={more} />] : []),
+      ];
   const top = ([
     ['work', primary.filter(panel => panel.group !== 'account').map(panel => button(panel, true))],
-    ['more', [
-      ...more.filter(panel => pinned.includes(panel.id) || openPanels.includes(panel.id)).map(panel => button(panel)),
-      ...(more.length > 0 ? [<RailMore key="more" panels={more} />] : []),
-    ]],
+    ['more', moreButtons],
   ] satisfies [string, ReactNode[]][]).filter(([, buttons]) => buttons.length > 0);
 
   return (

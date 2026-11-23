@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Comment, CollabUser } from './types';
 import Icon from '../components/ui/Icon';
@@ -22,6 +22,41 @@ interface CommentsPanelProps {
   onAddComment: (content: string, nodeId: string | null, parentId: string | null) => void;
   onResolveComment: (id: string) => void;
   onDeleteComment: (id: string) => void;
+}
+
+/** A comment and a reply being typed. */
+interface CommentDraft {
+  text: string;
+  /** The comment the reply form is open under. */
+  replyTo: string | null;
+  reply: string;
+}
+
+const EMPTY_DRAFT: CommentDraft = { text: '', replyTo: null, reply: '' };
+
+/**
+ * What is being typed in the comments, per person and workflow, in memory
+ * only. The panel is unmounted when another occupant takes the right side or
+ * Escape closes it; the draft waits here for it to come back.
+ */
+const commentDraftsAtom = atom<Record<string, CommentDraft>>({});
+
+const guestSessionIds = new WeakMap<object, number>();
+let nextGuestSessionId = 0;
+/** One number per guest invitation session, so a draft never shows in another one. */
+function guestSessionId(session: object): number {
+  let id = guestSessionIds.get(session);
+  if (id === undefined) { id = ++nextGuestSessionId; guestSessionIds.set(session, id); }
+  return id;
+}
+
+/** Escape in a field that holds text is the field's: the panel stays open with it. */
+function keepTextOnEscape(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
+  if (event.key !== 'Escape') return false;
+  if (!event.nativeEvent.isComposing && event.currentTarget.value.trim() === '') return false;
+  event.preventDefault();
+  event.stopPropagation();
+  return true;
 }
 
 function getInitials(name: string): string {
@@ -87,8 +122,10 @@ export default function CommentsPanel(props: CommentsPanelProps) {
   if (inviteEpoch.current.session !== guestSession) {
     inviteEpoch.current = { session: guestSession, value: inviteEpoch.current.value + 1 };
   }
-  const owner = JSON.stringify([scope.identity, runtime?.teamId, props.currentUser.id,
-    props.workflowId ?? props.comments[0]?.workflow_id ?? null, inviteEpoch.current.value]);
+  const workflowId = props.workflowId ?? props.comments[0]?.workflow_id ?? null;
+  const owner = JSON.stringify([scope.identity, runtime?.teamId, props.currentUser.id, workflowId, inviteEpoch.current.value]);
+  const draftKey = JSON.stringify([scope.identity, runtime?.teamId, props.currentUser.id, workflowId,
+    guestSession ? guestSessionId(guestSession) : null]);
   const selectedNodeId = useAtomValue(selectedNodeIdAtom);
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
   const previousOwner = useRef(owner);
@@ -97,14 +134,21 @@ export default function CommentsPanel(props: CommentsPanelProps) {
     if (previousOwner.current !== owner) setSelectedNodeId(null);
     previousOwner.current = owner;
   }, [owner, setSelectedNodeId]);
-  return <ScopedCommentsPanel key={owner} {...props} selectedNodeId={ownerChanged ? null : selectedNodeId} />;
+  return <ScopedCommentsPanel key={owner} {...props} draftKey={draftKey} selectedNodeId={ownerChanged ? null : selectedNodeId} />;
 }
 
-function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNode, onAddComment, onResolveComment, onDeleteComment, selectedNodeId }: CommentsPanelProps & { selectedNodeId: string | null }) {
+function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNode, onAddComment, onResolveComment, onDeleteComment, selectedNodeId, draftKey }: CommentsPanelProps & { selectedNodeId: string | null; draftKey: string }) {
   const { t } = useTranslation();
-  const [newContent, setNewContent] = useState('');
-  const [replyTo, setReplyTo] = useState<string | null>(null);
-  const [replyContent, setReplyContent] = useState('');
+  const [drafts, setDrafts] = useAtom(commentDraftsAtom);
+  const { text: newContent, replyTo, reply: replyContent } = drafts[draftKey] ?? EMPTY_DRAFT;
+  const updateDraft = (change: Partial<CommentDraft>) => setDrafts(all => {
+    const next = { ...(all[draftKey] ?? EMPTY_DRAFT), ...change };
+    const { [draftKey]: _previous, ...others } = all;
+    return next.text === '' && next.replyTo === null && next.reply === '' ? others : { ...others, [draftKey]: next };
+  });
+  const setNewContent = (text: string) => updateDraft({ text });
+  const setReplyTo = (id: string | null) => updateDraft({ replyTo: id });
+  const setReplyContent = (reply: string) => updateDraft({ reply });
   const [showAll, setShowAll] = useState(true);
   const alive = useRef(true);
   useLayoutEffect(() => {
@@ -127,7 +171,7 @@ function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNo
   };
 
   const handleCommentKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey) return;
+    if (keepTextOnEscape(event) || event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     handleSubmit();
   };
@@ -135,12 +179,11 @@ function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNo
   const handleReply = (parentId: string) => {
     if (!replyContent.trim()) return;
     onAddComment(replyContent.trim(), selectedNodeId ?? null, parentId);
-    setReplyContent('');
-    setReplyTo(null);
+    updateDraft({ replyTo: null, reply: '' });
   };
 
   const handleReplyKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>, parentId: string) => {
-    if (event.key !== 'Enter' || event.shiftKey) return;
+    if (keepTextOnEscape(event) || event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     handleReply(parentId);
   };
@@ -234,7 +277,7 @@ function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNo
                 />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <button className="btn btn-sm" onClick={() => handleReply(comment.id)} style={{ fontSize: 10 }}>{t('collab.commentsSend')}</button>
-                  <button className="btn btn-xs" onClick={() => { setReplyTo(null); setReplyContent(''); }} style={{ fontSize: 10 }}>{t('common.cancel')}</button>
+                  <button className="btn btn-xs" onClick={() => updateDraft({ replyTo: null, reply: '' })} style={{ fontSize: 10 }}>{t('common.cancel')}</button>
                 </div>
               </div>
             )}
