@@ -7,6 +7,14 @@ export const NODE_WIDTH = 220;
 export const NODE_NOTE_WIDTH = 260;
 export const NODE_HEADER_H = 32;
 export const NODE_PIN_H = 22;
+// The node body (.bio-widget in index.css, styles/ux/node-body.css): a
+// parameter row with its label and a 22 px control, a field that takes the
+// whole width under its label (a three-line text box, a file path with
+// Browse), and the padding above and below the fields.
+export const NODE_FIELD_ROW_H = 24;
+export const NODE_TEXT_FIELD_H = 80;
+export const NODE_FILE_FIELD_H = 52;
+export const NODE_FIELDS_PAD = 10;
 
 export interface WidgetEntry {
   key: string;

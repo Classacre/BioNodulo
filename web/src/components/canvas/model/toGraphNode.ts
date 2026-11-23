@@ -11,6 +11,7 @@ import {
   NODE_HEADER_H, NODE_NOTE_WIDTH, NODE_WIDTH, isInlineFileValueSpec, isInteractiveWidgetSpec,
 } from '../../../utils/nodeLayout';
 import { resolveNodeOutputs } from '../../../utils/nodeOutputs';
+import { partitionParams, type ParamDensity, type ParamsExpanded } from '../../../utils/paramVisibility';
 import { IO_INPUTS_TYPE, getSubgraphPorts } from '../../../utils/subgraphView';
 import { isFlagOn } from './nodeFlags';
 
@@ -36,6 +37,8 @@ export interface GraphNodeOptions {
   defaultShape: string;
   /** Title of a node that has neither a title nor a known type. */
   fallbackTitle: string;
+  /** Which parameters a node shows ("Parameters on nodes"). */
+  paramDensity: ParamDensity;
 }
 
 export const NO_PORTS: PortTypes = { inputs: new Map(), outputs: new Map() };
@@ -43,6 +46,17 @@ export const NO_PORTS: PortTypes = { inputs: new Map(), outputs: new Map() };
 // Stable empty array so nodes with no linked parameter keep a value-stable
 // `linkedParams` (a fresh `[]` each build would defeat the BioNode memo).
 const NONE_LINKED: string[] = [];
+
+/** A stored ui.paramsExpanded, if it is one the editor writes. */
+function expansionOf(wn: WorkflowNode): ParamsExpanded | undefined {
+  const value = wn.ui?.paramsExpanded;
+  return value === 'more' || value === 'all' ? value : undefined;
+}
+
+function keptParams(wn: WorkflowNode): string[] {
+  const kept = wn.ui?.shownParams;
+  return Array.isArray(kept) ? kept.filter((key): key is string => typeof key === 'string') : [];
+}
 
 /** The catalogue entry of a node, else the metadata saved with it. */
 export function nodeMeta(wn: WorkflowNode, objectInfo: ObjectInfo): NodeMetadata | null {
@@ -98,6 +112,9 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
       && connectedIn.has(`${wn.id}:${key}`))
     .map(([key]) => key);
   const linkedParams = linked.length ? linked : NONE_LINKED;
+  const paramLayers = meta && !visualOnly && !isReroute
+    ? partitionParams(meta, params, linkedParams, options.paramDensity, keptParams(wn))
+    : undefined;
 
   // Every handle a link may attach to. Parameters are included: a
   // parameter's connection point is a handle named after the parameter.
@@ -142,6 +159,9 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
     headerInputs: implicitPorts.inputs.filter(port => !visibleInputs.required[port.name] && !visibleInputs.optional[port.name]),
     headerOutputs: implicitPorts.outputs.filter(port => !subgraphOutputs?.some(output => output.name === port.name)),
     linkedParams,
+    paramLayers,
+    paramsExpanded: expansionOf(wn),
+    paramDensity: options.paramDensity,
     meta,
     color: wn.ui?.color || nodeColor(meta),
     muted: isFlagOn(wn, 'muted'),

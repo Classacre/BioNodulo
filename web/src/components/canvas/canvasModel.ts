@@ -2,6 +2,7 @@
 // node looks like once resolved for drawing (GraphNode), and the imperative
 // handle the editor uses to act on the canvas (WorkflowCanvasRef).
 import type { NodeMetadata, NodeStatus, WorkflowNode } from '../../types';
+import type { ParamDensity, ParamLayers, ParamsExpanded } from '../../utils/paramVisibility';
 import type { FitViewOptions } from '@xyflow/react';
 import type { AlignEdge, DistributeAxis } from './alignment';
 import type { BioNodeActions } from './bioNodeActions';
@@ -35,6 +36,12 @@ export interface GraphNode {
   params: Record<string, unknown>;
   /** Parameter keys fed by a link: their row shows "linked" instead of a field. */
   linkedParams: string[];
+  /** The parameter fields in the layers the body draws them in; absent on a node without any. */
+  paramLayers?: ParamLayers;
+  /** How far the hidden parameters are opened (ui.paramsExpanded). */
+  paramsExpanded?: ParamsExpanded;
+  /** The "Parameters on nodes" setting the layers were made for. */
+  paramDensity?: ParamDensity;
   meta: NodeMetadata | null;
   color: string;
   muted: boolean;

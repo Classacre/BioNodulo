@@ -211,6 +211,13 @@ export function useCanvasActions({
         updateNode(id, n => ({ ...n, params: { ...(n.params || {}), [key]: value } }));
         if (history) onPushHistory();
       },
+      // How far a node is opened is a view of it, not an edit: no undo step.
+      setParamsExpanded: (id, expanded) => {
+        updateNode(id, n => {
+          const { paramsExpanded: _old, ...ui } = n.ui ?? {};
+          return { ...n, ui: expanded ? { ...ui, paramsExpanded: expanded } : ui };
+        });
+      },
       ungroup: (groupId) => {
         emitNodes(nodes()
           .filter(n => n.id !== groupId)

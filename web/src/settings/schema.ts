@@ -283,6 +283,15 @@ export const SETTINGS = [
     aliases: ['font', 'size', 'text', 'node', 'label'],
   }),
   defineSetting({
+    key: 'bionodulo.canvas.paramDensity', section: 'canvas', type: 'select', default: 'compact',
+    options: [
+      { value: 'compact', labelKey: 'settings.canvas.paramDensityCompact' },
+      { value: 'all', labelKey: 'settings.canvas.paramDensityAll' },
+    ],
+    labelKey: 'settings.canvas.paramDensity', descriptionKey: 'settings.canvas.paramDensityDescription',
+    aliases: ['parameters', 'fields', 'widgets', 'advanced', 'more', 'optional', 'node'],
+  }),
+  defineSetting({
     key: 'bionodulo.canvas.panOnScroll', section: 'canvas', type: 'boolean', default: true,
     labelKey: 'settings.canvas.panOnScroll', descriptionKey: 'settings.canvas.panOnScrollDescription',
     aliases: ['scroll', 'pan', 'zoom', 'wheel', 'mouse'],

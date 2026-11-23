@@ -136,6 +136,10 @@ export interface WorkflowNode {
      *  Every parameter has one now, so the editor reads past this and never
      *  writes it; saved workflows keep it, and the export converters read it. */
     promotedInputs?: string[];
+    /** How far the parameters a node hides are opened: those under "N more", or those and "Advanced". */
+    paramsExpanded?: 'more' | 'all';
+    /** Parameters the user keeps on the node whatever their value. */
+    shownParams?: string[];
     width?: number;
     height?: number;
     validation?: {
