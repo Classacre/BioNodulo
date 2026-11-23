@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,8 +10,9 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 
 use crate::backend_log::BackendLog;
-use crate::failure::ShellError;
-use crate::{paths, port};
+use crate::discovery::{self, Discovery};
+use crate::failure::{ShellError, STOPPED_AFTER_START};
+use crate::{paths, port, settings, wsl};
 
 const MAX_LOG_LINES: usize = 2000;
 /// Lines a page gets when it backfills its log view; also its DOM cap.
@@ -18,6 +20,24 @@ pub const BACKFILL_LOG_LINES: usize = 500;
 /// Lines carried by the startup state for the error page.
 const STATE_LOG_LINES: usize = 20;
 const FORCE_KILL_GRACE: Duration = Duration::from_secs(10);
+/// How often a running backend is checked for having exited.
+const WATCH_INTERVAL: Duration = Duration::from_secs(1);
+/// The native backend's preferred port, the one every earlier version used
+/// when it was free.
+const NATIVE_BASE_PORT: u16 = 8188;
+/// How long the stored port may stay busy after a stop before another is
+/// chosen: under WSL the Windows side of the port forwarding lets go of a port
+/// a moment after the backend inside the distribution has.
+const PORT_RELEASE_WAIT: Duration = Duration::from_secs(3);
+/// Settings keys of the port each launch mode used last. Separate, so that
+/// switching local execution on and off does not move either origin.
+const PORT_KEY_NATIVE: &str = "backendPort";
+const PORT_KEY_WSL: &str = "backendPortWsl";
+/// Inside the distribution the backend listens on every interface, so the
+/// shell can fall back to the distribution's own address when loopback
+/// forwarding is broken.
+const WSL_BIND_HOST: &str = "0.0.0.0";
+const NATIVE_BIND_HOST: &str = "127.0.0.1";
 const HEALTH_TIMEOUT_NATIVE: Duration = Duration::from_secs(60);
 /// A cold WSL VM boots, mounts and imports over 9P before the backend listens.
 const HEALTH_TIMEOUT_WSL: Duration = Duration::from_secs(180);
@@ -112,13 +132,29 @@ struct Inner {
     log_file: Option<BackendLog>,
     startup: StartupState,
     server_url: String,
+    /// The port of the current (or last) backend: the discovery file and the
+    /// WSL stop name it.
     port: u16,
-    child_pid: Option<u32>,
+    /// Whether the current backend runs inside the WSL distribution.
+    via_wsl: bool,
+    /// Grows with every start, so a watcher of an earlier backend never acts
+    /// on a later one.
+    generation: u64,
+    /// The discovery file, while it exists.
+    discovery: Option<PathBuf>,
 }
 
 pub struct Supervisor {
     inner: Arc<Mutex<Inner>>,
     child: Arc<tokio::sync::Mutex<Option<Child>>>,
+    /// The kill-on-close job the backend runs in. Closing it ends the backend
+    /// and everything it started, and Windows closes it when the shell exits,
+    /// however it exits.
+    #[cfg(windows)]
+    job: Arc<Mutex<Option<job::Job>>>,
+    /// Held while a backend line is recorded and emitted (see
+    /// [`SupervisorHandles::append_log_with`]).
+    log_order: Arc<Mutex<()>>,
 }
 
 impl Default for Supervisor {
@@ -133,11 +169,142 @@ impl Default for Supervisor {
                 startup: StartupState::default(),
                 server_url: String::new(),
                 port: 0,
-                child_pid: None,
+                via_wsl: false,
+                generation: 0,
+                discovery: None,
             })),
             child: Arc::new(tokio::sync::Mutex::new(None)),
+            #[cfg(windows)]
+            job: Arc::new(Mutex::new(None)),
+            log_order: Arc::new(Mutex::new(())),
         }
     }
+}
+
+/// How a backend launch is set up: where it listens and what it accepts.
+struct Launch {
+    via_wsl: bool,
+    port: u16,
+    /// The WSL distribution's own address, when it could be resolved.
+    vm_ip: Option<String>,
+}
+
+impl Launch {
+    fn bind_host(&self) -> &'static str {
+        if self.via_wsl {
+            WSL_BIND_HOST
+        } else {
+            NATIVE_BIND_HOST
+        }
+    }
+
+    fn loopback_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// Where `/api/health` is probed, in order.
+    fn candidate_urls(&self) -> Vec<String> {
+        wsl::candidate_urls(self.port, self.vm_ip.as_deref())
+    }
+
+    fn app_args(&self, project_root: &str) -> Vec<String> {
+        vec![
+            "--host".into(),
+            self.bind_host().into(),
+            "--port".into(),
+            self.port.to_string(),
+            "--project-root".into(),
+            project_root.into(),
+        ]
+    }
+
+    /// The backend's environment. The Host allowlist turns on the backend's
+    /// guard against DNS rebinding: without it a web page can point a name it
+    /// controls at this unauthenticated API.
+    fn env(&self, py_path: String, venv_dir: String, cloudflared: Option<String>) -> Vec<(String, String)> {
+        let allowed_hosts = if self.via_wsl {
+            wsl::allowed_hosts(self.vm_ip.as_deref())
+        } else {
+            "localhost".to_string()
+        };
+        let mut envs: Vec<(String, String)> = vec![
+            ("PYTHONPATH".into(), py_path),
+            ("PYTHONUNBUFFERED".into(), "1".into()),
+            ("VIRTUAL_ENV".into(), venv_dir),
+            ("BIONODULO_HOST".into(), self.bind_host().into()),
+            ("BIONODULO_PORT".into(), self.port.to_string()),
+            ("BIONODULO_ALLOWED_HOSTS".into(), allowed_hosts),
+            (
+                "BIONODULO_CORS_ORIGINS".into(),
+                format!("{},https://cloud.bionodulo.com", self.loopback_url()),
+            ),
+            ("BIONODULO_CORS_ALLOW_LOOPBACK".into(), "1".into()),
+        ];
+        if let Some(path) = cloudflared {
+            envs.push(("BIONODULO_CLOUDFLARED".into(), path));
+        }
+        envs
+    }
+}
+
+/// What one look at a running backend found.
+#[derive(Debug, PartialEq, Eq)]
+enum Watch {
+    Running,
+    /// Stopped on purpose, or replaced by a newer start: stop watching.
+    Gone,
+    /// It exited on its own; the text is its exit status.
+    Crashed(String),
+}
+
+/// The error text for a backend that exited after it had become ready.
+fn crash_message(status: &str) -> String {
+    format!("{STOPPED_AFTER_START} ({status}).")
+}
+
+/// Look at the child once. A child that has exited while the status still
+/// says Running is a crash: the status becomes Error, the child is reaped and
+/// the discovery file goes, all before anyone is told.
+async fn check_child(
+    inner: &Mutex<Inner>,
+    child: &tokio::sync::Mutex<Option<Child>>,
+    generation: u64,
+) -> Watch {
+    let mut guard = child.lock().await;
+    if inner.lock().unwrap().generation != generation {
+        return Watch::Gone;
+    }
+    let Some(running) = guard.as_mut() else {
+        return Watch::Gone;
+    };
+    let status = match running.try_wait() {
+        Ok(None) => return Watch::Running,
+        Ok(Some(status)) => status.to_string(),
+        Err(error) => {
+            log::warn!("[supervisor] cannot check the backend process: {error}");
+            return Watch::Running;
+        }
+    };
+    let published = {
+        let mut inner = inner.lock().unwrap();
+        if inner.status != PythonStatus::Running {
+            return Watch::Gone;
+        }
+        inner.status = PythonStatus::Error;
+        inner.discovery.take()
+    };
+    guard.take();
+    if let Some(path) = published {
+        discovery::remove(&path);
+    }
+    Watch::Crashed(status)
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl Supervisor {
@@ -227,6 +394,7 @@ impl Supervisor {
             inner.status = PythonStatus::Starting;
             inner.startup = inner.startup.fresh();
             inner.attempt_seq = inner.log_seq;
+            inner.generation += 1;
         }
         let _ = app.emit("python:status-change", PythonStatus::Starting.as_str());
         true
@@ -285,16 +453,46 @@ impl Supervisor {
         // process is launched through wsl.exe, and the socket has to be
         // reachable across the VM boundary.
         let via_wsl = crate::wsl_mode_enabled(app);
-        let base_port = if via_wsl { crate::wsl::MIN_FORWARDED_PORT } else { 8188 };
-        let free = port::find_free_port(base_port).map_err(|e| e.to_string())?;
-        // Loopback-only would be unreachable from Windows; WSL forwards a
-        // listener bound to all interfaces.
-        let bind_host = if via_wsl { "0.0.0.0" } else { "127.0.0.1" };
-        let url = format!("http://127.0.0.1:{free}");
+        // The backend's Host allowlist has to name the distribution's own
+        // address before it starts, for the fallback when loopback forwarding
+        // is broken, so it is resolved now, beside the port choice.
+        let vm_ip_lookup = via_wsl.then(|| tokio::spawn(wsl::runtime::vm_ip()));
+
+        let data_root = paths::data_root(app);
+        // Left behind by a shell that did not get to clean up.
+        discovery::remove(&discovery::file_in(&data_root));
+
+        let port_key = if via_wsl { PORT_KEY_WSL } else { PORT_KEY_NATIVE };
+        let base_port = if via_wsl { wsl::MIN_FORWARDED_PORT } else { NATIVE_BASE_PORT };
+        let stored = port::stored_port(&settings::get(app, port_key), base_port);
+        if let Some(stored) = stored {
+            wait_until_free(stored, PORT_RELEASE_WAIT).await;
+        }
+        let (free, changed) = port::choose_port(stored, base_port).map_err(|e| e.to_string())?;
+        if changed {
+            log::warn!(
+                "[supervisor] port {} is in use, so the backend uses {free}: the editor opens on a \
+                 new address and starts without the drafts, preferences and sign-in kept for the old one",
+                stored.unwrap_or_default()
+            );
+        }
+
+        let starting = if via_wsl {
+            "Starting backend inside WSL2…"
+        } else {
+            "Starting local backend…"
+        };
+        self.progress(app, "start_process", starting, false);
+        let vm_ip = match vm_ip_lookup {
+            Some(lookup) => lookup.await.ok().flatten(),
+            None => None,
+        };
+        let launch = Launch { via_wsl, port: free, vm_ip };
         {
             let mut inner = self.inner.lock().unwrap();
             inner.port = free;
-            inner.server_url = url.clone();
+            inner.via_wsl = via_wsl;
+            inner.server_url = launch.loopback_url();
         }
 
         let _ = std::fs::create_dir_all(&workspace);
@@ -303,20 +501,19 @@ impl Supervisor {
         // Under WSL the workspace lives on ext4 inside the distribution. Runs
         // touch a great many files, and /mnt/c costs roughly 10x each time.
         let project_root: String = if via_wsl {
-            crate::wsl::linux_workspace()
+            wsl::linux_workspace()
         } else {
             workspace.to_string_lossy().into_owned()
         };
 
-        let cors_origins = format!("{},https://cloud.bionodulo.com", url);
-        let cf = crate::paths::cloudflared_path(app);
+        let cf = paths::cloudflared_path(app);
 
         // Every path handed across the WSL boundary must already be a Linux
         // path, and the environment must travel explicitly: variables set on
         // wsl.exe do not reach the process inside the distribution.
-        let to_side = |path: &std::path::Path| -> Result<String, String> {
+        let to_side = |path: &Path| -> Result<String, String> {
             if via_wsl {
-                crate::wsl::to_wsl_path(path)
+                wsl::to_wsl_path(path)
             } else {
                 Ok(path.to_string_lossy().into_owned())
             }
@@ -325,43 +522,23 @@ impl Supervisor {
         let workdir = to_side(&backend)?;
         let py_path = to_side(&backend)?;
         let venv_dir = if via_wsl {
-            crate::wsl::venv_path()
+            wsl::venv_path()
         } else {
             venv.to_string_lossy().into_owned()
         };
 
-        let app_args: Vec<String> = vec![
-            "--host".into(),
-            bind_host.into(),
-            "--port".into(),
-            free.to_string(),
-            "--project-root".into(),
-            project_root.clone(),
-        ];
-        let mut envs: Vec<(String, String)> = vec![
-            ("PYTHONPATH".into(), py_path),
-            ("PYTHONUNBUFFERED".into(), "1".into()),
-            ("VIRTUAL_ENV".into(), venv_dir),
-            ("BIONODULO_HOST".into(), bind_host.into()),
-            ("BIONODULO_PORT".into(), free.to_string()),
-            ("BIONODULO_CORS_ORIGINS".into(), cors_origins),
-            ("BIONODULO_CORS_ALLOW_LOOPBACK".into(), "1".into()),
-        ];
+        let app_args = launch.app_args(&project_root);
         // cloudflared is a Windows executable, so it cannot be launched from
         // inside the distribution. Sharing a workflow falls back to the cloud
         // path there rather than silently pointing at an unrunnable binary.
-        if cf.exists() && !via_wsl {
-            envs.push((
-                "BIONODULO_CLOUDFLARED".into(),
-                cf.to_string_lossy().into_owned(),
-            ));
-        }
+        let cloudflared = (cf.exists() && !via_wsl).then(|| cf.to_string_lossy().into_owned());
+        let envs = launch.env(py_path, venv_dir, cloudflared);
 
         let mut cmd = if via_wsl {
             let mut c = Command::new("wsl.exe");
-            c.args(crate::wsl::backend_argv(
+            c.args(wsl::backend_argv(
                 &workdir,
-                &crate::wsl::linux_python(),
+                &wsl::linux_python(),
                 &script,
                 &app_args,
                 &envs,
@@ -380,20 +557,13 @@ impl Supervisor {
             .kill_on_drop(false);
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let starting = if via_wsl {
-            "Starting backend inside WSL2…"
-        } else {
-            "Starting local backend…"
-        };
-        self.progress(app, "start_process", starting, false);
         let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn backend: {e}"))?;
-        let pid = child.id();
-        self.inner.lock().unwrap().child_pid = pid;
+        #[cfg(windows)]
+        self.adopt_into_job(&child);
 
         // Stream stdout + stderr into the ring buffer, backend.log and events.
         if let Some(out) = child.stdout.take() {
@@ -422,7 +592,7 @@ impl Supervisor {
             }
         });
 
-        let waited = self.wait_for_ready(url, free, via_wsl, budget).await;
+        let waited = self.wait_for_ready(launch.candidate_urls(), budget).await;
         ticker.abort();
         match waited {
             Ok(reachable) => {
@@ -430,7 +600,12 @@ impl Supervisor {
                 // Adopt whichever address answered: under WSL that may be the
                 // distribution's own IP rather than loopback.
                 self.inner.lock().unwrap().server_url = reachable;
+                if stored != Some(free) {
+                    settings::set_internal(app, port_key, serde_json::json!(free));
+                }
+                self.publish(&data_root, free);
                 self.set_status(app, PythonStatus::Running);
+                self.watch(app);
                 Ok(())
             }
             Err(e) => {
@@ -439,6 +614,68 @@ impl Supervisor {
                 let _ = self.stop().await;
                 Err(e)
             }
+        }
+    }
+
+    /// Write the discovery file for the backend that just became ready.
+    fn publish(&self, dir: &Path, port: u16) {
+        let record = Discovery::new(port, env!("CARGO_PKG_VERSION"), unix_now());
+        match discovery::write(dir, &record) {
+            Ok(path) => self.inner.lock().unwrap().discovery = Some(path),
+            Err(error) => log::warn!("[supervisor] could not write {}: {error}", discovery::FILE_NAME),
+        }
+    }
+
+    fn unpublish(&self) {
+        let published = self.inner.lock().unwrap().discovery.take();
+        if let Some(path) = published {
+            discovery::remove(&path);
+        }
+    }
+
+    /// Watch the backend that just became ready: one that exits on its own is
+    /// reported through the error page, with a Retry.
+    fn watch(&self, app: &AppHandle) {
+        let generation = self.inner.lock().unwrap().generation;
+        let inner = self.inner.clone();
+        let child = self.child.clone();
+        #[cfg(windows)]
+        let job = self.job.clone();
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(WATCH_INTERVAL).await;
+                match check_child(&inner, &child, generation).await {
+                    Watch::Running => {}
+                    Watch::Gone => return,
+                    Watch::Crashed(status) => {
+                        log::error!("[supervisor] the backend exited while running ({status})");
+                        // Ends whatever the backend left running.
+                        #[cfg(windows)]
+                        drop(job.lock().unwrap().take());
+                        let _ = app.emit("python:status-change", PythonStatus::Error.as_str());
+                        crate::show_startup_failure(&app, &crash_message(&status));
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    fn adopt_into_job(&self, child: &Child) {
+        let adopted = job::Job::kill_on_close().and_then(|job| {
+            let handle = child
+                .raw_handle()
+                .ok_or_else(|| std::io::Error::other("the backend has already exited"))?;
+            job.assign(handle)?;
+            Ok(job)
+        });
+        match adopted {
+            Ok(job) => *self.job.lock().unwrap() = Some(job),
+            Err(error) => log::warn!(
+                "[supervisor] backend not in a job object, so it may outlive a crash of the shell: {error}"
+            ),
         }
     }
 
@@ -479,40 +716,23 @@ impl Supervisor {
     /// Probe `/api/health` until the backend answers, returning the base URL
     /// that did.
     ///
-    /// Loopback is probed from the first moment. Under WSL the distribution's
-    /// own address is a fallback for when loopback forwarding is broken (after
-    /// sleep/wake, under some VPN drivers); finding it spawns another wsl.exe,
-    /// so it is resolved beside the probes rather than before them and joins
-    /// the candidates once known. Every candidate is tried on each pass.
-    async fn wait_for_ready(
-        &self,
-        loopback: String,
-        port: u16,
-        via_wsl: bool,
-        budget: Duration,
-    ) -> Result<String, String> {
+    /// Under WSL the distribution's own address follows loopback, for when
+    /// loopback forwarding is broken (after sleep/wake, under some VPN
+    /// drivers). Every candidate is tried on each pass.
+    async fn wait_for_ready(&self, candidates: Vec<String>, budget: Duration) -> Result<String, String> {
         let client = reqwest::Client::builder()
             .timeout(HEALTH_REQ_TIMEOUT)
             .build()
             .map_err(|e| e.to_string())?;
-        let mut candidates = vec![loopback];
-        let mut vm_ip = via_wsl.then(|| tokio::spawn(crate::wsl::runtime::vm_ip()));
 
         let start = Instant::now();
-        let outcome = loop {
+        loop {
             if start.elapsed() >= budget {
-                break Err(format!(
+                return Err(format!(
                     "Backend did not become ready within {}s.{}",
                     budget.as_secs(),
                     self.recent_output()
                 ));
-            }
-            if vm_ip.as_ref().is_some_and(|task| task.is_finished()) {
-                if let Some(task) = vm_ip.take() {
-                    if let Ok(Some(ip)) = task.await {
-                        candidates = crate::wsl::candidate_urls(port, Some(&ip));
-                    }
-                }
             }
             {
                 let mut guard = self.child.lock().await;
@@ -521,42 +741,54 @@ impl Supervisor {
                         // "Check the logs" is useless advice when the backend
                         // died before writing any: quote what it actually
                         // printed, which is where the real cause is.
-                        break Err(format!(
+                        return Err(format!(
                             "Backend exited ({status}) before becoming ready.{}",
                             self.recent_output()
                         ));
                     }
                 }
             }
-            let mut answered = None;
             for base in &candidates {
                 if let Ok(resp) = client.get(format!("{base}/api/health")).send().await {
                     if resp.status().is_success() {
-                        answered = Some(base.clone());
-                        break;
+                        return Ok(base.clone());
                     }
                 }
             }
-            if let Some(base) = answered {
-                break Ok(base);
-            }
             tokio::time::sleep(Duration::from_millis(150)).await;
-        };
-        if let Some(task) = vm_ip {
-            task.abort();
         }
-        outcome
     }
 
+    /// Stop the backend and everything it started, and withdraw the discovery
+    /// file.
     pub async fn stop(&self) -> Result<(), String> {
         let mut guard = self.child.lock().await;
+        self.unpublish();
         let Some(mut child) = guard.take() else {
+            self.release_job();
             self.force_status(PythonStatus::Stopped);
             return Ok(());
         };
         self.force_status(PythonStatus::Stopping);
 
-        // Graceful SIGTERM (Unix) then SIGKILL after grace; on Windows, kill().
+        let (via_wsl, port) = {
+            let inner = self.inner.lock().unwrap();
+            (inner.via_wsl, inner.port)
+        };
+        if via_wsl {
+            wsl::runtime::stop_backend(&mut child, WSL_BIND_HOST, port, FORCE_KILL_GRACE).await;
+        } else {
+            self.stop_native(&mut child).await;
+        }
+        self.release_job();
+        self.force_status(PythonStatus::Stopped);
+        Ok(())
+    }
+
+    /// Unix: SIGTERM, then SIGKILL after the grace period. Windows has no
+    /// signal to ask with, so the job ends the backend and its children at
+    /// once.
+    async fn stop_native(&self, child: &mut Child) {
         #[cfg(unix)]
         {
             if let Some(pid) = child.id() {
@@ -567,16 +799,23 @@ impl Supervisor {
         }
         #[cfg(windows)]
         {
-            let _ = child.start_kill();
+            let terminated = self.job.lock().unwrap().as_ref().is_some_and(|job| job.terminate().is_ok());
+            if !terminated {
+                let _ = child.start_kill();
+            }
         }
 
-        let killed = tokio::time::timeout(FORCE_KILL_GRACE, child.wait()).await;
-        if killed.is_err() {
+        let ended = tokio::time::timeout(FORCE_KILL_GRACE, child.wait()).await;
+        if ended.is_err() {
             let _ = child.start_kill(); // SIGKILL on Unix
             let _ = child.wait().await;
         }
-        self.force_status(PythonStatus::Stopped);
-        Ok(())
+    }
+
+    /// Close the job, which ends anything still in it.
+    fn release_job(&self) {
+        #[cfg(windows)]
+        drop(self.job.lock().unwrap().take());
     }
 
     fn force_status(&self, status: PythonStatus) {
@@ -587,7 +826,16 @@ impl Supervisor {
     fn handles(&self) -> SupervisorHandles {
         SupervisorHandles {
             inner: self.inner.clone(),
+            log_order: self.log_order.clone(),
         }
+    }
+}
+
+/// Wait, briefly, for a port we used last time to be released.
+async fn wait_until_free(port: u16, at_most: Duration) {
+    let start = Instant::now();
+    while !port::is_port_free(port) && start.elapsed() < at_most {
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
 
@@ -621,6 +869,7 @@ async fn pump_lines(stream: impl AsyncRead + Unpin, handles: SupervisorHandles, 
 #[derive(Clone)]
 struct SupervisorHandles {
     inner: Arc<Mutex<Inner>>,
+    log_order: Arc<Mutex<()>>,
 }
 
 impl SupervisorHandles {
@@ -658,8 +907,18 @@ impl SupervisorHandles {
     }
 
     fn append_log(&self, app: &AppHandle, line: String) {
+        self.append_log_with(line, |seq, line| {
+            let _ = app.emit("python:log", serde_json::json!({ "seq": seq, "line": line }));
+        });
+    }
+
+    /// Record a line and hand it to `emit` in one step. The stdout and stderr
+    /// readers both call this, and a page drops a line whose `seq` is not
+    /// above the last one it showed, so lines must leave in sequence order.
+    fn append_log_with(&self, line: String, emit: impl FnOnce(u64, &str)) {
+        let _order = self.log_order.lock().unwrap();
         let (seq, line) = self.record_line(line);
-        let _ = app.emit("python:log", serde_json::json!({ "seq": seq, "line": line }));
+        emit(seq, &line);
     }
 
     /// Keep one backend line in the buffer and backend.log; returns its
@@ -687,6 +946,88 @@ impl SupervisorHandles {
             }
         }
         (inner.log_seq, line)
+    }
+}
+
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::RawHandle;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    /// A Windows job object whose processes all end when its last handle
+    /// closes. The shell holds the only handle, so the backend and whatever it
+    /// started (tool processes, a collaboration tunnel) end with the shell,
+    /// even when the shell crashes or is killed.
+    pub struct Job(HANDLE);
+
+    // The handle is only ever passed to the kernel, which synchronises access.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        pub fn kill_on_close() -> std::io::Result<Job> {
+            // SAFETY: null attributes and name create an anonymous job; the
+            // handle is owned by the returned Job and closed by its Drop.
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let job = Job(handle);
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: `limits` is the structure this information class names,
+            // passed with its exact size.
+            let set = unsafe {
+                SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    std::ptr::from_ref(&limits).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            if set == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(job)
+        }
+
+        pub fn assign(&self, process: RawHandle) -> std::io::Result<()> {
+            // SAFETY: `process` is the live handle of a child we spawned.
+            if unsafe { AssignProcessToJobObject(self.0, process) } == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        /// End every process in the job now.
+        pub fn terminate(&self) -> std::io::Result<()> {
+            // SAFETY: the handle is valid until Drop.
+            if unsafe { TerminateJobObject(self.0, 1) } == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        #[cfg(test)]
+        pub fn contains(&self, process: RawHandle) -> bool {
+            use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+            let mut inside = 0;
+            // SAFETY: both handles are live; `inside` is a valid out pointer.
+            unsafe { IsProcessInJob(process, self.0, &mut inside) != 0 && inside != 0 }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: the handle is owned by this Job and closed exactly once.
+            unsafe { CloseHandle(self.0) };
+        }
     }
 }
 
@@ -794,5 +1135,212 @@ mod tests {
         for key in ["stage", "label", "done", "elapsed_secs", "error", "notices", "rev", "recent_log"] {
             assert!(json.get(key).is_some(), "{key} missing from {json}");
         }
+    }
+
+    fn env_value<'a>(envs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+        envs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    fn launch_env(launch: &Launch) -> Vec<(String, String)> {
+        launch.env("/backend".into(), "/venv".into(), None)
+    }
+
+    #[test]
+    fn both_launch_modes_turn_the_host_allowlist_on() {
+        let native = Launch { via_wsl: false, port: 8188, vm_ip: None };
+        let envs = launch_env(&native);
+        assert_eq!(env_value(&envs, "BIONODULO_ALLOWED_HOSTS"), Some("localhost"));
+        assert_eq!(env_value(&envs, "BIONODULO_HOST"), Some("127.0.0.1"));
+        assert_eq!(env_value(&envs, "BIONODULO_PORT"), Some("8188"));
+        assert_eq!(native.app_args("/w")[..4], ["--host", "127.0.0.1", "--port", "8188"]);
+
+        let wsl = Launch { via_wsl: true, port: 8300, vm_ip: None };
+        let envs = launch_env(&wsl);
+        assert_eq!(env_value(&envs, "BIONODULO_ALLOWED_HOSTS"), Some("localhost"));
+        assert_eq!(env_value(&envs, "BIONODULO_HOST"), Some("0.0.0.0"));
+        assert_eq!(wsl.app_args("/w")[..4], ["--host", "0.0.0.0", "--port", "8300"]);
+
+        // The fallback address must pass the allowlist, or the fallback that
+        // exists for broken loopback forwarding would be refused.
+        let wsl = Launch { via_wsl: true, port: 8300, vm_ip: Some("172.24.60.3".into()) };
+        let envs = launch_env(&wsl);
+        assert_eq!(
+            env_value(&envs, "BIONODULO_ALLOWED_HOSTS"),
+            Some("localhost,127.0.0.1,[::1],172.24.60.3")
+        );
+        assert_eq!(wsl.candidate_urls(), ["http://127.0.0.1:8300", "http://172.24.60.3:8300"]);
+    }
+
+    #[test]
+    fn the_environment_keeps_cors_on_the_loopback_origin_and_cloudflared_when_given() {
+        let launch = Launch { via_wsl: true, port: 8300, vm_ip: Some("172.24.60.3".into()) };
+        let envs = launch.env("/b".into(), "/v".into(), Some("C:\\cf.exe".into()));
+        assert_eq!(
+            env_value(&envs, "BIONODULO_CORS_ORIGINS"),
+            Some("http://127.0.0.1:8300,https://cloud.bionodulo.com")
+        );
+        assert_eq!(env_value(&envs, "BIONODULO_CORS_ALLOW_LOOPBACK"), Some("1"));
+        assert_eq!(env_value(&envs, "BIONODULO_CLOUDFLARED"), Some("C:\\cf.exe"));
+        assert_eq!(env_value(&launch_env(&launch), "BIONODULO_CLOUDFLARED"), None);
+    }
+
+    #[test]
+    fn lines_from_both_readers_leave_in_sequence_order() {
+        let sup = Supervisor::default();
+        let emitted = Arc::new(Mutex::new(Vec::new()));
+        let readers: Vec<_> = ["stdout", "stderr"]
+            .into_iter()
+            .map(|name| {
+                let handles = sup.handles();
+                let emitted = emitted.clone();
+                std::thread::spawn(move || {
+                    for n in 0..500 {
+                        handles.append_log_with(format!("{name} {n}"), |seq, _| {
+                            emitted.lock().unwrap().push(seq);
+                        });
+                    }
+                })
+            })
+            .collect();
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        let emitted = emitted.lock().unwrap().clone();
+        assert_eq!(emitted, (1..=1000).collect::<Vec<u64>>());
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bn-supervisor-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn exits_with(code: i32) -> Command {
+        let mut cmd = if cfg!(windows) { Command::new("cmd") } else { Command::new("sh") };
+        if cfg!(windows) {
+            cmd.args(["/C", &format!("exit {code}")]);
+        } else {
+            cmd.args(["-c", &format!("exit {code}")]);
+        }
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        cmd
+    }
+
+    /// A process that runs until it is stopped (or for about 30 s).
+    fn lingers() -> Command {
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "30", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        cmd
+    }
+
+    /// A supervisor in the state a ready backend leaves it in.
+    async fn running(child: Child, generation: u64, published: Option<PathBuf>) -> Supervisor {
+        let sup = Supervisor::default();
+        {
+            let mut inner = sup.inner.lock().unwrap();
+            inner.status = PythonStatus::Running;
+            inner.generation = generation;
+            inner.discovery = published;
+        }
+        *sup.child.lock().await = Some(child);
+        sup
+    }
+
+    async fn watch_until_settled(sup: &Supervisor, generation: u64) -> Watch {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match check_child(&sup.inner, &sup.child, generation).await {
+                Watch::Running if Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backend_that_exits_while_running_is_an_exited_failure_without_a_discovery_file() {
+        let dir = scratch("crash");
+        let published = discovery::write(&dir, &Discovery::new(8188, "test", 1)).unwrap();
+        let sup = running(exits_with(3).spawn().unwrap(), 4, Some(published.clone())).await;
+
+        let Watch::Crashed(status) = watch_until_settled(&sup, 4).await else {
+            panic!("the exit was not noticed");
+        };
+
+        assert!(status.contains('3'), "{status}");
+        assert_eq!(sup.status(), PythonStatus::Error);
+        assert!(!published.exists(), "backend.json must go with the backend");
+        assert!(sup.child.lock().await.is_none(), "the exited child is reaped");
+        let shown = crate::failure::classify_failure(&crash_message(&status), &[]);
+        assert_eq!(shown.kind, crate::failure::FailureKind::Exited);
+        assert_eq!(check_child(&sup.inner, &sup.child, 4).await, Watch::Gone, "reported once");
+    }
+
+    #[tokio::test]
+    async fn a_watcher_leaves_a_running_backend_and_a_later_start_alone() {
+        let sup = running(lingers().spawn().unwrap(), 2, None).await;
+        assert_eq!(check_child(&sup.inner, &sup.child, 2).await, Watch::Running);
+        assert_eq!(check_child(&sup.inner, &sup.child, 1).await, Watch::Gone, "an older watcher");
+        assert_eq!(sup.status(), PythonStatus::Running);
+        sup.stop().await.unwrap();
+        assert_eq!(check_child(&sup.inner, &sup.child, 2).await, Watch::Gone, "stopped on purpose");
+    }
+
+    #[tokio::test]
+    async fn an_exit_during_a_deliberate_stop_is_not_a_crash() {
+        let sup = running(exits_with(0).spawn().unwrap(), 1, None).await;
+        sup.force_status(PythonStatus::Stopping);
+        assert_eq!(watch_until_settled(&sup, 1).await, Watch::Gone);
+        assert_eq!(sup.status(), PythonStatus::Stopping);
+    }
+
+    #[tokio::test]
+    async fn stop_ends_the_backend_and_withdraws_the_discovery_file() {
+        let dir = scratch("stop");
+        let published = discovery::write(&dir, &Discovery::new(8188, "test", 1)).unwrap();
+        let child = lingers().spawn().unwrap();
+        #[cfg(windows)]
+        let probe = child.raw_handle().unwrap();
+        let sup = running(child, 1, Some(published.clone())).await;
+        #[cfg(windows)]
+        {
+            let child = sup.child.lock().await;
+            sup.adopt_into_job(child.as_ref().unwrap());
+            let job = sup.job.lock().unwrap();
+            assert!(job.as_ref().unwrap().contains(probe));
+        }
+
+        let started = Instant::now();
+        sup.stop().await.unwrap();
+
+        assert!(started.elapsed() < FORCE_KILL_GRACE, "ended at once, not after the grace period");
+        assert_eq!(sup.status(), PythonStatus::Stopped);
+        assert!(!published.exists());
+        assert!(sup.child.lock().await.is_none());
+        #[cfg(windows)]
+        assert!(sup.job.lock().unwrap().is_none());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn closing_the_job_ends_the_process_in_it() {
+        let mut child = lingers().spawn().unwrap();
+        let job = job::Job::kill_on_close().unwrap();
+        job.assign(child.raw_handle().unwrap()).unwrap();
+        assert!(job.contains(child.raw_handle().unwrap()));
+
+        drop(job);
+
+        let ended = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+        assert!(ended.is_ok(), "the process outlived its job");
     }
 }

@@ -34,7 +34,6 @@ fn repo_root() -> PathBuf {
 
 fn wsl_command() -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("wsl.exe");
-    use std::os::windows::process::CommandExt;
     cmd.creation_flags(0x0800_0000);
     cmd
 }
@@ -72,7 +71,10 @@ async fn the_backend_starts_inside_the_distribution_and_answers() {
         .expect("install the engine");
 
     // 3. Launch the backend through the same argument builder the app uses.
+    //    The distribution's address is resolved first, as the app does, so the
+    //    Host allowlist accepts the fallback URL as well.
     let port = wsl::MIN_FORWARDED_PORT;
+    let vm_ip = wsl::runtime::vm_ip().await;
     let workdir = wsl::to_wsl_path(&root).expect("translate the repository path");
     let script = wsl::to_wsl_path(&root.join("main.py")).expect("translate the entry script");
     let argv = wsl::backend_argv(
@@ -93,6 +95,7 @@ async fn the_backend_starts_inside_the_distribution_and_answers() {
             ("VIRTUAL_ENV".into(), wsl::venv_path()),
             ("BIONODULO_HOST".into(), "0.0.0.0".into()),
             ("BIONODULO_PORT".into(), port.to_string()),
+            ("BIONODULO_ALLOWED_HOSTS".into(), wsl::allowed_hosts(vm_ip.as_deref())),
             ("BIONODULO_CORS_ALLOW_LOOPBACK".into(), "1".into()),
         ],
     );
@@ -111,7 +114,6 @@ async fn the_backend_starts_inside_the_distribution_and_answers() {
         .timeout(Duration::from_secs(3))
         .build()
         .expect("http client");
-    let vm_ip = wsl::runtime::vm_ip().await;
     let urls = wsl::candidate_urls(port, vm_ip.as_deref());
 
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -136,7 +138,25 @@ async fn the_backend_starts_inside_the_distribution_and_answers() {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
-    let _ = child.kill().await;
+    // 5. Stop it the way the app does. Killing wsl.exe alone can leave the
+    //    Linux process running, holding the port and the VM.
+    wsl::runtime::stop_backend(&mut child, "0.0.0.0", port, Duration::from_secs(10)).await;
+    let leftover = wsl_command()
+        .args(wsl::exec_args(
+            "/",
+            "pgrep",
+            &["-a".to_string(), "-f".to_string(), wsl::backend_pattern("0.0.0.0", port)],
+        ))
+        .output()
+        .await
+        .expect("run pgrep");
+    assert!(
+        !leftover.status.success(),
+        "a backend process outlived the stop:
+{}",
+        String::from_utf8_lossy(&leftover.stdout)
+    );
+
     let reached = reached.unwrap_or_else(|| {
         panic!("backend never answered on any of {urls:?}");
     });
