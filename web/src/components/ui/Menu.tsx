@@ -206,7 +206,9 @@ function ItemRow({ item, ctx }: { item: MenuItem; ctx: RowContext }) {
     const surface = submenuRef.current;
     const row = rowRef.current?.getBoundingClientRect();
     if (!submenu || !surface || !row) return;
-    const { width, height } = surface.getBoundingClientRect();
+    // Its laid-out size: the opening animation scales what is drawn.
+    const width = surface.offsetWidth;
+    const height = surface.offsetHeight;
     const fitsRight = row.right + width <= window.innerWidth - MARGIN;
     const side = fitsRight || row.left - width < MARGIN ? row.right : row.left - width;
     const x = Math.max(MARGIN, Math.min(side, window.innerWidth - width - MARGIN));

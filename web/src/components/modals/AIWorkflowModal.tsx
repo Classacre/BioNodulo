@@ -1120,8 +1120,9 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   );
 
   // The popped-out window is a modal dialog: Escape or a click beside it puts
-  // the chat back in the drawer. While the console has the canvas to itself
-  // the chat waits, hidden, in the drawer and comes back popped out.
+  // the chat back in the drawer. While the assistant is out of sight (the
+  // window has no room for it) the chat waits, hidden, in the drawer and
+  // comes back popped out.
   if (isPoppedOut && !presentationHidden) {
     return (
       <Dialog

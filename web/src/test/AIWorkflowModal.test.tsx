@@ -90,10 +90,9 @@ describe('AIWorkflowModal i18n', () => {
     runtimeMock.current = undefined;
   });
 
-  it('preserves console-suspended AI drafts and attachments and disables hidden popout Escape', async () => {
+  it('preserves the drafts and attachments of an assistant that is out of sight and disables hidden popout Escape', async () => {
     const { setLanguage } = await import('../i18n'); await setLanguage('en');
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
-    const { default: ConsolePanelSlot } = await import('../components/layout/ConsolePanelSlot');
     const { hasOpenOverlay } = await import('../state/overlays');
     const { installTestCommands } = await import('./helpers/commands');
     // Ctrl+Z reaches the graph only when no overlay is in the way.
@@ -101,9 +100,10 @@ describe('AIWorkflowModal i18n', () => {
     const onGraphUndo = commands.services.undo;
     const store = createStore(); store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
     const wf = workflow();
-    const content = (hidden: boolean) => <Provider store={store}><ConsolePanelSlot suspended={hidden}>
+    // The right dock keeps the assistant mounted while the window has no room for it.
+    const content = (hidden: boolean) => <Provider store={store}><div className="right-dock" inert={hidden}>
       <AIWorkflowModal workflow={wf} presentationHidden={hidden} onClose={() => undefined} onApplyWorkflow={() => undefined} />
-    </ConsolePanelSlot></Provider>;
+    </div></Provider>;
     const view = render(content(false));
     fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'UNSENT_CONSOLE_DRAFT' } });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['data'], 'UNSENT_CONSOLE.csv', { type: 'text/csv' })] } });
@@ -113,8 +113,8 @@ describe('AIWorkflowModal i18n', () => {
     expect(hasOpenOverlay()).toBe(true);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true }); expect(onGraphUndo).not.toHaveBeenCalled();
     await act(async () => { view.rerender(content(true)); await Promise.resolve(); });
-    expect(view.container.querySelector('.console-panel-slot')).toHaveAttribute('inert');
-    // While the console has the canvas, the window is not shown and claims nothing.
+    expect(view.container.querySelector('.right-dock')).toHaveAttribute('inert');
+    // While it is out of sight, the window is not shown and claims nothing.
     expect(document.querySelector('.ai-popout')).toBeNull();
     expect(hasOpenOverlay()).toBe(false);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true }); expect(onGraphUndo).toHaveBeenCalledOnce();

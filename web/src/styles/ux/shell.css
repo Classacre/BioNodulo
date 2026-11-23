@@ -56,3 +56,54 @@
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 10px;
 }
+
+/* The right dock: Runs, the AI assistant or the comments, one at a time. Like
+   a docked panel it is as wide as what it holds, and in a narrow window it
+   lies over the canvas from the right edge. Below the top bar, so a menu that
+   drops from the bar is drawn over it. */
+.right-dock {
+  grid-row: 3;
+  grid-column: 4;
+  justify-self: end;
+  position: relative;
+  z-index: 44;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.08);
+}
+.right-dock > .comments-drawer { height: 100%; }
+/* Out of sight for want of room, still mounted: it takes no column and no input. */
+.rail-panel-wrap.is-collapsed,
+.right-dock.is-collapsed {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* A console that failed to draw says so in the console's row. */
+.app-shell > [role="alert"] {
+  grid-row: 4;
+  grid-column: 2 / -1;
+}
+
+/* Workflow tabs: the strip scrolls; the scroll buttons and "+" stay beside it. */
+.workflow-tabs-strip {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.workflow-tabs-strip::-webkit-scrollbar { display: none; }
+.workflow-tabs > .wf-tab-scroll,
+.workflow-tabs > .wf-tab-add { flex: 0 0 auto; }
+.workflow-tabs > .wf-tab-scroll { padding: 6px; }
+
+/* A canvas with less room shows a smaller minimap. */
+.app-shell.canvas-compact .react-flow__minimap {
+  transform: scale(0.75);
+  transform-origin: bottom right;
+}

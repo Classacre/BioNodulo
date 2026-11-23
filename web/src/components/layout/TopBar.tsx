@@ -10,7 +10,7 @@ import { CommandButton } from '../../commands/CommandButton';
 import { useCommand } from '../../commands/useCommand';
 import { openPanel } from '../../features/layout/layoutActions';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
-import { runsDrawerOpenAtom } from '../../state/layoutAtoms';
+import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
 import { batchCountAtom } from '../../state/runAtoms';
 import { connectionStatusAtom, queuedRunCountAtom, type ConnectionStatus } from '../../state/runs';
 import type { QueueMode } from '../../types';
@@ -137,6 +137,7 @@ export default function TopBar({
   const canRun = useCommand('workflow.run').enabled;
   const exportCommand = useCommand('workflow.export');
   const aiCommand = useCommand('ai.open');
+  const aiOpen = useAtomValue(aiDrawerOpenAtom);
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
 
   const clampedCount = Math.max(1, Math.min(99, batchCount));
@@ -326,7 +327,8 @@ export default function TopBar({
           className="btn btn-ai btn-sm"
           onClick={() => { void aiCommand.run(); }}
           title={withShortcut(t('topbar.aiAssistant'), aiCommand.shortcut)}
-          aria-label={withShortcut(t('topbar.openAiAssistant'), aiCommand.shortcut)}
+          aria-label={withShortcut(t('topbar.aiAssistant'), aiCommand.shortcut)}
+          aria-pressed={aiOpen}
         >
           <Icon name="wand" size={14} />
         </button>

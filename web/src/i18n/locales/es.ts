@@ -73,7 +73,7 @@ const es = {
         quickAddDescription: 'Buscar un nodo y agregarlo en el centro del lienzo',
       },
       ai: {
-        open: 'Abrir constructor de flujos de trabajo con IA',
+        open: 'Mostrar u ocultar el asistente de IA',
       },
       cache: {
         toggle: 'Alternar almacenamiento temporal de ejecución',
@@ -373,7 +373,6 @@ const es = {
     batchFromSheet: 'Lote desde hoja...',
     runOnCloud: 'Ejecutar en la nube',
     aiAssistant: 'Asistente de IA',
-    openAiAssistant: 'Abrir asistente de IA',
     cloudCredits_one: '{{count}} crédito',
     cloudCredits_other: '{{count}} créditos',
     openFullScreen: 'Abrir a pantalla completa',

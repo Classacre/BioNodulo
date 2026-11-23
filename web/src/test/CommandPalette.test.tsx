@@ -170,7 +170,7 @@ describe('CommandPalette', () => {
     it.each([
       ['minimap', 'Toggle minimap'],
       ['grid', 'Toggle snap-to-grid'],
-      ['ai', 'Open AI workflow builder'],
+      ['ai', 'Toggle AI assistant'],
       ['tab', 'New workflow tab'],
       ['select', 'Run selected nodes'],
       ['workflow', 'Run workflow'],

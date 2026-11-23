@@ -12,7 +12,7 @@ import {
 import { runFeedback } from '../features/runFeedback/runFeedback';
 import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { setSetting } from '../settings/store';
-import { runsDrawerOpenAtom } from '../state/layoutAtoms';
+import { rightDockAtom, runsDrawerOpenAtom } from '../features/layout/dockLayout';
 import { canvasRunScopeAtom, setRuns, updateRun } from '../state/runs';
 import type { NodeStatus, RunRecord, Workflow } from '../types';
 
@@ -47,7 +47,7 @@ afterEach(() => {
   setRuns([]);
   store.set(ownRunIdsAtom, new Set<string>());
   store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
-  store.set(runsDrawerOpenAtom, false);
+  store.set(rightDockAtom, null);
   setSetting('bionodulo.runs.openOnRun', false);
   runFeedback.setHost(null);
 });

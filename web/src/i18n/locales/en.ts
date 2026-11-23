@@ -74,7 +74,7 @@ const en = {
         quickAddDescription: 'Search for a node and add it in the middle of the canvas',
       },
       ai: {
-        open: 'Open AI workflow builder',
+        open: 'Toggle AI assistant',
       },
       cache: {
         toggle: 'Toggle execution cache',
@@ -374,7 +374,6 @@ const en = {
     batchFromSheet: 'Batch from sheet...',
     runOnCloud: 'Run on Cloud',
     aiAssistant: 'AI Assistant',
-    openAiAssistant: 'Open AI assistant',
     cloudCredits_one: '{{count}} credit',
     cloudCredits_other: '{{count}} credits',
     openFullScreen: 'Open full screen',

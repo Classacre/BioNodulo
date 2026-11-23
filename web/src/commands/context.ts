@@ -53,7 +53,8 @@ export interface CommandServices {
   toggleConsole(): void;
   /** The runs drawer (queue and history). */
   toggleRunsDrawer(): void;
-  openAI(): void;
+  /** Shows the AI assistant beside the canvas, or closes it. */
+  toggleAI(): void;
   toggleFocusMode(): void;
   undo(): void;
   redo(): void;

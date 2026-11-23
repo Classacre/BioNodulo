@@ -42,7 +42,7 @@ export function stubCommandServices(overrides: Partial<CommandServices> = {}): M
     openNodeSearch: vi.fn(),
     toggleConsole: vi.fn(),
     toggleRunsDrawer: vi.fn(),
-    openAI: vi.fn(),
+    toggleAI: vi.fn(),
     toggleFocusMode: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),

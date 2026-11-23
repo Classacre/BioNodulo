@@ -1,69 +1,81 @@
-import { useLayoutEffect, type CSSProperties } from 'react';
+import { useLayoutEffect, useState, type CSSProperties } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
-import { useModalOpen, setModalOpen } from '../modals/modalRegistry';
 import { useResponsiveEditorLayout } from '../../hooks/useResponsiveEditorLayout';
-import { showCommentsAtom } from '../../state/uiAtoms';
-import { aiDrawerWidthAtom, editorBoundsAtom, focusModeAtom, runsDrawerOpenAtom } from '../../state/layoutAtoms';
-import { setCommentsOpen, setRunsDrawerOpen } from './layoutActions';
+import { useSetting } from '../../settings/store';
+import { aiDrawerWidthAtom, editorBoundsAtom, focusModeAtom } from '../../state/layoutAtoms';
 import { shellLayoutAtom, type ShellLayout } from './shellLayout';
 
-const setAIDrawerOpen = (open: boolean) => setModalOpen('ai', open);
+/** Below this the canvas has no room for the minimap beside the status island. */
+const MINIMAP_MIN_WIDTH = 520;
+/** Below this the minimap is drawn at three quarters of its size. */
+const MINIMAP_FULL_MIN_WIDTH = 900;
+/** Below this the canvas is too low for the zoom buttons and the minimap. */
+const CHROME_MIN_HEIGHT = 200;
+/** From this width on the status island sits in the middle of the canvas and still clears the minimap. */
+const ISLAND_CENTRED_MIN_WIDTH = 700;
+/** What the zoom buttons and the smaller minimap take of the canvas's bottom edge, with their margins. */
+const CONTROLS_RESERVE = 48;
+const MINIMAP_RESERVE = 182;
 
 export interface ShellLayoutView {
   layout: ShellLayout;
   className: string;
   style: CSSProperties;
+  /** Receives the canvas area's element, which the layout measures. */
+  canvasRef: (element: HTMLElement | null) => void;
   /** Receives the AI drawer's element while it is on screen, for its width to be measured. */
   aiDrawerRef: (element: HTMLElement | null) => void;
 }
 
 /**
- * The shell's layout for this render. Measures the editor area and the AI
- * drawer, publishes the measurements for the layout to derive from, folds
- * drawers that no longer fit, and turns the result into the shell's class
- * names and CSS variables.
+ * The shell's layout for this render. Measures the window, the canvas area
+ * and the AI drawer, publishes the measurements for the layout to derive
+ * from, and turns the result into the shell's class names and CSS variables.
+ * `canvasEmpty`: the open workflow has no node, so the canvas shows no minimap.
  */
-export function useShellLayout({ consoleChromeFits }: { consoleChromeFits: boolean }): ShellLayoutView {
-  const showAI = useModalOpen('ai');
-  const runsOpen = useAtomValue(runsDrawerOpenAtom);
-  const commentsOpen = useAtomValue(showCommentsAtom);
+export function useShellLayout({ canvasEmpty }: { canvasEmpty: boolean }): ShellLayoutView {
+  const [canvas, canvasRef] = useState<HTMLElement | null>(null);
   const focusMode = useAtomValue(focusModeAtom);
-  const measured = useResponsiveEditorLayout(
-    { ai: showAI, runs: runsOpen, comments: commentsOpen },
-    { ai: setAIDrawerOpen, runs: setRunsDrawerOpen, comments: setCommentsOpen },
-  );
+  const [showMinimap] = useSetting('bionodulo.showMinimap');
+  const measured = useResponsiveEditorLayout(canvas);
 
   const setBounds = useSetAtom(editorBoundsAtom);
   const setAiWidth = useSetAtom(aiDrawerWidthAtom);
-  const { width, height, top, aiWidth } = measured;
+  const { bounds, aiWidth } = measured;
   useLayoutEffect(() => {
-    setBounds(bounds => (bounds.width === width && bounds.height === height && bounds.top === top
-      ? bounds : { width, height, top }));
-  }, [height, setBounds, top, width]);
+    setBounds(bounds);
+  }, [bounds, setBounds]);
   useLayoutEffect(() => {
-    setAiWidth(showAI ? aiWidth : 0);
-  }, [aiWidth, setAiWidth, showAI]);
+    setAiWidth(aiWidth);
+  }, [aiWidth, setAiWidth]);
 
   const layout = useAtomValue(shellLayoutAtom);
-  const { console: consoleLayout } = layout;
+  const { insets } = layout;
+  const free = Math.max(0, layout.bounds.width - insets.left - insets.right);
+  const crowded = free < MINIMAP_MIN_WIDTH;
+  const short = layout.bounds.height < CHROME_MIN_HEIGHT;
+  // The status island keeps to the middle of the canvas while that leaves the
+  // minimap alone; on a narrower canvas it takes the space between the zoom
+  // buttons and the minimap.
+  const tight = free < ISLAND_CENTRED_MIN_WIDTH;
+  const minimapShown = showMinimap && !canvasEmpty && !crowded && !short;
+  const islandLeft = insets.left + (tight ? CONTROLS_RESERVE : 0);
+  const islandWidth = Math.max(0, free - (tight ? CONTROLS_RESERVE + (minimapShown ? MINIMAP_RESERVE : 0) : 0));
+
   const className = [
     'app-shell',
-    showAI ? 'ai-open' : '',
-    commentsOpen ? 'comments-open' : '',
-    runsOpen ? 'runs-drawer-open' : '',
-    consoleLayout.open ? 'console-open' : '',
+    layout.mode === 'docked' ? 'docks-docked' : 'docks-overlay',
     focusMode ? 'focus-mode' : '',
-    consoleLayout.width < 300 ? 'canvas-crowded' : '',
-    consoleLayout.open && !focusMode && !consoleChromeFits ? 'console-chrome-hidden' : '',
+    crowded ? 'canvas-crowded' : '',
+    free < MINIMAP_FULL_MIN_WIDTH ? 'canvas-compact' : '',
+    short ? 'canvas-short' : '',
   ].filter(Boolean).join(' ');
   const style = {
-    '--right-panel-inset': `${consoleLayout.rightInset}px`,
-    '--editor-content-top': `${top}px`,
-    '--ai-panel-width': `${aiWidth}px`,
-    '--left-panel-inset': `${consoleLayout.leftInset}px`,
-    '--canvas-chrome-center': `${consoleLayout.leftInset + consoleLayout.width / 2}px`,
-    '--canvas-chrome-width': `${consoleLayout.width}px`,
+    '--left-panel-inset': `${insets.left}px`,
+    '--right-panel-inset': `${insets.right}px`,
+    '--canvas-chrome-center': `${islandLeft + islandWidth / 2}px`,
+    '--canvas-chrome-width': `${islandWidth}px`,
   } as CSSProperties;
 
-  return { layout, className, style, aiDrawerRef: measured.aiDrawerRef };
+  return { layout, className, style, canvasRef, aiDrawerRef: measured.aiDrawerRef };
 }

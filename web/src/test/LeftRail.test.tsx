@@ -3,7 +3,7 @@ import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LeftRail from '../components/layout/LeftRail';
 import { setLanguage } from '../i18n';
-import { consoleOpenAtom, openPanelsAtom, railPinnedAtom, railTabAtom } from '../state/layoutAtoms';
+import { consoleOpenAtom, openPanelsAtom, railPinnedAtom } from '../state/layoutAtoms';
 import { setKeybinding } from '../state/keybindings';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
@@ -29,7 +29,6 @@ describe('LeftRail', () => {
   afterEach(() => {
     commands.dispose();
     vi.useRealTimers();
-    store.set(railTabAtom, null);
     store.set(openPanelsAtom, []);
     store.set(consoleOpenAtom, false);
     store.set(railPinnedAtom, []);
@@ -87,7 +86,7 @@ describe('LeftRail', () => {
     expect(commands.services.togglePanel).toHaveBeenLastCalledWith('user');
   });
 
-  it('lights the active panel and the open console independently', () => {
+  it('lights every open panel and the open console independently', () => {
     render(<LeftRail />);
     const nodes = screen.getByRole('button', { name: 'Nodes (Ctrl+2)' });
     const consoleButton = screen.getByRole('button', { name: 'Console (Ctrl+7)' });
@@ -95,16 +94,21 @@ describe('LeftRail', () => {
     expect(nodes).toHaveAttribute('aria-pressed', 'false');
     expect(consoleButton).not.toHaveClass('active');
 
-    act(() => store.set(railTabAtom, 'nodes'));
+    act(() => store.set(openPanelsAtom, ['nodes']));
     expect(nodes).toHaveClass('active');
     expect(nodes).toHaveAttribute('aria-pressed', 'true');
 
-    // The console is not a rail tab: opening it leaves the panel's button lit.
+    // The console is not a panel: opening it leaves the panel's button lit.
     act(() => store.set(consoleOpenAtom, true));
     expect(consoleButton).toHaveClass('active');
     expect(nodes).toHaveClass('active');
 
-    act(() => store.set(railTabAtom, null));
+    // Every open panel is lit, not only the one opened last.
+    act(() => store.set(openPanelsAtom, ['nodes', 'data']));
+    expect(nodes).toHaveClass('active');
+    expect(screen.getByRole('button', { name: 'Files (Ctrl+1)' })).toHaveClass('active');
+
+    act(() => store.set(openPanelsAtom, []));
     expect(nodes).not.toHaveClass('active');
     expect(consoleButton).toHaveClass('active');
   });

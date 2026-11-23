@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cloudAccountAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
-import { openPanelsAtom, railTabAtom, runsDrawerOpenAtom } from '../state/layoutAtoms';
+import { rightDockAtom } from '../features/layout/dockLayout';
+import { openPanelsAtom } from '../state/layoutAtoms';
 import { connectionStatusAtom, setRuns } from '../state/runs';
 import type { RunRecord } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -41,8 +42,7 @@ describe('TopBar', () => {
     vi.useRealTimers();
     setRuns([]);
     store.set(openPanelsAtom, []);
-    store.set(railTabAtom, null);
-    store.set(runsDrawerOpenAtom, false);
+    store.set(rightDockAtom, null);
     store.set(connectionStatusAtom, 'closed');
     store.set(cloudConfigAtom, null);
     store.set(cloudAccountAtom, null);
@@ -97,7 +97,7 @@ describe('TopBar', () => {
     fireEvent.click(runs);
     expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
     expect(commands.services.toggleConsole).not.toHaveBeenCalled();
-    act(() => store.set(runsDrawerOpenAtom, true));
+    act(() => store.set(rightDockAtom, 'runs'));
     expect(runs).toHaveAttribute('aria-pressed', 'true');
 
     // The label follows the binding table, not a constant.
@@ -120,8 +120,13 @@ describe('TopBar', () => {
   it('opens the AI assistant and the export dialog through their commands', async () => {
     await renderTopBar();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open AI assistant (Ctrl+Shift+A)' }));
-    expect(commands.services.openAI).toHaveBeenCalledOnce();
+    const assistant = screen.getByRole('button', { name: 'AI Assistant (Ctrl+Shift+A)' });
+    expect(assistant).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(assistant);
+    expect(commands.services.toggleAI).toHaveBeenCalledOnce();
+    // A toggle: it shows whether the assistant is what the right side holds.
+    act(() => store.set(rightDockAtom, 'ai'));
+    expect(assistant).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Export workflow (Ctrl+E)' }));
     expect(commands.services.openDialog).toHaveBeenCalledExactlyOnceWith('export');
   });
@@ -204,7 +209,6 @@ describe('TopBar', () => {
     // Choosing a checkpoint opens the runtime artifacts panel, where they are listed.
     openMore();
     fireEvent.click(screen.getByRole('menuitem', { name: /Choose checkpoint/ }));
-    expect(store.get(railTabAtom)).toBe('runtimeArtifacts');
     expect(store.get(openPanelsAtom)).toEqual(['runtimeArtifacts']);
 
     openMore();

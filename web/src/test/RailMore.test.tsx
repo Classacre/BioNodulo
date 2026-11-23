@@ -3,7 +3,7 @@ import { createStore, getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import LeftRail from '../components/layout/LeftRail';
 import { setLanguage } from '../i18n';
-import { openPanelsAtom, railPinnedAtom, railTabAtom } from '../state/layoutAtoms';
+import { openPanelsAtom, railPinnedAtom } from '../state/layoutAtoms';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
 const store = getDefaultStore();
@@ -28,7 +28,6 @@ describe('the rail\'s More menu', () => {
 
   afterEach(() => {
     commands.dispose();
-    store.set(railTabAtom, null);
     store.set(openPanelsAtom, []);
     store.set(railPinnedAtom, []);
     localStorage.removeItem('bionodulo.rail.pinned');
@@ -60,20 +59,14 @@ describe('the rail\'s More menu', () => {
     render(<LeftRail />);
     expect(screen.queryByRole('button', { name: /^Environment/ })).not.toBeInTheDocument();
 
-    act(() => {
-      store.set(openPanelsAtom, ['environments']);
-      store.set(railTabAtom, 'environments');
-    });
+    act(() => store.set(openPanelsAtom, ['environments']));
     const button = screen.getByRole('button', { name: 'Environment (Ctrl+4)' });
     expect(button).toHaveClass('active');
     // Between the primary panels and More.
     const order = [...document.querySelectorAll('nav.left-rail .rail-btn')].map(element => element.getAttribute('aria-label'));
     expect(order.slice(3, 5)).toEqual(['Environment (Ctrl+4)', 'More panels']);
 
-    act(() => {
-      store.set(openPanelsAtom, []);
-      store.set(railTabAtom, null);
-    });
+    act(() => store.set(openPanelsAtom, []));
     expect(screen.queryByRole('button', { name: /^Environment/ })).not.toBeInTheDocument();
   });
 

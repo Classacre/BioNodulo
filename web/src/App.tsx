@@ -83,7 +83,7 @@ import { workflowDocuments } from './features/workflow/documents';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import {
-  openAIDrawer,
+  toggleAIDrawer,
   openNodeSearch,
   openPanel,
   setRunsDrawerOpen,
@@ -2277,7 +2277,7 @@ export default function App() {
     openNodeSearch,
     toggleConsole,
     toggleRunsDrawer,
-    openAI: openAIDrawer,
+    toggleAI: toggleAIDrawer,
     toggleFocusMode,
     undo,
     redo,

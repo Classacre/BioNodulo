@@ -11,7 +11,7 @@ import { isCommandVisible, useCommands } from '../../commands/registry';
 import { useCommand } from '../../commands/useCommand';
 import { useConsole } from '../../features/layout/layoutActions';
 import { PANELS, railOrder, type PanelDescriptor } from '../../features/panels/panelRegistry';
-import { openPanelsAtom, railPinnedAtom, railTabAtom } from '../../state/layoutAtoms';
+import { openPanelsAtom, railPinnedAtom } from '../../state/layoutAtoms';
 
 interface RailButtonProps {
   /** The command the button runs; a command hidden in this editor renders no button. */
@@ -87,7 +87,6 @@ const Separator = () => <div className="rail-sep" />;
  */
 export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
   const { t } = useTranslation();
-  const railTab = useAtomValue(railTabAtom);
   const openPanels = useAtomValue(openPanelsAtom);
   const pinned = useAtomValue(railPinnedAtom);
   const { open: consoleOpen } = useConsole();
@@ -103,7 +102,7 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
   const primary = offered.filter(panel => panel.rail !== 'more');
   const more = offered.filter(panel => panel.rail === 'more');
   const button = (panel: PanelDescriptor, showLabel = false) => (
-    <PanelButton key={panel.id} panel={panel} active={railTab === panel.id} showLabel={showLabel} />
+    <PanelButton key={panel.id} panel={panel} active={openPanels.includes(panel.id)} showLabel={showLabel} />
   );
 
   const top = ([
