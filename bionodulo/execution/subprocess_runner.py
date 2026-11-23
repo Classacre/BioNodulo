@@ -368,13 +368,15 @@ async def run_subprocess(
     # The command line leaves the engine in the log event below and in the
     # message of every error raised here, so it leaves with its passwords
     # masked; the process itself gets the command as given. An argument list
-    # is shown quoted the way it is passed on, so the mask sees where each
-    # argument ends ("-H 'Accept: a; q=1' -u alice:pw").
+    # is shown with POSIX shell quoting on every platform, so the mask sees
+    # where each argument ends: an argument holding a blank, "&", ";" or "|"
+    # is quoted ("-H 'Accept: a; q=1'", "'https://h/x?db=n&id=1' -u alice:pw").
+    # Windows quoting (list2cmdline) leaves "&" and ";" bare, which would read
+    # as a command end. The text is for display only.
     if isinstance(cmd, str):
         shown_cmd = redact_error_text(cmd)
     else:
-        parts = [str(part) for part in cmd]
-        shown_cmd = redact_error_text(subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts))
+        shown_cmd = redact_error_text(shlex.join(str(part) for part in cmd))
 
     def _emit(level: str, message: str) -> None:
         if emit:

@@ -117,8 +117,10 @@ _SECRET_SHAPE_RE = re.compile(
 #
 # Ordinary failure text stays readable. A keyword inside a path is a file name
 # ("/etc/passwd: Permission denied"). "pwd" alone is the shell's working
-# directory ("pwd: /home/user", "PWD=/data"); it names a password only as a
-# flag (--pwd) or as the end of a longer name (DB_PWD, MYSQL_PWD).
+# directory ("pwd: /home/user", "PWD=/data"); it names a password as a flag
+# (--pwd), as the end of a longer name (DB_PWD, MYSQL_PWD) and as "Pwd=" with a
+# value that is not a path (an ODBC connection string's "Uid=sa;Pwd=x;", R's
+# PWD = "x").
 _SECRET_KEYWORD = r"(?:password|passwd|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
 _KEYWORD_VALUE_RE = re.compile(
     rf"""
@@ -126,6 +128,7 @@ _KEYWORD_VALUE_RE = re.compile(
     (
         --?(?:[A-Za-z0-9]+[_-])*(?:{_SECRET_KEYWORD}|pwd)(?:=|\s+(?!-))
       | (?:(?:[A-Za-z0-9]+[._-])*{_SECRET_KEYWORD}|(?:[A-Za-z0-9]+[._-])+pwd)["']?[ \t]*[=:][ \t]*
+      | pwd["']?[ \t]*=[ \t]*(?!["']?(?:[/~\\]|\.\.?[/\\]|[A-Za-z]:[/\\]))
     )
     (
         "(?=[^"\n]*[A-Za-z0-9])[^"\n]+

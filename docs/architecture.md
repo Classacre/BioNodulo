@@ -238,12 +238,13 @@ reopen and retry it; the credential store (`credential://`) keeps it out.
 
 The mask recognises a secret for certain: token shapes, basic
 authentication, a value after a secret keyword (`--password x`,
-`DB_PASSWORD=x`, `DB_PWD=x`), the password of `curl -u user:password` and of
-`sshpass -p password`, URL user info and the query of a signed URL. It reads a
-command line like a shell: a backslash line continuation joins lines, a
-separator inside quotes does not end the command, and a quoted password is
-masked up to its own closing quote. Checksums, plain queries, paths, the
-shell's `pwd` and `PWD`, a file such as `/etc/passwd` and a parser's
+`DB_PASSWORD=x`, `DB_PWD=x`, a connection string's `Pwd=x`), the password
+of `curl -u user:password` and of `sshpass -p password`, URL user info and
+the query of a signed URL. It reads a command line like a shell: a
+backslash line continuation joins lines, a separator inside quotes does not
+end the command, and a quoted password is masked up to its own closing
+quote. Checksums, plain queries, paths, the shell's `pwd: /path` and
+`PWD=/path`, a file such as `/etc/passwd` and a parser's
 `unexpected token: ATG` stay readable. Masking takes time linear in the
 length of the text. Output summaries use the broader `redact_secret_text`,
 which also masks every URL query and long random-looking runs.

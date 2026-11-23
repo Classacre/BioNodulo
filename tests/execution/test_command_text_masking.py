@@ -23,7 +23,7 @@ from bionodulo.core.credentials import redact_error_text
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
-from bionodulo.execution.subprocess_runner import CommandCancelledError, run_subprocess
+from bionodulo.execution.subprocess_runner import CommandCancelledError, CommandExecutionError, run_subprocess
 from bionodulo.nodes.command_node import CommandNode
 
 PASSWORD = "hunter2"
@@ -278,3 +278,36 @@ async def test_an_argument_list_is_shown_quoted_so_a_separator_inside_an_argumen
     assert "Accept: text/csv; q=0.9" in starting
     assert "-u alice:***" in starting
     assert PASSWORD not in starting
+
+
+@pytest.mark.asyncio
+async def test_an_argument_holding_an_ampersand_or_semicolon_does_not_end_the_command_shown(tmp_path: Path) -> None:
+    # A URL with a query and a form field are ordinary curl arguments; shown
+    # bare, their "&" and ";" would end the command before "-u" on Windows.
+    messages: list[str] = []
+    command = [
+        sys.executable,
+        "-c",
+        "import sys; sys.exit(2)",
+        "curl",
+        "https://x.org/api?db=nuccore&id=1",
+        "--data",
+        "a=1;b=2",
+        "-u",
+        USER,
+    ]
+
+    with pytest.raises(CommandExecutionError) as raised:
+        await run_subprocess(
+            command,
+            stdout_path=tmp_path / "out.log",
+            stderr_path=tmp_path / "err.log",
+            emit=lambda _name, data: messages.append(data["message"]),
+        )
+
+    starting = next(message for message in messages if message.startswith("[subprocess] Starting:"))
+    assert "'https://x.org/api?db=nuccore&id=1'" in starting
+    assert "-u alice:***" in starting
+    assert PASSWORD not in starting
+    assert "-u alice:***" in str(raised.value)
+    assert PASSWORD not in str(raised.value)
