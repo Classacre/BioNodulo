@@ -13,11 +13,14 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
-from typing import Any, Literal, get_args, get_origin, get_type_hints
+from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin, get_type_hints
 
 import yaml
 
 from bionodulo.core.workspace import resolve_workspace_root
+
+if TYPE_CHECKING:
+    from bionodulo.execution.queue import RunQueue
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +31,10 @@ _CONFIG_FILE_NAMES = ("bionodulo.yaml", "bionodulo.yml", "bionodulo.json")
 class ExecutionSettings:
     """Execution-specific configuration."""
 
+    # Nodes of one run that execute at the same time.
     max_workers: int = 4
+    # Runs that execute at the same time.
+    max_concurrent_runs: int = 1
     env_isolation: str = "auto"
     timeout_seconds: int = 3600
     # How node input files are fingerprinted for the result cache:
@@ -171,6 +177,11 @@ class Settings:
         whole as a JSON object, ``BIONODULO_EXECUTION='{"max_workers": 8}'``.
         Values are converted to the type of the field they set; unknown keys
         and values that do not fit are logged and ignored.
+
+        A section (``execution``, ``api_secrets``) is built in three layers,
+        whatever order the environment lists the variables in: the config
+        file's section, then the whole-section variable merged into it key by
+        key, then the keyed variables.
         """
         project_root = Path(workspace_root or resolve_workspace_root()).resolve()
 
@@ -248,11 +259,11 @@ def load_config(path: Path) -> Any:
 def _collect_env_overrides() -> dict[str, Any]:
     """Values of the BIONODULO_* variables that name a Settings field, as text.
 
-    A variable naming a whole section, such as ``BIONODULO_EXECUTION``, holds
-    that section as a JSON object, decoded here so it merges with the config
-    file key by key like any other override. Keyed variables such as
-    ``BIONODULO_EXECUTION__MAX_WORKERS`` override inside it, whatever order
-    the environment lists them in.
+    A variable naming a whole section, such as ``BIONODULO_EXECUTION`` or
+    ``BIONODULO_API_SECRETS``, holds that section as a JSON object, decoded
+    here so it merges with the config file key by key like any other
+    override. Keyed variables such as ``BIONODULO_EXECUTION__MAX_WORKERS``
+    override inside it, whatever order the environment lists them in.
 
     Other BIONODULO_* variables (ROOT, HOST, EDITOR_MODE, PROXY_SECRET, ...)
     configure the process, not these settings, and are left out.
@@ -272,7 +283,7 @@ def _collect_env_overrides() -> dict[str, Any]:
     overrides: dict[str, Any] = {}
     for parts, text in sorted(variables, key=lambda variable: len(variable[0])):
         setting: Any = text
-        if len(parts) == 1 and _is_section(hints[parts[0]]):
+        if len(parts) == 1 and _holds_mapping(hints[parts[0]]):
             setting = _json_section(text)
             if setting is None:
                 logger.warning("Ignoring setting %r: expected a JSON object of settings", parts[0])
@@ -289,6 +300,11 @@ def _collect_env_overrides() -> dict[str, Any]:
 
 def _is_section(hint: Any) -> bool:
     return isinstance(hint, type) and is_dataclass(hint)
+
+
+def _holds_mapping(hint: Any) -> bool:
+    """Whether a field is set as a whole JSON object (a section or a dict of values)."""
+    return _is_section(hint) or get_origin(hint) is dict
 
 
 def _json_section(value: str) -> dict[str, Any] | None:
@@ -458,6 +474,10 @@ class SettingsManager:
             return self._settings[key]
         return self._defaults.get(key, default)
 
+    def is_set(self, key: str) -> bool:
+        """Whether the user has saved a value for *key* (a default does not count)."""
+        return key in self._settings
+
     def get_all(self) -> dict[str, Any]:
         merged = dict(self._defaults)
         merged.update(self._settings)
@@ -479,3 +499,75 @@ class SettingsManager:
     @property
     def settings_file(self) -> Path:
         return self._settings_file
+
+
+MAX_WORKERS_KEY = "bionodulo.execution.maxWorkers"
+MAX_CONCURRENT_RUNS_KEY = "bionodulo.execution.maxConcurrentRuns"
+RUN_RETENTION_KEY = "bionodulo.execution.runRetention"
+QUEUE_HISTORY_SIZE_KEY = "bionodulo.queueHistorySize"
+DEFAULT_QUEUE_HISTORY_SIZE = 100
+
+
+def _whole_number(value: Any, minimum: int) -> int | None:
+    """*value* as an int raised to at least *minimum*, or None when it is no number."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return max(minimum, int(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def carry_over_run_concurrency(settings_manager: SettingsManager) -> None:
+    """Keep the run concurrency of someone who changed maxWorkers before it was split.
+
+    ``bionodulo.execution.maxWorkers`` used to limit both the runs executing at
+    once and the nodes of one run. It now limits only the nodes, and
+    ``bionodulo.execution.maxConcurrentRuns`` (default 1) the runs. A saved
+    maxWorkers other than the default, with no maxConcurrentRuns saved yet,
+    is copied to maxConcurrentRuns. Called at start-up; once maxConcurrentRuns
+    is saved it never runs again.
+    """
+    if settings_manager.is_set(MAX_CONCURRENT_RUNS_KEY) or not settings_manager.is_set(MAX_WORKERS_KEY):
+        return
+    workers = _whole_number(settings_manager.get(MAX_WORKERS_KEY), minimum=1)
+    if workers is None or workers == ExecutionSettings().max_workers:
+        return
+    settings_manager.set(MAX_CONCURRENT_RUNS_KEY, workers)
+    logger.info("Carried bionodulo.execution.maxWorkers=%d over to %s", workers, MAX_CONCURRENT_RUNS_KEY)
+
+
+def apply_execution_settings(settings: Settings, settings_manager: SettingsManager, run_queue: RunQueue) -> None:
+    """Make the execution settings the user saved take effect in the running engine.
+
+    Called at start-up and after every settings save of a backend that runs
+    workflows (the shared editor has no run queue and is left alone). The
+    executor reads ``settings.execution`` for each run and the queue's limits
+    apply at once, so nothing waits for a restart. A missing or invalid saved
+    value of an ``execution`` field leaves the current one (from the config
+    file, the environment or an earlier save); the history size and the run
+    retention, which only the user sets, fall back to their defaults (100
+    runs in memory; keep every run).
+    """
+    execution = settings.execution
+    workers = _whole_number(settings_manager.get(MAX_WORKERS_KEY), minimum=1)
+    if workers is not None:
+        execution.max_workers = workers
+    concurrent_runs = _whole_number(settings_manager.get(MAX_CONCURRENT_RUNS_KEY), minimum=1)
+    if concurrent_runs is not None:
+        execution.max_concurrent_runs = concurrent_runs
+    content_hashing = settings_manager.get("bionodulo.execution.contentHashing")
+    if content_hashing in ("fast", "strong", "off"):
+        execution.content_hashing = content_hashing
+    env_isolation = settings_manager.get("bionodulo.execution.envIsolation")
+    if env_isolation in ("auto", "always", "off"):
+        execution.env_isolation = env_isolation
+    timeout = _whole_number(settings_manager.get("bionodulo.execution.timeoutSeconds"), minimum=1)
+    if timeout is not None:
+        execution.timeout_seconds = timeout
+
+    run_queue.max_concurrent = execution.max_concurrent_runs
+    run_queue.max_history = (
+        _whole_number(settings_manager.get(QUEUE_HISTORY_SIZE_KEY), minimum=1) or DEFAULT_QUEUE_HISTORY_SIZE
+    )
+    run_queue.retention = _whole_number(settings_manager.get(RUN_RETENTION_KEY), minimum=0) or 0

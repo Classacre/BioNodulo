@@ -357,6 +357,7 @@ def test_public_config_keeps_its_key_set(isolated_env: Path) -> None:
         config = client.get("/api/config").json()
     assert set(config) == {
         "cloudMode", "editorMode", "user", "team", "plan", "credits", "accountUrl", "clerkPublishableKey", "oauth",
+        "apiVersion", "capabilities",
     }
     assert config["cloudMode"] is False
     assert config["user"] is config["team"] is config["plan"] is config["credits"] is config["accountUrl"] is None

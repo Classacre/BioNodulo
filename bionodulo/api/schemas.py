@@ -74,6 +74,11 @@ class RunCreateRequest(BaseModel):
         default_factory=dict,
         description="Runtime workflow parameter overrides keyed by parameter name",
     )
+    client_session_id: str | None = Field(
+        None,
+        max_length=128,
+        description="Id of the editor session submitting the run, returned with the run so it can recognise its own runs",
+    )
 class QueueReorderRequest(BaseModel):
     """Request body for POST /queue/reorder."""
 

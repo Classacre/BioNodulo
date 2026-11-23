@@ -423,7 +423,7 @@ async def test_run_queue_releases_pending_join_accounting() -> None:
     queue = RunQueue(executor=Executor(), max_concurrent=1)
     try:
         await queue.submit({"nodes": [], "edges": []}, run_id="joinable")
-        await asyncio.wait_for(queue._pending.join(), timeout=1.0)
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
         assert queue.get_run("joinable")["status"] == "completed"
     finally:
         await queue.shutdown()
@@ -473,7 +473,7 @@ async def test_run_queue_serializes_execution_plan_for_queue_and_history() -> No
         assert state["pending"][0]["execution_plan"] == ["input", "qc"]
 
         executor.release.set()
-        await asyncio.wait_for(queue._pending.join(), timeout=1.0)
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
 
         history_by_id = {entry["run_id"]: entry for entry in queue.list_history()}
         assert history_by_id["running"]["execution_plan"] == ["input", "qc"]
@@ -515,7 +515,7 @@ async def test_run_queue_reorders_pending_before_execution() -> None:
         assert [entry["run_id"] for entry in pending] == ["three", "two"]
 
         executor.release_first.set()
-        await asyncio.wait_for(queue._pending.join(), timeout=1.0)
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
 
         assert executor.started == ["one", "three", "two"]
     finally:
@@ -613,10 +613,10 @@ async def test_run_queue_retry_uses_stored_workflow_options_and_force_nodes() ->
             force_nodes={"a"},
             metadata={"name": "Retry Me"},
         )
-        await asyncio.wait_for(queue._pending.join(), timeout=1.0)
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
 
         await queue.retry("original", new_run_id="retry")
-        await asyncio.wait_for(queue._pending.join(), timeout=1.0)
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
 
         assert len(executor.calls) == 2
         assert executor.calls[1]["workflow"] == workflow
@@ -675,10 +675,10 @@ async def test_run_queue_retry_resumes_from_latest_checkpoint_after_failure(tmp_
 
     try:
         await queue.submit(workflow, run_id="original", metadata={"name": "Resume Retry"})
-        await asyncio.wait_for(queue._pending.join(), timeout=1.0)
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
 
         await queue.retry("original", new_run_id="retry")
-        await asyncio.wait_for(queue._pending.join(), timeout=1.0)
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
 
         assert len(executor.calls) == 2
         assert executor.calls[1]["options"]["resume_checkpoint"] == checkpoint_entry

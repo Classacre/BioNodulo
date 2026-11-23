@@ -17,6 +17,8 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -24,6 +26,46 @@ import pytest
 @pytest.fixture(autouse=True)
 def _no_vendor_binary_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BIONODULO_EXTERNAL_BINARY_OFFLINE", "1")
+
+
+class PassingExecutor:
+    """An executor stand-in: every workflow passes the checks, previews empty and completes."""
+
+    def __init__(self, workspace_dir: Path) -> None:
+        self.workspace_dir = workspace_dir
+        self.calls: list[dict[str, Any]] = []
+
+    def check_semantics(self, workflow: dict[str, Any], options: dict[str, Any] | None = None) -> Any:
+        return SimpleNamespace(ok=True, to_dict=dict)
+
+    async def dry_run(self, **kwargs: Any) -> dict[str, Any]:
+        return {"status": "dry_run", "run_id": kwargs["run_id"], "nodes": []}
+
+    async def execute(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        return {"status": "completed"}
+
+
+@pytest.fixture
+def fake_run_queue(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """Factory for a real RunQueue that records submissions instead of running them.
+
+    ``fake_run_queue()`` uses a PassingExecutor; ``fake_run_queue(executor=...)``
+    another stand-in. Every other method is the RunQueue's own, so routes see
+    the complete queue API.
+    """
+    from bionodulo.execution.queue import RunQueue
+
+    class FakeRunQueue(RunQueue):
+        def __init__(self, executor: Any = None, **kwargs: Any) -> None:
+            super().__init__(executor=executor or PassingExecutor(tmp_path_factory.mktemp("fake-queue")), **kwargs)
+            self.submit_calls: list[dict[str, Any]] = []
+
+        async def submit(self, workflow: dict[str, Any], run_id: str | None = None, **kwargs: Any) -> str:
+            self.submit_calls.append({"workflow": workflow, "run_id": run_id, **kwargs})
+            return run_id or "run"
+
+    return FakeRunQueue
 
 
 @pytest.fixture(autouse=True)

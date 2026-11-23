@@ -94,7 +94,7 @@ async def test_statuses_and_events_reconstructable_from_store(tmp_path: Path) ->
             },
             run_id="ok-run",
         )
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
 
     async def _run_cancelled() -> None:
         await queue.submit(
@@ -177,7 +177,7 @@ async def test_statuses_and_events_reconstructable_from_store(tmp_path: Path) ->
     persisted_cancel_types = {event["type"] for event in cancel_events}
     assert "node_skipped_cancelled" in persisted_cancel_types
     assert "queue_finish" in persisted_cancel_types
-    assert reopened_store.event_count("ok-run") == ok_entry["event_count"]
+    assert reopened_store.event_count("ok-run") == len(ok_events)
 
     # Streams are ordered by sequence and timestamps are monotonic.
     for events in (ok_events, cancel_events):

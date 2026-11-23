@@ -48,6 +48,16 @@ from bionodulo.core.paths import (
     safe_run_dir,
     sensitive_path_check,
 )
+from bionodulo.execution.checkpoints import CheckpointManifest
+from bionodulo.execution.events import (
+    INSTALL_LOG,
+    NODE_START,
+    NODE_TERMINAL_EVENTS,
+    QUEUE_FINISH,
+    QUEUE_START,
+    RUN_SUBMITTED,
+)
+from bionodulo.execution.queue import RunQueue, RunStatus, node_failure_reason
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.export import export_workflow
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
@@ -59,7 +69,7 @@ from bionodulo.environments.manifest import (
     set_env_meta,
 )
 from bionodulo.manager.diagnostics import host_diagnostics, invalidate_host_diagnostics
-from bionodulo.nodes.builtin.workflow_enhancement import CheckpointNode, PauseResumeNode
+from bionodulo.nodes.builtin.workflow_enhancement import PauseResumeNode
 from bionodulo.manager.resolver import _resolve_workflow_async
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import validate_workflow
@@ -80,31 +90,6 @@ def _track_background_task(task: asyncio.Task[Any], label: str) -> None:
             logger.exception("%s failed", label)
 
     task.add_done_callback(_on_done)
-
-
-def _schedule_event_emit(
-    event_hub: EventHub,
-    event_type: str,
-    payload: dict[str, Any],
-    *,
-    source: str,
-) -> None:
-    task = asyncio.create_task(event_hub.emit_typed(event_type, payload, source=source))
-    _track_background_task(task, f"Event emit {event_type}")
-
-
-def _schedule_event_emit_threadsafe(
-    loop: asyncio.AbstractEventLoop,
-    event_hub: EventHub,
-    event_type: str,
-    payload: dict[str, Any],
-    *,
-    source: str,
-) -> None:
-    def _schedule() -> None:
-        _schedule_event_emit(event_hub, event_type, payload, source=source)
-
-    loop.call_soon_threadsafe(_schedule)
 
 
 def _derive_category(name: str, description: str, tools: list[str]) -> str:
@@ -189,8 +174,8 @@ def _get_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def _get_queue(request: Request) -> Any:
-    queue = request.app.state.run_queue
+def _get_queue(request: Request) -> RunQueue:
+    queue = app_state(request).run_queue
     if queue is None:
         # Shared-editor mode: this backend does not execute workflows. Runs are
         # submitted to the cloud Batch runner from the client instead.
@@ -302,23 +287,12 @@ def _safe_run_dir(settings: Settings, run_id: str) -> Path:
         raise HTTPException(status_code=400, detail="Invalid run id") from exc
 
 
-def _checkpoint_manifest_path(settings: Settings) -> Path:
-    return settings.project_root / "checkpoints" / "checkpoint_manifest.json"
-
-
 def _pause_requests_dir(settings: Settings) -> Path:
     return settings.project_root / "pause_requests"
 
 
 def _workflow_triggers_dir(settings: Settings) -> Path:
     return settings.project_root / "workflow_triggers"
-
-
-def _read_checkpoint_manifest_for_api(manifest_path: Path) -> dict[str, Any]:
-    try:
-        return CheckpointNode._read_checkpoint_manifest(manifest_path)
-    except ValueError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 def _checkpoint_resume_contract() -> dict[str, Any]:
@@ -352,8 +326,7 @@ def _resolve_resume_checkpoint(settings: Settings, descriptor: dict[str, Any] | 
         checkpoint = dict(descriptor)
     else:
         try:
-            checkpoint = CheckpointNode.resolve_checkpoint(
-                manifest_path=_checkpoint_manifest_path(settings),
+            checkpoint = CheckpointManifest(settings.project_root).resolve(
                 run_id=str(descriptor.get("run_id", "") or ""),
                 node_id=str(descriptor.get("node_id", "") or ""),
                 checkpoint_name=str(descriptor.get("checkpoint_name", "") or ""),
@@ -696,24 +669,20 @@ async def create_run(request: Request, body: RunCreateRequest) -> dict[str, Any]
         **({"target_nodes": body.target_nodes} if body.target_nodes else {}),
         **({"parameters": body.parameters} if body.parameters else {}),
     }
-    executor = getattr(queue, "executor", None)
-    if executor is not None and hasattr(executor, "check_semantics"):
-        try:
-            semantics = executor.check_semantics(body.workflow, execution_options)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if not semantics.ok:
-            raise HTTPException(status_code=400, detail={
-                "message": "Workflow violates semantic contracts",
-                "semantics": semantics.to_dict(),
-            })
+    executor = queue.executor
+    try:
+        semantics = executor.check_semantics(body.workflow, execution_options)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not semantics.ok:
+        raise HTTPException(status_code=400, detail={
+            "message": "Workflow violates semantic contracts",
+            "semantics": semantics.to_dict(),
+        })
     resume_checkpoint = _resolve_resume_checkpoint(settings, body.resume_checkpoint)
     if resume_checkpoint:
         execution_options["resume_checkpoint"] = resume_checkpoint
     if body.dry_run:
-        executor = getattr(queue, "executor", None)
-        if executor is None or not hasattr(executor, "dry_run"):
-            raise HTTPException(status_code=500, detail="Executor dry-run preview is unavailable")
         preview = await executor.dry_run(
             run_id=run_id,
             workflow=body.workflow,
@@ -725,44 +694,30 @@ async def create_run(request: Request, body: RunCreateRequest) -> dict[str, Any]
         preview.setdefault("name", body.name)
         return preview
 
-    event_hub = _get_event_hub(request)
-    await event_hub.emit_typed(
-        "execution.run_submitted",
-        {"run_id": run_id, "name": body.name},
+    _get_event_hub(request).publish(
+        RUN_SUBMITTED,
+        {"run_id": run_id, "name": body.name, "timestamp": datetime.now(timezone.utc).isoformat()},
         source=run_id,
     )
 
-    # Submit to queue if available
-    if hasattr(queue, "submit"):
-        await queue.submit(
-            run_id=run_id,
-            workflow=body.workflow,
-            metadata={
-                "name": body.name,
-                "environment": body.environment,
-                "target_nodes": body.target_nodes,
-                "force_nodes": body.force_nodes,
-                "parameters": body.parameters,
-                "resume_checkpoint": resume_checkpoint,
-            },
-            options=execution_options,
-            force=body.no_cache,
-            force_nodes=set(body.force_nodes),
-        )
-    else:
-        # Fallback: store in app state
-        runs: dict[str, Any] = getattr(request.app.state, "runs", {})
-        runs[run_id] = {
-            "run_id": run_id,
-            "name": body.name,
-            "status": "queued",
-            "workflow": body.workflow,
-            "target_nodes": body.target_nodes,
-            "force_nodes": body.force_nodes,
-            "parameters": body.parameters,
-            "resume_checkpoint": resume_checkpoint,
-        }
-        request.app.state.runs = runs
+    metadata: dict[str, Any] = {
+        "name": body.name,
+        "environment": body.environment,
+        "target_nodes": body.target_nodes,
+        "force_nodes": body.force_nodes,
+        "parameters": body.parameters,
+        "resume_checkpoint": resume_checkpoint,
+    }
+    if body.client_session_id:
+        metadata["client_session_id"] = body.client_session_id
+    await queue.submit(
+        run_id=run_id,
+        workflow=body.workflow,
+        metadata=metadata,
+        options=execution_options,
+        force=body.no_cache,
+        force_nodes=set(body.force_nodes),
+    )
 
     return {"run_id": run_id, "status": "queued", "name": body.name, "workflow_name": wf_name}
 
@@ -774,12 +729,14 @@ async def create_run(request: Request, body: RunCreateRequest) -> dict[str, Any]
 @router.get("/checkpoints/manifest")
 async def get_checkpoint_manifest(request: Request) -> dict[str, Any]:
     """Return the persisted checkpoint manifest for the current workspace."""
-    settings = _get_settings(request)
-    manifest_path = _checkpoint_manifest_path(settings)
-    manifest = _read_checkpoint_manifest_for_api(manifest_path)
+    checkpoints = CheckpointManifest(_get_settings(request).project_root)
+    try:
+        manifest = checkpoints.load()
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     return {
-        "exists": manifest_path.exists(),
-        "manifest_path": str(manifest_path),
+        "exists": checkpoints.path.exists(),
+        "manifest_path": str(checkpoints.path),
         "manifest": manifest,
         **_checkpoint_resume_contract(),
     }
@@ -793,20 +750,14 @@ async def resolve_checkpoint(
     checkpoint_name: str = "",
 ) -> dict[str, Any]:
     """Resolve a checkpoint by run/node pair or checkpoint name."""
-    settings = _get_settings(request)
-    manifest_path = _checkpoint_manifest_path(settings)
+    checkpoints = CheckpointManifest(_get_settings(request).project_root)
     try:
-        checkpoint = CheckpointNode.resolve_checkpoint(
-            manifest_path=manifest_path,
-            run_id=run_id,
-            node_id=node_id,
-            checkpoint_name=checkpoint_name,
-        )
+        checkpoint = checkpoints.resolve(run_id=run_id, node_id=node_id, checkpoint_name=checkpoint_name)
     except ValueError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return {
         "found": bool(checkpoint),
-        "manifest_path": str(manifest_path),
+        "manifest_path": str(checkpoints.path),
         "checkpoint": checkpoint,
         **_checkpoint_resume_contract(),
     }
@@ -935,23 +886,14 @@ async def evaluate_workflow_triggers(request: Request, body: WorkflowTriggerEval
 @router.get("/queue")
 async def get_queue_state(request: Request) -> dict[str, Any]:
     """Get the current queue state (pending and running jobs)."""
-    queue = _get_queue(request)
-    if hasattr(queue, "get_state"):
-        return await queue.get_state()
-    return {"pending": [], "running": []}
+    return _get_queue(request).queue_state()
 
 
 @router.post("/queue/clear")
 async def clear_queue(request: Request) -> dict[str, Any]:
     """Clear all pending jobs from the queue."""
     _require_execute_permission(request, None)
-    queue = _get_queue(request)
-    if hasattr(queue, "clear"):
-        cleared = await queue.clear()
-    elif hasattr(queue, "clear_pending"):
-        cleared = await queue.clear_pending()
-    else:
-        cleared = 0
+    cleared = await _get_queue(request).clear_pending()
     return {"status": "cleared", "cleared": cleared}
 
 
@@ -966,19 +908,10 @@ async def cancel_queued_run(request: Request, run_id: str) -> dict[str, Any]:
     """
     _require_execute_permission(request, None)
     queue = _get_queue(request)
-    if not hasattr(queue, "cancel"):
-        raise HTTPException(status_code=501, detail="Queue cancellation is not available")
-    cancelled = await queue.cancel(run_id)
-    if cancelled:
+    if await queue.cancel(run_id):
         return {"run_id": run_id, "status": "cancelled"}
-
-    # Fall back: was the run already in history (completed / failed / cancelled)?
-    history = getattr(queue, "_history", None)
-    if history is not None:
-        for entry in history:
-            if getattr(entry, "run_id", None) == run_id:
-                return {"run_id": run_id, "status": "already_finished"}
-
+    if queue.classify(run_id) == "terminal":
+        return {"run_id": run_id, "status": "already_finished"}
     raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
 
 
@@ -987,8 +920,6 @@ async def reorder_pending_run(request: Request, body: QueueReorderRequest) -> di
     """Move a pending job within the queue."""
     _require_execute_permission(request, None)
     queue = _get_queue(request)
-    if not hasattr(queue, "reorder_pending"):
-        raise HTTPException(status_code=501, detail="Queue reordering is not available")
     try:
         pending = await queue.reorder_pending(
             run_id=body.run_id,
@@ -1008,24 +939,34 @@ async def reorder_pending_run(request: Request, body: QueueReorderRequest) -> di
 # ---------------------------------------------------------------------------
 
 @router.get("/history")
-async def get_history(request: Request) -> dict[str, Any]:
-    """Get execution history of completed runs."""
+async def get_history(
+    request: Request,
+    limit: int | None = Query(None, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    """Finished runs held in memory, newest first.
+
+    Without ``limit`` and ``offset`` the whole list is returned, as it always
+    was. With them the answer is one page and says whether more follow.
+    """
     queue = _get_queue(request)
-    if hasattr(queue, "list_history"):
-        history = queue.list_history()
+    history = queue.list_history(limit=limit, offset=offset)
+    if limit is None and offset == 0:
         return {"history": history, "count": len(history)}
-    return {"history": [], "count": 0}
+    return {
+        "history": history,
+        "count": len(history),
+        "offset": offset,
+        "limit": limit,
+        "has_more": len(queue.list_history(limit=1, offset=offset + len(history))) > 0,
+    }
 
 
 @router.post("/history/clear")
 async def clear_history(request: Request) -> dict[str, Any]:
     """Remove all completed runs from history."""
     _require_execute_permission(request, None)
-    queue = _get_queue(request)
-    if hasattr(queue, "clear_history"):
-        cleared = queue.clear_history()
-    else:
-        cleared = 0
+    cleared = _get_queue(request).clear_history()
     return {"status": "cleared", "cleared": cleared}
 
 
@@ -1033,51 +974,61 @@ async def clear_history(request: Request) -> dict[str, Any]:
 async def delete_history_entry(request: Request, run_id: str) -> dict[str, Any]:
     """Remove a single completed run from history."""
     _require_execute_permission(request, None)
-    queue = _get_queue(request)
-    if not hasattr(queue, "delete_history_entry"):
-        raise HTTPException(status_code=501, detail="History deletion is not available")
-    removed = queue.delete_history_entry(run_id)
-    if not removed:
+    if not _get_queue(request).delete_history_entry(run_id):
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not in history")
     return {"run_id": run_id, "status": "deleted"}
+
+
+_RUN_STATUSES = frozenset(status.value for status in RunStatus)
+
+
+@router.get("/runs")
+async def list_runs(
+    request: Request,
+    status: str = Query("", max_length=128),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    """Every run this backend holds, newest first, one page at a time.
+
+    A summary carries no workflow and no result (``GET /runs/{id}`` has
+    them). ``status`` filters by one status or a comma-separated list. Runs
+    that left the in-memory history are included: they are read from the run
+    store.
+    """
+    statuses = sorted({part.strip() for part in status.split(",") if part.strip()})
+    unknown = [value for value in statuses if value not in _RUN_STATUSES]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown run status: {', '.join(unknown)}")
+    runs, has_more = await _get_queue(request).list_summaries(statuses or None, limit, offset)
+    return {"runs": runs, "offset": offset, "limit": limit, "has_more": has_more}
 
 
 @router.get("/runs/{run_id}")
 async def get_run_details(request: Request, run_id: str) -> dict[str, Any]:
     """Get details for a specific run."""
-    queue = _get_queue(request)
-    if hasattr(queue, "get_run"):
-        run = queue.get_run(run_id)
-        if run is None:
-            raise HTTPException(status_code=404, detail=f"Run \\\'{run_id}\\\' not found")
-        # Where the outputs are on this computer. A shared editor never
-        # executes runs, so it has no local directory to point at.
-        if not app_state(request).cloud_settings.editor_mode:
-            try:
-                run_dir: Path | None = safe_run_dir(_get_settings(request).project_root / "runs", run_id)
-            except ValueError:
-                run_dir = None
-            if run_dir is not None and run_dir.is_dir():
-                run = {**run, "run_dir": str(run_dir.resolve())}
-        return run
-
-    runs: dict[str, Any] = getattr(request.app.state, "runs", {})
-    if run_id in runs:
-        return runs[run_id]
-    raise HTTPException(status_code=404, detail=f"Run \\\'{run_id}\\\' not found")
+    run = _get_queue(request).get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+    # Where the outputs are on this computer. A shared editor never
+    # executes runs, so it has no local directory to point at.
+    if not app_state(request).cloud_settings.editor_mode:
+        try:
+            run_dir: Path | None = safe_run_dir(_get_settings(request).project_root / "runs", run_id)
+        except ValueError:
+            run_dir = None
+        if run_dir is not None and run_dir.is_dir():
+            run = {**run, "run_dir": str(run_dir.resolve())}
+    return run
 
 
 @router.get("/runs/{run_id}/events")
 async def get_run_events(request: Request, run_id: str, limit: int = 1000) -> dict[str, Any]:
     """Durable run-event log for a run, ordered by per-run sequence."""
     queue = _get_queue(request)
-    if not hasattr(queue, "get_run_events"):
-        raise HTTPException(status_code=501, detail="Run event log is not available")
-    if hasattr(queue, "get_run") and queue.get_run(run_id) is None:
-        raise HTTPException(status_code=404, detail=f"Run \\\'{run_id}\\\' not found")
-    events = queue.get_run_events(run_id, limit)
-    if events is None:
-        events = []
+    if queue.classify(run_id) == "unknown":
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+    events = queue.get_run_events(run_id, limit) or []
     return {"run_id": run_id, "events": events, "event_count": len(events)}
 
 
@@ -1086,8 +1037,6 @@ async def retry_run(request: Request, run_id: str) -> dict[str, Any]:
     """Retry a stored pending, running, or historic run."""
     _require_execute_permission(request, None)
     queue = _get_queue(request)
-    if not hasattr(queue, "retry"):
-        raise HTTPException(status_code=501, detail="Run retry is not available")
     try:
         new_run_id = await queue.retry(run_id)
     except KeyError as exc:
@@ -1117,16 +1066,39 @@ def _read_log_tail(log_path: Path, max_bytes: int) -> tuple[str, bool]:
         return "", False
 
 
-# Durable run events that mark when a node started or reached its final state.
-_NODE_START_EVENTS = frozenset({"node_start"})
-_NODE_END_EVENTS = frozenset({
-    "node_finished",
-    "node_complete",
-    "node_error",
-    "node_cache_hit",
-    "node_skip",
-    "node_skipped_cancelled",
-})
+_TAIL_BLOCK_BYTES = 64 * 1024
+
+
+def _read_last_lines(log_path: Path, count: int, max_bytes: int) -> tuple[list[str], bool]:
+    """The last *count* non-blank lines of a log, reading back only as far as they need.
+
+    Returns ``(lines, truncated)``; *truncated* is true when the *max_bytes*
+    limit, not the start of the file, ended the search before *count* lines.
+    """
+    found: list[str] = []
+    try:
+        size = log_path.stat().st_size
+        with log_path.open("rb") as handle:
+            start = size
+            partial = b""
+            while start > 0 and size - start < max_bytes and len(found) < count:
+                step = min(_TAIL_BLOCK_BYTES, start, max_bytes - (size - start))
+                start -= step
+                handle.seek(start)
+                pieces = (handle.read(step) + partial).split(b"\n")
+                # The first piece may continue further back; keep it for later.
+                partial = pieces[0]
+                complete = pieces[1:] if start > 0 else pieces
+                if start == 0:
+                    partial = b""
+                for piece in reversed(complete):
+                    for line in reversed(piece.decode("utf-8", errors="replace").splitlines()):
+                        if line.strip() and len(found) < count:
+                            found.append(line)
+    except OSError:
+        return [], False
+    truncated = len(found) < count and start > 0
+    return list(reversed(found)), truncated
 
 
 def _epoch_seconds(value: Any) -> float | None:
@@ -1161,30 +1133,21 @@ def _first_time(*candidates: float | None, default: float) -> float:
     return next((value for value in candidates if value is not None), default)
 
 
-def _node_failure_reason(node_id: str, error: Any) -> str:
-    """The stored error without the engine's ``Execution failed for <id>:`` wrapper."""
-    reason = str(error)
-    prefix = f"Execution failed for {node_id}: "
-    return reason[len(prefix):] if reason.startswith(prefix) else reason
-
-
 async def _run_record_and_events(request: Request, run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The local queue's record of a run and its durable events (empty in editor mode)."""
-    queue = getattr(request.app.state, "run_queue", None)
+    queue = app_state(request).run_queue
     if queue is None:
         return {}, []
     record: Any = None
-    if hasattr(queue, "get_run"):
-        try:
-            record = queue.get_run(run_id)
-        except Exception:
-            logger.warning("Could not read run record for %s", run_id, exc_info=True)
+    try:
+        record = queue.get_run(run_id)
+    except Exception:
+        logger.warning("Could not read run record for %s", run_id, exc_info=True)
     events: Any = None
-    if hasattr(queue, "get_run_events"):
-        try:
-            events = await asyncio.to_thread(queue.get_run_events, run_id, RUN_EVENT_RETENTION)
-        except Exception:
-            logger.warning("Could not read run events for %s", run_id, exc_info=True)
+    try:
+        events = await asyncio.to_thread(queue.get_run_events, run_id, RUN_EVENT_RETENTION)
+    except Exception:
+        logger.warning("Could not read run events for %s", run_id, exc_info=True)
     return (
         record if isinstance(record, dict) else {},
         [event for event in events or [] if isinstance(event, dict)],
@@ -1197,16 +1160,20 @@ async def get_run_logs(
     run_id: str,
     offset: int = 0,
     limit: int = LOG_DEFAULT_LIMIT,
+    tail: int | None = Query(None, ge=1, le=LOG_MAX_LIMIT),
+    node_id: str | None = Query(None, min_length=1, max_length=256),
 ) -> dict[str, Any]:
     """Retrieve logs for a specific run from on-disk log files.
 
     Reads stdout.log and stderr.log from each node's execution directory under
     workspace/runs/{run_id}/. Per-file reads are tail-capped and the assembled
     log array is paginated via ``offset``/``limit`` so a chatty tool cannot
-    exhaust server memory.
+    exhaust server memory. ``tail`` keeps only the last lines of each output
+    file (and reads no more of it); ``node_id`` returns only that node's lines.
 
     Every timestamp is a time the run itself left behind: the run record and
-    its durable events first, then the modification time of the node's log
+    its durable events first, then the node's own start and end in
+    ``run_metadata.json``, then the modification time of the node's log
     files, its directory, ``run_metadata.json`` and the run directory. Nothing
     is stamped with the time of the request, so a run always returns the same
     log. A failed node's line carries the stored reason.
@@ -1219,6 +1186,7 @@ async def get_run_logs(
 
     offset = max(0, int(offset))
     limit = max(1, min(int(limit), LOG_MAX_LIMIT))
+    only_node = node_id
 
     truncated_files: list[str] = []
     meta_path = run_dir / "run_metadata.json"
@@ -1245,18 +1213,18 @@ async def get_run_logs(
         event_type = event.get("type")
         if ts is None or not isinstance(payload, dict):
             continue
-        if event_type == "queue_start" and queue_started is None:
+        if event_type == QUEUE_START and queue_started is None:
             queue_started = ts
-        elif event_type == "queue_finish":
+        elif event_type == QUEUE_FINISH:
             queue_finished = ts
         node_id = payload.get("node_id")
         # Nodes inside a subgraph report their inner ids, which can repeat an
         # outer id; only the outer graph's nodes have sections here.
         if not node_id or payload.get("subgraph_path"):
             continue
-        if event_type in _NODE_START_EVENTS:
+        if event_type == NODE_START:
             node_started.setdefault(str(node_id), ts)
-        elif event_type in _NODE_END_EVENTS:
+        elif event_type in NODE_TERMINAL_EVENTS:
             node_ended[str(node_id)] = ts
 
     final_status = str(record.get("status") or meta.get("status") or "unknown")
@@ -1280,16 +1248,24 @@ async def get_run_logs(
         ]
         ended = _first_time(
             node_ended.get(node_id),
+            _epoch_seconds(node_info.get("finished_at")),
             max(log_mtimes) if log_mtimes else None,
             _mtime(node_dir),
             meta_mtime,
             default=run_dir_mtime,
         )
-        started = node_started.get(node_id, ended)
+        started = _first_time(
+            node_started.get(node_id), _epoch_seconds(node_info.get("started_at")), default=ended
+        )
 
         lines: list[dict[str, Any]] = []
+        if only_node is not None and node_id != only_node:
+            # Timed like every node, so the run's own times do not depend on
+            # the filter, but its files are not read.
+            sections.append((started, index, lines))
+            continue
         if error:
-            reason = _node_failure_reason(node_id, error)
+            reason = node_failure_reason(node_id, error)
             lines.append({
                 "node_id": node_id,
                 "level": "error",
@@ -1314,13 +1290,17 @@ async def get_run_logs(
             log_path = node_dir / f"{stream_name}.log"
             if not log_path.exists():
                 continue
-            content, was_truncated = await asyncio.to_thread(_read_log_tail, log_path, LOG_MAX_BYTES_PER_FILE)
+            if tail is None:
+                content, was_truncated = await asyncio.to_thread(_read_log_tail, log_path, LOG_MAX_BYTES_PER_FILE)
+                output = [line for line in content.splitlines() if line.strip()]
+            else:
+                output, was_truncated = await asyncio.to_thread(
+                    _read_last_lines, log_path, tail, LOG_MAX_BYTES_PER_FILE
+                )
             if was_truncated:
                 truncated_files.append(f"{node_id}/{stream_name}.log")
             line_time = _iso_utc(_first_time(_mtime(log_path), default=ended))
-            for line in content.splitlines():
-                if not line.strip():
-                    continue
+            for line in output:
                 lines.append({
                     "node_id": node_id,
                     "level": level,
@@ -1400,6 +1380,8 @@ async def get_run_logs(
             "timestamp": _iso_utc(run_finished),
             "stream": "event",
         })
+    if only_node is not None:
+        logs = [line for line in logs if line["node_id"] == only_node]
 
     total = len(logs)
     page = logs[offset : offset + limit]
@@ -1468,18 +1450,13 @@ async def get_run_manifest(request: Request, run_id: str) -> JSONResponse:
     node_results: dict[str, dict[str, Any]] = {}
     artifacts = run_metadata.get("artifacts") if isinstance(run_metadata.get("artifacts"), list) else []
 
-    queue = _get_queue(request)
-    if hasattr(queue, "get_run"):
-        try:
-            queue_record = queue.get_run(run_id)
-            if isinstance(queue_record, dict):
-                workflow = queue_record.get("workflow") or workflow
-                result = queue_record.get("result") or {}
-                if isinstance(result, dict):
-                    artifacts = result.get("artifacts") or artifacts
-                    node_results = result.get("node_results") or result.get("nodes") or node_results
-        except Exception:  # noqa: BLE001 - missing queue data must not break manifest export
-            pass
+    queue_record = _get_queue(request).get_run(run_id)
+    if queue_record is not None:
+        workflow = queue_record.get("workflow") or workflow
+        result = queue_record.get("result") or {}
+        if isinstance(result, dict):
+            artifacts = result.get("artifacts") or artifacts
+            node_results = result.get("node_results") or result.get("nodes") or node_results
 
     manifest_json = generate_provenance_report(
         workflow=workflow,
@@ -1498,10 +1475,7 @@ async def get_run_manifest(request: Request, run_id: str) -> JSONResponse:
 @router.post("/cache/clear")
 async def clear_cache(request: Request) -> dict[str, Any]:
     """Clear all cached workflow node execution results."""
-    executor = getattr(request.app.state.run_queue, "executor", None)
-    if executor is None or not hasattr(executor, "cache"):
-        raise HTTPException(status_code=500, detail="Executor or cache not available")
-    count = executor.cache.clear()
+    count = _get_queue(request).executor.cache.clear()
     return {"status": "cleared", "entries_deleted": count}
 
 
@@ -2379,19 +2353,12 @@ async def api_install_pixi(request: Request) -> dict[str, Any]:
         invalidate_host_diagnostics()
         return {"success": True, "message": "pixi is already installed", "already_installed": True}
 
-    event_hub = request.app.state.event_hub
-
-    loop = asyncio.get_running_loop()
+    event_hub = _get_event_hub(request)
 
     def emit(level: str, data: dict[str, Any]) -> None:
+        # Called on the installer's worker thread; the hub hands it to the loop.
         payload = {**data, "level": level, "timestamp": datetime.now().isoformat()}
-        _schedule_event_emit_threadsafe(
-            loop,
-            event_hub,
-            "install.log",
-            payload,
-            source="pixi-installer",
-        )
+        event_hub.publish(INSTALL_LOG, payload, source="pixi-installer")
 
     success = await asyncio.to_thread(install_managed_pixi, emit=emit)
     if success:
@@ -2469,19 +2436,11 @@ async def manager_ensure_workflow_env(
     """
     registry = _get_registry(request)
     settings = _get_settings(request)
-    event_hub = request.app.state.event_hub
+    event_hub = _get_event_hub(request)
 
     def emit(event_type: str, data: dict[str, Any]) -> None:
-        _schedule_event_emit(
-            event_hub,
-            event_type,
-            {
-                **data,
-                "level": data.get("level", "info"),
-                "timestamp": datetime.now().isoformat(),
-            },
-            source="dependency-installer",
-        )
+        payload = {**data, "level": data.get("level", "info"), "timestamp": datetime.now().isoformat()}
+        event_hub.publish(event_type, payload, source="dependency-installer")
 
     installer = app_state(request).dependency_installer
     job_id = await installer.install_workflow_env(

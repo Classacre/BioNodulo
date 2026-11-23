@@ -329,7 +329,7 @@ async def test_history_node_statuses_carry_type_and_reason() -> None:
     queue = RunQueue(executor=_Executor(), max_concurrent=1)
     try:
         await queue.submit({"nodes": [], "edges": []}, run_id="history-run")
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
         entry = queue.list_history()[0]
         detail = queue.get_run("history-run")
     finally:
@@ -364,7 +364,7 @@ async def test_run_records_name_the_workflow_they_were_submitted_from() -> None:
         assert [(run["run_id"], run["workflow_id"]) for run in state["running"]] == [("mine", "wf-open")]
         assert [(run["run_id"], run["workflow_id"]) for run in state["pending"]] == [("agent", None)]
         release.set()
-        await asyncio.wait_for(queue._pending.join(), timeout=5.0)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
         history = {run["run_id"]: run["workflow_id"] for run in queue.list_history()}
         detail = queue.get_run("mine")
     finally:
