@@ -207,6 +207,45 @@ pub fn backend_argv(
     args
 }
 
+/// A `pkill -f` / `pgrep -f` pattern that matches the command line of the
+/// backend listening on `port`, and no other process.
+///
+/// `[.]` rather than `\.`: no backslash has to survive the Windows argument
+/// quoting on the way through wsl.exe. The port must end the match, or 830
+/// would also match 8300.
+pub fn backend_pattern(bind_host: &str, port: u16) -> String {
+    let host = bind_host.replace('.', "[.]");
+    format!("main[.]py --host {host} --port {port}( |$)")
+}
+
+/// wsl.exe arguments that send `signal` (`TERM`, `KILL`) to the backend
+/// listening on `port` inside the distribution.
+///
+/// Killing wsl.exe on Windows does not reliably end the Linux process it
+/// started, so stopping the backend has to happen inside the distribution.
+pub fn signal_backend_args(signal: &str, bind_host: &str, port: u16) -> Vec<String> {
+    vec![
+        "--distribution".to_string(),
+        DISTRO.to_string(),
+        "--exec".to_string(),
+        "pkill".to_string(),
+        format!("-{signal}"),
+        "-f".to_string(),
+        backend_pattern(bind_host, port),
+    ]
+}
+
+/// The Host names the backend accepts when it runs inside the distribution:
+/// the loopback names, plus the distribution's own address when it is known,
+/// because the shell falls back to that address when loopback forwarding is
+/// broken. Without an address this is the backend's `localhost` shorthand.
+pub fn allowed_hosts(vm_ip: Option<&str>) -> String {
+    match vm_ip {
+        Some(ip) => format!("localhost,127.0.0.1,[::1],{ip}"),
+        None => "localhost".to_string(),
+    }
+}
+
 /// Arguments that import the distribution from a rootfs tarball.
 pub fn import_args(install_dir: &Path, tarball: &Path) -> Vec<String> {
     vec![
@@ -323,6 +362,8 @@ pub mod runtime {
 ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
 
     const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+    /// A signal is sent at shutdown, when the window is already closing.
+    const SIGNAL_TIMEOUT: Duration = Duration::from_secs(10);
     const IMPORT_TIMEOUT: Duration = Duration::from_secs(600);
     /// apt plus a pip install of the engine; slow on a cold machine.
     const SETUP_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -333,10 +374,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         #[allow(unused_mut)]
         let mut cmd = Command::new("wsl.exe");
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         cmd
     }
 
@@ -500,10 +538,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
+        cmd.creation_flags(0x0800_0000);
         match cmd.output().await {
             Ok(out) => out.status.success(),
             Err(_) => false,
@@ -516,6 +551,33 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         match run(&args, PROBE_TIMEOUT).await {
             Ok((true, out)) => parse_vm_ip(&out),
             _ => None,
+        }
+    }
+
+    /// Stop the backend that `child` (the wsl.exe running it) started.
+    ///
+    /// TERM inside the distribution lets the backend shut down cleanly, and
+    /// wsl.exe exits with it. If it is still there after `grace`, KILL inside
+    /// the distribution and end wsl.exe as well.
+    pub async fn stop_backend(
+        child: &mut tokio::process::Child,
+        bind_host: &str,
+        port: u16,
+        grace: Duration,
+    ) {
+        signal_backend("TERM", bind_host, port).await;
+        if tokio::time::timeout(grace, child.wait()).await.is_err() {
+            log::warn!("[wsl] backend still running {}s after TERM; killing it", grace.as_secs());
+            signal_backend("KILL", bind_host, port).await;
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        }
+    }
+
+    async fn signal_backend(signal: &str, bind_host: &str, port: u16) {
+        match run(&signal_backend_args(signal, bind_host, port), SIGNAL_TIMEOUT).await {
+            Ok(_) => {}
+            Err(error) => log::warn!("[wsl] could not send {signal} to the backend: {error}"),
         }
     }
 
@@ -702,6 +764,52 @@ mod tests {
         assert_eq!(argv[d + 1], DISTRO);
         let cd = argv.iter().position(|a| a == "--cd").unwrap();
         assert_eq!(argv[cd + 1], "/mnt/c/app");
+    }
+
+    #[test]
+    fn the_backend_is_signalled_inside_our_distribution_by_its_own_command_line() {
+        let args = signal_backend_args("TERM", "0.0.0.0", 8300);
+        assert_eq!(
+            args,
+            [
+                "--distribution",
+                DISTRO,
+                "--exec",
+                "pkill",
+                "-TERM",
+                "-f",
+                "main[.]py --host 0[.]0[.]0[.]0 --port 8300( |$)",
+            ]
+        );
+        assert_eq!(signal_backend_args("KILL", "0.0.0.0", 8300)[4], "-KILL");
+        assert!(args.iter().all(|a| !a.contains('\\')), "{args:?}");
+    }
+
+    /// pkill reads the pattern as an extended regular expression over the
+    /// command line with its arguments joined by spaces; this pattern uses
+    /// nothing whose meaning differs between that and the regex crate.
+    fn pattern_matches(pattern: &str, cmdline: &str) -> bool {
+        regex::Regex::new(pattern).unwrap().is_match(cmdline)
+    }
+
+    #[test]
+    fn the_pattern_matches_this_backend_and_not_one_on_another_port() {
+        let pattern = backend_pattern("0.0.0.0", 830);
+        let ours = "/opt/bionodulo/venv/bin/python /mnt/c/Program Files/BioNodulo/bionodulo-backend/main.py \
+                    --host 0.0.0.0 --port 830 --project-root /opt/bionodulo/workspace";
+        assert!(pattern_matches(&pattern, ours));
+        assert!(pattern_matches(&pattern, "python main.py --host 0.0.0.0 --port 830"));
+        assert!(!pattern_matches(&pattern, &ours.replace("--port 830", "--port 8300")));
+        assert!(!pattern_matches(&pattern, "pkill -TERM -f something else"));
+    }
+
+    #[test]
+    fn the_distribution_address_is_an_allowed_host_only_when_known() {
+        assert_eq!(allowed_hosts(None), "localhost");
+        assert_eq!(
+            allowed_hosts(Some("172.24.60.3")),
+            "localhost,127.0.0.1,[::1],172.24.60.3"
+        );
     }
 
     #[test]

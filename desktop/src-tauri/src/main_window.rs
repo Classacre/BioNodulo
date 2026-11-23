@@ -8,6 +8,7 @@ use std::time::Duration;
 use tauri::webview::PageLoadEvent;
 use tauri::window::Color;
 use tauri::{App, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_window_state::{StateFlags, WindowExt};
 
 pub const LABEL: &str = "main";
 const APP_TITLE: &str = "BioNodulo";
@@ -18,6 +19,8 @@ const SHOW_AT_THE_LATEST: Duration = Duration::from_secs(3);
 
 /// Set once the editor has been asked to save before the window closes.
 static CLOSE_FLUSHED: AtomicBool = AtomicBool::new(false);
+/// Set once the window has been shown for the first time.
+static REVEALED: AtomicBool = AtomicBool::new(false);
 /// How long the editor gets to run its page-exit handlers.
 const FLUSH_EVAL_WAIT: Duration = Duration::from_secs(1);
 /// How long its keepalive requests get to leave before the webview goes away.
@@ -72,7 +75,7 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
         .background_color(BACKGROUND)
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Finished {
-                let _ = window.show();
+                reveal(&window);
             }
         })
         .on_document_title_changed(|window, title| {
@@ -82,11 +85,13 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
             crate::security::is_allowed_navigation(u.as_str(), crate::backend_origin_opt().as_deref())
         })
         .build()?;
+    // Size and position while the window is still hidden.
+    let _ = window.restore_state(geometry_flags());
 
     let late = window.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SHOW_AT_THE_LATEST).await;
-        let _ = late.show();
+        reveal(&late);
     });
 
     let closing = window.clone();
@@ -102,6 +107,16 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
         }
     });
     Ok(window)
+}
+
+/// Show the window. The first time, maximize it first if it was maximized
+/// when it last closed: maximizing shows a window, so it waits until the page
+/// has painted.
+fn reveal(window: &WebviewWindow) {
+    if !REVEALED.swap(true, Ordering::SeqCst) {
+        let _ = window.restore_state(StateFlags::MAXIMIZED);
+    }
+    let _ = window.show();
 }
 
 /// Let the editor send what it has not saved yet, then close for real. The
@@ -123,10 +138,16 @@ fn flush_then_close(window: WebviewWindow) {
     });
 }
 
-/// Hide-until-loaded only works if the window-state plugin does not show the
-/// window itself when it restores the saved geometry.
-pub fn restored_state_flags() -> tauri_plugin_window_state::StateFlags {
-    tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE
+/// What the window-state plugin saves for every window. Hide-until-loaded
+/// only works if visibility is never restored.
+pub fn restored_state_flags() -> StateFlags {
+    StateFlags::all() - StateFlags::VISIBLE
+}
+
+/// What is restored while the main window is still hidden. Maximizing would
+/// show it before its first page paints, so that waits for [`reveal`].
+fn geometry_flags() -> StateFlags {
+    restored_state_flags() - StateFlags::MAXIMIZED
 }
 
 #[cfg(test)]
@@ -165,8 +186,17 @@ mod tests {
     #[test]
     fn window_state_restores_geometry_but_not_visibility() {
         let flags = restored_state_flags();
-        assert!(!flags.contains(tauri_plugin_window_state::StateFlags::VISIBLE));
-        assert!(flags.contains(tauri_plugin_window_state::StateFlags::SIZE));
-        assert!(flags.contains(tauri_plugin_window_state::StateFlags::POSITION));
+        assert!(!flags.contains(StateFlags::VISIBLE));
+        assert!(flags.contains(StateFlags::SIZE));
+        assert!(flags.contains(StateFlags::POSITION));
+        assert!(flags.contains(StateFlags::MAXIMIZED), "still saved");
+    }
+
+    #[test]
+    fn a_hidden_window_is_not_maximized_before_it_paints() {
+        let flags = geometry_flags();
+        assert!(!flags.contains(StateFlags::MAXIMIZED));
+        assert!(!flags.contains(StateFlags::VISIBLE));
+        assert!(flags.contains(StateFlags::SIZE) && flags.contains(StateFlags::POSITION));
     }
 }

@@ -330,6 +330,23 @@ describe('canvas editing commands', () => {
     press({ key: '0', code: 'Digit0', ctrlKey: true });
     await waitFor(() => expect(camera().scale).toBe(1));
   });
+
+  it('with the view locked, the camera an undo step brings is not applied; unlocked it is', async () => {
+    const info = vi.spyOn(toast, 'info');
+    const { harness } = await mount(three());
+    const canvas = harness.current.canvas!;
+    act(() => canvas.setViewport({ x: 10, y: 20, scale: 0.5 }));
+
+    act(() => setSetting('bionodulo.viewportLocked', true));
+    act(() => canvas.setViewport({ x: 500, y: 500, scale: 2 }));
+    expect(canvas.getViewport()).toEqual({ x: 10, y: 20, scale: 0.5 });
+    // An undo is not a request to move the camera, so nothing is said.
+    expect(info).not.toHaveBeenCalled();
+
+    act(() => setSetting('bionodulo.viewportLocked', false));
+    act(() => canvas.setViewport({ x: 500, y: 500, scale: 2 }));
+    expect(canvas.getViewport()).toEqual({ x: 500, y: 500, scale: 2 });
+  });
 });
 
 describe('the clipboard payload of the canvas', () => {

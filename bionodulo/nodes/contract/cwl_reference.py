@@ -20,6 +20,7 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from bionodulo.nodes.contract.artifacts import (
+    ARTIFACT_REGISTRY,
     ArtifactContainer,
     ArtifactId,
     ArtifactPort,
@@ -638,7 +639,6 @@ def import_cwl_reference(
 ) -> NodeSpec:
     """Import one self-contained CommandLineTool for locked native cwltool execution."""
 
-    from bionodulo.nodes.catalog.artifacts import ARTIFACT_REGISTRY
     from bionodulo.nodes.contract.model import (
         ExecutionKind,
         NodeIdentity,

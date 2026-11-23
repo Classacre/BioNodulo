@@ -112,63 +112,6 @@ _WINDOWS_SKIP_TESTS = {
         "COMMAND ['true'] not found on Windows",
     "tests/test_external_binary.py::test_an_executable_already_on_path_is_used_as_is":
         "shutil.which does not find extension-less scripts on Windows",
-    # test_environment_compiler.py: pixi_identity battery (O_NOFOLLOW) +
-    # _capture_pixi_list battery (start_new_session/pass_fds) + CRLF fixture
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_wrong_binary_sha256":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_relative_executable_path":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_missing_binary":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_symlink":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_directory":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_fifo_without_blocking":
-        "os.mkfifo is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_zero_byte_binary":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_oversized_binary":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_non_executable_regular_file":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_retains_verified_fd_across_path_replacement":
-        "O_NOFOLLOW + /proc/self/fd is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_pixi_identity_rejects_in_place_mutation_during_hash":
-        "O_NOFOLLOW is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_capture_owns_subprocess_fd_cwd_and_pipes":
-        "start_new_session/pass_fds are POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_capture_reports_bounded_nonzero_exit_stderr":
-        "start_new_session is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_capture_kills_and_reaps_child_when_stdout_exceeds_bound":
-        "start_new_session is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_capture_kills_and_reaps_child_when_stderr_exceeds_bound":
-        "start_new_session is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_capture_timeout_kills_and_reaps_child":
-        "start_new_session is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_private_compiler_rejects_stage_mutation_after_capture_error":
-        "O_NOFOLLOW/dir_fd is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_private_compiler_rejects_forged_direct_conda_explicitness":
-        "O_NOFOLLOW/dir_fd is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_private_compiler_rejects_explicit_record_for_dependency_free_environment":
-        "O_NOFOLLOW/dir_fd is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_private_compiler_cleans_stage_after_capture_failure":
-        "O_NOFOLLOW/dir_fd is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_private_compiler_accepts_manifest_at_one_mib_limit":
-        "O_NOFOLLOW/dir_fd is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_private_compiler_stages_exact_bytes_and_uses_locked_no_install":
-        "O_NOFOLLOW/dir_fd is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_public_compiler_opens_verified_host_and_compiles_target":
-        "O_NOFOLLOW/dir_fd is POSIX-only",
-    "tests/catalog/test_environment_compiler.py::test_verified_x86_host_handle_compiles_arm_target_lock":
-        "O_NOFOLLOW/dir_fd is POSIX-only",
-    # Parametrized tests with massive parameter IDs (hundreds of KB of x's)
-    # exceed Windows' 32767-char environment variable limit during test
-    # ID generation
-    "tests/catalog/test_environment_compiler.py::test_lock_v7_requires_bounded_bytes":
-        "parametrized ID exceeds Windows env var length limit",
-    "tests/catalog/test_environment_compiler.py::test_private_compiler_requires_exact_bounded_manifest_bytes":
-        "parametrized ID exceeds Windows env var length limit",
 }
 
 # Bulk inventory generated from a Windows full-suite run (see

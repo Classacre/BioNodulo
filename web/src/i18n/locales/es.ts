@@ -1550,6 +1550,8 @@ const es = {
     },
     selectNodeFirst: 'Selecciona un nodo primero',
     pinnedKept: 'Se conservaron los nodos fijados',
+    pasteLinksLeftOut_one: 'Se omitió {{count}} conexión hacia la copia: su nodo no está aquí o no encaja',
+    pasteLinksLeftOut_other: 'Se omitieron {{count}} conexiones hacia la copia: sus nodos no están aquí o no encajan',
     viewLocked: 'La vista está bloqueada',
     unlockView: 'Desbloquear',
     autoArrangeNodes: 'Autoordenar nodos',
@@ -1581,6 +1583,8 @@ const es = {
       typeMismatch: 'Conexión inusual',
       linked: 'vinculado',
       replaced: 'Se reemplazó la conexión desde {{node}} ({{output}})',
+      notRestored: 'No se pudo restaurar la conexión anterior',
+      notRestoredReason: 'Uno de sus nodos ya no está, su entrada está ocupada o formaría un ciclo.',
       refused: {
         loop: 'Eso crearía un ciclo: {{target}} ya alimenta a {{source}}.',
         sameDirection: 'Conecta una salida con una entrada.',

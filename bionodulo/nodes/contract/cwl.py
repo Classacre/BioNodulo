@@ -17,7 +17,13 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
-from bionodulo.nodes.contract.artifacts import ArtifactId, ArtifactPort, Cardinality, _StrictFrozenModel
+from bionodulo.nodes.contract.artifacts import (
+    ARTIFACT_REGISTRY,
+    ArtifactId,
+    ArtifactPort,
+    Cardinality,
+    _StrictFrozenModel,
+)
 from bionodulo.nodes.contract.environments import (
     EnvironmentSpec,
     PixiEnvironment,
@@ -528,11 +534,6 @@ def import_cwl(
         NodePresentation,
         NodeSpec,
     )
-    # Keep the catalog registry import behind the public import boundary.
-    # ``catalog.artifacts`` itself imports contract models during package
-    # initialisation, so importing it at module load time creates a cycle when
-    # callers discover artifact types before CWL support.
-    from bionodulo.nodes.catalog.artifacts import ARTIFACT_REGISTRY
 
     if type(document) is not dict:
         raise CwlImportError("CWL document must be an object")
