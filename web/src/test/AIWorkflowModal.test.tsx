@@ -889,6 +889,34 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.getAllByText('Cancelled')).toHaveLength(2);
   });
 
+  it('makes the runs the assistant queued this person\'s, and no run of a failed or other tool', async () => {
+    await import('../i18n');
+    const { isOwnRunId, ownRunIdsAtom } = await import('../features/runs/runOwnership');
+    const { runFeedback } = await import('../features/runFeedback/runFeedback');
+    onTestFinished(() => { getDefaultStore().set(ownRunIdsAtom, new Set<string>()); runFeedback.reset(); });
+    vi.mocked(streamAIChat).mockImplementationOnce(async (_request, onStep) => {
+      onStep({ type: 'tool_result', content: '', name: 'run_workflow', id: 'c1', status: 'completed',
+        result: { status: 'ok', result: { run_id: 'assistant-run', status: 'queued' } } });
+      onStep({ type: 'tool_result', content: '', name: 'retry_run', id: 'c2', status: 'completed',
+        result: { status: 'ok', result: { retried_from: 'old', run_id: 'assistant-retry' } } });
+      onStep({ type: 'tool_result', content: '', name: 'run_workflow', id: 'c3', status: 'error',
+        result: { status: 'error', error: 'refused', result: { run_id: 'refused-run' } } });
+      onStep({ type: 'tool_result', content: '', name: 'get_run_status', id: 'c4', status: 'completed',
+        result: { status: 'ok', result: { run_id: 'someone-elses' } } });
+      onStep({ type: 'reply', content: 'Queued.' });
+    });
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    render(<AIWorkflowModal workflow={workflow({ id: 'wf-open', name: 'RNA-seq QC' })} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'Run it' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+
+    expect(isOwnRunId('assistant-run')).toBe(true);
+    expect(isOwnRunId('assistant-retry')).toBe(true);
+    expect(runFeedback.phaseOf('assistant-run')).toBe('queued');
+    expect(isOwnRunId('refused-run')).toBe(false);
+    expect(isOwnRunId('someone-elses')).toBe(false);
+  });
+
   it('logs unexpected chat failures and renders them as error turns too', async () => {
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     const thrownValue = 'unexpected-chat-failure';

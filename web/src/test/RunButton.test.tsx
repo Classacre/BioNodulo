@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunButton from '../components/layout/RunButton';
 import { CONFIRM_STOP_AFTER_MS } from '../commands/definitions/runControl';
 import { executeCommand } from '../commands/registry';
+import { runFeedback } from '../features/runFeedback/runFeedback';
 import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import { setLanguage } from '../i18n';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { runSubmittingAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, setRuns } from '../state/runs';
 import type { NodeStatus, RunRecord, Workflow } from '../types';
@@ -196,6 +198,17 @@ describe('RunButton', () => {
         ['r3', 'cancelled'], ['r2', 'cancelled'], ['r1', 'cancelled'], ['other', 'pending'],
       ]);
       expect(main()).toHaveTextContent(/^Run$/);
+    });
+
+    it('says once how many runs Stop cancelled', async () => {
+      runFeedback.reset();
+      dismissAllNotifications();
+      render(<RunButton menuItems={[]} menuTitle="Run options" />);
+      act(() => setRuns(batch()));
+
+      await act(async () => { fireEvent.click(main()); });
+
+      expect(getNotificationsSnapshot().map(item => [item.title, item.message])).toEqual([['3 runs cancelled', 'RNA-seq QC']]);
     });
 
     it('asks once before stopping a long run, and cancels nothing when declined', async () => {

@@ -228,8 +228,8 @@ describe('derived run state', () => {
     stops.forEach(stop => stop());
   });
 
-  it('counts queued runs and republishes the newest run only when its id or status changes', () => {
-    setRuns([run({ run_id: 'r2', status: 'running' }), run({ run_id: 'r1', status: 'pending' }), run({ run_id: 'r0' })]);
+  it('counts queued runs and republishes the newest run only when its id, status or workflow changes', () => {
+    setRuns([run({ run_id: 'r2', status: 'running', workflow_id: undefined }), run({ run_id: 'r1', status: 'pending' }), run({ run_id: 'r0' })]);
     expect(store.get(queuedRunCountAtom)).toBe(2);
     const latest = vi.fn();
     const stop = store.sub(latestRunAtom, latest);
@@ -239,6 +239,10 @@ describe('derived run state', () => {
     expect(latest).toHaveBeenCalledTimes(1);
     expect(store.get(latestRunAtom)?.status).toBe('completed');
     expect(store.get(queuedRunCountAtom)).toBe(1);
+    // The submit response names the workflow of a run its events listed first.
+    updateRun('r2', { workflow_id: 'wf-open' });
+    expect(latest).toHaveBeenCalledTimes(2);
+    expect(store.get(latestRunAtom)?.workflow_id).toBe('wf-open');
     stop();
   });
 

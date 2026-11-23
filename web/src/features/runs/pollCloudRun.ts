@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { call as callWebsite, getCloudOutputPreview, getCloudRunForPolling } from '../../api/website';
+import { call as callWebsite, CloudRunPollingError, getCloudOutputPreview, getCloudRunForPolling } from '../../api/website';
 import type { CloudRunOutput, LogEntry, RunRecord } from '../../types';
 import { cloudExecutedGraphOutput, parseCloudPreviewGraph } from '../../utils/cloudPreview';
 import {
@@ -14,6 +14,9 @@ import { CLOUD_RUN_POLL_HIDDEN_MS, CLOUD_RUN_POLL_VISIBLE_MS, startVisibilityAwa
 import { runFeedback } from '../runFeedback/runFeedback';
 
 export type CloudRunPollContext = Partial<Pick<RunRecord, 'workflow_id' | 'workflow_name' | 'execution_plan' | 'start_time'>>;
+
+/** How long a 429 without a usable Retry-After pauses the polling of a run: the website counts requests per minute. */
+export const RATE_LIMITED_WAIT_MS = 60_000;
 
 export interface CloudRunPollerDeps {
   /** Stop functions of the active pollers, keyed by run id. */
@@ -55,7 +58,9 @@ export function createCloudRunPoller({
 }: CloudRunPollerDeps) {
   return (runId: string, context: CloudRunPollContext = {}) => {
     if (!runId || cloudRunPollers.current.has(runId)) return;
-    setLogs(previous => previous.filter(entry => entry.run_id !== runId));
+    // The worker's lines are read again from the start of the snapshot. The
+    // editor's own lines about the run (its submission and dashboard link) stay.
+    setLogs(previous => previous.filter(entry => entry.run_id !== runId || entry.node_id === 'engine'));
     const generation = cloudRunPollGeneration.current;
     let workflowId = context.workflow_id;
     let observedStatuses = deriveCloudNodeStatuses('');
@@ -73,6 +78,8 @@ export function createCloudRunPoller({
     let unavailableAnnounced = false;
     let startupDelayAnnounced = false;
     let lastSuccessfulCheckAt: string | undefined;
+    // While the website's rate limit asks to wait, ticks ask nothing.
+    let rateLimitedUntil = 0;
     // The run was seen queued or running, so its end happens while the editor watches.
     let sawActive = false;
     const formatElapsed = () => {
@@ -89,12 +96,17 @@ export function createCloudRunPoller({
       });
     };
     const tick = async () => {
-      if (stopped) return;
+      if (stopped || Date.now() < rateLimitedUntil) return;
       let snap: Awaited<ReturnType<typeof getCloudRunForPolling>>;
       try {
         snap = await getCloudRunForPolling(runId, pollingController.signal);
-      } catch {
+      } catch (error) {
         if (stopped || generation !== cloudRunPollGeneration.current) return;
+        // Too many requests from this address says nothing about the run.
+        if (error instanceof CloudRunPollingError && error.status === 429) {
+          rateLimitedUntil = Date.now() + (error.retryAfterMs ?? RATE_LIMITED_WAIT_MS);
+          return;
+        }
         consecutiveFailures += 1;
         if (consecutiveFailures >= 3) {
           const message = t('console.actions.cloudStatusUnavailable');
@@ -218,7 +230,7 @@ export function createCloudRunPoller({
                 } catch { /* producer outputs remain available without a sink map */ }
               }
             } catch (error) {
-              addLog({ run_id: runId, node_id: 'cloud', level: 'warn', message: 'Run completed, but output verification is not available yet. Refresh the cloud files view to retry.',
+              addLog({ run_id: runId, node_id: 'cloud', level: 'warn', message: t('console.actions.cloudOutputsUnverified'),
                 detail: error instanceof Error ? error.message : String(error), timestamp: new Date().toISOString() });
             }
           }

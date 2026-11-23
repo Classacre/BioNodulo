@@ -1,0 +1,430 @@
+// Starting runs. Every way of starting one from the editor (Run, Run selected,
+// a sample sheet, and the desktop's Run on Cloud) is one call of
+// submitWorkflowRun: check the workflow, ask for its parameters, check what
+// this computer needs, stage the inputs of a cloud run, submit, and register
+// what was queued as this person's run. A run started on this person's behalf
+// outside that path (the assistant, a due trigger, a cloud submission whose
+// answer was lost) is made theirs with claimRun.
+
+import { getDefaultStore } from 'jotai';
+import type { RunOptions } from '../../api/runs';
+import {
+  localDirectorySize,
+  localFileSize,
+  uploadWorkspaceDirectoryToCloud,
+  uploadWorkspaceFileToCloud,
+} from '../../api/cloudFiles';
+import { CloudRunSubmissionError, listCloudFiles, type CloudRunInputs } from '../../api/website';
+import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
+import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidation';
+import i18n from '../../i18n';
+import { isCuratedTemplateInputArtifact } from '../../localTemplates';
+import { record } from '../../mcp/host';
+import { getSetting } from '../../settings/store';
+import { computeSpecAtom } from '../../state/appAtoms';
+import { confirmDialog, promptDialog } from '../../state/dialogs';
+import { appendLog } from '../../state/logs';
+import { toast } from '../../state/notifications';
+import { runSubmittingAtom } from '../../state/runAtoms';
+import { addRun } from '../../state/runs';
+import { logTelemetry } from '../../state/telemetry';
+import type { ObjectInfo, ResolveReport, RunRecord, Workflow } from '../../types';
+import { parseCloudPreviewGraph } from '../../utils/cloudPreview';
+import { maybeSuggestCloud } from '../../utils/cloudSuggestion';
+import { specToRunBody } from '../../utils/computeSpec';
+import { redactSecrets } from '../../utils/redaction';
+import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
+import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
+import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
+import { showConsole } from '../layout/layoutActions';
+import { dryRunSummary, runFeedback, type DryRunSummary } from '../runFeedback/runFeedback';
+import { workflowParamsHashes } from '../runFeedback/runResults';
+import { oneSubmissionAtATime } from './oneSubmissionAtATime';
+import { rememberOwnRun } from './runOwnership';
+import { revealRunsOnStart } from './runProgress';
+
+const store = getDefaultStore();
+
+/** A local input of at least this size asks before it is uploaded for a cloud run. */
+export const LARGE_CLOUD_INPUT_BYTES = 50 * 1024 * 1024;
+
+/** One press of a run control, and the workflow it was pressed on. */
+export interface RunRequest {
+  workflow: Workflow;
+  /**
+   * Where the runs go: this computer's engine, or the cloud runner (Run in the
+   * hosted editor, Run on Cloud on the desktop).
+   */
+  mode: 'local' | 'cloud';
+  /** Run selected: only these nodes and what they need. */
+  targetNodes?: string[];
+  /** Copies of the run to queue, each named "<name> (i/n)". */
+  batch?: number;
+  /** Ask the engine for its plan instead of running. */
+  dryRun?: boolean;
+  resumeCheckpoint?: Record<string, unknown>;
+  /** A sample sheet: one run per row, each with its own workflow, name and parameters. */
+  samples?: SampleSheetRun[];
+}
+
+/** What starting a run needs from the editor it was started in. */
+export interface RunSubmissionHost {
+  editorMode: boolean;
+  objectInfo: ObjectInfo;
+  /** Checks the workflow and updates the validation indicator; null when the check could not be made. */
+  validate: (workflow: Workflow) => Promise<WorkflowValidation | null>;
+  /** What the workflow needs installed on this computer; null when that could not be found out. */
+  resolve: (workflow: Workflow) => Promise<ResolveReport | null>;
+  /** Sends one run to this computer's engine, or through the tab's cloud save queue to the cloud runner. */
+  submit: (workflow: Workflow, options: RunOptions) => Promise<RunRecord>;
+  cloudRuns: Pick<CloudRunMonitor, 'poll' | 'rememberSource' | 'reconcileSubmission'>;
+  /** Select a node of the open workflow and bring it into view. */
+  showNode: (nodeId: string) => void;
+  /** The desktop's Run on Cloud, offered once to a Windows user whose run goes to this computer. */
+  runOnCloud?: () => void;
+}
+
+type RunKind = 'run' | 'selection' | 'sampleSheet' | 'runOnCloud';
+
+function kindOf(request: RunRequest, editorMode: boolean): RunKind {
+  if (request.samples) return 'sampleSheet';
+  if (request.targetNodes) return 'selection';
+  return request.mode === 'cloud' && !editorMode ? 'runOnCloud' : 'run';
+}
+
+/** How a request that failed is reported: each way of starting runs keeps its own words. */
+const FAILURE: Record<RunKind, { titleKey?: string; logKey?: string; logRunId: string; openConsole: boolean }> = {
+  run: { titleKey: 'console.actions.runFailedTitle', logKey: 'console.actions.runFailedLog', logRunId: 'workflow', openConsole: true },
+  selection: { logKey: 'console.actions.selectedRunFailedLog', logRunId: 'workflow', openConsole: true },
+  sampleSheet: {
+    titleKey: 'console.actions.sampleSheetBatchFailed', logKey: 'console.actions.sampleSheetBatchFailedLog',
+    logRunId: 'workflow', openConsole: false,
+  },
+  runOnCloud: { titleKey: 'console.actions.cloudRunFailed', logRunId: 'cloud', openConsole: true },
+};
+
+/** The nodes a run of `workflow` executes: notes and reroutes are drawing only. */
+export function workflowExecutionPlan(workflow: Workflow, targetNodes?: string[]): string[] {
+  const executable = workflow.nodes
+    .filter(node => node.type !== 'note' && node.type !== 'reroute')
+    .map(node => node.id);
+  if (!targetNodes || targetNodes.length === 0) return executable;
+  const targets = new Set(targetNodes);
+  return executable.filter(nodeId => targets.has(nodeId));
+}
+
+/** The record of a run that was just queued: pending, nothing run yet. */
+export function pendingRunRecord(
+  run: Pick<RunRecord, 'run_id' | 'workflow_id' | 'workflow_name' | 'execution_plan'> & Partial<RunRecord>,
+): RunRecord {
+  return {
+    status: 'pending', node_statuses: [], node_outputs: {}, previews: {}, artifacts: {},
+    start_time: new Date().toISOString(), ...run,
+  };
+}
+
+/**
+ * A run started on this person's behalf where the editor did not submit it
+ * itself (the assistant, a due trigger, a lost cloud submission found again):
+ * from now on it is theirs, so Stop reaches it and its end raises a message.
+ */
+export function claimRun(runId: string, name = ''): void {
+  rememberOwnRun(runId);
+  runFeedback.onSubmitted(runId, name);
+}
+
+/** The one place a run this person just started enters the run list. */
+export function registerRun(run: RunRecord): void {
+  claimRun(run.run_id, run.workflow_name);
+  addRun(run);
+}
+
+/** False, with a message that can show the node it names, when the workflow cannot run. */
+export async function validateOrToast(workflow: Workflow, host: Pick<RunSubmissionHost, 'validate' | 'showNode'>): Promise<boolean> {
+  const validation = await host.validate(workflow);
+  if (!validation || validation.valid !== false || !Array.isArray(validation.errors) || validation.errors.length === 0) {
+    return true;
+  }
+  // The errors are free text: the first word of the first error that is a
+  // node id of this workflow is the node to show.
+  const firstError = String(validation.errors[0]);
+  const nodeIds = new Set(workflow.nodes.map(node => node.id));
+  const target = (firstError.match(/[A-Za-z0-9_-]+/g) ?? []).find(token => nodeIds.has(token));
+  toast.error(i18n.t('console.actions.validationFailed', { count: validation.errors.length }), {
+    message: firstError,
+    actions: target
+      ? [{ label: i18n.t('console.actions.jumpToNode'), onClick: () => host.showNode(target), dismiss: true }]
+      : undefined,
+  });
+  return false;
+}
+
+/** The values of the workflow's run parameters; null when the person cancelled. */
+function promptParameters(workflow: Workflow): Promise<Record<string, unknown> | null> {
+  return promptWorkflowRunParameters(workflow.parameters, promptDialog, {
+    title: i18n.t('parameters.runPromptTitle'),
+    message: parameter => (parameter.description
+      ? `${parameter.name} (${parameter.type}) — ${parameter.description}`
+      : `${parameter.name} (${parameter.type})`),
+    confirmLabel: i18n.t('parameters.runPromptConfirm'),
+    cancelLabel: i18n.t('parameters.runPromptCancel'),
+  });
+}
+
+/**
+ * A local run waits for nothing to be installed: with tools missing it stops
+ * here and says so, and the person installs them from the banner.
+ */
+async function resolveDependencies(workflow: Workflow, host: Pick<RunSubmissionHost, 'resolve'>): Promise<boolean> {
+  const report = await host.resolve(workflow);
+  if (report && (report.execution_ready ?? report.env_ready)) return true;
+  toast.error(i18n.t('resolveReport.bannerTitle'), {
+    message: report ? report.summary || i18n.t('resolveReport.bannerBody') : i18n.t('resolveReport.checkFailed'),
+  });
+  showConsole();
+  return false;
+}
+
+/**
+ * The local files a cloud run reads, as uploads the cloud runner can fetch.
+ * The hosted editor's inputs are already uploads, which must be verified; a
+ * desktop uploads its workspace files now, asking first for large ones.
+ */
+export async function stageCloudRunInputs(
+  workflow: Workflow,
+  parameters: Record<string, unknown>,
+  { editorMode, objectInfo }: Pick<RunSubmissionHost, 'editorMode' | 'objectInfo'>,
+): Promise<CloudRunInputs | undefined> {
+  const localArtifacts = collectLocalInputArtifacts(workflow, parameters, objectInfo, { includeCloudUploads: editorMode });
+  if (localArtifacts.length === 0) return undefined;
+
+  if (editorMode) {
+    const uploads = localArtifacts.filter(artifact => !isCuratedTemplateInputArtifact(artifact));
+    if (uploads.length === 0) return undefined;
+    const cloudFiles = await listCloudFiles();
+    const available = new Set(cloudFiles
+      .filter(file => !record(file).verificationPending && file.key.startsWith('uploads/'))
+      .map(file => file.key));
+    const artifacts: NonNullable<CloudRunInputs['artifacts']> = {};
+    for (const artifact of uploads) {
+      if (!available.has(artifact.path)) {
+        throw new Error(i18n.t('console.actions.cloudInputNotVerified', { name: baseName(artifact.path) }));
+      }
+      artifacts[artifact.path] = { uploadKey: artifact.path, kind: artifact.kind };
+    }
+    return { artifacts };
+  }
+
+  const sized = await Promise.all(localArtifacts.map(async artifact => ({
+    ...artifact,
+    size: artifact.kind === 'directory' ? await localDirectorySize(artifact.path) : await localFileSize(artifact.path),
+  })));
+  if (sized.some(artifact => artifact.size >= LARGE_CLOUD_INPUT_BYTES)) {
+    if (!await confirmDialog(i18n.t('console.actions.cloudLargeFilesConfirm'))) {
+      throw new Error(i18n.t('console.actions.cloudInputUploadCancelled'));
+    }
+  }
+  const artifacts: NonNullable<CloudRunInputs['artifacts']> = {};
+  for (const { path, kind } of sized) {
+    const key = await (kind === 'directory'
+      ? uploadWorkspaceDirectoryToCloud(path, baseName(path))
+      : uploadWorkspaceFileToCloud(path, baseName(path))
+    ).catch(() => null);
+    if (!key) throw new Error(i18n.t('console.actions.cloudUploadFailed', { name: baseName(path) }));
+    artifacts[path] = { uploadKey: key, kind };
+  }
+  return { artifacts };
+}
+
+interface PlannedRun {
+  workflow: Workflow;
+  name: string;
+  parameters?: Record<string, unknown>;
+}
+
+function plannedRuns(request: RunRequest, parameters: Record<string, unknown>): PlannedRun[] {
+  if (request.samples) {
+    return request.samples.map(sample => ({ workflow: sample.workflow, name: sample.name, parameters: sample.parameters }));
+  }
+  const name = request.workflow.name || i18n.t('common.untitled');
+  if (request.targetNodes) {
+    return [{ workflow: request.workflow, name: `${name} (${i18n.t('workflowNaming.selectionSuffix')})`, parameters }];
+  }
+  const count = request.dryRun ? 1 : Math.max(1, Math.min(99, request.batch ?? 1));
+  return Array.from({ length: count }, (_, index) => ({
+    workflow: request.workflow, name: count > 1 ? `${name} (${index + 1}/${count})` : name, parameters,
+  }));
+}
+
+function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inputs: CloudRunInputs | undefined): RunOptions {
+  const wholeWorkflow = kind === 'run' || kind === 'runOnCloud';
+  return {
+    name: planned.name,
+    parameters: planned.parameters,
+    // The cloud runner has no cache switch and refuses the option.
+    ...(request.mode === 'cloud' ? { forceCloud: true } : { no_cache: !getSetting('bionodulo.cacheEnabled') }),
+    ...(request.targetNodes ? { target_nodes: request.targetNodes } : {}),
+    ...(kind === 'run' ? { dry_run: request.dryRun, resume_checkpoint: request.resumeCheckpoint } : {}),
+    ...(wholeWorkflow ? { compute: specToRunBody(store.get(computeSpecAtom)), inputs } : {}),
+  };
+}
+
+/** Logs the plan of a dry run and says what it would do; a plan the engine could not make is a failure. */
+function reportDryRun(result: RunRecord): DryRunSummary {
+  const preview = result as Omit<RunRecord, 'status'> & {
+    status: string;
+    execution_order?: string[];
+    nodes?: unknown;
+    resume_checkpoint?: unknown;
+    workflow_parameters?: Record<string, unknown>;
+  };
+  if (preview.status === 'failed') throw new Error(preview.error || i18n.t('console.actions.runFailedTitle'));
+  const executionOrder = Array.isArray(preview.execution_order)
+    ? preview.execution_order
+    : (Array.isArray(preview.execution_plan) ? preview.execution_plan : []);
+  appendLog({
+    run_id: result.run_id,
+    node_id: 'engine',
+    level: 'info',
+    message: i18n.t('console.actions.dryRunPreviewLog', {
+      count: executionOrder.length,
+      nodeWord: i18n.t('console.nodesCount', { count: executionOrder.length }),
+      plannedWord: i18n.t(executionOrder.length === 1
+        ? 'console.actions.dryRunPreviewPlannedOne'
+        : 'console.actions.dryRunPreviewPlannedMany'),
+    }),
+    detail: JSON.stringify(redactSecrets({
+      execution_order: executionOrder,
+      nodes: preview.nodes ?? {},
+      workflow_parameters: preview.workflow_parameters ?? {},
+      resume_checkpoint: preview.resume_checkpoint ?? null,
+    }), null, 2),
+    timestamp: new Date().toISOString(),
+  });
+  return dryRunSummary(preview.nodes, executionOrder.length);
+}
+
+/** Lists a queued run as this person's; a cloud run is also followed until it ends. */
+function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunRequest, host: RunSubmissionHost): void {
+  const { workflow } = planned;
+  const name = result.workflow_name || planned.name;
+  const cloud = result as RunRecord & { cloud?: boolean; dashboard_url?: string };
+  if (!cloud.cloud) {
+    registerRun(pendingRunRecord({
+      run_id: result.run_id, workflow_id: workflow.id, workflow_name: name,
+      execution_plan: workflowExecutionPlan(workflow, request.targetNodes),
+      node_params_hash: workflowParamsHashes(workflow),
+    }));
+    return;
+  }
+  appendLog({
+    run_id: result.run_id || 'cloud',
+    node_id: 'engine',
+    level: 'info',
+    message: i18n.t('console.actions.cloudRunSubmitted'),
+    detail: cloud.dashboard_url || '',
+    timestamp: new Date().toISOString(),
+  });
+  if (!result.run_id) return;
+  const executionPlan = workflowExecutionPlan(workflow);
+  host.cloudRuns.rememberSource(result.run_id, workflow);
+  registerRun(pendingRunRecord({
+    run_id: result.run_id, workflow_id: workflow.id, workflow_name: name, execution_plan: executionPlan,
+    options: { cloud: true, dashboard_url: cloud.dashboard_url },
+    cloud_preview_graph: parseCloudPreviewGraph(workflow),
+  }));
+  // Its end is reported from the polled snapshot, as a local run's events report theirs.
+  host.cloudRuns.poll(result.run_id, { workflow_id: workflow.id, workflow_name: workflow.name, execution_plan: executionPlan });
+}
+
+/**
+ * Tells the person why runs did not start. A failure after a run was queued
+ * is the editor's own follow-up going wrong, not a failed run, and a cloud
+ * request whose answer was lost may have started one: neither is called a
+ * failure, so nobody hunts a problem that does not exist or submits twice.
+ */
+function reportSubmissionError(err: unknown, kind: RunKind, submitted: boolean, host: RunSubmissionHost): void {
+  const message = err instanceof Error ? err.message : String(err);
+  const outcomeUnknown = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
+  if (err instanceof CloudRunSubmissionError) host.cloudRuns.reconcileSubmission(outcomeUnknown ? err.workflowId : undefined);
+  const failure = FAILURE[kind];
+  let level: 'warn' | 'error' = 'warn';
+  let line: string;
+  // A sample sheet that stops part-way reports the sheet as failed: some of its rows did not run.
+  if (submitted && kind !== 'sampleSheet') {
+    line = i18n.t('console.actions.runSubmittedButFollowUpFailed', { message });
+    toast.warning(i18n.t('console.actions.runQueued'), { message: line });
+  } else if (outcomeUnknown) {
+    const detail = i18n.t('console.actions.submissionUnknownMessage', { message });
+    toast.warning(i18n.t('console.actions.submissionUnknownTitle'), { message: detail });
+    line = `${i18n.t('console.actions.submissionUnknownTitle')}. ${detail}`;
+  } else {
+    level = 'error';
+    if (failure.titleKey) toast.error(i18n.t(failure.titleKey), { message });
+    line = failure.logKey ? i18n.t(failure.logKey, { message }) : message;
+  }
+  appendLog({ run_id: failure.logRunId, node_id: 'engine', level, message: line, timestamp: new Date().toISOString() });
+  if (failure.openConsole) showConsole();
+}
+
+async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise<void> {
+  if (request.samples?.length === 0 || request.targetNodes?.length === 0) return;
+  const kind = kindOf(request, host.editorMode);
+  const { workflow } = request;
+  store.set(runSubmittingAtom, true);
+  if (kind === 'run') {
+    // Points a Windows user at the cloud once, without delaying the run.
+    void maybeSuggestCloud(host.runOnCloud);
+    logTelemetry('workflow.run.start', {
+      workflow: workflow.name,
+      nodes: workflow.nodes?.length ?? 0,
+      batch: request.batch ?? 1,
+      cacheEnabled: getSetting('bionodulo.cacheEnabled'),
+    });
+  }
+  // Set once a run exists on the server: what fails after that did not fail the run.
+  let submitted = false;
+  try {
+    // Run on Cloud and a sample sheet refresh the validation indicator; Run
+    // and Run selected stop at a workflow that cannot run.
+    if (kind === 'runOnCloud' || kind === 'sampleSheet') await host.validate(workflow);
+    else if (!await validateOrToast(workflow, host)) return;
+    const parameters = request.samples ? {} : await promptParameters(workflow);
+    if (parameters === null) return;
+    // The hosted editor's backend never runs workflows: the cloud runner
+    // checks and prepares the environment when the run is submitted.
+    if (kind === 'run' && request.mode === 'local' && !await resolveDependencies(workflow, host)) return;
+    const inputs = (kind === 'run' || kind === 'runOnCloud') && request.mode === 'cloud' && !request.dryRun
+      ? await stageCloudRunInputs(workflow, parameters, host)
+      : undefined;
+    let dryRun: DryRunSummary | null = null;
+    for (const planned of plannedRuns(request, parameters)) {
+      const result = await host.submit(planned.workflow, runOptions(request, kind, planned, inputs));
+      // Nothing is queued for a dry run, so a later failure is a failed request.
+      if (request.dryRun || result.status === 'dry_run') {
+        dryRun = reportDryRun(result);
+        continue;
+      }
+      submitted = true;
+      registerSubmitted(result, planned, request, host);
+    }
+    if (dryRun) {
+      runFeedback.onDryRun(dryRun);
+      return;
+    }
+    if (request.samples) toast.success(i18n.t('console.actions.sampleSheetRunsQueued', { count: request.samples.length }));
+    revealRunsOnStart();
+  } catch (err) {
+    reportSubmissionError(err, kind, submitted, host);
+  } finally {
+    store.set(runSubmittingAtom, false);
+  }
+}
+
+// A press that arrives while a submission is still out does nothing: the Run
+// button learns of the submission one render late, and a cloud run is billed.
+const submissionInFlight = { current: false };
+
+/** Start the runs `request` asks for. Resolves once they are submitted or the attempt failed. */
+export const submitWorkflowRun: (request: RunRequest, host: RunSubmissionHost) => Promise<void> =
+  oneSubmissionAtATime(submissionInFlight, submitOnce);
