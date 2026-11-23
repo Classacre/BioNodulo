@@ -4,6 +4,7 @@ import {
 import { useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
 import { persistRunOnCloudTarget, RUN_TARGETS_KEY } from '../../features/runs/cloudRunTarget';
+import { storedContentId } from '../../features/workflow/cloudSaveQueue';
 import { workflowDocuments } from '../../features/workflow/documents';
 import { offerLocalDraftImport } from '../../features/workflow/importLocalDrafts';
 import { loadLocalWorkflows, LocalWorkflowWriter } from '../../features/workflow/localWorkflowStore';
@@ -151,10 +152,20 @@ export function useWorkflow() {
     setWorkflows(prev => prev.map((w, i) => i === index ? normalizeWorkflow({ ...w, ...partial }) : w));
   }, []);
 
-  /** Content the tab's collaboration room hands it: not an edit of this person's, and saved by everyone in the room. */
+  /**
+   * Content the tab's collaboration room hands it: not an edit of this
+   * person's. A room hands a tab its content every time it connects and every
+   * time the tab comes back on screen, mostly the tab's own, in the room's
+   * form. Only content that differs from what the tab holds marks the tab as
+   * fed by its room, so a tab alone in its room is checked like any other.
+   */
   const updateWorkflowFromRoom = useCallback((index: number, partial: Partial<Workflow>) => {
-    const id = current.current[index]?.id;
-    if (id) workflowDocuments.noteRoomContent(id);
+    const before = current.current[index];
+    if (before && !workflowDocuments.isRoomFed(before.id)) {
+      const held = workflowSaveKey(before);
+      const handed = workflowSaveKey(normalizeWorkflow({ ...before, ...partial }));
+      if (handed !== held && storedContentId(handed) !== storedContentId(held)) workflowDocuments.noteRoomContent(before.id);
+    }
     updateWorkflow(index, partial);
   }, [updateWorkflow]);
 
