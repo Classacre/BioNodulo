@@ -47,6 +47,13 @@ BOTH = pytest.mark.parametrize("mask", [redact_error_text, redact_secret_text], 
         ("--pwd s3cret", "--pwd ***"),
         ("client secret = abc123", "client secret = ***"),
         ("--token abc123 --verbose", "--token *** --verbose"),
+        ("DB_PWD=hunter2", "DB_PWD=***"),
+        ("MYSQL_PWD=hunter2 mysql -h db", "MYSQL_PWD=*** mysql -h db"),
+        ("PASSWORD: hunter2", "PASSWORD: ***"),
+        ("spring.datasource.password=hunter2", "spring.datasource.password=***"),
+        ("GITHUB_TOKEN: hunter", "GITHUB_TOKEN: ***"),
+        ("token: Hunter2abc", "token: ***"),
+        ("token=ATG", "token=***"),
         (f"Authorization: Basic {BASIC_PAYLOAD}", "Authorization: Basic ***"),
         (
             f"curl -H 'authorization: basic {BASIC_PAYLOAD}' https://h/x",
@@ -73,6 +80,14 @@ def test_a_value_after_its_secret_keyword_is_masked(mask: Any, text: str, masked
         "password protected archive could not be opened",
         "Incorrect API key provided: x",
         "aligned 1234567 of 2345678 reads (52.63%)",
+        "cannot stat /etc/passwd: Permission denied",
+        "parse error: unexpected token: ATG at line 3",
+        "invalid token: 'EOF'",
+        "pwd: /home/user/work",
+        "PWD=/home/user/work OLDPWD=/home",
+        ">seq1 pwd=/data/run1 len=100",
+        "Access denied for user 'admin'@'10.0.0.5' (using password: YES)",
+        "C:\\Users\\me\\.config\\token: Access is denied",
     ],
 )
 def test_ordinary_text_near_a_keyword_survives(mask: Any, text: str) -> None:
@@ -96,6 +111,36 @@ def test_ordinary_text_near_a_keyword_survives(mask: Any, text: str) -> None:
         ("sshpass -p hunter2 ssh host", "sshpass -p *** ssh host"),
         ("sshpass -phunter2 rsync -a src host:dst", "sshpass -p*** rsync -a src host:dst"),
         ("sshpass -v -p 'hunter2 two' scp a host:b", "sshpass -v -p '***' scp a host:b"),
+        # A long command written over several lines.
+        (
+            "curl -sS \\\n  -u alice:hunter2 \\\n  https://x.org/data.tsv",
+            "curl -sS \\\n  -u alice:*** \\\n  https://x.org/data.tsv",
+        ),
+        (
+            "curl -sS \\\r\n  --user alice:hunter2 https://x.org/data.tsv",
+            "curl -sS \\\r\n  --user alice:*** https://x.org/data.tsv",
+        ),
+        ("curl -sS -u \\\n  alice:hunter2 https://x", "curl -sS -u \\\n  alice:*** https://x"),
+        ("sshpass \\\n  -p hunter2 rsync -a src host:dst", "sshpass \\\n  -p *** rsync -a src host:dst"),
+        ("sshpass -P assword \\\n  -p hunter2 ssh host", "sshpass -P assword \\\n  -p *** ssh host"),
+        # A separator inside a quoted argument does not end the command.
+        ("curl 'https://x.org/runs/a&b.tsv' -u alice:hunter2", "curl 'https://x.org/runs/a&b.tsv' -u alice:***"),
+        (
+            "curl -H 'Accept: text/csv; q=0.9' -u alice:hunter2 https://x.org/data",
+            "curl -H 'Accept: text/csv; q=0.9' -u alice:*** https://x.org/data",
+        ),
+        ('curl -H "X: a|b" -u alice:hunter2 https://x', 'curl -H "X: a|b" -u alice:*** https://x'),
+        # A quoted password is masked up to its own closing quote.
+        ("curl -u \"alice:hunter2's\" https://x", 'curl -u "alice:***" https://x'),
+        ("curl -u 'alice:hunter2\"s' https://x", "curl -u 'alice:***' https://x"),
+        ('curl -u "alice:hunter2\\"s" https://x', 'curl -u "alice:***" https://x'),
+        ('curl -u alice:"hunter2 two" https://x', "curl -u alice:*** https://x"),
+        ("sshpass -p \"hunter2's\" ssh host", 'sshpass -p "***" ssh host'),
+        # pixi runs a shell command as one quoted argument of bash -c.
+        (
+            "pixi run -e qc -- bash -c 'curl -H '\"'\"'X: a;b'\"'\"' -u alice:hunter2 https://x'",
+            "pixi run -e qc -- bash -c 'curl -H '\"'\"'X: a;b'\"'\"' -u alice:*** https://x'",
+        ),
     ],
 )
 def test_a_password_given_to_curl_or_sshpass_on_its_own_flag_is_masked(mask: Any, text: str, masked: str) -> None:
@@ -118,6 +163,9 @@ def test_a_password_given_to_curl_or_sshpass_on_its_own_flag_is_masked(mask: Any
         "curl -s https://h/x | samtools view -u - chr1:100-200",
         "sshpass -f /run/secrets/pw ssh -p 22 host",
         "sshpass -e ssh -p 22 host",
+        # An apostrophe in a message does not join the lines after it.
+        "curl: (6) can't resolve host x.org\nsamtools view -u in.bam chr1:1-2",
+        "curl -o 'a b.bam' https://h/x\nsort -u -t: -k1,1 ids.txt",
     ],
 )
 def test_minus_u_and_minus_p_of_other_tools_survive(mask: Any, text: str) -> None:
@@ -138,6 +186,15 @@ ADVERSARIAL_COMMANDS = {
     "an unclosed quoted user": "curl -u 'admin ",
     "sshpass words": "sshpass ",
     "sshpass options without -p": "sshpass -f ",
+    "line continuations": "curl \\\n ",
+    "continued user flags without a password": "curl \\\n -u \\\n admin ",
+    "unclosed double quotes": 'curl -H "a ',
+    "escaped double quotes": 'curl -u "a:\\"',
+    "quoted separators": "curl 'a;b|c&d' -u a ",
+    "apostrophes on every line": "can't curl\n",
+    "a dotted name": "a.b-c_d.",
+    "keyword-like paths": "/etc/passwd: /tok/token: ",
+    "sshpass continued options": "sshpass \\\n -P x ",
 }
 
 
@@ -216,6 +273,113 @@ def test_an_output_summary_still_masks_random_looking_runs_and_every_query() -> 
 )
 def test_a_failure_reason_masks_what_is_certainly_a_secret(text: str, masked: str) -> None:
     assert redact_error_text(text) == masked
+
+
+# Failure text as bioinformatics tools and their helpers write it, with the
+# reason the run stores for it: everything a user acts on stays, every secret
+# goes. An entry without a second text is stored unchanged.
+TOOL_FAILURES = {
+    "samtools open": ('[E::hts_open_format] Failed to open file "/data/run1/sample.bam" : No such file or directory',),
+    "samtools memory": ("samtools sort: couldn't allocate memory for bam_mem",),
+    "bwa index": ("[E::bwa_idx_load_from_disk] fail to locate the index files",),
+    "bcftools contig": (
+        "[W::vcf_parse] Contig 'chrUn_KI270742v1' is not defined in the header. (Quick workaround: index the file with tabix.)",
+    ),
+    "STAR genome": (
+        "EXITING because of FATAL ERROR: could not open genome file /ref/STAR_index//genomeParameters.txt",
+    ),
+    "nextflow process": (
+        "ERROR ~ Error executing process > 'ALIGN (sample1)'\n"
+        "Caused by:\n  Process `ALIGN (sample1)` terminated with an error exit status (137)\n"
+        "Command executed:\n  bwa mem -t 8 ref.fa r1.fq r2.fq > out.sam\n"
+        "Work dir:\n  /scratch/work/3a/9f8e7d6c5b4a39281706f5e4d3c2b1",
+    ),
+    "nextflow token": (
+        "export TOWER_ACCESS_TOKEN=a1b2c3d4e5 && nextflow run nf-core/rnaseq -with-tower",
+        "export TOWER_ACCESS_TOKEN=*** && nextflow run nf-core/rnaseq -with-tower",
+    ),
+    "snakemake rule": (
+        "Error in rule align:\n    jobid: 3\n    output: results/sample1.bam\n    shell:\n"
+        "        bwa mem ref.fa reads.fq | samtools sort -o results/sample1.bam\n"
+        "        (one of the commands exited with non-zero exit code; note that snakemake uses bash strict mode!)",
+    ),
+    "conda channel": (
+        "PackagesNotFoundError: The following packages are not available from current channels:\n  - bwa=0.7.99",
+    ),
+    "pip permission": (
+        "ERROR: Could not install packages due to an OSError: [Errno 13] Permission denied: "
+        "'/usr/lib/python3/dist-packages/token.py'",
+    ),
+    "pip private index": (
+        "ERROR: No matching distribution found for mylib (index https://bob:s3cr3t@pypi.example.org/simple)",
+        "ERROR: No matching distribution found for mylib (index https://***@pypi.example.org/simple)",
+    ),
+    "wget password": (
+        "wget --user=admin --password=hunter2 https://ftp.example.org/hg38.fa.gz\n"
+        "HTTP request sent, awaiting response... 401 Unauthorized",
+        "wget --user=admin --password=*** https://ftp.example.org/hg38.fa.gz\n"
+        "HTTP request sent, awaiting response... 401 Unauthorized",
+    ),
+    "wget resolve": (
+        "--2026-11-23 10:00:00--  https://ftp.ensembl.org/pub/release-110/fasta/homo_sapiens/dna/"
+        "Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz\nResolving ftp.ensembl.org... failed: Name or service not known.",
+    ),
+    "curl continued": (
+        "curl -fsS \\\n  -u alice:hunter2 \\\n  'https://x.org/api?db=nuccore&id=NM_000546.6'\n"
+        "curl: (22) The requested URL returned error: 401",
+        "curl -fsS \\\n  -u alice:*** \\\n  'https://x.org/api?db=nuccore&id=NM_000546.6'\n"
+        "curl: (22) The requested URL returned error: 401",
+    ),
+    "curl query first": (
+        "curl 'https://eutils.ncbi.nlm.nih.gov/efetch.fcgi?db=nuccore&id=1' -u alice:hunter2\n"
+        "curl: (22) The requested URL returned error: 401",
+        "curl 'https://eutils.ncbi.nlm.nih.gov/efetch.fcgi?db=nuccore&id=1' -u alice:***\n"
+        "curl: (22) The requested URL returned error: 401",
+    ),
+    "aws forbidden": (
+        "fatal error: An error occurred (403) when calling the HeadObject operation: Forbidden",
+    ),
+    "aws secret": (
+        "AWS_SECRET_ACCESS_KEY=abc/def aws s3 cp s3://bucket/reads.fq.gz .",
+        "AWS_SECRET_ACCESS_KEY=*** aws s3 cp s3://bucket/reads.fq.gz .",
+    ),
+    "gsutil denied": (
+        "AccessDeniedException: 403 user@example.org does not have storage.objects.get access to the "
+        "Google Cloud Storage object.",
+    ),
+    "ssh refused": ("ssh: connect to host login.hpc.example.org port 22: Connection refused",),
+    "sshpass rsync": (
+        "sshpass -p hunter2 rsync -e 'ssh -p 2222' -a results/ user@hpc:/archive/\n"
+        "Permission denied, please try again.",
+        "sshpass -p *** rsync -e 'ssh -p 2222' -a results/ user@hpc:/archive/\n"
+        "Permission denied, please try again.",
+    ),
+    "mysql denied": (
+        "MYSQL_PWD=hunter2 mysql -h db -u admin genomes\n"
+        "ERROR 1045 (28000): Access denied for user 'admin'@'10.0.0.5' (using password: YES)",
+        "MYSQL_PWD=*** mysql -h db -u admin genomes\n"
+        "ERROR 1045 (28000): Access denied for user 'admin'@'10.0.0.5' (using password: YES)",
+    ),
+    "psql auth": (
+        'psql: error: connection to server at "db.internal" (10.0.0.5), port 5432 failed: '
+        'FATAL:  password authentication failed for user "admin"',
+    ),
+    "psql url": (
+        "psql postgresql://admin:hunter2@db.internal:5432/genomes -c 'select 1'",
+        "psql postgresql://***@db.internal:5432/genomes -c 'select 1'",
+    ),
+    "bash cd": ("/bin/bash: line 3: cd: /data/run1: No such file or directory\npwd: /home/user/work",),
+    "parser": ("parse error: unexpected token: ATG at line 3 of samples.json",),
+    "passwd file": ("cannot stat /etc/passwd: Permission denied",),
+}
+
+
+@pytest.mark.parametrize("failure", TOOL_FAILURES.values(), ids=TOOL_FAILURES.keys())
+def test_a_tool_failure_keeps_what_the_user_needs_and_loses_its_secrets(failure: tuple[str, ...]) -> None:
+    text, stored = failure[0], failure[-1]
+    assert redact_error_text(text) == stored
+    for secret in ("hunter2", "s3cr3t", "a1b2c3d4e5", "abc/def"):
+        assert secret not in redact_error_text(text)
 
 
 class _Download:

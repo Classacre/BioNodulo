@@ -108,18 +108,24 @@ _SECRET_SHAPE_RE = re.compile(
 )
 # A value written right after a secret keyword: "--password hunter2",
 # "--db-password=tiger", "DB_PASSWORD=tiger123", "Password=tiger123;",
-# '"api_key": "..."'. The keyword is the last part of the name, so
-# "token_count=5" and "tokens: 12" are not one. A value after a plain space
-# counts only behind a command-line flag, and not when it is the next flag, so
-# "token count 5" and "--no-password --verbose" stay as they are; a value
-# without a letter or digit is no secret ("Unexpected token: '}'").
-_SECRET_KEYWORD = r"(?:password|passwd|pwd|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
+# "spring.datasource.password=tiger", '"api_key": "..."'. The keyword is the
+# last part of the name, so "token_count=5" and "tokens: 12" are not one. A
+# value after a plain space counts only behind a command-line flag, and not
+# when it is the next flag, so "token count 5" and "--no-password --verbose"
+# stay as they are; a value without a letter or digit is no secret
+# ("Unexpected token: '}'").
+#
+# Ordinary failure text stays readable. A keyword inside a path is a file name
+# ("/etc/passwd: Permission denied"). "pwd" alone is the shell's working
+# directory ("pwd: /home/user", "PWD=/data"); it names a password only as a
+# flag (--pwd) or as the end of a longer name (DB_PWD, MYSQL_PWD).
+_SECRET_KEYWORD = r"(?:password|passwd|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
 _KEYWORD_VALUE_RE = re.compile(
     rf"""
-    (?<![A-Za-z0-9_-])
+    (?<![A-Za-z0-9_./\\-])
     (
-        --?(?:[A-Za-z0-9]+[_-])*{_SECRET_KEYWORD}(?:=|\s+(?!-))
-      | (?:[A-Za-z0-9]+[_-])*{_SECRET_KEYWORD}["']?[ \t]*[=:][ \t]*
+        --?(?:[A-Za-z0-9]+[_-])*(?:{_SECRET_KEYWORD}|pwd)(?:=|\s+(?!-))
+      | (?:(?:[A-Za-z0-9]+[._-])*{_SECRET_KEYWORD}|(?:[A-Za-z0-9]+[._-])+pwd)["']?[ \t]*[=:][ \t]*
     )
     (
         "(?=[^"\n]*[A-Za-z0-9])[^"\n]+
@@ -129,6 +135,16 @@ _KEYWORD_VALUE_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# A parser names what it did not expect: "unexpected token: ATG", "invalid
+# token: 'EOF'". After the bare word "token" and a colon, a plain word (lower
+# case, upper case or capitalised, quoted or not) is that word, not a token's
+# value; a real token mixes cases or carries digits. A longer name
+# (GITHUB_TOKEN: ..., access_token: ...) is always an assignment.
+_TOKEN_COLON_RE = re.compile(r"""token["']?[ \t]*:[ \t]+""", re.IGNORECASE)
+_PLAIN_WORD_RE = re.compile(r"""["']?(?:[A-Z]?[a-z]+|[A-Z]+)[.,:!?)\]]*""")
+# A yes or no after any keyword says whether there is one: MySQL's "Access
+# denied for user 'admin'@'host' (using password: YES)".
+_NO_VALUE_RE = re.compile(r"""["']?(?:yes|no|true|false|none|null)[.,:!?)\]]*""", re.IGNORECASE)
 # The payload of HTTP basic authentication is the user name and password,
 # base64 encoded: short, so no other rule recognises it.
 _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+""", re.IGNORECASE)
@@ -140,23 +156,43 @@ _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0
 # ssh -p 22). The user name stays; a quoted password is masked up to its
 # closing quote.
 #
+# The command line is read the way a shell reads it: a backslash before a line
+# break continues the command on the next line (the usual way to write a long
+# curl call), and a separator inside quotes ("?db=n&id=1", "Accept: a; q=1")
+# does not end the command. A quoted span ends on its own line, so a lone
+# apostrophe in an error message ("can't") does not join the lines after it.
+#
 # Masking stays linear in the length of the text: no part of it is read again
 # from each "curl" or "sshpass" in front of it.
 _CURL_WORD_RE = re.compile(r"\bcurl\b")
-_COMMAND_END_RE = re.compile(r"[\n|;&]")
+# The inside of a double-quoted span, where a backslash escapes the next
+# character; a single-quoted span has no escapes.
+_DOUBLE_QUOTED = r'(?:[^"\\\n]|\\.)'
+_COMMAND_TOKEN_RE = re.compile(rf"""\\(?:\r?\n|.)|'[^'\n]*'|"{_DOUBLE_QUOTED}*"|(?P<end>[\n|;&])""")
+# Blanks between words, a backslash line continuation included.
+_GAP = r"(?:[ \t]|\\\r?\n)"
+# An unquoted shell word, which may hold quoted parts (alice:"pass word").
+_SHELL_WORD = rf"""(?:[^\s"'\\]|\\.|"{_DOUBLE_QUOTED}*"|'[^'\n]*')+"""
 # The user flag, the user name and its colon, then the password. Letters in
 # front of the "u" are other short options run together with it; they exclude
-# "u", so the first "u" is the flag and nothing is tried twice.
+# "u", so the first "u" is the flag and nothing is tried twice. A quoted value
+# opens its quote before the user name and its password ends at that same
+# quote, whatever other quote it holds.
 _CURL_USER_RE = re.compile(
-    r"""\s(?:-[A-Za-tv-z]*u|--user)(?:=|[ \t]*)(?P<quote>["'])?[^\s:"']*:(?P<password>(?(quote)[^"'\n]+|[^\s"']+))"""
+    rf"""\s(?:-[A-Za-tv-z]*u|--user)(?:=|{_GAP}*)"""
+    rf"""(?:"[^:"\n]*:(?P<double>{_DOUBLE_QUOTED}+)"""
+    r"""|'[^:'\n]*:(?P<single>[^'\n]+)"""
+    rf"""|[^\s:"']*:(?P<bare>{_SHELL_WORD}))"""
 )
 # sshpass and the options it takes before -p, each read once, then -p and the
 # password. Without a -p the match still takes the options, so a long run of
 # them is not read again from the next "sshpass" among them.
 _SSHPASS_RE = re.compile(
-    r"""\bsshpass(?:\s+-(?:[fdP][ \t]*\S+|[ehvV]\S*))*"""
-    r"""(?:\s+-p[ \t]*(?P<quote>["'])?(?P<password>(?(quote)[^"'\n]+|[^\s"']+)))?"""
+    rf"""\bsshpass(?:(?:\s|\\\r?\n)+-(?:[fdP]{_GAP}*\S+|[ehvV]\S*))*"""
+    rf"""(?:(?:\s|\\\r?\n)+-p{_GAP}*"""
+    rf"""(?:"(?P<double>{_DOUBLE_QUOTED}+)|'(?P<single>[^'\n]+)|(?P<bare>{_SHELL_WORD})))?"""
 )
+_PASSWORD_GROUPS = ("double", "single", "bare")
 # scheme://, optional user info, host and path, optional query string. The
 # scheme is bounded so a long dotted word is not rescanned from every dot.
 _URL_RE = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{1,15}://)([^\s/?#@'"<>]*@)?([^\s?#'"<>]*)(\?[^\s#'"<>]*)?""")
@@ -214,7 +250,7 @@ def _mask_curl_passwords(text: str) -> str:
     curls = [match.start() for match in _CURL_WORD_RE.finditer(text)]
     if not curls:
         return text
-    ends = [match.start() for match in _COMMAND_END_RE.finditer(text)]
+    ends = [match.start() for match in _COMMAND_TOKEN_RE.finditer(text) if match.lastgroup == "end"]
     pieces: list[str] = []
     copied = position = 0
     while flag := _CURL_USER_RE.search(text, position):
@@ -224,8 +260,9 @@ def _mask_curl_passwords(text: str) -> str:
         command_start = ends[separators_before - 1] + 1 if separators_before else 0
         first_curl = bisect_left(curls, command_start)
         if first_curl < len(curls) and curls[first_curl] < flag.start():
-            pieces += (text[copied:flag.start("password")], REDACTED)
-            copied = position = flag.end()
+            start, end = _password_span(flag)
+            pieces += (text[copied:start], REDACTED)
+            copied = position = end
         else:
             # Not a flag of curl; one of curl's may still start inside it.
             position = flag.start() + 1
@@ -233,14 +270,25 @@ def _mask_curl_passwords(text: str) -> str:
     return "".join(pieces)
 
 
+def _password_span(match: re.Match[str]) -> tuple[int, int]:
+    """Where the password of a curl or sshpass match is, or an empty span at its end."""
+    for group in _PASSWORD_GROUPS:
+        if match.group(group) is not None:
+            return match.span(group)
+    return match.end(), match.end()
+
+
 def _mask_sshpass_password(match: re.Match[str]) -> str:
-    if match["password"] is None:
+    start, end = _password_span(match)
+    if start == end:
         return match.group(0)
-    return f"{match.string[match.start():match.start('password')]}{REDACTED}"
+    return f"{match.string[match.start():start]}{REDACTED}"
 
 
 def _mask_keyword_value(match: re.Match[str]) -> str:
     name, value = match.groups()
+    if _NO_VALUE_RE.fullmatch(value) or (_TOKEN_COLON_RE.fullmatch(name) and _PLAIN_WORD_RE.fullmatch(value)):
+        return match.group(0)
     # A quoted value is masked up to its closing quote, which stays.
     quote = value[0] if value[0] in "\"'" else ""
     return f"{name}{quote}{REDACTED}"
