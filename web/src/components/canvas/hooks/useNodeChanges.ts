@@ -2,8 +2,8 @@
 // lines) and an arrow-key nudge each end in one history step that folds the
 // live positions back into the workflow. A drag that starts with Alt held
 // leaves a copy of what it drags behind, in the same step; a node dropped
-// mostly outside its group frame leaves the frame, and a frame grows to hold
-// the nodes dropped in it.
+// ends in the group frame it lands in (or in none), a frame grows to hold the
+// nodes dropped in it, and a pinned node stays put while its frame moves.
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
   applyNodeChanges, useReactFlow, useStoreApi, type Node as RFNode, type NodeChange, type NodePositionChange,
