@@ -360,8 +360,8 @@ return.
 
 ## Catalogs and compatibility
 
-The runtime includes existing Python nodes, typed catalog definitions and
-descriptor-driven CWL integrations. They share registry discovery and workflow
+The runtime includes existing Python nodes and descriptor-driven CWL
+integrations. They share registry discovery and workflow
 execution infrastructure. Older node IDs and import shims can still be needed by
 saved workflows and plugins; a newer catalog does not imply every older node is
 replaceable.

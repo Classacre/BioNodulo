@@ -17,7 +17,7 @@ from pathlib import Path
 import yaml
 from pydantic import TypeAdapter
 
-from bionodulo.nodes.contract.compiler import CatalogCompiler
+from bionodulo.nodes.contract.compiler import validate_specs
 from bionodulo.nodes.contract.cwl import import_cwl
 from bionodulo.nodes.contract.environments import EnvironmentSpec
 from bionodulo.nodes.contract.model import NodeSpec
@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("existing output is not a version 1 declarative catalog")
             specs = [NodeSpec.model_validate_json(json.dumps(item)) for item in existing["specs"]]
         specs.append(spec)
-        compiled = CatalogCompiler().compile(specs)
+        compiled = validate_specs(specs)
         payload = {"schema_version": 1, "specs": [item.model_dump(mode="json") for item in compiled.specs]}
         args.output.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".cwl-catalog-", suffix=".json", dir=args.output.parent)

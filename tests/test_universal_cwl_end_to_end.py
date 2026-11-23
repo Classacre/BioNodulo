@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.nodes.contract.compiler import CatalogCompiler
+from bionodulo.nodes.contract.compiler import validate_specs
 from bionodulo.nodes.contract.cwl import import_cwl
 from bionodulo.nodes.contract.environments import EnvironmentSpec
 from bionodulo.nodes.registry import NodeRegistry
@@ -117,7 +117,7 @@ def test_unmodified_upstream_cat_preserves_binary_file_and_environment_drift_fai
 def test_two_upstream_descriptors_compile_discover_and_execute_through_api_queue(tmp_path, monkeypatch):
     cat = imported("cat3-nodocker.cwl", "upstream_cat")
     sort = imported("sorttool.cwl", "upstream_sort")
-    compiled = CatalogCompiler().compile((cat, sort))
+    compiled = validate_specs((cat, sort))
     bundle = tmp_path / "catalog.json"
     bundle.write_text(json.dumps({"schema_version": 1, "specs": [spec.model_dump(mode="json") for spec in (cat, sort)]}))
     root = tmp_path / "app"

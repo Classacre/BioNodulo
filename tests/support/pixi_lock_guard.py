@@ -1,217 +1,37 @@
-"""Pinned Pixi lock-v7 decoding and exact list reconciliation."""
+"""Strict validator for committed Pixi lock-v7 files, used by the lock tests.
+
+It decodes a native ``pixi.lock`` the way rattler_lock 0.29.0 serializes it
+(Pixi 0.68.1): canonical field order, no YAML graph features, HTTPS artifact
+URLs only, and every environment reference resolved to exactly one top-level
+binary record. ``validate_pixi_lock`` returns the packages one environment
+selects for one platform, so tests can check what the real locks pin.
+"""
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Annotated, Literal, TypeAlias
+from typing import Literal, TypeAlias
 from urllib.parse import urlsplit
 
 import yaml  # type: ignore[import-untyped]
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
-from packaging.version import InvalidVersion, Version
-from pydantic import Field, StringConstraints, TypeAdapter
 
-from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
-from bionodulo.nodes.contract.environments import (
-    CondaLockedArtifact,
-    ExecutionPlatform,
-    LockedArtifact,
-    PlatformLock,
-    PypiLockedArtifact,
-    ResolverIdentity,
-    Sha256Digest,
-)
-from bionodulo.nodes.environment_compiler import package_url
+from tests.support import package_url
 
 
 _MAX_PIXI_LOCK_BYTES = 8 * 1024 * 1024
-_MAX_PIXI_LIST_BYTES = 16 * 1024 * 1024
 _MAX_LOCK_DEPTH = 32
 _MAX_LOCK_PACKAGES = 4096
 _MAX_LOCK_ENVIRONMENTS = 4096
 _MAX_LOCK_PLATFORMS = 64
 
-_BareMd5 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$", min_length=32, max_length=32)]
-_BareSha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$", min_length=64, max_length=64)]
-_U64 = Annotated[int, Field(strict=True, ge=0, le=2**64 - 1)]
-_I64 = Annotated[int, Field(strict=True, ge=-(2**63), le=2**63 - 1)]
 _PackageKind: TypeAlias = Literal["conda", "pypi"]
 _PackageIdentity: TypeAlias = tuple[_PackageKind, str]
-
-
-PIXI_PLATFORM: Mapping[ExecutionPlatform, str] = MappingProxyType(
-    {
-        ExecutionPlatform.LINUX_AMD64: "linux-64",
-        ExecutionPlatform.LINUX_ARM64: "linux-aarch64",
-    }
-)
-
-
-class _PixiListRecordBase(_StrictFrozenModel):
-    """The flat `Package` serializer from Pixi v0.68.1."""
-
-    name: str
-    version: str | None
-    build: str | None
-    build_number: _U64 | None
-    size_bytes: _U64 | None
-    # Upstream overloads source with channel, index, URL, or path provenance.
-    source: str | None
-    license: str | None
-    license_family: str | None
-    is_explicit: bool
-    # Pixi omits this field when false, so normal records contain 24 fields.
-    is_editable: bool = False
-    md5: _BareMd5 | None
-    sha256: _BareSha256 | None
-    arch: str | None
-    platform: str | None
-    subdir: str | None
-    timestamp: _I64 | None
-    noarch: str | None
-    file_name: str | None
-    url: str | None
-    index_url: str | None
-    requested_spec: str | None
-    constrains: tuple[str, ...]
-    depends: tuple[str, ...]
-    track_features: tuple[str, ...]
-
-
-class PixiCondaListRecord(_PixiListRecordBase):
-    kind: Literal["conda"]
-    index_url: None
-
-
-class PixiPypiListRecord(_PixiListRecordBase):
-    kind: Literal["pypi"]
-    build: None
-    build_number: None
-    license: None
-    license_family: None
-    arch: None
-    platform: None
-    subdir: None
-    timestamp: None
-    noarch: None
-    file_name: None
-    constrains: tuple[()]
-    track_features: tuple[()]
-
-
-PixiListRecord: TypeAlias = Annotated[
-    PixiCondaListRecord | PixiPypiListRecord,
-    Field(discriminator="kind"),
-]
-_PIXI_LIST_ADAPTER = TypeAdapter(tuple[PixiListRecord, ...])
-
-
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
-def decode_pixi_list_json(content: bytes) -> tuple[PixiListRecord, ...]:
-    """Decode the exact top-level array emitted by Pixi v0.68.1."""
-
-    if type(content) is not bytes:
-        raise TypeError("Pixi list JSON must be exact captured bytes")
-    if not content or len(content) > _MAX_PIXI_LIST_BYTES:
-        raise ValueError(f"Pixi list JSON size must be between 1 and {_MAX_PIXI_LIST_BYTES} bytes")
-    json.loads(content, object_pairs_hook=_unique_json_object)
-    records = _PIXI_LIST_ADAPTER.validate_json(content)
-    if len(records) > _MAX_LOCK_PACKAGES:
-        raise ValueError(f"Pixi list package count exceeds {_MAX_LOCK_PACKAGES}")
-    names = tuple(record.name for record in records)
-    if names != tuple(sorted(names)):
-        raise ValueError("Pixi list records must be sorted by name")
-    return records
-
-
-def _required(value: str | None, *, field: str, kind: str) -> str:
-    if value is None:
-        raise ValueError(f"{kind} record requires {field} for immutable admission")
-    return value
-
-
-def _admit_conda(record: PixiCondaListRecord, *, resolver_platform: str) -> CondaLockedArtifact:
-    if record.is_editable:
-        raise ValueError("editable Conda records are not immutable artifacts")
-    subdir = _required(record.subdir, field="subdir", kind="Conda")
-    if subdir not in (resolver_platform, "noarch"):
-        raise ValueError(f"Conda record does not belong to selected platform {resolver_platform}")
-    return CondaLockedArtifact(
-        kind="conda",
-        name=record.name,
-        version=_required(record.version, field="version", kind="Conda"),
-        build=_required(record.build, field="build", kind="Conda"),
-        filename=_required(record.file_name, field="file_name", kind="Conda"),
-        url=_required(record.url, field="url", kind="Conda"),
-        sha256="sha256:" + _required(record.sha256, field="sha256", kind="Conda"),
-        size_bytes=record.size_bytes,
-    )
-
-
-def _admit_pypi(record: PixiPypiListRecord) -> PypiLockedArtifact:
-    if record.is_editable:
-        raise ValueError("editable PyPI records are not immutable artifacts")
-    url = _required(record.url, field="url", kind="PyPI")
-    filename = urlsplit(url).path.rsplit("/", 1)[-1]
-    if not filename:
-        raise ValueError("PyPI record URL must contain an artifact filename")
-    return PypiLockedArtifact(
-        kind="pypi",
-        name=canonicalize_name(record.name),
-        version=_required(record.version, field="version", kind="PyPI"),
-        filename=filename,
-        url=url,
-        sha256="sha256:" + _required(record.sha256, field="sha256", kind="PyPI"),
-        size_bytes=None,
-    )
-
-
-def _admit_pixi_records(
-    records: Iterable[PixiListRecord],
-    *,
-    resolver: ResolverIdentity,
-    environment_name: str,
-    target_platform: ExecutionPlatform,
-    native_lock_sha256: Sha256Digest,
-) -> PlatformLock:
-    """Admit decoded transport records into the immutable BioNodulo contract."""
-
-    decoded = tuple(records)
-    if not decoded:
-        raise ValueError("Pixi selected-platform output must not be empty")
-    resolver_platform = PIXI_PLATFORM[target_platform]
-    artifacts: list[LockedArtifact] = []
-    for record in decoded:
-        if isinstance(record, PixiCondaListRecord):
-            artifacts.append(_admit_conda(record, resolver_platform=resolver_platform))
-        elif isinstance(record, PixiPypiListRecord):
-            artifacts.append(_admit_pypi(record))
-        else:
-            raise TypeError(f"unsupported decoded Pixi record: {type(record).__name__}")
-    artifacts.sort(key=lambda artifact: artifact.name)
-    return PlatformLock(
-        platform=target_platform,
-        environment_name=environment_name,
-        resolver_platform=resolver_platform,
-        resolver=resolver,
-        native_lock_sha256=native_lock_sha256,
-        artifacts=tuple(artifacts),
-    )
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -239,7 +59,7 @@ _UniqueKeyLoader.add_constructor(
 
 
 @dataclass(frozen=True)
-class _NativePackage:
+class NativePackage:
     kind: _PackageKind
     url: str
     name: str
@@ -559,11 +379,7 @@ def _string_list_mapping(value: object, *, label: str) -> tuple[tuple[str, tuple
     return tuple(result)
 
 
-def _validate_package_url(value: str, *, label: str) -> package_url._CanonicalPackageUrl:
-    return package_url._parse_canonical_package_url(value, label=label)
-
-
-def _decode_native_conda(value: dict[str, object]) -> _NativePackage:
+def _decode_native_conda(value: dict[str, object]) -> NativePackage:
     _require_fields(value, allowed=_CONDA_FIELDS, required=("conda", "sha256", "md5", "size"), label="Conda package")
     url = _validate_https_artifact_url(value["conda"], label="native Conda URL")
     derived_name, derived_version, derived_build, filename, subdir, platform, arch, noarch = _conda_url_identity(url)
@@ -630,7 +446,7 @@ def _decode_native_conda(value: dict[str, object]) -> _NativePackage:
     purls = None
     if "purls" in value:
         purls = _string_sequence(value["purls"], label="Conda purls")
-        parsed_purls = tuple(_validate_package_url(purl, label="Conda purls item") for purl in purls)
+        parsed_purls = tuple(package_url._parse_canonical_package_url(purl, label="Conda purls item") for purl in purls)
         if parsed_purls != tuple(sorted(set(parsed_purls))):
             raise ValueError("Conda purls must be unique and use canonical BTreeSet ordering")
     source: str | None = _derived_channel(url, subdir)
@@ -644,7 +460,7 @@ def _decode_native_conda(value: dict[str, object]) -> _NativePackage:
                 allow_trailing_slash=False,
             )
         )
-    return _NativePackage(
+    return NativePackage(
         kind="conda",
         url=url,
         name=name,
@@ -677,7 +493,7 @@ def _decode_native_conda(value: dict[str, object]) -> _NativePackage:
     )
 
 
-def _decode_native_pypi(value: dict[str, object]) -> _NativePackage:
+def _decode_native_pypi(value: dict[str, object]) -> NativePackage:
     _require_fields(
         value,
         allowed=_PYPI_FIELDS,
@@ -725,7 +541,7 @@ def _decode_native_pypi(value: dict[str, object]) -> _NativePackage:
         if "index" in value
         else None
     )
-    return _NativePackage(
+    return NativePackage(
         kind="pypi",
         url=url,
         name=name,
@@ -878,12 +694,12 @@ def _validate_environments(
     return selected_references, tuple(all_references), selected_default_index
 
 
-def _validate_pixi_lock(
+def validate_pixi_lock(
     content: bytes,
     *,
     environment_name: str,
     resolver_platform: str,
-) -> tuple[_NativePackage, ...]:
+) -> tuple[NativePackage, ...]:
     if type(content) is not bytes:
         raise TypeError("pixi.lock content must be exact captured bytes")
     text = _scan_bounded_yaml(content)
@@ -909,7 +725,7 @@ def _validate_pixi_lock(
     raw_packages = _sequence(root["packages"], label="pixi.lock top-level packages", maximum=_MAX_LOCK_PACKAGES)
     if not raw_packages:
         raise ValueError("pixi.lock top-level packages must not be empty")
-    packages: list[_NativePackage] = []
+    packages: list[NativePackage] = []
     for index, raw_package in enumerate(raw_packages):
         package = _mapping(raw_package, label=f"pixi.lock top-level package {index}")
         if "conda_source" in package:
@@ -933,7 +749,7 @@ def _validate_pixi_lock(
             raise ValueError("every environment reference must resolve to exactly one top-level package record")
         if extra:
             raise ValueError("top-level package records must all belong to an environment lock closure")
-    selected_packages: list[_NativePackage] = []
+    selected_packages: list[NativePackage] = []
     for reference in selected_references:
         selected_package = package_by_identity[reference]
         if selected_package.kind == "pypi" and selected_package.index_url is None:
@@ -944,112 +760,3 @@ def _validate_pixi_lock(
             )
         selected_packages.append(selected_package)
     return tuple(selected_packages)
-
-
-def _metadata_mismatch(native: _NativePackage, field: str, listed: object, expected: object) -> None:
-    if listed != expected:
-        raise ValueError(
-            f"Pixi list native metadata mismatch for {native.kind} {native.url}: "
-            f"{field} is {listed!r}, expected {expected!r}"
-        )
-
-
-def _validate_native_list_records(
-    native_packages: tuple[_NativePackage, ...],
-    records: tuple[PixiListRecord, ...],
-    *,
-    requested_specs: Mapping[str, str],
-) -> None:
-    listed: dict[tuple[str, str], PixiListRecord] = {}
-    for record in records:
-        url = _required(record.url, field="url", kind=record.kind)
-        identity = (record.kind, url)
-        if identity in listed:
-            raise ValueError("Pixi list output contains duplicate package URL identity")
-        listed[identity] = record
-    native_by_identity = {(package.kind, package.url): package for package in native_packages}
-    if set(listed) != set(native_by_identity):
-        raise ValueError("Pixi list output does not match selected platform package references")
-    python_version: Version | None = None
-    for native in native_packages:
-        if native.kind == "conda" and native.name == "python":
-            try:
-                python_version = Version(native.version)
-            except InvalidVersion as error:
-                raise ValueError("native locked Python version is malformed") from error
-    for identity, native in native_by_identity.items():
-        record = listed[identity]
-        requested_name = canonicalize_name(record.name).replace("-", "_") if native.kind == "pypi" else record.name
-        expected_requested_spec = requested_specs.get(requested_name)
-        _metadata_mismatch(native, "is_explicit", record.is_explicit, expected_requested_spec is not None)
-        _metadata_mismatch(native, "requested_spec", record.requested_spec, expected_requested_spec)
-        listed_name = canonicalize_name(record.name) if native.kind == "pypi" else record.name
-        _metadata_mismatch(native, "name", listed_name, native.name)
-        _metadata_mismatch(native, "version", record.version, native.version)
-        _metadata_mismatch(native, "sha256", record.sha256, native.sha256)
-        _metadata_mismatch(native, "md5", record.md5, native.md5)
-        listed_source = record.source
-        if native.kind == "conda" and listed_source is not None:
-            listed_source = listed_source.rstrip("/")
-        _metadata_mismatch(native, "source", listed_source, native.source)
-        if isinstance(record, PixiCondaListRecord):
-            _metadata_mismatch(native, "build", record.build, native.build)
-            _metadata_mismatch(native, "build_number", record.build_number, native.build_number)
-            _metadata_mismatch(native, "file_name", record.file_name, native.filename)
-            _metadata_mismatch(native, "size_bytes", record.size_bytes, native.size_bytes)
-            _metadata_mismatch(native, "subdir", record.subdir, native.subdir)
-            _metadata_mismatch(native, "platform", record.platform, native.platform)
-            _metadata_mismatch(native, "arch", record.arch, native.arch)
-            _metadata_mismatch(native, "noarch", record.noarch, native.noarch)
-            _metadata_mismatch(native, "license", record.license, native.license)
-            _metadata_mismatch(native, "license_family", record.license_family, native.license_family)
-            _metadata_mismatch(native, "timestamp", record.timestamp, native.timestamp)
-            _metadata_mismatch(native, "depends", record.depends, native.depends)
-            _metadata_mismatch(native, "constrains", record.constrains, native.constrains)
-            _metadata_mismatch(native, "track_features", record.track_features, native.track_features)
-            _metadata_mismatch(native, "index_url", record.index_url, None)
-        elif isinstance(record, PixiPypiListRecord):
-            _metadata_mismatch(native, "index_url", record.index_url, native.index_url)
-            _metadata_mismatch(native, "depends", record.depends, native.requires_dist)
-            if record.size_bytes is not None and record.size_bytes <= 0:
-                raise ValueError("Pixi list PyPI record requires a positive size_bytes value")
-            if native.requires_python is not None:
-                if python_version is None:
-                    raise ValueError("native PyPI wheel metadata requires a locked Python runtime")
-                if python_version not in SpecifierSet(native.requires_python):
-                    raise ValueError(
-                        f"native PyPI requires_python {native.requires_python} excludes locked Python {python_version}"
-                    )
-        else:  # pragma: no cover - closed discriminated union
-            raise TypeError(f"unsupported Pixi list record: {type(record).__name__}")
-
-
-def _compile_captured_platform_lock(
-    *,
-    pixi_list_content: bytes,
-    pixi_lock_content: bytes,
-    resolver: ResolverIdentity,
-    environment_name: str,
-    target_platform: ExecutionPlatform,
-    requested_specs: Mapping[str, str],
-) -> PlatformLock:
-    """Compile exact captured Pixi list and native lock bytes."""
-
-    resolver_platform = PIXI_PLATFORM[target_platform]
-    native_packages = _validate_pixi_lock(
-        pixi_lock_content,
-        environment_name=environment_name,
-        resolver_platform=resolver_platform,
-    )
-    native_digest = "sha256:" + hashlib.sha256(pixi_lock_content).hexdigest()
-    records = decode_pixi_list_json(pixi_list_content)
-    if not records:
-        raise ValueError("Pixi selected-platform output must not be empty")
-    _validate_native_list_records(native_packages, records, requested_specs=requested_specs)
-    return _admit_pixi_records(
-        records,
-        resolver=resolver,
-        environment_name=environment_name,
-        target_platform=target_platform,
-        native_lock_sha256=native_digest,
-    )
