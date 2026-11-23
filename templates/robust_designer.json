@@ -165,7 +165,7 @@
               "type": "merge",
               "position": [
                 0,
-                0
+                -110
               ],
               "params": {
                 "num_inputs": 1,
@@ -319,7 +319,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                -120
+                -90
               ],
               "params": {
                 "operation": "set",
@@ -341,7 +341,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                60
+                120
               ],
               "params": {
                 "operation": "increment",
@@ -362,7 +362,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                240
+                330
               ],
               "params": {
                 "operation": "add",
@@ -458,7 +458,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -480,7 +480,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -530,7 +530,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -548,7 +548,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -788,7 +788,7 @@
               "type": "best_so_far",
               "position": [
                 1820,
-                80
+                310
               ],
               "params": {
                 "mode": "maximize",
@@ -808,7 +808,7 @@
               "type": "group_relative_optimizer",
               "position": [
                 1820,
-                370
+                550
               ],
               "params": {
                 "top_k": 8,
@@ -1543,7 +1543,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                -20
+                10
               ],
               "params": {
                 "operation": "set",
@@ -1565,7 +1565,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                160
+                220
               ],
               "params": {
                 "operation": "increment",
@@ -1586,7 +1586,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                340
+                430
               ],
               "params": {
                 "operation": "add",
@@ -1682,7 +1682,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -1704,7 +1704,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -1754,7 +1754,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -1772,7 +1772,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -2012,7 +2012,7 @@
               "type": "best_so_far",
               "position": [
                 1820,
-                180
+                410
               ],
               "params": {
                 "mode": "maximize",
@@ -2032,7 +2032,7 @@
               "type": "group_relative_optimizer",
               "position": [
                 1820,
-                470
+                650
               ],
               "params": {
                 "top_k": 8,
@@ -2585,7 +2585,7 @@
               "type": "merge",
               "position": [
                 0,
-                0
+                -130
               ],
               "params": {
                 "num_inputs": 1,
@@ -2797,7 +2797,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -2819,7 +2819,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -2869,7 +2869,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -2887,7 +2887,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -3127,7 +3127,7 @@
               "type": "counter_accumulator",
               "position": [
                 2180,
-                340
+                520
               ],
               "params": {
                 "operation": "set",
@@ -3149,7 +3149,7 @@
               "type": "best_so_far",
               "position": [
                 2180,
-                540
+                730
               ],
               "params": {
                 "mode": "maximize",
@@ -3380,7 +3380,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -3402,7 +3402,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -3452,7 +3452,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -3470,7 +3470,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -3710,7 +3710,7 @@
               "type": "counter_accumulator",
               "position": [
                 2180,
-                4440
+                4610
               ],
               "params": {
                 "operation": "set",
@@ -3732,7 +3732,7 @@
               "type": "best_so_far",
               "position": [
                 2180,
-                4640
+                4820
               ],
               "params": {
                 "mode": "maximize",
@@ -3965,7 +3965,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -3987,7 +3987,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -4037,7 +4037,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -4055,7 +4055,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -4295,7 +4295,7 @@
               "type": "counter_accumulator",
               "position": [
                 2180,
-                6140
+                6310
               ],
               "params": {
                 "operation": "set",
@@ -4317,7 +4317,7 @@
               "type": "best_so_far",
               "position": [
                 2180,
-                6340
+                6520
               ],
               "params": {
                 "mode": "maximize",
@@ -4377,7 +4377,7 @@
               "type": "string_format",
               "position": [
                 0,
-                7800
+                7880
               ],
               "params": {
                 "template": "{evaluator_weights}"
@@ -4576,7 +4576,7 @@
               "type": "counter_accumulator",
               "position": [
                 1780,
-                7160
+                7190
               ],
               "params": {
                 "operation": "set",
@@ -4598,7 +4598,7 @@
               "type": "counter_accumulator",
               "position": [
                 1780,
-                7340
+                7400
               ],
               "params": {
                 "operation": "increment",
@@ -4619,7 +4619,7 @@
               "type": "counter_accumulator",
               "position": [
                 1780,
-                7520
+                7610
               ],
               "params": {
                 "operation": "add",
@@ -4715,7 +4715,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -4737,7 +4737,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -4787,7 +4787,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -4805,7 +4805,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -5045,7 +5045,7 @@
               "type": "best_so_far",
               "position": [
                 2540,
-                7360
+                7590
               ],
               "params": {
                 "mode": "maximize",
@@ -5065,7 +5065,7 @@
               "type": "group_relative_optimizer",
               "position": [
                 2540,
-                7650
+                7830
               ],
               "params": {
                 "top_k": 8,
@@ -7214,7 +7214,7 @@
               "type": "merge",
               "position": [
                 0,
-                0
+                -130
               ],
               "params": {
                 "num_inputs": 1,
@@ -7333,7 +7333,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -7355,7 +7355,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -7405,7 +7405,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -7423,7 +7423,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -7904,7 +7904,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        260
+                        340
                       ],
                       "params": {
                         "context_length": 10,
@@ -8740,7 +8740,7 @@
               "type": "merge",
               "position": [
                 0,
-                0
+                -130
               ],
               "params": {
                 "num_inputs": 1,
