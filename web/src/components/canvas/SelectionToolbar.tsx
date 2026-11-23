@@ -18,6 +18,8 @@ import type { GraphNode } from './canvasModel';
 
 interface ToolButtonProps {
   commandId: string;
+  /** What the command acts on; the selection when left out. */
+  args?: unknown;
   icon: string;
   /** The tooltip and accessible name; the command's title when left out. */
   label?: string;
@@ -26,12 +28,13 @@ interface ToolButtonProps {
   disabled?: boolean;
 }
 
-function ToolButton({ commandId, icon, label, danger, pressed, disabled }: ToolButtonProps) {
+function ToolButton({ commandId, args, icon, label, danger, pressed, disabled }: ToolButtonProps) {
   const { title } = useCommand(commandId);
   const text = label ?? title;
   return (
     <CommandButton
       commandId={commandId}
+      args={args}
       label={text}
       aria-label={text}
       aria-pressed={pressed}
@@ -119,6 +122,8 @@ function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionT
     </button>
   );
   const colourButton = <ColourButton color={colour} onChange={value => onColor(selectedIds, value)} />;
+  // Named by its node, Delete acts on the selected nodes and frames, not on links selected beside them.
+  const deleteArgs = { nodeId: selectedIds[0] };
 
   let buttons: ReactNode;
   if (group) {
@@ -126,7 +131,7 @@ function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionT
       <ToolButton commandId="canvas.rename" icon="edit" />
       <ToolButton commandId="canvas.ungroup" icon="ungroup" />
       {colourButton}
-      <ToolButton commandId="canvas.delete" icon="trash" danger label={t('canvas.group.deleteFrame')} />
+      <ToolButton commandId="canvas.delete" args={deleteArgs} icon="trash" danger label={t('canvas.group.deleteFrame')} />
       {more}
     </>;
   } else if (selectedIds.length === 1 && g) {
@@ -146,7 +151,7 @@ function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionT
       />
       <ToolButton commandId="canvas.bypass" icon="bypass" pressed={g.bypassed} />
       {colourButton}
-      <ToolButton commandId="canvas.delete" icon="trash" danger disabled={g.pinned} />
+      <ToolButton commandId="canvas.delete" args={deleteArgs} icon="trash" danger disabled={g.pinned} />
       {more}
     </>;
   } else {
@@ -156,7 +161,7 @@ function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionT
       <ToolButton commandId="canvas.group" icon="group" />
       <PopupButton icon="alignLeft" label={t('canvas.toolbar.align')} menuLabel={t('canvas.toolbar.align')} items={ALIGN_MENU_ITEMS} />
       <ToolButton commandId="canvas.bypass" icon="bypass" />
-      <ToolButton commandId="canvas.delete" icon="trash" danger />
+      <ToolButton commandId="canvas.delete" args={deleteArgs} icon="trash" danger />
       {more}
     </>;
   }

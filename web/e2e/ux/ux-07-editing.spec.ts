@@ -53,7 +53,11 @@ const big = (() => {
   return workflowOf('Big', nodes, edges);
 })();
 
-const TEMPLATES = { chain, loose, big } as const;
+// Unlinked nodes: Debug's input takes anything, so its free port is the
+// neutral grey; String Operations has free outputs in several type colours.
+const lone = workflowOf('Lone', [dbg('lone', 0, 0), upper('ops', 320, 0)], []);
+
+const TEMPLATES = { chain, loose, big, lone } as const;
 type TemplateId = keyof typeof TEMPLATES;
 
 const ready = {
@@ -353,7 +357,8 @@ test.describe('the selection toolbar', () => {
     await page.mouse.click(label.x + label.width + 30, label.y + 6);
     await expect(page.locator('.react-flow__node-group')).toHaveClass(/selected/);
     await expect(toolbar(page)).toHaveCount(1);
-    expect(await toolbar(page).getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('aria-label'))))
+    // The frame turns selected a render before the toolbar learns of it, so the buttons are read until they settle.
+    await expect.poll(() => toolbar(page).getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('aria-label'))))
       .toEqual(['Rename', 'Ungroup', 'Delete frame', 'More']);
     await expect(toolbar(page).getByLabel('Change colour')).toHaveAttribute('type', 'color');
     await expect(page.locator('[role="toolbar"]')).toHaveCount(1);
@@ -635,4 +640,225 @@ test.describe('arrange, palette and snippets', () => {
     await expect(selected(page)).toHaveCount(2);
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
+});
+
+/** Clicks a link halfway along its path. */
+async function clickLink(page: Page, link: Locator) {
+  const at = await link.locator('path.react-flow__edge-path').evaluate(element => {
+    const path = element as SVGPathElement;
+    const mid = path.getPointAtLength(path.getTotalLength() / 2);
+    const m = path.getScreenCTM()!;
+    return { x: mid.x * m.a + mid.y * m.c + m.e, y: mid.x * m.b + mid.y * m.d + m.f };
+  });
+  await page.mouse.click(at.x, at.y);
+}
+
+/** Selects the frame alone, by a click on its header beside the title. */
+async function clickFrame(page: Page) {
+  const label = await boxOf(page.locator('.bio-group-node-label'));
+  await page.mouse.click(label.x + label.width + 30, label.y + 6);
+  await expect(page.locator('.react-flow__node-group')).toHaveClass(/selected/);
+}
+
+/** Groups the nodes into a frame with the default name. */
+async function frameAround(page: Page, ids: string[]) {
+  await selectNodes(page, ids);
+  await page.keyboard.press('Control+g');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.react-flow__node-group')).toHaveCount(1);
+}
+
+/**
+ * Drags the frame by its header and says how far it went (the helper lines may
+ * snap it a few pixels to another node's edge).
+ */
+async function dragFrame(page: Page, dx: number): Promise<number> {
+  const frame = page.locator('.react-flow__node-group');
+  const before = await boxOf(frame);
+  const label = await boxOf(page.locator('.bio-group-node-label'));
+  const from = { x: Math.round(label.x + label.width + 30), y: Math.round(label.y + 6) };
+  await drag(page, from, { x: from.x + dx, y: from.y });
+  await expect.poll(async () => Math.abs((await boxOf(frame)).x - before.x)).toBeGreaterThan(Math.abs(dx) / 2);
+  return (await boxOf(frame)).x - before.x;
+}
+
+/** Waits until an animated fit has ended. */
+async function cameraAtRest(page: Page) {
+  const camera = () => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
+  await expect.poll(async () => {
+    const before = await camera();
+    await page.waitForTimeout(120);
+    return before === await camera();
+  }).toBe(true);
+}
+
+const typeCount = (page: Page, type: string) => page.locator(`.react-flow__node[data-id^="${type}_"]`).count();
+
+test.describe('cut, frames and menus act on what they name', () => {
+  test.beforeEach(async ({ context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  });
+
+  test('Ctrl+X takes the selected nodes and their link away and Ctrl+V brings them back once, at the pointer', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await selectNodes(page, [ids.up, ids.out]);
+    await page.keyboard.press('Control+x');
+    await expect(nodes(page)).toHaveCount(2);
+    await expect(edges(page)).toHaveCount(0);
+
+    const target = await spot(page, 0.6, 0.55);
+    const at = await toFlow(page, target);
+    await page.mouse.move(target.x, target.y);
+    await page.keyboard.press('Control+v');
+    await expect(nodes(page)).toHaveCount(4);
+    await expect(edges(page)).toHaveCount(1);
+    expect([await typeCount(page, 'string_operations'), await typeCount(page, 'debug')]).toEqual([1, 1]);
+    const corners = await Promise.all((await selected(page).all()).map(flowPosition));
+    expect(Math.abs(Math.min(...corners.map(c => c.x)) - at.x)).toBeLessThanOrEqual(1);
+  });
+
+  test('a frame cut by its header goes with its nodes, and the paste brings frame and nodes back once', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await frameAround(page, [ids.src, ids.up]);
+    await clickFrame(page);
+
+    await page.keyboard.press('Control+x');
+    await expect(page.locator('.react-flow__node-group')).toHaveCount(0);
+    await expect(nodes(page)).toHaveCount(2);
+
+    const target = await spot(page, 0.3, 0.55);
+    await page.mouse.move(target.x, target.y);
+    await page.keyboard.press('Control+v');
+    const frame = page.locator('.react-flow__node-group');
+    await expect(frame).toHaveCount(1);
+    await expect(nodes(page)).toHaveCount(5);
+    expect([await typeCount(page, 'string_primitive'), await typeCount(page, 'string_operations')]).toEqual([2, 1]);
+    for (const id of await selected(page).evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''))) {
+      if (!id.startsWith('group_')) await expectInside(node(page, id), frame);
+    }
+    await clickEmpty(page);
+    await look(page, PKG, '8-frame-cut-and-pasted');
+  });
+
+  test('a node dropped mostly on a frame joins it and the frame grows to hold it; dropped off it leaves; Undo puts it back', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await frameAround(page, [ids.src, ids.up]);
+    await clickEmpty(page);
+    const frame = page.locator('.react-flow__node-group');
+    const before = await boxOf(frame);
+    const other = await boxOf(node(page, ids.other));
+    const src = await boxOf(node(page, ids.src));
+    // Below String, its top edge at least 60 % of its height above the frame's
+    // bottom edge: more than half of it on the frame, the rest below it.
+    const top = Math.min(src.y + src.height + 12, before.y + before.height - other.height * 0.6);
+    const from = await grip(page, ids.other);
+    await drag(page, from, { x: from.x, y: Math.round(from.y + top - other.y) });
+
+    await expect.poll(async () => (await boxOf(frame)).height).toBeGreaterThan(before.height);
+    await expectInside(node(page, ids.other), frame);
+    await clickEmpty(page);
+    await look(page, PKG, '9-node-dropped-into-frame');
+    // In the frame: it moves with it.
+    const inFrame = await boxOf(node(page, ids.other));
+    const moved = await dragFrame(page, 160);
+    expect(Math.abs((await boxOf(node(page, ids.other))).x - inFrame.x - moved)).toBeLessThanOrEqual(1);
+
+    const out = await grip(page, ids.other);
+    const below = await boxOf(frame);
+    await drag(page, out, { x: out.x, y: Math.round(below.y + below.height + 140) });
+    const outside = await boxOf(node(page, ids.other));
+    await dragFrame(page, -160);
+    expect(Math.abs((await boxOf(node(page, ids.other))).x - outside.x)).toBeLessThanOrEqual(1);
+
+    // Undo the frame's move and the drop: the node is back in the frame.
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await expectInside(node(page, ids.other), frame);
+  });
+
+  test('the copy an Alt+drag leaves of a node in a frame is in the frame', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await frameAround(page, [ids.src, ids.up]);
+    await selectNodes(page, [ids.src]);
+    const from = await grip(page, ids.src);
+    const frameBox = await boxOf(page.locator('.react-flow__node-group'));
+    await page.keyboard.down('Alt');
+    await drag(page, from, { x: from.x, y: Math.round(frameBox.y + frameBox.height + 200) });
+    await page.keyboard.up('Alt');
+    await expect(nodes(page)).toHaveCount(6);
+
+    const copy = page.locator(`.react-flow__node[data-id^="string_primitive_"]:not([data-id="${ids.src}"]):not([data-id="${ids.other}"])`);
+    await expect(copy).toHaveCount(1);
+    const left = await boxOf(copy);
+    const moved = await dragFrame(page, 120);
+    expect(Math.abs((await boxOf(copy)).x - left.x - moved)).toBeLessThanOrEqual(1);
+  });
+
+  test('a right-click on a node outside the selection selects it alone, and its Delete leaves the link selected before', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    const link = page.locator(`.react-flow__edge[aria-label="${ids.src} → ${ids.up}"]`);
+    await clickLink(page, link);
+    await expect(link).toHaveClass(/selected/);
+
+    await header(page, ids.other).click({ button: 'right', position: { x: 12, y: 10 } });
+    await expect(link).not.toHaveClass(/selected/);
+    await expect(selected(page)).toHaveCount(1);
+    await expect(node(page, ids.other)).toHaveClass(/selected/);
+    await contextMenu(page).getByRole('menuitem', { name: /^Delete/ }).click();
+
+    await expect(nodes(page)).toHaveCount(3);
+    await expect(edges(page)).toHaveCount(2);
+    await expect(link).toHaveCount(1);
+  });
+
+  test('Ctrl+C copies the selected nodes after a line in the console was selected, and Ctrl+X cuts them', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await page.keyboard.press('Control+Backquote');
+    const line = page.locator('.bottom-console .console-empty');
+    await expect(line).toBeVisible();
+    await page.keyboard.press('Shift+1');
+    await cameraAtRest(page);
+    // Selected with the mouse, as a person copies an error from the log.
+    await line.click({ clickCount: 3 });
+    expect((await page.evaluate(() => window.getSelection()?.toString() ?? '')).trim()).not.toBe('');
+
+    await clickNode(page, ids.up);
+    await clickNode(page, ids.out, ['Shift']);
+    await page.keyboard.press('Control+c');
+    const target = await spot(page, 0.5, 0.15);
+    await page.mouse.move(target.x, target.y);
+    await page.keyboard.press('Control+v');
+    await expect(nodes(page)).toHaveCount(6);
+
+    await line.click({ clickCount: 3 });
+    await selectNodes(page, [ids.up, ids.out]);
+    await page.keyboard.press('Control+x');
+    await expect(nodes(page)).toHaveCount(4);
+    await expect(node(page, ids.up)).toHaveCount(0);
+  });
+
+  for (const palette of ['light', 'dark'] as const) {
+    test(`a free port's ring stands out 3:1 from the node it sits on (${palette} palette)`, async ({ editorHost, page }) => {
+      editorHost.beforeLoad(p => p.addInitScript(id => localStorage.setItem('bionodulo.palette', id), palette));
+      const ids = await openTemplate(editorHost, page, 'lone');
+      const port = node(page, ids.lone).locator('.react-flow__handle[data-port="in:value"]');
+      await expect(port).not.toHaveClass(/connected/);
+      const ratio = await port.evaluate(element => {
+        const rgb = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+        const luminance = (color: string) => {
+          const [r, g, b] = rgb(color).map(value => {
+            const c = value / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ring = luminance(getComputedStyle(element).borderTopColor);
+        const body = luminance(getComputedStyle(element.closest('.bio-node')!).backgroundColor);
+        return (Math.max(ring, body) + 0.05) / (Math.min(ring, body) + 0.05);
+      });
+      expect(ratio).toBeGreaterThanOrEqual(3);
+      await page.keyboard.press('Control+0');
+      await look(page, PKG, `10-free-port-ring-${palette}`);
+    });
+  }
 });

@@ -7,6 +7,7 @@ import { useLayoutEffect, type Dispatch, type SetStateAction } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import type { Node as RFNode } from '@xyflow/react';
 import type { FlowPoint } from '../../components/canvas/canvasModel';
+import { settleFrames } from '../../components/canvas/model/groups';
 import { getCanvasPlacementReader, newNodePosition } from '../../state/canvasViewport';
 import type { NodeMetadata, Workflow, WorkflowEdge, WorkflowNode } from '../../types';
 import { defaultsFor } from '../../utils';
@@ -70,7 +71,8 @@ export interface ActiveWorkflowTarget {
 
 /**
  * Adds nodes (and the edges between them and the graph) to the open workflow
- * as one undo step. A refused add also drops the request to select its nodes.
+ * as one undo step, each in the group frame it lands in. A refused add also
+ * drops the request to select its nodes.
  */
 export function addNodesToActiveWorkflow(
   target: ActiveWorkflowTarget,
@@ -78,9 +80,10 @@ export function addNodesToActiveWorkflow(
   edges: readonly WorkflowEdge[] = [],
 ): boolean {
   const current = target.activeWorkflowRef.current;
+  const next = settleFrames([...current.nodes, ...nodes], new Set(nodes.map(node => node.id)), node => newNodeSize(node, node.node_info));
   const added = target.commitHistoryPatch(edges.length
-    ? { nodes: [...current.nodes, ...nodes], edges: [...current.edges, ...edges] }
-    : { nodes: [...current.nodes, ...nodes] });
+    ? { nodes: next, edges: [...current.edges, ...edges] }
+    : { nodes: next });
   if (!added) withdrawNodeSelection(nodes.map(node => node.id));
   return added;
 }
