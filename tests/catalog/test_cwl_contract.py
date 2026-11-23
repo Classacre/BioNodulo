@@ -7,7 +7,7 @@ import sys
 import pytest
 from pydantic import ValidationError
 
-from bionodulo.nodes.contract.compiler import CatalogCompiler
+from bionodulo.nodes.contract.compiler import validate_specs
 from bionodulo.nodes.contract.cwl import (
     CwlImportError,
     CwlInputBinding,
@@ -416,18 +416,15 @@ def test_cwl_model_rejects_position_ties_across_inputs_and_literals() -> None:
         )
 
 
-def test_compiler_emits_full_runtime_descriptor_only_for_imported_specs() -> None:
+def test_catalog_validation_keeps_the_imported_runtime_contract() -> None:
     spec = import_cat()
-    compiled = CatalogCompiler().compile((spec,))
-    runtime = compiled.runtime["nodes"][spec.identity.stable_id]
+    compiled = validate_specs((spec,))
+    (validated,) = compiled.specs
 
-    assert runtime["execution_factory"] == DECLARATIVE_CWL_FACTORY
-    assert runtime["runtime_descriptor"] == {
-        "kind": "cwl_v1_2_command_line_tool",
-        "invocation": spec.cwl_invocation.model_dump(mode="json", round_trip=True),
-        "artifact_inputs": [item.model_dump(mode="json", round_trip=True) for item in spec.artifact_inputs],
-        "parameters": [item.model_dump(mode="json", round_trip=True) for item in spec.parameters],
-        "outputs": [item.model_dump(mode="json", round_trip=True) for item in spec.outputs],
-        "environment": spec.environment.model_dump(mode="json", round_trip=True),
-        "runtime_binding": spec.runtime_binding.model_dump(mode="json", round_trip=True),
-    }
+    assert validated == spec
+    assert validated.execution_factory == DECLARATIVE_CWL_FACTORY
+    assert validated.cwl_invocation == spec.cwl_invocation
+    assert validated.environment == spec.environment
+    assert validated.runtime_binding == spec.runtime_binding
+    assert NodeSpec.model_validate_json(validated.model_dump_json()).contract_digest() == spec.contract_digest()
+    assert compiled.catalog_digest.startswith("sha256:")
