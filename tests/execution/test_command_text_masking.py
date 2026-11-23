@@ -93,7 +93,7 @@ async def _run_through_the_queue(workspace: Path, command: str | list[str]) -> d
     queue = RunQueue(executor=executor, max_concurrent=1, store=store, emit=lambda name, data: events.append((name, data)))
     try:
         await queue.submit({"id": "wf", "nodes": [{"id": "dl", "type": "download"}], "edges": []}, run_id="run", force=True)
-        await asyncio.wait_for(queue._pending.join(), timeout=60)
+        await asyncio.wait_for(queue.drain(), timeout=60)
         record = queue.get_run("run")
         history = queue.list_history()
         durable = store.get_events("run")

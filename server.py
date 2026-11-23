@@ -38,7 +38,14 @@ from bionodulo.api.gates import (
 from bionodulo.api.log_masking import install_request_log_masking
 from bionodulo.api.settings_routes import settings_router
 from bionodulo.api.system_stats import prime_cpu_percent
-from bionodulo.core.config import CloudSettings, Settings, SettingsManager, env_flag
+from bionodulo.core.config import (
+    CloudSettings,
+    Settings,
+    SettingsManager,
+    apply_execution_settings,
+    carry_over_run_concurrency,
+    env_flag,
+)
 from bionodulo.core.events import EventHub
 from bionodulo.core.workspace import ensure_examples_link, resolve_workspace_root
 from bionodulo.execution.executor import WorkflowExecutor
@@ -275,52 +282,6 @@ def create_app() -> FastAPI:
             settings=settings,
         )
 
-        def _emit_to_hub(event_type: str, data: dict[str, Any]) -> None:
-            task = asyncio.create_task(event_hub.emit_typed(event_type, data))
-
-            def _log_emit_error(done: asyncio.Task[None]) -> None:
-                try:
-                    done.result()
-                except asyncio.CancelledError:
-                    pass
-                except Exception:
-                    logger.exception("Unhandled event hub emit failure")
-
-            task.add_done_callback(_log_emit_error)
-
-        # Bridge user-facing execution settings (settings_manager) onto the
-        # config ExecutionSettings that the executor + queue actually read.
-        def _user_setting(key: str) -> Any:
-            try:
-                return settings_manager.get(key)
-            except Exception:
-                return None
-
-        _ex = settings.execution
-        _mw = _user_setting("bionodulo.execution.maxWorkers")
-        if _mw is not None:
-            try:
-                _ex.max_workers = max(1, int(_mw))
-            except (TypeError, ValueError):
-                pass
-        _ch = _user_setting("bionodulo.execution.contentHashing")
-        if _ch in ("fast", "strong", "off"):
-            _ex.content_hashing = _ch
-        _ei = _user_setting("bionodulo.execution.envIsolation")
-        if _ei in ("auto", "always", "off"):
-            _ex.env_isolation = _ei
-        _ts = _user_setting("bionodulo.execution.timeoutSeconds")
-        if _ts is not None:
-            try:
-                _ex.timeout_seconds = max(1, int(_ts))
-            except (TypeError, ValueError):
-                pass
-
-        try:
-            _history_cap = int(settings_manager.get("bionodulo.queueHistorySize") or 100)
-        except (TypeError, ValueError):
-            _history_cap = 100
-
         # Durable run store so the queue survives restarts.
         try:
             run_store: RunStore | None = RunStore(settings.runs_dir / "runs.db")
@@ -328,13 +289,10 @@ def create_app() -> FastAPI:
             logger.exception("Failed to open run store; running without persistence")
             run_store = None
 
-        run_queue = RunQueue(
-            executor=executor,
-            max_concurrent=settings.execution.max_workers,
-            emit=_emit_to_hub,
-            max_history=_history_cap,
-            store=run_store,
-        )
+        run_queue = RunQueue(executor=executor, emit=event_hub.publish, store=run_store)
+        # Before recovery, so it loads as much history as the user keeps.
+        carry_over_run_concurrency(settings_manager)
+        apply_execution_settings(settings, settings_manager, run_queue)
         if run_store is not None:
             try:
                 summary = run_queue.recover()
