@@ -6,6 +6,11 @@ pending queue. ``RunStore`` mirrors every run-state transition to disk so the
 queue can be reconciled on startup: pending runs are restored and runs left
 ``running`` by a dead process are marked interrupted.
 
+Stored runs and their event logs are the user's run history. Nothing deletes
+them except an explicit user action (deleting a run, clearing the history) or
+the opt-in retention setting, which calls :meth:`RunStore.prune`; the first
+prune that removes anything leaves a backup copy of the database next to it.
+
 The store is deliberately small and synchronous — payloads are tiny JSON blobs
 and writes happen on state transitions, not in hot loops. A single connection is
 guarded by a threading lock so it is safe to call from the asyncio worker and
@@ -18,6 +23,7 @@ import json
 import sqlite3
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +34,10 @@ TERMINAL_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 # Durable run-event log retention: at most this many events are kept per run.
 RUN_EVENT_RETENTION = 1000
 
+_TERMINAL_PLACEHOLDERS = ",".join("?" for _ in TERMINAL_STATUSES)
+_TERMINAL = tuple(TERMINAL_STATUSES)
+_NEWEST_FIRST = "ORDER BY COALESCE(created_at, 0) DESC, run_id DESC"
+
 
 class RunStore:
     """Persist run records to a SQLite database."""
@@ -36,9 +46,14 @@ class RunStore:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        # Next sequence number per run, so appending an event needs no read.
+        self._next_seq: dict[str, int] = {}
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
+        # Safe with WAL: a power cut can lose the last transactions, never
+        # corrupt the database.
+        self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS runs (
@@ -86,22 +101,25 @@ class RunStore:
         the last ``RUN_EVENT_RETENTION`` entries so a chatty run cannot grow
         the database without bound.
         """
+        key = str(run_id)
         with self._lock:
-            row = self._conn.execute(
-                "SELECT COALESCE(MAX(seq), 0) FROM run_events WHERE run_id = ?",
-                (str(run_id),),
-            ).fetchone()
-            seq = int(row[0]) + 1
+            seq = self._next_seq.get(key)
+            if seq is None:
+                row = self._conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) FROM run_events WHERE run_id = ?", (key,)
+                ).fetchone()
+                seq = int(row[0]) + 1
             self._conn.execute(
                 "INSERT INTO run_events (run_id, seq, ts, type, payload) VALUES (?, ?, ?, ?, ?)",
-                (str(run_id), seq, time.time(), str(event_type), _dumps(payload or {})),
+                (key, seq, time.time(), str(event_type), _dumps(payload or {})),
             )
             if seq > RUN_EVENT_RETENTION:
                 self._conn.execute(
                     "DELETE FROM run_events WHERE run_id = ? AND seq <= ?",
-                    (str(run_id), seq - RUN_EVENT_RETENTION),
+                    (key, seq - RUN_EVENT_RETENTION),
                 )
             self._conn.commit()
+            self._next_seq[key] = seq + 1
             return seq
 
     def upsert(self, record: dict[str, Any]) -> None:
@@ -145,20 +163,34 @@ class RunStore:
             self._conn.commit()
 
     def delete(self, run_id: str) -> None:
+        """Delete one run and its event log."""
         with self._lock:
-            self._conn.execute("DELETE FROM runs WHERE run_id = ?", (str(run_id),))
+            self._delete_runs_locked([str(run_id)])
             self._conn.commit()
 
     def clear_terminal(self) -> int:
-        """Delete all finished runs. Returns the number removed."""
-        placeholders = ",".join("?" for _ in TERMINAL_STATUSES)
+        """Delete all finished runs and their event logs. Returns the number removed."""
         with self._lock:
-            cur = self._conn.execute(
-                f"DELETE FROM runs WHERE status IN ({placeholders})",
-                tuple(TERMINAL_STATUSES),
-            )
+            run_ids = self._terminal_ids_locked(keep=0)
+            self._delete_runs_locked(run_ids)
             self._conn.commit()
-            return cur.rowcount
+            return len(run_ids)
+
+    def prune(self, keep: int) -> int:
+        """Delete the finished runs older than the newest *keep*, with their events.
+
+        Before the first prune that deletes anything, the database is copied to
+        ``runs.db.pre-prune-<YYYYMMDD>.bak`` beside it (once: no copy is made
+        while such a file exists). Returns the number of runs deleted.
+        """
+        with self._lock:
+            run_ids = self._terminal_ids_locked(keep=max(0, int(keep)))
+            if not run_ids:
+                return 0
+            self._backup_before_first_prune_locked()
+            self._delete_runs_locked(run_ids)
+            self._conn.commit()
+            return len(run_ids)
 
     def mark_orphans_interrupted(self) -> list[str]:
         """Mark non-terminal runs as interrupted (called once at startup).
@@ -166,33 +198,72 @@ class RunStore:
         Returns the list of affected run_ids — these were in flight when the
         previous process exited.
         """
-        placeholders = ",".join("?" for _ in TERMINAL_STATUSES)
         now = time.time()
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT run_id FROM runs WHERE status NOT IN ({placeholders})",
-                tuple(TERMINAL_STATUSES),
+                f"SELECT run_id FROM runs WHERE status NOT IN ({_TERMINAL_PLACEHOLDERS})",
+                _TERMINAL,
             ).fetchall()
             orphan_ids = [row["run_id"] for row in rows]
             if orphan_ids:
                 self._conn.execute(
                     f"UPDATE runs SET status='interrupted', finished_at=?, updated_at=? "
-                    f"WHERE status NOT IN ({placeholders})",
-                    (now, now, *TERMINAL_STATUSES),
+                    f"WHERE status NOT IN ({_TERMINAL_PLACEHOLDERS})",
+                    (now, now, *_TERMINAL),
                 )
                 self._conn.commit()
         return orphan_ids
+
+    def _terminal_ids_locked(self, keep: int) -> list[str]:
+        rows = self._conn.execute(
+            f"SELECT run_id FROM runs WHERE status IN ({_TERMINAL_PLACEHOLDERS}) "
+            f"{_NEWEST_FIRST} LIMIT -1 OFFSET ?",
+            (*_TERMINAL, keep),
+        ).fetchall()
+        return [row["run_id"] for row in rows]
+
+    def _delete_runs_locked(self, run_ids: list[str]) -> None:
+        for start in range(0, len(run_ids), 500):
+            chunk = run_ids[start : start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            self._conn.execute(f"DELETE FROM run_events WHERE run_id IN ({placeholders})", chunk)
+            self._conn.execute(f"DELETE FROM runs WHERE run_id IN ({placeholders})", chunk)
+        for run_id in run_ids:
+            self._next_seq.pop(run_id, None)
+
+    def _backup_before_first_prune_locked(self) -> None:
+        if any(self.db_path.parent.glob(f"{self.db_path.name}.pre-prune-*.bak")):
+            return
+        stamp = datetime.now().strftime("%Y%m%d")
+        target = self.db_path.with_name(f"{self.db_path.name}.pre-prune-{stamp}.bak")
+        # The online backup API copies committed WAL content too, which a
+        # plain file copy of runs.db would miss.
+        copy = sqlite3.connect(str(target))
+        try:
+            self._conn.backup(copy)
+        finally:
+            copy.close()
 
     # ------------------------------------------------------------------
     # Reads
     # ------------------------------------------------------------------
 
-    def load_all(self) -> list[dict[str, Any]]:
-        """Return all persisted runs ordered by creation time."""
+    def load_for_recovery(self, limit: int) -> list[dict[str, Any]]:
+        """Every unfinished run plus the newest *limit* finished ones, oldest first.
+
+        Startup needs all pending and running rows (they are re-enqueued or
+        marked interrupted) but only as many finished runs as the in-memory
+        history holds; older ones stay on disk and are read on demand.
+        """
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM runs ORDER BY COALESCE(created_at, 0) ASC"
+            unfinished = self._conn.execute(
+                f"SELECT * FROM runs WHERE status NOT IN ({_TERMINAL_PLACEHOLDERS})", _TERMINAL
             ).fetchall()
+            finished = self._conn.execute(
+                f"SELECT * FROM runs WHERE status IN ({_TERMINAL_PLACEHOLDERS}) {_NEWEST_FIRST} LIMIT ?",
+                (*_TERMINAL, max(0, int(limit))),
+            ).fetchall()
+        rows = sorted([*unfinished, *finished], key=lambda row: (row["created_at"] or 0, row["run_id"]))
         return [_row_to_record(row) for row in rows]
 
     def get(self, run_id: str) -> dict[str, Any] | None:
@@ -201,6 +272,43 @@ class RunStore:
                 "SELECT * FROM runs WHERE run_id = ?", (str(run_id),)
             ).fetchone()
         return _row_to_record(row) if row is not None else None
+
+    def status(self, run_id: str) -> str | None:
+        """A stored run's status, or None when the store does not hold it."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT status FROM runs WHERE run_id = ?", (str(run_id),)
+            ).fetchone()
+        return str(row["status"]) if row is not None else None
+
+    def list_summaries(
+        self, statuses: list[str] | None, limit: int, offset: int
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """One page of run summaries, newest first, and whether more follow.
+
+        A summary carries no workflow body and no result, so a page reads
+        only a few fields of each row.
+        """
+        where = ""
+        params: list[Any] = []
+        if statuses:
+            where = f"WHERE status IN ({','.join('?' for _ in statuses)})"
+            params.extend(statuses)
+        params.extend([max(1, int(limit)) + 1, max(0, int(offset))])
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT run_id, status, created_at, started_at, finished_at,
+                       CASE WHEN json_valid(workflow) THEN json_extract(workflow, '$.id') END AS workflow_id,
+                       CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.name') END AS name,
+                       CASE WHEN json_valid(metadata)
+                            THEN json_extract(metadata, '$.client_session_id') END AS client_session_id
+                FROM runs {where} {_NEWEST_FIRST} LIMIT ? OFFSET ?
+                """,
+                params,
+            ).fetchall()
+        has_more = len(rows) > max(1, int(limit))
+        return [_row_to_summary(row) for row in rows[: max(1, int(limit))]], has_more
 
     def get_events(self, run_id: str, limit: int = RUN_EVENT_RETENTION) -> list[dict[str, Any]]:
         """Return a run's most recent events ordered by ascending ``seq``."""
@@ -253,6 +361,23 @@ def _row_to_record(row: sqlite3.Row) -> dict[str, Any]:
         "created_at": row["created_at"],
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
+    }
+
+
+def _text_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _row_to_summary(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "run_id": row["run_id"],
+        "status": row["status"],
+        "workflow_id": _text_or_none(row["workflow_id"]),
+        "workflow_name": _text_or_none(row["name"]) or "Untitled",
+        "created_at": row["created_at"],
+        "started_at": row["started_at"],
+        "finished_at": row["finished_at"],
+        "client_session_id": _text_or_none(row["client_session_id"]),
     }
 
 
