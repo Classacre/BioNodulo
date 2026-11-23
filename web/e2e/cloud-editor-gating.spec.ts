@@ -40,9 +40,10 @@ test('shows the cloud files while hiding machine-local rail panels in editor mod
   expect(localWorkspaceCalls).toEqual([]);
   await expect(rail.getByRole('button', { name: /^Environment/ })).toHaveCount(0);
   await expect(rail.getByRole('button', { name: /^Runtime artifacts/ })).toHaveCount(0);
-  // The rail's More menu lists them on a local host; here only Cloud compute is left in it.
-  await rail.getByRole('button', { name: 'More panels' }).click();
-  await expect(page.getByRole('menu', { name: 'More panels' }).getByRole('menuitem')).toHaveText([/^Cloud compute/]);
+  // The rail's More menu lists them on a local host. Here only Cloud compute
+  // would be left in it, so Cloud compute has its own button and More is gone.
+  await expect(rail.getByRole('button', { name: 'More panels' })).toHaveCount(0);
+  await expect(rail.getByRole('button', { name: /^Cloud compute/ })).toBeVisible();
 });
 
 test('lists no host-only entry in the application menu in editor mode', async ({ editorHost, page }) => {
@@ -63,7 +64,7 @@ test('lists no host-only entry in the application menu in editor mode', async ({
   const view = await open('View');
   await expect(view.filter({ hasText: 'Open nodes' })).toHaveCount(1);
   await expect(view.filter({ hasText: 'Open cloud compute' })).toHaveCount(1);
-  for (const hostOnly of ['Open environments', 'Open runtime artifacts']) {
+  for (const hostOnly of ['Open environment', 'Open runtime artifacts']) {
     await expect(view.filter({ hasText: hostOnly })).toHaveCount(0);
   }
   // The picker of the account's workflows belongs to this editor.
@@ -89,7 +90,7 @@ test('offers no host-only command in the palette, and their shortcuts do nothing
   await expect(titles.filter({ hasText: /^Run workflow$/ })).toHaveCount(1);
   for (const hostOnly of [
     'Run selected nodes',
-    'Open environments',
+    'Open environment',
     'Open runtime artifacts',
     'Toggle execution cache',
     'Clear execution cache',
@@ -100,19 +101,19 @@ test('offers no host-only command in the palette, and their shortcuts do nothing
 
   // Searching does not bring them back.
   await page.getByRole('textbox', { name: 'Search commands' }).fill('environments');
-  await expect(titles.filter({ hasText: 'Open environments' })).toHaveCount(0);
+  await expect(titles.filter({ hasText: 'Open environment' })).toHaveCount(0);
   await page.getByRole('textbox', { name: 'Search commands' }).fill('execution cache');
   await expect(titles.filter({ hasText: /execution cache/i })).toHaveCount(0);
 });
 
-test('offers Cloud compute under More and Account above Settings when signed in', async ({ editorHost, page }) => {
+test('offers Cloud compute in the rail and Account above Settings when signed in', async ({ editorHost, page }) => {
   await editorHost.open();
   const rail = page.locator('nav.left-rail');
   await expect(rail.getByRole('button', { name: /^Account/ })).toBeVisible();
-  // Cloud compute is one step away, with a rail button while it is open.
-  await expect(rail.getByRole('button', { name: /^Cloud compute/ })).toHaveCount(0);
-  await rail.getByRole('button', { name: 'More panels' }).click();
-  await page.getByRole('menu', { name: 'More panels' }).getByRole('menuitem', { name: 'Cloud compute' }).click();
+  // The only panel More would hold has a rail button of its own.
+  await expect(rail.getByRole('button', { name: 'More panels' })).toHaveCount(0);
+  await expect(rail.getByRole('button', { name: /^Cloud compute/ })).toHaveAttribute('aria-pressed', 'false');
+  await rail.getByRole('button', { name: /^Cloud compute/ }).click();
   await expect(rail.getByRole('button', { name: /^Cloud compute/ })).toHaveAttribute('aria-pressed', 'true');
 
   // Account sits above the settings cog (later in DOM order = lower in the rail).
@@ -128,8 +129,7 @@ test('offers Cloud compute under More and Account above Settings when signed in'
 
 test('Compute panel shows a live credits/hr quote', async ({ editorHost, page }) => {
   await editorHost.open();
-  await page.locator('nav.left-rail').getByRole('button', { name: 'More panels' }).click();
-  await page.getByRole('menu', { name: 'More panels' }).getByRole('menuitem', { name: 'Cloud compute' }).click();
+  await page.locator('nav.left-rail').getByRole('button', { name: /^Cloud compute/ }).click();
   // The panel legitimately shows the rate twice -- once as the headline quote
   // and once in the slider section footnote -- so any bare text match trips
   // strict mode. Scope to the panel body and take the headline, and assert the

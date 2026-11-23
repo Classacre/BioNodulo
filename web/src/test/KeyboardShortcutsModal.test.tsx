@@ -117,12 +117,12 @@ describe('KeyboardShortcutsModal', () => {
 
   it('leaves out the commands this editor does not have', () => {
     render(<KeyboardShortcutsModal onClose={() => undefined} />);
-    expect(screen.getByText('Open environments')).toBeInTheDocument();
+    expect(screen.getByText('Open environment')).toBeInTheDocument();
     expect(screen.getByText('Run selected nodes')).toBeInTheDocument();
 
     act(() => commands.setContext({ editorMode: true }));
 
-    expect(screen.queryByText('Open environments')).not.toBeInTheDocument();
+    expect(screen.queryByText('Open environment')).not.toBeInTheDocument();
     expect(screen.queryByText('Run selected nodes')).not.toBeInTheDocument();
     expect(screen.getByText('Open files')).toBeInTheDocument();
   });

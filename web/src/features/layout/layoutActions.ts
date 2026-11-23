@@ -15,7 +15,14 @@ import {
   type FloatingPosition,
 } from '../../state/layoutAtoms';
 import { getPanel, isDialogPanel, type PanelId } from '../panels/panelRegistry';
-import { PANEL_MAX_WIDTH, PANEL_MIN_WIDTH, rightDockAtom, type DockSideName, type RightDock } from './dockLayout';
+import {
+  PANEL_MAX_WIDTH,
+  PANEL_MIN_WIDTH,
+  assistantKeptAtom,
+  rightDockAtom,
+  type DockSideName,
+  type RightDock,
+} from './dockLayout';
 import { shellLayoutAtom } from './shellLayout';
 
 const store = getDefaultStore();
@@ -45,8 +52,18 @@ function dockSideOf(id: PanelId): DockSideName | null {
 }
 
 /**
+ * The right side is about to show something other than the assistant: an
+ * assistant shown there is kept, hidden, instead of closing with its reply
+ * and its unsent message.
+ */
+function keepAssistantOutOfSight(): void {
+  if (store.get(rightDockAtom) === 'ai') store.set(assistantKeptAtom, true);
+}
+
+/**
  * Gives a docked panel its side to itself: another panel docked there closes,
- * and on the right so does whatever the right side held.
+ * and on the right so does whatever the right side held (an assistant is kept
+ * out of sight).
  */
 function claimSide(id: PanelId): void {
   const side = dockSideOf(id);
@@ -55,7 +72,10 @@ function claimSide(id: PanelId): void {
     const kept = open.filter(other => other === id || dockSideOf(other) !== side);
     return kept.length === open.length ? open : kept;
   });
-  if (side === 'right') store.set(rightDockAtom, null);
+  if (side === 'right') {
+    keepAssistantOutOfSight();
+    store.set(rightDockAtom, null);
+  }
   store.set(lastDockSideAtom, side);
 }
 
@@ -93,18 +113,23 @@ export function openNodeSearch(): void {
 /**
  * Puts the Runs panel, the AI assistant, the comments or the inspector on the
  * right side, in place of what was there: one of them at a time, and not
- * beside a rail panel docked on the right.
+ * beside a rail panel docked on the right. An assistant that was shown there
+ * is kept out of sight, and showing it brings back the one that was kept.
  */
 export function openRightDock(dock: RightDock): void {
   store.set(openPanelsAtom, open => {
     const kept = open.filter(id => dockSideOf(id) !== 'right');
     return kept.length === open.length ? open : kept;
   });
+  if (dock === 'ai') store.set(assistantKeptAtom, false);
+  else keepAssistantOutOfSight();
   store.set(rightDockAtom, dock);
   store.set(lastDockSideAtom, 'right');
 }
 
+/** Closes it; closing the assistant on purpose also ends one that was kept out of sight. */
 export function closeRightDock(dock: RightDock): void {
+  if (dock === 'ai') store.set(assistantKeptAtom, false);
   if (store.get(rightDockAtom) === dock) store.set(rightDockAtom, null);
 }
 

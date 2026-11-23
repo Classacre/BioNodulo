@@ -6,7 +6,10 @@ import LeftRail from '../components/layout/LeftRail';
 import { RightDock, type RightDockProps } from '../components/layout/EditorShell';
 import {
   DOCK_MIN_WINDOW_WIDTH,
+  IDLE_ASSISTANT_REPLY,
   aiDrawerOpenAtom,
+  assistantKeptAtom,
+  assistantReplyAtom,
   dockLayout,
   rightDockAtom,
   runsDrawerOpenAtom,
@@ -32,7 +35,7 @@ import {
   togglePanelSide,
   toggleRunsDrawer,
 } from '../features/layout/layoutActions';
-import { shellLayoutAtom } from '../features/layout/shellLayout';
+import { assistantMarkAtom, shellLayoutAtom } from '../features/layout/shellLayout';
 import { useShellLayout } from '../features/layout/useShellLayout';
 import { takeNodeSearchTyping } from '../features/nodeSearch/typeahead';
 import PanelDock from '../features/panels/PanelDock';
@@ -128,6 +131,8 @@ const RAIL = 64;
 function resetLayout(windowWidth = 1440) {
   store.set(openPanelsAtom, []);
   store.set(rightDockAtom, null);
+  store.set(assistantKeptAtom, false);
+  store.set(assistantReplyAtom, IDLE_ASSISTANT_REPLY);
   store.set(lastDockSideAtom, 'left');
   store.set(consoleOpenAtom, false);
   store.set(focusModeAtom, false);
@@ -138,6 +143,11 @@ function resetLayout(windowWidth = 1440) {
   store.set(editorBoundsAtom, { windowWidth, width: windowWidth - RAIL, height: 700 });
   // Opening the Nodes panel starts keeping keystrokes for its search box.
   takeNodeSearchTyping();
+}
+
+/** A window of another width, keeping what is open. */
+function resetLayoutWidth(windowWidth: number) {
+  store.set(editorBoundsAtom, { windowWidth, width: windowWidth - RAIL, height: 700 });
 }
 
 const panel = (width: number): DockRequest => ({ width, resizable: true });
@@ -294,6 +304,113 @@ describe('the right side has one owner', () => {
     expect(store.get(shellLayoutAtom).insets).toEqual({ left: 0, right: 0 });
     store.set(aiDrawerWidthAtom, 520);
     expect(store.get(shellLayoutAtom).insets).toEqual({ left: 0, right: 520 });
+  });
+});
+
+describe('an assistant that something else replaced', () => {
+  beforeEach(() => resetLayout());
+  afterEach(() => resetLayout());
+
+  /** Every way the right side can change hands while the assistant is shown. */
+  const replacements: Array<[string, () => void]> = [
+    ['the Runs button', () => toggleRunsDrawer()],
+    ['a run that opens Runs, "Show results" or the MCP host', () => setRunsDrawerOpen(true)],
+    ['the comments button', () => toggleComments()],
+    ['the comments opened from the collaboration menu', () => setCommentsOpen(true)],
+    ['a rail panel docked on the right', () => { setPanelSide('environments', 'right'); openPanel('environments'); }],
+    ['an open panel moved to the right', () => { openPanel('environments'); togglePanelSide('environments'); }],
+    ['a floating panel docked on the right', () => {
+      setPanelSide('environments', 'right');
+      openPanel('environments');
+      setFloatingPanel('environments', { x: 100, y: 100 });
+      openRightDock('ai');
+      setFloatingPanel('environments', null);
+    }],
+  ];
+
+  it.each(replacements)('is kept, out of sight, when %s takes the right side', (_path, replace) => {
+    openRightDock('ai');
+    replace();
+    expect(store.get(rightDockAtom)).not.toBe('ai');
+    expect(store.get(assistantKeptAtom)).toBe(true);
+    expect(store.get(shellLayoutAtom).assistantKept).toBe(true);
+    expect(store.get(aiDrawerOpenAtom)).toBe(false);
+  });
+
+  it('takes no column, and stays kept when the other occupant closes, until the AI button shows it', () => {
+    openRightDock('ai');
+    store.set(aiDrawerWidthAtom, 520);
+    resetLayoutWidth(1024);
+    toggleRunsDrawer();
+    // Only the Runs panel covers the canvas.
+    expect(store.get(shellLayoutAtom).insets).toEqual({ left: 0, right: 380 });
+    toggleRunsDrawer();
+    expect(store.get(rightDockAtom)).toBeNull();
+    expect(store.get(shellLayoutAtom)).toMatchObject({ rightDock: null, assistantKept: true, insets: { left: 0, right: 0 } });
+
+    toggleAIDrawer();
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(store.get(assistantKeptAtom)).toBe(false);
+    expect(store.get(shellLayoutAtom)).toMatchObject({ rightDock: { id: 'ai', collapsed: false }, assistantKept: false });
+  });
+
+  it('is not kept when the assistant is closed on purpose, or when nothing replaced it', () => {
+    openRightDock('ai');
+    toggleAIDrawer();
+    expect(store.get(assistantKeptAtom)).toBe(false);
+
+    openRightDock('runs');
+    expect(store.get(assistantKeptAtom)).toBe(false);
+    // A panel on the left leaves the right side alone.
+    openRightDock('ai');
+    openPanel('data');
+    expect(store.get(rightDockAtom)).toBe('ai');
+    expect(store.get(assistantKeptAtom)).toBe(false);
+
+    // Kept behind Runs, then closed from its own close button once shown again.
+    openRightDock('runs');
+    openRightDock('ai');
+    closeRightDock('ai');
+    expect(store.get(assistantKeptAtom)).toBe(false);
+    expect(store.get(rightDockAtom)).toBeNull();
+  });
+
+  it('is never kept while the right side shows it', () => {
+    const paths = [
+      () => openRightDock('ai'), () => openRightDock('runs'), () => openRightDock('comments'), () => toggleAIDrawer(),
+      () => toggleRunsDrawer(), () => closeRightDock('runs'), () => closeRightDock('ai'),
+      () => { setPanelSide('data', 'right'); openPanel('data'); }, () => closePanel('data'),
+    ];
+    for (let step = 0; step < 60; step += 1) {
+      paths[(step * 7 + 3) % paths.length]();
+      const layout = store.get(shellLayoutAtom);
+      expect(layout.assistantKept && layout.rightDock?.id === 'ai').toBe(false);
+      expect(store.get(assistantKeptAtom) && store.get(rightDockAtom) === 'ai').toBe(false);
+    }
+  });
+
+  it('marks the AI button while a reply is on its way or arrived out of sight, and not while it is shown', () => {
+    openRightDock('ai');
+    store.set(assistantReplyAtom, { running: true, unseen: false });
+    expect(store.get(assistantMarkAtom)).toBeNull();
+
+    openRightDock('runs');
+    expect(store.get(assistantMarkAtom)).toBe('replying');
+    store.set(assistantReplyAtom, { running: false, unseen: true });
+    expect(store.get(assistantMarkAtom)).toBe('replied');
+    closeRightDock('runs');
+    expect(store.get(assistantMarkAtom)).toBe('replied');
+
+    openRightDock('ai');
+    expect(store.get(assistantMarkAtom)).toBeNull();
+
+    // Out of sight for want of room counts the same.
+    resetLayoutWidth(800);
+    store.set(aiDrawerWidthAtom, 520);
+    store.set(assistantReplyAtom, { running: true, unseen: false });
+    openPanel('data');
+    expect(store.get(shellLayoutAtom).rightDock).toEqual({ id: 'ai', collapsed: true });
+    expect(store.get(assistantMarkAtom)).toBe('replying');
   });
 });
 
@@ -614,6 +731,13 @@ describe('the panel dock', () => {
     expect(vi.mocked(apiPost).mock.calls.filter(([path]) => path.includes('/rename'))).toEqual([]);
     expect(store.get(openPanelsAtom)).toEqual(['environments']);
     expect(container.querySelector('.rail-panel-wrap')).not.toBeNull();
+
+    // The focus is back on the control the rename was started from, inside the
+    // panel, so the next Escape closes the panel as it does everywhere else.
+    const options = screen.getByRole('button', { name: 'Options' });
+    expect(options).toHaveFocus();
+    fireEvent.keyDown(options, { key: 'Escape' });
+    expect(store.get(openPanelsAtom)).toEqual([]);
   });
 
   it('shows a dialog panel without a dock frame and closes it from the dialog', async () => {
@@ -645,7 +769,7 @@ describe('the panel dock', () => {
 
 describe('the right dock', () => {
   const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes: [], edges: [], groups: [] };
-  const props = (): Omit<RightDockProps, 'dock'> => ({
+  const props = (): Omit<RightDockProps, 'dock' | 'assistantKept'> => ({
     runs: {} as RightDockProps['runs'],
     comments: { comments: [], currentUser: { id: 'u', name: 'U', color: '#000' }, focusNode: vi.fn() } as unknown as RightDockProps['comments'],
     workflow,
@@ -654,7 +778,7 @@ describe('the right dock', () => {
   });
   function Dock() {
     const layout = useAtomValue(shellLayoutAtom);
-    return <RightDock dock={layout.rightDock} {...props()} />;
+    return <RightDock dock={layout.rightDock} assistantKept={layout.assistantKept} {...props()} />;
   }
 
   beforeEach(async () => {
@@ -677,11 +801,55 @@ describe('the right dock', () => {
 
     act(() => openRightDock('comments'));
     expect(screen.getByLabelText('Comments')).toBeInTheDocument();
-    expect(screen.queryByLabelText('AI stand-in')).not.toBeInTheDocument();
+    // The assistant it replaced is kept out of sight, not shown beside it.
+    expect(screen.getByLabelText('AI stand-in')).toHaveAttribute('data-hidden', 'true');
+    expect(container.querySelectorAll('.right-dock')).toHaveLength(1);
+    expect(container.querySelector('.right-dock')).toHaveAttribute('data-dock', 'comments');
 
     fireEvent.click(screen.getByRole('button', { name: 'Close comments' }));
     expect(store.get(rightDockAtom)).toBeNull();
     expect(container.querySelector('.right-dock')).toBeNull();
+  });
+
+  it('keeps a replaced assistant in an element of its own, hidden and inert, and shows the same one again', async () => {
+    const { container } = render(<Dock />);
+    act(() => openRightDock('ai'));
+    const draft = await screen.findByRole('textbox', { name: 'AI draft' });
+    fireEvent.change(draft, { target: { value: 'half a question' } });
+    const drawer = screen.getByLabelText('AI stand-in');
+    const shownIn = drawer.parentElement!;
+    expect(shownIn).toHaveClass('right-dock');
+    expect(shownIn).not.toHaveAttribute('inert');
+
+    act(() => openRightDock('runs'));
+    const kept = container.querySelector('.right-dock-kept')!;
+    expect(kept).toBe(shownIn);
+    expect(kept).not.toHaveClass('right-dock');
+    expect(kept).toHaveAttribute('inert');
+    expect(kept).toHaveAttribute('aria-hidden', 'true');
+    expect(kept).not.toHaveAttribute('data-dock');
+    expect(screen.getByLabelText('AI stand-in')).toBe(drawer);
+    expect(drawer).toHaveAttribute('data-hidden', 'true');
+    // One thing is shown: the Runs panel.
+    expect([...container.querySelectorAll('.right-dock:not(.is-collapsed)')].map(dock => dock.getAttribute('data-dock'))).toEqual(['runs']);
+
+    // Escape from the Runs panel closes Runs, not the assistant.
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Filter runs' }), { key: 'Escape' });
+    expect(store.get(rightDockAtom)).toBeNull();
+    expect(screen.getByLabelText('AI stand-in')).toBe(drawer);
+
+    act(() => toggleAIDrawer());
+    expect(screen.getByLabelText('AI stand-in')).toBe(drawer);
+    expect(drawer).toHaveAttribute('data-hidden', 'false');
+    expect(drawer.parentElement).toHaveClass('right-dock');
+    expect(drawer.parentElement).toHaveAttribute('data-dock', 'ai');
+    expect(drawer.parentElement).not.toHaveAttribute('inert');
+    expect(screen.getByRole('textbox', { name: 'AI draft' })).toHaveValue('half a question');
+
+    // Closed on purpose, it goes.
+    act(() => toggleAIDrawer());
+    expect(screen.queryByLabelText('AI stand-in')).not.toBeInTheDocument();
+    expect(container.querySelector('.right-dock-kept')).toBeNull();
   });
 
   it('keeps the assistant mounted with its draft while the window has no room for it', async () => {
@@ -730,6 +898,7 @@ describe('the assistant\'s width', () => {
     return (
       <RightDock
         dock={layout.rightDock}
+        assistantKept={layout.assistantKept}
         runs={{} as RightDockProps['runs']}
         comments={{} as RightDockProps['comments']}
         workflow={{ id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes: [], edges: [], groups: [] }}
@@ -771,6 +940,18 @@ describe('the assistant\'s width', () => {
 
     act(() => closeRightDock('ai'));
     expect(store.get(aiDrawerWidthAtom)).toBe(0);
+    expect(store.get(shellLayoutAtom).insets.right).toBe(0);
+  });
+
+  it('covers nothing while the assistant is kept behind another occupant or behind nothing', async () => {
+    render(<Editor />);
+    act(() => openRightDock('ai'));
+    await waitFor(() => expect(store.get(aiDrawerWidthAtom)).toBe(520));
+
+    act(() => openRightDock('comments'));
+    expect(store.get(shellLayoutAtom).insets.right).toBe(320);
+    act(() => closeRightDock('comments'));
+    expect(document.querySelector('.ai-drawer')).not.toBeNull();
     expect(store.get(shellLayoutAtom).insets.right).toBe(0);
   });
 });

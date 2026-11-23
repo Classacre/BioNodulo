@@ -64,11 +64,17 @@ export interface PanelFrame {
 
 export interface PanelDescriptor {
   id: PanelId;
-  /** The panel's name: the rail button, the loading spinner, the resize handle. */
+  /**
+   * The panel's one name: the rail button, the More menu, the panel's header,
+   * the loading spinner, the resize handle. Its command title names it too.
+   */
   titleKey: string;
   /** The toggle command's name in the palette and the shortcuts editor. */
   commandTitleKey: string;
-  /** Extra words the palette finds the toggle command by. */
+  /**
+   * Extra words the palette finds the toggle command by, in any language: a
+   * name the panel had before keeps finding it.
+   */
   keywords?: string[];
   /** A name in the ui/Icon registry. */
   icon: string;
@@ -112,6 +118,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     id: 'nodes',
     titleKey: 'panels.nodes',
     commandTitleKey: 'commandPalette.commands.rail.nodes',
+    keywords: ['node library', 'biblioteca de nodos'],
     icon: 'nodeGraph',
     group: 'workspace',
     order: 10,
@@ -174,6 +181,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     id: 'environments',
     titleKey: 'panels.environment',
     commandTitleKey: 'commandPalette.commands.rail.environment',
+    keywords: ['environments', 'entornos'],
     icon: 'dna',
     group: 'host',
     order: 10,
@@ -187,6 +195,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     id: 'runtimeArtifacts',
     titleKey: 'panels.runtimeArtifacts',
     commandTitleKey: 'commandPalette.commands.rail.runtimeArtifacts',
+    keywords: ['artefactos runtime'],
     icon: 'activity',
     group: 'host',
     order: 20,

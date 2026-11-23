@@ -20,6 +20,8 @@ import { isDialogPanel, type PanelId } from '../panels/panelRegistry';
 import {
   COMMENTS_DOCK_WIDTH,
   RUNS_DOCK_WIDTH,
+  assistantKeptAtom,
+  assistantReplyAtom,
   dockLayout,
   rightDockAtom,
   type DockRequest,
@@ -48,6 +50,8 @@ export interface ShellLayout {
   panels: PanelPlacement[];
   /** What the right side holds besides a rail panel, and whether there is room to show it. */
   rightDock: { id: RightDock; collapsed: boolean } | null;
+  /** The assistant is open but something else has the right side: mounted, hidden, taking no column. */
+  assistantKept: boolean;
   /** Open panels that show themselves as a dialog. */
   dialogs: PanelId[];
   /** What the docks cover of the canvas on each side; 0 where a dock has its own column. */
@@ -102,8 +106,23 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
     mode: docks.mode,
     panels: framed.map(placed),
     rightDock: rightDock && { id: rightDock, collapsed: rightPanel ? true : docks.right?.collapsed ?? false },
+    assistantKept: rightDock !== 'ai' && get(assistantKeptAtom),
     dialogs: open.filter(isDialogPanel),
     insets: { left: covers ? shown(docks.left) : 0, right: covers ? shown(docks.right) : 0 },
     consoleOpen: get(consoleOpenAtom),
   };
+});
+
+/**
+ * What the AI button says about an assistant that is open but out of sight
+ * (kept behind another occupant, or no room for it): a reply on its way, or
+ * one that arrived while it was hidden. Nothing while the assistant is shown.
+ */
+export const assistantMarkAtom = atom<'replying' | 'replied' | null>(get => {
+  const { rightDock, assistantKept } = get(shellLayoutAtom);
+  const hidden = assistantKept || (rightDock?.id === 'ai' && rightDock.collapsed);
+  if (!hidden) return null;
+  const reply = get(assistantReplyAtom);
+  if (reply.running) return 'replying';
+  return reply.unseen ? 'replied' : null;
 });

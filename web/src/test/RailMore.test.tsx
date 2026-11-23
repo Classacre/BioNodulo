@@ -49,10 +49,34 @@ describe('the rail\'s More menu', () => {
     act(() => commands.setContext({ signedIn: false }));
     render(<LeftRail />);
     expect(panelRows(openMore())).toEqual(['Environment', 'Runtime artifacts']);
-    fireEvent.keyDown(document, { key: 'Escape' });
+  });
 
+  it('gives a lone panel its rail button instead of a More menu with one row, and keeps the pins for later', () => {
     act(() => commands.setContext({ editorMode: true, signedIn: true }));
-    expect(panelRows(openMore())).toEqual(['Cloud compute']);
+    render(<LeftRail />);
+    // The hosted editor, signed in: Cloud compute is all More would hold.
+    expect(screen.queryByRole('button', { name: 'More panels' })).not.toBeInTheDocument();
+    const compute = screen.getByRole('button', { name: 'Cloud compute' });
+    expect(compute).not.toHaveClass('active');
+    const order = [...document.querySelectorAll('nav.left-rail .rail-btn, nav.left-rail .rail-sep')]
+      .map(element => element.getAttribute('aria-label') ?? '|');
+    expect(order.slice(0, 5)).toEqual(['Nodes (Ctrl+2)', 'Templates (Ctrl+3)', 'Files (Ctrl+1)', '|', 'Cloud compute']);
+    fireEvent.click(compute);
+    expect(commands.services.togglePanel).toHaveBeenCalledExactlyOnceWith('compute');
+    act(() => store.set(openPanelsAtom, ['compute']));
+    expect(screen.getByRole('button', { name: 'Cloud compute' })).toHaveClass('active');
+    act(() => store.set(openPanelsAtom, []));
+    expect(screen.getByRole('button', { name: 'Cloud compute' })).toBeInTheDocument();
+
+    // A pin chosen earlier is still in force once More has a second row.
+    act(() => store.set(railPinnedAtom, ['compute']));
+    act(() => commands.setContext({ editorMode: false, signedIn: true }));
+    expect(screen.getByRole('button', { name: 'Cloud compute' })).toBeInTheDocument();
+    const menu = openMore();
+    expect(panelRows(menu)).toEqual(['Environment', 'Runtime artifacts', 'Cloud compute']);
+    expect(within(menu).getByRole('menuitemcheckbox', { name: 'Keep Cloud compute in the rail' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Keep Cloud compute in the rail' }));
+    expect(screen.queryByRole('button', { name: 'Cloud compute' })).not.toBeInTheDocument();
   });
 
   it('shows the icon of a panel opened from More in the rail while it is open', () => {

@@ -599,7 +599,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   return (
     <div className="rail-panel node-library-panel">
       <div className="rail-panel-header">
-        <span>{t('nodeLibrary.title')}</span>
+        <span>{t('panels.nodes')}</span>
         <button className="btn btn-icon btn-sm" onClick={onClose} title={t('nodeLibrary.closeTitle')}>
           <Icon name="close" size={14} />
         </button>
