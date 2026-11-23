@@ -35,7 +35,8 @@ import { drawnParams, type ParamLayers, type ParamsExpanded } from '../../utils/
 import { typeColor } from '../../utils/typeColors';
 import Icon from '../ui/Icon';
 import { BioNodeActionsContext } from './bioNodeActions';
-import ParamControl, { moveFieldFocus } from './ParamControl';
+import ParamControl from './ParamControl';
+import { moveFieldFocus } from './paramField';
 import { canvasLowDetailAtom } from './ZoomLod';
 
 type Layer = keyof ParamLayers;
