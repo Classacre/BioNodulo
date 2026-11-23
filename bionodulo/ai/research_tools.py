@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any
@@ -68,20 +69,28 @@ _DEFAULT_MIN_INTERVAL_S = 0.5
 _TRANSPORT: httpx.AsyncBaseTransport | None = None
 _SLEEP = asyncio.sleep
 
+#: When the latest request to each host was sent or is due to be sent.
 _last_request_at: dict[str, float] = {}
+_last_request_lock = threading.Lock()
 
 
 async def _throttle(url: str) -> None:
-    """Enforce the per-host minimum interval before a request."""
+    """Enforce the per-host minimum interval before a request.
+
+    Each caller books its own send time under a lock before it waits, so
+    searches running at the same time line up one interval apart instead of
+    all reading the same last time and going out together. The lock is never
+    held across the wait.
+    """
     host = urlsplit(url).hostname or ""
     interval = _HOST_MIN_INTERVAL_S.get(host, _DEFAULT_MIN_INTERVAL_S)
-    last = _last_request_at.get(host)
-    now = time.monotonic()
-    if last is not None:
-        wait = interval - (now - last)
-        if wait > 0:
-            await _SLEEP(wait)
-    _last_request_at[host] = time.monotonic()
+    with _last_request_lock:
+        now = time.monotonic()
+        last = _last_request_at.get(host)
+        send_at = now if last is None else max(now, last + interval)
+        _last_request_at[host] = send_at
+    if send_at > now:
+        await _SLEEP(send_at - now)
 
 
 def _new_client() -> httpx.AsyncClient:
