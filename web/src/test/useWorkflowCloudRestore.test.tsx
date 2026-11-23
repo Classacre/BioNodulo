@@ -824,6 +824,31 @@ describe('the cloud editor while no account is known', () => {
     expect(localStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
   });
 
+  it('keeps a stored signed-out draft whose tab was taken over by a room the visitor follows', async () => {
+    localStorage.setItem(SIGNED_OUT_KEY, JSON.stringify([{ ...workflow('visitor-draft'), name: 'Made while signed out' }]));
+    const { store, result } = editorWithoutAccount();
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Made while signed out']);
+    const invite: CloudInviteSession = {
+      workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, runToken: null, name: 'Guest',
+    };
+    // The shared workflow is put into the tab that is on screen.
+    act(() => {
+      result.current.updateWorkflow(0, { ...workflow('shared-by-another-team'), name: 'Their workflow' });
+      store.set(cloudInviteSessionAtom, invite);
+    });
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Their workflow']);
+    expect(storedNames(SIGNED_OUT_KEY)).toEqual(['Made while signed out']);
+    act(() => result.current.updateWorkflow(0, { description: 'edited in the room' }));
+    expect(storedNames(SIGNED_OUT_KEY)).toEqual(['Made while signed out']);
+
+    act(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA }));
+    expect(storedNames(ACCOUNT_KEY)).toContain('Made while signed out');
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.workflows.map(wf => wf.name)).toContain('Made while signed out');
+  });
+
   it('forgets a signed-out draft whose tab is closed', () => {
     const { result } = editorWithoutAccount();
     act(() => result.current.updateWorkflow(0, { name: 'Made while signed out' }));

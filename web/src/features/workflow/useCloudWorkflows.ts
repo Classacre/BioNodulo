@@ -358,10 +358,15 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         return;
       }
     }
-    const drafts = workflows.filter(isSignedOutWork);
+    // A stored draft that is in no tab, and that the visitor did not close,
+    // lost its tab to something else (a room followed through a share link
+    // takes the open tab): it stays stored.
+    const open = new Set(workflows.map(wf => wf.id));
+    const stored = readCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
+    const drafts = [...stored.filter(wf => !open.has(wf.id) && !queue.wasClosed(wf.id)), ...workflows.filter(isSignedOutWork)];
     if (drafts.length) writeCloudDrafts(SIGNED_OUT_DRAFTS_KEY, drafts);
-    else if (readCloudDrafts(SIGNED_OUT_DRAFTS_KEY).length) clearCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
-  }, [workflows, editorMode, scope, scopeChanging, isSignedOutWork, setWorkflows]);
+    else if (stored.length) clearCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
+  }, [workflows, editorMode, scope, scopeChanging, queue, isSignedOutWork, setWorkflows]);
 
   useEffect(() => {
     if (editorMode && !scopeChanging) queue.sync(workflows, restored);

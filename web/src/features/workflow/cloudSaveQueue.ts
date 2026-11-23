@@ -701,6 +701,11 @@ export class CloudSaveQueue {
     return request;
   }
 
+  /** Whether the user closed this tab while this queue served the editor. */
+  wasClosed(id: string): boolean {
+    return this.closedDraftIds.has(id);
+  }
+
   /** The tabs were closed: nothing more is saved for them, and their drafts are forgotten. */
   close(ids: ReadonlySet<string>): void {
     for (const id of ids) {
