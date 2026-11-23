@@ -227,6 +227,8 @@ test('timed-out admission reconciles the server run and never submits twice when
       return { success: true, data: submissions ? [{
         id: 'admitted-run', workflowId: focused.id, workflowName: 'Actual submitted name', status: 'queued',
         createdAt: admittedAt, startedAt: null, completedAt: null, durationMs: null, creditsUsed: null,
+        // The website says the caller submitted it: only then is a lost submission's run claimed.
+        mine: true,
       }] : [] };
     },
     '/runs/admitted-run': {

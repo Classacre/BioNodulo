@@ -65,6 +65,7 @@ import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasI
 import { NODE_DRAG_TYPE } from './features/canvasInput/nodeDrag';
 import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
 import { workflowDocuments } from './features/workflow/documents';
+import { normalizeWorkflow } from './features/workflow/openWorkflow';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import {
@@ -1424,6 +1425,9 @@ export default function App() {
           workflowToDoc(sharedWorkflow, collabDoc);
         }
         void publishCollabWorkflowSnapshot(sharedWorkflow);
+      } else {
+        // As a template opened in a tab of its own: nothing to save yet (no-op in the hosted editor).
+        markSaved(normalizeWorkflow(sharedWorkflow));
       }
     } else {
       openedId = addWorkflow(wf);
@@ -1440,7 +1444,7 @@ export default function App() {
     canvasRef.current?.frameWorkflow(openedId, landingViewport);
     // Resolve is auto-triggered by the activeWorkflow useEffect
     return true;
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, confirmTemplateReplace, editorMode, publishCollabWorkflowSnapshot, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
+  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, confirmTemplateReplace, editorMode, markSaved, publishCollabWorkflowSnapshot, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
 
   // ?template=<id> opens that template the way the gallery would, once the
   // open tabs are restored.
