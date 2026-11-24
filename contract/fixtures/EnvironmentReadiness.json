@@ -1,0 +1,7 @@
+{
+  "id": "env-3f9a1c2b7d4e",
+  "lock_available": true,
+  "packages": [
+    "fastqc"
+  ]
+}

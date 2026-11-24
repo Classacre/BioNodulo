@@ -12,3 +12,5 @@ tests/nodes/**/fixtures/** -text -whitespace
 tests/fixtures/synthetic_biology_repressilator.xml -text -whitespace
 tests/fixtures/phylogenetics_cloud_tree.treefile -text -whitespace
 templates/data/deseq2_airway_example_gene_sets.json text eol=lf
+# The generated contract is hashed byte for byte by the website (sync-contract.mjs).
+contract/** text eol=lf

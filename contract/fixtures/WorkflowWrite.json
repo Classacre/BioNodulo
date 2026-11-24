@@ -1,0 +1,23 @@
+{
+  "definition": {
+    "app": "bionodulo",
+    "edges": [],
+    "nodes": [
+      {
+        "id": "fastqc",
+        "params": {},
+        "position": [
+          320,
+          80
+        ],
+        "type": "fastqc"
+      }
+    ],
+    "version": "2.0"
+  },
+  "description": null,
+  "expectedTeamId": "7f1e2d3c-4b5a-4968-8776-655443322110",
+  "expectedUpdatedAt": "2026-11-20T09:14:31.512Z",
+  "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009",
+  "name": "Read quality"
+}

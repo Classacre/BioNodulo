@@ -1,0 +1,11 @@
+{
+  "clerkUserId": "user_2xyz",
+  "email": "ada@example.org",
+  "id": "5e4d3c2b-1a09-4877-8665-544332211009",
+  "name": "Ada Lovelace",
+  "team": {
+    "clerkOrgId": "org_2abc",
+    "id": "7f1e2d3c-4b5a-4968-8776-655443322110",
+    "name": "Genomics Lab"
+  }
+}

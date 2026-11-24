@@ -1,0 +1,11 @@
+{
+  "from": {
+    "node": "reads",
+    "output": "file"
+  },
+  "id": "reads-fastqc",
+  "to": {
+    "input": "reads",
+    "node": "fastqc"
+  }
+}
