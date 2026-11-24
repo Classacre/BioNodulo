@@ -2,8 +2,10 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import label_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._alignment_taxonomy_contracts import ToolsIUCCommandContract
+from bionodulo.nodes.command_node import NodeConfigError
 
 class _BlastxmlToGappedGff3Contract(ToolsIUCCommandContract):
     """Convert BLAST XML alignments into gapped GFF3 features."""
@@ -636,7 +638,17 @@ class _CatPrepareContract(_CatBaseContract):
         return f"{_out(inputs)}/cat_db.txt"
 
     @classmethod
+    def _folder_name_refusal(cls, inputs: dict[str, Any]) -> str | None:
+        """CAT prepare fills these two folders inside the step's output folder: each is one folder name."""
+        return label_refusal("database_folder", cls._database_folder_name(inputs)) or label_refusal(
+            "taxonomy_folder", cls._taxonomy_folder_name(inputs)
+        )
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        refusal = cls._folder_name_refusal(inputs)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
         database_name = cls._database_folder_name(inputs)
         taxonomy_name = cls._taxonomy_folder_name(inputs)
         database_path = cls._database_path(inputs)
@@ -669,7 +681,7 @@ class _CatPrepareContract(_CatBaseContract):
             return "database_folder is required"
         if not cls._taxonomy_folder_name(inputs).strip():
             return "taxonomy_folder is required"
-        return True
+        return cls._folder_name_refusal(inputs) or True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

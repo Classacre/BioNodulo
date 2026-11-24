@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
+
+from bionodulo.core.paths import file_name_refusal, is_absolute_name, scratch_place_refusal, step_path_refusal
 
 from .common import _path_value, _positive_int, _safe_output_stem, _split_path_list, _stage_file
 from .evidence import PangenomicsCommandContract
@@ -66,7 +69,35 @@ class MinigraphCactusNode(PangenomicsCommandContract):
             return "cons_cores must not exceed max_cores or threads"
         if not any(cls._enabled(inputs, flag) for flag in cls._OUTPUT_FLAGS):
             return "Minigraph-Cactus requires at least one graph or variant output flag."
-        return True
+        return cls._work_dir_refusal(inputs) or True
+
+    @classmethod
+    def _work_dir_refusal(cls, inputs: dict[str, Any]) -> str | None:
+        """Why work_dir cannot be the Toil job store, or None.
+
+        cactus-pangenome hands work_dir to Toil as its job store: Toil makes
+        that folder, refuses to start when it is already there, and removes it
+        after a successful run. So it is a new name inside the step's own
+        folder, or a new folder directly inside a scratch folder a person set up.
+        """
+        work_dir = str(inputs.get("work_dir") or "")
+        if not work_dir:
+            return None
+        if not is_absolute_name(work_dir):
+            return step_path_refusal("work_dir", work_dir)
+        location = Path(work_dir)
+        refusal = scratch_place_refusal("work_dir", str(location.parent), output=inputs.get("output"))
+        if refusal is not None:
+            return refusal
+        name_refusal = file_name_refusal("work_dir", location.name)
+        if name_refusal is not None:
+            return name_refusal
+        if os.path.lexists(location):
+            return (
+                f"Input 'work_dir': {work_dir!r} already exists; Toil makes the job store itself "
+                "and removes it afterwards"
+            )
+        return None
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

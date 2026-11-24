@@ -10,13 +10,14 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import file_name_refusal
 from bionodulo.nodes.builtin._bam_index import validate_colocated_bam_index
 from bionodulo.nodes.builtin._reference_sidecars import (
     validate_colocated_reference_index,
     validate_colocated_sequence_dictionary,
 )
 from bionodulo.nodes.builtin.variant_family.evidence import VariantEvidenceContract
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, NodeConfigError
 
 
 class _Sniffles2Contract(VariantEvidenceContract):
@@ -125,7 +126,7 @@ class _PBSVContract(VariantEvidenceContract):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        sample_name = cls._sample_name(inputs)
+        sample_name = cls._checked_sample_name(inputs)
         node_out = Path(output_dir) / cls.NODE_ID
         node_out.mkdir(parents=True, exist_ok=True)
         return [
@@ -140,12 +141,12 @@ class _PBSVContract(VariantEvidenceContract):
             return validation
         if not cls._sample_name(inputs):
             return "Input 'sample_name' must not be empty"
-        return True
+        return file_name_refusal("sample_name", cls._sample_name(inputs)) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out_dir = str(inputs.get("output", "."))
-        sample_name = cls._sample_name(inputs)
+        sample_name = cls._checked_sample_name(inputs)
         svsig = f"{out_dir}/{sample_name}.svsig.gz"
         vcf = f"{out_dir}/{sample_name}.pbsv.vcf"
         cmd = [
@@ -193,6 +194,15 @@ class _PBSVContract(VariantEvidenceContract):
     @classmethod
     def _sample_name(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("sample_name", "sample")).strip()
+
+    @classmethod
+    def _checked_sample_name(cls, inputs: dict[str, Any]) -> str:
+        """The sample name, which names pbsv's two files in the step's output folder."""
+        sample_name = cls._sample_name(inputs)
+        refusal = file_name_refusal("sample_name", sample_name)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
+        return sample_name
 
 
 class _SVStatsContract(VariantEvidenceContract):
@@ -693,7 +703,7 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         node_out = Path(output_dir) / cls.NODE_ID
-        melt_output = node_out / cls._output_prefix(inputs)
+        melt_output = node_out / cls._checked_output_prefix(inputs)
         melt_output.mkdir(parents=True, exist_ok=True)
         return [melt_output]
 
@@ -707,7 +717,7 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
                 return f"Input '{name}' must not be empty"
         if int(inputs.get("coverage", 0) or 0) < 1:
             return "Input 'coverage' must be at least 1"
-        return True
+        return file_name_refusal("output_prefix", cls._output_prefix(inputs)) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -715,7 +725,7 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
         if validation is not True:
             raise ValueError(str(validation))
 
-        out_dir = Path(str(inputs.get("output", "."))) / cls._output_prefix(inputs)
+        out_dir = Path(str(inputs.get("output", "."))) / cls._checked_output_prefix(inputs)
         return [
             "java",
             "-jar",
@@ -760,6 +770,15 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
     @classmethod
     def _output_prefix(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("output_prefix", "sample")).strip()
+
+    @classmethod
+    def _checked_output_prefix(cls, inputs: dict[str, Any]) -> str:
+        """The prefix, which names MELT's working folder inside the step's output folder."""
+        prefix = cls._output_prefix(inputs)
+        refusal = file_name_refusal("output_prefix", prefix)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
+        return prefix
 
 
 class _SURVIVORMergeContract(VariantEvidenceContract):
@@ -960,12 +979,25 @@ class _SmooveContract(VariantEvidenceContract):
     VERSION = "0.2.8"
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # smoove names its output files <outdir>/<name>-smoove...: the name is
+        # part of one file name.
+        return file_name_refusal("sample_name", str(inputs.get("sample_name", "sample"))) or True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        sample_name = str(inputs.get("sample_name", "sample"))
+        refusal = file_name_refusal("sample_name", sample_name)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
         cmd = [
             "smoove",
             "call",
             "--name",
-            str(inputs.get("sample_name", "sample")),
+            sample_name,
             "--fasta",
             str(inputs.get("reference", "")),
             "-p",

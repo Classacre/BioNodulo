@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import step_path_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -54,6 +56,17 @@ class SeqkitFishNode(SeqkitBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # seqkit writes the alignments to this file: a name inside the step's own folder.
+        value = inputs.get("out_bam")
+        if value in (None, ""):
+            return True
+        return step_path_refusal("out_bam", str(value)) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

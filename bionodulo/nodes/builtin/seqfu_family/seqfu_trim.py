@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.core.paths import step_path_refusal
+
 from .adapter import SeqfuBase
 
 
@@ -72,6 +74,28 @@ class SeqfuTrimNode(SeqfuBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # seqfu writes its statistics to this file: a name inside the step's own folder.
+        stats_json = inputs.get("stats_json")
+        if stats_json not in (None, ""):
+            refusal = step_path_refusal("stats_json", str(stats_json))
+            if refusal is not None:
+                return refusal
+        # The help calls these output suffixes: the end of a file name, which
+        # must not carry the name into another folder.
+        for name in ("r1_suffix", "r2_suffix"):
+            suffix = str(inputs.get(name) or "")
+            if any(character in "/\\:" or not character.isprintable() for character in suffix):
+                return (
+                    f"Input '{name}' is the end of an output file name and must not hold a path separator, "
+                    "':' or a control character"
+                )
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

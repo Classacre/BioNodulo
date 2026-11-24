@@ -2,8 +2,10 @@
 # ruff: noqa: E402,F401,F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import file_name_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._annotation_sequence_contracts import ToolsIUCCommandContract
+from bionodulo.nodes.command_node import NodeConfigError
 
 class _AegeanCanonGff3Contract(ToolsIUCCommandContract):
     """Canonicalize GFF3 files with AEGeAn CanonGFF3."""
@@ -1873,6 +1875,15 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         return str(inputs.get("sample_name", "sample") or "sample")
 
     @classmethod
+    def _checked_sample_name(cls, inputs: dict[str, Any]) -> str:
+        """The sample name, which artic, bgzip and sed use to name files in the working folder."""
+        sample_name = cls._sample_name(inputs)
+        refusal = file_name_refusal("sample_name", sample_name)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
+        return sample_name
+
+    @classmethod
     def _model_commands(cls, inputs: dict[str, Any]) -> list[str]:
         source = str(inputs.get("model_source", "built-in") or "built-in")
         if source == "history":
@@ -1946,7 +1957,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         normalise = int(inputs.get("normalise", 0))
         if normalise > 0:
             cmd.extend(["--normalise", str(normalise)])
-        sample_name = cls._sample_name(inputs)
+        sample_name = cls._checked_sample_name(inputs)
         quoted_sample_name = shlex.quote(sample_name)
         minion_command = _shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}")
         commands.append(f"{minion_command} \"'{quoted_sample_name}'\"")
@@ -1961,7 +1972,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        sample_name = cls._sample_name(inputs)
+        sample_name = cls._checked_sample_name(inputs)
         return [
             out / f"{sample_name}.primertrimmed.rg.sorted.bam",
             out / f"{sample_name}.alignreport.txt",
@@ -2005,7 +2016,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
             return "normalise must be an integer"
         if normalise < 0:
             return "normalise must be greater than or equal to 0"
-        return True
+        return file_name_refusal("sample_name", cls._sample_name(inputs)) or True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
