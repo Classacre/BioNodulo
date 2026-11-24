@@ -54,12 +54,23 @@ const nodeOf = (page: Page, ids: Ids, name: string) => page.locator(`.react-flow
 const fieldOf = (page: Page, ids: Ids, name: string, key: string) =>
   nodeOf(page, ids, name).locator(`[data-widget="${key}"] :is(input, select, textarea)`).first();
 
+/** Waits until the camera has stopped moving (a fit is animated), so positions read next are final. */
+async function cameraAtRest(page: Page) {
+  const camera = () => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
+  await expect.poll(async () => {
+    const before = await camera();
+    await page.waitForTimeout(120);
+    return before === await camera();
+  }).toBe(true);
+}
+
 /** Selects a node by its header and frames it (Fit selection, 100 % when it fits). */
 async function frame(page: Page, ids: Ids, name: string) {
   const header = (await nodeOf(page, ids, name).locator('.bio-node-header').boundingBox())!;
   await page.mouse.click(header.x + header.width - 10, header.y + header.height / 2);
   await page.keyboard.press('Shift+2');
   await page.waitForTimeout(400);
+  await cameraAtRest(page);
 }
 
 /** A point of the canvas where nothing but the canvas is. */
@@ -90,7 +101,7 @@ async function pan(page: Page, dx: number, dy: number) {
   await page.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 4 });
   await page.mouse.move(from.x + dx, from.y + dy, { steps: 4 });
   await page.mouse.up({ button: 'middle' });
-  await page.waitForTimeout(200);
+  await cameraAtRest(page);
 }
 
 interface Seen {
@@ -480,11 +491,12 @@ test.describe('the keyboard goes only to a field in sight', () => {
     const qvalue = fieldOf(page, ids, 'peaks', 'qvalue');
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
     const box = (await qvalue.boundingBox())!;
-    // The field's left edge 6 px beyond the right edge of the canvas.
-    await pan(page, pane.x + pane.width - box.x + 6, 0);
+    // The field just beyond the right edge of the canvas, the start of its label on it.
+    await pan(page, pane.x + pane.width - box.x + 2, 0);
+    expect((await qvalue.boundingBox())!.x).toBeGreaterThanOrEqual(pane.x + pane.width);
     const label = nodeOf(page, ids, 'peaks').locator('[data-widget="qvalue"] .bio-widget-label');
     const at = (await label.boundingBox())!;
-    expect(at.x + at.width).toBeLessThan(pane.x + pane.width);
+    expect(at.x + 8).toBeLessThan(pane.x + pane.width);
     await finish(page);
     await expect(nodeOf(page, ids, 'peaks')).not.toHaveClass(/selected/);
     const before = await seen(page, ids);
