@@ -332,4 +332,60 @@ test.describe('Issues', () => {
     }
     await look(page, PKG, '2-issues-panel-five-sections');
   });
+
+  test('a Runs count of 12 or of 100 moves nothing in the top bar and leaves the label in the middle', async ({ editorHost, page }) => {
+    const queued = (count: number) => ({
+      pending: Array.from({ length: count }, (_, index) => ({
+        run_id: `q-${index}`, status: 'pending', workflow_name: 'Queued', execution_plan: [], node_statuses: [],
+      })),
+      running: [],
+    });
+    const runs = page.locator('.topbar .runs-button');
+    const measure = async () => ({
+      boxes: await Promise.all(['.topbar .runs-button', 'button.run-split-main', '.topbar .btn-ai'].map(async selector => {
+        const box = (await page.locator(selector).boundingBox())!;
+        return [Math.round(box.x), Math.round(box.width)];
+      })),
+      // The middle of the word "Runs" against the middle of its button.
+      offset: await runs.evaluate(button => {
+        const text = [...button.childNodes].find(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim());
+        const range = document.createRange();
+        range.selectNodeContents(text as Node);
+        const word = range.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return Math.abs((word.left + word.width / 2) - (box.left + box.width / 2));
+      }),
+    });
+    const counts = [0, 12, 100];
+    const seen: Awaited<ReturnType<typeof measure>>[] = [];
+    for (const count of counts) {
+      editorHost.api({ '/queue': queued(count) });
+      if (count === 0) await editorHost.open();
+      else await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('#bn-boot').waitFor({ state: 'detached' });
+      await expect(runs.locator('.runs-button-badge')).toHaveAttribute('data-count', count > 99 ? '99+' : String(count));
+      // Widths are compared once the interface font is in, the same on every load.
+      await page.evaluate(() => document.fonts.ready);
+      seen.push(await measure());
+      if (count > 0) {
+        const badge = runs.locator('.runs-button-badge');
+        expect((await badge.boundingBox())!.y, 'the count is drawn whole below the window edge').toBeGreaterThanOrEqual(0);
+        // The count lies on the corner, clear of the label.
+        const clear = await runs.evaluate(button => {
+          const text = [...button.childNodes].find(child => child.nodeType === Node.TEXT_NODE && child.textContent?.trim());
+          const range = document.createRange();
+          range.selectNodeContents(text as Node);
+          const word = range.getBoundingClientRect();
+          const count = button.querySelector('.runs-button-badge')!.getBoundingClientRect();
+          return { ok: word.right <= count.left || word.top >= count.bottom, word: word.toJSON(), count: count.toJSON() };
+        });
+        expect(clear.ok, `the count ${count} clears the label: ${JSON.stringify(clear)}`).toBe(true);
+      }
+    }
+    for (const [index, value] of seen.entries()) {
+      expect(value.boxes, `${counts[index]} runs`).toEqual(seen[0].boxes);
+      expect(value.offset, `the label is in the middle with ${counts[index]} runs`).toBeLessThanOrEqual(1.5);
+    }
+    await look(page, PKG, '5-runs-count-100');
+  });
 });

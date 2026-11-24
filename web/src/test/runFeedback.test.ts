@@ -132,6 +132,8 @@ describe('one message per run', () => {
     const toast = box.shown.get(runToastId('r1'))!;
     expect(toast).toMatchObject({ tone: 'error', title: 'Math failed: Division by zero', message: 'Calc' });
     expect(toast.actions?.map(action => action.label)).toEqual(['Show node', 'Show log', 'Copy error']);
+    // The two that take the person somewhere close the message; Copy leaves it.
+    expect(toast.actions?.map(action => Boolean(action.dismiss))).toEqual([true, true, false]);
     toast.actions![1].onClick(toast.id);
     expect(showConsole).toHaveBeenCalledWith('r1', 'math');
     toast.actions![2].onClick(toast.id);

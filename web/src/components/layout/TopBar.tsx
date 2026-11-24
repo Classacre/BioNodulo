@@ -125,7 +125,7 @@ function RunsButton() {
       aria-pressed={open && !waiting}
     >
       {t('topbar.runs')}
-      {/* Always in the layout, its number drawn by CSS: a run starting must not move the controls beside this button. */}
+      {/* On the button's corner, out of its layout, its number drawn by CSS: no count moves the controls beside this button. */}
       <span
         className="runs-button-badge"
         data-count={activeRuns > 99 ? '99+' : activeRuns}
