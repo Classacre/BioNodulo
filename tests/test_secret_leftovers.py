@@ -205,6 +205,35 @@ def test_the_values_under_the_new_names_are_masked_in_a_json_and_a_yaml_file(tmp
     assert "bob" in content and "threads" in content
 
 
+ALIASED_COPIES = [
+    # (file name, text, the secrets that must go, a line that must stay)
+    ("a.yaml", "secrets: &s {current: LEAK1, previous: LEAK1b}\nold: *s\nthreads: 4\n", ["LEAK1", "LEAK1b"]),
+    ("b.yaml", "credentials: &c [LEAK2, LEAK2b]\nbackup: *c\nthreads: 4\n", ["LEAK2", "LEAK2b"]),
+    ("c.yml", "secrets: &s\n  db:\n    password: LEAK3\n  tokens: [LEAK3b]\ncopy: *s\nthreads: 4\n", ["LEAK3", "LEAK3b"]),
+    ("d.json", '{"secrets": {"a": "LEAK4", "b": ["LEAK4b"]}, "copy": "LEAK4", "other": ["LEAK4b"], "threads": 4}', ["LEAK4", "LEAK4b"]),
+    ("e.json", '{"credentials": ["LEAK5", "LEAK5b"], "copy": ["LEAK5", "x"], "threads": 4}', ["LEAK5", "LEAK5b"]),
+]
+
+
+@pytest.mark.parametrize(("name", "text", "leaks"), ALIASED_COPIES, ids=[case[0] for case in ALIASED_COPIES])
+def test_a_copy_of_what_a_plural_name_holds_is_masked_under_a_neutral_key(
+    tmp_path: Path, name: str, text: str, leaks: list[str]
+) -> None:
+    content = _read(tmp_path, name, text)["content"]
+
+    for leak in leaks:
+        assert leak not in content, (leak, content)
+    assert "threads" in content
+
+
+def test_the_keys_under_a_plural_name_are_not_taken_for_secrets(tmp_path: Path) -> None:
+    text = '{"secrets": {"alpha": "LEAK6"}, "note": "alpha"}'
+
+    content = json.loads(_read(tmp_path, "keys.json", text)["content"])
+
+    assert content == {"secrets": REDACTED, "note": "alpha"}
+
+
 @pytest.mark.parametrize("suffix", [".env", ".ini", ".cfg", ".conf", ".properties", ".toml"])
 def test_the_values_under_the_new_names_are_masked_in_a_config_file(tmp_path: Path, suffix: str) -> None:
     content = _read(tmp_path, f"service{suffix}", ENV_DOCUMENT)["content"]
@@ -321,6 +350,13 @@ MASKED_COMMANDS = [
     (["htpasswd", "-bC10", "users", "alice", SECRET], "htpasswd -bC10 users alice ***"),
     (["htpasswd", "-b", "users", "alice", f"-{SECRET}"], "htpasswd -b users alice ***"),
     (["htpasswd", "-nb", "alice", SECRET, ">", "out"], "htpasswd -nb alice *** '>' out"),
+    # what is an argument of the list stays an argument: a redirection-shaped password, and what follows the password
+    (["htpasswd", "-b", "users", "alice", f">{SECRET}"], "htpasswd -b users alice ***"),
+    (["htpasswd", "-b", "users", "alice", f"<{SECRET}"], "htpasswd -b users alice ***"),
+    (["htpasswd", "-b", "users", "alice", f"2>{SECRET}"], "htpasswd -b users alice ***"),
+    (["htpasswd", "-nbB", "alice", f">{SECRET}"], "htpasswd -nbB alice ***"),
+    (["htpasswd", "-b", "users", "alice", SECRET, "extra"], "htpasswd -b users alice *** extra"),
+    (["htpasswd", "-nb", "alice", SECRET, "extra", "more"], "htpasswd -nb alice *** extra more"),
     (["/usr/bin/HTPASSWD.exe", "-b", "users", "alice", SECRET], "/usr/bin/HTPASSWD.exe -b users alice ***"),
     (["sudo", "-u", "www", "htpasswd", "-b", "users", "alice", SECRET], "sudo -u www htpasswd -b users alice ***"),
     (["docker", "run", "--rm", "httpd:2.4", "htpasswd", "-Bbn", "alice", SECRET], "docker run --rm httpd:2.4 htpasswd -Bbn alice ***"),

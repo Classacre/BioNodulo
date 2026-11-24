@@ -1013,10 +1013,6 @@ def _mask_program_option(program: str, login: bool, argument: str) -> tuple[str 
     return None, ""
 
 
-# What begins a redirection of a shell node's argument list ("2>", ">>", "<").
-_REDIRECTION_RE = re.compile(r"[0-9]*(?:<>|>>|>&|<&|&>|>|<)")
-
-
 class _HtpasswdArguments:
     """The arguments of ``htpasswd``, to find the password that ``-b`` puts on its command line.
 
@@ -1024,7 +1020,9 @@ class _HtpasswdArguments:
     argument, so a password that begins with "-" is still one); ``-C`` and
     ``-r`` take a value. With ``-b`` the arguments are the password file, the
     user and the password, and with ``-n`` (the result goes to the screen)
-    the file is left out; ``-D`` deletes a user and takes no password.
+    the file is left out; ``-D`` deletes a user and takes no password. The
+    command takes no more than that, so what follows the password (an extra
+    argument, a redirection written as an argument) is not the password.
     """
 
     def __init__(self) -> None:
@@ -1032,12 +1030,9 @@ class _HtpasswdArguments:
         self._positions: list[int] = []
         self._value_next = False
         self._options_ended = False
-        self._redirected = False
 
     def read(self, argument: str, position: int) -> None:
         """Take the next argument, which will stand at *position* of the shown list."""
-        if self._redirected:
-            return
         if self._value_next:
             self._value_next = False
         elif not self._options_ended and argument == "--":
@@ -1048,18 +1043,21 @@ class _HtpasswdArguments:
                     self._value_next = index == len(argument) - 1
                     break
                 self._flags += letter
-        elif _REDIRECTION_RE.match(argument):
-            self._redirected = True
         else:
             self._options_ended = True
-            self._positions.append(position)
+            if len(self._positions) < self._needed():
+                self._positions.append(position)
 
     def password_position(self) -> int | None:
         """Where the password is in the shown list, when the command gives one."""
         if "b" not in self._flags or "D" in self._flags:
             return None
-        needed = 2 if "n" in self._flags else 3
-        return self._positions[-1] if len(self._positions) >= needed else None
+        needed = self._needed()
+        return self._positions[needed - 1] if len(self._positions) >= needed else None
+
+    def _needed(self) -> int:
+        """How many arguments the command takes once its options are read."""
+        return 2 if "n" in self._flags else 3
 
 
 def _mask_after(value: str, separator: str) -> str:

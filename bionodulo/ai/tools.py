@@ -2284,16 +2284,31 @@ def _tagged_safe_loader() -> type:
 
 
 def _collect_masked_strings(original: Any, redacted: Any, found: set[str]) -> None:
-    """Gather the non-empty strings that sat directly under a masked key."""
+    """Gather the non-empty strings (the values, not the keys) held under a masked key.
+
+    A plural name (``secrets``, ``credentials``) usually holds a mapping or a
+    list, whose every leaf is masked with it, so every leaf is gathered.
+    """
     if redacted == REDACTED and original != REDACTED:
-        items = original if isinstance(original, list) else [original]
-        found.update(item for item in items if isinstance(item, str) and item)
+        _collect_leaf_strings(original, found)
     elif isinstance(original, dict) and isinstance(redacted, dict):
         for key, item in original.items():
             _collect_masked_strings(item, redacted.get(key), found)
     elif isinstance(original, list) and isinstance(redacted, list):
         for item, masked in zip(original, redacted):
             _collect_masked_strings(item, masked, found)
+
+
+def _collect_leaf_strings(value: Any, found: set[str]) -> None:
+    if isinstance(value, str):
+        if value and value != REDACTED:
+            found.add(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _collect_leaf_strings(item, found)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_leaf_strings(item, found)
 
 
 def _mask_strings(value: Any, secrets: set[str]) -> Any:
