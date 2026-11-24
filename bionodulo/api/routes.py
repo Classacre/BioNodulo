@@ -1219,6 +1219,14 @@ async def get_run_logs(
     raw_nodes_meta = meta.get("nodes")
     nodes_meta: dict[str, Any] = raw_nodes_meta if isinstance(raw_nodes_meta, dict) else {}
     meta_mtime = _mtime(meta_path)
+    # A value the workflow gave a step for a name only the engine sets: the
+    # step's log said it was ignored, and so does the stored log.
+    raw_ignored = meta.get("ignored_run_plumbing")
+    ignored_values = {
+        str(note["node_id"]): str(note["message"])
+        for note in (raw_ignored if isinstance(raw_ignored, list) else [])
+        if isinstance(note, dict) and note.get("node_id") and note.get("message")
+    }
 
     record, events = await _run_record_and_events(request, run_id)
     node_started: dict[str, float] = {}
@@ -1302,6 +1310,14 @@ async def get_run_logs(
                 "timestamp": _iso_utc(ended),
                 "stream": "event",
                 "status": node_status,
+            })
+        if node_id in ignored_values:
+            lines.append({
+                "node_id": node_id,
+                "level": "warn",
+                "message": ignored_values[node_id],
+                "timestamp": _iso_utc(started),
+                "stream": "event",
             })
 
         for stream_name, level in (("stdout", "stdout"), ("stderr", "stderr")):

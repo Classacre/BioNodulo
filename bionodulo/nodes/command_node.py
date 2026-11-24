@@ -74,6 +74,11 @@ class ValueText(str):
     def __iter__(self) -> Iterator[str]:
         return (ValueText(character) for character in str.__iter__(self))
 
+    def __getattr__(self, name: str) -> Any:
+        # Only reached for a name a str does not have: the message a node's
+        # error then carries names the type its author and the person know.
+        raise AttributeError(f"'str' object has no attribute '{name}'", name=name, obj=self)
+
 
 def _keeps_the_mark(name: str) -> Callable[..., Any]:
     method = getattr(str, name)
@@ -108,17 +113,21 @@ class _TemplateShellText(str):
 
 
 def _marked(value: Any) -> Any:
-    """``value`` with every piece of text in it marked as a value (lists, tuples and dicts, keys too, are walked)."""
-    kind = type(value)
-    if kind is ValueText:
+    """``value`` with every piece of text in it marked as a value (lists, tuples and dicts, keys too, are walked).
+
+    A container of a derived type (an ``OrderedDict``, a ``defaultdict``, a
+    named tuple) comes back as the plain container: its text is marked all
+    the same, and the shell join reads only the text.
+    """
+    if type(value) is ValueText:
         return value
     if isinstance(value, str):
         return ValueText(value)
-    if kind is list:
+    if isinstance(value, list):
         return [_marked(item) for item in value]
-    if kind is tuple:
+    if isinstance(value, tuple):
         return tuple(_marked(item) for item in value)
-    if kind is dict:
+    if isinstance(value, dict):
         return {_marked(key): _marked(item) for key, item in value.items()}
     return value
 
@@ -242,11 +251,11 @@ def _probe_value(value: Any) -> Any:
         return _probe_text(value)
     if isinstance(value, PurePath):
         return type(value)(_probe_text(str(value)))
-    if type(value) is list:
+    if isinstance(value, list):
         return [_probe_value(item) for item in value]
-    if type(value) is tuple:
+    if isinstance(value, tuple):
         return tuple(_probe_value(item) for item in value)
-    if type(value) is dict:
+    if isinstance(value, dict):
         return {_probe_value(key): _probe_value(item) for key, item in value.items()}
     return value
 
