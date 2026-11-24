@@ -260,6 +260,57 @@ def test_syntax_a_value_brings_by_another_way_runs_nothing(
     assert (tmp_path / "args.txt").read_text(encoding="utf-8").splitlines() == sorted(arguments)
 
 
+class KeyedOptions(CommandNode):
+    """Turns the keys of its dict inputs into tokens: each key as it is, and all keys joined into one."""
+
+    NODE_ID = "shell_value_keyed_options"
+    SHELL = True
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+        return {"required": {}, "optional": {"opts": ("JSON", {}), "fields": ("JSON", {})}, "hidden": {}}
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        command = ["printf", "%s\\n"]
+        for key, value in (inputs.get("opts") or {}).items():
+            command += [key, str(value)]
+        command += ["--fields", ",".join(inputs.get("fields") or {"id": 1})]
+        return [*command, ">", "args.txt"]
+
+
+KEYED = [
+    ("operator key", {"opts": {";": "touch", MARKER: "x"}}, [";", "touch", MARKER, "x", "--fields", "id"]),
+    ("joined keys", {"fields": {f"2>{MARKER}": 1, "b": 2}}, ["--fields", f"2>{MARKER},b"]),
+    (
+        "operator key and joined keys",
+        {"opts": {"&&": "touch", MARKER: "x"}, "fields": {f">{MARKER}2": 1}},
+        ["&&", "touch", MARKER, "x", "--fields", f">{MARKER}2"],
+    ),
+    ("honest keys", {"opts": {"--min-len": 5}, "fields": {"id": 1, "name": 2}}, ["--min-len", "5", "--fields", "id,name"]),
+]
+
+
+@pytest.mark.parametrize(("case", "values", "arguments"), KEYED, ids=[case for case, _, _ in KEYED])
+def test_a_dict_key_is_a_value(case: str, values: dict[str, Any], arguments: list[str]) -> None:
+    command, shown = render_command_for_run(KeyedOptions, dict(values))
+
+    assert command == " ".join(["printf", shlex.quote("%s\\n"), *map(shlex.quote, arguments), ">", "args.txt"])
+    assert shown == command
+
+
+@pytest.mark.skipif(BASH is None, reason="needs a POSIX bash")
+@pytest.mark.parametrize(("case", "values", "arguments"), KEYED, ids=[case for case, _, _ in KEYED])
+def test_a_dict_key_runs_nothing(tmp_path: Path, case: str, values: dict[str, Any], arguments: list[str]) -> None:
+    command, _ = render_command_for_run(KeyedOptions, dict(values))
+
+    finished = _run_in_bash(command, tmp_path)
+
+    assert finished.returncode == 0, finished.stderr
+    assert not list(tmp_path.glob(f"{MARKER}*"))
+    assert (tmp_path / "args.txt").read_text(encoding="utf-8").splitlines() == arguments
+
+
 class OwnSyntax(CommandNode):
     """Writes a process substitution and a redirection of its own around a value, quoted or not."""
 

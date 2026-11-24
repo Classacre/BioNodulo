@@ -108,7 +108,7 @@ class _TemplateShellText(str):
 
 
 def _marked(value: Any) -> Any:
-    """``value`` with every piece of text in it marked as a value (lists, tuples and dicts are walked)."""
+    """``value`` with every piece of text in it marked as a value (lists, tuples and dicts, keys too, are walked)."""
     kind = type(value)
     if kind is ValueText:
         return value
@@ -119,7 +119,7 @@ def _marked(value: Any) -> Any:
     if kind is tuple:
         return tuple(_marked(item) for item in value)
     if kind is dict:
-        return {key: _marked(item) for key, item in value.items()}
+        return {_marked(key): _marked(item) for key, item in value.items()}
     return value
 
 
@@ -223,7 +223,8 @@ def _texts(value: Any) -> Iterator[str]:
         for item in value:
             yield from _texts(item)
     elif isinstance(value, dict):
-        for item in value.values():
+        for key, item in value.items():
+            yield from _texts(key)
             yield from _texts(item)
 
 
@@ -246,7 +247,7 @@ def _probe_value(value: Any) -> Any:
     if type(value) is tuple:
         return tuple(_probe_value(item) for item in value)
     if type(value) is dict:
-        return {key: _probe_value(item) for key, item in value.items()}
+        return {_probe_value(key): _probe_value(item) for key, item in value.items()}
     return value
 
 
