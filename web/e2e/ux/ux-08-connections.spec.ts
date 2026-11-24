@@ -237,7 +237,8 @@ test('resting on a port or a parameter explains it in one tooltip inside the win
 
   await port(page, ids.reads, 'out', 'reads').hover();
   await expect(tooltip).toHaveCount(1);
-  await expect(tooltip).toContainText('FASTQ_LIST');
+  // The port's label and its type in words, not the key and the type constant.
+  await expect(tooltip).toContainText('ReadsFASTQ list');
   await expectInside(tooltip, page.locator('body'));
   await expectContrast(tooltip.locator('.canvas-tip-type'), 4.5);
   await look(page, PKG, '4a-tooltip-port');

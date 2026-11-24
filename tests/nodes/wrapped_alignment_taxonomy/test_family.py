@@ -4,6 +4,7 @@ import asyncio
 import copy
 import importlib
 import inspect
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -155,9 +156,26 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
         "collection_element_identifiers": {
             "input_collection": [{"element_identifier": "sample_a", "path": "/inputs/a.dat"}]
         },
+        "Add_a_column1": {"column_types": "str,int,int"},
     }
     inputs.update(overrides.get(node_class.NODE_ID, {}))
     return inputs
+
+
+# Helper scripts of the Galaxy wrappers that BioNodulo does not ship: a run names them by absolute path.
+GALAXY_HELPERS = {
+    "Add_a_column1": "column_maker.py",
+    "CoverageReport2": "CoverageReport.pl",
+    "Extract genomic DNA 1": "extract_genomic_dna.py",
+    "calculate_contrast_threshold": "calculate_contrast_threshold.py",
+}
+
+
+def _galaxy_helper(tmp_path: Path, name: str) -> Path:
+    helper = tmp_path / "galaxy-tools" / name
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    helper.write_text("# helper\n", encoding="utf-8")
+    return helper.resolve()
 
 
 def _command_text(command: Any) -> str:
@@ -191,6 +209,8 @@ def test_exactly_33_stable_ids_have_focused_owners() -> None:
 def test_each_contract_validates_and_plans_declared_outputs(node_id: str, tmp_path: Path) -> None:
     node_class = _node_classes()[node_id]
     inputs = _sample_inputs(node_class)
+    if node_id in GALAXY_HELPERS:
+        inputs["script_path"] = str(_galaxy_helper(tmp_path, GALAXY_HELPERS[node_id]))
 
     assert node_class.VALIDATE_INPUTS(inputs) is True
     assert _planned_relatives(node_class, inputs, tmp_path) == EXPECTED_OUTPUTS[node_id]
@@ -294,8 +314,9 @@ def test_expression_nodes_preserve_wrapper_semantics() -> None:
     ) == ("sample_a\nsample_b\n",)
 
 
-def test_representative_commands_preserve_documented_argument_order() -> None:
+def test_representative_commands_preserve_documented_argument_order(tmp_path: Path) -> None:
     classes = _node_classes()
+    column_maker = _galaxy_helper(tmp_path, "column_maker.py")
 
     assert classes["crossmap_vcf"].render_command(
         {
@@ -317,11 +338,12 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
             "expressions": [{"cond": "c3-c2", "add_column_mode": "I", "pos": 2, "new_column_name": "delta"}],
             "header_lines_select": "yes",
             "avoid_scientific_notation": True,
+            "script_path": str(column_maker),
             "output": "/work/column",
         }
     ) == (
         "mkdir -p /work/column && printf '%s\\n' 'c3-c2;2I;delta' > /work/column/expressions.txt && "
-        "python column_maker.py --column-types str,int,int --avoid-scientific-notation --header "
+        f"python {shlex.quote(str(column_maker))} --column-types str,int,int --avoid-scientific-notation --header "
         "--file /work/column/expressions.txt --fail-on-non-existent-columns --fail-on-non-computable "
         "table.tsv /work/column/out_file1.tsv"
     )

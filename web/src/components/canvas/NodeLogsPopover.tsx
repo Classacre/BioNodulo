@@ -79,12 +79,16 @@ export interface NodeLogsPopoverProps {
   onClose: () => void;
 }
 
-/** Panel size, also used to keep it inside the viewport. */
-const WIDTH = 460;
-const MAX_HEIGHT = 320;
-/** Smallest panel worth showing in a tight spot; below that it overlaps the node instead. */
-const MIN_WIDTH = 300;
-const MIN_HEIGHT = 140;
+/** A popover's size: as wide as `width` and at most `maxHeight` tall, and the smallest worth showing in a tight spot. */
+export interface PopoverSize {
+  width: number;
+  maxHeight: number;
+  minWidth: number;
+  minHeight: number;
+}
+
+/** The log panel; below its smallest size it overlaps the node instead. */
+export const LOG_POPOVER: PopoverSize = { width: 460, maxHeight: 320, minWidth: 300, minHeight: 140 };
 const MARGIN = 12;
 const GAP = 10;
 
@@ -109,6 +113,7 @@ export function popoverPosition(
   anchor: PopoverAnchor,
   area: PopoverAnchor,
   viewportHeight = window.innerHeight,
+  { width: WIDTH, maxHeight: MAX_HEIGHT, minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT }: PopoverSize = LOG_POPOVER,
 ): PopoverPlacement {
   const minLeft = area.left + MARGIN;
   const minTop = area.top + MARGIN;
@@ -290,15 +295,22 @@ function freeCanvasArea(canvas: HTMLElement): PopoverAnchor {
   return { ...box, left: box.left + inset('--left-panel-inset'), right: box.right - inset('--right-panel-inset') };
 }
 
+/** Where a node is on the screen and the part of the canvas a popover beside it may use. */
+export interface NodeScreenBox {
+  anchor: PopoverAnchor;
+  area: PopoverAnchor;
+}
+
 /**
- * The popover beside a node on the canvas. The node's box comes from React
- * Flow's store, not from the page: on a large level React Flow unmounts the
- * nodes that leave the view, and the popover stays open beside its node while
- * that node is merely off screen. It re-anchors whenever the view pans or
- * zooms or the node moves or changes size (a result block appearing under a
- * finished node), and closes when the node is no longer on this canvas.
+ * The box of node `nodeId` on the screen, for a popover beside it. It comes
+ * from React Flow's store, not from the page: on a large level React Flow
+ * unmounts the nodes that leave the view, and a popover stays open beside its
+ * node while that node is merely off screen. It follows the view as it pans or
+ * zooms and the node as it moves or changes size (a result block appearing
+ * under a finished node); `onGone` is called when the node is no longer on
+ * this canvas. Absolute positions, so a node inside a frame is found too.
  */
-export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLogsPopoverProps, 'anchor' | 'area'>) {
+export function useNodeScreenBox(nodeId: string, onGone: () => void): NodeScreenBox | null {
   const transform = useStore(state => state.transform);
   const canvas = useStore(state => state.domNode);
   const position = useStore(state => state.nodeLookup.get(nodeId)?.internals.positionAbsolute);
@@ -307,10 +319,10 @@ export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLog
     const measured = state.nodeLookup.get(nodeId)?.measured;
     return measured ? `${measured.width ?? 0}x${measured.height ?? 0}` : '';
   });
-  const [placement, setPlacement] = useState<{ anchor: PopoverAnchor; area: PopoverAnchor } | null>(null);
+  const [box, setBox] = useState<NodeScreenBox | null>(null);
   useLayoutEffect(() => {
     if (!position) {
-      onClose();
+      onGone();
       return;
     }
     if (!canvas) return;
@@ -321,9 +333,15 @@ export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLog
     const top = origin.top + y + position.y * zoom;
     const anchor = { left, top, right: left + (width || 0) * zoom, bottom: top + (height || 0) * zoom };
     const area = freeCanvasArea(canvas);
-    setPlacement(previous => (sameBox(previous?.anchor, anchor) && sameBox(previous?.area, area) ? previous : { anchor, area }));
-  }, [nodeId, onClose, canvas, transform, position, size]);
-  return placement
-    ? <NodeLogsPopover nodeId={nodeId} title={title} anchor={placement.anchor} area={placement.area} onClose={onClose} />
+    setBox(previous => (sameBox(previous?.anchor, anchor) && sameBox(previous?.area, area) ? previous : { anchor, area }));
+  }, [nodeId, onGone, canvas, transform, position, size]);
+  return box;
+}
+
+/** The log popover beside a node on the canvas; it closes when the node is no longer on this canvas. */
+export function AnchoredNodeLogsPopover({ nodeId, title, onClose }: Omit<NodeLogsPopoverProps, 'anchor' | 'area'>) {
+  const box = useNodeScreenBox(nodeId, onClose);
+  return box
+    ? <NodeLogsPopover nodeId={nodeId} title={title} anchor={box.anchor} area={box.area} onClose={onClose} />
     : null;
 }

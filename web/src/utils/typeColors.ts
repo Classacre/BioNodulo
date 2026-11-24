@@ -60,7 +60,7 @@ export const ALL_TYPE_COLORS: readonly string[] = [...new Set([NEUTRAL_TYPE_COLO
  */
 export const DARK_TEXT_ON_COLOR = '#020617';
 
-export type Rgb = [number, number, number];
+type Rgb = [number, number, number];
 
 // The CSS named colours, as name and #rrggbb digits.
 const NAMED_COLORS = new Map(('aliceblue:f0f8ff antiquewhite:faebd7 aqua:00ffff aquamarine:7fffd4 azure:f0ffff beige:f5f5dc '

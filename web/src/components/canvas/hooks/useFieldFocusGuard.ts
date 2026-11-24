@@ -18,10 +18,14 @@
 //    before the move is drawn, so a field React Flow is about to unmount
 //    (large graphs draw only what is in view) is still there to be stored.
 //  - A field out of sight does not take the keyboard. A press on it or on its
-//    label does not focus or change it (it selects the node, as a press on
-//    the node does); a focus that reaches it in another way leaves it again,
-//    except Tab, which moves the view to bring the field it goes to into
-//    sight. A locked view does not move, so Tab ends the edit there instead.
+//    label does not focus or change it: it selects the node, as a press on
+//    the node does, and moves the view to bring the whole field into sight,
+//    so a second press edits it. A focus that reaches it in another way
+//    leaves it again, except Tab, which moves the view the same way and
+//    keeps the field. A locked view does not move, so there the press only
+//    selects the node and Tab ends the edit. A field larger than the canvas
+//    counts as in sight once its start is, which is as much of it as the
+//    view can bring in.
 import { useEffect, useRef, type RefObject } from 'react';
 import { useReactFlow, useStoreApi } from '@xyflow/react';
 import { LOD_ZOOM } from '../ZoomLod';
@@ -72,6 +76,12 @@ function drawnTransform(host: HTMLElement): Transform | null {
   return transform && transform.every(Number.isFinite) && transform[2] > 0 ? transform as Transform : null;
 }
 
+/** Whether the span [from, from + size] is in sight in [min, max]: wholly, or from its start when it is larger. */
+function spanInSight(from: number, size: number, min: number, max: number): boolean {
+  if (size > max - min) return from >= min - 0.5 && from <= min + REVEAL_MARGIN + 0.5;
+  return from >= min - 0.5 && from + size <= max + 0.5;
+}
+
 /**
  * Whether `field` is wholly in sight with the canvas drawn at `camera` (as it
  * is drawn now when omitted). A field the page has not laid out has nothing
@@ -94,7 +104,7 @@ function inSight(field: HTMLElement, host: HTMLElement, camera?: Transform): boo
   } else if (getComputedStyle(field).visibility !== 'visible') {
     return false;
   }
-  return left >= box.left - 0.5 && top >= box.top - 0.5 && left + width <= box.right + 0.5 && top + height <= box.bottom + 0.5;
+  return spanInSight(left, width, box.left, box.right) && spanInSight(top, height, box.top, box.bottom);
 }
 
 /** How far to move the span [from, to] to bring it inside [min, max] with a margin; its start wins when it does not fit. */
@@ -123,28 +133,56 @@ export function useFieldFocusGuard({ hostRef, locked }: { hostRef: RefObject<HTM
       if (pressed && target.closest(CONTROL) === pressed && sameNode && inSight(pressed, host)) return;
       field.blur();
     };
-    // Neither the focus (mousedown) nor a label's activation (click) reaches a field out of sight.
-    const outOfSight = (target: EventTarget | null) => {
+    // Moves the view by the least that brings the whole of `field` into sight
+    // (its start, when it is larger than the canvas); false when the view
+    // cannot move (locked, or zoomed out so far that fields are hidden).
+    const reveal = (field: HTMLElement): boolean => {
+      const box = sightBox(host);
+      const { x, y, zoom } = rf.getViewport();
+      if (!box || lockedRef.current || zoom < LOD_ZOOM) return false;
+      const rect = field.getBoundingClientRect();
+      const dx = shiftInto(rect.left, rect.right, box.left, box.right);
+      const dy = shiftInto(rect.top, rect.bottom, box.top, box.bottom);
+      void rf.setViewport({ x: x + dx, y: y + dy, zoom });
+      return true;
+    };
+
+    // Neither the focus (mousedown) nor a label's activation (click) reaches a
+    // field out of sight; the press brings it into sight instead. The click
+    // that ends that press is judged by where the field was at the press: by
+    // then the view has moved and the field is in sight.
+    let pressedOut: HTMLElement | null = null;
+    const outOfSight = (target: EventTarget | null): HTMLElement | null => {
       const control = target instanceof Element ? pressedControl(target, host) : null;
-      return control !== null && control.matches('input, select, textarea') && !inSight(control, host);
+      return control !== null && control.matches('input, select, textarea') && !inSight(control, host) ? control : null;
     };
     const onMouseDown = (event: MouseEvent) => {
-      if (outOfSight(event.target)) event.preventDefault();
+      pressedOut = outOfSight(event.target);
+      if (!pressedOut) return;
+      event.preventDefault();
+      reveal(pressedOut);
     };
     // The click still goes on to the node, which it selects. A label's click
     // is cancelled, so it does not pass to its field; so is a colour swatch's,
     // which would open its chooser. A check box is turned over by the browser
-    // before the click is dispatched, and React commits it from the click: it
-    // is turned back here, before React looks, so there is no change to
-    // commit. Cancelling the click instead would turn it over once more after
-    // the dispatch in some engines (jsdom) and not in others.
-    const onClick = (event: MouseEvent) => {
+    // before a click from the pointer or the keyboard is dispatched, and React
+    // commits it from the click: it is turned back here, before React looks,
+    // so there is no change to commit. Cancelling the click instead would turn
+    // it over once more after the dispatch in some engines (jsdom) and not in
+    // others. A click event made by a script turns nothing over, so nothing is
+    // turned back.
+    const onClick = (event: Event) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (!target || !outOfSight(target)) return;
+      const pressed = target ? pressedControl(target, host) : null;
+      const held = pressed !== null && pressed === pressedOut;
+      pressedOut = null;
+      if (!target || (!held && !outOfSight(target))) return;
       const control = target.closest(CONTROL);
       if (!control && target.closest('label')) event.preventDefault();
       else if (control instanceof HTMLInputElement && control.type === 'color') event.preventDefault();
-      else if (control instanceof HTMLInputElement && control.type === 'checkbox') control.checked = !control.checked;
+      else if (event instanceof MouseEvent && control instanceof HTMLInputElement && control.type === 'checkbox') {
+        control.checked = !control.checked;
+      }
     };
 
     // Tab (moveFieldFocus, or the page's own order) moves the focus while its
@@ -156,16 +194,6 @@ export function useFieldFocusGuard({ hostRef, locked }: { hostRef: RefObject<HTM
       tabbing = true;
       window.clearTimeout(tabTimer);
       tabTimer = window.setTimeout(() => { tabbing = false; }, 0);
-    };
-    const reveal = (field: HTMLElement): boolean => {
-      const box = sightBox(host);
-      const { x, y, zoom } = rf.getViewport();
-      if (!box || lockedRef.current || zoom < LOD_ZOOM) return false;
-      const rect = field.getBoundingClientRect();
-      const dx = shiftInto(rect.left, rect.right, box.left, box.right);
-      const dy = shiftInto(rect.top, rect.bottom, box.top, box.bottom);
-      void rf.setViewport({ x: x + dx, y: y + dy, zoom });
-      return true;
     };
     const onFocusIn = (event: FocusEvent) => {
       const field = bodyControl(event.target as Element | null, host);

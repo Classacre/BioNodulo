@@ -15,7 +15,9 @@ import { toast } from '../../../state/notifications';
 import { readCachedViewport } from '../../../state/subgraphNav';
 import type { WorkflowNode } from '../../../types';
 import type { CanvasArea, FramePlacement, NodeBox } from '../canvasModel';
-import { DEFAULT_VIEWPORT, FIT_ALL, FIT_NODE, fitPadding, fitPaddingPx, shouldFitOnOpen, type Box, type FrameCover } from '../../../utils/cameraPolicy';
+import {
+  DEFAULT_VIEWPORT, FIT_ALL, FIT_NODE, fitPadding, fitPaddingPx, revealCamera, shouldFitOnOpen, type Box, type FrameCover,
+} from '../../../utils/cameraPolicy';
 import { builtFrom } from './useRfGraph';
 import type { SubgraphView } from './useSubgraphView';
 
@@ -211,6 +213,20 @@ export function useCanvasCamera({
     if (event) frameRequestRef.current = null;
   }, []);
 
+  // Brings something just placed into sight with the least move (see
+  // revealCamera); a locked view stays and says so when it is out of sight.
+  const revealBox = useCallback((box: Box) => {
+    const { minZoom } = store.getState();
+    const target = revealCamera(coverage(), rf.getViewport(), box, minZoom);
+    if (!target) return;
+    if (lockedRef.current) {
+      sayLocked();
+      return;
+    }
+    frameRequestRef.current = null;
+    void rf.setViewport(target, { duration: FIT_ALL.duration });
+  }, [rf, store, coverage]);
+
   // The canvas changes size when a panel docks beside it, the console opens
   // or the window is resized. The view keeps its centre, so the part of the
   // graph the user was looking at stays in the middle of what is left. Where
@@ -328,6 +344,6 @@ export function useCanvasCamera({
 
   return {
     fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect,
-    dropFrameOnUserMove, frameAspect,
+    dropFrameOnUserMove, frameAspect, revealBox,
   };
 }

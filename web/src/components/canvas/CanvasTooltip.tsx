@@ -1,6 +1,7 @@
 // One tooltip for the whole canvas. When the pointer rests for half a second
 // on a port, a node's title or a parameter, it says what that is: a port's
-// name, its type in the type's colour and its description; a node's tool, what
+// label as the node shows it (whole, where the node cuts it), its type in
+// words on the type's colour, and its description; a node's tool, what
 // it does and what it needs; a parameter's label, its raw name, description,
 // default and range, and where a link sets it from. It listens to one
 // pointermove on the canvas host and keeps one timer, and finds what is under
@@ -18,6 +19,7 @@ import { paramLabel } from '../../utils/paramLabels';
 import { textColorOn, typeColor } from '../../utils/typeColors';
 import { TooltipBubble } from '../ui/Tooltip';
 import type { GraphNode } from './canvasModel';
+import { portLabel } from './portLabels';
 
 /** How long the pointer rests before the tooltip shows. */
 export const TOOLTIP_IDLE_MS = 500;
@@ -47,9 +49,23 @@ function shown(value: unknown): string | undefined {
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
-function TypeBadge({ type }: { type: string }) {
+/** A data type as people say it: the plain ones in words, a format by its name ("FASTQ list"). */
+export function typeInWords(type: string, t: TFunction): string {
+  switch (type.toUpperCase()) {
+    case '': case '*': case 'ANY': return t('canvas.tooltip.anyType');
+    case 'STRING': return t('canvas.tooltip.typeText');
+    case 'INT': return t('canvas.tooltip.typeWholeNumber');
+    case 'FLOAT': return t('canvas.tooltip.typeNumber');
+    case 'BOOLEAN': return t('canvas.tooltip.typeYesNo');
+    case 'FILE': return t('canvas.tooltip.typeFile');
+    case 'DIRECTORY': return t('canvas.tooltip.typeFolder');
+    default: return paramLabel(type);
+  }
+}
+
+function TypeBadge({ type, t }: { type: string; t: TFunction }) {
   const background = typeColor(type);
-  return <span className="canvas-tip-type" style={{ background, color: textColorOn(background) }}>{type || 'ANY'}</span>;
+  return <span className="canvas-tip-type" style={{ background, color: textColorOn(background) }}>{typeInWords(type, t)}</span>;
 }
 
 function nodeTitle(node: RFNode | undefined, fallback: string): string {
@@ -71,11 +87,13 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
   if (port !== undefined) {
     const separator = port.indexOf(':');
     const name = port.slice(separator + 1);
-    const spec = port.startsWith('in:') ? specOf(g?.meta, name) : undefined;
+    const input = port.startsWith('in:');
+    const spec = input ? specOf(g?.meta, name) : undefined;
     const description = firstLine(spec?.description || spec?.tooltip);
+    const label = g ? portLabel(g, name, input ? 'in' : 'out') : name;
     return (
       <div className="canvas-tip">
-        <div className="canvas-tip-head"><span>{name}</span><TypeBadge type={handle?.dataset.type ?? ''} /></div>
+        <div className="canvas-tip-head"><span>{label}</span><TypeBadge type={handle?.dataset.type ?? ''} t={t} /></div>
         {description && <div className="canvas-tip-line">{description}</div>}
       </div>
     );

@@ -1332,11 +1332,18 @@ body.is-dragging-panel {
 .bio-node-title { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bio-node-flag { display: inline-flex; align-items: center; flex: none; }
 
-.bio-node-io { display: flex; justify-content: space-between; padding-top: 2px; gap: 8px; }
-/* min-width:0 lets the flex columns shrink inside the fixed-width node so long
-   port names wrap instead of forcing the row past the node boundary. */
+/* Inputs and outputs share their rows: two tracks from nothing up to their
+   widest label, so each keeps what it needs before either is cut (portLabels). */
+.bio-node-io {
+  display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content);
+  justify-content: space-between; padding-top: 2px; column-gap: 8px;
+}
+/* min-width:0 lets a column be narrower than its widest label, which then ends
+   in an ellipsis instead of pushing the row past the node boundary. */
 .bio-node-inputs, .bio-node-outputs { display: flex; flex-direction: column; min-width: 0; }
-.bio-node-outputs { text-align: right; margin-left: auto; }
+/* Outputs always take the right track, also when they are the only column (the
+   Subgraph inputs panel), so their dots sit at the node's right edge. */
+.bio-node-outputs { text-align: right; grid-column: 2; }
 /* A port row keeps a 14 px gutter at the node's edge for its dot, so the dot
    never sits on the first letter of the label. */
 .bio-node-port { display: flex; align-items: center; position: relative; min-width: 0; }
@@ -1389,6 +1396,14 @@ body.is-dragging-panel {
   min-width: 64px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* The label of a row that is not drawn (under "N more" or Advanced) holds its
+   place in the label column with no height, so opening a layer moves no
+   column. */
+.bio-widget-sizer {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; padding-left: 14px;
+  height: 0; overflow: hidden; visibility: hidden;
+}
+.bio-widget-sizer-label { min-width: 64px; white-space: nowrap; font-size: var(--bio-node-font-size, 12px); }
 .bio-widget input[type="text"],
 .bio-widget textarea,
 .bio-widget select {
@@ -1580,11 +1595,12 @@ body.is-dragging-panel {
   .collab-comment-pin.unread { animation: none; }
 }
 
-/* Comment thread popover (flow coords). */
+/* Drawn on the screen beside its node; NodeComments sets its place, width and
+   greatest height, and the thread scrolls inside it. */
 .collab-comment-popover {
-  position: absolute;
-  top: 0; left: 0;
-  width: 260px;
+  position: fixed;
+  box-sizing: border-box;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1592,7 +1608,6 @@ body.is-dragging-panel {
   z-index: 8;
   display: flex; flex-direction: column;
   font-size: 12px; color: var(--text);
-  /* .react-flow__viewport is pointer-events:none — opt this interactive layer in. */
   pointer-events: all;
 }
 .collab-comment-popover-head {
@@ -1603,7 +1618,7 @@ body.is-dragging-panel {
 .collab-comment-head-actions { display: inline-flex; align-items: center; gap: 6px; }
 .collab-comment-head-actions button { font-size: 11px; font-weight: 500; padding: 1px 4px; border-radius: 4px; }
 .collab-comment-head-actions button:hover { background: var(--surface-2, var(--border)); color: var(--text); }
-.collab-comment-thread { max-height: 240px; overflow-y: auto; padding: 6px 10px; display: flex; flex-direction: column; gap: 8px; }
+.collab-comment-thread { flex: 1 1 auto; min-height: 0; max-height: 240px; overflow-y: auto; padding: 6px 10px; display: flex; flex-direction: column; gap: 8px; }
 .collab-comment-empty { color: var(--muted); margin: 4px 0; }
 .collab-comment.resolved { opacity: 0.55; }
 .collab-comment-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
