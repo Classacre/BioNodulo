@@ -531,6 +531,8 @@ BAD_IDS = [
     # The folder's path ends up in shell, R or Python text a node writes itself.
     "a$(touch MARKER)", "a`touch MARKER`", "a;b", "a&b", "it's", "x'+__import__('os').system('id')+'", "a{b}",
     "a%b", "~home", "e\u0301",
+    # Within 128 characters, but past what a file system takes in one name.
+    "\U0001D400" * 128, "\u6f22" * 90,
 ]
 
 
@@ -546,7 +548,7 @@ def test_a_node_id_that_is_not_a_plain_name_is_named_as_such(node_id: str) -> No
 @pytest.mark.parametrize(
     "node_id",
     ["fastqc_1a2b3c4d", "Extract genomic DNA 1_1a2b3c4d", "input_file_1732400000000_3", "subgraph_1732400000000_k3j9a",
-     "node-1", "1", "a.b", "a..b", "ünïcode_ok", "x" * 128, "Add_a_column1_00ff00ff"],
+     "node-1", "1", "a.b", "a..b", "ünïcode_ok", "x" * 128, "\u6f22" * 42, "Add_a_column1_00ff00ff"],
 )
 def test_plain_names_pass(node_id: str) -> None:
     assert plain_name_problem(node_id) is None

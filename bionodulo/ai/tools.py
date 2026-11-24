@@ -1756,11 +1756,11 @@ def _declared_inputs(registry: Any, node_type: str) -> dict[str, Any] | None:
 #: names. Every such step counts, whatever its values. Many tools start code
 #: from their working folder by a name in their own code, not in an input: the
 #: AMAS nodes run ./check_interleaved.py, the Circos helpers run
-#: scatter-from-wiggle.py and the like, `python -m` imports from that folder,
-#: Rscript reads its .Rprofile there. Write File can put a script under such a
-#: name into a later step's folder (the path is not confined to the run, so it
-#: can also reach the app's own modules or a startup folder). No reading of the
-#: tools' inputs can see this, so the writing side is what counts.
+#: scatter-from-wiggle.py and the like, `python -m` imports from that folder.
+#: Write File can put a script under such a name into a later step's folder
+#: (the path is not confined to the run, so it can also reach the app's own
+#: modules or a startup folder). No reading of the tools' inputs can see this,
+#: so the writing side is what counts.
 _WRITES_ANY_FILE = frozenset({"write_file"})
 #: Names a node's run takes as run plumbing, not as an input: `output_dir` is
 #: the folder the tool runs in and writes to (CommandNode.run and the CWL

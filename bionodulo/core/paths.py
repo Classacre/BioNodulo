@@ -28,7 +28,9 @@ _SAFE_SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 # node writes into shell, R or Python text of its own, often unquoted: so a
 # plain name holds letters, digits, spaces, "_", "-" and "." only, never a
 # separator, a colon, a quote or a character a shell or a script reads as
-# syntax.
+# syntax. The length bound counts UTF-8 bytes: file systems limit a name in
+# bytes (ext4: 255) or UTF-16 units (NTFS: 255), and 128 UTF-8 bytes stay
+# within both, whatever the characters.
 PLAIN_NAME_MAX_LENGTH = 128
 _PLAIN_NAME_PUNCTUATION = frozenset(" _-.")
 _CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
@@ -102,7 +104,7 @@ def safe_segment(name: str) -> str:
 def plain_name_problem(name: str) -> str | None:
     """Why *name* cannot be the name of one folder, or None when it can.
 
-    A plain name is 1 to 128 characters long and holds letters, digits,
+    A plain name is 1 to 128 bytes long in UTF-8 and holds letters, digits,
     spaces, ``_``, ``-`` and ``.`` only (so no path separator, colon, quote,
     shell or script syntax, or control character); it is not "." or "..",
     does not start or end with a space or a dot, and is no Windows device
@@ -110,8 +112,8 @@ def plain_name_problem(name: str) -> str | None:
     """
     if not name:
         return "it is empty"
-    if len(name) > PLAIN_NAME_MAX_LENGTH:
-        return f"it is longer than {PLAIN_NAME_MAX_LENGTH} characters"
+    if len(name.encode("utf-8", "surrogatepass")) > PLAIN_NAME_MAX_LENGTH:
+        return f"it is longer than {PLAIN_NAME_MAX_LENGTH} bytes"
     if name in (".", ".."):
         return "it names the current or the parent folder"
     for character in name:
