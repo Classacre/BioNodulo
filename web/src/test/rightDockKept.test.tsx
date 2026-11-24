@@ -286,7 +286,7 @@ describe('an assistant that something else replaced', () => {
 describe('the AI button', () => {
   it('says a reply is on its way, then that it arrived, until the assistant is shown', async () => {
     const { default: TopBar } = await import('../components/layout/TopBar');
-    render(<><TopBar validationValid validationErrors={[]} /><Shell /></>);
+    render(<><TopBar /><Shell /></>);
     const button = () => document.querySelector<HTMLElement>('.topbar .btn-ai')!;
     const mark = () => button().querySelector('.btn-ai-mark');
     expect(button()).toHaveAccessibleName('AI Assistant (Ctrl+Shift+A)');

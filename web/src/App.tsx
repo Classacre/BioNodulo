@@ -2,7 +2,7 @@ import { runDoiFlow, type DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
 import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
-import { getDefaultStore, useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import EditorShell from './components/layout/EditorShell';
 import ErrorBoundary from './components/layout/ErrorBoundary';
@@ -57,6 +57,8 @@ import {
 } from './features/runs/runActions';
 import { showRunLog } from './features/runs/runDetail';
 import { submitWorkflowRun, type RunSubmissionHost } from './features/runs/runSubmission';
+import { issueCountAtom, missingToolNodeIdsAtom, useIssueSources } from './features/issues/issuesStore';
+import { locateNode } from './features/issues/locateNode';
 import { useRunQueueBootstrap } from './features/runs/useRunQueueBootstrap';
 import { useCloudCredits } from './features/cloudRuns/useCloudCredits';
 import { useCloudRunMonitor } from './features/cloudRuns/useCloudRunMonitor';
@@ -137,10 +139,6 @@ function workflowNameSignature(workflows: Workflow[]): string {
   return JSON.stringify(workflows.map(workflow => [workflow.id ?? '', workflow.name || 'Untitled']));
 }
 
-function nodeTypeSignature(nodes: WorkflowNode[]): string {
-  return JSON.stringify(nodes.map(node => [node.id, node.type]));
-}
-
 function emptySharedWorkflow(id: string, name: string): Workflow {
   return {
     id,
@@ -184,7 +182,7 @@ export default function App() {
   const { t } = useTranslation();
   const settingsReady = useSettingsReady();
   const {
-    workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, validation, resolveReport,
+    workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, resolveReport,
     setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
     openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow, setSharedWorkflow,
     cloudSaveStates,
@@ -1042,8 +1040,8 @@ export default function App() {
     setFollowingUserId(presence?.session_id ?? sessionId);
   }, [activeIndex, activeWorkflowId, addWorkflow, appCollabCopy, collabActiveUsers, fetchCollabSnapshot, livePresenceUsers, setActiveIndex, setWorkflow, workflows]);
 
-  // Host prerequisite status
-  const [hostStatus, setHostStatus] = useAtom(hostStatusAtom);
+  // Host prerequisite status: listed in Issues, never announced at start.
+  const setHostStatus = useSetAtom(hostStatusAtom);
 
   useEffect(() => {
     if (!hostFeaturesEnabled) return; // no host prerequisites in the cloud editor
@@ -1133,7 +1131,6 @@ export default function App() {
   const nodeNamesKey = useMemo(() => nodeNamingKey(workflows), [workflows]);
   const nodeNames = useMemo(() => nodeNamingsOf(nodeNamesKey), [nodeNamesKey]);
 
-  const [promptBeforeInstall] = useSetting('bionodulo.dependencies.promptBeforeInstall');
   const [snapToGrid] = useSetting('bionodulo.snapToGrid');
   const [showMinimap] = useSetting('bionodulo.showMinimap');
 
@@ -1305,7 +1302,6 @@ export default function App() {
   };
   const runHost: RunSubmissionHost = {
     editorMode, objectInfo, validate, resolve, submit: submitRun, cloudRuns,
-    showNode: nodeId => canvasRef.current?.focusNode(nodeId),
     runOnCloud: editorMode ? undefined : () => { void handleRunOnCloud(); },
   };
   const runMode = editorMode ? 'cloud' : 'local';
@@ -1595,6 +1591,7 @@ export default function App() {
       submittingRun: submitting,
       readOnlyViewer: collabViewerReadOnly,
       activeWorkflowId: activeWorkflow.id ?? null,
+      hasIssues,
       get hasSelection() { return (canvasRef.current?.getSelectedNodeIds().length ?? 0) > 0; },
       get canvas() { return canvasRef.current; },
       services: commandServices,
@@ -1697,19 +1694,14 @@ export default function App() {
     name: wf.name || t('common.untitled'),
     dirty: dirtyIds.has(wf.id),
   })), [workflowNamesKey, t, dirtyIds]);
-  const activeNodeTypeKey = useMemo(() => nodeTypeSignature(activeWorkflow.nodes), [activeWorkflow.nodes]);
-  const missingTypesKey = useMemo(() => {
-    const missingTypes = new Set<string>();
-    for (const item of resolveReport?.missing_nodes ?? []) missingTypes.add(item.node_type);
-    for (const item of resolveReport?.missing_executables ?? []) item.node_types.forEach(type => missingTypes.add(type));
-    for (const item of resolveReport?.missing_packages ?? []) item.node_types.forEach(type => missingTypes.add(type));
-    for (const item of resolveReport?.missing_r_packages ?? []) item.node_types.forEach(type => missingTypes.add(type));
-    return JSON.stringify([...missingTypes].sort());
-  }, [resolveReport]);
-  const missingDependencyNodeIds = useMemo(() => {
-    const missingTypes = new Set<string>(JSON.parse(missingTypesKey) as string[]);
-    return new Set(activeWorkflow.nodes.filter(node => missingTypes.has(node.type)).map(node => node.id));
-  }, [activeNodeTypeKey, missingTypesKey]);
+  // What would stop a run of the open tab, or stopped its last one: the Issues
+  // panel, the marks on the canvas and the run gate read it.
+  useIssueSources({
+    workflow: activeWorkflow, objectInfo, resolveReport, resolve,
+    localHost: hostFeaturesEnabled, hostChecks: hostFeaturesEnabled && !cloudMode,
+  });
+  const missingDependencyNodeIds = useAtomValue(missingToolNodeIdsAtom);
+  const hasIssues = useAtomValue(issueCountAtom) > 0;
   // The canvas paints the node statuses of one run (canvasRunAtom); which one
   // depends on the open workflow and the graphs this session's cloud runs were
   // submitted from.
@@ -1725,7 +1717,7 @@ export default function App() {
         const type = node?.type ?? nodeType;
         return node?.ui?.title || (type ? objectInfo[type]?.display_name : undefined) || type;
       },
-      showNode: nodeId => canvasRef.current?.focusNode(nodeId),
+      showNode: nodeId => { void locateNode({ nodeId }); },
       showResults: runId => {
         const run = getRuns().find(candidate => candidate.run_id === runId);
         const onCanvas = new Set(activeWorkflowRef.current.nodes.map(node => node.id));
@@ -1810,8 +1802,6 @@ export default function App() {
         </>
       )}
       topBar={{
-        validationValid: validation.valid,
-        validationErrors: validation.errors,
         queueMode,
         onQueueModeChange: setQueueMode,
         dryRunPreview,
@@ -1872,20 +1862,6 @@ export default function App() {
         objectInfo,
         outputFolders: !editorMode,
       }}
-      banners={{
-        hostStatus: !cloudMode && !editorMode && hostStatus && !hostStatus.ready ? hostStatus : null,
-        resolveReport: !editorMode || promptBeforeInstall ? resolveReport : null,
-        workflow: activeWorkflow,
-        onRecheckHost: async () => {
-          try {
-            const raw = await apiGet<unknown>('/api/host_status?refresh=true');
-            const result = safeValidateHostStatus(raw);
-            if (result.ok) setHostStatus(result.value as HostStatus);
-            else logError('host_status.recheck.validate', result.error);
-          } catch { /* offline */ }
-        },
-        onResolve: () => { resolve(activeWorkflow); },
-      }}
       onCanvasDragOver={(e) => {
         const types = e.dataTransfer.types;
         if (
@@ -1945,7 +1921,7 @@ export default function App() {
         activeWorkflowRef,
         updateWorkflow: next => updateWorkflow(activeIndex, next),
         bridgeRef,
-        focusNode: nodeId => canvasRef.current?.focusNode(nodeId),
+        focusNode: nodeId => { void locateNode({ nodeId }); },
         currentUser,
         collabEnabled,
         collabInviteToken: activeInviteToken,
@@ -1965,7 +1941,7 @@ export default function App() {
         applyWorkflow: handleApplyWorkflow,
         markExported: markSaved,
         submitBatch: handleBatchSheetSubmit,
-        focusNode: nodeId => canvasRef.current?.focusNode(nodeId),
+        focusNode: nodeId => { void locateNode({ nodeId }); },
         openRecent: openRecentFromGettingStarted,
         openCloudWorkflow: id => { void openCloudWorkflow(id); },
         newCloudWorkflow: () => { void newCloudWorkflow(); },

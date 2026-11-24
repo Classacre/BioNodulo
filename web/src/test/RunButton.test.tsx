@@ -290,7 +290,7 @@ describe('RunButton', () => {
   it('shows a warning mark and the count when something would stop the run', () => {
     render(<RunButton menuItems={[]} menuTitle="Run options" blockedCount={2} />);
     expect(main().querySelector('.run-blocked-mark')).toHaveTextContent('2');
-    expect(main()).toHaveAccessibleName('Run workflow. 2 issues may stop this run (Ctrl+Enter)');
+    expect(main()).toHaveAccessibleName('Run workflow. 2 issues block this run (Ctrl+Enter)');
     expect(main()).toBeEnabled();
     // While a run goes the button is Stop, whatever the next run would meet.
     act(() => setRuns([activeRun()]));

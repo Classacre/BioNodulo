@@ -1,8 +1,8 @@
 // One camera policy for the editor canvas. The camera moves only when the user
 // asks for it (fit, focus, zoom) or when a whole workflow is opened; adding a
 // node never moves it, and an automatic fit never magnifies past 100 %. A fit
-// keeps the nodes clear of what lies over the canvas: banners, the status
-// island, the zoom buttons and the minimap.
+// keeps the nodes clear of what lies over the canvas: the status island, the
+// zoom buttons and the minimap.
 
 import { getViewportForBounds } from '@xyflow/react';
 

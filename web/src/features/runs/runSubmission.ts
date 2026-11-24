@@ -1,8 +1,9 @@
 // Starting runs. Every way of starting one from the editor (Run, Run selected,
 // a sample sheet, and the desktop's Run on Cloud) is one call of
-// submitWorkflowRun: check the workflow, ask for its parameters, check what
-// this computer needs, stage the inputs of a cloud run, submit, and register
-// what was queued as this person's run. A run started on this person's behalf
+// submitWorkflowRun: pass the run gate (an input nothing fills stops it), let
+// the engine check the workflow, ask for its parameters, settle what this
+// computer lacks, stage the inputs of a cloud run, submit, and register what
+// was queued as this person's run. A run started on this person's behalf
 // outside that path is made theirs with claimRun: a cloud submission whose
 // answer was lost, and through claimEngineRun, which also lists it under its
 // workflow, a run this computer's engine queued for the assistant or a due
@@ -41,6 +42,7 @@ import { redactSecrets } from '../../utils/redaction';
 import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
+import { confirmMissingTools, passesIssueGate } from '../issues/useRunGate';
 import { showConsole } from '../layout/layoutActions';
 import { dryRunSummary, runFeedback, type DryRunSummary } from '../runFeedback/runFeedback';
 import { workflowParamsHashes } from '../runFeedback/runResults';
@@ -83,8 +85,6 @@ export interface RunSubmissionHost {
   /** Sends one run to this computer's engine, or through the tab's cloud save queue to the cloud runner. */
   submit: (workflow: Workflow, options: RunOptions) => Promise<RunRecord>;
   cloudRuns: Pick<CloudRunMonitor, 'poll' | 'rememberSource' | 'reconcileSubmission'>;
-  /** Select a node of the open workflow and bring it into view. */
-  showNode: (nodeId: string) => void;
   /** The desktop's Run on Cloud, offered once to a Windows user whose run goes to this computer. */
   runOnCloud?: () => void;
 }
@@ -220,22 +220,18 @@ export async function runsStartedBy(press: () => Promise<unknown>): Promise<stri
   return started;
 }
 
-/** False, with a message that can show the node it names, when the workflow cannot run. */
-export async function validateOrToast(workflow: Workflow, host: Pick<RunSubmissionHost, 'validate' | 'showNode'>): Promise<boolean> {
+/**
+ * False, with the engine's first reason, when the engine finds the workflow
+ * cannot run. What the editor can find itself (an input nothing fills) the
+ * run gate has already stopped, with the node it concerns.
+ */
+async function validateOrToast(workflow: Workflow, host: Pick<RunSubmissionHost, 'validate'>): Promise<boolean> {
   const validation = await host.validate(workflow);
   if (!validation || validation.valid !== false || !Array.isArray(validation.errors) || validation.errors.length === 0) {
     return true;
   }
-  // The errors are free text: the first word of the first error that is a
-  // node id of this workflow is the node to show.
-  const firstError = String(validation.errors[0]);
-  const nodeIds = new Set(workflow.nodes.map(node => node.id));
-  const target = (firstError.match(/[A-Za-z0-9_-]+/g) ?? []).find(token => nodeIds.has(token));
   toast.error(i18n.t('console.actions.validationFailed', { count: validation.errors.length }), {
-    message: firstError,
-    actions: target
-      ? [{ label: i18n.t('console.actions.jumpToNode'), onClick: () => host.showNode(target), dismiss: true }]
-      : undefined,
+    message: String(validation.errors[0]),
   });
   return false;
 }
@@ -250,20 +246,6 @@ function promptParameters(workflow: Workflow): Promise<Record<string, unknown> |
     confirmLabel: i18n.t('parameters.runPromptConfirm'),
     cancelLabel: i18n.t('parameters.runPromptCancel'),
   });
-}
-
-/**
- * A local run waits for nothing to be installed: with tools missing it stops
- * here and says so, and the person installs them from the banner.
- */
-async function resolveDependencies(workflow: Workflow, host: Pick<RunSubmissionHost, 'resolve'>): Promise<boolean> {
-  const report = await host.resolve(workflow);
-  if (report && (report.execution_ready ?? report.env_ready)) return true;
-  toast.error(i18n.t('resolveReport.bannerTitle'), {
-    message: report ? report.summary || i18n.t('resolveReport.bannerBody') : i18n.t('resolveReport.checkFailed'),
-  });
-  showConsole();
-  return false;
 }
 
 /**
@@ -507,16 +489,18 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   // Set once a run exists on the server: what fails after that did not fail the run.
   let submitted = false;
   try {
-    // Run on Cloud and a sample sheet refresh the validation indicator; Run
-    // and Run selected stop at a workflow that cannot run.
-    if (kind === 'runOnCloud' || kind === 'sampleSheet') await host.validate(workflow);
-    else if (!await validateOrToast(workflow, host)) return;
+    if (!passesIssueGate(request, host.objectInfo)) return;
+    // Run and Run selected stop here at a workflow the engine says cannot
+    // run; the runs of a sample sheet and Run on Cloud are checked where they
+    // are submitted.
+    if ((kind === 'run' || kind === 'selection') && !await validateOrToast(workflow, host)) return;
     if (press.halted) return;
     const parameters = request.samples ? {} : await promptParameters(workflow);
     if (parameters === null || press.halted) return;
     // The hosted editor's backend never runs workflows: the cloud runner
-    // checks and prepares the environment when the run is submitted.
-    if (kind === 'run' && request.mode === 'local' && !await resolveDependencies(workflow, host)) return;
+    // checks and prepares the environment when the run is submitted. A dry
+    // run installs nothing.
+    if (kind === 'run' && request.mode === 'local' && !request.dryRun && !await confirmMissingTools(workflow, host)) return;
     if (press.halted) return;
     const inputs = (kind === 'run' || kind === 'runOnCloud') && request.mode === 'cloud' && !request.dryRun
       ? await stageCloudRunInputs(workflow, parameters, host)

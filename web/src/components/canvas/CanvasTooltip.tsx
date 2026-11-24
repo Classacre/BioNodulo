@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { useReactFlow, type Edge as RFEdge, type Node as RFNode } from '@xyflow/react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { missingToolsOf } from '../../features/issues/issuesStore';
 import { getSetting } from '../../settings/store';
 import type { InputSpec, NodeMetadata } from '../../types';
 import { paramLabel } from '../../utils/paramLabels';
@@ -68,6 +69,16 @@ function TypeBadge({ type, t }: { type: string; t: TFunction }) {
   return <span className="canvas-tip-type" style={{ background, color: textColorOn(background) }}>{typeInWords(type, t)}</span>;
 }
 
+/** Why the node has the outline of missing tools, naming the tools when the dependency report does. */
+function MissingTools({ nodeId, t }: { nodeId: string; t: TFunction }) {
+  const tools = missingToolsOf(nodeId);
+  return (
+    <div className="canvas-tip-warning">
+      {tools.length > 0 ? t('canvas.tooltip.notInstalledTools', { tools: tools.join(', ') }) : t('canvas.tooltip.notInstalled')}
+    </div>
+  );
+}
+
 function nodeTitle(node: RFNode | undefined, fallback: string): string {
   return (node?.data as { g?: GraphNode } | undefined)?.g?.title ?? fallback;
 }
@@ -110,7 +121,7 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
         {meta?.display_name && meta.display_name !== g.title && <div className="canvas-tip-meta">{meta.display_name}</div>}
         {description && <div className="canvas-tip-line">{description}</div>}
         {tools.length > 0 && <div className="canvas-tip-meta">{t('canvas.tooltip.needs', { tools: tools.join(', ') })}</div>}
-        {data?.missingDependency && <div className="canvas-tip-warning">{t('canvas.tooltip.notInstalled')}</div>}
+        {data?.missingDependency && <MissingTools nodeId={g.id} t={t} />}
       </div>
     );
   }

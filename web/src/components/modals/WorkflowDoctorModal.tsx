@@ -9,6 +9,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../ui/Dialog';
+import { checkGraph } from '../../features/issues/graphChecks';
 import type { Workflow, ObjectInfo } from '../../types';
 
 interface WorkflowDoctorModalProps {
@@ -65,7 +66,6 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
   }
 
   // Per-node checks.
-  const incomingByNode = new Map<string, Set<string>>();
   const outgoingByNode = new Map<string, number>();
   for (const edge of edges) {
     if (!nodeIds.has(edge.from.node)) {
@@ -88,19 +88,32 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
         nodeId: nodeIds.has(edge.from.node) ? edge.from.node : undefined,
       });
     }
-    let set = incomingByNode.get(edge.to.node);
-    if (!set) { set = new Set(); incomingByNode.set(edge.to.node, set); }
-    set.add(edge.to.input);
     outgoingByNode.set(edge.from.node, (outgoingByNode.get(edge.from.node) || 0) + 1);
   }
 
   const isVisualOnly = (nodeType: string): boolean => {
-    if (nodeType === 'note' || nodeType === 'reroute') return true;
+    if (nodeType === 'note' || nodeType === 'reroute' || nodeType === 'group') return true;
     return Boolean(objectInfo[nodeType]?.visual_only);
   };
 
+  // A required input is unset by the one rule the node body, the Issues panel
+  // and the run gate use (a value or a default fills it); a node inside a
+  // subgraph is shown through the subgraph node that holds it.
+  for (const issue of checkGraph(workflow, objectInfo)) {
+    if (!issue.nodeId || !issue.input) continue;
+    findings.push({
+      id: `missing-${[...issue.path ?? [], issue.nodeId].join('/')}-${issue.input}`,
+      severity: 'error',
+      titleKey: 'missingRequiredTitle',
+      titleValues: { node: issue.title, input: String(issue.message.values?.input ?? issue.input) },
+      detailKey: 'missingRequiredDetail',
+      nodeId: issue.path?.[0] ?? issue.nodeId,
+    });
+  }
+
   for (const node of nodes) {
-    if (isVisualOnly(node.type)) continue;
+    // A subgraph node is its inner workflow, whose inputs are checked above.
+    if (isVisualOnly(node.type) || node.type === 'subgraph') continue;
     const meta = objectInfo[node.type];
     if (!meta) {
       findings.push({
@@ -111,22 +124,6 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
         detailKey: 'unknownNodeTypeDetail',
         nodeId: node.id,
       });
-    }
-    const required = meta?.input_types?.required || {};
-    const connected = incomingByNode.get(node.id) || new Set();
-    for (const key of Object.keys(required)) {
-      const value = node.params?.[key];
-      const hasValue = value !== undefined && value !== null && value !== '';
-      if (!connected.has(key) && !hasValue) {
-        findings.push({
-          id: `missing-${node.id}-${key}`,
-          severity: 'error',
-          titleKey: 'missingRequiredTitle',
-          titleValues: { node: node.ui?.title || node.type, input: key },
-          detailKey: 'missingRequiredDetail',
-          nodeId: node.id,
-        });
-      }
     }
     // Orphaned output node: no outgoing edges from a non-terminal node type
     // is usually a sign the user forgot to connect downstream. We skip the
@@ -146,8 +143,8 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
     // Missing external tool that the node declares as required.
     const requires = meta?.requires_external_tools || [];
     if (requires.length > 0 && !meta?.experimental) {
-      // We can't probe the host here — that's the HostPrerequisitesBanner's
-      // job — but we surface the dependency so users see what they'll need.
+      // Whether this computer has the tool is the Issues panel's to say; this
+      // names what the node will need.
       findings.push({
         id: `tools-${node.id}`,
         severity: 'info',

@@ -8,6 +8,7 @@ import AppMenu from './AppMenu';
 import RunButton from './RunButton';
 import { CommandButton } from '../../commands/CommandButton';
 import { useCommand } from '../../commands/useCommand';
+import { blockerCountAtom } from '../../features/issues/issuesStore';
 import { openPanel } from '../../features/layout/layoutActions';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
@@ -21,8 +22,6 @@ function withShortcut(label: string, binding?: string | null): string {
 }
 
 export interface TopBarProps {
-  validationValid: boolean;
-  validationErrors: string[];
   queueMode?: QueueMode;
   onQueueModeChange?: (mode: QueueMode) => void;
   dryRunPreview?: boolean;
@@ -31,7 +30,7 @@ export interface TopBarProps {
   onResumeCheckpointClear?: () => void;
   onHostFullscreen?: () => void;
   /**
-   * When defined, rendered to the right of the validation badge — usually the
+   * When defined, rendered before the run controls — usually the
    * `<CollabBadge />`. When collab is disabled in settings the caller should
    * pass `null` so nothing is rendered (instead of a hollow placeholder).
    */
@@ -170,7 +169,6 @@ function AIButton() {
 }
 
 export default function TopBar({
-  validationValid, validationErrors,
   queueMode = 'manual', onQueueModeChange,
   dryRunPreview = false, onDryRunPreviewChange,
   resumeCheckpointLabel = null, onResumeCheckpointClear,
@@ -186,6 +184,8 @@ export default function TopBar({
   // being submitted, never for a view-only guest.
   const canRun = useCommand('workflow.run').enabled;
   const exportCommand = useCommand('workflow.export');
+  // What would stop a run is listed in Issues; the Run button carries its count.
+  const blockedCount = useAtomValue(blockerCountAtom);
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
 
   const clampedCount = Math.max(1, Math.min(99, batchCount));
@@ -307,13 +307,6 @@ export default function TopBar({
         <small>{__APP_VERSION__}</small>
       </div>
 
-      <div className="validation-badge" style={{ visibility: validationErrors.length ? 'visible' : 'hidden' }}>
-        {validationValid
-          ? <span className="ok"><Icon name="circle" size={12} /> {t('topbar.validationValid')}</span>
-          : <span className="err"><Icon name="circle" size={12} /> {t('topbar.validationIssues', { count: validationErrors.length })}</span>
-        }
-      </div>
-
       <div className="topbar-spacer" />
       {onHostFullscreen && <button className="btn btn-icon" title={t('topbar.openFullScreen')} aria-label={t('topbar.openFullScreen')} onClick={onHostFullscreen}><Icon name="maximize" size={16} /></button>}
 
@@ -358,6 +351,7 @@ export default function TopBar({
           menuItems={runMenuItems}
           menuTitle={t('topbar.runOptionsTitle', { count: clampedCount, mode: queueModeLabel })}
           modes={modes}
+          blockedCount={blockedCount}
         />
 
         {/* Drag-and-drop into the canvas already covers import, so the

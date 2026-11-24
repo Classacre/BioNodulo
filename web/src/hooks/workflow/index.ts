@@ -1,6 +1,5 @@
 export { useQueueMode, type UseQueueModeArgs, type UseQueueModeResult } from './useQueueMode';
 export { useWorkflow } from './useWorkflow';
-export { useDependencyInstall, installProgressMessage, type UseDependencyInstall } from './useDependencyInstall';
 export { useWorkflowMessages } from './useWorkflowMessages';
 export {
   useWorkflowRuntimeArtifacts,

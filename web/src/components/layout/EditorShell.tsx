@@ -10,7 +10,6 @@ import '../../styles/ux/shell.css';
 import { lazy, type ComponentProps, type DragEventHandler, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import BannerStack from './BannerStack';
 import BottomConsole from './BottomConsole';
 import ErrorBoundary, { LazySurface } from './ErrorBoundary';
 import LeftRail from './LeftRail';
@@ -25,7 +24,7 @@ import { CollabModals, type CollabModalContext } from '../modals/Modals';
 import { CommandPaletteHost, ConfirmDialogHost } from '../ui';
 import { useCommand } from '../../commands/useCommand';
 import type { RightDock as RightDockId } from '../../features/layout/dockLayout';
-import { closeRightDock, hideConsole, rightDockOpener, showConsole } from '../../features/layout/layoutActions';
+import { closeRightDock, hideConsole, rightDockOpener } from '../../features/layout/layoutActions';
 import type { ShellLayout } from '../../features/layout/shellLayout';
 import { useShellLayout } from '../../features/layout/useShellLayout';
 import { useWindowTitle } from '../../features/layout/useWindowTitle';
@@ -42,7 +41,6 @@ export interface EditorShellProps {
   tabs: ComponentProps<typeof WorkflowTabs>;
   /** What the Runs panel can do to a run; the shell opens and closes it. */
   runs: Omit<ComponentProps<typeof RunsDrawer>, 'open' | 'onClose'>;
-  banners: Omit<ComponentProps<typeof BannerStack>, 'onOpenConsole'>;
   /** The workflow canvas. */
   canvas: ReactNode;
   /** The open workflow has no node yet: the canvas shows the ways to start. */
@@ -193,7 +191,7 @@ export function RightDock({
 }
 
 export default function EditorShell({
-  topBar, tabs, runs, banners, canvas, canvasEmpty, onCanvasDragOver, onCanvasDrop, console: consoleProps,
+  topBar, tabs, runs, canvas, canvasEmpty, onCanvasDragOver, onCanvasDrop, console: consoleProps,
   statusIsland, panelHost, modalShell, collabModals, overlays,
 }: EditorShellProps) {
   const { t } = useTranslation();
@@ -215,7 +213,6 @@ export default function EditorShell({
       <PanelDock host={panelHost} />
 
       <div className="main-canvas" ref={canvasRef} onDragOver={onCanvasDragOver} onDrop={onCanvasDrop}>
-        <BannerStack {...banners} onOpenConsole={showConsole} />
         {canvas}
         <EmptyCanvasCard empty={canvasEmpty} />
         <DynamicIsland {...statusIsland} hidden={focusMode} />

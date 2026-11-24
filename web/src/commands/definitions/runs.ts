@@ -1,4 +1,5 @@
 import { COMMAND_GROUPS } from '../../state/commandPalette';
+import { locateNode } from '../../features/issues/locateNode';
 import { showRunLog } from '../../features/runs/runDetail';
 import type { Command } from '../registry';
 
@@ -20,9 +21,10 @@ export const RUNS_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.View,
     palette: false,
     bindable: false,
-    run: (ctx, args) => {
+    // A run names nodes of the top level; the canvas may be inside a subgraph.
+    run: async (_ctx, args) => {
       const { nodeId } = target(args);
-      if (nodeId) ctx.canvas?.focusNode(nodeId);
+      if (nodeId) await locateNode({ nodeId });
     },
   },
   {
