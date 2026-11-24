@@ -2,28 +2,19 @@
 
 The shared editor (``BIONODULO_EDITOR_MODE``) serves many tenants from one
 process, and a collaboration quick tunnel publishes a desktop backend to
-whoever holds the invite link. Both answer only the routes listed here; every
-other route is refused by the matching gate in :mod:`bionodulo.api.gates`.
+whoever holds the invite link. Both answer only the routes listed for them;
+every other route is refused by the matching gate in :mod:`bionodulo.api.gates`.
+The shared editor's routes are ``EDITOR_SURFACE`` in the contract, the list the
+website's proxy is checked against too.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-_READ_METHODS = frozenset({"GET", "HEAD"})
+from bionodulo.contract.editor_surface import EDITOR_SURFACE, EditorMethod, EditorRoute, RouteMatch
 
-# The editor is shared between tenants. Only stateless editing endpoints belong
-# here; a denylist left newly added workspace, settings and collaboration routes
-# able to expose or mutate another caller's state. Keep methods explicit too.
-EDITOR_GET_PATHS = frozenset({
-    "/", "/api/health", "/api/config", "/api/ai/skills",
-    "/api/registry/nodes",  # Read-only generated definitions from the packaged snapshot.
-})
-EDITOR_GET_PREFIXES = ("/assets", "/api/object_info", "/api/workflow_templates")
-EDITOR_POST_PATHS = frozenset({
-    "/api/workflow/validate", "/api/workflow/import", "/api/workflow/export",
-    "/api/manager/diagnose", "/api/manager/resolve", "/api/ai/chat/stream",
-})
+_READ_METHODS = frozenset({"GET", "HEAD"})
 
 
 def _canonical(path: str) -> str:
@@ -34,11 +25,20 @@ def _under(path: str, prefixes: tuple[str, ...]) -> bool:
     return any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
 
 
-def is_editor_allowed(path: str, method: str) -> bool:
+def editor_route(path: str, method: str) -> EditorRoute | None:
+    """The first ``EDITOR_SURFACE`` row that admits this request, if any. HEAD is read like GET."""
     path = _canonical(path)
-    if method in _READ_METHODS:
-        return path in EDITOR_GET_PATHS or _under(path, EDITOR_GET_PREFIXES)
-    return method == "POST" and path in EDITOR_POST_PATHS
+    wanted = EditorMethod.GET if method in _READ_METHODS else method
+    for route in EDITOR_SURFACE:
+        if route.method != wanted:
+            continue
+        if path == route.path or (route.match is RouteMatch.PREFIX and _under(path, (route.path,))):
+            return route
+    return None
+
+
+def is_editor_allowed(path: str, method: str) -> bool:
+    return editor_route(path, method) is not None
 
 
 @dataclass(frozen=True)
