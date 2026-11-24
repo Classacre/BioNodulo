@@ -35,7 +35,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, TypeVar, cast
 
-from bionodulo.core.credentials import merge_api_secrets, redact_error_text, redact_secret_text, redact_tree
+from bionodulo.core.credentials import (
+    REDACTED,
+    merge_api_secrets,
+    redact_error_text,
+    redact_secret_text,
+    redact_tree,
+)
 from bionodulo.core.paths import plain_name_problem, printable_name
 from bionodulo.environments.lockfiles import is_env_ready
 from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
@@ -78,6 +84,16 @@ OUTPUT_SUMMARY_SCAN_CHARS = 2000
 # run's context. A value a workflow gives or links under one of them is dropped
 # unless the node's type declares an input of that name.
 _RUN_PLUMBING = frozenset({"output_dir", "context"})
+
+# The dry-run preview masks the value of every secret parameter in the command
+# it shows. A value this long does not turn up by chance, so it is masked
+# wherever it stands, also inside a longer argument (a token in a URL, a
+# password attached to its flag). A shorter one is masked only where it stands
+# on its own, not joined to a letter, digit or one of the characters that join
+# the parts of a name, number or path, so that a password "1" does not hide
+# the "1" of "sample_1.bam", "0.1" or "runs/1/".
+_SECRET_ANYWHERE_MIN_LENGTH = 8
+_JOINED_TO_A_WORD = r"[\w.\-/\\]"
 
 # Holds its keys (run functions) weakly so node classes defined at runtime
 # (tests, custom nodes) can still be collected.
@@ -3055,18 +3071,23 @@ class WorkflowExecutor:
         if command is None:
             return None
         redacted_params = redact_tree(resolved_params)
-        replacements = {
-            str(value): str(redacted_params.get(key))
+        secrets = {
+            str(value)
             for key, value in resolved_params.items()
-            if redacted_params.get(key) == "***" and isinstance(value, (str, int, float))
+            if redacted_params.get(key) == REDACTED and isinstance(value, (str, int, float))
         }
+        # Longest first, so a short secret inside a longer one cannot break the longer one's mask.
+        patterns = [
+            re.compile(re.escape(raw))
+            if len(raw) >= _SECRET_ANYWHERE_MIN_LENGTH
+            else re.compile(rf"(?<!{_JOINED_TO_A_WORD}){re.escape(raw)}(?!{_JOINED_TO_A_WORD})")
+            for raw in sorted(filter(None, secrets), key=len, reverse=True)
+        ]
 
         def _redact_text(text: str) -> str:
-            redacted = text
-            for raw, replacement in replacements.items():
-                if raw:
-                    redacted = redacted.replace(raw, replacement)
-            return redacted
+            for pattern in patterns:
+                text = pattern.sub(REDACTED, text)
+            return text
 
         if isinstance(command, list):
             return [_redact_text(str(part)) for part in command]
