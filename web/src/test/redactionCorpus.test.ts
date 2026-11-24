@@ -34,6 +34,12 @@ const TRIPLE_WORDS = [
   'credentials', 'secrets', 'passwords', 'passphrases', 'auths', 'keys', 'tokens', 'key', 'token', 'secret',
   'password', 'auth', 'apikey', 'accesstoken', 'privatekey', 'max', 'count', 'prompt', 'used', 'per', 'pass',
   'two', 'qc', 'client', 'access', 'private', 'refresh', 'api', 'db', 'json', 'sort', 'user',
+  'maxtoken', 'usedtoken', 'tokenused', 'maxtokens',
+];
+// A token count written as one word: maxtoken, tokenused; with the plural usedtokens, inputtokens.
+const RUN_TOGETHER_WORDS = [
+  ...contract.TOKEN_COUNT_WORDS.flatMap(count => [`${count}token`, `token${count}`]),
+  ...[...contract.TOKEN_COUNT_WORDS, ...contract.TOKENS_COUNT_WORDS].map(count => `${count}tokens`),
 ];
 const TRIPLE_SAMPLE = 15_000;
 const TRIPLE_STEP = 1_000_003;
@@ -58,7 +64,7 @@ function corpusWords(): string[] {
   return [...new Set([
     ...secret, ...secret.map(word => `${word}s`), ...contract.ORDINARY_PLURALS, ...contract.COUNT_NAME_ENDINGS,
     ...contract.TOKEN_COUNT_WORDS, ...contract.TOKENS_COUNT_WORDS, 'pass', ...contract.PASS_COUNT_WORDS,
-    ...contract.TOKEN_CREDENTIAL_WORDS, ...OWNER_WORDS,
+    ...contract.TOKEN_CREDENTIAL_WORDS, ...OWNER_WORDS, ...RUN_TOGETHER_WORDS,
   ])].sort();
 }
 
@@ -205,14 +211,20 @@ describe('the editor rule against the rule it had before SM-08, over a generated
     for (const name of [
       'credentials_json', 'GOOGLE_APPLICATION_CREDENTIALS_JSON', 'secrets-dict', 'passwords.map', 'credentialsJson',
       'max_client_tokens', 'used_pass_token', 'maxTokens', 'two_pass', 's3_credentials', 'db passwords', 'x/secret',
+      'max_tokens_maxtoken', 'prompt_tokens_usedtoken', 'maxTokensMaxtoken',
     ]) {
       expect(corpus.has(name), name).toBe(true);
     }
+    // The token counts written as one word are generated, in the singular and the plural spelling.
+    for (const word of RUN_TOGETHER_WORDS) expect(corpus.has(word), word).toBe(true);
     expect([...corpus.values()].filter(source => source === 'catalogue').length).toBeGreaterThan(6_000);
   });
 
   it('keeps the exemptions to their kind', () => {
-    for (const name of ['max_tokens', 'prompt_tokens', 'maxTokens', 'max_token']) {
+    for (const name of [
+      'max_tokens', 'prompt_tokens', 'maxTokens', 'max_token', 'max_tokens_maxtoken', 'prompt_tokens_usedtoken',
+      'TOKENS_INPUT_NUMBERTOKEN', 'maxtoken',
+    ]) {
       expect(maskedBefore(name) && !maskedNow(name) && exemptTokenCount(name), name).toBe(true);
     }
     for (const name of ['key_count', 'secret_count', 'token_counts']) {
@@ -225,7 +237,7 @@ describe('the editor rule against the rule it had before SM-08, over a generated
     for (const name of [
       'max_client_tokens', 'refresh_tokens_used', 'max_tokens_password', 'credentials_json', 'api_keys', 'ssh_keys',
       'GITHUB_TOKENS', 'stop_tokens', 'sort_keys_secret', 'auths', 'bearers_list', 'access_keys_file',
-      'api_tokens_json',
+      'api_tokens_json', 'max_client_tokens_maxtoken', 'refresh_tokens_usedtoken', 'max_tokens_maxtoken_password',
     ]) {
       expect(exemption(name), name).toBeUndefined();
       expect(maskedNow(name), name).toBe(true);

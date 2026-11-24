@@ -224,6 +224,13 @@ def test_the_frozen_tip_rule_is_the_rule_at_eb3c6f3b() -> None:
     assert copy == original
 
 
+# A token count written as one word: ``maxtoken``, ``tokenused``; with the plural ``usedtokens``, ``inputtokens``.
+_RUN_TOGETHER_TOKEN_COUNTS = frozenset(
+    spelling for count in TOKEN_COUNT_WORDS for spelling in (f"{count}token", f"token{count}")
+)
+_RUN_TOGETHER_TOKENS_COUNTS = frozenset(
+    f"{count}tokens" for count in (*TOKEN_COUNT_WORDS, *TOKENS_COUNT_WORDS)
+)
 # Ordinary words that own or describe a secret, or neither: they make the corpus' names look like real ones
 # (GOOGLE_APPLICATION_CREDENTIALS_JSON, db_passwords_list, stop_tokens), some with a digit inside (s3, v2).
 _OWNER_WORDS = (
@@ -237,6 +244,7 @@ _TRIPLE_WORDS = (
     "credentials", "secrets", "passwords", "passphrases", "auths", "keys", "tokens", "key", "token", "secret",
     "password", "auth", "apikey", "accesstoken", "privatekey", "max", "count", "prompt", "used", "per", "pass",
     "two", "qc", "client", "access", "private", "refresh", "api", "db", "json", "sort", "user",
+    "maxtoken", "usedtoken", "tokenused", "maxtokens",
 )
 # A further sample of three-word combinations of all corpus words: every _TRIPLE_STEP-th one, modulo their number.
 _TRIPLE_SAMPLE = 15_000
@@ -262,7 +270,8 @@ def _spellings(words: tuple[str, ...], *, separators: tuple[str, ...] = ()) -> s
 
 
 def _corpus_words() -> list[str]:
-    """The contract's words, the frozen rules' words, the plural of each secret word, and the owner words."""
+    """The contract's words, the frozen rules' words, the plural of each secret word, the owner words, and the
+    token counts written as one word (``maxtoken``, ``usedtokens``)."""
     secret = {
         *SECRET_KEY_WORDS, *SECRET_KEY_ENDINGS, *SECRET_KEY_PLURAL_WORDS, *_TIP._SECRET_KEY_PARTS,
         *_TIP._SECRET_KEY_SUFFIXES, *_BASE_SECRET_KEY_PARTS,
@@ -271,6 +280,7 @@ def _corpus_words() -> list[str]:
         secret | {word + "s" for word in secret} | set(ORDINARY_PLURALS) | set(COUNT_NAME_ENDINGS)
         | set(TOKEN_COUNT_WORDS) | set(TOKENS_COUNT_WORDS) | {"pass"} | set(PASS_COUNT_WORDS)
         | set(TOKEN_CREDENTIAL_WORDS) | set(_TIP._SECRET_QUALIFIERS) | set(_OWNER_WORDS)
+        | _RUN_TOGETHER_TOKEN_COUNTS | _RUN_TOGETHER_TOKENS_COUNTS
     )
 
 
@@ -331,9 +341,6 @@ def _corpus() -> dict[str, str]:
 # The written exemptions. A name the tip rule masks and the current rule shows fails the property unless one of
 # these rules covers it.
 
-_RUN_TOGETHER_TOKEN_COUNTS = frozenset(
-    spelling for count in TOKEN_COUNT_WORDS for spelling in (f"{count}token", f"token{count}")
-)
 _TOKEN_SPELLINGS = _RUN_TOGETHER_TOKEN_COUNTS | {"token", "tokens"} | {
     spelling for count in (*TOKEN_COUNT_WORDS, *TOKENS_COUNT_WORDS) for spelling in (f"{count}tokens", f"tokens{count}")
 }
@@ -361,15 +368,16 @@ def _exempt_singular_token_count(name: str) -> bool:
 
     Reason: round 1 accepted these as counts (contract rule 5); the tip rule took them for credentials only for the
     word ``token``. The rule is narrow. The name must have the word ``token`` and a count word of
-    ``TOKEN_COUNT_WORDS``, or be one run-together word of the two (``maxtoken``); ``github_token`` has no count.
+    ``TOKEN_COUNT_WORDS``, or have a word that is a run-together singular count (``maxtoken``), alone or next to
+    ``tokens`` (``max_tokens_maxtoken``); ``github_token`` has no count.
     No word may be a credential word of contract rule 5 (``refresh_token_used``, ``max_client_token``) or end like
     a secret (``max_token_accesstoken``). And the tip rule must show the name once ``token`` is taken out of its
     word and ending lists, so a name the tip masks for a second reason (``max_token_db_pass``: a password ``pass``)
     is not exempt.
     """
     words = _name_words(name)
-    counted = ("token" in words and bool(set(words) & set(TOKEN_COUNT_WORDS))) or (
-        len(words) == 1 and words[0] in _RUN_TOGETHER_TOKEN_COUNTS
+    counted = ("token" in words and bool(set(words) & set(TOKEN_COUNT_WORDS))) or any(
+        word in _RUN_TOGETHER_TOKEN_COUNTS for word in words
     )
     credential = bool(_TOKEN_CREDENTIALS & set(words)) or any(
         word not in _TOKEN_SPELLINGS and word.endswith(_CONTRACT_ENDINGS) for word in words
@@ -419,7 +427,8 @@ def test_the_exemptions_are_rules_that_cover_only_their_kind() -> None:
         assert _TIP_WITHOUT_TOKEN(name), name
     assert not _TIP_WITHOUT_TOKEN("max_token") and _tip_rule("max_token")
     for name in ("max_token", "token_used", "maxtoken", "MAX_TOKEN", "max token", "budget_token_file",
-                 "used_accesske_ys_token", "limit_toke_n_token"):
+                 "used_accesske_ys_token", "limit_toke_n_token", "max_tokens_maxtoken", "prompt_tokens_usedtoken",
+                 "TOKENS_INPUT_NUMBERTOKEN", "completion_tokens_tokenused_maxtoken"):
         assert _tip_rule(name) and not is_secret_key(name) and _exempt_singular_token_count(name), name
     for name in ("x/two_pass", "secret_x/count", "xétwo_pass", "TAG._PASS", "has-n__pass"):
         assert _tip_rule(name) and not is_secret_key(name) and _exempt_split_only(name), name
@@ -427,7 +436,8 @@ def test_the_exemptions_are_rules_that_cover_only_their_kind() -> None:
     for name in ("max_token_db_pass", "credentials_json", "max_client_tokens", "max_client_token", "refresh_token_used",
                  "max_token_privatekey", "max_tokens_privatekey", "github_token", "prompt_token_tokens",
                  "t_otal_token", "toétal token", "max_tokens_two_pass_word", "limit_primaryaccess_tokens",
-                 "max_token_accesstoken"):
+                 "max_token_accesstoken", "max_client_tokens_maxtoken", "refresh_tokens_usedtoken",
+                 "max_tokens_maxtoken_privatekey", "max_tokens_maxtoken_db_pass"):
         assert _exemption(name) is None and _tip_rule(name) and is_secret_key(name), name
 
 
@@ -438,8 +448,12 @@ def test_the_corpus_is_generated_from_every_kind_of_word() -> None:
     assert sources["catalogue"] > 6_000 and sources["leftovers tables"] and sources["shared examples"]
     for name in ("credentials_json", "GOOGLE_APPLICATION_CREDENTIALS_JSON", "secrets-dict", "passwords.map",
                  "credentialsJson", "max_client_tokens", "used_pass_token", "maxTokens", "two_pass", "s3_credentials",
-                 "db passwords", "x/secret"):
+                 "db passwords", "x/secret", "max_tokens_maxtoken", "prompt_tokens_usedtoken",
+                 "maxTokensMaxtoken"):
         assert name in corpus, name
+    # The token counts written as one word are generated, in both the singular and the plural spelling.
+    for word in _RUN_TOGETHER_TOKEN_COUNTS | _RUN_TOGETHER_TOKENS_COUNTS:
+        assert word in corpus, word
 
 
 def test_every_name_the_tip_rule_masks_the_current_rule_masks() -> None:
