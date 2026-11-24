@@ -380,13 +380,18 @@ export const SECRET_KEY_WORDS = [
   "token",
 ] as const;
 
-/** Endings of names whose words run together (`accesstoken`). Bare "key" and "auth" are left out: "monkey", "oauth". */
+/**
+ * Endings of names whose words run together (`accesstoken`), also in the plural. Bare "key" and "auth" are left
+ * out: "monkey", "oauth", "sort_keys".
+ */
 export const SECRET_KEY_ENDINGS = [
+  "accesskey",
   "apikey",
   "credential",
   "password",
   "privatekey",
   "secret",
+  "sshkey",
   "token",
 ] as const;
 
@@ -419,6 +424,7 @@ export const SECRET_KEY_EXAMPLES = {
   "secret": [
     "accessToken",
     "access_token",
+    "access_tokens",
     "refreshTokens",
     "refresh_token",
     "id_token",
@@ -431,6 +437,7 @@ export const SECRET_KEY_EXAMPLES = {
     "APIKey",
     "API_KEY",
     "api_keys",
+    "apiKeys",
     "openaiApiKeys",
     "openaiapikey",
     "X-Api-Key",
@@ -438,11 +445,13 @@ export const SECRET_KEY_EXAMPLES = {
     "x-api-key",
     "clientSecret",
     "clientSecrets",
+    "api_secrets",
     "privateKey",
     "ssh_private_key",
+    "ssh_key",
     "ssh_keys",
+    "aws_access_keys",
     "sort_key",
-    "sort_keys",
     "password",
     "passwords",
     "nested.password",
@@ -475,6 +484,10 @@ export const SECRET_KEY_EXAMPLES = {
     "completion_tokens",
     "tokens_per_second",
     "tokensPerSecond",
+    "sort_keys",
+    "response_keys",
+    "join_keys",
+    "keys",
     "monkey",
     "monkeys",
     "keyboard",

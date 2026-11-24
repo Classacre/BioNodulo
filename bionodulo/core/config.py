@@ -215,8 +215,12 @@ class Settings:
 
         result = _jsonable(asdict(self))
         result["runs_dir"] = str(self.runs_dir)
-        result["api_secrets"] = {key: REDACTED for key in result["api_secrets"]}
-        return redact_tree(result)
+        # The name "api_secrets" is itself secret-like, so masking the tree would
+        # hide which providers have a secret; list them with masked values.
+        providers = list(result.pop("api_secrets"))
+        masked = redact_tree(result)
+        masked["api_secrets"] = {key: REDACTED for key in providers}
+        return masked
 
 
 def _jsonable(obj: Any) -> Any:

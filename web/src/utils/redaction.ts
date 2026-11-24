@@ -1,9 +1,13 @@
 const REDACTED = '***';
 
-// The backend's is_secret_key rule (bionodulo/core/credentials.py) plus plurals:
-// whole name parts, not substrings, so "keyword" or "monkey" stay visible,
-// while "api_keys", "credentials" or "refreshTokens" are still masked.
-const SECRET_KEY_PARTS = new Set([
+// One rule with the backend (bionodulo/core/credentials.py is_secret_key),
+// published through the contract: bionodulo/contract/secret_keys.py spells it
+// out and contract/index.ts carries these lists, which src/test/redaction.test.ts
+// compares with the copy here, together with the contract's shared examples.
+// Names are split into words, so "keyword", "monkey" or "sort_keys" stay
+// visible while "api_keys", "credentials" or "refreshTokens" are masked; a
+// token count such as "maxTokens" is not a secret.
+export const SECRET_KEY_WORDS = [
   'apikey',
   'api_key',
   'authorization',
@@ -15,26 +19,40 @@ const SECRET_KEY_PARTS = new Set([
   'password',
   'secret',
   'token',
-]);
+] as const;
 
 // Run-together spellings such as "accesstoken" or "openaiapikey" are matched
-// by their ending. Bare "key" and "auth" are left out: "monkey" and "oauth"
-// are not secrets.
-const SECRET_KEY_SUFFIXES = ['apikey', 'credential', 'password', 'privatekey', 'secret', 'token'];
+// by their ending, also in the plural. Bare "key" and "auth" are left out:
+// "monkey", "oauth" and "sort_keys" are not secrets.
+export const SECRET_KEY_ENDINGS = [
+  'accesskey', 'apikey', 'credential', 'password', 'privatekey', 'secret', 'sshkey', 'token',
+] as const;
+
+export const TOKEN_COUNT_WORDS = [
+  'budget', 'cached', 'completion', 'context', 'count', 'input', 'limit', 'max', 'min', 'num',
+  'number', 'output', 'per', 'prompt', 'rate', 'reasoning', 'remaining', 'total', 'usage', 'used',
+] as const;
+
+const SECRET_WORDS: ReadonlySet<string> = new Set(SECRET_KEY_WORDS);
+const TOKEN_WORDS: readonly string[] = ['token', 'tokens'];
+const COUNT_WORDS: ReadonlySet<string> = new Set(TOKEN_COUNT_WORDS);
+const RUN_TOGETHER_TOKEN_COUNTS: ReadonlySet<string> = new Set(
+  TOKEN_COUNT_WORDS.flatMap(count => TOKEN_WORDS.flatMap(token => [count + token, token + count])),
+);
 
 function isSecretKey(key: unknown): boolean {
-  const text = String(key ?? '').trim()
+  const words = String(key ?? '').trim()
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2');
-  const normalized = text.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-  const compact = normalized.replace(/_/g, '');
-  if (SECRET_KEY_PARTS.has(normalized) || SECRET_KEY_PARTS.has(compact)) return true;
-  if (SECRET_KEY_SUFFIXES.some(suffix => compact.endsWith(suffix) || compact.endsWith(`${suffix}s`))) return true;
-  return normalized.split('_').some(part => isSecretPart(part));
-}
-
-function isSecretPart(part: string): boolean {
-  return SECRET_KEY_PARTS.has(part) || (part.endsWith('s') && SECRET_KEY_PARTS.has(part.slice(0, -1)));
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  const compact = words.join('');
+  if ((words.some(word => TOKEN_WORDS.includes(word)) && words.some(word => COUNT_WORDS.has(word)))
+    || RUN_TOGETHER_TOKEN_COUNTS.has(compact)) return false;
+  if (SECRET_WORDS.has(words.join('_')) || SECRET_WORDS.has(compact)) return true;
+  if (SECRET_KEY_ENDINGS.some(ending => compact.endsWith(ending) || compact.endsWith(`${ending}s`))) return true;
+  return words.some(word => SECRET_WORDS.has(word));
 }
 
 export function redactSecrets(value: unknown, parentKey: unknown = ''): unknown {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { redactSecrets } from '../utils/redaction';
+import * as contract from '../../../contract/index';
+import { redactSecrets, SECRET_KEY_ENDINGS, SECRET_KEY_WORDS, TOKEN_COUNT_WORDS } from '../utils/redaction';
 
 describe('frontend redaction helpers', () => {
   it('masks nested secret-like values before browser rendering', () => {
@@ -89,5 +90,32 @@ describe('frontend redaction helpers', () => {
     }
     expect(redacted).toMatchObject(visible);
     expect(JSON.stringify(redacted)).not.toContain('hidden-');
+  });
+});
+
+// The rule is one rule with the backend, published through the contract
+// (bionodulo/contract/secret_keys.py, generated into contract/index.ts).
+describe('the contract secret-key rule', () => {
+  const masked = (key: string) => (redactSecrets({ [key]: 'hidden' }) as Record<string, unknown>)[key] === '***';
+
+  it('uses the word lists the contract publishes', () => {
+    expect(SECRET_KEY_WORDS).toEqual(contract.SECRET_KEY_WORDS);
+    expect(SECRET_KEY_ENDINGS).toEqual(contract.SECRET_KEY_ENDINGS);
+    expect(TOKEN_COUNT_WORDS).toEqual(contract.TOKEN_COUNT_WORDS);
+  });
+
+  it.each(contract.SECRET_KEY_EXAMPLES.secret)('masks %s', key => {
+    expect(masked(key)).toBe(true);
+  });
+
+  it.each(contract.SECRET_KEY_EXAMPLES.not_secret)('keeps %s visible', key => {
+    expect(masked(key)).toBe(false);
+  });
+
+  it('treats a token count as a count, not a credential', () => {
+    expect(redactSecrets({ llm: { maxTokens: 4096, apiKey: 'sk-test' }, max_tokens: 512 })).toEqual({
+      llm: { maxTokens: 4096, apiKey: '***' },
+      max_tokens: 512,
+    });
   });
 });

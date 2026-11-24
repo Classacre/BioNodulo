@@ -9,38 +9,26 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping
 
+from bionodulo.contract.secret_keys import SECRET_KEY_ENDINGS, SECRET_KEY_WORDS, TOKEN_COUNT_WORDS
+
 REDACTED = "***"
 CREDENTIAL_REFERENCE_PREFIX = "credential://"
 
-_SECRET_KEY_PARTS = frozenset({
-    "apikey",
-    "api_key",
-    "authorization",
-    "auth",
-    "bearer",
-    "client_secret",
-    "credential",
-    "key",
-    "password",
-    "secret",
-    "token",
-})
-
-
-# Run-together spellings such as "accesstoken" or "openaiapikey" are matched by
-# their ending. Bare "key" and "auth" are left out on purpose: "monkey",
-# "turnkey" and "oauth" are not secrets.
-_SECRET_KEY_SUFFIXES = (
-    "apikey",
-    "credential",
-    "password",
-    "privatekey",
-    "secret",
-    "token",
+# The rule is published through the contract, which the editor's copy
+# (web/src/utils/redaction.ts) is tested against.
+_SECRET_KEY_WORDS = frozenset(SECRET_KEY_WORDS)
+_TOKEN_WORDS = frozenset({"token", "tokens"})
+_TOKEN_COUNT_WORDS = frozenset(TOKEN_COUNT_WORDS)
+_RUN_TOGETHER_TOKEN_COUNTS = frozenset(
+    spelling
+    for count in TOKEN_COUNT_WORDS
+    for token in _TOKEN_WORDS
+    for spelling in (count + token, token + count)
 )
 
 _ACRONYM_BOUNDARY = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])")
+_WORD_BREAK = re.compile(r"[^a-z0-9]+")
 
 # Entries of a {"name": "OPENAI_API_KEY", "value": "..."} list (container env,
 # CI variables) carry the secret under a neutral key.
@@ -49,15 +37,24 @@ _PAIR_VALUE_KEY = "value"
 
 
 def is_secret_key(key: Any) -> bool:
-    """Return whether a mapping key is likely to contain a secret value."""
+    """Return whether a mapping key is likely to contain a secret value.
+
+    The rule is spelt out in :mod:`bionodulo.contract.secret_keys`. A token
+    count (``max_tokens``, ``token_count``) is not a secret; an access,
+    refresh or API token is.
+    """
     text = _CAMEL_BOUNDARY.sub(r"\1_\2", _ACRONYM_BOUNDARY.sub(r"\1_\2", str(key).strip()))
-    normalized = text.lower().replace("-", "_").replace(".", "_")
-    compact = normalized.replace("_", "")
-    if normalized in _SECRET_KEY_PARTS or compact in _SECRET_KEY_PARTS:
+    words = [word for word in _WORD_BREAK.split(text.lower()) if word]
+    compact = "".join(words)
+    if (_TOKEN_WORDS.intersection(words) and _TOKEN_COUNT_WORDS.intersection(words)) or (
+        compact in _RUN_TOGETHER_TOKEN_COUNTS
+    ):
+        return False
+    if "_".join(words) in _SECRET_KEY_WORDS or compact in _SECRET_KEY_WORDS:
         return True
-    if compact.endswith(_SECRET_KEY_SUFFIXES):
+    if any(compact.endswith((ending, ending + "s")) for ending in SECRET_KEY_ENDINGS):
         return True
-    return any(part in normalized.split("_") for part in _SECRET_KEY_PARTS)
+    return any(word in _SECRET_KEY_WORDS for word in words)
 
 
 def _names_a_secret(mapping: dict[Any, Any]) -> bool:
