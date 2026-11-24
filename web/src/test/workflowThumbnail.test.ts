@@ -4,7 +4,7 @@ import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { nodeColor } from '../utils/nodeColor';
 import { findNodeCategory } from '../utils/nodeCategories';
-import { NODE_FIELD_ROW_H, NODE_WIDTH } from '../utils/nodeLayout';
+import { NODE_FIELD_ROW_H, NODE_NOTE_WIDTH, NODE_WIDTH } from '../utils/nodeLayout';
 import { DARK_TEXT_ON_COLOR } from '../utils/typeColors';
 import { renderWorkflowThumbnail } from '../utils/workflowThumbnail';
 
@@ -78,5 +78,33 @@ describe('workflow thumbnails drawn with the node catalogue', () => {
     expect(heightOf({ id: 't', type: 'fastp', position: [0, 0], params: {} }, catalogue)).toBe(256);
     expect(heightOf({ id: 'o', type: 'string_operations', position: [0, 0], params: { operation: 'concat' } }, catalogue)).toBe(210);
     expect(heightOf({ id: 's', type: 'string_primitive', position: [0, 0], params: { value: 'a\nb\nc' } }, catalogue)).toBe(154);
+  });
+});
+
+describe('workflow thumbnails of notes and frames', () => {
+  const rects = (svg: string) => [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"[^>]*\/>/g)]
+    .map(match => ({ tag: match[0], x: Number(match[1]), y: Number(match[2]), w: Number(match[3]), h: Number(match[4]) }));
+
+  it('draws a note as wide as the canvas does', () => {
+    const svg = svgOf([
+      { id: 'n', type: 'note', position: [0, 0], params: { text: 'Read me' } },
+      { id: 't', type: 'unknown_tool', position: [400, 0], params: {} },
+    ]);
+    const [note, tool] = rects(svg);
+    expect(note.w / tool.w).toBeCloseTo(NODE_NOTE_WIDTH / NODE_WIDTH, 2);
+  });
+
+  it('draws a frame as a tinted box with its title behind the nodes it holds, not as a node', () => {
+    const svg = svgOf([
+      { id: 'f', type: 'group', position: [-40, -60], params: {}, ui: { title: 'Phase one', color: '#10b981', width: 600, height: 300 } },
+      { id: 't', type: 'unknown_tool', position: [0, 0], params: {}, parentId: 'f' },
+    ]);
+    const [frame, tool] = rects(svg);
+    expect(frame.tag).toContain('fill="#10b981" fill-opacity="0.08"');
+    expect(frame.w / frame.h).toBeCloseTo(2, 2);
+    expect(frame.w / tool.w).toBeCloseTo(600 / NODE_WIDTH, 2);
+    expect(svg.indexOf(frame.tag)).toBeLessThan(svg.indexOf(tool.tag));
+    expect(svg).toContain('fill="#10b981">Phase one</text>');
+    expect(svg).not.toContain('>group</text>');
   });
 });
