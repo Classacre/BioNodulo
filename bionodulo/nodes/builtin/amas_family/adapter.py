@@ -2,9 +2,36 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_folder
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
+
+AMAS_TOOL_DIR = "BIONODULO_AMAS_TOOL_DIR"
+# The inputs are linked into this sub-folder of the step folder, never into the
+# working folder itself: `python -m` puts the working folder first on the module
+# path, so an input labelled like a module (argparse.py) would be imported as code.
+AMAS_INPUT_DIR = "amas_inputs"
+# Python 3.11 and later leave the working folder off the module path with it;
+# older interpreters ignore it, and the staging sub-folder still keeps the
+# labelled inputs out of the working folder.
+AMAS_MODULE = ["PYTHONSAFEPATH=1", "python", "-m", "amas.AMAS"]
+
+
+def _plain_file_name(label: str) -> bool:
+    """A label AMAS can stage under: one file name, not hidden, without path separators or control characters."""
+    return bool(label.strip()) and not label.startswith(".") and not any(
+        character in "/\\" or ord(character) < 32 or ord(character) == 127 for character in label
+    )
+
+
+def _amas_command(parts: list[str]) -> str:
+    """The AMAS call with its two shell variables left for the shell to expand."""
+    command = _shell_join(parts)
+    command = command.replace("'${IN_FORMAT}'", '"${IN_FORMAT}"')
+    return command.replace("'${GALAXY_SLOTS:-1}'", '"${GALAXY_SLOTS:-1}"')
+
 
 class AMASSummaryNode(CommandNode):
     """Summarize sequence alignments with AMAS summary."""
@@ -49,56 +76,77 @@ class AMASSummaryNode(CommandNode):
         )
 
     @classmethod
-    def _tool_directory(cls, inputs: dict[str, Any]) -> str:
-        tool_directory = inputs.get("tool_directory")
-        if tool_directory:
-            return shlex.quote(str(tool_directory))
-        return '"${BIONODULO_AMAS_TOOL_DIR:-.}"'
+    def _check_interleaved(cls, inputs: dict[str, Any]) -> str:
+        """The Galaxy helper that tells interleaved from sequential alignments, from a folder set up on this machine."""
+        folder = helper_folder(
+            cls.NODE_ID,
+            ["check_interleaved.py"],
+            given=inputs.get("tool_directory"),
+            input_name="tool_directory",
+            environment=AMAS_TOOL_DIR,
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        return str(folder / "check_interleaved.py")
 
     @classmethod
-    def _input_labels(cls, inputs: dict[str, Any]) -> list[str]:
+    def _labelled_inputs(cls, inputs: dict[str, Any]) -> list[tuple[str, str]]:
+        """Each input's staging label with the input it came from."""
         files = _as_list(inputs.get("input_files"))
-        labels = _as_list(inputs.get("input_labels"))
+        labels = [("input_labels", label) for label in _as_list(inputs.get("input_labels"))]
         if not labels:
-            labels = _as_list(inputs.get("element_identifiers"))
+            labels = [("element_identifiers", label) for label in _as_list(inputs.get("element_identifiers"))]
         if not labels:
-            labels = [Path(path).name for path in files]
+            labels = [("input_files", Path(path).name) for path in files]
         if len(labels) < len(files):
-            labels.extend(Path(path).name for path in files[len(labels) :])
+            labels.extend(("input_files", Path(path).name) for path in files[len(labels) :])
         return labels
 
     @classmethod
     def _safe_input_names(cls, inputs: dict[str, Any]) -> list[str]:
-        return [_safe_identifier(label) for label in cls._input_labels(inputs)]
+        return [_safe_identifier(label) for _, label in cls._labelled_inputs(inputs)]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        for name, label in cls._labelled_inputs(inputs):
+            if not _plain_file_name(label):
+                return (
+                    f"Input '{name}': {label!r} is not a plain file name (no path separators, no leading dot, "
+                    "no control characters); AMAS stages each input under its label"
+                )
+        return True
+
+    @classmethod
+    def _stage_inputs(cls, files: list[str], safe_names: list[str]) -> list[str]:
+        """Commands that link each input into the staging sub-folder, and the staged paths in the same order."""
+        staged = [f"{AMAS_INPUT_DIR}/{safe_name}" for safe_name in safe_names]
+        commands = [_shell_join(["mkdir", "-p", AMAS_INPUT_DIR])]
+        commands.extend(
+            _shell_join(["ln", "-sf", path, target]) for path, target in zip(files, staged, strict=False)
+        )
+        return commands
+
+    @classmethod
+    def _in_format_command(cls, inputs: dict[str, Any], files: list[str], input_format: str) -> str:
+        check = _shell_join(["python", cls._check_interleaved(inputs), *files, "--format", input_format])
+        return f"IN_FORMAT=$({check})"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         files = _as_list(inputs.get("input_files"))
         safe_names = cls._safe_input_names(inputs)
+        staged = [f"{AMAS_INPUT_DIR}/{safe_name}" for safe_name in safe_names]
         input_format = cls._input_format(inputs)
-        tool_directory = cls._tool_directory(inputs)
-        parts = [
-            "set -eu",
-            (
-                f"IN_FORMAT=$(python {tool_directory}/check_interleaved.py "
-                f"{' '.join(shlex.quote(path) for path in files)} --format {shlex.quote(input_format)})"
-            ),
-        ]
-        parts.extend(
-            f"ln -sf {shlex.quote(path)} {shlex.quote(safe_name)}"
-            for path, safe_name in zip(files, safe_names, strict=False)
-        )
+        parts = ["set -eu", cls._in_format_command(inputs, files, input_format), *cls._stage_inputs(files, safe_names)]
 
-        amas_parts = [
-            "python",
-            "-m",
-            "amas.AMAS",
-            "summary",
-        ]
+        amas_parts = [*AMAS_MODULE, "summary"]
         if inputs.get("by_taxon"):
             amas_parts.append("--by-taxon")
         amas_parts.append("--in-files")
-        amas_parts.extend(safe_names)
+        amas_parts.extend(staged)
         amas_parts.extend(
             [
                 "--in-format",
@@ -111,17 +159,16 @@ class AMASSummaryNode(CommandNode):
         )
         if inputs.get("check_align"):
             amas_parts.append("--check-align")
-        command = " ".join(shlex.quote(part) for part in amas_parts)
-        command = command.replace("'${IN_FORMAT}'", '"${IN_FORMAT}"')
-        command = command.replace("'${GALAXY_SLOTS:-1}'", '"${GALAXY_SLOTS:-1}"')
-        parts.append(command)
+        parts.append(_amas_command(amas_parts))
 
         if inputs.get("by_taxon"):
             taxon_dir = f"{_out(inputs)}/taxon_summaries"
+            # AMAS writes a per-taxon summary next to each input as it was named.
             parts.extend(
                 [
                     f"mkdir -p {shlex.quote(taxon_dir)}",
-                    f"find . -maxdepth 1 -name '*-seq-summary.txt' -exec mv {{}} {shlex.quote(taxon_dir)}/ \\;",
+                    f"find {AMAS_INPUT_DIR} -maxdepth 1 -name '*-seq-summary.txt' "
+                    f"-exec mv {{}} {shlex.quote(taxon_dir)}/ \\;",
                 ]
             )
         return " && ".join(parts)
@@ -226,24 +273,12 @@ class AMASConcatNode(AMASSummaryNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         files = _as_list(inputs.get("input_files"))
         safe_names = cls._safe_input_names(inputs)
+        staged = [f"{AMAS_INPUT_DIR}/{safe_name}" for safe_name in safe_names]
         input_format = cls._input_format(inputs)
-        tool_directory = cls._tool_directory(inputs)
-        parts = [
-            "set -eu",
-            (
-                f"IN_FORMAT=$(python {tool_directory}/check_interleaved.py "
-                f"{' '.join(shlex.quote(path) for path in files)} --format {shlex.quote(input_format)})"
-            ),
-        ]
-        parts.extend(
-            f"ln -sf {shlex.quote(path)} {shlex.quote(safe_name)}"
-            for path, safe_name in zip(files, safe_names, strict=False)
-        )
+        parts = ["set -eu", cls._in_format_command(inputs, files, input_format), *cls._stage_inputs(files, safe_names)]
 
         amas_parts = [
-            "python",
-            "-m",
-            "amas.AMAS",
+            *AMAS_MODULE,
             "concat",
             "--concat-part",
             "partitions.txt",
@@ -254,7 +289,7 @@ class AMASConcatNode(AMASSummaryNode):
             "--out-format",
             cls._out_format(inputs),
             "--in-files",
-            *safe_names,
+            *staged,
             "--in-format",
             "${IN_FORMAT}",
             "--data-type",
@@ -264,10 +299,7 @@ class AMASConcatNode(AMASSummaryNode):
         ]
         if inputs.get("check_align"):
             amas_parts.append("--check-align")
-        command = " ".join(shlex.quote(part) for part in amas_parts)
-        command = command.replace("'${IN_FORMAT}'", '"${IN_FORMAT}"')
-        command = command.replace("'${GALAXY_SLOTS:-1}'", '"${GALAXY_SLOTS:-1}"')
-        parts.append(command)
+        parts.append(_amas_command(amas_parts))
         return " && ".join(parts)
 
     @classmethod
@@ -377,37 +409,33 @@ class AMASSplitNode(AMASSummaryNode):
         )
 
     @classmethod
-    def _safe_input_name(cls, inputs: dict[str, Any]) -> str:
+    def _labelled_inputs(cls, inputs: dict[str, Any]) -> list[tuple[str, str]]:
         label = str(inputs.get("input_label", "") or "")
-        if not label:
-            labels = _as_list(inputs.get("input_labels"))
-            label = str(labels[0]) if labels else ""
-        if not label:
-            label = str(inputs.get("element_identifier", "") or "")
-        if not label:
-            label = Path(str(inputs.get("input_file", "") or "input")).name
-        return _safe_identifier(label)
+        if label:
+            return [("input_label", label)]
+        labels = _as_list(inputs.get("input_labels"))
+        if labels:
+            return [("input_labels", labels[0])]
+        label = str(inputs.get("element_identifier", "") or "")
+        if label:
+            return [("element_identifier", label)]
+        return [("input_file", Path(str(inputs.get("input_file", "") or "input")).name)]
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         input_file = str(inputs.get("input_file", ""))
-        safe_name = cls._safe_input_name(inputs)
+        safe_names = cls._safe_input_names(inputs)
+        staged = [f"{AMAS_INPUT_DIR}/{safe_name}" for safe_name in safe_names]
         input_format = cls._input_format(inputs)
-        tool_directory = cls._tool_directory(inputs)
         split_alignments_dir = f"{_out(inputs)}/split_alignments"
         parts = [
             "set -eu",
-            (
-                f"IN_FORMAT=$(python {tool_directory}/check_interleaved.py "
-                f"{shlex.quote(input_file)} --format {shlex.quote(input_format)})"
-            ),
-            f"ln -sf {shlex.quote(input_file)} {shlex.quote(safe_name)}",
+            cls._in_format_command(inputs, [input_file], input_format),
+            *cls._stage_inputs([input_file], safe_names),
         ]
 
         amas_parts = [
-            "python",
-            "-m",
-            "amas.AMAS",
+            *AMAS_MODULE,
             "split",
             "--split-by",
             str(inputs.get("split_by", "")),
@@ -419,7 +447,7 @@ class AMASSplitNode(AMASSummaryNode):
                 "--out-format",
                 cls._out_format(inputs),
                 "--in-files",
-                safe_name,
+                *staged,
                 "--in-format",
                 "${IN_FORMAT}",
                 "--data-type",
@@ -430,14 +458,13 @@ class AMASSplitNode(AMASSummaryNode):
         )
         if inputs.get("check_align"):
             amas_parts.append("--check-align")
-        command = " ".join(shlex.quote(part) for part in amas_parts)
-        command = command.replace("'${IN_FORMAT}'", '"${IN_FORMAT}"')
-        command = command.replace("'${GALAXY_SLOTS:-1}'", '"${GALAXY_SLOTS:-1}"')
+        # AMAS names each split alignment after the input as it was named, so they land beside it.
         parts.extend(
             [
-                command,
+                _amas_command(amas_parts),
                 f"mkdir -p {shlex.quote(split_alignments_dir)}",
-                f"find . -maxdepth 1 -name '*-out.*' -exec mv {{}} {shlex.quote(split_alignments_dir)}/ \\;",
+                f"find {AMAS_INPUT_DIR} -maxdepth 1 -name '*-out.*' "
+                f"-exec mv {{}} {shlex.quote(split_alignments_dir)}/ \\;",
             ]
         )
         return " && ".join(parts)
@@ -538,32 +565,20 @@ class AMASRemoveNode(AMASConcatNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         files = _as_list(inputs.get("input_files"))
         safe_names = cls._safe_input_names(inputs)
+        staged = [f"{AMAS_INPUT_DIR}/{safe_name}" for safe_name in safe_names]
         input_format = cls._input_format(inputs)
-        tool_directory = cls._tool_directory(inputs)
         reduced_alignments_dir = f"{_out(inputs)}/reduced_alignments"
-        parts = [
-            "set -eu",
-            (
-                f"IN_FORMAT=$(python {tool_directory}/check_interleaved.py "
-                f"{' '.join(shlex.quote(path) for path in files)} --format {shlex.quote(input_format)})"
-            ),
-        ]
-        parts.extend(
-            f"ln -sf {shlex.quote(path)} {shlex.quote(safe_name)}"
-            for path, safe_name in zip(files, safe_names, strict=False)
-        )
+        parts = ["set -eu", cls._in_format_command(inputs, files, input_format), *cls._stage_inputs(files, safe_names)]
 
         amas_parts = [
-            "python",
-            "-m",
-            "amas.AMAS",
+            *AMAS_MODULE,
             "remove",
             "--taxa-to-remove",
             *cls._taxa_to_remove(inputs),
             "--out-format",
             cls._out_format(inputs),
             "--in-files",
-            *safe_names,
+            *staged,
             "--in-format",
             "${IN_FORMAT}",
             "--data-type",
@@ -573,12 +588,9 @@ class AMASRemoveNode(AMASConcatNode):
         ]
         if inputs.get("check_align"):
             amas_parts.append("--check-align")
-        command = " ".join(shlex.quote(part) for part in amas_parts)
-        command = command.replace("'${IN_FORMAT}'", '"${IN_FORMAT}"')
-        command = command.replace("'${GALAXY_SLOTS:-1}'", '"${GALAXY_SLOTS:-1}"')
         parts.extend(
             [
-                command,
+                _amas_command(amas_parts),
                 f"mkdir -p {shlex.quote(reduced_alignments_dir)}",
                 f"find . -maxdepth 1 -name '*-out.*' -exec mv {{}} {shlex.quote(reduced_alignments_dir)}/ \\;",
             ]
@@ -672,25 +684,13 @@ class AMASReplicateNode(AMASConcatNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         files = _as_list(inputs.get("input_files"))
         safe_names = cls._safe_input_names(inputs)
+        staged = [f"{AMAS_INPUT_DIR}/{safe_name}" for safe_name in safe_names]
         input_format = cls._input_format(inputs)
-        tool_directory = cls._tool_directory(inputs)
         replicate_alignments_dir = f"{_out(inputs)}/replicate_alignments"
-        parts = [
-            "set -eu",
-            (
-                f"IN_FORMAT=$(python {tool_directory}/check_interleaved.py "
-                f"{' '.join(shlex.quote(path) for path in files)} --format {shlex.quote(input_format)})"
-            ),
-        ]
-        parts.extend(
-            f"ln -sf {shlex.quote(path)} {shlex.quote(safe_name)}"
-            for path, safe_name in zip(files, safe_names, strict=False)
-        )
+        parts = ["set -eu", cls._in_format_command(inputs, files, input_format), *cls._stage_inputs(files, safe_names)]
 
         amas_parts = [
-            "python",
-            "-m",
-            "amas.AMAS",
+            *AMAS_MODULE,
             "replicate",
             "--rep-aln",
             str(inputs.get("replicate_replicates", 10)),
@@ -698,7 +698,7 @@ class AMASReplicateNode(AMASConcatNode):
             "--out-format",
             cls._out_format(inputs),
             "--in-files",
-            *safe_names,
+            *staged,
             "--in-format",
             "${IN_FORMAT}",
             "--data-type",
@@ -708,12 +708,9 @@ class AMASReplicateNode(AMASConcatNode):
         ]
         if inputs.get("check_align"):
             amas_parts.append("--check-align")
-        command = " ".join(shlex.quote(part) for part in amas_parts)
-        command = command.replace("'${IN_FORMAT}'", '"${IN_FORMAT}"')
-        command = command.replace("'${GALAXY_SLOTS:-1}'", '"${GALAXY_SLOTS:-1}"')
         parts.extend(
             [
-                command,
+                _amas_command(amas_parts),
                 f"mkdir -p {shlex.quote(replicate_alignments_dir)}",
                 f"find . -maxdepth 1 -name '*-out.*' -exec mv {{}} {shlex.quote(replicate_alignments_dir)}/ \\;",
             ]

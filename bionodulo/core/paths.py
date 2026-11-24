@@ -10,7 +10,7 @@ import fnmatch
 import os
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -218,3 +218,148 @@ def safe_run_dir(runs_root: Path, run_id: str) -> Path:
     if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id):
         raise ValueError(f"Invalid run id: {run_id!r}")
     return ensure_within(Path(run_id), runs_root)
+
+
+# Helper scripts and files of a Galaxy wrapper that BioNodulo does not ship.
+#
+# A converted Galaxy tool starts helper scripts and copies configuration files
+# from the wrapper's own folder. Looked up by a bare name, they would be taken
+# from the step's working folder, where an earlier step of the same workflow
+# can put a file of that name: the workflow would then run code it carries.
+# So a helper is used only from a place a person set up on this machine: an
+# absolute path that exists and lies outside the workspace and the run
+# folders, which no step of a workflow writes to.
+
+
+def _not_shipped(count: int) -> str:
+    belongs = "it belongs" if count == 1 else "they belong"
+    return f"which BioNodulo does not ship ({belongs} to the Galaxy wrapper this node was converted from)"
+
+
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path.absolute()
+
+
+def _folders_a_run_writes(output: object) -> list[Path]:
+    """The workspace, and for a step whose output folder is ``output``, the run it belongs to.
+
+    Runs live in ``<workspace>/runs``; the workspace of the executor that
+    runs this step may differ from the default one (a configured project
+    root), so every folder that holds a ``runs`` folder above the step counts
+    as well, and the step folder itself for a step run outside a workspace.
+    """
+    folders = [resolve_workspace_root()]
+    text = str(output or "").strip()
+    if text:
+        step_output = _resolved(Path(text))
+        folders.append(step_output.parent)
+        folders.extend(parent.parent for parent in step_output.parents if parent.name == "runs")
+    return folders
+
+
+def _written_by_runs(path: Path, folders: Sequence[Path]) -> bool:
+    return any(path == folder or path.is_relative_to(folder) for folder in folders)
+
+
+def _helper_place_problem(path: Path, *, folder: bool, folders: Sequence[Path]) -> str | None:
+    if not path.is_absolute():
+        return "it is not an absolute path"
+    if folder and not path.is_dir():
+        return "it is not an existing folder"
+    if not folder and not path.is_file():
+        return "it is not an existing file"
+    if _written_by_runs(_resolved(path), folders):
+        return "it lies inside the BioNodulo workspace or a run folder, where a workflow can write"
+    return None
+
+
+def _helper_names(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def helper_folder(
+    node: str,
+    needs: Sequence[str],
+    *,
+    given: object = None,
+    input_name: str | None = None,
+    environment: str | None = None,
+    output: object = None,
+    error: Callable[[str], Exception] = ValueError,
+) -> Path:
+    """The folder that holds the helper files ``needs`` (names relative to it) of tool ``node``.
+
+    The folder comes from the input ``input_name`` (value ``given``) when one
+    is set, else from the environment variable ``environment``. It must be an
+    absolute folder outside the workspace and the run folders (see
+    :func:`_folders_a_run_writes`; ``output`` is the step's output folder),
+    and so must every needed file in it, links followed. Returns the resolved
+    folder; raises ``error(message)`` naming the helper and how to provide it.
+    """
+    places = " or ".join(
+        part for part in (
+            f"in the input {input_name}" if input_name else "",
+            f"in the environment variable {environment}" if environment else "",
+        ) if part
+    )
+    what = _helper_names(needs)
+    value = str(given or "").strip()
+    source = f"the input {input_name}"
+    if not value and environment:
+        value = os.environ.get(environment, "").strip()
+        source = f"the environment variable {environment}"
+    if not value:
+        raise error(
+            f"{node} needs {what}, {_not_shipped(len(needs))}. Put {'it' if len(needs) == 1 else 'them'} "
+            f"in a folder outside the BioNodulo workspace and give that folder's absolute path {places}."
+        )
+    folders = _folders_a_run_writes(output)
+    location = Path(value)
+    problem = _helper_place_problem(location, folder=True, folders=folders)
+    for name in needs if problem is None else ():
+        problem = _helper_place_problem(location / name, folder=False, folders=folders)
+        if problem is not None:
+            problem = f"{name} there: {problem}"
+            break
+    if problem is not None:
+        raise error(
+            f"{node} cannot use {value!r} from {source} as the folder of {what}: {problem}. "
+            "A helper is taken only from an absolute folder outside the BioNodulo workspace and its run folders."
+        )
+    return _resolved(location)
+
+
+def helper_script(
+    node: str,
+    script: str,
+    *,
+    given: object = None,
+    input_name: str,
+    output: object = None,
+    error: Callable[[str], Exception] = ValueError,
+) -> Path:
+    """The helper script ``script`` of tool ``node``, named by the input ``input_name`` (value ``given``).
+
+    An empty value, or the bare name ``script`` that the input declares as
+    its default, means that nobody provided the helper. Any other value must
+    be an absolute file outside the workspace and the run folders. Returns the
+    resolved file; raises ``error(message)`` naming the helper and how to
+    provide it.
+    """
+    value = str(given or "").strip()
+    if not value or value == script:
+        raise error(
+            f"{node} needs the helper script {script}, {_not_shipped(1)}. Put it in a folder "
+            f"outside the BioNodulo workspace and give its absolute path in the input {input_name}."
+        )
+    location = Path(value)
+    problem = _helper_place_problem(location, folder=False, folders=_folders_a_run_writes(output))
+    if problem is not None:
+        raise error(
+            f"{node} cannot use {value!r} from the input {input_name} as the helper script {script}: {problem}. "
+            "A helper is taken only from an absolute path outside the BioNodulo workspace and its run folders."
+        )
+    return _resolved(location)

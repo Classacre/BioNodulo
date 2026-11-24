@@ -2,8 +2,86 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._alignment_taxonomy_contracts import ToolsIUCBaseContract, ToolsIUCCommandContract
+from bionodulo.nodes.command_node import NodeConfigError
+
+# Galaxy's column_maker.py builds a Python lambda from each expression and
+# from the column types and evaluates it, so both are read here first. An
+# expression may use the columns c1, c2, ..., numbers and strings, arithmetic,
+# comparison and boolean operators, and calls to these functions only (pure
+# functions from the list column_maker's help offers): no attribute access,
+# no subscripts, no other names.
+COLUMN_MAKER_FUNCTIONS = frozenset({
+    "abs", "bool", "float", "int", "len", "max", "min", "pow", "round", "str", "sum",
+    "ceil", "cos", "exp", "fabs", "floor", "isfinite", "isinf", "isnan", "log", "log10", "log1p", "log2",
+    "sin", "sqrt", "tan", "trunc",
+    "format_float_positional",
+})
+COLUMN_MAKER_TYPES = ("str", "int", "float", "bool", "list")
+_COLUMN_RE = re.compile(r"c[1-9][0-9]*")
+_COLUMN_TYPES_RE = re.compile(r"[ \t]*(?:str|int|float|bool|list)[ \t]*(?:,[ \t]*(?:str|int|float|bool|list)[ \t]*)*")
+# column_maker.py reads its actions one per line, as expression;mode;name.
+_ACTION_BREAKERS_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029;]")
+_EXPRESSION_OPERATORS = (
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+    ast.UAdd, ast.USub, ast.Not, ast.And, ast.Or,
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Is, ast.IsNot,
+)
+
+
+def _expression_problem(node: ast.AST) -> str | None:
+    """What in an expression's syntax tree is outside what column_maker expressions may hold."""
+    if isinstance(node, ast.Expression):
+        return _expression_problem(node.body)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (bool, int, float, str)) or node.value is None:
+            return None
+        return f"the constant {node.value!r}"
+    if isinstance(node, ast.Name):
+        return None if _COLUMN_RE.fullmatch(node.id) else f"the name {node.id!r} (columns are c1, c2, ...)"
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name) or node.func.id not in COLUMN_MAKER_FUNCTIONS:
+            called = node.func.id if isinstance(node.func, ast.Name) else ast.unparse(node.func)
+            return f"a call of {called!r} (allowed: {', '.join(sorted(COLUMN_MAKER_FUNCTIONS))})"
+        if any(keyword.arg is None for keyword in node.keywords):
+            return "'**' in a call"
+        parts: list[ast.AST] = [*node.args, *(keyword.value for keyword in node.keywords)]
+    elif isinstance(node, (ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.Tuple)):
+        parts = list(ast.iter_child_nodes(node))
+    elif isinstance(node, (ast.Load, *_EXPRESSION_OPERATORS)):
+        return None
+    elif isinstance(node, ast.Attribute):
+        return f"the attribute access {ast.unparse(node)!r}"
+    elif isinstance(node, ast.expr):
+        return f"{type(node).__name__} syntax ({ast.unparse(node)!r})"
+    else:
+        return f"{type(node).__name__} syntax"
+    for part in parts:
+        problem = _expression_problem(part)
+        if problem is not None:
+            return problem
+    return None
+
+
+def column_maker_expression_problem(value: Any, *, input_name: str) -> str | None:
+    """Why ``value`` is not an expression column_maker.py may evaluate, or None when it is one."""
+    text = str(value if value is not None else "")
+    if _ACTION_BREAKERS_RE.search(text):
+        return f"Input '{input_name}' must not hold a line break, a control character or ';'"
+    try:
+        tree = ast.parse(text.strip(), mode="eval")
+    except SyntaxError:
+        return f"Input '{input_name}' is not a Python expression: {text!r}"
+    problem = _expression_problem(tree)
+    if problem is None:
+        return None
+    return (
+        f"Input '{input_name}' may use the columns c1, c2, ..., numbers, strings, arithmetic, comparison and "
+        f"boolean operators and calls of the listed functions only; refused: {problem}"
+    )
+
 
 class _ColumnMakerContract(ToolsIUCCommandContract):
     """Compute expressions on tabular rows and add, insert, or replace columns."""
@@ -94,9 +172,17 @@ class _ColumnMakerContract(ToolsIUCCommandContract):
         out = _out(inputs)
         write_actions = ["printf", "%s\\n", *cls._action_specs(inputs)]
         command = f"{_shell_join(['mkdir', '-p', out])} && {_shell_join(write_actions)} > {shlex.quote(cls._actions_path(inputs))}"
+        script = helper_script(
+            cls.NODE_ID,
+            "column_maker.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         py_cmd = [
             "python",
-            str(inputs.get("script_path", "column_maker.py") or "column_maker.py"),
+            str(script),
             "--column-types",
             cls._column_types(inputs),
         ]
@@ -128,6 +214,8 @@ class _ColumnMakerContract(ToolsIUCCommandContract):
             return "input is required"
         if not str(inputs.get("column_types", "")).strip():
             return "column_types is required"
+        if not _COLUMN_TYPES_RE.fullmatch(str(inputs.get("column_types", ""))):
+            return f"Input 'column_types' must be a comma-separated list of {', '.join(COLUMN_MAKER_TYPES)}"
         if cls._header_lines_select(inputs) not in cls.HEADER_OPTIONS:
             return f"header_lines_select must be one of: {', '.join(cls.HEADER_OPTIONS)}"
         non_computable_action = str(
@@ -135,9 +223,16 @@ class _ColumnMakerContract(ToolsIUCCommandContract):
         )
         if non_computable_action not in cls.NON_COMPUTABLE_ACTIONS:
             return f"non_computable_action must be one of: {', '.join(cls.NON_COMPUTABLE_ACTIONS)}"
-        for item in cls._expression_items(inputs):
+        repeated = isinstance(inputs.get("expressions"), (list, tuple)) and bool(inputs.get("expressions"))
+        for index, item in enumerate(cls._expression_items(inputs)):
             if not str(item.get("cond", "")).strip():
                 return "cond is required for every expression"
+            where = f"expressions[{index}]." if repeated else ""
+            problem = column_maker_expression_problem(item.get("cond", ""), input_name=f"{where}cond")
+            if problem is not None:
+                return problem
+            if _ACTION_BREAKERS_RE.search(str(item.get("new_column_name", "") or "")):
+                return f"Input '{where}new_column_name' must not hold a line break, a control character or ';'"
             mode = str(item.get("mode", item.get("add_column_mode", "")) or "")
             if mode not in cls.ADD_COLUMN_MODES:
                 return f"add_column_mode must be one of: {', '.join(cls.ADD_COLUMN_MODES)}"
@@ -545,6 +640,11 @@ class _CompressFileContract(ToolsIUCCommandContract):
             "hidden": {"output": ("STRING", {})},
         }
 
+# The environment variable that hands collection_column_join's awk one element label.
+COLUMN_JOIN_LABEL = "BIONODULO_COLUMN_LABEL"
+_LINE_BREAK_RE = re.compile(r"[\r\n\x00]")
+
+
 class _CollectionColumnJoinContract(ToolsIUCCommandContract):
     """Join multiple tabular collection elements on an identifier column."""
 
@@ -638,10 +738,6 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
         return int(inputs.get(name, default))
 
     @classmethod
-    def _awk_text(cls, value: str) -> str:
-        return value.replace("\\", "\\\\").replace('"', '\\"')
-
-    @classmethod
     def _shell_quote_always(cls, value: str) -> str:
         return "'" + value.replace("'", "'\"'\"'") + "'"
 
@@ -659,18 +755,20 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
             "touch output0.tmp &&",
         ]
         left_identifier_column = identifier_column
+        awk_label = f'ENVIRON["{COLUMN_JOIN_LABEL}"]'
         items = cls._tabular_items(inputs)
         for index, item in enumerate(items):
             path = shlex.quote(item["path"])
-            label = cls._awk_text(item["label"])
+            # The label reaches awk as data, in the environment, never as program text.
+            awk = f"{COLUMN_JOIN_LABEL}={shlex.quote(item['label'])} awk"
             if old_col_in_header:
                 if has_header:
                     lines.extend(
                         [
                             (
-                                f"head -n {has_header} {path} | awk '{{ n = split($0,arr,\"\\t\"); ctr=1; "
+                                f"head -n {has_header} {path} | {awk} '{{ n = split($0,arr,\"\\t\"); ctr=1; "
                                 f"for(i=1;i<=n;i++){{ if( i != {identifier_column} ){{ if( ctr > 1) "
-                                f"{{printf(\"\\t\")}}; printf( \"{label}_%s\", arr[i] ); ctr++ }} }}; "
+                                f"{{printf(\"\\t\")}}; printf( \"%s_%s\", {awk_label}, arr[i] ); ctr++ }} }}; "
                                 'printf( "\\n" ); }\' > input_header.tmp &&'
                             ),
                             (
@@ -683,9 +781,10 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
                     lines.extend(
                         [
                             (
-                                f"awk '{{ n = split($0,arr,\"\\t\"); ctr=1; for(i=1;i<=n;i++){{ "
+                                f"{awk} '{{ n = split($0,arr,\"\\t\"); ctr=1; for(i=1;i<=n;i++){{ "
                                 f"if( i != {identifier_column} ){{ if( ctr > 1) {{printf(\"\\t\")}}; "
-                                f"printf( \"{label}_%s\", i ); ctr++ }} }}; exit }}' {path} > input_header.tmp &&"
+                                f"printf( \"%s_%s\", {awk_label}, i ); ctr++ }} }}; exit }}' {path} "
+                                "> input_header.tmp &&"
                             ),
                             f"LC_ALL=C sort -t \"{literal_tab}\" -k {identifier_column} {path} > input_file.tmp &&",
                         ]
@@ -694,9 +793,9 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
                 lines.extend(
                     [
                         (
-                            f"head -n {has_header} {path} | awk '{{ n = split($0,arr,\"\\t\"); ctr=1; "
+                            f"head -n {has_header} {path} | {awk} '{{ n = split($0,arr,\"\\t\"); ctr=1; "
                             f"for(i=1;i<=n;i++){{ if( i != {identifier_column} ){{ if( ctr > 1) "
-                            f"{{printf(\"\\t\")}}; printf( \"{label}\" ); ctr++ }} }}; "
+                            f"{{printf(\"\\t\")}}; printf( \"%s\", {awk_label} ); ctr++ }} }}; "
                             'printf( "\\n" ); }\' > input_header.tmp &&'
                         ),
                         (
@@ -709,9 +808,9 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
                 lines.extend(
                     [
                         (
-                            f"awk '{{ n = split($0,arr,\"\\t\"); ctr=1; for(i=1;i<=n;i++){{ "
+                            f"{awk} '{{ n = split($0,arr,\"\\t\"); ctr=1; for(i=1;i<=n;i++){{ "
                             f"if( i != {identifier_column} ){{ if( ctr > 1) {{printf(\"\\t\")}}; "
-                            f"printf( \"{label}\"); ctr++ }} }}; exit }}' {path} > input_header.tmp &&"
+                            f"printf( \"%s\", {awk_label}); ctr++ }} }}; exit }}' {path} > input_header.tmp &&"
                         ),
                         f"LC_ALL=C sort -t \"{literal_tab}\" -k {identifier_column} {path} > input_file.tmp &&",
                     ]
@@ -775,6 +874,13 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
                 return f"{name} must be greater than or equal to 0"
         if not str(inputs.get("fill_char", ".")).strip():
             return "fill_char is required"
+        # The join script is written through a here-document, which a line break could end early.
+        if _LINE_BREAK_RE.search(str(inputs.get("fill_char", "."))):
+            return "Input 'fill_char' must not hold a line break"
+        for item in cls._tabular_items(inputs):
+            for key in ("label", "path"):
+                if _LINE_BREAK_RE.search(item[key]):
+                    return f"Input 'input_tabular': the {key} {item[key]!r} must not hold a line break"
         invalid_outputs = [output for output in cls._include_outputs(inputs) if output not in cls.OPTIONAL_OUTPUTS]
         if invalid_outputs:
             return f"include_outputs must be one of: {', '.join(cls.OPTIONAL_OUTPUTS)}"
@@ -967,9 +1073,17 @@ class _CalculateContrastThresholdContract(ToolsIUCCommandContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
+        script = helper_script(
+            cls.NODE_ID,
+            "calculate_contrast_threshold.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "calculate_contrast_threshold.py") or "calculate_contrast_threshold.py"),
+            str(script),
             "-i",
             str(inputs.get("input_file", "")),
         ]
@@ -1129,9 +1243,17 @@ class _CoverageReportContract(ToolsIUCCommandContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "CoverageReport.pl",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "perl",
-            str(inputs.get("script_path", "CoverageReport.pl") or "CoverageReport.pl"),
+            str(script),
             "-b",
             str(inputs.get("input1", "")),
             "-t",
@@ -1293,13 +1415,21 @@ class _ExtractGenomicDnaContract(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         input_format = cls._input_format(inputs)
         output_format = cls._output_format(inputs)
+        script = helper_script(
+            cls.NODE_ID,
+            "extract_genomic_dna.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "mkdir",
             "-p",
             f"{_out(inputs)}/output_dir",
             "&&",
             "python",
-            str(inputs.get("script_path", "extract_genomic_dna.py") or "extract_genomic_dna.py"),
+            str(script),
             "--input",
             str(inputs.get("input", "")),
             "--genome",

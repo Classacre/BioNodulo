@@ -25,7 +25,7 @@ CASES: dict[str, tuple[type[BaseNode], dict[str, Any], str, tuple[str, ...], tup
     "fasta-stats": (
         family.FastaStatsNode,
         {"fasta": "genome.fa"},
-        "python fasta-stats.py",
+        "--fasta genome.fa",
         ("stats.tsv",),
         ("stats_output",),
     ),
@@ -217,10 +217,28 @@ def test_every_owner_has_exact_pinned_wrapper_evidence(node_id: str) -> None:
     assert node_class.AUDIT_STATUS == "contract-checked-no-external-execution"
 
 
+# The Galaxy wrapper files that BioNodulo does not ship; a person names the folder that holds them.
+GALAXY_TOOL_FILES = (
+    "fasta-stats.py", "karyotype-colors.py", "karyotype/karyotype.human.hg38.txt", "circos.conf", "ticks.conf",
+    "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json", "gc_skew.py", "scatter-from-wiggle.py",
+    "text-from-bed.py", "tiles-from-bed.py", "alignments-to-links.py", "stack-histogram.py",
+    "circos_tableviewer.conf", "circos_tableviewer_parse_table.conf",
+)
+
+
 @pytest.mark.parametrize("node_id", sorted(CASES))
-def test_representative_contract_validates_renders_and_maps_outputs(node_id: str, tmp_path: Path) -> None:
+def test_representative_contract_validates_renders_and_maps_outputs(
+    node_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class, raw_inputs, command_fragment, expected_files, expected_ports = CASES[node_id]
+    tools = tmp_path / "galaxy-tools"
+    for name in GALAXY_TOOL_FILES:
+        (tools / name).parent.mkdir(parents=True, exist_ok=True)
+        (tools / name).write_text("# helper\n", encoding="utf-8")
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
     inputs = {**raw_inputs, "output": f"/work/{node_id}"}
+    if node_id == "fasta-stats":
+        inputs["script_path"] = str(tools / "fasta-stats.py")
 
     assert node_class.VALIDATE_INPUTS(inputs) is True
     command = node_class.render_command(inputs)
