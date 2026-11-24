@@ -5,8 +5,9 @@
 // browser tabs, and is mirrored in this tab for when the browser refuses to
 // hand the system clipboard over.
 import { newNodeId } from '../../features/canvasInput/createNode';
+import { newNodeSize } from '../../features/canvasInput/placement';
 import type { WorkflowEdge, WorkflowNode } from '../../types';
-import { placementBounds, snippetNodeSize, type PlacementRect, type PlacementSize } from '../../utils/snippetPlacement';
+import { placementBounds, type PlacementRect, type PlacementSize } from '../../utils/snippetPlacement';
 import { isBoundaryEdgeId, isIOPanelNode } from '../../utils/subgraphView';
 import type { FlowPoint } from './canvasModel';
 
@@ -35,7 +36,7 @@ export type SizeOf = (node: WorkflowNode) => PlacementSize;
 /** A group frame is as large as stored; any other node as the placement estimate says. */
 export function defaultNodeSize(node: WorkflowNode): PlacementSize {
   if (node.type === 'group') return { width: node.ui?.width ?? 320, height: node.ui?.height ?? 200 };
-  return snippetNodeSize(node, node.node_info);
+  return newNodeSize(node, node.node_info);
 }
 
 const strip = (id: string, prefix: string) => (prefix && id.startsWith(prefix) ? id.slice(prefix.length) : id);

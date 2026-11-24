@@ -8,7 +8,7 @@ import { useReactFlow, type FitViewOptions, type Node as RFNode } from '@xyflow/
 import { useTranslation } from 'react-i18next';
 import { portsOfNode } from '../../../features/canvasInput/connectNewNode';
 import { requestNodeSelection } from '../../../features/canvasInput/createNode';
-import { findFreePosition, newNodeSize } from '../../../features/canvasInput/placement';
+import { findFreePosition, linkedInputs, newNodeSize } from '../../../features/canvasInput/placement';
 import { getCanvasPlacementReader } from '../../../state/canvasViewport';
 import { toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowNode } from '../../../types';
@@ -70,12 +70,12 @@ export function useSelectionEdits({
     const measured = rf.getNode(node.id)?.measured;
     return measured?.width && measured.height ? { width: measured.width, height: measured.height } : defaultNodeSize(node);
   }, [rf]);
-  // A node not drawn yet is sized as a new node is placed: a little larger than it turns out.
-  const newSizeOf = useCallback((node: WorkflowNode) => {
+  // A node not drawn yet is sized as a new node is placed: as its body will draw it.
+  const newSizeOf = useCallback((node: WorkflowNode, linked: readonly string[]) => {
     const measured = rf.getNode(node.id)?.measured;
     return measured?.width && measured.height
       ? { width: measured.width, height: measured.height }
-      : newNodeSize(node, nodeMeta(node, objectInfo));
+      : newNodeSize(node, nodeMeta(node, objectInfo), linked);
   }, [rf, objectInfo]);
 
   return useMemo<SelectionEdits>(() => {
@@ -119,7 +119,7 @@ export function useSelectionEdits({
       const made = instantiate(payload, at, { withIncoming, prefix: prefix(), canLink });
       const ids = made.nodes.map(node => node.id);
       const added = new Set(ids);
-      const next = settleFrames([...nodes(), ...made.nodes], added, newSizeOf);
+      const next = settleFrames([...nodes(), ...made.nodes], added, node => newSizeOf(node, linkedInputs(made.edges, node.id)));
       onBeginHistory();
       emitView(next, [...edges(), ...made.edges]);
       onEndHistory();

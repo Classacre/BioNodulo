@@ -9,7 +9,7 @@ import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { newNodeId, requestNodeSelection } from '../../../features/canvasInput/createNode';
 import { nodeForLink } from '../../../features/canvasInput/connectNewNode';
-import { newNodeSize } from '../../../features/canvasInput/placement';
+import { linkedInputs, newNodeSize } from '../../../features/canvasInput/placement';
 import type { QuickAddRequest } from '../../../features/canvasInput/quickAdd';
 import { nodeLogsTargetAtom } from '../../../features/runFeedback/runResults';
 import { toast } from '../../../state/notifications';
@@ -184,7 +184,7 @@ export function useCanvasActions({
       prefix: viewPrefix(refs.path.current), edges: refs.edges.current,
     });
     onBeginHistory();
-    emitView(settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info)), edges);
+    emitView(settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info, linkedInputs(edges, n.id))), edges);
     onEndHistory();
     requestNodeSelection([node.id]);
     if (request.pending && !port) {
