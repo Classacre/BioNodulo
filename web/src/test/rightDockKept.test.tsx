@@ -59,7 +59,7 @@ interface PendingReply { signal: AbortSignal; finish(): void }
 let replies: PendingReply[] = [];
 
 const store = getDefaultStore();
-const PLACEHOLDER = 'Ask about workflows... (Paste images directly)';
+const PLACEHOLDER = 'Ask about workflows...';
 const workflow: Workflow = { id: 'wf-kept', version: '2.0', app: 'bionodulo', name: 'Kept', description: '', nodes: [], edges: [], groups: [] };
 // Drafts are kept per workflow for the whole page's life: each test gets a workflow of its own.
 let commentsWorkflowId = 'wf-kept';

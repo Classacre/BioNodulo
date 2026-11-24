@@ -170,9 +170,9 @@ export const SELECTION_COMMANDS: Command[] = [
     allowRepeat: false,
   }, (actions, ids) => actions.toggleCollapse(ids)),
   {
-    // The key (and the palette) deletes the selected links as well, so it is
-    // not tied to a node selection; from a node's menu or the toolbar, which
-    // name the node, it deletes nodes and their own links only.
+    // The key (and the palette) deletes the selected links as well, so a
+    // selected link is enough; from a node's menu or the toolbar, which name
+    // the node, it deletes nodes and their own links only.
     id: 'canvas.delete',
     titleKey: 'canvas.menu.delete',
     group: COMMAND_GROUPS.Edit,
@@ -180,6 +180,7 @@ export const SELECTION_COMMANDS: Command[] = [
     altBindings: ['Backspace'],
     scope: 'canvas',
     allowRepeat: false,
+    enabled: ctx => ctx.hasSelection || (ctx.canvas?.getSelectedLinkIds().length ?? 0) > 0,
     run: (ctx, args) => {
       ctx.canvas?.actions.remove(selectionTargets(ctx, args), { withSelectedLinks: !argsOf(args).nodeId });
     },

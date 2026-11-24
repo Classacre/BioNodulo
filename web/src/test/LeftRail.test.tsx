@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LeftRail from '../components/layout/LeftRail';
 import { PANELS } from '../features/panels/panelRegistry';
 import i18n, { setLanguage } from '../i18n';
-import { consoleOpenAtom, openPanelsAtom, railPinnedAtom } from '../state/layoutAtoms';
+import { consoleOpenAtom, editorBoundsAtom, openPanelsAtom, railPinnedAtom, rightDockedPanelsAtom } from '../state/layoutAtoms';
 import { setKeybinding } from '../state/keybindings';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
@@ -33,6 +33,8 @@ describe('LeftRail', () => {
     store.set(openPanelsAtom, []);
     store.set(consoleOpenAtom, false);
     store.set(railPinnedAtom, []);
+    store.set(rightDockedPanelsAtom, {});
+    store.set(editorBoundsAtom, { windowWidth: window.innerWidth, width: Math.max(0, window.innerWidth - 64), height: Math.max(0, window.innerHeight - 76) });
   });
 
   it('renders built-in rail labels from the active locale', async () => {
@@ -104,14 +106,41 @@ describe('LeftRail', () => {
     expect(consoleButton).toHaveClass('active');
     expect(nodes).toHaveClass('active');
 
-    // Every open panel is lit, not only the one opened last.
-    act(() => store.set(openPanelsAtom, ['nodes', 'data']));
+    // Every open panel that is shown is lit, not only the one opened last.
+    act(() => {
+      store.set(editorBoundsAtom, { windowWidth: 1600, width: 1536, height: 800 });
+      store.set(rightDockedPanelsAtom, { data: true });
+      store.set(openPanelsAtom, ['nodes', 'data']);
+    });
     expect(nodes).toHaveClass('active');
     expect(screen.getByRole('button', { name: 'Files (Ctrl+1)' })).toHaveClass('active');
 
     act(() => store.set(openPanelsAtom, []));
     expect(nodes).not.toHaveClass('active');
     expect(consoleButton).toHaveClass('active');
+  });
+
+  it('shows a panel that waits out of sight as waiting, not pressed, and says pressing it brings it back', () => {
+    render(<LeftRail />);
+    // A left and a right panel do not both fit beside 480 px of canvas in 1024 px: the one opened last shows.
+    act(() => {
+      store.set(editorBoundsAtom, { windowWidth: 1024, width: 960, height: 700 });
+      store.set(rightDockedPanelsAtom, { data: true });
+      store.set(openPanelsAtom, ['data', 'nodes']);
+    });
+    const files = screen.getByRole('button', { name: 'Files (Ctrl+1). Hidden for lack of room. Press to bring it back.' });
+    const nodes = screen.getByRole('button', { name: 'Nodes (Ctrl+2)' });
+    expect(nodes).toHaveAttribute('aria-pressed', 'true');
+    expect(nodes).not.toHaveClass('is-waiting');
+    expect(files).toHaveAttribute('aria-pressed', 'false');
+    expect(files).toHaveClass('is-waiting');
+    expect(files).not.toHaveClass('active');
+
+    // At a width that holds both, nothing waits.
+    act(() => store.set(editorBoundsAtom, { windowWidth: 1600, width: 1536, height: 800 }));
+    expect(files).toHaveAttribute('aria-pressed', 'true');
+    expect(files).not.toHaveClass('is-waiting');
+    expect(files).toHaveAccessibleName('Files (Ctrl+1)');
   });
 
   it('shows the binding in effect, and none once it is cleared', () => {
@@ -148,9 +177,9 @@ describe('LeftRail', () => {
       await setLanguage(language);
       for (const panel of PANELS) {
         const name = i18n.t(panel.titleKey).toLocaleLowerCase(language);
-        // "Open nodes", "Toggle settings": the command's title ends with the panel's name.
+        // "Open nodes", "Settings": the command's title is, or ends with, the panel's name.
         const title = i18n.t(panel.commandTitleKey).toLocaleLowerCase(language);
-        expect(title.endsWith(` ${name}`), `${language} ${panel.id}: "${title}" names "${name}"`).toBe(true);
+        expect(title === name || title.endsWith(` ${name}`), `${language} ${panel.id}: "${title}" names "${name}"`).toBe(true);
       }
     }
     await setLanguage('en');

@@ -58,6 +58,9 @@ export interface CommandServices {
   toggleFocusMode(): void;
   undo(): void;
   redo(): void;
+  /** Whether the open tab has a step to go back to or forward to. */
+  canUndo(): boolean;
+  canRedo(): boolean;
   toggleSetting(key: CommandSetting): void;
   addNode(meta: NodeMetadata): void;
   nodeCatalog(): ObjectInfo;

@@ -148,7 +148,7 @@ describe('a proposal belongs to the workflow it was made for', () => {
   const onScreen = () => screen.getByLabelText('on screen').textContent;
 
   async function askOnTheOpenTab(question: string) {
-    const box = await screen.findByPlaceholderText('Ask about workflows... (Paste images directly)');
+    const box = await screen.findByPlaceholderText('Ask about workflows...');
     fireEvent.change(box, { target: { value: question } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(chat.release).not.toBeNull());

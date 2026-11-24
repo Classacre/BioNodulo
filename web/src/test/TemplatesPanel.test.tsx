@@ -290,6 +290,32 @@ describe('TemplatesPanel i18n', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('matches a short search on the word, not on a letter off inside long descriptions, and ranks name and tag matches first', async () => {
+    const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
+    const make = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+      id, name, description: '', category: 'Other', tags: [], tools: [], node_count: 3, filename: `${id}.json`, preview_steps: [], ...extra,
+    });
+    templatesPayload = {
+      templates: [
+        make('crispr', 'CRISPR Editing', { description: 'Guide RNA design and off-target screening for a genome editing campaign' }),
+        make('strings', 'String basics', { description: 'Learn to transform and rank a few strings, then plan a trip across the range of a column' }),
+        make('de', 'Differential Expression', { category: 'Statistics', tags: ['rna-seq'] }),
+        make('rnaseq', 'RNA-Seq Pipeline', { description: 'Reads to counts' }),
+        make('assembly', 'Genome Assembly', { description: 'De novo assembly with a transient network of graph reads and a final scaffold' }),
+      ],
+    };
+    render(<TemplatesPanel onClose={() => undefined} onLoadTemplate={() => undefined} />);
+    await waitFor(() => expect(screen.getByText('RNA-Seq Pipeline')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search templates' }), { target: { value: 'rna' } });
+
+    // The name first, then the tag, then the template that only mentions it; the descriptions that
+    // merely contain letters like "rn" or "na" are not matches at all.
+    const shown = [...document.querySelectorAll('.template-card-open')].map(button => button.textContent);
+    expect(shown).toEqual(['RNA-Seq Pipeline', 'Differential Expression', 'CRISPR Editing']);
+    expect(screen.getByText('3 of 5 templates')).toBeInTheDocument();
+  });
+
   describe('what each template needs', () => {
     const catalog = {
       string_primitive: { id: 'string_primitive', display_name: 'String', category: 'utility', requires_external_tools: [] },

@@ -140,6 +140,16 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
   };
 });
 
+/** A rail panel that is open but not shown: its side has no room, or a newer panel holds it. */
+export function panelWaiting(layout: ShellLayout, id: PanelId): boolean {
+  return layout.panels.some(panel => panel.id === id && panel.collapsed);
+}
+
+/** The right-side occupant (Runs, the assistant) is open but not shown for want of room. */
+export function rightDockWaiting(layout: ShellLayout, dock: RightDock): boolean {
+  return layout.rightDock?.id === dock && layout.rightDock.collapsed;
+}
+
 /**
  * What the AI button says about an assistant that is open but out of sight
  * (kept behind another occupant, or no room for it): a reply on its way, or

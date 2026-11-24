@@ -20,7 +20,7 @@ vi.mock('../api/aiChat', () => ({ streamAIChat: vi.fn() }));
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 const KEY = 'bionodulo-ai-sessions';
-const PLACEHOLDER = 'Ask about workflows... (Paste images directly)';
+const PLACEHOLDER = 'Ask about workflows...';
 
 const workflow: Workflow = {
   id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'Chat workflow', description: '',

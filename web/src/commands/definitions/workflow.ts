@@ -17,6 +17,7 @@ export const WORKFLOW_COMMANDS: Command[] = [
     scope: 'canvas',
     // Holding the key must not wrap the fresh group in another group.
     allowRepeat: false,
+    enabled: ctx => ctx.hasSelection,
     run: ctx => { ctx.canvas?.createGroupFromSelection(); },
   },
   {
@@ -27,6 +28,7 @@ export const WORKFLOW_COMMANDS: Command[] = [
     defaultBinding: 'Mod+Shift+G',
     scope: 'canvas',
     allowRepeat: false,
+    enabled: ctx => (ctx.canvas?.getSelectedFrameIds().length ?? 0) > 0,
     run: (ctx, args) => {
       const nodeId = (args as { nodeId?: unknown } | undefined)?.nodeId;
       if (typeof nodeId === 'string') ctx.canvas?.actions.ungroup(nodeId);

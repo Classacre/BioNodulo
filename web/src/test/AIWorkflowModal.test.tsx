@@ -105,7 +105,7 @@ describe('AIWorkflowModal i18n', () => {
       <AIWorkflowModal workflow={wf} presentationHidden={hidden} onClose={() => undefined} onApplyWorkflow={() => undefined} />
     </div></Provider>;
     const view = render(content(false));
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'UNSENT_CONSOLE_DRAFT' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'UNSENT_CONSOLE_DRAFT' } });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['data'], 'UNSENT_CONSOLE.csv', { type: 'text/csv' })] } });
     await screen.findByText('UNSENT_CONSOLE.csv');
     await act(async () => { fireEvent.click(screen.getByTitle('Open in window')); await Promise.resolve(); });
@@ -124,7 +124,7 @@ describe('AIWorkflowModal i18n', () => {
     expect(document.querySelector('.ai-popout')).not.toBeNull();
     expect(hasOpenOverlay()).toBe(true);
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true }); expect(onGraphUndo).toHaveBeenCalledOnce();
-    expect(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)')).toHaveValue('UNSENT_CONSOLE_DRAFT');
+    expect(screen.getByPlaceholderText('Ask about workflows...')).toHaveValue('UNSENT_CONSOLE_DRAFT');
     expect(screen.getByText('UNSENT_CONSOLE.csv')).toBeInTheDocument();
     await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); await Promise.resolve(); });
     expect(document.querySelector('.ai-popout')).toBeNull();
@@ -161,8 +161,8 @@ describe('AIWorkflowModal i18n', () => {
     onTestFinished(() => window.removeEventListener('keydown', onWindowKey));
     const view = render(<><header className="topbar"><button type="button" className="btn-ai">AI</button></header><Dock /></>);
     act(() => openRightDock('ai'));
-    const box = () => screen.getByPlaceholderText<HTMLInputElement>('Ask about workflows... (Paste images directly)');
-    await screen.findByPlaceholderText('Ask about workflows... (Paste images directly)');
+    const box = () => screen.getByPlaceholderText<HTMLInputElement>('Ask about workflows...');
+    await screen.findByPlaceholderText('Ask about workflows...');
 
     // An unsent message: the key is not the dock's, in the box or on a button beside it.
     box().focus();
@@ -221,7 +221,7 @@ describe('AIWorkflowModal i18n', () => {
     </Provider>;
     const view = render(content(false));
     const send = async (question: string) => {
-      fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: question } });
+      fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: question } });
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
     };
 
@@ -258,7 +258,7 @@ describe('AIWorkflowModal i18n', () => {
     const popout = screen.getByRole('dialog', { name: 'AI Workflow Assistant' });
     expect(popout).toHaveAttribute('aria-modal', 'true');
     // It opens on the message field.
-    expect(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)')).toHaveFocus();
+    expect(screen.getByPlaceholderText('Ask about workflows...')).toHaveFocus();
 
     // Focus that strays behind the window is brought back into it.
     act(() => { screen.getByRole('button', { name: 'Behind' }).focus(); });
@@ -331,7 +331,7 @@ describe('AIWorkflowModal i18n', () => {
     const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     expect(screen.getByText('TEAM_A')).toBeInTheDocument();
     expect(screen.queryByText('OTHER_USER')).not.toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'PRIVATE_DRAFT' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'PRIVATE_DRAFT' } });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['private'], 'PENDING_A.csv', { type: 'text/csv' })] } });
     await screen.findByText('PENDING_A.csv');
     act(() => store.set(cloudConfigAtom, cloudConfig('team-b')));
@@ -362,7 +362,7 @@ describe('AIWorkflowModal i18n', () => {
     const store = createStore(); store.set(cloudConfigAtom, cloudConfig('team-a'));
     const apply = vi.fn();
     const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={apply} /></Provider>);
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'TEAM_A_PENDING_PROMPT' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'TEAM_A_PENDING_PROMPT' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(signal.aborted).toBe(false);
     act(() => store.set(cloudConfigAtom, cloudConfig('team-b')));
@@ -413,7 +413,7 @@ describe('AIWorkflowModal i18n', () => {
     const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow({ id: 'foreign-a' })} onClose={() => undefined} onApplyWorkflow={apply} /></Provider>);
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['private'], 'GUEST_A.csv', { type: 'text/csv' })] } });
     await screen.findByText('GUEST_A.csv');
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'GUEST_A_PROMPT' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'GUEST_A_PROMPT' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(screen.getByRole('button', { name: 'Apply Changes' })).toBeInTheDocument();
     view.rerender(<Provider store={store}><AIWorkflowModal workflow={workflow({ id: 'foreign-b' })} onClose={() => undefined} onApplyWorkflow={apply} /></Provider>);
@@ -478,7 +478,7 @@ describe('AIWorkflowModal i18n', () => {
     const apply = vi.fn();
     const modal = (wf: Workflow) => <AIWorkflowModal workflow={wf} onClose={() => undefined} onApplyWorkflow={apply} />;
     const view = render(modal(workflow({ id: 'own-a', name: 'Workflow A' })));
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'Add trimming' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'Add trimming' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await screen.findByRole('button', { name: 'Apply Changes' });
 
@@ -530,7 +530,7 @@ describe('AIWorkflowModal i18n', () => {
     const current = workflow({ name: 'Cloud draft' });
     render(<AIWorkflowModal workflow={current} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
     expect(screen.getByText('Send a prompt to your MCP host. Replies appear in the host chat.')).toBeInTheDocument();
-    expect(screen.queryByTitle('Attach file')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Attach a file, or paste an image')).not.toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText('Ask your host AI about this workflow...'), { target: { value: 'Review this workflow' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await screen.findByText('Sent to host AI. Continue in the host chat.');
@@ -580,7 +580,7 @@ describe('AIWorkflowModal i18n', () => {
 
     // A press outside closes it too.
     fireEvent.click(sessions);
-    fireEvent.mouseDown(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'));
+    fireEvent.mouseDown(screen.getByPlaceholderText('Ask about workflows...'));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
     fireEvent.click(sessions);
@@ -603,7 +603,7 @@ describe('AIWorkflowModal i18n', () => {
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
     fireEvent.click(screen.getByTitle('Sessions'));
     fireEvent.click(screen.getByTitle('Delete'));
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), {
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), {
       target: { value: 'Hello replacement' },
     });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
@@ -639,10 +639,10 @@ describe('AIWorkflowModal i18n', () => {
     );
     expect(screen.getByRole('button', { name: 'Sugerir siguiente paso' })).toHaveAttribute(
       'title',
-      'Según el flujo de trabajo actual, ¿qué siguiente paso de análisis debería agregar?',
+      'Según el flujo de trabajo actual, ¿qué siguiente paso de análisis debería añadir?',
     );
-    expect(screen.getByTitle('Adjuntar archivo')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)')).toBeInTheDocument();
+    expect(screen.getByTitle('Adjuntar un archivo o pegar una imagen')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Pregunta sobre flujos...')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resumir mi workflow' })).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Pregunta sobre workflows... (pega imagenes directamente)')).not.toBeInTheDocument();
@@ -735,7 +735,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), {
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), {
       target: { value: 'Add MultiQC' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -779,7 +779,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos...'), {
       target: { value: 'Crear workflow sin nombre' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
@@ -818,7 +818,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), {
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), {
       target: { value: 'Rename it' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -847,7 +847,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos...'), {
       target: { value: 'Ayudame con QC' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
@@ -865,7 +865,7 @@ describe('AIWorkflowModal i18n', () => {
       const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
       render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
       clock = 97_000;
-      fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), {
+      fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), {
         target: { value: 'Check progress' },
       });
       fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -889,7 +889,7 @@ describe('AIWorkflowModal i18n', () => {
     });
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'scan' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'scan' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
     expect(await screen.findByText('Final response')).toBeInTheDocument();
     expect(screen.getByText('Model response received')).toBeInTheDocument();
@@ -907,7 +907,7 @@ describe('AIWorkflowModal i18n', () => {
     });
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'check' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'check' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
     expect(screen.getAllByText('Checking nodes')).toHaveLength(1);
     expect(screen.getByText('Done')).toBeInTheDocument();
@@ -924,7 +924,7 @@ describe('AIWorkflowModal i18n', () => {
     const onApplyWorkflow = vi.fn();
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={onApplyWorkflow} />);
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), {
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), {
       target: { value: 'Change workflow' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -956,7 +956,7 @@ describe('AIWorkflowModal i18n', () => {
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={onApplyWorkflow} />);
     const applyButton = screen.getByRole('button', { name: 'Apply Changes' });
     expect(applyButton).toBeEnabled();
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), {
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), {
       target: { value: 'A newer question' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -985,7 +985,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos...'), {
       target: { value: 'Ayudame con QC' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
@@ -1039,7 +1039,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.paste(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
+    fireEvent.paste(screen.getByPlaceholderText('Pregunta sobre flujos...'), {
       clipboardData: {
         getData: (type: string) =>
           type === 'text'
@@ -1068,7 +1068,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos...'), {
       target: { value: 'rna workflow' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
@@ -1085,7 +1085,7 @@ describe('AIWorkflowModal i18n', () => {
     vi.mocked(apiPost).mockRejectedValueOnce(new ApiError('HTTP 429', 429, 'Too Many Requests', { error: 'Daily assistant quota reached' }));
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'help' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'help' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('The assistant request failed: Daily assistant quota reached')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
@@ -1122,7 +1122,7 @@ describe('AIWorkflowModal i18n', () => {
     });
     const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
     render(<AIWorkflowModal workflow={workflow({ id: 'wf-open', name: 'RNA-seq QC' })} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'Run it' } });
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'Run it' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
 
     expect(isOwnRunId('assistant-run')).toBe(true);
@@ -1146,7 +1146,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), {
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), {
       target: { value: 'rna workflow' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -1178,7 +1178,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    const chatInput = screen.getByPlaceholderText('Ask about workflows... (Paste images directly)');
+    const chatInput = screen.getByPlaceholderText('Ask about workflows...');
     fireEvent.change(chatInput, { target: { value: '/' } });
 
     // Both skills listed once the fetch resolves.
@@ -1219,7 +1219,7 @@ describe('AIWorkflowModal i18n', () => {
       />,
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos de trabajo... (pega imágenes directamente)'), {
+    fireEvent.change(screen.getByPlaceholderText('Pregunta sobre flujos...'), {
       target: { value: 'Ayudame con QC' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));

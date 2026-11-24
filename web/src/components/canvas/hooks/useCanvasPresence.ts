@@ -29,17 +29,19 @@ export function useCanvasSelection(onCollabSelection?: (selection: AwarenessStat
   // callbacks that need the latest value without re-binding.
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedIdsRef = useRef<Set<string>>(new Set());
+  const selectedLinkIdsRef = useRef<Set<string>>(new Set());
   const onCollabSelectionRef = useRef(onCollabSelection);
   onCollabSelectionRef.current = onCollabSelection;
   const onSelectionChange = useCallback((params: OnSelectionChangeParams) => {
     const idList = params.nodes.map(n => n.id);
     const ids = new Set(idList);
     selectedIdsRef.current = ids;
+    selectedLinkIdsRef.current = new Set(params.edges.map(edge => edge.id));
     setSelectedIds(idList);
     setSelectedNodeId(ids.size === 1 ? idList[0] : null);
     onCollabSelectionRef.current?.({ nodeIds: idList, box: null });
   }, [setSelectedNodeId]);
-  return { selectedIds, selectedIdsRef, onSelectionChange };
+  return { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange };
 }
 
 // The pointer is published in flow (world) coordinates, throttled to one update

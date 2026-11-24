@@ -32,6 +32,9 @@ function canvasStub() {
     createGroupFromSelection: vi.fn(),
     ungroupSelection: vi.fn(),
     exitSubgraph: vi.fn(),
+    getSelectedNodeIds: () => ['a', 'frame'],
+    getSelectedLinkIds: () => [] as string[],
+    getSelectedFrameIds: () => ['frame'],
   };
 }
 
@@ -181,7 +184,7 @@ describe('the keybinding service', () => {
 
   it('groups the selection on its key, also after the key is changed', () => {
     const canvas = canvasStub();
-    install({ canvas: canvas as unknown as WorkflowCanvasRef });
+    install({ canvas: canvas as unknown as WorkflowCanvasRef, hasSelection: true });
 
     expect(press(KEYS.group).defaultPrevented).toBe(true);
     expect(canvas.createGroupFromSelection).toHaveBeenCalledOnce();
@@ -198,7 +201,7 @@ describe('the keybinding service', () => {
 
   it('runs a command that ignores auto-repeat once per key press, and still claims the repeats', () => {
     const canvas = canvasStub();
-    const { services } = install({ canvas: canvas as unknown as WorkflowCanvasRef });
+    const { services } = install({ canvas: canvas as unknown as WorkflowCanvasRef, hasSelection: true });
 
     press(KEYS.group);
     expect(press({ ...KEYS.group, repeat: true }).defaultPrevented).toBe(true);
@@ -250,7 +253,7 @@ describe('the keybinding service', () => {
 
   it('leaves a level of a subgraph on Escape', () => {
     const canvas = canvasStub();
-    install({ canvas: canvas as unknown as WorkflowCanvasRef });
+    install({ canvas: canvas as unknown as WorkflowCanvasRef, hasSelection: true });
 
     press({ key: 'Escape', code: 'Escape' });
     expect(canvas.exitSubgraph).toHaveBeenCalledOnce();
@@ -264,7 +267,7 @@ describe('the keybinding service', () => {
   it('maps Mod to Cmd on a Mac', () => {
     vi.stubGlobal('navigator', { userAgent: MAC_USER_AGENT });
     const canvas = canvasStub();
-    const { services } = install({ canvas: canvas as unknown as WorkflowCanvasRef });
+    const { services } = install({ canvas: canvas as unknown as WorkflowCanvasRef, hasSelection: true });
 
     expect(press({ key: 'g', code: 'KeyG', ctrlKey: true }).defaultPrevented).toBe(false);
     expect(canvas.createGroupFromSelection).not.toHaveBeenCalled();

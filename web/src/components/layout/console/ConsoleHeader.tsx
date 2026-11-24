@@ -2,25 +2,10 @@ import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import Icon from '../../ui/Icon';
 import { copyText } from '../../../features/runs/runDetail';
+import MiddlePath from '../runs/MiddlePath';
 import '../../../styles/ux/runs.css';
 
 export type ConsoleTab = 'logs' | 'outputs' | 'report';
-
-/**
- * A long path shortened in the middle: the head gives way first, the last
- * folder (the run's own) stays readable.
- */
-function MiddlePath({ path }: { path: string }) {
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  const head = cut > 0 ? path.slice(0, cut) : '';
-  const tail = cut > 0 ? path.slice(cut) : path;
-  return (
-    <span className="console-outputs-path" title={path}>
-      {head && <span className="console-outputs-path-head">{head}</span>}
-      <span className="console-outputs-path-tail">{tail}</span>
-    </span>
-  );
-}
 
 /**
  * The console's tabs, the tools of the open tab, and where the selected run
