@@ -445,7 +445,7 @@ test.describe('docking', () => {
       await route.fulfill({
         status: 200,
         headers: { 'content-type': 'text/event-stream' },
-        body: `data: ${JSON.stringify(step)}\n\ndata: [DONE]\n\n`,
+        body: `data: ${JSON.stringify(step)}\n\ndata: {"type":"reply","content":"Here is the change."}\n\ndata: [DONE]\n\n`,
       });
     });
     const box = page.locator('.ai-drawer .ai-input-row input[type="text"]');

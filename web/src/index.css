@@ -1699,9 +1699,10 @@ body.is-dragging-panel {
 /* Minimap */
 /* Native React Flow <MiniMap> / <Controls> position themselves (bottom-right /
    bottom-left). Where a panel lies over the canvas (a narrow window) they move
-   clear of it; a canvas with too little width left shows no minimap. */
-.workflow-canvas-host .react-flow__minimap {
-  right: calc(15px + var(--right-panel-inset, 0px));
+   clear of it; a canvas with too little width left shows no minimap. As
+   specific as React Flow's own placement of a panel, or that wins. */
+.workflow-canvas-host .react-flow__panel.react-flow__minimap {
+  right: var(--right-panel-inset, 0px);
 }
 .workflow-canvas-host .react-flow__panel.react-flow__controls { left: var(--left-panel-inset, 0px); }
 .app-shell.canvas-crowded .react-flow__minimap { display: none; }
