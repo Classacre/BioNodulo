@@ -473,6 +473,30 @@ test('three shipped templates keep their nodes apart at their saved positions', 
   }
 });
 
+test('inside a subgraph the dots of the Inputs panel sit on its right edge and those of the Outputs panel on its left edge', async ({ editorHost, page }) => {
+  await openWorkflow(editorHost, page, 'robust_designer', catalog);
+  await page.keyboard.press('Shift+1');
+  const subgraph = page.locator('.react-flow__node[data-id^="subgraph_"]').first();
+  await expect(subgraph).toBeVisible();
+  await subgraph.locator('.bio-node-header').click({ button: 'right' });
+  await page.getByRole('menu').first().getByRole('menuitem', { name: /Enter subgraph/ }).click();
+  for (const [kind, edge] of [['inputs', 'right'], ['outputs', 'left']] as const) {
+    const panel = page.locator(`.bio-subgraph-io[data-io-kind="${kind}"]`);
+    await expect(panel).toBeVisible();
+    // Each dot (the ports and the '+' row) is centred on the panel's border, not inside it.
+    const off = await panel.evaluate((el, side) => {
+      const box = el.getBoundingClientRect();
+      const border = side === 'right' ? box.right : box.left;
+      return [...el.querySelectorAll('.react-flow__handle')].map(handle => {
+        const dot = handle.getBoundingClientRect();
+        return Math.round(Math.abs((dot.left + dot.right) / 2 - border));
+      });
+    }, edge);
+    expect(off.length, `${kind} panel dots`).toBeGreaterThan(1);
+    expect(Math.max(...off), `${kind} panel: dot distance from its ${edge} edge`).toBeLessThanOrEqual(3);
+  }
+});
+
 test('a box selection dragged by its frame hides the toolbar while it moves, and Alt leaves a copy', async ({ editorHost, page }) => {
   const ids = await openWorkflow(editorHost, page, 'body');
   await frame(page, ids.num);

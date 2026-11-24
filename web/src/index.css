@@ -1341,7 +1341,9 @@ body.is-dragging-panel {
 /* min-width:0 lets a column be narrower than its widest label, which then ends
    in an ellipsis instead of pushing the row past the node boundary. */
 .bio-node-inputs, .bio-node-outputs { display: flex; flex-direction: column; min-width: 0; }
-.bio-node-outputs { text-align: right; }
+/* Outputs always take the right track, also when they are the only column (the
+   Subgraph inputs panel), so their dots sit at the node's right edge. */
+.bio-node-outputs { text-align: right; grid-column: 2; }
 /* A port row keeps a 14 px gutter at the node's edge for its dot, so the dot
    never sits on the first letter of the label. */
 .bio-node-port { display: flex; align-items: center; position: relative; min-width: 0; }
@@ -1593,7 +1595,6 @@ body.is-dragging-panel {
   .collab-comment-pin.unread { animation: none; }
 }
 
-/* Comment thread popover (flow coords). */
 /* Drawn on the screen beside its node; NodeComments sets its place, width and
    greatest height, and the thread scrolls inside it. */
 .collab-comment-popover {
