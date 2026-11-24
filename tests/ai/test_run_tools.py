@@ -100,12 +100,23 @@ async def test_run_workflow_refuses_an_invalid_graph_without_queueing(tmp_path: 
         return "never"
 
     workflow = {"id": "wf", "nodes": [{"id": "n1", "type": "does_not_exist"}], "edges": []}
-    ctx = ToolContext(workflow=workflow, registry=_Registry(), run_queue=SimpleNamespace(submit=submit))
+    queue = SimpleNamespace(submit=submit)
+    # With the code tools on, validation answers, as it does for a run from the editor.
+    code_tools_on = SimpleNamespace(get=lambda key, default=None: True)
+    ctx = ToolContext(workflow=workflow, registry=_Registry(), run_queue=queue, settings_manager=code_tools_on)
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
     assert result["status"] == "error"
     assert "validation_errors" in result["result"]
+    assert submitted == []
+
+    # With them off (the default), a type the app does not have is refused before that: its
+    # steps cannot be read for programs.
+    result = await aexecute_tool("run_workflow", {}, ToolContext(workflow=workflow, registry=_Registry(), run_queue=queue))
+
+    assert result["status"] == "error"
+    assert result["result"]["shape_problems"] == ["node 'n1': 'does_not_exist' is not a node type this app has"]
     assert submitted == []
 
 
@@ -530,11 +541,11 @@ async def test_download_dataset_budget_covers_every_file_of_an_accession(tmp_pat
 
 @pytest.mark.asyncio
 async def test_download_dataset_single_url_takes_dest_name_as_given(tmp_path: Path, fake_downloads) -> None:
-    fake_downloads.sizes = {"https://example.org/files/reads.fq": 10}
+    fake_downloads.sizes = {"https://zenodo.org/records/1/files/reads.fq": 10}
     ctx = ToolContext(workflow={}, settings=SimpleNamespace(project_root=tmp_path))
 
     result = await aexecute_tool(
-        "download_dataset", {"source": "https://example.org/files/reads.fq", "dest_name": "mine.fq"}, ctx)
+        "download_dataset", {"source": "https://zenodo.org/records/1/files/reads.fq", "dest_name": "mine.fq"}, ctx)
 
     assert result["status"] == "ok", result
     assert Path(result["result"]["downloaded"][0]["path"]).name == "mine.fq"

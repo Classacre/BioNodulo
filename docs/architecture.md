@@ -237,15 +237,26 @@ node parameter is part of the workflow document, which a run keeps whole to
 reopen and retry it; the credential store (`credential://`) keeps it out.
 
 The mask recognises a secret for certain: token shapes, basic
-authentication, a value after a secret keyword (`--password x`,
-`DB_PASSWORD=x`, `PGPASSWORD=x`, `DB_PWD=x`, a connection string's
-`Pwd=x`), the password of `curl -u user:password` (also `--user`, `-U`,
+authentication, an `Authorization: Bearer` header with the scheme in any
+case, a value after a secret keyword (`--password x`, `DB_PASSWORD=x`,
+`PGPASSWORD=x`, `DB_PWD=x`, a connection string's `Pwd=x`, `--passphrase x`,
+`--pass x` and openssl's `-pass pass:x`, `DB_PASS=x`, `ASPERA_SCP_PASS=x`,
+`SSHPASS=x`, `--account-key x`, curl's `--oauth2-bearer x`, and an option in
+camelCase that ends in Token, Secret or Passphrase, or in Key after api,
+access, secret, private or account: `--accessToken x`, `--clientSecret x`),
+the password of `curl -u user:password` (also `--user`, `-U`,
 `--proxy-user`) and of `sshpass -p password`, URL user info and the query of
-a signed URL. Checksums, plain queries, paths, the shell's `pwd: /path` and
-`PWD=/path`, a file such as `/etc/passwd` and a parser's
-`unexpected token: ATG` stay readable. Masking takes time linear in the
-length of the text. Output summaries use the broader `redact_secret_text`,
-which also masks every URL query and long random-looking runs.
+a signed URL. A bare value ends at a comma that begins the next pair
+(`user=alice,password=x,host=db`). An argument list that the text quotes as
+Python prints it (the message of `CalledProcessError` and `TimeoutExpired`,
+`f"{argv}"`, a tuple, `Path` and bytes items, the same list as JSON) is
+masked with the rules of an argument list below. Checksums, plain queries,
+paths, the shell's `pwd: /path` and `PWD=/path`, a file such as
+`/etc/passwd`, a parser's `unexpected token: ATG`, `bypass`,
+`--pass-through`, `--passphrase-file`, a VCF's `PASS` and `--sortKey` stay
+readable. Masking takes time linear in the length of the text. Output
+summaries use the broader `redact_secret_text`, which also masks every URL
+query and long random-looking runs.
 
 Masking comes before quoting. A command given as an argument list is masked
 argument by argument (`redact_argument_list` in `credentials.py`), each as
@@ -255,18 +266,40 @@ whatever it holds (a quote, a blank, a line break):
 - the argument after curl's `-u`, `--user`, `-U`, `--proxy-user` and after
   sshpass's `-p`, and the value attached to them (`-ualice:x`,
   `--user=alice:x`, `-px`);
-- the password attached to `-p` of the MySQL and MariaDB clients (`mysql`,
-  `mysqldump`, `mysqladmin`, `mysqlimport`, `mariadb`, `mariadb-dump`:
-  `-px`; a bare `-p` prompts and `-P` is the port), and the argument after
-  `-p` (or attached to it) of `docker login`, `podman login` and `az login`;
-  the program is known by its base name, behind a path or `env NAME=value`
-  too;
+- the password a program takes on a flag that no keyword names: attached to
+  `-p` of the MySQL and MariaDB clients (`mysql`, `mysqldump`, `mysqladmin`,
+  `mysqlimport`, `mysqlcheck`, `mysqlshow`, `mysqlslap`, `mysqlpump`,
+  `mysqlbinlog` and their `mariadb` names: `-px`; a bare `-p` prompts and
+  `-P` is the port); after `-p` (or attached to it) of the login command of
+  `docker`, `podman`, `nerdctl`, `buildah`, `skopeo`, `oras`, `helm`,
+  `crane`, `az`, `apptainer` and `singularity` (`docker login`,
+  `apptainer remote login`, `helm registry login`), and of `synapse`; after
+  `-P` of `unzip` and `zip`; attached to `-p` of 7-Zip (`7z`, `7za`, `7zr`,
+  `7zz`); after `-k` and `-K` of `openssl`, and `pass:x` after its
+  `-passin` and `-passout`; after the comma of `lftp -u user,x`; after `-a`
+  of `redis-cli`. Such a rule reads only the arguments of its program, and
+  the program is the command: its first word that is not `NAME=value`, known
+  by its base name (behind a path too, without `.exe`), or the command that
+  a launcher runs: `env`, `sudo`, `doas`, `time`, `nice`, `nohup`, `setsid`,
+  `timeout`, `stdbuf`, `xargs`, `ssh HOST`, `sshpass`, `docker` or `podman`
+  `run IMAGE`, `exec CONTAINER` and `compose run` or `exec SERVICE`,
+  `kubectl exec ... --`, `wsl` (after `--` or `-e`), `apptainer` or
+  `singularity` `exec IMAGE` and `run IMAGE`, and `conda`, `mamba`,
+  `micromamba` or `pixi` `run`; a container started with
+  `--entrypoint` runs that program with the words after its image. A path or
+  an argument that only holds a program's name switches nothing on
+  (`find /data/mysql -print`, `docker run img tool login -p 4` keep their
+  `-p`);
 - the argument after an option that names a secret (`--password`,
-  `--db-password`, `--token`, `--api-key`) and what follows its `=`;
+  `--db-password`, `--token`, `--api-key`, `--passphrase`, `--accessToken`)
+  and what follows its `=`;
 - an argument that is `NAME=value` or `Name: value` with a secret's name
   (`PGPASSWORD=x`, `-ePGPASSWORD=x`, `--env=API_TOKEN=x`, `X-Api-Key: x`),
   to its end, and such a pair inside a list of pairs (`user=a&password=x`,
-  `Server=db;Pwd=x;`, `host=db password=x`), to the list's separator;
+  `Server=db;Pwd=x;`, `host=db password=x`, `user=a,password=x,uid=1000`),
+  to the list's separator;
+- an argument that is an `Authorization:` header, to its end, whatever the
+  scheme (the scheme stays, except Bearer);
 - the user info of an argument that is a URL, or that ends in one
   (`--index-url=https://user:x@host/`).
 
@@ -291,8 +324,16 @@ command line like a shell: a backslash line continuation joins lines, a
 separator inside quotes does not end the command, a quoted password is
 masked up to the quote that ends its word (`'it'"'"'s'` and `"it\"s"`
 included), and an option quoted together with its value is read as one
-(`'--password=two words'`, `'-ualice:two words'`). Known limits of the text
-rules, which hold for a shell string and for the text inside one argument:
+(`'--password=two words'`, `'-ualice:two words'`). A quoted word that holds
+`curl` is also read as the script it may quote (`bash -c '...'`,
+`ssh host "..."`, the engine's `bash -c` for an environment), up to three
+quotes deep: its own `&&`, `;` and `|` end curl's command, so
+`... && pip install -U git+https://...` and `rsync -avu user@host:/in/ .`
+after a curl in such a script are shown whole. Every exit that shows a
+command reads the shown line with the text rules again (the runner, the
+failure reason, the run's reason), so a line shown for an argument list is
+one that the text rules leave as it is. Known limits of the text rules,
+which hold for a shell string and for the text inside one argument:
 
 - a secret that holds a line break is shown from the break on;
 - `'NAME=two words'` (a name, not an option, quoted together with its value)
@@ -303,12 +344,28 @@ rules, which hold for a shell string and for the text inside one argument:
   angle bracket;
 - the value after an option and a blank is not masked when it begins with
   `-` (`--password -x`);
+- a bare value ends at a comma that begins the next pair, so a bare password
+  that holds a comma followed by a name and `=` (`--password=a,b=c`) is shown
+  from that comma (a quoted one is masked whole);
 - a flag and its value in one double-quoted word (`"-ualice:x y"`) is not
   read for curl and sshpass;
+- a password that is quoted inside a script that is itself quoted
+  (`bash -c 'curl --user '"'"'alice:x y'"'"' URL'` as text) is not found;
+  the engine masks such a script before it quotes it;
+- a printed argument list is read only when it is whole (an argument list
+  cut off in a message is read as text), and one printed inside an item of
+  another printed list is read as text;
 - what no rule names is not masked: an `Authorization` header with a scheme
-  other than Basic or Bearer, SQL (`PASSWORD 'x'`), a password in the source
-  text of a script; in a shell string (not in an argument list) also
-  `mysql -pSECRET`, `docker login -p`, `podman login -p` and `az login -p`.
+  other than Basic or Bearer, a value after `bearer` without the header name,
+  SQL (`PASSWORD 'x'`), a password in the source text of a script, a name in
+  camelCase in front of `=` or `:` (`accessToken: x`; as an option it is
+  masked), a name that ends in `pass` without a separator (`PGPASS=x`, other
+  than `SSHPASS`), `htpasswd -b file user x`, `smbclient -U user%x`,
+  `sqlcmd -P x`, `mongo`'s and `mongodump`'s `-p x`; in a shell string (not
+  in an argument list) also every password that only a rule of a program
+  reads: `mysql -pSECRET`, the login commands' `-p`, `unzip -P`, `7z -p`,
+  `openssl -k` and `-passin pass:`, `lftp -u user,x`, `synapse -p`,
+  `redis-cli -a`.
 
 Limits in an argument list: the argument after a secret option is left alone
 when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
@@ -316,7 +373,13 @@ false, none or null as a whole (`no Kq8Wj5` is a value, masked); an argument tha
 to its end even when it is a command given to `ssh` (`ssh host
 'PGPASSWORD=x psql'` shows `PGPASSWORD=***`); a URL password that holds `/`,
 `?` or `#` is found only when what stands before that character is not a
-host and port (`name:digits`, or an empty port).
+host and port (`name:digits`, or an empty port). A rule of a program does
+not reach that program behind a launcher the list above does not name
+(`srun`, `mpirun`, `parallel`, `bash -c 'mysql -px'`), nor a command given
+to `ssh` or a launcher as one argument (`ssh host 'mysql -px'`), nor options
+run together with its flag (`mysql -vpx`, `unzip -oP x`); behind `ssh`, an
+option written after the host is read as the command. sshpass and curl are
+known by their word, as in a text, wherever it stands.
 
 ## Node registry
 
@@ -357,6 +420,131 @@ without an explicit overwrite argument, and write through a temporary name in
 the target folder, so an interrupted write never leaves a partial file under
 the final name. Reads of workspace files and run logs read no more than they
 return.
+
+"Applied" is not the same as "reviewed": a workflow someone sent is applied as
+soon as it is opened, and a note inside it can ask the assistant to run it.
+Unless the user turns on `bionodulo.ai.allowCodeTools` (the code tools, off by
+default), the assistant therefore does not start a workflow that runs a
+program it carries, and the system prompt says that notes, labels and
+parameter text inside a workflow are data, not instructions. `run_workflow`
+and `retry_run` refuse such a workflow, queue nothing and tell the model to
+ask the user to press Run.
+
+The check has one reading of a workflow, the form the editor writes, and
+refuses every other form before it looks for programs ("This workflow is
+stored in a form the assistant cannot check"). The executor accepts more:
+nodes as a dict keyed by id, values under a node's `inputs` or `widgets`,
+links written as `source`/`target`. Each of those once got a program past a
+check that read them differently, so the form is listed, and what is not
+listed is refused, at the top and in every subgraph (`_shape_problems` in
+`bionodulo/ai/tools.py`): `nodes` is a list of objects with the editor's
+keys; an id is a plain name used once; a type is a note, a frame, a subgraph
+or a registered type exactly as written; a node's values are in `params`, an
+object, and nowhere else; `edges` is a list of `{id, from: {node, output},
+to: {node, input}}` between nodes of that level; `parameters` is a list of
+named text, number or yes/no values; a subgraph holds its workflow and its
+ports (`name`, `type`, `innerNodeId`, `innerSlot`) as the editor writes them,
+at most eight deep. Every shipped template and what the editor sends pass; a
+test reads the editor's types (`web/src/types.ts`) and fails when a field is
+added there and not here.
+
+In that form a step counts (`_code_steps`) when its node type declares an
+input for a program and the workflow gives it one. Such an input is named for
+a command, a script, an executable, a jar, an interpreter or another workflow
+(the Shell Command's `command`, an R script, the `script_path` of a wrapped
+tool, a sub-workflow's path, a batch's template), for code given as text over
+several lines or as a file (Python code's `code`), or for the folder a tool's
+own scripts are started from (`installation_dir`, `repository_dir`). It
+counts when a link feeds it, when it holds anything but nothing (for program
+text: anything but the type's own default text), when its default itself
+names a file (a script, jar or program named without a folder is looked for
+in the step's working folder, where other steps can write), and when it is a
+choice whose value is not one of the choices. An input the type does not show
+(a hidden one such as `tool_directory`, or one it does not declare) counts by
+the same names when the workflow gives it a value or a link. Muted and
+bypassed steps count; steps inside subgraphs count under their path, and a
+port of a subgraph counts as a link. The node types come from the registry
+the run will use, never from a list of type names.
+
+Two more rules do not depend on how an input is named. Every Write File step
+counts, whatever it holds (`_WRITES_ANY_FILE`). Many tools start code from
+their working folder by a name in their own code, which no input shows: the
+AMAS nodes run `./check_interleaved.py`, the Circos helpers run
+`scatter-from-wiggle.py` and the like, `python -m` imports from that folder
+and Rscript reads `.Rprofile` there. Write File writes text the workflow
+supplies to a path the workflow names, not confined to the run, so it can put
+a script under such a name into a later step's folder; counting the writer
+closes that for every reader at once. A test fails when another node type
+declares a text input named for content and an input named for a path to
+write, unless it is counted or reviewed. And a step that gives `output_dir` or
+`context`, or is fed one by a link, counts unless its type shows an input of
+that name (`_RUN_PLUMBING`): `CommandNode` takes `output_dir` from the node's
+values as the folder the tool runs in and writes to, and `context` is the
+run's own context.
+
+The check is not a sandbox. It stops the direct routes: a shell, script or
+command step; a stored form the editor does not write; a step that writes a
+file the workflow supplies; run plumbing that a workflow sets. A workflow it
+lets through still runs its tools with the app's rights, and three routes
+stay open. They are known limits, in the engine and in tool nodes, and go to
+a package of their own (finding cp4-123):
+
+- a tool that starts a helper script or loads code from its working folder by
+  a name in its code (AMAS, the Circos helpers, `python -m`, `.Rprofile`),
+  together with any tool that writes its output to a path the workflow names
+  (`taxonkit_create_taxdump` passes its `out_dir` to `--out-dir`): such a
+  tool can leave a file where the next one starts it;
+- an input that the tool reads as an expression or a formula in a language of
+  its own: the R formula terms of DESeq2's `design_formula` go through
+  `as.formula` into its model matrix, where R evaluates them; the column
+  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`;
+- a value that is exactly a shell operator (`;`, `&&`, `|`) in a tool that
+  runs its command through a shell: `_shell_join` in
+  `bionodulo/nodes/command_node.py` leaves it unquoted (cp4-121, package
+  CP-46).
+
+Of the same kind and also not looked for: a command template takes a value
+for any name in braces, also one the type does not declare, and tools read
+configuration and model files in their own languages.
+`save_as_template` has no such rule: it runs nothing, everything it stores is
+on the user's canvas, and a template opens as a draft that the assistant may
+not run either; there is no other way to save a template.
+
+With the code tools off, `download_dataset` fetches only run accessions (ENA)
+and URLs on a fixed list of data hosts (`DATA_DOWNLOAD_HOSTS` in
+`bionodulo/ai/tools.py`); any other host is refused before its name is even
+looked up, and so is a redirect to one. A URL the model composes can only
+carry text to these providers, never to a host named by a paper or a file. An
+entry with a leading dot stands for the domain and every host under it:
+
+- archives: `.ebi.ac.uk` (ENA and EBI), `.ncbi.nlm.nih.gov` (NCBI and SRA),
+  `.zenodo.org`, `.figshare.com`;
+- databases the tool nodes fetch from: `.ensembl.org`, `.uniprot.org`,
+  `.rcsb.org`, `.kegg.jp`, `.string-db.org`, `api.genome.ucsc.edu`,
+  `api.platform.opentargets.org`;
+- hosts the shipped templates download inputs from: `hgdownload.soe.ucsc.edu`,
+  `cdn.oxfordnanoportal.com`, `github.com`, `raw.githubusercontent.com`,
+  `media.githubusercontent.com`, `genome-idx.s3.amazonaws.com`,
+  `sg-nex-data.s3.amazonaws.com`, `huttenhower.sph.harvard.edu`,
+  `cmprod1.cibio.unitn.it`.
+
+A listed host that hands a file to another host is refused with it (Figshare
+serves its files from Amazon S3). To add a host, add it to the list in
+`tools.py` and here; `tests/ai/test_download_dataset_egress.py` checks both,
+and that every input a shipped template downloads stays allowed. With the
+code tools on, any public host is fetched.
+
+`read_workspace_file` masks the value after a secret-named key in every text
+file. In JSON and YAML a key counts as in the parsed file (a whole file is
+parsed and masked as data); in other text a name counts when its last word is
+a secret word (`db_password`, `GITHUB_TOKEN`, `api_key`, but not `sort_key`
+or `token_count`), and the run log mask follows. A value that goes on below
+its key (a YAML block, brackets left open, a triple-quoted string) is masked
+there too, also in a head the read cut short. A file holding a private key,
+one the file routes refuse (dot-files, `*.pem`, `*.key`, SSH `id_*` keys,
+`*.p12`, `*.pfx`, `*.ppk`, `*.kdbx`, `*credentials*`, `netrc`, `kubeconfig`,
+`*.tfvars`, the settings files) and one whose path names a login (`token`,
+`secret`, `password`, `api_key` as a word) is not read at all.
 
 ## Catalogs and compatibility
 

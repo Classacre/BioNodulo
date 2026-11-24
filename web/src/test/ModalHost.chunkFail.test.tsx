@@ -11,7 +11,7 @@ import { rightDockAtom } from '../features/layout/dockLayout';
 import { closeRightDock, openRightDock } from '../features/layout/layoutActions';
 import { shellLayoutAtom } from '../features/layout/shellLayout';
 import { ModalHost, type ModalShell } from '../features/modals/ModalHost';
-import { closeModal, isModalOpen, openModal } from '../features/modals/modalRegistry';
+import { activeModalAtom, closeModal, openModal } from '../features/modals/modalRegistry';
 import { hasOpenModalLayer } from '../state/dialogStack';
 import { lightboxImagesAtom, lightboxOpenAtom } from '../state/lightboxAtoms';
 import { hasOpenOverlay } from '../state/overlays';
@@ -56,6 +56,9 @@ const shell: ModalShell = {
   workflow, objectInfo: {}, updateWorkflow: vi.fn(), importWorkflow: vi.fn(),
   applyWorkflow: vi.fn(), submitBatch: vi.fn(), focusNode: vi.fn(), openRecent: vi.fn(), openCloudWorkflow: vi.fn(), newCloudWorkflow: vi.fn(),
 };
+
+/** The modal ModalHost shows, as it reads it. */
+const activeModalId = () => store.get(activeModalAtom)?.id;
 
 async function errorDialog() {
   return screen.findByRole('dialog', { name: LOAD_FAILED });
@@ -103,7 +106,7 @@ describe('a registry modal whose code fails to load', () => {
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
-    expect(isModalOpen('export')).toBe(false);
+    expect(activeModalId()).toBeUndefined();
     expectNothingLeftOpen();
   });
 
@@ -111,12 +114,12 @@ describe('a registry modal whose code fails to load', () => {
     render(<ModalHost shell={shell} />);
     act(() => openModal('export'));
     clickClose(await errorDialog());
-    expect(isModalOpen('export')).toBe(false);
+    expect(activeModalId()).toBeUndefined();
     expectNothingLeftOpen();
 
     act(() => openModal('export'));
     clickClose(await errorDialog());
-    expect(isModalOpen('export')).toBe(false);
+    expect(activeModalId()).toBeUndefined();
     expectNothingLeftOpen();
   });
 

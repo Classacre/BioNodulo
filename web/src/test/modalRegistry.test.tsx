@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModalHost, type ModalShell } from '../features/modals/ModalHost';
-import { closeModal, isModalOpen, openModal } from '../features/modals/modalRegistry';
+import { getDefaultStore } from 'jotai';
+import { activeModalAtom, closeModal, openModal } from '../features/modals/modalRegistry';
 import { useRestoreVersion } from '../features/modals/useRestoreVersion';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import type { Workflow } from '../types';
@@ -60,6 +61,9 @@ function shell(overrides: Partial<ModalShell> = {}): ModalShell {
   };
 }
 
+/** The modal ModalHost shows, as it reads it. */
+const activeModalId = () => getDefaultStore().get(activeModalAtom)?.id;
+
 afterEach(() => {
   act(() => { for (const id of ['export', 'import', 'bulkParams'] as const) closeModal(id); });
   act(() => dismissAllNotifications());
@@ -79,11 +83,11 @@ describe('modal registry', () => {
     act(() => openModal('export'));
     expect(await screen.findByRole('dialog', { name: 'Export stub' })).toHaveTextContent('Alignment');
     expect(loaded.export).toHaveBeenCalledTimes(1);
-    expect(isModalOpen('export')).toBe(true);
+    expect(activeModalId()).toBe('export');
 
     fireEvent.click(screen.getByRole('button', { name: 'Close export' }));
     expect(screen.queryByRole('dialog', { name: 'Export stub' })).not.toBeInTheDocument();
-    expect(isModalOpen('export')).toBe(false);
+    expect(activeModalId()).toBeUndefined();
   });
 
   it('replaces one exclusive modal with the next', async () => {
@@ -94,8 +98,8 @@ describe('modal registry', () => {
     act(() => openModal('import'));
     expect(await screen.findByRole('dialog', { name: 'Import stub' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Export stub' })).not.toBeInTheDocument();
-    expect(isModalOpen('export')).toBe(false);
-    expect(isModalOpen('import')).toBe(true);
+    expect(activeModalId()).not.toBe('export');
+    expect(activeModalId()).toBe('import');
   });
 
   it('edits the nodes that were selected when the bulk dialog opened, in one update', async () => {

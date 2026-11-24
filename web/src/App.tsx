@@ -125,6 +125,7 @@ import { focusModeAtom } from './state/layoutAtoms';
 import { batchCountAtom, hostStatusAtom, runSubmittingAtom } from './state/runAtoms';
 import { openModal } from './features/modals/modalRegistry';
 import { landingViewport } from './features/templates/templateLanding';
+import { remapTemplateWorkflow } from './features/templates/templateIds';
 import { useTemplateDeepLink } from './features/templates/templateDeepLink';
 import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
@@ -167,27 +168,6 @@ function workflowFromCollabSnapshot(workflowId: string, snapshot: Record<string,
     groups: valuesFromUnknownRecord<Workflow['groups'][number]>(snapshot.groups),
     outputs: {},
   };
-}
-
-function remapTemplateWorkflow(data: Workflow): Workflow {
-  const oldToNew = new Map<string, string>();
-  data.nodes = data.nodes.map((n, i) => {
-    const newId = `${n.type}_${Date.now()}_${i}`;
-    oldToNew.set(n.id, newId);
-    return { ...n, id: newId };
-  });
-  data.edges = data.edges.map(e => ({
-    ...e,
-    from: { ...e.from, node: oldToNew.get(e.from.node) || e.from.node },
-    to: { ...e.to, node: oldToNew.get(e.to.node) || e.to.node },
-  }));
-  data.outputs = Object.fromEntries(
-    Object.entries(data.outputs || {}).map(([name, nodeId]) => [
-      name,
-      oldToNew.get(nodeId) || nodeId,
-    ]),
-  );
-  return data;
 }
 
 async function fetchTemplateWorkflow(template: TemplateInfo): Promise<Workflow | null> {
@@ -1507,6 +1487,9 @@ export default function App() {
 
   const handleApplyWorkflow = useCallback((wf: Workflow) => {
     const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
+    // One undo step, also on a tab with no edit yet: Ctrl+Z brings back what
+    // the tab showed, and in a room or a cloud tab that goes out like any edit.
+    workflowDocuments.contentReplaced(activeWorkflowId);
     setWorkflow(activeIndex, () => sharedWorkflow);
     if (collabSessionActive) {
       if (collabDoc) {

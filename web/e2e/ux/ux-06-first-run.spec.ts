@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { expectInside, expectNoOverlap, expectTextNotClipped, look, VIEWPORTS } from './look';
+import { expectInside, expectNoOverlap, expectTextNotClipped, look, resizeTo, VIEWPORTS } from './look';
 
 const PKG = 'UX-06';
 const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
@@ -110,7 +110,7 @@ test('a fresh profile opens on the canvas with the start card, not a dialog', as
   await expect(card(page).getByRole('heading', { name: 'Start a workflow' })).toBeVisible();
   await expect(rows(page)).toHaveCount(3);
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     await expectCardCentred(page);
     const boxes = await Promise.all((await rows(page).all()).map(boxOf));
     for (const box of boxes) {
@@ -134,7 +134,7 @@ test('a fresh profile opens on the canvas with the start card, not a dialog', as
   await page.keyboard.press('Control+1');
   await expect(page.locator('.rail-panel-wrap')).toBeVisible();
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     await expectCardCentred(page);
     await expectNoOverlap(card(page), page.locator('.rail-panel-wrap'));
   }
@@ -176,7 +176,7 @@ test('each start works; the card leaves with the first node and returns with the
 test('Help opens a menu; ? opens the shortcut sheet with the mouse and touchpad gestures', async ({ editorHost, page }) => {
   await editorHost.open();
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     await page.locator('nav.left-rail').getByRole('button', { name: 'Help' }).click();
     const menu = page.getByRole('menu', { name: 'Help' });
     await expect(menu.getByRole('menuitem')).toHaveText([
@@ -225,7 +225,7 @@ test('Help > Welcome is one page with no network request', async ({ editorHost, 
   await expect(dialog.getByRole('listitem')).toHaveCount(4);
   await expect(dialog.getByRole('button', { name: /opens in your browser/ })).toHaveCount(3);
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     const box = await boxOf(dialog);
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(size.height);
@@ -289,7 +289,7 @@ const largestWithNotes = shipped
 test('a large template opens on its Notes node, readable', async ({ editorHost, page }) => {
   await editorHost.open();
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     await loadFromGallery(page, String(largestWithNotes.summary.name));
     await expectLandedOnNote(page, 'Notes');
     await shoot(page, '5-template-landed');
@@ -300,12 +300,12 @@ test('the largest template opens on its overview note at 0.75', async ({ editorH
   await editorHost.open();
   // Its eleven notes include one taller than a 700 px window shows at 0.75:
   // the large window shows it whole, the small one from its top-left corner.
-  await page.setViewportSize(VIEWPORTS[0]);
+  await resizeTo(page, VIEWPORTS[0]);
   await loadFromGallery(page, String(largest.summary.name));
   await expectLandedOnNote(page, 'Phase Map');
   await shoot(page, '5-largest-landed');
 
-  await page.setViewportSize(VIEWPORTS[1]);
+  await resizeTo(page, VIEWPORTS[1]);
   await loadFromGallery(page, String(largest.summary.name));
   const note = nodes(page).filter({ has: page.locator('.bio-node-note-body') }).filter({ hasText: 'Phase Map' }).first();
   await expect.poll(async () => {

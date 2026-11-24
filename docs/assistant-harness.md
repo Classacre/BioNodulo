@@ -66,6 +66,10 @@ comments indicate an open connection, not completed model or tool work.
 - Tools that write code or run programs the user installed (`write_custom_node`,
   `import_skills`, `run_feynman`) are neither offered to the model nor executed
   unless the setting `bionodulo.ai.allowCodeTools` is true. It is off by default.
+  While it is off, `run_workflow` and `retry_run` also refuse a workflow with a
+  step that runs a command, a script or code the workflow carries, and
+  `download_dataset` fetches only from a fixed list of data hosts (see "AI
+  assistant" in [architecture](architecture.md)).
 - Three identical failing calls stop the turn rather than loop indefinitely.
 - Malformed arguments, unavailable tools, nested domain errors, empty replies,
   incomplete streams and truncated model output cannot become silent success.

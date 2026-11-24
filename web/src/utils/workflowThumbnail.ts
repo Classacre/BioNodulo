@@ -11,13 +11,14 @@
 // one-shot canvas purely for image encoding.
 
 import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
+import { GROUP_DEFAULT_COLOR } from '../components/canvas/model/rfElements';
 import i18n from '../i18n';
 import { getSetting } from '../settings/store';
 import { nodeColor } from './nodeColor';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 import {
   NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_LINKED_ROW_H, NODE_NOTE_PAD, NODE_NOTE_TEXT_W,
-  NODE_PIN_H, NODE_TEXT_BOX_TEXT_W, NODE_TEXT_FIELD_H, NODE_TEXT_LINE_H, NODE_TEXT_MAX_LINES, NODE_WIDTH,
+  NODE_NOTE_WIDTH, NODE_PIN_H, NODE_TEXT_BOX_TEXT_W, NODE_TEXT_FIELD_H, NODE_TEXT_LINE_H, NODE_TEXT_MAX_LINES, NODE_WIDTH,
   formatJsonWidgetValue, getInteractiveWidgetEntries, isInlineFileValueSpec, wrappedLineCount,
 } from './nodeLayout';
 import { resolveNodeOutputs } from './nodeOutputs';
@@ -28,6 +29,19 @@ const WIDGET_BLOCK_PAD = 8;
 
 function isNote(node: WorkflowNode): boolean { return node.type === 'note'; }
 function isReroute(node: WorkflowNode): boolean { return node.type === 'reroute'; }
+function isFrame(node: WorkflowNode): boolean { return node.type === 'group'; }
+
+// A frame's size when it has none of its own, as on the canvas
+// (components/canvas/model/rfElements.ts).
+const FRAME_DEFAULT_W = 320;
+const FRAME_DEFAULT_H = 200;
+
+/** The width a node is drawn at on the canvas (a reroute is drawn larger here, to be seen). */
+function drawnWidth(node: WorkflowNode): number {
+  if (isReroute(node)) return 40;
+  if (isFrame(node)) return node.ui?.width ?? FRAME_DEFAULT_W;
+  return isNote(node) ? NODE_NOTE_WIDTH : NODE_WIDTH;
+}
 
 function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown): number {
   if (spec.multiline || spec.type === 'JSON') {
@@ -155,7 +169,9 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     const inputs = linkedTo.get(edge.to.node);
     if (inputs) inputs.push(edge.to.input); else linkedTo.set(edge.to.node, [edge.to.input]);
   }
-  const heights = new Map(nodes.map(node => [node.id, estimateNodeHeight(node, metaOf(node), linkedTo.get(node.id) ?? [])]));
+  const heights = new Map(nodes.map(node => [node.id, isFrame(node)
+    ? node.ui?.height ?? FRAME_DEFAULT_H
+    : estimateNodeHeight(node, metaOf(node), linkedTo.get(node.id) ?? [])]));
   const estimateOf = (node: WorkflowNode) => heights.get(node.id) ?? NODE_HEADER_H;
 
   let minX = Infinity;
@@ -163,7 +179,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const node of nodes) {
-    const w = isReroute(node) ? 40 : NODE_WIDTH;
+    const w = drawnWidth(node);
     const h = estimateOf(node);
     minX = Math.min(minX, node.position[0]);
     minY = Math.min(minY, node.position[1]);
@@ -178,13 +194,34 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   const offY = (height - bh * scale) / 2 + (pad - minY) * scale;
   const toScreen = (x: number, y: number): [number, number] => [x * scale + offX, y * scale + offY];
 
+  // Frames, behind everything they hold.
+  for (const node of nodes) {
+    if (!isFrame(node)) continue;
+    const color = node.ui?.color || GROUP_DEFAULT_COLOR;
+    const [x0, y0] = toScreen(node.position[0], node.position[1]);
+    body.push(
+      `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${(drawnWidth(node) * scale).toFixed(1)}" ` +
+      `height="${(estimateOf(node) * scale).toFixed(1)}" rx="${Math.max(2, 8 * scale).toFixed(1)}" ` +
+      `fill="${esc(color)}" fill-opacity="0.08" stroke="${esc(color)}" stroke-opacity="0.6" stroke-width="1"/>`,
+    );
+    const title = node.ui?.title;
+    if (title) {
+      const maxChars = Math.max(6, Math.floor((drawnWidth(node) - 20) * scale / 6));
+      const text = title.length > maxChars ? title.slice(0, maxChars - 1) + '…' : title;
+      body.push(
+        `<text x="${(x0 + 6).toFixed(1)}" y="${(y0 + Math.max(10, 18 * scale)).toFixed(1)}" font-family="Inter, sans-serif" ` +
+        `font-weight="600" font-size="${Math.max(9, 12 * scale).toFixed(1)}" fill="${esc(color)}">${esc(text)}</text>`,
+      );
+    }
+  }
+
   // Edges (behind nodes).
   const byId = new Map(nodes.map(node => [node.id, node]));
   for (const edge of workflow.edges || []) {
     const a = byId.get(edge.from.node);
     const b = byId.get(edge.to.node);
     if (!a || !b) continue;
-    const aW = isReroute(a) ? 40 : NODE_WIDTH;
+    const aW = drawnWidth(a);
     const aH = estimateOf(a);
     const bH = estimateOf(b);
     const [x1, y1] = toScreen(a.position[0] + aW, a.position[1] + aH / 2);
@@ -199,6 +236,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
 
   // Nodes.
   for (const node of nodes) {
+    if (isFrame(node)) continue;
     const ui = node.ui || {};
     const color = ui.color || nodeColor(metaOf(node) ?? { id: node.type });
     if (isReroute(node)) {
@@ -209,7 +247,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     }
     const nh = estimateOf(node);
     const [x0, y0] = toScreen(node.position[0], node.position[1]);
-    const w = NODE_WIDTH * scale;
+    const w = drawnWidth(node) * scale;
     const h = nh * scale;
     const radius = Math.max(2, 8 * scale);
     if (isNote(node)) {
@@ -228,7 +266,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
       );
     }
     const label = ui.title || node.type || i18n.t('workflowThumbnail.nodeFallback');
-    const maxChars = Math.max(6, Math.floor((NODE_WIDTH - 12) * scale / 6));
+    const maxChars = Math.max(6, Math.floor((drawnWidth(node) - 12) * scale / 6));
     const text = label.length > maxChars ? label.slice(0, maxChars - 1) + '…' : label;
     const fontSize = Math.max(9, 11 * scale);
     // As on the canvas: dark on a light header, white on a dark one; a note's
