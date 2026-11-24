@@ -17,6 +17,9 @@ import pytest
 
 from bionodulo.contract.secret_keys import (
     COUNT_NAME_ENDINGS,
+    KEY_DATA_FOLLOWERS,
+    KEY_DATA_WORDS,
+    KEY_OWNER_WORDS,
     ORDINARY_PLURALS,
     PASS_COUNT_WORDS,
     SECRET_KEY_ENDINGS,
@@ -244,7 +247,7 @@ _TRIPLE_WORDS = (
     "credentials", "secrets", "passwords", "passphrases", "auths", "keys", "tokens", "key", "token", "secret",
     "password", "auth", "apikey", "accesstoken", "privatekey", "max", "count", "prompt", "used", "per", "pass",
     "two", "qc", "client", "access", "private", "refresh", "api", "db", "json", "sort", "user",
-    "maxtoken", "usedtoken", "tokenused", "maxtokens",
+    "maxtoken", "usedtoken", "tokenused", "maxtokens", "aws", "batch", "col",
 )
 # A further sample of three-word combinations of all corpus words: every _TRIPLE_STEP-th one, modulo their number.
 _TRIPLE_SAMPLE = 15_000
@@ -270,8 +273,9 @@ def _spellings(words: tuple[str, ...], *, separators: tuple[str, ...] = ()) -> s
 
 
 def _corpus_words() -> list[str]:
-    """The contract's words, the frozen rules' words, the plural of each secret word, the owner words, and the
-    token counts written as one word (``maxtoken``, ``usedtokens``)."""
+    """The contract's words, the frozen rules' words, the plural of each secret word, the owner words, the words
+    next to ``key`` that make it a secret or data, and the token counts written as one word (``maxtoken``,
+    ``usedtokens``)."""
     secret = {
         *SECRET_KEY_WORDS, *SECRET_KEY_ENDINGS, *SECRET_KEY_PLURAL_WORDS, *_TIP._SECRET_KEY_PARTS,
         *_TIP._SECRET_KEY_SUFFIXES, *_BASE_SECRET_KEY_PARTS,
@@ -280,6 +284,7 @@ def _corpus_words() -> list[str]:
         secret | {word + "s" for word in secret} | set(ORDINARY_PLURALS) | set(COUNT_NAME_ENDINGS)
         | set(TOKEN_COUNT_WORDS) | set(TOKENS_COUNT_WORDS) | {"pass"} | set(PASS_COUNT_WORDS)
         | set(TOKEN_CREDENTIAL_WORDS) | set(_TIP._SECRET_QUALIFIERS) | set(_OWNER_WORDS)
+        | set(KEY_OWNER_WORDS) | set(KEY_DATA_WORDS) | set(KEY_DATA_FOLLOWERS)
         | _RUN_TOGETHER_TOKEN_COUNTS | _RUN_TOGETHER_TOKENS_COUNTS
     )
 
@@ -350,6 +355,8 @@ _TOKEN_CREDENTIALS = frozenset(
     | set(SECRET_KEY_PLURAL_WORDS) | set(TOKEN_CREDENTIAL_WORDS)
 )
 _CONTRACT_ENDINGS = (*SECRET_KEY_ENDINGS, *(ending + "s" for ending in SECRET_KEY_ENDINGS))
+# The endings of contract rule 6 with a provider's or credential's key: awskey, openaikeys.
+_OWNER_KEY_ENDINGS = tuple(f"{owner}key{plural}" for owner in KEY_OWNER_WORDS for plural in ("", "s"))
 
 
 def _tip_rule_without_token():
@@ -398,9 +405,37 @@ def _exempt_split_only(name: str) -> bool:
     return _TIP._name_words(name) != words and not _tip_rule("_".join(words))
 
 
+def _exempt_data_key(name: str) -> bool:
+    """Exemption 3: a ``key`` that names a column, a field or a name (``sort_key``, ``batch_key``, ``key_col``).
+
+    Reason: a bare ``key`` has been a secret word since the first rule, so every shipped parameter that selects a
+    column by key was masked (``batch_key``, ``cell_type_key``, ``join_key``, INT ``key_col``) and the dry-run
+    preview hid every occurrence of its value. Contract rule 7 reads the word next to ``key``: a data word before it
+    (``KEY_DATA_WORDS``) or after it (``KEY_DATA_FOLLOWERS``), both lists taken from the shipped parameters. The rule
+    is narrow. No word of the name may be a provider or credential word (``aws_sort_key``, ``api_key_column``) or end
+    like a secret, also with a provider's key (``x_accesskey_sort_key``). And the tip rule must show the name once
+    every such ``key`` is replaced by a neutral word, so a name the tip masks for a second reason
+    (``sort_key_password``, ``key_col_token``) is not exempt.
+    """
+    words = _name_words(name)
+    data = {
+        index for index, word in enumerate(words)
+        if word == "key" and (
+            (index and words[index - 1] in KEY_DATA_WORDS)
+            or (index + 1 < len(words) and words[index + 1] in KEY_DATA_FOLLOWERS)
+        )
+    }
+    if not data or set(words) & set(KEY_OWNER_WORDS):
+        return False
+    if any(word.endswith(_CONTRACT_ENDINGS + _OWNER_KEY_ENDINGS) for word in words):
+        return False
+    return not _tip_rule("_".join("x" if index in data else word for index, word in enumerate(words)))
+
+
 _EXEMPTIONS = {
     "singular token count": _exempt_singular_token_count,
     "tip splitter only": _exempt_split_only,
+    "data key": _exempt_data_key,
 }
 
 
@@ -432,12 +467,18 @@ def test_the_exemptions_are_rules_that_cover_only_their_kind() -> None:
         assert _tip_rule(name) and not is_secret_key(name) and _exempt_singular_token_count(name), name
     for name in ("x/two_pass", "secret_x/count", "xétwo_pass", "TAG._PASS", "has-n__pass"):
         assert _tip_rule(name) and not is_secret_key(name) and _exempt_split_only(name), name
+    for name in ("sort_key", "batchKey", "CELL_TYPE_KEY", "key_col", "key-column-a", "key_name", "key_capt_idx",
+                 "json_sort_key", "key_col_list", "join_key_sort_key"):
+        assert _tip_rule(name) and not is_secret_key(name) and _exempt_data_key(name), name
     # Not exempt: a credential word or a second reason of the tip; the current rule masks these.
     for name in ("max_token_db_pass", "credentials_json", "max_client_tokens", "max_client_token", "refresh_token_used",
                  "max_token_privatekey", "max_tokens_privatekey", "github_token", "prompt_token_tokens",
                  "t_otal_token", "toétal token", "max_tokens_two_pass_word", "limit_primaryaccess_tokens",
                  "max_token_accesstoken", "max_client_tokens_maxtoken", "refresh_tokens_usedtoken",
-                 "max_tokens_maxtoken_privatekey", "max_tokens_maxtoken_db_pass"):
+                 "max_tokens_maxtoken_privatekey", "max_tokens_maxtoken_db_pass",
+                 "key", "license_key", "new_key", "database_key", "key_sort", "aws_sort_key", "api_key_column",
+                 "sort_key_password", "key_col_token", "x_accesskey_sort_key", "sort_key_githubkey", "key_sort_key",
+                 "openai_sort_key", "batch_key_db_pass"):
         assert _exemption(name) is None and _tip_rule(name) and is_secret_key(name), name
 
 
@@ -449,7 +490,8 @@ def test_the_corpus_is_generated_from_every_kind_of_word() -> None:
     for name in ("credentials_json", "GOOGLE_APPLICATION_CREDENTIALS_JSON", "secrets-dict", "passwords.map",
                  "credentialsJson", "max_client_tokens", "used_pass_token", "maxTokens", "two_pass", "s3_credentials",
                  "db passwords", "x/secret", "max_tokens_maxtoken", "prompt_tokens_usedtoken",
-                 "maxTokensMaxtoken"):
+                 "maxTokensMaxtoken", "aws_keys", "openaiKeys", "githubkeys", "AWS_KEYS", "batch_key", "key_col",
+                 "aws_sort_key", "api_key_col", "sort_key_password"):
         assert name in corpus, name
     # The token counts written as one word are generated, in both the singular and the plural spelling.
     for word in _RUN_TOGETHER_TOKEN_COUNTS | _RUN_TOGETHER_TOKENS_COUNTS:
@@ -474,6 +516,12 @@ def _why_masked_now(name: str) -> str:
         return "a plural secret word"
     if words[-1] == "pass":
         return "a password pass"
+    if any(
+        "".join(words[: index + 1]).endswith(_OWNER_KEY_ENDINGS)
+        and not "".join(words[: index + 1]).endswith(_CONTRACT_ENDINGS)
+        for index in range(len(words))
+    ):
+        return "a provider's or credential's key or keys"
     if compact.endswith(("keys", "tokens")):
         return "keys or tokens after an owner word"
     if any(word in ORDINARY_PLURALS for word in words[1:-1]):

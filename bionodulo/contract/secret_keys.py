@@ -31,14 +31,25 @@ The backend (``bionodulo.core.credentials.is_secret_key``) and the editor
    than ``token``, also with an ``s`` (``max_tokens_db_password``,
    ``limit_primaryaccess_tokens``).
 6. Otherwise the name is a secret when the words joined with ``_`` or with
-   nothing, or one of the words, are in ``SECRET_KEY_WORDS``, when one of the
-   words is in ``SECRET_KEY_PLURAL_WORDS`` (``credentials_json``,
-   ``secrets_dict``), or when the words run together end with an entry of
-   ``SECRET_KEY_ENDINGS``, also with an ``s`` (``accesstoken``,
-   ``refreshTokens``, ``inherit_secrets``), or do so up to a word ``keys`` or
-   ``tokens`` (``access_keys_file``, ``refresh_tokens_used``). The words
-   ``keys`` and ``tokens`` are not secret words themselves: ``sort_keys``,
-   ``response_keys`` and ``keys_file`` name keys, not secrets.
+   nothing, or one of the words, are in ``SECRET_KEY_WORDS`` (but see rule 7
+   for the word ``key``), when one of the words is in
+   ``SECRET_KEY_PLURAL_WORDS`` (``credentials_json``, ``secrets_dict``), or
+   when the words run together end with an entry of ``SECRET_KEY_ENDINGS`` or
+   with a word of ``KEY_OWNER_WORDS`` followed by ``key``, either also with an
+   ``s`` (``accesstoken``, ``refreshTokens``, ``inherit_secrets``,
+   ``aws_keys``, ``openaiKeys``), or do so up to a word ``keys`` or
+   ``tokens`` (``access_keys_file``, ``refresh_tokens_used``,
+   ``github_keys_file``). The words ``keys`` and ``tokens`` are not secret
+   words themselves: ``sort_keys``, ``response_keys`` and ``keys_file`` name
+   keys, not secrets.
+7. The word ``key`` names a column, a field or a name, not a secret, when the
+   word before it is in ``KEY_DATA_WORDS`` (``sort_key``, ``batch_key``,
+   ``cell_type_key``) or the word after it is in ``KEY_DATA_FOLLOWERS``
+   (``key_col``, ``key_column_a``, ``key_name``), unless a word of the name
+   is in ``KEY_OWNER_WORDS`` (``aws_sort_key``, ``api_key_column``) or ends
+   like a secret in rule 6 (``x_accesskey_sort_key``). The name is then judged
+   by its other words. A bare ``key``, and a ``key`` next to a word on
+   neither list (``license_key``, ``new_key``), stays a secret.
 
 A true or false under a secret name is shown by both sides: it says whether
 there is a secret (``inherit_secrets``, a tool's ``pass`` switch) and is none
@@ -112,6 +123,80 @@ SECRET_KEY_ENDINGS: tuple[str, ...] = (
 and "auth" are left out: "monkey", "oauth", "sort_keys". ``accesstoken``, ``authtoken`` and ``refreshtoken`` add
 nothing to ``token`` in rule 6; in rule 5 they keep a name that ends in one from reading as a count
 (``limit_primaryaccess_tokens``)."""
+
+KEY_OWNER_WORDS: tuple[str, ...] = (
+    "access",
+    "account",
+    "anthropic",
+    "api",
+    "auth",
+    "aws",
+    "azure",
+    "bearer",
+    "client",
+    "deploy",
+    "encryption",
+    "gcp",
+    "github",
+    "gitlab",
+    "google",
+    "gpg",
+    "hf",
+    "hmac",
+    "huggingface",
+    "jwt",
+    "license",
+    "llm",
+    "master",
+    "ncbi",
+    "nim",
+    "nvidia",
+    "oauth",
+    "openai",
+    "openrouter",
+    "pgp",
+    "private",
+    "refresh",
+    "secret",
+    "service",
+    "session",
+    "signing",
+    "slack",
+    "ssh",
+    "ssl",
+    "stripe",
+    "tls",
+)
+"""Providers and kinds of credential whose ``key`` or ``keys`` is a secret (``aws_keys``, ``openai_keys``,
+``deploy_key``), also run together (``githubkeys``). A word of this list anywhere in the name keeps a ``key`` a
+secret next to a data word (``aws_sort_key``). ``id`` is left out: ``id_keys`` already ends like a secret, and next to
+``key`` it names an identifier. So is ``public``: a public key is no secret."""
+
+KEY_DATA_WORDS: tuple[str, ...] = (
+    "accumulator",
+    "annotate",
+    "batch",
+    "cache",
+    "header",
+    "join",
+    "sort",
+    "target",
+    "type",
+)
+"""Words that make the ``key`` after them a column, a field or a name (``sort_key``, ``batch_key``,
+``cell_type_key``): the words of the shipped parameters that hold one. ``database`` and ``new`` are left out although
+a shipped parameter has them (``database_key`` names a MetaPhlAn database, ``new_key`` is a yes or no): a database's
+encryption key and the new key of a rotation are written the same way."""
+
+KEY_DATA_FOLLOWERS: tuple[str, ...] = (
+    "capt",
+    "col",
+    "column",
+    "miss",
+    "name",
+)
+"""Words that make the ``key`` before them a column, a field or a name (``key_col``, ``key_column_a``, ``key_name``,
+csvtk's ``key_capt_idx`` and ``key_miss_repl``): the words of the shipped parameters that hold one."""
 
 COUNT_NAME_ENDINGS: tuple[str, ...] = (
     "count",
@@ -222,7 +307,9 @@ SECRET_KEY_EXAMPLES: dict[str, tuple[str, ...]] = {
         "OAuthToken", "GITHUB_TOKENS", "githubToken", "api_token", "apiKey", "APIKey", "API_KEY", "api_keys",
         "apiKeys", "openaiApiKeys", "openaiapikey", "X-Api-Key", "API Key", "x-api-key", "clientSecret",
         "clientSecrets", "api_secrets", "privateKey", "ssh_private_key", "ssh_key", "ssh_keys", "aws_access_keys",
-        "sort_key", "password", "passwords", "nested.password", "dbpassword", "credentials", "aws_credentials",
+        "key", "aws_keys", "AWS_KEYS", "openai_keys", "openaiKeys", "github_keys", "githubkeys", "deploy_keys",
+        "aws_keys_file", "license_key", "new_key", "aws_sort_key", "api_key_column", "x_accesskey_sort_key",
+        "password", "passwords", "nested.password", "dbpassword", "credentials", "aws_credentials",
         "awscredential", "secrets", "auth", "Authorization", "bearer", "token", "accesstoken",
         "input_access_token", "github_token_input", "refresh_token_used", "per_user_token", "output_token",
         "cached_token", "api_token_limit", "inputtoken", "use_api_key", "is_secret", "inherit_secrets",
@@ -241,6 +328,8 @@ SECRET_KEY_EXAMPLES: dict[str, tuple[str, ...]] = {
         "value", "threads", "continuation_tokens", "input_tokens", "outputTokens", "cached_tokens",
         "prompttokens", "tokens", "session_token_count", "key_count", "secret_count", "token_counts", "two_pass",
         "tag_pass", "nPass", "passage", "bypass", "dbpass", "keys_file", "tokens_list", "sort_keys_list",
+        "sort_key", "sortKey", "batch_key", "cell_type_key", "join_key", "key_col", "KEY_COLUMN", "key_column_a",
+        "key_name", "key_capt_idx",
     ),
 }
 """Names both implementations must classify as listed."""

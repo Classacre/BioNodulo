@@ -433,6 +433,86 @@ export const SECRET_KEY_ENDINGS = [
 ] as const;
 
 /**
+ * Providers and kinds of credential whose `key` or `keys` is a secret (`aws_keys`, `openai_keys`,
+ * `deploy_key`), also run together (`githubkeys`). A word of this list anywhere in the name keeps a `key` a
+ * secret next to a data word (`aws_sort_key`). `id` is left out: `id_keys` already ends like a secret, and next to
+ * `key` it names an identifier. So is `public`: a public key is no secret.
+ */
+export const KEY_OWNER_WORDS = [
+  "access",
+  "account",
+  "anthropic",
+  "api",
+  "auth",
+  "aws",
+  "azure",
+  "bearer",
+  "client",
+  "deploy",
+  "encryption",
+  "gcp",
+  "github",
+  "gitlab",
+  "google",
+  "gpg",
+  "hf",
+  "hmac",
+  "huggingface",
+  "jwt",
+  "license",
+  "llm",
+  "master",
+  "ncbi",
+  "nim",
+  "nvidia",
+  "oauth",
+  "openai",
+  "openrouter",
+  "pgp",
+  "private",
+  "refresh",
+  "secret",
+  "service",
+  "session",
+  "signing",
+  "slack",
+  "ssh",
+  "ssl",
+  "stripe",
+  "tls",
+] as const;
+
+/**
+ * Words that make the `key` after them a column, a field or a name (`sort_key`, `batch_key`,
+ * `cell_type_key`): the words of the shipped parameters that hold one. `database` and `new` are left out although
+ * a shipped parameter has them (`database_key` names a MetaPhlAn database, `new_key` is a yes or no): a database's
+ * encryption key and the new key of a rotation are written the same way.
+ */
+export const KEY_DATA_WORDS = [
+  "accumulator",
+  "annotate",
+  "batch",
+  "cache",
+  "header",
+  "join",
+  "sort",
+  "target",
+  "type",
+] as const;
+
+/**
+ * Words that make the `key` before them a column, a field or a name (`key_col`, `key_column_a`, `key_name`,
+ * csvtk's `key_capt_idx` and `key_miss_repl`): the words of the shipped parameters that hold one.
+ */
+export const KEY_DATA_FOLLOWERS = [
+  "capt",
+  "col",
+  "column",
+  "miss",
+  "name",
+] as const;
+
+/**
  * Last words that make a name of two or more words a number: how many keys or tokens there are
  * (`key_count`, `secret_count`, `token_counts`), not one of them.
  */
@@ -579,7 +659,20 @@ export const SECRET_KEY_EXAMPLES = {
     "ssh_key",
     "ssh_keys",
     "aws_access_keys",
-    "sort_key",
+    "key",
+    "aws_keys",
+    "AWS_KEYS",
+    "openai_keys",
+    "openaiKeys",
+    "github_keys",
+    "githubkeys",
+    "deploy_keys",
+    "aws_keys_file",
+    "license_key",
+    "new_key",
+    "aws_sort_key",
+    "api_key_column",
+    "x_accesskey_sort_key",
     "password",
     "passwords",
     "nested.password",
@@ -682,6 +775,16 @@ export const SECRET_KEY_EXAMPLES = {
     "keys_file",
     "tokens_list",
     "sort_keys_list",
+    "sort_key",
+    "sortKey",
+    "batch_key",
+    "cell_type_key",
+    "join_key",
+    "key_col",
+    "KEY_COLUMN",
+    "key_column_a",
+    "key_name",
+    "key_capt_idx",
   ],
 } as const;
 

@@ -11,6 +11,9 @@ from typing import Any, Iterable, Mapping
 
 from bionodulo.contract.secret_keys import (
     COUNT_NAME_ENDINGS,
+    KEY_DATA_FOLLOWERS,
+    KEY_DATA_WORDS,
+    KEY_OWNER_WORDS,
     ORDINARY_PLURALS,
     PASS_COUNT_WORDS,
     SECRET_KEY_ENDINGS,
@@ -37,7 +40,14 @@ _CREDENTIAL_KEY_WORDS = _SECRET_KEY_WORDS - {"token"}
 _TOKEN_CREDENTIAL_WORDS = (
     _CREDENTIAL_KEY_WORDS | {word + "s" for word in _CREDENTIAL_KEY_WORDS} | frozenset(TOKEN_CREDENTIAL_WORDS)
 )
-_SECRET_ENDINGS = (*SECRET_KEY_ENDINGS, *(ending + "s" for ending in SECRET_KEY_ENDINGS))
+_KEY_OWNER_WORDS = frozenset(KEY_OWNER_WORDS)
+_KEY_DATA_WORDS = frozenset(KEY_DATA_WORDS)
+_KEY_DATA_FOLLOWERS = frozenset(KEY_DATA_FOLLOWERS)
+_SECRET_ENDINGS = tuple(
+    ending + plural
+    for ending in (*SECRET_KEY_ENDINGS, *(owner + "key" for owner in KEY_OWNER_WORDS))
+    for plural in ("", "s")
+)
 _TOKEN_WORDS = frozenset({"token", "tokens"})
 _NON_TOKEN_ENDINGS = tuple(ending for ending in _SECRET_ENDINGS if ending not in _TOKEN_WORDS)
 _RUN_TOGETHER_TOKEN_COUNTS = frozenset(
@@ -84,8 +94,9 @@ def is_secret_key(key: Any) -> bool:
 
     The rule is spelt out in :mod:`bionodulo.contract.secret_keys`. A count
     (``max_tokens``, ``key_count``) is not a secret; an access, refresh or API
-    token is, and so are plural names (``api_keys``, ``credentials``) and a
-    password called ``pass``.
+    token is, and so are plural names (``api_keys``, ``credentials``), a
+    provider's keys (``aws_keys``) and a password called ``pass``. A key that
+    selects a column (``sort_key``, ``key_col``) is not.
     """
     words = _name_words(key)
     if not words:
@@ -101,7 +112,10 @@ def is_secret_key(key: Any) -> bool:
         return False
     if "_".join(words) in _SECRET_KEY_WORDS or compact in _SECRET_KEY_WORDS:
         return True
-    if compact.endswith(_SECRET_ENDINGS) or any(word in _SECRET_WORDS for word in words):
+    if compact.endswith(_SECRET_ENDINGS) or any(
+        word in _SECRET_WORDS and not (word == "key" and _is_data_key(words, index))
+        for index, word in enumerate(words)
+    ):
         return True
     # An owner word before "keys" or "tokens" inside the name: access_keys_file, refresh_tokens_used.
     return any(
@@ -109,6 +123,15 @@ def is_secret_key(key: Any) -> bool:
         for index, word in enumerate(words[:-1])
         if index and word in _ORDINARY_PLURALS
     )
+
+
+def _is_data_key(words: list[str], index: int) -> bool:
+    """Whether the word ``key`` at ``index`` names a column, a field or a name (``sort_key``, ``key_col``)."""
+    before = words[index - 1] if index else ""
+    after = words[index + 1] if index + 1 < len(words) else ""
+    if before not in _KEY_DATA_WORDS and after not in _KEY_DATA_FOLLOWERS:
+        return False
+    return not any(word in _KEY_OWNER_WORDS or word.endswith(_SECRET_ENDINGS) for word in words)
 
 
 def _is_token_count(words: list[str], compact: str) -> bool:
