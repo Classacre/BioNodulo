@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
-import { expectContrast, expectInside, expectNoOverlap, look, VIEWPORTS } from './look';
+import { expectContrast, expectInside, expectNoOverlap, look, resizeTo, VIEWPORTS } from './look';
 
 const PKG = 'UX-03';
 
@@ -157,7 +157,7 @@ async function lookAtEachSize(page: Page, state: string, gesture: () => Promise<
   const dir = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
   mkdirSync(dir, { recursive: true });
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     await gesture();
     await check();
     await page.screenshot({ path: `${dir}${state}-${size.width}x${size.height}.png` });
