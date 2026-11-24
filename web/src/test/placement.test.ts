@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createCanvasPlacementReader, findFreePosition, NODE_GAP, newNodeSize } from '../features/canvasInput/placement';
 import type { NodeMetadata, WorkflowNode } from '../types';
-import { NODE_HEADER_H, NODE_PIN_H, NODE_WIDTH } from '../utils/nodeLayout';
+import {
+  NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_HEADER_H, NODE_NOTE_WIDTH, NODE_PIN_H, NODE_TEXT_FIELD_H, NODE_WIDTH,
+} from '../utils/nodeLayout';
 import { placementOverlaps, snippetNodeSize, type PlacementRect } from '../utils/snippetPlacement';
+import { estimateNodeHeight } from '../utils/workflowThumbnail';
 
 const size = { width: 220, height: 100 };
 const visible: PlacementRect = { x: 0, y: 0, width: 1200, height: 800 };
@@ -152,16 +155,19 @@ describe('the size of a node not drawn yet', () => {
   } as unknown as NodeMetadata;
   const node = (meta: NodeMetadata, ui?: WorkflowNode['ui']): WorkflowNode => ({ id: 'n', type: meta.id, position: [0, 0], params: {}, ui });
 
-  it('counts the header, the port rows side by side, a line per field and a box per text field', () => {
-    // One input row beside one output row; three one-line fields and one text box.
-    const fields = 3 * 24 + 56;
-    expect(newNodeSize(node(debug), debug)).toEqual({ width: NODE_WIDTH, height: NODE_HEADER_H + 2 + NODE_PIN_H + fields + 18 });
+  it('counts the header, the port rows side by side and the fields as the node body draws them', () => {
+    // One input row beside one output row; three one-line fields and one text box of one line.
+    const fields = 3 * NODE_FIELD_ROW_H + NODE_TEXT_FIELD_H;
+    expect(newNodeSize(node(debug), debug)).toEqual({
+      width: NODE_WIDTH, height: NODE_HEADER_H + 2 + NODE_PIN_H + fields + NODE_FIELDS_PAD + 2,
+    });
+    expect(newNodeSize(node(debug), debug).height).toBe(estimateNodeHeight(node(debug), debug, []));
   });
 
-  it('is smaller than the allowance snippet placement makes for whole groups, and sized like it for notes and resized nodes', () => {
+  it('is smaller than the allowance snippet placement makes for whole groups, and sized as drawn for notes and resized nodes', () => {
     expect(newNodeSize(node(debug), debug).height).toBeLessThan(snippetNodeSize(node(debug), debug).height);
     const note = { id: 'note', display_name: 'Note', category: 'utils', visual_only: true } as NodeMetadata;
-    expect(newNodeSize(node(note), note)).toEqual(snippetNodeSize(node(note), note));
+    expect(newNodeSize(node(note), note)).toEqual({ width: NODE_NOTE_WIDTH, height: estimateNodeHeight(node(note), note, []) });
     expect(newNodeSize(node(debug, { width: 300, height: 500 }), debug)).toEqual({ width: 300, height: 500 });
   });
 });

@@ -273,7 +273,7 @@ test('a number that is not one keeps its text with a reason inside the node; Tab
   await frame(page, ids.num);
   const value = field(page, ids.num, 'value');
   await expect(value).toHaveAttribute('inputmode', 'decimal');
-  for (const [text, reason] of [['abc', 'Enter a number'], ['1e999', 'Number is too large'], ['7.5', 'Enter a whole number']]) {
+  for (const [text, reason] of [['abc', 'Enter a number, like 1500 or 0.5'], ['1e999', 'Number is too large'], ['7.5', 'Enter a whole number']]) {
     await value.fill(text);
     await value.press('Enter');
     await expect(value).toHaveValue(text);
