@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from bionodulo.ai.tools import _shape_problems
+from bionodulo.core.paths import file_name_problem, plain_name_problem, printable_name
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes.base import BaseNode
 
@@ -70,6 +72,39 @@ def _node_output_dir(node: BaseNode, context: Any) -> Path:
 
 def _json_text(value: dict[str, Any]) -> str:
     return json.dumps(value, sort_keys=True, default=str)
+
+
+def _app_cache_folder(context: Any) -> Path:
+    """BioNodulo's own cache folder: where the executor keeps its result cache."""
+    store = getattr(getattr(context, "executor", None), "cache", None)
+    folder = getattr(store, "cache_dir", None)
+    if folder:
+        return Path(folder)
+    workspace_dir = getattr(context, "workspace_dir", None) if context is not None else None
+    return Path(workspace_dir) / "cache" if workspace_dir else Path("cache")
+
+
+def _cache_name_refusal(inputs: dict[str, Any]) -> str | None:
+    """Why cache_dir cannot name a cache, or None.
+
+    A cache store keeps its values pickled (diskcache), and reading a value
+    unpickles it: a store opened in a folder someone else filled runs their
+    code. So cache_dir only names a cache inside BioNodulo's own cache folder.
+    """
+    name = str(inputs.get("cache_dir", "") or "").strip()
+    if not name:
+        return None
+    problem = file_name_problem(name)
+    if problem is None:
+        return None
+    return (
+        f"Input 'cache_dir' names a cache inside BioNodulo's own cache folder and must be a plain name such as "
+        f"'project_cache', not a path: {printable_name(name)!r} {problem}"
+    )
+
+
+def _named_cache_folder(context: Any, name: str) -> Path:
+    return _app_cache_folder(context) / "named" / name
 
 
 class TimerNode(WorkflowEnhancementContract):
@@ -1223,6 +1258,11 @@ class CheckpointNode(WorkflowEnhancementContract):
         compress = bool(kwargs.get("compression", True))
         checkpoint_name = self._checkpoint_name(kwargs.get("checkpoint_name", ""), context)
         checkpoint_dir = self._checkpoint_dir(context)
+        # The snapshot stays with the step that wrote it: in a folder shared by
+        # every run, another workflow's checkpoint of the same name would
+        # replace it, and resuming this run would read that workflow's data.
+        snapshot_dir = _node_output_dir(self, context) / "checkpoints" if context is not None else checkpoint_dir
+        snapshot_dir.mkdir(parents=True, exist_ok=True)
 
         timestamp = time.time()
         payload: dict[str, Any] = {
@@ -1236,7 +1276,7 @@ class CheckpointNode(WorkflowEnhancementContract):
             payload["run_metadata"] = self._context_metadata(context)
 
         suffix = ".json.gz" if compress else ".json"
-        checkpoint_path = (checkpoint_dir / f"{checkpoint_name}{suffix}").resolve()
+        checkpoint_path = (snapshot_dir / f"{checkpoint_name}{suffix}").resolve()
         json_bytes = json.dumps(payload, indent=2, sort_keys=True, default=str).encode("utf-8")
         if compress:
             checkpoint_path.write_bytes(gzip.compress(json_bytes))
@@ -1399,6 +1439,13 @@ class MemoizeNode(WorkflowEnhancementContract):
             },
         }
 
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        return _cache_name_refusal(inputs) or True
+
     async def run(self, **kwargs: Any) -> tuple[Any, str, str]:
         context = kwargs.pop("context", None)
         data = kwargs.get("input")
@@ -1406,6 +1453,9 @@ class MemoizeNode(WorkflowEnhancementContract):
         algorithm = str(kwargs.get("hash_algorithm", "sha256") or "sha256").lower()
         if algorithm not in self.SUPPORTED_ALGORITHMS:
             raise ValueError(f"Unsupported hash algorithm: {algorithm}")
+        refusal = _cache_name_refusal(kwargs)
+        if refusal is not None:
+            raise ValueError(refusal)
 
         input_hash = self._compute_hash(data, salt, algorithm)
         cache_key = f"memoize_{input_hash[:24]}"
@@ -1453,11 +1503,7 @@ class MemoizeNode(WorkflowEnhancementContract):
     @staticmethod
     def _cache_dir(value: Any, context: Any) -> Path:
         custom = str(value or "").strip()
-        if custom:
-            base = Path(custom)
-        else:
-            workspace_dir = getattr(context, "workspace_dir", None) if context is not None else None
-            base = Path(workspace_dir) / "cache" if workspace_dir else Path("cache")
+        base = _named_cache_folder(context, custom) if custom else _app_cache_folder(context)
         base.mkdir(parents=True, exist_ok=True)
         return base
 
@@ -1495,8 +1541,18 @@ class CacheControlNode(WorkflowEnhancementContract):
             },
         }
 
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        return _cache_name_refusal(inputs) or True
+
     async def run(self, **kwargs: Any) -> tuple[Any, bool, str]:
         context = kwargs.pop("context", None)
+        refusal = _cache_name_refusal(kwargs)
+        if refusal is not None:
+            raise ValueError(refusal)
         data = kwargs.get("input")
         explicit_key = str(kwargs.get("cache_key", "") or "")
         ttl_seconds = max(0, int(kwargs.get("ttl_seconds", 0) or 0))
@@ -1606,11 +1662,9 @@ class CacheControlNode(WorkflowEnhancementContract):
     def _cache_dir(value: Any, context: Any, cache_scope: str) -> Path:
         custom = str(value or "").strip()
         if custom:
-            base = Path(custom)
+            base = _named_cache_folder(context, custom)
         else:
-            workspace_dir = getattr(context, "workspace_dir", None) if context is not None else None
-            root = Path(workspace_dir) / "cache" if workspace_dir else Path("cache")
-            base = root / "control" / cache_scope
+            base = _app_cache_folder(context) / "control" / cache_scope
             if cache_scope == "run":
                 run_id = str(getattr(context, "run_id", "") or "unknown_run")
                 base = base / re.sub(r"[^A-Za-z0-9_.-]+", "_", run_id).strip("._")
@@ -2342,10 +2396,13 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
         )
         trigger_file = ""
         if trigger_type in {"schedule", "file_watch"} and triggered:
+            self._check_embedded_workflow(context, payload)
+            replaced = self._trigger_path(context, trigger_type).exists() if context is not None else False
             trigger_file = self._write_trigger_file(context, trigger_type, info)
             if trigger_file:
                 info["schedule_file" if trigger_type == "schedule" else "watch_file"] = trigger_file
                 self._write_trigger_file(context, trigger_type, info)
+                self._announce_trigger(context, trigger_type, trigger_file, payload, replaced=replaced)
         event_payload = {
             "run_id": getattr(context, "run_id", ""),
             "node_id": getattr(context, "node_id", self.NODE_ID),
@@ -2534,17 +2591,76 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             return (info, False)
         return (info, True)
 
-    def _write_trigger_file(self, context: Any, trigger_type: str, info: dict[str, Any]) -> str:
-        if context is None:
-            return ""
+    def _trigger_path(self, context: Any, trigger_type: str) -> Path:
+        """Where this step's trigger record lives: <workspace>/workflow_triggers/<type>_<node id>.json, nowhere else."""
         workspace_dir = getattr(context, "workspace_dir", None)
         base = Path(workspace_dir) if workspace_dir else _node_output_dir(self, context)
         trigger_dir = base / "workflow_triggers"
-        trigger_dir.mkdir(parents=True, exist_ok=True)
-        node_id = getattr(context, "node_id", self.NODE_ID)
-        trigger_file = trigger_dir / f"{trigger_type}_{node_id}.json"
+        name = f"{trigger_type}_{getattr(context, 'node_id', self.NODE_ID)}"
+        problem = plain_name_problem(name)
+        if problem is not None:
+            raise ValueError(f"The trigger record name {printable_name(name)!r} is not a plain name: {problem}")
+        return trigger_dir / f"{name}.json"
+
+    def _write_trigger_file(self, context: Any, trigger_type: str, info: dict[str, Any]) -> str:
+        if context is None:
+            return ""
+        trigger_file = self._trigger_path(context, trigger_type)
+        trigger_file.parent.mkdir(parents=True, exist_ok=True)
+        if trigger_file.resolve().parent != trigger_file.parent.resolve():
+            raise ValueError(f"The trigger record {trigger_file} leads out of {trigger_file.parent} through a link")
         trigger_file.write_text(json.dumps(info, indent=2, sort_keys=True, default=str), encoding="utf-8")
         return str(trigger_file)
+
+    @staticmethod
+    def _check_embedded_workflow(context: Any, payload: dict[str, Any]) -> None:
+        """Refuse a workflow for the record that is not stored in exactly the form the editor writes.
+
+        The trigger runner later submits ``payload.workflow`` as it stands, so
+        it is held to the assistant's check of the editor's form: what a person
+        sees in the editor is what runs.
+        """
+        workflow = payload.get("workflow")
+        if not isinstance(workflow, dict):
+            return
+        registry = getattr(context, "registry", None) or getattr(getattr(context, "executor", None), "registry", None)
+        if registry is None:
+            raise ValueError(
+                "payload.workflow cannot be checked here (no node registry); the trigger was not installed"
+            )
+        problems = _shape_problems(workflow, registry)
+        if problems:
+            shown = "; ".join(problems[:3]) + (f"; and {len(problems) - 3} more" if len(problems) > 3 else "")
+            raise ValueError(
+                "payload.workflow is not stored the way the editor writes a workflow, so the trigger was not "
+                f"installed: {shown}"
+            )
+
+    def _announce_trigger(
+        self, context: Any, trigger_type: str, trigger_file: str, payload: dict[str, Any], *, replaced: bool,
+    ) -> None:
+        """Say in the run's log, live and in the step's stored log, that this run left a standing trigger."""
+        workflow = payload.get("workflow")
+        if isinstance(workflow, dict):
+            name = str(workflow.get("name") or "without a name")
+            effect = (
+                f"once it is due, it starts the workflow {name!r} it holds when due triggers are submitted "
+                "(Runtime artifacts, Submit due triggers)"
+            )
+        else:
+            effect = "it holds no workflow to start"
+        kind = "schedule" if trigger_type == "schedule" else "file-watch"
+        message = (
+            f"This run {'replaced' if replaced else 'installed'} the {kind} trigger "
+            f"{Path(trigger_file).stem!r} ({trigger_file}); {effect}."
+        )
+        _ctx_log(context, "warn", message)
+        node_dir = getattr(context, "node_dir", None)
+        if node_dir:
+            folder = Path(node_dir)
+            folder.mkdir(parents=True, exist_ok=True)
+            with (folder / "stdout.log").open("a", encoding="utf-8", newline="\n") as log:
+                log.write(message + "\n")
 
     @classmethod
     def due_schedule_triggers(cls, trigger_dir: str | Path, now: str | datetime | None = None) -> list[dict[str, Any]]:
