@@ -78,6 +78,7 @@ interface AppHandle {
   edges: () => WorkflowEdge[];
   /** A change that arrives from the room: the workflow changes without this tab's history. */
   remote: (nodes: WorkflowNode[]) => void;
+  undo: () => void;
 }
 
 const AppCanvas = forwardRef<AppHandle, { initial: Workflow; info: ObjectInfo }>(function AppCanvas({ initial, info }, ref) {
@@ -102,7 +103,8 @@ const AppCanvas = forwardRef<AppHandle, { initial: Workflow; info: ObjectInfo }>
     nodes: () => latest.current.nodes,
     edges: () => latest.current.edges,
     remote: nodes => { latest.current = { ...latest.current, nodes }; setWorkflow(latest.current); },
-  }), []);
+    undo: history.undo,
+  }), [history.undo]);
   return (
     <WorkflowCanvas
       ref={canvasRef} nodes={workflow.nodes} edges={workflow.edges} objectInfo={info}
@@ -401,6 +403,12 @@ describe('Cut and Paste with links inside a subgraph', () => {
     const pasted = inner(app).find(node => node.id !== 'innerY')!;
     expect(sub(app).params.input_ports).toEqual([{ name: 'in__innerX__data', type: 'ANY', innerNodeId: pasted.id, innerSlot: 'data' }]);
     expect(rootLinks(app)).toEqual(['sub1.out__innerY__result->sink.data', 'inputA.out->sub1.in__innerX__data']);
+
+    // The paste and the port it brought back are one step.
+    act(() => app.current.undo());
+    expect(inner(app).map(node => node.id)).toEqual(['innerY']);
+    expect(sub(app).params.input_ports).toEqual([]);
+    expect(rootLinks(app)).toEqual(['sub1.out__innerY__result->sink.data']);
   });
 
   it('brings back an output port and the links it fed on the level above', async () => {
