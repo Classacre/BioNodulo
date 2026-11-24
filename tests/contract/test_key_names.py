@@ -237,6 +237,24 @@ async def test_the_dry_run_shows_a_key_column_and_masks_a_short_password_only_wh
     assert json.dumps(plan).count("hunter") == 0
 
 
+def test_a_short_secret_attached_to_a_one_letter_option_is_masked() -> None:
+    assert WorkflowExecutor._redact_command(["mysql", "-uroot", "-ppw1", "db"], {"password": "pw1"}) == [
+        "mysql", "-uroot", f"-p{REDACTED}", "db",
+    ]
+    assert WorkflowExecutor._redact_command(
+        ["sshpass", "-pab12", "ssh", "host"], {"ssh_password": "ab12"}
+    ) == ["sshpass", f"-p{REDACTED}", "ssh", "host"]
+    assert WorkflowExecutor._redact_command("mysql -uroot -ppw1 db && echo '-ppw1'", {"password": "pw1"}) == (
+        f"mysql -uroot -p{REDACTED} db && echo '-p{REDACTED}'"
+    )
+    # The option's letter must start the argument or word, and the secret must end there.
+    params = {"password": "1"}
+    command = ["tool", "-t12", "x-p1", "a.-p1", "--p1", "sample_1.tsv", "-p1"]
+    assert WorkflowExecutor._redact_command(command, params) == [
+        "tool", "-t12", "x-p1", "a.-p1", "--p1", "sample_1.tsv", f"-p{REDACTED}",
+    ]
+
+
 def test_a_long_secret_is_masked_inside_any_argument() -> None:
     token = "tok-abcdef123456"
     params = {"api_key": token, "db_password": "example", "sort_key": "1"}

@@ -91,9 +91,13 @@ _RUN_PLUMBING = frozenset({"output_dir", "context"})
 # password attached to its flag). A shorter one is masked only where it stands
 # on its own, not joined to a letter, digit or one of the characters that join
 # the parts of a name, number or path, so that a password "1" does not hide
-# the "1" of "sample_1.bam", "0.1" or "runs/1/".
+# the "1" of "sample_1.bam", "0.1" or "runs/1/". The one exception on its left
+# is a one-letter option it is attached to, as in "mysql -ppw1" or
+# "sshpass -pab12": an argument (or a word of a shell line) that starts with
+# "-" and one letter. The cost is that "-t1" is masked when a password is "1".
 _SECRET_ANYWHERE_MIN_LENGTH = 8
 _JOINED_TO_A_WORD = r"[\w.\-/\\]"
+_AFTER_A_ONE_LETTER_OPTION = r"(?<=^-[A-Za-z])|(?<=[\s'\"]-[A-Za-z])"
 
 # Holds its keys (run functions) weakly so node classes defined at runtime
 # (tests, custom nodes) can still be collected.
@@ -3080,7 +3084,9 @@ class WorkflowExecutor:
         patterns = [
             re.compile(re.escape(raw))
             if len(raw) >= _SECRET_ANYWHERE_MIN_LENGTH
-            else re.compile(rf"(?<!{_JOINED_TO_A_WORD}){re.escape(raw)}(?!{_JOINED_TO_A_WORD})")
+            else re.compile(
+                rf"(?:(?<!{_JOINED_TO_A_WORD})|{_AFTER_A_ONE_LETTER_OPTION}){re.escape(raw)}(?!{_JOINED_TO_A_WORD})"
+            )
             for raw in sorted(filter(None, secrets), key=len, reverse=True)
         ]
 
