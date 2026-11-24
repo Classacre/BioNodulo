@@ -162,6 +162,7 @@ export function RightDock({
               onShowWorkflow={showWorkflow}
               onClose={closeAssistant}
               onApplyWorkflow={applyWorkflow}
+              onRetryRun={runs.onRetryRun}
             />
           </LazySurface>
         </div>
