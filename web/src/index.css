@@ -3130,7 +3130,7 @@ kbd {
   font-size: 11px;
   line-height: 1.4;
   color: var(--text);
-  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
   overflow-wrap: anywhere;
   min-width: 0;
@@ -3169,7 +3169,7 @@ kbd {
   text-align: left;
 }
 button.ai-run-proposal-step { cursor: pointer; }
-button.ai-run-proposal-step:hover { background: var(--surface-2); border-color: var(--border); }
+button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--border); }
 .ai-run-proposal-step-name { font-weight: 600; }
 .ai-run-proposal-step-kind { color: var(--text-2); }
 .ai-run-proposal-note {

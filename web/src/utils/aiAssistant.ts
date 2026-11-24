@@ -135,9 +135,12 @@ export function runProposalOf(step: { type?: string; name?: string; result?: Rec
  * English whatever the editor's language.
  */
 export function runProposalNote(proposal: RunProposal, outcome: RunProposalOutcome): string {
+  // The name comes with the workflow, which may be someone else's: one short line of it.
+  const flat = proposal.workflowName.split(/\s+/).join(' ').trim();
+  const name = flat.length > 80 ? `${flat.slice(0, 77)}...` : flat;
   const what = proposal.action === 'rerun'
-    ? `Proposed re-run of run ${proposal.runId ?? ''} ("${proposal.workflowName}")`
-    : `Proposed run of "${proposal.workflowName}"`;
+    ? `Proposed re-run of run ${proposal.runId ?? ''} ("${name}")`
+    : `Proposed run of "${name}"`;
   if (outcome.choice === 'notNow') return `[${what}: the user chose Not now; nothing was started.]`;
   const runs = outcome.runIds.length === 1 ? `run ${outcome.runIds[0]}` : `runs ${outcome.runIds.join(', ')}`;
   return `[${what}: the user pressed Run; ${runs} started.]`;
