@@ -61,6 +61,40 @@ export interface SubgraphView {
   unpackSubgraphNode: (viewNodeId: string) => void;
 }
 
+/**
+ * Hands a new document up in the halves the tab takes, one at a time, so that
+ * in between no link points at a node that is not there (the tab would drop it
+ * as unusable and log an error, as for a damaged file). Links that go are
+ * handed up before the nodes they leave, links that come after the nodes they
+ * join; when both happen, the links that can stay go first. Only a half that
+ * changed is handed up: an unchanged half would still be queued for history,
+ * marked dirty and re-diffed by the collab bridge.
+ */
+export function handUpGraph(
+  root: Graph, next: Graph, onNodes: (nodes: WorkflowNode[]) => void, onEdges: (edges: WorkflowEdge[]) => void,
+): void {
+  if (next.nodes === root.nodes) {
+    if (next.edges !== root.edges) onEdges(next.edges);
+    return;
+  }
+  if (next.edges === root.edges) {
+    onNodes(next.nodes);
+    return;
+  }
+  const before = new Set(root.nodes.map(node => node.id));
+  const after = new Set(next.nodes.map(node => node.id));
+  const between = (ids: Set<string>) => (edge: WorkflowEdge) => ids.has(edge.from.node) && ids.has(edge.to.node);
+  const early = next.edges.filter(between(before));
+  if (early.length === next.edges.length) {
+    onEdges(next.edges);
+    onNodes(next.nodes);
+    return;
+  }
+  if (!root.edges.every(between(after))) onEdges(early);
+  onNodes(next.nodes);
+  onEdges(next.edges);
+}
+
 export function useSubgraphView({
   nodes, edges, workflowId, onNodesChange, onEdgesChange, onPushHistory,
 }: SubgraphViewInput): SubgraphView {
@@ -97,14 +131,10 @@ export function useSubgraphView({
   const refs = useMemo<GraphRefs>(() => ({ root: rootRef, nodes: nodesRef, edges: edgesRef, path: pathRef }), []);
 
   // Write-back can prune parent-level edges when inner nodes (and with them
-  // port entries) disappear, so both halves are folded together, but only a
-  // half that changed is handed up: an unchanged half would still be queued
-  // for history, marked dirty and re-diffed by the collab bridge.
+  // port entries) disappear, so both halves are folded together.
   const emitView = useCallback((nextViewNodes: WorkflowNode[], nextViewEdges: WorkflowEdge[]) => {
     const root = rootRef.current;
-    const out = writeViewBack(root.nodes, root.edges, pathRef.current, nextViewNodes, nextViewEdges);
-    if (out.nodes !== root.nodes) onNodesChange(out.nodes);
-    if (out.edges !== root.edges) onEdgesChange(out.edges);
+    handUpGraph(root, writeViewBack(root.nodes, root.edges, pathRef.current, nextViewNodes, nextViewEdges), onNodesChange, onEdgesChange);
   }, [onNodesChange, onEdgesChange]);
   const emitNodes = useCallback((nextViewNodes: WorkflowNode[]) => {
     emitView(nextViewNodes, edgesRef.current);
@@ -113,8 +143,7 @@ export function useSubgraphView({
     emitView(nodesRef.current, nextViewEdges);
   }, [emitView]);
   const emitRoot = useCallback((out: Graph) => {
-    onNodesChange(out.nodes);
-    onEdgesChange(out.edges);
+    handUpGraph(rootRef.current, out, onNodesChange, onEdgesChange);
   }, [onNodesChange, onEdgesChange]);
 
   // The nav stack stores RAW inner ids; the canvas derives the namespaced view.

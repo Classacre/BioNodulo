@@ -14,6 +14,7 @@ import type { QuickAddRequest } from '../../../features/canvasInput/quickAdd';
 import { nodeLogsTargetAtom } from '../../../features/runFeedback/runResults';
 import { toast } from '../../../state/notifications';
 import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
+import type { Box } from '../../../utils/cameraPolicy';
 import { captureCanvasThumbnail } from '../../../utils/canvasThumbnail';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
@@ -23,7 +24,7 @@ import { applyDeletion, deletionPlan, settleFrames } from '../model/groups';
 import { arrangeNodes, groupAround } from '../model/layout';
 import { GROUP_DEFAULT_COLOR } from '../model/rfElements';
 import { useSelectionEdits, type DeleteRequest } from './useSelectionEdits';
-import type { SubgraphView } from './useSubgraphView';
+import { handUpGraph, type SubgraphView } from './useSubgraphView';
 
 interface CanvasActionsInput {
   view: SubgraphView;
@@ -38,6 +39,7 @@ interface CanvasActionsInput {
   onNodesChange: (nodes: WorkflowNode[]) => void;
   onEdgesChange: (edges: WorkflowEdge[]) => void;
   fitView: (options?: FitViewOptions) => void;
+  revealBox: (box: Box) => void;
   /** Width over height of what a fit leaves of the canvas. */
   frameAspect: () => number | undefined;
   /** Where a paste goes when no point is given. */
@@ -50,7 +52,7 @@ interface CanvasActionsInput {
 
 export function useCanvasActions({
   view, objectInfo, hostRef, setRfNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
-  onNodesChange, onEdgesChange, fitView, frameAspect, pastePoint, menuOpen, openProperties, openComments,
+  onNodesChange, onEdgesChange, fitView, revealBox, frameAspect, pastePoint, menuOpen, openProperties, openComments,
 }: CanvasActionsInput) {
   const { t } = useTranslation();
   const tRef = useRef(t); tRef.current = t;
@@ -65,7 +67,7 @@ export function useCanvasActions({
   onExecuteSelectedRef.current = onExecuteSelected;
   const deleteRequestRef = useRef<DeleteRequest | null>(null);
   const edits = useSelectionEdits({
-    view, objectInfo, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, fitView,
+    view, objectInfo, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, revealBox,
   });
 
   // Inside a subgraph, running a node runs its host subgraph node.
@@ -175,8 +177,7 @@ export function useCanvasActions({
     const nextViewEdges = refs.edges.current.filter(e => !goneEdges.has(e.id) && !goneNodes.has(e.from.node) && !goneNodes.has(e.to.node));
     const out = writeViewBack(roots.nodes, roots.edges, path, nextViewNodes, nextViewEdges);
     if (goneNodes.size || goneEdges.size || boundaryRemoved) {
-      onNodesChange(out.nodes);
-      onEdgesChange(out.edges);
+      handUpGraph(refs.root.current, out, onNodesChange, onEdgesChange);
       onPushHistory();
     }
   }, [refs, setRfNodes, onNodesChange, onEdgesChange, onPushHistory]);

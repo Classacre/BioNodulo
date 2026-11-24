@@ -64,15 +64,15 @@ describe('what the canvas tooltip says', () => {
   const markup = nodeMarkup();
   const at = (selector: string) => markup.querySelector<HTMLElement>(selector)!;
 
-  it('names a port, shows its type in the type colour and its description', () => {
+  it('names a port as the node labels it, shows its type in words in the type colour and its description', () => {
     const tip = textOf(describeCanvasTarget(at('[data-port="in:reads"]'), lookup, t));
-    expect(tip).toHaveTextContent('readsFASTQReads to trim');
+    expect(tip).toHaveTextContent('ReadsFASTQReads to trim');
     const badge = tip.querySelector<HTMLElement>('.canvas-tip-type')!;
     expect(badge).toHaveStyle({ background: typeColor('FASTQ') });
 
-    expect(textOf(describeCanvasTarget(at('[data-port="out:trimmed"]'), lookup, t))).toHaveTextContent(/^trimmedFASTQ$/);
+    expect(textOf(describeCanvasTarget(at('[data-port="out:trimmed"]'), lookup, t))).toHaveTextContent(/^TrimmedFASTQ$/);
     // The port's row, its label included, says the same.
-    expect(textOf(describeCanvasTarget(at('.bio-node-port'), lookup, t))).toHaveTextContent('readsFASTQReads to trim');
+    expect(textOf(describeCanvasTarget(at('.bio-node-port'), lookup, t))).toHaveTextContent('ReadsFASTQReads to trim');
   });
 
   it('gives a title the tool\'s name, the first line of what it does, what it needs and that it is not installed', () => {
@@ -98,8 +98,8 @@ describe('what the canvas tooltip says', () => {
     expect(label).toHaveTextContent('Set by the link from Sample name (value)');
 
     expect(textOf(describeCanvasTarget(at('[data-widget="cut"]'), lookup, t))).toHaveTextContent('At least 0');
-    // The row's connection point is a port of its own: resting on it names the port and its type.
-    expect(textOf(describeCanvasTarget(at('[data-port="in:threads"]'), lookup, t))).toHaveTextContent(/^threadsINT/);
+    // The row's connection point is a port of its own: resting on it names the port and its type, in words.
+    expect(textOf(describeCanvasTarget(at('[data-port="in:threads"]'), lookup, t))).toHaveTextContent(/^ThreadsWhole number/);
   });
 });
 

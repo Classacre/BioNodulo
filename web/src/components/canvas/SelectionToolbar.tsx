@@ -2,7 +2,8 @@
 // several nodes or a group frame. Every button is a command, so its title,
 // shortcut, state and action are the ones the context menu and the palette
 // show; More opens the context menu itself. It steps aside while nodes are
-// dragged or a selection box is drawn.
+// dragged, a selection box is drawn or a title is being renamed in place
+// (it would lie over the title's field).
 import '../../styles/ux/selection.css';
 import { memo, useCallback, useRef, useState, type ReactNode } from 'react';
 import { NodeToolbar, Position, useStore, type ReactFlowState } from '@xyflow/react';
@@ -15,6 +16,7 @@ import Icon from '../ui/Icon';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { ALIGN_MENU_ITEMS } from './canvasMenus';
 import type { GraphNode } from './canvasModel';
+import { useTitleEditing } from './InlineTitle';
 
 interface ToolButtonProps {
   commandId: string;
@@ -92,6 +94,7 @@ const selectionBoxDrawn = (state: ReactFlowState) => state.userSelectionActive;
 function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionToolbarProps) {
   const { t } = useTranslation();
   const boxDrawn = useStore(selectionBoxDrawn);
+  const renaming = useTitleEditing();
   // What the first selected node draws (its data keeps its identity while it
   // only moves), so the buttons follow its state.
   const firstId = selectedIds[0];
@@ -169,7 +172,7 @@ function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionT
   return (
     <NodeToolbar
       nodeId={selectedIds as string[]}
-      isVisible={!dragging && !boxDrawn}
+      isVisible={!dragging && !boxDrawn && !renaming}
       position={Position.Top}
       className="bio-node-toolbar selection-toolbar"
     >
