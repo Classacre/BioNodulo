@@ -322,15 +322,30 @@ async def test_an_argument_holding_an_ampersand_or_semicolon_does_not_end_the_co
 
 async def _starting_event_and_error(tmp_path: Path, arguments: list[str]) -> tuple[str, str]:
     """Run a failing command that is given *arguments*; what its Starting event and its error say."""
+    return await _shown_by_the_runner(tmp_path, [sys.executable, "-c", "import sys; sys.exit(2)", *arguments])
+
+
+async def _shown_by_the_runner(tmp_path: Path, command: list[str]) -> tuple[str, str]:
+    """Run *command* through run_subprocess, which fails; what its Starting event and its error say."""
     messages: list[str] = []
     with pytest.raises(CommandExecutionError) as raised:
         await run_subprocess(
-            [sys.executable, "-c", "import sys; sys.exit(2)", *arguments],
+            command,
             stdout_path=tmp_path / "out.log",
             stderr_path=tmp_path / "err.log",
             emit=lambda _name, data: messages.append(data["message"]),
         )
     return next(message for message in messages if message.startswith("[subprocess] Starting:")), str(raised.value)
+
+
+def _stand_in_for_every_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let run_subprocess start a Python that fails whatever program the command names (mysql, docker, az)."""
+    spawn = asyncio.create_subprocess_exec
+
+    async def stand_in(*_command: str, **options: Any) -> asyncio.subprocess.Process:
+        return await spawn(sys.executable, "-c", "import sys; sys.exit(2)", **options)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", stand_in)
 
 
 @pytest.mark.asyncio
@@ -503,6 +518,29 @@ ARGUMENT_FORMS: dict[str, Any] = {
     "docker login -p": lambda secret: ["docker", "login", "-u", "alice", "-p", secret, "registry.example.org"],
     "podman login -p": lambda secret: ["podman", "login", "-p", secret, "quay.io"],
     "az login -p": lambda secret: ["az", "login", "-u", "alice@example.org", "-p", secret],
+    # Behind a launcher, the program is the command the launcher runs.
+    "docker exec mysql -p": lambda secret: ["docker", "exec", "-it", "db", "mysql", "-uroot", f"-p{secret}", "app"],
+    "sudo -u mysql mysqldump -p": lambda secret: ["sudo", "-u", "mysql", "mysqldump", f"-p{secret}", "app"],
+    "ssh host mysql -p": lambda secret: ["ssh", "-p", "2222", "db.example.org", "mysql", f"-p{secret}"],
+    "--passphrase": lambda secret: ["gpg", "--batch", "--passphrase", secret, "-d", "reads.fq.gz.gpg"],
+    "--passphrase=": lambda secret: ["gpg", f"--passphrase={secret}", "-d", "reads.fq.gz.gpg"],
+    "unzip -P": lambda secret: ["unzip", "-P", secret, "delivery.zip"],
+    "7z -p": lambda secret: ["7z", "x", f"-p{secret}", "delivery.7z"],
+    "openssl -pass pass:": lambda secret: ["openssl", "enc", "-d", "-pass", f"pass:{secret}", "-in", "a.enc"],
+    "openssl -passin pass:": lambda secret: ["openssl", "rsa", "-passin", f"pass:{secret}", "-in", "key.pem"],
+    "openssl -k": lambda secret: ["openssl", "enc", "-d", "-k", secret, "-in", "a.enc"],
+    "NAME_PASS=": lambda secret: ["env", f"ASPERA_SCP_PASS={secret}", "ascp", "-P", "33001", "a", "b"],
+    "SSHPASS=": lambda secret: ["env", f"SSHPASS={secret}", "sshpass", "-e", "rsync", "-a", "src", "host:dst"],
+    "--pass": lambda secret: ["redis-cli", "--pass", secret],
+    "lftp -u": lambda secret: ["lftp", "-u", f"alice,{secret}", "sftp://ftp.example.org"],
+    "synapse -p": lambda secret: ["synapse", "login", "-u", "alice", "-p", secret],
+    "apptainer login -p": lambda secret: ["apptainer", "remote", "login", "-u", "alice", "-p", secret],
+    "redis-cli -a": lambda secret: ["redis-cli", "-h", "db", "-a", secret, "ping"],
+    "camelCase option": lambda secret: ["tool", "--accessToken", secret],
+    "camelCase option=": lambda secret: ["tool", f"--clientSecret={secret}"],
+    "--oauth2-bearer": lambda secret: ["curl", "--oauth2-bearer", secret, URL],
+    "--account-key": lambda secret: ["tool", "--account-key", secret, "a.txt"],
+    "Authorization: bearer": lambda secret: ["curl", "-H", f"authorization: bearer {secret}", URL],
 }
 # A secret for each character that quoting or a rule could stumble over.
 SECRET_CHARACTERS = {
@@ -521,6 +559,7 @@ SECRET_CHARACTERS = {
     "colon": ":",
     "at": "@",
     "hash": "#",
+    "comma": ",",
     "letter": "ñ",
     "plain": "",
 }
@@ -600,10 +639,16 @@ def test_what_the_text_rules_find_inside_one_argument_is_masked_in_it() -> None:
         ("az login -p", '"'),
     ],
 )
-async def test_the_real_runner_shows_no_piece_of_a_secret(tmp_path: Path, form: str, character: str) -> None:
+async def test_the_real_runner_shows_no_piece_of_a_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, character: str
+) -> None:
+    # Each form is the command itself: a rule of mysql, docker or az applies
+    # only when that program is the command, not when it is an argument of
+    # another program.
+    _stand_in_for_every_program(monkeypatch)
     secret = f"Zq7x{character}Kv9w"
 
-    for text in await _starting_event_and_error(tmp_path, ARGUMENT_FORMS[form](secret)):
+    for text in await _shown_by_the_runner(tmp_path, ARGUMENT_FORMS[form](secret)):
         assert [piece for piece in _pieces(secret) if piece in text] == []
         assert "***" in text
 
