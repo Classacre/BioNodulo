@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import * as contract from '../../../contract/index';
 import {
   COUNT_NAME_ENDINGS,
+  KEY_DATA_FOLLOWERS,
+  KEY_DATA_WORDS,
+  KEY_OWNER_WORDS,
   ORDINARY_PLURALS,
   PASS_COUNT_WORDS,
   redactSecrets,
@@ -79,8 +82,9 @@ describe('frontend redaction helpers', () => {
       keywords: ['tumour'],
       monkey: 'macaque',
       oauth_flow: 'device',
+      sort_key: 'pvalue',
     });
-    for (const name of ['sort_key', 'apiKey', 'openaiApiKey', 'accessToken', 'X-Api-Key', 'API Key', 'ssh_private_key', 'auth']) {
+    for (const name of ['apiKey', 'openaiApiKey', 'accessToken', 'X-Api-Key', 'API Key', 'ssh_private_key', 'auth']) {
       expect(redacted[name], name).toBe('***');
     }
   });
@@ -88,7 +92,8 @@ describe('frontend redaction helpers', () => {
   it('masks plural secret names too, still keeping words that merely end like one', () => {
     const plurals = [
       'credentials', 'aws_credentials', 'api_keys', 'apiKeys', 'access_tokens', 'refreshTokens',
-      'GITHUB_TOKENS', 'passwords', 'secrets', 'ssh_keys', 'openaiApiKeys', 'clientSecrets',
+      'GITHUB_TOKENS', 'passwords', 'secrets', 'ssh_keys', 'openaiApiKeys', 'clientSecrets', 'aws_keys', 'openai_keys',
+      'github_keys',
     ];
     // "tokens" alone is the words of a text (CP-49's readable table), as "keys" alone is column names.
     const visible = {
@@ -122,6 +127,50 @@ describe('the contract secret-key rule', () => {
     expect(COUNT_NAME_ENDINGS).toEqual(contract.COUNT_NAME_ENDINGS);
     expect(ORDINARY_PLURALS).toEqual(contract.ORDINARY_PLURALS);
     expect(PASS_COUNT_WORDS).toEqual(contract.PASS_COUNT_WORDS);
+    expect(KEY_OWNER_WORDS).toEqual(contract.KEY_OWNER_WORDS);
+    expect(KEY_DATA_WORDS).toEqual(contract.KEY_DATA_WORDS);
+    expect(KEY_DATA_FOLLOWERS).toEqual(contract.KEY_DATA_FOLLOWERS);
+  });
+
+  it.each(contract.KEY_OWNER_WORDS)('masks the key or keys of %s in every spelling', owner => {
+    const title = owner.charAt(0).toUpperCase() + owner.slice(1);
+    for (const word of ['key', 'keys']) {
+      for (const key of [
+        `${owner}_${word}`, `${owner}${word.charAt(0).toUpperCase()}${word.slice(1)}`, `${owner}_${word}`.toUpperCase(),
+        `${owner}${word}`, `${owner}.${word}`, `${owner}-${word}`, `my${title}_${word}`, `${owner}_${word}_file`,
+        `${owner}_${word}_column`,
+      ]) {
+        expect(masked(key), key).toBe(true);
+      }
+      expect(masked(`${owner}_${word}_count`)).toBe(false);
+    }
+    // Anywhere in the name, the owner keeps a key next to a data word a secret.
+    expect(masked(`${owner}_sort_key`)).toBe(true);
+  });
+
+  it('reads a key next to a data word as a column, a field or a name', () => {
+    for (const data of KEY_DATA_WORDS) {
+      for (const key of [`${data}_key`, `${data}Key`, `${data}_key`.toUpperCase(), `${data}-key`]) {
+        expect(masked(key), key).toBe(false);
+      }
+      for (const key of [`${data}_key_password`, `aws_${data}_key`, `${data}_key_api`, `x_accesskey_${data}_key`]) {
+        expect(masked(key), key).toBe(true);
+      }
+    }
+    for (const follower of KEY_DATA_FOLLOWERS) {
+      expect(masked(`key_${follower}`), `key_${follower}`).toBe(false);
+      expect(masked(`api_key_${follower}`), `api_key_${follower}`).toBe(true);
+      expect(masked(`key_${follower}_secret`), `key_${follower}_secret`).toBe(true);
+    }
+    // A bare key, or a key next to a word on neither list, stays a secret.
+    for (const key of ['key', 'KEY', 'license_key', 'new_key', 'key_sort', 'database_key', 'key_value']) {
+      expect(masked(key), key).toBe(true);
+    }
+    expect(redactSecrets({ key_col: 1, sort_key: 'pvalue', license_key: 'abc' })).toEqual({
+      key_col: 1,
+      sort_key: 'pvalue',
+      license_key: '***',
+    });
   });
 
   it.each(contract.SECRET_KEY_EXAMPLES.secret)('masks %s', key => {

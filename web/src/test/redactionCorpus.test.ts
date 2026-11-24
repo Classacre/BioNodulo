@@ -34,7 +34,7 @@ const TRIPLE_WORDS = [
   'credentials', 'secrets', 'passwords', 'passphrases', 'auths', 'keys', 'tokens', 'key', 'token', 'secret',
   'password', 'auth', 'apikey', 'accesstoken', 'privatekey', 'max', 'count', 'prompt', 'used', 'per', 'pass',
   'two', 'qc', 'client', 'access', 'private', 'refresh', 'api', 'db', 'json', 'sort', 'user',
-  'maxtoken', 'usedtoken', 'tokenused', 'maxtokens',
+  'maxtoken', 'usedtoken', 'tokenused', 'maxtokens', 'aws', 'batch', 'col',
 ];
 // A token count written as one word: maxtoken, tokenused; with the plural usedtokens, inputtokens.
 const RUN_TOGETHER_WORDS = [
@@ -64,7 +64,8 @@ function corpusWords(): string[] {
   return [...new Set([
     ...secret, ...secret.map(word => `${word}s`), ...contract.ORDINARY_PLURALS, ...contract.COUNT_NAME_ENDINGS,
     ...contract.TOKEN_COUNT_WORDS, ...contract.TOKENS_COUNT_WORDS, 'pass', ...contract.PASS_COUNT_WORDS,
-    ...contract.TOKEN_CREDENTIAL_WORDS, ...OWNER_WORDS, ...RUN_TOGETHER_WORDS,
+    ...contract.TOKEN_CREDENTIAL_WORDS, ...OWNER_WORDS, ...contract.KEY_OWNER_WORDS, ...contract.KEY_DATA_WORDS,
+    ...contract.KEY_DATA_FOLLOWERS, ...RUN_TOGETHER_WORDS,
   ])].sort();
 }
 
@@ -138,7 +139,13 @@ const TOKEN_CREDENTIALS: ReadonlySet<string> = new Set([
 const SINGULAR_COUNTS: ReadonlySet<string> = new Set(contract.TOKEN_COUNT_WORDS);
 const PLURAL_COUNTS: ReadonlySet<string> = new Set([...contract.TOKEN_COUNT_WORDS, ...contract.TOKENS_COUNT_WORDS]);
 const ORDINARY: ReadonlySet<string> = new Set(contract.ORDINARY_PLURALS);
-const SECRET_PLURAL_ENDINGS = contract.SECRET_KEY_ENDINGS.map(ending => `${ending}s`);
+// The endings of contract rule 6, with a provider's or credential's key (awskey, openaikeys), and their plurals.
+const OWNER_KEY_ENDINGS = contract.KEY_OWNER_WORDS.map(owner => `${owner}key`);
+const SECRET_PLURAL_ENDINGS = [...contract.SECRET_KEY_ENDINGS, ...OWNER_KEY_ENDINGS].map(ending => `${ending}s`);
+const ALL_ENDINGS = [...contract.SECRET_KEY_ENDINGS, ...OWNER_KEY_ENDINGS, ...SECRET_PLURAL_ENDINGS];
+const KEY_OWNERS: ReadonlySet<string> = new Set(contract.KEY_OWNER_WORDS);
+const KEY_DATA_BEFORE: ReadonlySet<string> = new Set(contract.KEY_DATA_WORDS);
+const KEY_DATA_AFTER: ReadonlySet<string> = new Set(contract.KEY_DATA_FOLLOWERS);
 
 // Exemption 1, token counts: max_tokens, prompt_tokens, max_token, maxTokens. The old rule took the word "tokens"
 // for the plural of a secret word, so it masked every count of tokens of the AI settings. Round 1 accepted these as
@@ -169,20 +176,43 @@ function exemptCountName(name: string): boolean {
 // column names of a table, the words of a text (CP-49's readable table: keys, tokens, obs_keys, var_keys,
 // join_keys, sort_keys, primary_keys, column_keys; and the shipped nodes' *_keys parameters). Narrow: the old rule
 // must show the name once each "keys" or "tokens" is replaced by a neutral word, and a "keys" or "tokens" whose
-// words up to it run together end like a secret in the plural is never a plain list (api_keys, ssh_keys,
-// GITHUB_TOKENS, stop_tokens, access_keys_file, refresh_tokens_used).
+// words up to it run together end like a secret in the plural, also as a provider's or credential's keys, is never
+// a plain list (api_keys, ssh_keys, GITHUB_TOKENS, stop_tokens, access_keys_file, refresh_tokens_used, aws_keys,
+// openai_keys).
+function ownedPlural(parts: readonly string[]): boolean {
+  return parts.some((part, index) => index > 0 && ORDINARY.has(part)
+    && SECRET_PLURAL_ENDINGS.some(ending => parts.slice(0, index + 1).join('').endsWith(ending)));
+}
+
 function exemptPlainList(name: string): boolean {
   const parts = words(name);
   if (!parts.some(part => ORDINARY.has(part))) return false;
-  const owned = parts.some((part, index) => index > 0 && ORDINARY.has(part)
-    && SECRET_PLURAL_ENDINGS.some(ending => parts.slice(0, index + 1).join('').endsWith(ending)));
-  return !owned && !maskedBefore(parts.map(part => (ORDINARY.has(part) ? 'x' : part)).join('_'));
+  return !ownedPlural(parts) && !maskedBefore(parts.map(part => (ORDINARY.has(part) ? 'x' : part)).join('_'));
+}
+
+// Exemption 4, a key that names a column, a field or a name: sort_key, batch_key, cell_type_key, key_col. The old
+// rule masked every word "key", so the shipped parameters that select a column by key were masked. Contract rule 7
+// reads the word next to "key": a data word before it or after it, both lists taken from the shipped parameters.
+// Narrow: no word of the name may be a provider or credential word (aws_sort_key, api_key_column) or end like a
+// secret, also as a provider's key (x_accesskey_sort_key), and the old rule must show the name once each such "key"
+// is replaced by a neutral word, so a name with a second reason (sort_key_password, key_col_tokens) is not exempt.
+// A plain list of keys in the same name (batch_key_keys) is exemption 3's kind and is replaced the same way.
+function exemptDataKey(name: string): boolean {
+  const parts = words(name);
+  const data = new Set(parts.flatMap((part, index) => (part === 'key'
+    && (KEY_DATA_BEFORE.has(parts[index - 1] ?? '') || KEY_DATA_AFTER.has(parts[index + 1] ?? '')) ? [index] : [])));
+  if (data.size === 0) return false;
+  if (parts.some(part => KEY_OWNERS.has(part) || ALL_ENDINGS.some(ending => part.endsWith(ending)))) return false;
+  const plain = !ownedPlural(parts);
+  return !maskedBefore(parts.map((part, index) => (data.has(index) || (plain && ORDINARY.has(part)) ? 'x' : part))
+    .join('_'));
 }
 
 const EXEMPTIONS: ReadonlyArray<readonly [string, (name: string) => boolean]> = [
   ['token count', exemptTokenCount],
   ['count name', exemptCountName],
   ['plain list of keys or tokens', exemptPlainList],
+  ['data key', exemptDataKey],
 ];
 const exemption = (name: string) => EXEMPTIONS.find(([, rule]) => rule(name))?.[0];
 
@@ -211,7 +241,8 @@ describe('the editor rule against the rule it had before SM-08, over a generated
     for (const name of [
       'credentials_json', 'GOOGLE_APPLICATION_CREDENTIALS_JSON', 'secrets-dict', 'passwords.map', 'credentialsJson',
       'max_client_tokens', 'used_pass_token', 'maxTokens', 'two_pass', 's3_credentials', 'db passwords', 'x/secret',
-      'max_tokens_maxtoken', 'prompt_tokens_usedtoken', 'maxTokensMaxtoken',
+      'max_tokens_maxtoken', 'prompt_tokens_usedtoken', 'maxTokensMaxtoken', 'aws_keys', 'openaiKeys', 'githubkeys',
+      'AWS_KEYS', 'batch_key', 'key_col', 'aws_sort_key', 'api_key_col', 'sort_key_password',
     ]) {
       expect(corpus.has(name), name).toBe(true);
     }
@@ -233,11 +264,20 @@ describe('the editor rule against the rule it had before SM-08, over a generated
     for (const name of ['keys', 'tokens', 'sort_keys', 'join_keys', 'tokens_list']) {
       expect(maskedBefore(name) && !maskedNow(name) && exemptPlainList(name), name).toBe(true);
     }
+    for (const name of [
+      'sort_key', 'batchKey', 'CELL_TYPE_KEY', 'key_col', 'key-column-a', 'key_name', 'key_capt_idx', 'json_sort_key',
+      'key_col_list', 'join_key_sort_key', 'batch_key_keys', 'key_name_keys',
+    ]) {
+      expect(maskedBefore(name) && !maskedNow(name) && exemptDataKey(name), name).toBe(true);
+    }
     // Not exempt: a credential word, an owner word in front, or a second reason of the old rule.
     for (const name of [
       'max_client_tokens', 'refresh_tokens_used', 'max_tokens_password', 'credentials_json', 'api_keys', 'ssh_keys',
       'GITHUB_TOKENS', 'stop_tokens', 'sort_keys_secret', 'auths', 'bearers_list', 'access_keys_file',
       'api_tokens_json', 'max_client_tokens_maxtoken', 'refresh_tokens_usedtoken', 'max_tokens_maxtoken_password',
+      'aws_keys', 'openai_keys', 'github_keys_file', 'key', 'license_key', 'new_key', 'database_key', 'key_sort',
+      'aws_sort_key', 'api_key_column', 'sort_key_password', 'key_col_tokens', 'x_accesskey_sort_key',
+      'sort_key_githubkey', 'key_sort_key', 'openai_sort_key',
     ]) {
       expect(exemption(name), name).toBeUndefined();
       expect(maskedNow(name), name).toBe(true);
