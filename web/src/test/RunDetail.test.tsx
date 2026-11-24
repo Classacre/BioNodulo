@@ -128,7 +128,7 @@ describe('RunDetail', () => {
     expect(within(items[1]).getByText('4.0 s')).toBeInTheDocument();
     expect(items[1].querySelector('.run-detail-reason')?.textContent).toBe('bwa: index not found\nsee log');
     expect(within(items[2]).getByText('an earlier step failed')).toBeInTheDocument();
-    expect(screen.getByText('D:/work/runs/run-7')).toBeInTheDocument();
+    expect(screen.getByTitle('D:/work/runs/run-7')).toHaveTextContent('D:/work/runs/run-7');
     expect(apiMocks.apiGet).toHaveBeenCalledWith('/api/runs/run-7');
   });
 

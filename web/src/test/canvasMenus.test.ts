@@ -136,7 +136,9 @@ describe('canvas menu commands', () => {
   });
 
   function installWith(actions: Partial<CanvasActions>, selected: string[] = []) {
-    const canvas = { actions, getSelectedNodeIds: () => selected } as unknown as WorkflowCanvasRef;
+    const canvas = {
+      actions, getSelectedNodeIds: () => selected, getSelectedLinkIds: () => [], getSelectedFrameIds: () => [],
+    } as unknown as WorkflowCanvasRef;
     commands = installTestCommands({ canvas, hasSelection: selected.length > 0 });
   }
 

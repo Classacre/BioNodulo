@@ -13,7 +13,7 @@ const MAX_RECENT_ROWS = 12;
 type NodeRow = Pick<NodeMatch, 'meta'> & Partial<Pick<NodeMatch, 'stage'>>;
 
 /**
- * The node matches for a palette query. A row reads "Add Sleep" ("Agregar
+ * The node matches for a palette query. A row reads "Add Sleep" ("Añadir
  * Sleep"), so a query that starts with that verb is also searched without it;
  * a node whose own name starts with the verb is still found by the whole
  * query. The verb alone, or the group name, goes on to list the catalogue.

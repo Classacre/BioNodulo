@@ -139,7 +139,7 @@ export const BUILT_IN_PALETTES: ThemePalette[] = [
   {
     id: 'light',
     name: 'Light',
-    description: 'Bright neutral BioNodulo palette.',
+    description: 'Bright neutral BioNodulo theme.',
     descriptionKey: 'palettes.descriptions.light',
     mode: 'light',
     canvasPattern: 'dots',
@@ -164,7 +164,7 @@ export const BUILT_IN_PALETTES: ThemePalette[] = [
   {
     id: 'dark',
     name: 'Dark',
-    description: 'Dark neutral BioNodulo palette.',
+    description: 'Dark neutral BioNodulo theme.',
     descriptionKey: 'palettes.descriptions.dark',
     mode: 'dark',
     canvasPattern: 'dots',
@@ -189,7 +189,7 @@ export const BUILT_IN_PALETTES: ThemePalette[] = [
   {
     id: 'bionodulo',
     name: 'BioNodulo',
-    description: 'Default teal workbench palette.',
+    description: 'Default teal workbench theme.',
     descriptionKey: 'palettes.descriptions.bionodulo',
     mode: 'light',
     canvasPattern: 'dots',
@@ -239,7 +239,7 @@ export const BUILT_IN_PALETTES: ThemePalette[] = [
   {
     id: 'field',
     name: 'Field Station',
-    description: 'Outdoor / field-research green palette.',
+    description: 'Outdoor / field-research green theme.',
     descriptionKey: 'palettes.descriptions.field',
     mode: 'light',
     canvasPattern: 'mesh',

@@ -10,6 +10,7 @@ import { useCommandContext } from '../../commands/context';
 import { isCommandVisible, useCommands } from '../../commands/registry';
 import { useCommand } from '../../commands/useCommand';
 import { useConsole } from '../../features/layout/layoutActions';
+import { panelWaiting, shellLayoutAtom } from '../../features/layout/shellLayout';
 import { PANELS, railOrder, type PanelDescriptor } from '../../features/panels/panelRegistry';
 import { openPanelsAtom, railPinnedAtom } from '../../state/layoutAtoms';
 
@@ -17,6 +18,8 @@ interface RailButtonProps {
   /** The command the button runs; a command hidden in this editor renders no button. */
   commandId: string;
   active: boolean;
+  /** The panel is open but out of sight for want of room: not pressed, and pressing it brings it back. */
+  waiting?: boolean;
   icon: string;
   label: string;
   /** Writes the name under the icon. */
@@ -26,24 +29,26 @@ interface RailButtonProps {
   badge?: ReactNode;
 }
 
-function RailButton({ commandId, active, icon, label, showLabel = false, panelId, badge }: RailButtonProps) {
+function RailButton({ commandId, active, waiting = false, icon, label, showLabel = false, panelId, badge }: RailButtonProps) {
+  const { t } = useTranslation();
   const command = useCommand(commandId);
   if (!command.visible) return null;
   const { shortcut } = command;
+  const name = shortcut ? `${label} (${shortcut})` : label;
   return (
     <Tooltip
       placement="right"
       content={
         <span className="rail-tooltip">
-          <span>{label}</span>
+          <span>{waiting ? `${label}. ${t('panels.waitingHint')}` : label}</span>
           {shortcut && <kbd>{shortcut}</kbd>}
         </span>
       }
     >
       <button
-        className={`rail-btn ${showLabel ? 'has-label' : ''} ${active ? 'active' : ''}`}
+        className={`rail-btn ${showLabel ? 'has-label' : ''} ${active ? 'active' : ''}${waiting ? ' is-waiting' : ''}`}
         onClick={() => { void command.run(); }}
-        aria-label={shortcut ? `${label} (${shortcut})` : label}
+        aria-label={waiting ? `${name}. ${t('panels.waitingHint')}` : name}
         aria-pressed={active}
         data-rail-panel={panelId}
         type="button"
@@ -63,12 +68,15 @@ function RailBadge({ useBadge }: { useBadge: () => number | string | null }) {
   return <span className="rail-badge" aria-hidden="true">{value}</span>;
 }
 
-function PanelButton({ panel, active, showLabel }: { panel: PanelDescriptor; active: boolean; showLabel?: boolean }) {
+function PanelButton({ panel, open, showLabel }: { panel: PanelDescriptor; open: boolean; showLabel?: boolean }) {
   const { t } = useTranslation();
+  const layout = useAtomValue(shellLayoutAtom);
+  const waiting = open && panelWaiting(layout, panel.id);
   return (
     <RailButton
       commandId={panel.commandId}
-      active={active}
+      active={open && !waiting}
+      waiting={waiting}
       icon={panel.icon}
       label={t(panel.titleKey)}
       showLabel={showLabel}
@@ -103,7 +111,7 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
   const primary = offered.filter(panel => panel.rail !== 'more');
   const more = offered.filter(panel => panel.rail === 'more');
   const button = (panel: PanelDescriptor, showLabel = false) => (
-    <PanelButton key={panel.id} panel={panel} active={openPanels.includes(panel.id)} showLabel={showLabel} />
+    <PanelButton key={panel.id} panel={panel} open={openPanels.includes(panel.id)} showLabel={showLabel} />
   );
 
   // A More menu with one row would be a step for nothing: that panel gets its

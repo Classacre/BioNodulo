@@ -30,6 +30,8 @@ interface TemplatesPanelProps {
 interface RankedTemplate {
   template: TemplateCardInfo;
   score: number;
+  /** How directly the search names the template; 0 without a search. See matchTier. */
+  tier: number;
   /** Null until the node catalogue has loaded. */
   needs: TemplateNeeds | null;
 }
@@ -68,6 +70,20 @@ function scoreTemplate(template: TemplateCardInfo, searchScore: number, index: n
   return Math.max(0, Math.min(1, base + hasDescription + tagDepth + toolDepth + nodeBalance + usageBoost + localUsageBoost - positionalPenalty));
 }
 
+/**
+ * How directly a search names a template: 0 in its name, 1 in a tag, tool or
+ * category, 2 only in other text (the description) or by a near miss. A
+ * template whose name carries the search ranks above one that merely mentions
+ * it in a long description.
+ */
+export function matchTier(template: TemplateCardInfo, query: string): number {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return 0;
+  if (template.name.toLowerCase().includes(needle)) return 0;
+  const named = [...template.tags, ...template.tools, template.category];
+  return named.some(value => value.toLowerCase().includes(needle)) ? 1 : 2;
+}
+
 function templateSummary(template: TemplateCardInfo, t: TFunction): string {
   const category = templateCategoryLabel(template.category, t);
   if (template.description.trim()) return template.description;
@@ -99,7 +115,7 @@ function sortRankedTemplates(items: RankedTemplate[], mode: TemplateSortMode): R
       const bTime = b.template.updated_at ? Date.parse(b.template.updated_at) : 0;
       return bTime - aTime || a.template.name.localeCompare(b.template.name);
     }
-    return b.score - a.score || a.template.name.localeCompare(b.template.name);
+    return a.tier - b.tier || b.score - a.score || a.template.name.localeCompare(b.template.name);
   });
   return next;
 }
@@ -271,7 +287,10 @@ export default function TemplatesPanel({
   const fuse = useMemo(() => new Fuse(templates, {
     includeScore: true,
     ignoreLocation: true,
-    threshold: 0.38,
+    // At 0.38 a three-letter search such as "rna" tolerated a wrong letter and matched
+    // inside almost any description (20 of 23 templates). 0.3 keeps a slip in a
+    // longer word forgiven and asks short searches to match exactly.
+    threshold: 0.3,
     keys: [
       { name: 'name', weight: 0.35 },
       { name: 'description', weight: 0.24 },
@@ -292,11 +311,13 @@ export default function TemplatesPanel({
       ? fuse.search(q).map((result, index) => ({
         template: result.item,
         score: scoreTemplate(result.item, result.score ?? 0, index, localUsageFor(result.item.id)),
+        tier: matchTier(result.item, q),
         needs: needsOf(result.item),
       }))
       : templates.map((template, index) => ({
         template,
         score: scoreTemplate(template, 0.18, index, localUsageFor(template.id)),
+        tier: 0,
         needs: needsOf(template),
       }));
 

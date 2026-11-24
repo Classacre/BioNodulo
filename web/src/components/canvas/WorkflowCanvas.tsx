@@ -134,7 +134,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   const view = useSubgraphView({ nodes, edges, workflowId, onNodesChange, onEdgesChange, onPushHistory });
   const { refs, jumpToNavDepth } = view;
-  const { selectedIds, selectedIdsRef, onSelectionChange } = useCanvasSelection(onCollabSelection);
+  const { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange } = useCanvasSelection(onCollabSelection);
   const cursor = useCursorBroadcast(onCollabCursor);
   const graph = useRfGraph({ view, objectInfo, settings, missingDependencyNodeIds, snapToGrid, workflowId, onPushHistory });
   const camera = useCanvasCamera({
@@ -182,9 +182,12 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   useImperativeHandle(ref, () => ({
     fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect,
     getSelectedNodeIds: () => Array.from(selectedIdsRef.current),
+    getSelectedLinkIds: () => Array.from(selectedLinkIdsRef.current),
+    getSelectedFrameIds: () => refs.nodes.current
+      .filter(node => node.type === 'group' && selectedIdsRef.current.has(node.id)).map(node => node.id),
     executeSelected, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout, actions,
   }), [
-    fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect, selectedIdsRef,
+    fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect, selectedIdsRef, selectedLinkIdsRef, refs,
     executeSelected, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout, actions,
   ]);
 

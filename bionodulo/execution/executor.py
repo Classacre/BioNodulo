@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, TypeVar, cast
 
 from bionodulo.core.credentials import merge_api_secrets, redact_error_text, redact_secret_text, redact_tree
+from bionodulo.core.paths import plain_name_problem, printable_name
 from bionodulo.environments.lockfiles import is_env_ready
 from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
 from bionodulo.environments.store import get_env_dir
@@ -57,6 +58,7 @@ from bionodulo.workflow.ui_nodes import (
     node_flag,
     why_bypass_passes_nothing,
 )
+from bionodulo.workflow.validation import node_id_errors
 
 logger = logging.getLogger(__name__)
 
@@ -703,6 +705,11 @@ class WorkflowExecutor:
         from bionodulo.workflow.semantic_checks import check_workflow_semantics
         from bionodulo.nodes.registry_catalog import registry_execution_blockers
 
+        # A node's id names the folder it works in: refuse the whole workflow,
+        # before anything runs, when one is not a plain name at any level.
+        unnamable = node_id_errors(workflow)
+        if unnamable:
+            raise ValueError("; ".join(unnamable))
         blockers = registry_execution_blockers(workflow, self.registry)
         if blockers:
             raise ValueError("; ".join(blockers))
@@ -1233,7 +1240,23 @@ class WorkflowExecutor:
                 node_cache_keys[node_id] = cache_key
 
                 # ---- Prepare node working directory and environment prefix ----
-                node_dir = run_root / node_id
+                try:
+                    node_dir = self._step_folder(run_root, node_id)
+                except ValueError as exc:
+                    msg = redact_error_text(str(exc))
+                    emit("node_error", {"run_id": run_id, "node_id": node_id, "error": msg})
+                    record_node(
+                        node_id,
+                        {"status": "failed", "error": msg},
+                        cache_key=None,
+                        started_at=started_at,
+                        error=msg,
+                    )
+                    failed_nodes.add(node_id)
+                    if stop_on_error:
+                        should_stop = True
+                        break
+                    continue
                 node_dir.mkdir(parents=True, exist_ok=True)
 
                 env_prefix = self._env_prefix_for_node(node, workflow_env)
@@ -3607,11 +3630,8 @@ class WorkflowExecutor:
                         body_params["_loop_state"] = loop_state
                     if "_iteration" in hidden_inputs:
                         body_params["_iteration"] = iteration_index
-                    body_dir = (
-                        ctx.node_dir
-                        / "iterations"
-                        / f"{visible_iteration:04d}"
-                        / body_node_id
+                    body_dir = self._step_folder(
+                        ctx.node_dir / "iterations" / f"{visible_iteration:04d}", body_node_id
                     )
                     body_dir.mkdir(parents=True, exist_ok=True)
                     body_ctx = ExecutionContext(
@@ -3820,11 +3840,8 @@ class WorkflowExecutor:
                     body_params["_loop_state"] = loop_state
                 if "_iteration" in hidden_inputs:
                     body_params["_iteration"] = visible_iteration - 1
-                body_dir = (
-                    ctx.node_dir
-                    / "iterations"
-                    / f"{visible_iteration:04d}"
-                    / body_node_id
+                body_dir = self._step_folder(
+                    ctx.node_dir / "iterations" / f"{visible_iteration:04d}", body_node_id
                 )
                 body_dir.mkdir(parents=True, exist_ok=True)
                 body_ctx = ExecutionContext(
@@ -4068,11 +4085,8 @@ class WorkflowExecutor:
                             body_params["_loop_state"] = loop_state
                         if "_iteration" in hidden_inputs:
                             body_params["_iteration"] = chunk_index
-                        body_dir = (
-                            ctx.node_dir
-                            / "parallel"
-                            / f"{visible_iteration:04d}"
-                            / body_node_id
+                        body_dir = self._step_folder(
+                            ctx.node_dir / "parallel" / f"{visible_iteration:04d}", body_node_id
                         )
                         body_dir.mkdir(parents=True, exist_ok=True)
                         body_ctx = ExecutionContext(
@@ -4580,12 +4594,7 @@ class WorkflowExecutor:
                 body_class,
                 ctx.run_metadata.get("workflow_parameters", {}),
             )
-            body_dir = (
-                ctx.node_dir
-                / "try_catch"
-                / branch_run_id
-                / body_node_id
-            )
+            body_dir = self._step_folder(ctx.node_dir / "try_catch" / branch_run_id, body_node_id)
             body_dir.mkdir(parents=True, exist_ok=True)
             body_ctx = ExecutionContext(
                 run_id=ctx.run_id,
@@ -4893,8 +4902,10 @@ class WorkflowExecutor:
                 for k, v in kwargs.items()
                 if not str(k).startswith("_") or k in hidden_inputs
             }
-            kwargs = self._without_run_plumbing(node_class, kwargs)
-            kwargs = self._resolve_file_paths(node_class, kwargs)
+            kept = self._without_run_plumbing(node_class, kwargs)
+            if len(kept) != len(kwargs):
+                self._note_ignored_run_plumbing(ctx, sorted(set(kwargs) - set(kept)))
+            kwargs = self._resolve_file_paths(node_class, kept)
             node_instance = node_class()
             if asyncio.iscoroutinefunction(node_class.run) and self._run_body_awaits(
                 node_class.run
@@ -4969,6 +4980,46 @@ class WorkflowExecutor:
             for name in input_types.get(section) or {}
         }
         return {key: value for key, value in values.items() if key not in _RUN_PLUMBING or key in declared}
+
+    @staticmethod
+    def _note_ignored_run_plumbing(ctx: ExecutionContext, names: list[str]) -> None:
+        """Warn once per step, in its log and in the run's metadata, that the workflow's values for *names* were dropped.
+
+        An older workflow that carries such a value still runs, in the step's
+        own folder; the warning says why the value had no effect.
+        """
+        noted = ctx.run_metadata.setdefault("ignored_run_plumbing", [])
+        if any(entry.get("node_id") == ctx.node_id for entry in noted):
+            return
+        message = (
+            f"Ignored the workflow's value for {' and '.join(names)}: the engine sets "
+            f"{'these' if len(names) > 1 else 'it'} itself, and the step works in its own folder."
+        )
+        noted.append({"node_id": ctx.node_id, "names": names, "message": message})
+        ctx.log("warn", message)
+
+    @staticmethod
+    def _step_folder(root: Path, node_id: str) -> Path:
+        """``root / node_id``, the folder a step works in, or ValueError when it would not be a folder of its own in *root*.
+
+        A workflow whose node ids are not plain names is refused before it
+        runs (:func:`bionodulo.workflow.validation.node_id_errors`). This is
+        the second line: a step's folder that resolves outside *root*, through
+        a link an earlier step left in its place, is not used.
+        """
+        problem = plain_name_problem(node_id)
+        if problem is not None:
+            raise ValueError(
+                f"Node '{printable_name(node_id)}' has an id that cannot be the name of its folder: {problem}"
+            )
+        folder = root / node_id
+        resolved_root = root.resolve()
+        resolved = folder.resolve()
+        if resolved == resolved_root or not resolved.is_relative_to(resolved_root):
+            raise ValueError(
+                f"Node '{printable_name(node_id)}' cannot work in {folder}: the folder leads outside {root}"
+            )
+        return folder
 
     async def _execute_node_with_retry(
         self,
