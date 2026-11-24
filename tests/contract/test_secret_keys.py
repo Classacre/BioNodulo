@@ -86,7 +86,7 @@ _BASE_SECRET_KEY_SUFFIXES = ("apikey", "credential", "password", "privatekey", "
 
 def _base_rule(key: str) -> bool:
     """The backend rule before the contract (commit fd934616): whole parts and singular endings only."""
-    text = re.sub(r"([a-z0-9])([A-Z])", r"_", re.sub(r"([A-Z]+)([A-Z][a-z])", r"_", key.strip()))
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", key.strip()))
     normalized = text.lower().replace("-", "_").replace(".", "_")
     compact = normalized.replace("_", "")
     if normalized in _BASE_SECRET_KEY_PARTS or compact in _BASE_SECRET_KEY_PARTS:
