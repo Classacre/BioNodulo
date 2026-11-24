@@ -1439,8 +1439,10 @@ def _run_readiness(ctx: ToolContext, workflow: dict[str, Any], options: dict[str
 
 
 # Words in an input's name that mark it as the program a step runs: a shell
-# command, code, or a script, given as text or as a file for an interpreter.
+# command, code, or a script, given as text over several lines or as a file
+# for an interpreter; or the program itself, named by its path.
 _PROGRAM_INPUT_WORDS = frozenset({"command", "cmd", "code", "script"})
+_EXECUTABLE_INPUT_WORDS = frozenset({"executable", "exe", "jar", "interpreter", "workflow"})
 _NAME_WORD_RE = re.compile(r"[a-z0-9]+")
 _CAMEL_HUMP_RE = re.compile(r"([a-z0-9])([A-Z])")
 #: Subgraphs nested deeper than this are not read; their steps count as code.
@@ -1458,9 +1460,10 @@ def _program_inputs(declared: dict[str, Any]) -> dict[str, Any]:
     Read from the inputs the type declares: free text written over several
     lines, or a file, named for a command, code or a script (a Shell
     Command's command, Python code, an R script, the helper script of a
-    wrapped tool), and free text naming another workflow to run (a
-    sub-workflow's path, a batch's template), whose steps cannot be seen
-    here. A choice from a fixed list never is one.
+    wrapped tool); free text or a file naming a program to start (an
+    executable, a jar, an interpreter); and free text or a file naming
+    another workflow to run (a sub-workflow's path, a batch's template),
+    whose steps cannot be seen here. A choice from a fixed list never is one.
     """
     found: dict[str, Any] = {}
     for section in ("required", "optional"):
@@ -1468,12 +1471,11 @@ def _program_inputs(declared: dict[str, Any]) -> dict[str, Any]:
             kind = spec[0] if isinstance(spec, (list, tuple)) and spec else spec
             options = spec[1] if isinstance(spec, (list, tuple)) and len(spec) > 1 else {}
             options = options if isinstance(options, dict) else {}
-            if not isinstance(kind, str) or "options" in options:
+            if kind not in ("STRING", "FILE") or "options" in options:
                 continue
             words = set(_name_words(str(name)))
-            text = kind == "STRING"
-            if (words & _PROGRAM_INPUT_WORDS and (kind == "FILE" or (text and options.get("multiline")))) or (
-                text and "workflow" in words
+            if (words & _PROGRAM_INPUT_WORDS and (kind == "FILE" or options.get("multiline"))) or (
+                words & _EXECUTABLE_INPUT_WORDS
             ):
                 found[str(name)] = options.get("default")
     return found

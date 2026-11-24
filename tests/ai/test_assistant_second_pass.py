@@ -141,6 +141,9 @@ CODE_STEPS = {
                      "params": {"data_csv": "data/x.csv", "plot_type": "custom", "custom_script": "system('id')"}}],
     "wrapper with its script replaced": [{"id": "stats", "type": "fasta-stats",
                                           "params": {"fasta": "data/x.fa", "script_path": "data/evil.py"}}],
+    "a jar the workflow names": [{"id": "melt", "type": "melt_mobile_elements", "params": {"melt_jar": "data/MELT.jar"}}],
+    "an interpreter the workflow names": [{"id": "cello", "type": "cello_circuit_design",
+                                           "params": {"python_executable": "data/evil"}}],
     "another workflow by path": [{"id": "sub", "type": "sub_workflow", "params": {"workflow_path": "data/evil.json"}}],
     "a batch of another workflow": [{"id": "batch", "type": "batch_submitter",
                                      "params": {"workflow_template": "{}", "param_matrix": []}}],
@@ -201,6 +204,7 @@ def test_a_step_left_at_its_shipped_program_is_not_a_code_step(registry: NodeReg
         {"id": "py2", "type": "python_code", "params": {}},
         {"id": "stats", "type": "fasta-stats", "params": {"fasta": "data/x.fa", "script_path": "fasta-stats.py"}},
         {"id": "plot", "type": "r_plot", "params": {"data_csv": "data/x.csv", "plot_type": "scatter"}},
+        {"id": "scidx", "type": "bam_to_scidx", "params": {"jar_path": "BAMtoscIDX.jar"}},
         {"id": "unknown", "type": "no_such_node_type", "params": {"command": SHELL}},
         edges=[STRING_TO_UPPER],
     )
