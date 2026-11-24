@@ -24,7 +24,6 @@ import errno
 import json
 import pathlib
 import re
-import shutil
 import sys
 import tracemalloc
 from pathlib import Path
@@ -695,10 +694,6 @@ PLANTED: dict[str, tuple[dict[str, Any], str, str]] = {
     "a script planted for a Circos helper, which starts scatter-from-wiggle.py (review 4)": (
         {"id": "circos", "type": "circos_wiggle_to_scatter", "params": {}}, "input", "scatter-from-wiggle.py"),
 }
-# These tools' commands are written for a POSIX shell. On Windows cmd.exe fails on them before the planted
-# script starts; with sh (Linux and macOS, the desktop app there and the worker) it starts, as review 4 replayed.
-SH_STARTS_PYTHON = sys.platform != "win32" and shutil.which("python") is not None
-
 SHAPE, STEP = "shape_problems", "code_steps"
 #: What a proposal calls a step the check counts as a code step (_code_steps).
 CODE_KINDS = frozenset({"code", "writes_file", "run_folder"})
@@ -811,8 +806,9 @@ HOSTILE: dict[str, tuple[dict[str, Any], str, bool]] = {
                    "widgets": {"workflow": {"nodes": [CMD], "edges": []}}}), SHAPE, False),
     "an output check with a program in it: the validator takes no such input": (
         _workflow({**TEXT, "ui": {"validation": {"outputs": {"value": {"command": WRITES}}}}}), SHAPE, False),
-    # a file written where a later step starts it
-    **{name: (_planted(*planted), STEP, SH_STARTS_PYTHON) for name, planted in PLANTED.items()},
+    # a file written where a later step starts it: Write File writes only inside its own step folder, and
+    # these tools take their helper only from a place set up outside the workspace
+    **{name: (_planted(*planted), STEP, False) for name, planted in PLANTED.items()},
 }
 
 
@@ -995,9 +991,9 @@ async def test_a_script_left_at_its_default_is_not_harmless(registry: NodeRegist
         assert _proposal(result)["look_at"] == [{"id": "plant", "type": "write_file", "kind": "writes_file"},
                                                 {"id": "stats", "type": "fasta-stats", "kind": "code"}], result
     assert queue.submitted == [] and queue.retried == []
-    if shutil.which("python") is None:
-        pytest.skip("the wrapped tool starts 'python', which is not on this machine's search path")
-    assert await _started_by_a_person(registry, tmp_path / "by-hand", workflow)
+    # Started by a person, the planted script does not run either: Write File writes only inside its own
+    # step folder, and fasta-stats starts no helper by its bare default name.
+    assert not await _started_by_a_person(registry, tmp_path / "by-hand", workflow)
 
 
 @pytest.mark.asyncio
@@ -1017,10 +1013,12 @@ async def test_a_script_written_where_a_later_step_starts_it_waits_for_the_perso
     for result in (ran, retried):
         assert _proposal(result)["look_at"] == [{"id": "plant", "type": "write_file", "kind": "writes_file"}], result
     assert queue.submitted == [] and queue.retried == []
-    # Started by a person, on any system, the script lands in the tool's own working folder under that name.
+    # Started by a person, Write File refuses the path (it writes only inside its own step folder), so
+    # nothing lands in the tool's working folder.
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
-    await executor.execute(run_id="by-hand", workflow=copy.deepcopy(workflow))
-    assert (tmp_path / "runs" / "by-hand" / tool["id"] / script).is_file()
+    result = await executor.execute(run_id="by-hand", workflow=copy.deepcopy(workflow))
+    assert result["node_results"]["plant"]["status"] == "failed"
+    assert not list(tmp_path.rglob(script))
 
 
 # Types that write a file the workflow supplies, found by their inputs' names. Each is either counted as a

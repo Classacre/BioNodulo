@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.types import file_extension_for
@@ -6598,6 +6600,15 @@ def test_crossmap_wig_validates_required_inputs_and_options() -> None:
     assert node_class.VALIDATE_INPUTS({"input": "signal.wig", "input_chain": "chain.over"}) is True
 
 
+def _galaxy_helper(tmp_path: Path, *names: str) -> Path:
+    """A folder outside the workspace holding Galaxy wrapper files BioNodulo does not ship, as a person sets it up."""
+    folder = tmp_path / "galaxy tools"
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("# helper\n", encoding="utf-8")
+    return folder.resolve()
+
+
 def test_column_maker_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
     info = _registry().object_info()["Add_a_column1"]
 
@@ -6629,23 +6640,22 @@ def test_column_maker_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
 
 def test_column_maker_renders_default_append_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("Add_a_column1")
+    inputs = {"input": "intervals.bed", "column_types": "str,int,int,str", "output": "/work/Add_a_column1"}
 
-    assert node_class.render_command(
-        {
-            "input": "intervals.bed",
-            "column_types": "str,int,int,str",
-            "output": "/work/Add_a_column1",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs the helper script column_maker.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "column_maker.py") / "column_maker.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
         "mkdir -p /work/Add_a_column1 && printf '%s\\n' 'c3-c2;;' > /work/Add_a_column1/expressions.txt && "
-        "python column_maker.py --column-types str,int,int,str --file /work/Add_a_column1/expressions.txt "
+        f"python {shlex.quote(str(helper))} --column-types str,int,int,str --file /work/Add_a_column1/expressions.txt "
         "--fail-on-non-existent-columns --fail-on-non-computable intervals.bed /work/Add_a_column1/out_file1.tsv"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "Add_a_column1" / "out_file1.tsv"]
 
 
-def test_column_maker_renders_header_multiple_expressions_and_error_defaults() -> None:
+def test_column_maker_renders_header_multiple_expressions_and_error_defaults(tmp_path: Path) -> None:
     node_class = _node_class("Add_a_column1")
+    helper = _galaxy_helper(tmp_path, "column_maker.py") / "column_maker.py"
 
     assert node_class.render_command(
         {
@@ -6670,13 +6680,13 @@ def test_column_maker_renders_header_multiple_expressions_and_error_defaults() -
             "fail_on_non_existent_columns": False,
             "non_computable_action": "--non-computable-default",
             "non_computable_default": "NA",
-            "script_path": "/tools/column_maker/column_maker.py",
+            "script_path": str(helper),
             "output": "/work/Add_a_column1",
         }
     ) == (
         "mkdir -p /work/Add_a_column1 && printf '%s\\n' "
         "'int(c8) / (int(c7) * int(c7)) * 10000;;BMI' 'round(c4*1);4R;rounded_score' "
-        "> /work/Add_a_column1/expressions.txt && python /tools/column_maker/column_maker.py "
+        f"> /work/Add_a_column1/expressions.txt && python {shlex.quote(str(helper))} "
         "--column-types str,str,str,str,str,str,str,str --avoid-scientific-notation --header "
         "--file /work/Add_a_column1/expressions.txt --non-computable-default NA 'olympics data.tsv' "
         "/work/Add_a_column1/out_file1.tsv"
@@ -6938,9 +6948,10 @@ def test_collection_column_join_renders_script_outputs_and_validation(tmp_path: 
         "touch output0.tmp &&\n"
     )
     assert (
-        "head -n 1 '/data/in 1.tabular' | awk '{ n = split($0,arr,\"\\t\"); ctr=1; "
-        "for(i=1;i<=n;i++){ if( i != 1 ){ if( ctr > 1) {printf(\"\\t\")}; "
-        "printf( \"in_1.tabular_%s\", arr[i] ); ctr++ } }; printf( \"\\n\" ); }' > input_header.tmp &&"
+        "head -n 1 '/data/in 1.tabular' | BIONODULO_COLUMN_LABEL=in_1.tabular awk '{ n = split($0,arr,\"\\t\"); "
+        "ctr=1; for(i=1;i<=n;i++){ if( i != 1 ){ if( ctr > 1) {printf(\"\\t\")}; "
+        "printf( \"%s_%s\", ENVIRON[\"BIONODULO_COLUMN_LABEL\"], arr[i] ); ctr++ } }; printf( \"\\n\" ); }' "
+        "> input_header.tmp &&"
     ) in command
     assert (
         "LC_ALL=C join -o auto -a 1 -a 2 -1 1 -2 1 -t \"\t\" -e '.' output1.tmp input_file.tmp "
@@ -6964,7 +6975,8 @@ def test_collection_column_join_renders_script_outputs_and_validation(tmp_path: 
             "output": "/work/join_no_header",
         }
     )
-    assert 'printf( "a.tsv"); ctr++' in no_header_command
+    assert "BIONODULO_COLUMN_LABEL=a.tsv awk '" in no_header_command
+    assert 'printf( "%s", ENVIRON["BIONODULO_COLUMN_LABEL"]); ctr++' in no_header_command
     assert 'echo "#KEY" > header0.tmp &&' in no_header_command
     assert "script_output.txt" not in no_header_command
 
@@ -7113,6 +7125,7 @@ def test_calculate_contrast_threshold_exposes_galaxy_metadata_inputs_outputs_and
 
 def test_calculate_contrast_threshold_renders_quantile_and_absolute_commands(tmp_path: Path) -> None:
     node_class = _node_class("calculate_contrast_threshold")
+    helper = _galaxy_helper(tmp_path, "calculate_contrast_threshold.py") / "calculate_contrast_threshold.py"
 
     assert node_class.render_command(
         {
@@ -7124,28 +7137,29 @@ def test_calculate_contrast_threshold_renders_quantile_and_absolute_commands(tmp
             "quantile_type_selector": "b_option",
             "quantile": 95,
             "min_contrast": 5,
-            "script_path": "/tools/contrast threshold/calculate_contrast_threshold.py",
+            "script_path": str(helper),
             "output": "/work/calculate_contrast_threshold",
         }
     ) == (
         "mkdir -p /work/calculate_contrast_threshold && "
         "cd /work/calculate_contrast_threshold && "
-        "python '/tools/contrast threshold/calculate_contrast_threshold.py' -i 'pileup matrix.tabular' "
+        f"python {shlex.quote(str(helper))} -i 'pileup matrix.tabular' "
         "-q 95 -m 5 -d T -s 2 -r 600 -l 300 && "
         "cp calcThreshold.txt /work/calculate_contrast_threshold/threshold_output.txt"
     )
-    assert node_class.render_command(
-        {
-            "input_file": "pileup.tabular",
-            "header": False,
-            "quantile_type_selector": "t_option",
-            "quantile2": 10.0,
-            "output": "/work/calculate_contrast_threshold",
-        }
-    ) == (
+    absolute = {
+        "input_file": "pileup.tabular",
+        "header": False,
+        "quantile_type_selector": "t_option",
+        "quantile2": 10.0,
+        "output": "/work/calculate_contrast_threshold",
+    }
+    with pytest.raises(ValueError, match="needs the helper script calculate_contrast_threshold.py"):
+        node_class.render_command(absolute)
+    assert node_class.render_command({**absolute, "script_path": str(helper)}) == (
         "mkdir -p /work/calculate_contrast_threshold && "
         "cd /work/calculate_contrast_threshold && "
-        "python calculate_contrast_threshold.py -i pileup.tabular -t 10.0 -d F -s 2 -r 600 -l 300 && "
+        f"python {shlex.quote(str(helper))} -i pileup.tabular -t 10.0 -d F -s 2 -r 600 -l 300 && "
         "cp calcThreshold.txt /work/calculate_contrast_threshold/threshold_output.txt"
     )
 
@@ -7223,22 +7237,21 @@ def test_coverage_report_exposes_galaxy_metadata_inputs_outputs_and_citation() -
 
 def test_coverage_report_renders_default_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("CoverageReport2")
+    inputs = {"input1": "sample.bam", "input2": "targets.bed", "output": "/work/CoverageReport2"}
 
-    assert node_class.render_command(
-        {
-            "input1": "sample.bam",
-            "input2": "targets.bed",
-            "output": "/work/CoverageReport2",
-        }
-    ) == (
-        "perl CoverageReport.pl -b sample.bam -t targets.bed -o /work/CoverageReport2/output1.pdf "
+    with pytest.raises(ValueError, match="needs the helper script CoverageReport.pl"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "CoverageReport.pl") / "CoverageReport.pl"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"perl {shlex.quote(str(helper))} -b sample.bam -t targets.bed -o /work/CoverageReport2/output1.pdf "
         "-r -m 40 -f 0.2 -n sample"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "CoverageReport2" / "output1.pdf"]
 
 
-def test_coverage_report_renders_position_level_and_sample_name_options() -> None:
+def test_coverage_report_renders_position_level_and_sample_name_options(tmp_path: Path) -> None:
     node_class = _node_class("CoverageReport2")
+    helper = _galaxy_helper(tmp_path, "CoverageReport.pl") / "CoverageReport.pl"
 
     assert node_class.render_command(
         {
@@ -7249,11 +7262,11 @@ def test_coverage_report_renders_position_level_and_sample_name_options() -> Non
             "perGene": False,
             "PositionLevel": "-L",
             "sample_name": "Patient_A.v1.bam",
-            "script_path": "/tools/coverage report/CoverageReport.pl",
+            "script_path": str(helper),
             "output": "/work/CoverageReport2",
         }
     ) == (
-        "perl '/tools/coverage report/CoverageReport.pl' -b 'mapped reads.bam' -t 'clinical targets.bed' "
+        f"perl {shlex.quote(str(helper))} -b 'mapped reads.bam' -t 'clinical targets.bed' "
         "-o /work/CoverageReport2/output1.pdf -L -m 75 -f 0.35 -n Patient_A.v1.bam"
     )
 
@@ -7320,16 +7333,18 @@ def test_extract_genomic_dna_exposes_galaxy_metadata_without_citation_doi() -> N
 
 def test_extract_genomic_dna_renders_default_interval_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("Extract genomic DNA 1")
+    inputs = {
+        "input": "targets.interval",
+        "genome": "mm9",
+        "reference_genome": "/indexes/mm9.2bit",
+        "output": "/work/Extract genomic DNA 1",
+    }
 
-    assert node_class.render_command(
-        {
-            "input": "targets.interval",
-            "genome": "mm9",
-            "reference_genome": "/indexes/mm9.2bit",
-            "output": "/work/Extract genomic DNA 1",
-        }
-    ) == (
-        "mkdir -p '/work/Extract genomic DNA 1/output_dir' && python extract_genomic_dna.py "
+    with pytest.raises(ValueError, match="needs the helper script extract_genomic_dna.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "extract_genomic_dna.py") / "extract_genomic_dna.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"mkdir -p '/work/Extract genomic DNA 1/output_dir' && python {shlex.quote(str(helper))} "
         "--input targets.interval --genome mm9 --input_format interval --columns 1,2,3,6,4 "
         "--reference_genome_source cached --reference_genome /indexes/mm9.2bit --output_format fasta "
         "--fasta_header_type bedtools_getfasta_default --output '/work/Extract genomic DNA 1/output.fasta'"
@@ -7341,6 +7356,7 @@ def test_extract_genomic_dna_renders_default_interval_command_and_output(tmp_pat
 
 def test_extract_genomic_dna_renders_gff_history_reference_and_interval_output(tmp_path: Path) -> None:
     node_class = _node_class("Extract genomic DNA 1")
+    helper = _galaxy_helper(tmp_path, "extract_genomic_dna.py") / "extract_genomic_dna.py"
 
     assert node_class.render_command(
         {
@@ -7351,12 +7367,12 @@ def test_extract_genomic_dna_renders_gff_history_reference_and_interval_output(t
             "reference_genome_source": "history",
             "reference_genome": "mm9 genome.fasta",
             "output_format": "interval",
-            "script_path": "/tools/extract genomic dna/extract_genomic_dna.py",
+            "script_path": str(helper),
             "output": "/work/Extract genomic DNA 1",
         }
     ) == (
         "mkdir -p '/work/Extract genomic DNA 1/output_dir' && "
-        "python '/tools/extract genomic dna/extract_genomic_dna.py' --input 'mm9 input.gff' --genome mm9 "
+        f"python {shlex.quote(str(helper))} --input 'mm9 input.gff' --genome mm9 "
         "--input_format gff --columns 1,4,5,7 --interpret_features yes --reference_genome_source history "
         "--reference_genome 'mm9 genome.fasta' --output_format interval "
         "--output '/work/Extract genomic DNA 1/output.interval'"
@@ -7366,8 +7382,9 @@ def test_extract_genomic_dna_renders_gff_history_reference_and_interval_output(t
     ]
 
 
-def test_extract_genomic_dna_renders_char_delimited_fasta_header() -> None:
+def test_extract_genomic_dna_renders_char_delimited_fasta_header(tmp_path: Path) -> None:
     node_class = _node_class("Extract genomic DNA 1")
+    helper = _galaxy_helper(tmp_path, "extract_genomic_dna.py") / "extract_genomic_dna.py"
 
     assert node_class.render_command(
         {
@@ -7380,10 +7397,11 @@ def test_extract_genomic_dna_renders_char_delimited_fasta_header() -> None:
             "output_format": "fasta",
             "fasta_header_type": "char_delimited",
             "fasta_header_delimiter": "tilde",
+            "script_path": str(helper),
             "output": "/work/Extract genomic DNA 1",
         }
     ) == (
-        "mkdir -p '/work/Extract genomic DNA 1/output_dir' && python extract_genomic_dna.py "
+        f"mkdir -p '/work/Extract genomic DNA 1/output_dir' && python {shlex.quote(str(helper))} "
         "--input mm9_input1.gff --genome mm9 --input_format gff --columns 1,4,5,7 "
         "--interpret_features no --reference_genome_source history --reference_genome mm9.fasta "
         "--output_format fasta --fasta_header_type char_delimited --fasta_header_delimiter tilde "
@@ -13712,14 +13730,13 @@ def test_fasta_stats_exposes_galaxy_metadata_inputs_outputs_and_citation() -> No
 
 def test_fasta_stats_renders_default_stats_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("fasta-stats")
+    inputs = {"fasta": "assembly.fa", "output": "/work/fasta-stats"}
 
-    assert node_class.render_command(
-        {
-            "fasta": "assembly.fa",
-            "output": "/work/fasta-stats",
-        }
-    ) == (
-        "python fasta-stats.py --fasta assembly.fa --stats_output "
+    with pytest.raises(ValueError, match="needs the helper script fasta-stats.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "fasta-stats.py") / "fasta-stats.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"python {shlex.quote(str(helper))} --fasta assembly.fa --stats_output "
         "/work/fasta-stats/stats.tsv"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -13729,17 +13746,18 @@ def test_fasta_stats_renders_default_stats_command_and_output(tmp_path: Path) ->
 
 def test_fasta_stats_renders_gap_stats_and_genome_size(tmp_path: Path) -> None:
     node_class = _node_class("fasta-stats")
+    helper = _galaxy_helper(tmp_path, "fasta-stats.py") / "fasta-stats.py"
 
     assert node_class.render_command(
         {
             "fasta": "assembly with Ns.fasta",
             "genome_size": 4000,
             "gaps_option": True,
-            "script_path": "/tools/fasta_stats/fasta-stats.py",
+            "script_path": str(helper),
             "output": "/work/fasta-stats",
         }
     ) == (
-        "python /tools/fasta_stats/fasta-stats.py --fasta 'assembly with Ns.fasta' "
+        f"python {shlex.quote(str(helper))} --fasta 'assembly with Ns.fasta' "
         "--stats_output /work/fasta-stats/stats.tsv --gaps_output "
         "/work/fasta-stats/gaps.bed --genome_size 4000"
     )
@@ -14743,7 +14761,7 @@ def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: 
     ) is True
 
 
-def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path) -> None:
+def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     node_class = _node_class("circos")
     info = _registry().object_info()["circos"]
 
@@ -14791,6 +14809,23 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path) -> N
     assert "circular layout" in info["search_aliases"]
     assert info["version"] == "0.69.8+galaxy12"
 
+    monkeypatch.delenv("BIONODULO_CIRCOS_TOOL_DIR", raising=False)
+    with pytest.raises(ValueError, match="BIONODULO_CIRCOS_TOOL_DIR"):
+        node_class.render_command({"reference_source": "preset", "output": "/work/circos"})
+    tools = _galaxy_helper(
+        tmp_path, "karyotype-from-fasta.py", "karyotype-from-lengths.py", "karyotype-colors.py",
+        "karyotype/karyotype.mouse.mm10.txt", "colours/cg.conf", "circos.conf", "ticks.conf", "ideogram.conf",
+        "data.conf", "links.conf", "galaxy_test_case.json",
+    )
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
+
+    def tool(name: str) -> str:
+        return shlex.quote(str(tools.joinpath(*name.split("/"))))
+
+    copies = "".join(
+        f"cp {tool(name)} /work/circos/circos/conf/{name} && "
+        for name in ("circos.conf", "ticks.conf", "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json")
+    )
     assert node_class.render_command(
         {
             "reference_source": "history",
@@ -14805,18 +14840,14 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path) -> N
     ) == (
         "mkdir -p /work/circos/circos/conf /work/circos/circos/data && "
         "ln -s 'reference genome.fa' /work/circos/genomeref.fa && "
-        "python karyotype-from-fasta.py /work/circos/genomeref.fa > /work/circos/circos/conf/karyotype.txt && "
-        "python karyotype-colors.py `grep -c '^chr\\s' /work/circos/circos/conf/karyotype.txt` "
+        f"python {tool('karyotype-from-fasta.py')} /work/circos/genomeref.fa "
+        "> /work/circos/circos/conf/karyotype.txt && "
+        f"python {tool('karyotype-colors.py')} `grep -c '^chr\\s' /work/circos/circos/conf/karyotype.txt` "
         "> /work/circos/circos/conf/karyotype-colors.conf && "
         "touch /work/circos/circos/conf/karyotype-colors.conf && "
-        "cat colours/cg.conf >> /work/circos/circos/conf/karyotype-colors.conf && "
+        f"cat {tool('colours/cg.conf')} >> /work/circos/circos/conf/karyotype-colors.conf && "
         "cp /work/circos/circos/conf/karyotype.txt /work/circos/karyotype.txt && "
-        "cp circos.conf /work/circos/circos/conf/circos.conf && "
-        "cp ticks.conf /work/circos/circos/conf/ticks.conf && "
-        "cp ideogram.conf /work/circos/circos/conf/ideogram.conf && "
-        "cp data.conf /work/circos/circos/conf/data.conf && "
-        "cp links.conf /work/circos/circos/conf/links.conf && "
-        "cp galaxy_test_case.json /work/circos/circos/conf/galaxy_test_case.json && "
+        f"{copies}"
         "cp 'histogram track.tsv' /work/circos/circos/data/data-0.txt && "
         "cp scatter.tsv /work/circos/circos/data/data-1.txt && "
         "cp 'links track.tsv' /work/circos/circos/data/links-0.txt && "
@@ -14831,16 +14862,11 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path) -> N
         }
     ) == (
         "mkdir -p /work/circos/circos/conf /work/circos/circos/data && "
-        "cp karyotype/karyotype.mouse.mm10.txt /work/circos/circos/conf/karyotype.txt && "
-        "python karyotype-colors.py `grep -c '^chr\\s' /work/circos/circos/conf/karyotype.txt` "
+        f"cp {tool('karyotype/karyotype.mouse.mm10.txt')} /work/circos/circos/conf/karyotype.txt && "
+        f"python {tool('karyotype-colors.py')} `grep -c '^chr\\s' /work/circos/circos/conf/karyotype.txt` "
         "> /work/circos/circos/conf/karyotype-colors.conf && "
         "touch /work/circos/circos/conf/karyotype-colors.conf && "
-        "cp circos.conf /work/circos/circos/conf/circos.conf && "
-        "cp ticks.conf /work/circos/circos/conf/ticks.conf && "
-        "cp ideogram.conf /work/circos/circos/conf/ideogram.conf && "
-        "cp data.conf /work/circos/circos/conf/data.conf && "
-        "cp links.conf /work/circos/circos/conf/links.conf && "
-        "cp galaxy_test_case.json /work/circos/circos/conf/galaxy_test_case.json && "
+        f"{copies}"
         "cd /work/circos && circos -conf circos/conf/circos.conf -noparanoid"
     )
     assert node_class.render_command(
@@ -14854,17 +14880,12 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path) -> N
         }
     ) == (
         "mkdir -p /work/circos/circos/conf /work/circos/circos/data && "
-        "python karyotype-from-lengths.py 'genome lengths.tsv' > /work/circos/circos/conf/karyotype.txt && "
-        "python karyotype-colors.py `grep -c '^chr\\s' /work/circos/circos/conf/karyotype.txt` "
+        f"python {tool('karyotype-from-lengths.py')} 'genome lengths.tsv' > /work/circos/circos/conf/karyotype.txt && "
+        f"python {tool('karyotype-colors.py')} `grep -c '^chr\\s' /work/circos/circos/conf/karyotype.txt` "
         "> /work/circos/circos/conf/karyotype-colors.conf && "
         "touch /work/circos/circos/conf/karyotype-colors.conf && "
         "cp /work/circos/circos/conf/karyotype.txt /work/circos/karyotype.txt && "
-        "cp circos.conf /work/circos/circos/conf/circos.conf && "
-        "cp ticks.conf /work/circos/circos/conf/ticks.conf && "
-        "cp ideogram.conf /work/circos/circos/conf/ideogram.conf && "
-        "cp data.conf /work/circos/circos/conf/data.conf && "
-        "cp links.conf /work/circos/circos/conf/links.conf && "
-        "cp galaxy_test_case.json /work/circos/circos/conf/galaxy_test_case.json && "
+        f"{copies}"
         "tar -czf /work/circos/circos.tar.gz -C /work/circos circos"
     )
 
@@ -14957,8 +14978,12 @@ def test_circos_resample_renders_track_downsampling_command_outputs_and_validati
     assert node_class.VALIDATE_INPUTS({"input": "track.tsv"}) is True
 
 
-def test_circos_gc_skew_renders_bigwig_command_outputs_and_validation(tmp_path: Path) -> None:
+def test_circos_gc_skew_renders_bigwig_command_outputs_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("circos_gc_skew")
+    tools = _galaxy_helper(tmp_path, 'gc_skew.py')
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
     info = _registry().object_info()["circos_gc_skew"]
 
     assert info["display_name"] == "GC Skew"
@@ -14992,7 +15017,7 @@ def test_circos_gc_skew_renders_bigwig_command_outputs_and_validation(tmp_path: 
         }
     ) == (
         "mkdir -p /work/circos_gc_skew && cd /work/circos_gc_skew && ln -s -f 'ref genome.fa' reference.fa && "
-        "python gc_skew.py reference.fa 2 /work/circos_gc_skew/gc_skew.bw"
+        f"python {shlex.quote(str(tools / 'gc_skew.py'))} reference.fa 2 /work/circos_gc_skew/gc_skew.bw"
     )
     assert node_class.render_command(
         {
@@ -15002,7 +15027,7 @@ def test_circos_gc_skew_renders_bigwig_command_outputs_and_validation(tmp_path: 
         }
     ) == (
         "mkdir -p /work/circos_gc_skew && cd /work/circos_gc_skew && ln -s -f /indexes/hg38.fa reference.fa && "
-        "python gc_skew.py reference.fa 100000 /work/circos_gc_skew/gc_skew.bw"
+        f"python {shlex.quote(str(tools / 'gc_skew.py'))} reference.fa 100000 /work/circos_gc_skew/gc_skew.bw"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "circos_gc_skew" / "gc_skew.bw"]
 
@@ -15020,8 +15045,12 @@ def test_circos_gc_skew_renders_bigwig_command_outputs_and_validation(tmp_path: 
     assert node_class.VALIDATE_INPUTS({"history_item": "ref.fa"}) is True
 
 
-def test_circos_wiggle_to_scatter_renders_bigwig_conversion_command_outputs_and_validation(tmp_path: Path) -> None:
+def test_circos_wiggle_to_scatter_renders_bigwig_conversion_command_outputs_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("circos_wiggle_to_scatter")
+    tools = _galaxy_helper(tmp_path, 'scatter-from-wiggle.py')
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
     info = _registry().object_info()["circos_wiggle_to_scatter"]
 
     assert info["display_name"] == "Circos: bigWig to Scatter"
@@ -15048,7 +15077,10 @@ def test_circos_wiggle_to_scatter_renders_bigwig_conversion_command_outputs_and_
             "input": "signal track.bw",
             "output": "/work/circos_wiggle_to_scatter",
         }
-    ) == "python scatter-from-wiggle.py 'signal track.bw' > /work/circos_wiggle_to_scatter/scatter.tabular"
+    ) == (
+        f"python {shlex.quote(str(tools / 'scatter-from-wiggle.py'))} 'signal track.bw' "
+        "> /work/circos_wiggle_to_scatter/scatter.tabular"
+    )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "circos_wiggle_to_scatter" / "scatter.tabular"
     ]
@@ -15057,8 +15089,12 @@ def test_circos_wiggle_to_scatter_renders_bigwig_conversion_command_outputs_and_
     assert node_class.VALIDATE_INPUTS({"input": "signal.bw"}) is True
 
 
-def test_circos_interval_to_text_renders_bed_gff3_commands_outputs_and_validation(tmp_path: Path) -> None:
+def test_circos_interval_to_text_renders_bed_gff3_commands_outputs_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("circos_interval_to_text")
+    tools = _galaxy_helper(tmp_path, 'text-from-bed.py', 'text-from-gff3.py')
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
     info = _registry().object_info()["circos_interval_to_text"]
 
     assert info["display_name"] == "Circos: Interval to Circos Text Labels"
@@ -15088,7 +15124,10 @@ def test_circos_interval_to_text_renders_bed_gff3_commands_outputs_and_validatio
             "input": "labels bed6.bed",
             "output": "/work/circos_interval_to_text",
         }
-    ) == "python text-from-bed.py 'labels bed6.bed' > /work/circos_interval_to_text/text_labels.tabular"
+    ) == (
+        f"python {shlex.quote(str(tools / 'text-from-bed.py'))} 'labels bed6.bed' "
+        "> /work/circos_interval_to_text/text_labels.tabular"
+    )
     assert node_class.render_command(
         {
             "ref_source": "gff3",
@@ -15096,7 +15135,10 @@ def test_circos_interval_to_text_renders_bed_gff3_commands_outputs_and_validatio
             "attr": "Name",
             "output": "/work/circos_interval_to_text",
         }
-    ) == "python text-from-gff3.py annotations.gff3 Name > /work/circos_interval_to_text/text_labels.tabular"
+    ) == (
+        f"python {shlex.quote(str(tools / 'text-from-gff3.py'))} annotations.gff3 Name "
+        "> /work/circos_interval_to_text/text_labels.tabular"
+    )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "circos_interval_to_text" / "text_labels.tabular"
     ]
@@ -15112,8 +15154,12 @@ def test_circos_interval_to_text_renders_bed_gff3_commands_outputs_and_validatio
     assert node_class.VALIDATE_INPUTS({"ref_source": "gff3", "input": "annotations.gff3", "attr": "Name"}) is True
 
 
-def test_circos_interval_to_tile_renders_bed_gff3_commands_outputs_and_validation(tmp_path: Path) -> None:
+def test_circos_interval_to_tile_renders_bed_gff3_commands_outputs_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("circos_interval_to_tile")
+    tools = _galaxy_helper(tmp_path, 'tiles-from-bed.py', 'tiles-from-gff3.py')
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
     info = _registry().object_info()["circos_interval_to_tile"]
 
     assert info["display_name"] == "Circos: Interval to Tiles"
@@ -15143,7 +15189,10 @@ def test_circos_interval_to_tile_renders_bed_gff3_commands_outputs_and_validatio
             "input": "features.bed",
             "output": "/work/circos_interval_to_tile",
         }
-    ) == "python tiles-from-bed.py features.bed > /work/circos_interval_to_tile/tiles.tabular"
+    ) == (
+        f"python {shlex.quote(str(tools / 'tiles-from-bed.py'))} features.bed "
+        "> /work/circos_interval_to_tile/tiles.tabular"
+    )
     assert node_class.render_command(
         {
             "ref_source": "gff3",
@@ -15151,7 +15200,10 @@ def test_circos_interval_to_tile_renders_bed_gff3_commands_outputs_and_validatio
             "attr": "Name",
             "output": "/work/circos_interval_to_tile",
         }
-    ) == "python tiles-from-gff3.py 'annotations file.gff3' Name > /work/circos_interval_to_tile/tiles.tabular"
+    ) == (
+        f"python {shlex.quote(str(tools / 'tiles-from-gff3.py'))} 'annotations file.gff3' Name "
+        "> /work/circos_interval_to_tile/tiles.tabular"
+    )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "circos_interval_to_tile" / "tiles.tabular"]
 
     assert node_class.VALIDATE_INPUTS({}) == "input is required"
@@ -15165,8 +15217,12 @@ def test_circos_interval_to_tile_renders_bed_gff3_commands_outputs_and_validatio
     assert node_class.VALIDATE_INPUTS({"ref_source": "gff3", "input": "annotations.gff3", "attr": "Name"}) is True
 
 
-def test_circos_aln_to_links_renders_alignment_conversion_command_outputs_and_validation(tmp_path: Path) -> None:
+def test_circos_aln_to_links_renders_alignment_conversion_command_outputs_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("circos_aln_to_links")
+    tools = _galaxy_helper(tmp_path, 'alignments-to-links.py')
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
     info = _registry().object_info()["circos_aln_to_links"]
 
     assert info["display_name"] == "Circos: Alignments to links"
@@ -15196,14 +15252,20 @@ def test_circos_aln_to_links_renders_alignment_conversion_command_outputs_and_va
             "input_ext": "maf",
             "output": "/work/circos_aln_to_links",
         }
-    ) == "python alignments-to-links.py 'pairwise alignments.maf' maf > /work/circos_aln_to_links/links.tabular"
+    ) == (
+        f"python {shlex.quote(str(tools / 'alignments-to-links.py'))} 'pairwise alignments.maf' maf "
+        "> /work/circos_aln_to_links/links.tabular"
+    )
     assert node_class.render_command(
         {
             "input": "blocks.xmfa",
             "input_ext": "xmfa",
             "output": "/work/circos_aln_to_links",
         }
-    ) == "python alignments-to-links.py blocks.xmfa xmfa > /work/circos_aln_to_links/links.tabular"
+    ) == (
+        f"python {shlex.quote(str(tools / 'alignments-to-links.py'))} blocks.xmfa xmfa "
+        "> /work/circos_aln_to_links/links.tabular"
+    )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "circos_aln_to_links" / "links.tabular"]
 
     assert node_class.VALIDATE_INPUTS({}) == "input is required"
@@ -15357,8 +15419,12 @@ def test_circos_bundlelinks_renders_link_bundling_command_outputs_and_validation
     assert node_class.VALIDATE_INPUTS({"linksfile": "links.tsv"}) is True
 
 
-def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_validation(tmp_path: Path) -> None:
+def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("circos_wiggle_to_stacked")
+    tools = _galaxy_helper(tmp_path, 'stack-histogram.py')
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
     info = _registry().object_info()["circos_wiggle_to_stacked"]
 
     assert info["display_name"] == "Circos: Stack bigWigs as Histogram"
@@ -15387,7 +15453,7 @@ def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_valid
             "output": "/work/circos_wiggle_to_stacked",
         }
     ) == (
-        "python stack-histogram.py 'first signal.bw' second.bw third.bw "
+        f"python {shlex.quote(str(tools / 'stack-histogram.py'))} 'first signal.bw' second.bw third.bw "
         "> /work/circos_wiggle_to_stacked/stacked_histogram.tabular"
     )
     assert node_class.render_command(
@@ -15395,7 +15461,10 @@ def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_valid
             "input": "signal.bw",
             "output": "/work/circos_wiggle_to_stacked",
         }
-    ) == "python stack-histogram.py signal.bw > /work/circos_wiggle_to_stacked/stacked_histogram.tabular"
+    ) == (
+        f"python {shlex.quote(str(tools / 'stack-histogram.py'))} signal.bw "
+        "> /work/circos_wiggle_to_stacked/stacked_histogram.tabular"
+    )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "circos_wiggle_to_stacked" / "stacked_histogram.tabular"
     ]
@@ -15407,8 +15476,12 @@ def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_valid
     assert node_class.VALIDATE_INPUTS({"input": "signal.bw"}) is True
 
 
-def test_circos_tableviewer_renders_table_plot_command_outputs_and_validation(tmp_path: Path) -> None:
+def test_circos_tableviewer_renders_table_plot_command_outputs_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("circos_tableviewer")
+    tools = _galaxy_helper(tmp_path, 'circos_tableviewer.conf', 'circos_tableviewer_parse_table.conf')
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
     info = _registry().object_info()["circos_tableviewer"]
 
     assert info["display_name"] == "Circos: Table viewer"
@@ -15457,8 +15530,9 @@ def test_circos_tableviewer_renders_table_plot_command_outputs_and_validation(tm
         }
     ) == (
         "mkdir -p /work/circos_tableviewer/circos/data /work/circos_tableviewer/circos/etc && "
-        "cp circos_tableviewer.conf /work/circos_tableviewer/circos/etc/circos.conf && "
-        "parse-table -file 'matrix table.tsv' -conf circos_tableviewer_parse_table.conf "
+        f"cp {shlex.quote(str(tools / 'circos_tableviewer.conf'))} /work/circos_tableviewer/circos/etc/circos.conf && "
+        "parse-table -file 'matrix table.tsv' "
+        f"-conf {shlex.quote(str(tools / 'circos_tableviewer_parse_table.conf'))} "
         "> /work/circos_tableviewer/tmp && make-conf -dir /work/circos_tableviewer/circos/data "
         "< /work/circos_tableviewer/tmp && tar -czf /work/circos_tableviewer/circos.tar.gz "
         "-C /work/circos_tableviewer circos && cd /work/circos_tableviewer/circos && "
@@ -15473,8 +15547,9 @@ def test_circos_tableviewer_renders_table_plot_command_outputs_and_validation(tm
         }
     ) == (
         "mkdir -p /work/circos_tableviewer/circos/data /work/circos_tableviewer/circos/etc && "
-        "cp circos_tableviewer.conf /work/circos_tableviewer/circos/etc/circos.conf && "
-        "parse-table -file matrix.tsv -conf circos_tableviewer_parse_table.conf "
+        f"cp {shlex.quote(str(tools / 'circos_tableviewer.conf'))} /work/circos_tableviewer/circos/etc/circos.conf && "
+        "parse-table -file matrix.tsv "
+        f"-conf {shlex.quote(str(tools / 'circos_tableviewer_parse_table.conf'))} "
         "> /work/circos_tableviewer/tmp && make-conf -dir /work/circos_tableviewer/circos/data "
         "< /work/circos_tableviewer/tmp && tar -czf /work/circos_tableviewer/circos.tar.gz "
         "-C /work/circos_tableviewer circos && cd /work/circos_tableviewer/circos && "
@@ -15654,24 +15729,25 @@ def test_assembly_stats_exposes_galaxy_aligned_outputs() -> None:
     assert info["output_name"] == ["output_html", "output_json"]
 
 
-def test_assembly_stats_renders_html_visualisation_command_and_output(tmp_path: Path) -> None:
+def test_assembly_stats_renders_html_visualisation_command_and_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("assembly_stats")
+    inputs = {"input_fasta": "assembly.fasta", "output_format": "html", "output": "/work/assembly_stats"}
+    monkeypatch.delenv("BIONODULO_ASSEMBLY_STATS_TOOL_DIR", raising=False)
 
-    assert node_class.render_command(
-        {
-            "input_fasta": "assembly.fasta",
-            "output_format": "html",
-            "output": "/work/assembly_stats",
-            "tool_directory": "/iuc/tools/assembly-stats",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs d3-tip.js and assembly-stats.html"):
+        node_class.render_command(inputs)
+    tools = _galaxy_helper(tmp_path, "d3-tip.js", "assembly-stats.html")
+    page = shlex.quote(str(tools / "assembly-stats.html"))
+    assert node_class.render_command({**inputs, "tool_directory": str(tools)}) == (
         'SRC="$(dirname $(which asm2stats.pl))/../opt/assembly-stats" && '
         "mkdir -p /work/assembly_stats/output_files/json && "
         'cp -r "$SRC/css/" /work/assembly_stats/output_files && '
         'cp -r "$SRC/js/" /work/assembly_stats/output_files && '
-        "cp /iuc/tools/assembly-stats/d3-tip.js /work/assembly_stats/output_files/js/d3-tip.js && "
-        "cp /iuc/tools/assembly-stats/assembly-stats.html /work/assembly_stats/output.html && "
-        "cp /iuc/tools/assembly-stats/assembly-stats.html /work/assembly_stats/output_files && "
+        f"cp {shlex.quote(str(tools / 'd3-tip.js'))} /work/assembly_stats/output_files/js/d3-tip.js && "
+        f"cp {page} /work/assembly_stats/output.html && "
+        f"cp {page} /work/assembly_stats/output_files && "
         "asm2stats.minmaxgc.pl assembly.fasta > "
         "/work/assembly_stats/output_files/json/output.assembly-stats.json"
     )
@@ -15706,6 +15782,7 @@ def test_amas_summary_exposes_galaxy_aligned_outputs() -> None:
 
 def test_amas_summary_renders_checked_multi_alignment_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("amas_summary")
+    tools = _galaxy_helper(tmp_path, "check_interleaved.py")
 
     assert node_class.render_command(
         {
@@ -15715,19 +15792,20 @@ def test_amas_summary_renders_checked_multi_alignment_command_and_outputs(tmp_pa
             "data_type": "dna",
             "by_taxon": True,
             "check_align": True,
-            "tool_directory": "/iuc/tools/amas",
+            "tool_directory": str(tools),
             "output": "/work/amas_summary",
         }
     ) == (
         "set -eu && "
-        "IN_FORMAT=$(python /iuc/tools/amas/check_interleaved.py "
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'alignments/gene one.fas' gene2.nex --format nexus) && "
-        "ln -sf 'alignments/gene one.fas' gene_one.fas && "
-        "ln -sf gene2.nex gene2.nex && "
-        "python -m amas.AMAS summary --by-taxon --in-files gene_one.fas gene2.nex "
+        "mkdir -p amas_inputs && "
+        "ln -sf 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
+        "ln -sf gene2.nex amas_inputs/gene2.nex && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS summary --by-taxon --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_summary/taxon_summaries && "
-        "find . -maxdepth 1 -name '*-seq-summary.txt' -exec mv {} /work/amas_summary/taxon_summaries/ \\;"
+        "find amas_inputs -maxdepth 1 -name '*-seq-summary.txt' -exec mv {} /work/amas_summary/taxon_summaries/ \\;"
     )
 
     assert node_class.PLAN_OUTPUTS({"by_taxon": True}, tmp_path) == [
@@ -15736,8 +15814,22 @@ def test_amas_summary_renders_checked_multi_alignment_command_and_outputs(tmp_pa
     ]
 
 
-def test_amas_summary_renders_minimal_command_and_summary_output(tmp_path: Path) -> None:
+def test_amas_summary_renders_minimal_command_and_summary_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     node_class = _node_class("amas_summary")
+    monkeypatch.delenv("BIONODULO_AMAS_TOOL_DIR", raising=False)
+    with pytest.raises(ValueError, match="needs check_interleaved.py"):
+        node_class.render_command(
+            {
+                "input_files": ["gene1.fasta"],
+                "data_type": "aa",
+                "input_format": "fasta",
+                "output": "/work/amas_summary",
+            }
+        )
+    monkeypatch.setenv("BIONODULO_AMAS_TOOL_DIR", str(_galaxy_helper(tmp_path, "check_interleaved.py")))
+    tools = _galaxy_helper(tmp_path)
 
     assert node_class.render_command(
         {
@@ -15748,10 +15840,11 @@ def test_amas_summary_renders_minimal_command_and_summary_output(tmp_path: Path)
         }
     ) == (
         "set -eu && "
-        'IN_FORMAT=$(python "${BIONODULO_AMAS_TOOL_DIR:-.}"/check_interleaved.py '
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "gene1.fasta --format fasta) && "
-        "ln -sf gene1.fasta gene1.fasta && "
-        "python -m amas.AMAS summary --in-files gene1.fasta "
+        "mkdir -p amas_inputs && "
+        "ln -sf gene1.fasta amas_inputs/gene1.fasta && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS summary --in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}"'
     )
 
@@ -15769,6 +15862,7 @@ def test_amas_concat_exposes_galaxy_aligned_outputs() -> None:
 
 def test_amas_concat_renders_partitioned_concat_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("amas_concat")
+    tools = _galaxy_helper(tmp_path, "check_interleaved.py")
 
     assert node_class.render_command(
         {
@@ -15779,17 +15873,18 @@ def test_amas_concat_renders_partitioned_concat_command_and_outputs(tmp_path: Pa
             "part_format": "nexus",
             "data_type": "dna",
             "check_align": True,
-            "tool_directory": "/iuc/tools/amas",
+            "tool_directory": str(tools),
             "output": "/work/amas_concat",
         }
     ) == (
         "set -eu && "
-        "IN_FORMAT=$(python /iuc/tools/amas/check_interleaved.py "
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'gene A.fasta' geneB.fasta --format fasta) && "
-        "ln -sf 'gene A.fasta' gene_A.fasta && "
-        "ln -sf geneB.fasta geneB.fasta && "
-        "python -m amas.AMAS concat --concat-part partitions.txt --concat-out concatenated.out "
-        "--part-format nexus --out-format phylip --in-files gene_A.fasta geneB.fasta "
+        "mkdir -p amas_inputs && "
+        "ln -sf 'gene A.fasta' amas_inputs/gene_A.fasta && "
+        "ln -sf geneB.fasta amas_inputs/geneB.fasta && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS concat --concat-part partitions.txt --concat-out concatenated.out "
+        "--part-format nexus --out-format phylip --in-files amas_inputs/gene_A.fasta amas_inputs/geneB.fasta "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align'
     )
 
@@ -15817,6 +15912,7 @@ def test_amas_split_exposes_galaxy_aligned_outputs() -> None:
 
 def test_amas_split_renders_checked_split_command_and_directory_output(tmp_path: Path) -> None:
     node_class = _node_class("amas_split")
+    tools = _galaxy_helper(tmp_path, "check_interleaved.py")
 
     assert node_class.render_command(
         {
@@ -15828,19 +15924,20 @@ def test_amas_split_renders_checked_split_command_and_directory_output(tmp_path:
             "out_format": "fasta",
             "data_type": "dna",
             "check_align": True,
-            "tool_directory": "/iuc/tools/amas",
+            "tool_directory": str(tools),
             "output": "/work/amas_split",
         }
     ) == (
         "set -eu && "
-        "IN_FORMAT=$(python /iuc/tools/amas/check_interleaved.py "
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'concat result.phy' --format phylip) && "
-        "ln -sf 'concat result.phy' concat_result.phy && "
-        "python -m amas.AMAS split --split-by partitions.txt --remove-empty "
-        "--out-format fasta --in-files concat_result.phy "
+        "mkdir -p amas_inputs && "
+        "ln -sf 'concat result.phy' amas_inputs/concat_result.phy && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS split --split-by partitions.txt --remove-empty "
+        "--out-format fasta --in-files amas_inputs/concat_result.phy "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_split/split_alignments && "
-        "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_split/split_alignments/ \\;"
+        "find amas_inputs -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_split/split_alignments/ \\;"
     )
 
     assert node_class.PLAN_OUTPUTS({"out_format": "fasta"}, tmp_path) == [
@@ -15848,8 +15945,21 @@ def test_amas_split_renders_checked_split_command_and_directory_output(tmp_path:
     ]
 
 
-def test_amas_split_renders_minimal_nexus_command(tmp_path: Path) -> None:
+def test_amas_split_renders_minimal_nexus_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     node_class = _node_class("amas_split")
+    monkeypatch.delenv("BIONODULO_AMAS_TOOL_DIR", raising=False)
+    with pytest.raises(ValueError, match="needs check_interleaved.py"):
+        node_class.render_command(
+            {
+                "input_file": "combined.nex",
+                "split_by": "parts.txt",
+                "out_format": "nexus-int",
+                "data_type": "aa",
+                "output": "/work/amas_split",
+            }
+        )
+    monkeypatch.setenv("BIONODULO_AMAS_TOOL_DIR", str(_galaxy_helper(tmp_path, "check_interleaved.py")))
+    tools = _galaxy_helper(tmp_path)
 
     assert node_class.render_command(
         {
@@ -15861,14 +15971,15 @@ def test_amas_split_renders_minimal_nexus_command(tmp_path: Path) -> None:
         }
     ) == (
         "set -eu && "
-        'IN_FORMAT=$(python "${BIONODULO_AMAS_TOOL_DIR:-.}"/check_interleaved.py '
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "combined.nex --format nexus) && "
-        "ln -sf combined.nex combined.nex && "
-        "python -m amas.AMAS split --split-by parts.txt --out-format nexus-int "
-        "--in-files combined.nex "
+        "mkdir -p amas_inputs && "
+        "ln -sf combined.nex amas_inputs/combined.nex && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS split --split-by parts.txt --out-format nexus-int "
+        "--in-files amas_inputs/combined.nex "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_split/split_alignments && "
-        "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_split/split_alignments/ \\;"
+        "find amas_inputs -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_split/split_alignments/ \\;"
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -15885,6 +15996,7 @@ def test_amas_remove_exposes_galaxy_aligned_outputs() -> None:
 
 def test_amas_remove_renders_checked_multi_alignment_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("amas_remove")
+    tools = _galaxy_helper(tmp_path, "check_interleaved.py")
 
     assert node_class.render_command(
         {
@@ -15895,17 +16007,18 @@ def test_amas_remove_renders_checked_multi_alignment_command_and_outputs(tmp_pat
             "out_format": "nexus-int",
             "data_type": "dna",
             "check_align": True,
-            "tool_directory": "/iuc/tools/amas",
+            "tool_directory": str(tools),
             "output": "/work/amas_remove",
         }
     ) == (
         "set -eu && "
-        "IN_FORMAT=$(python /iuc/tools/amas/check_interleaved.py "
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'alignments/gene one.fas' gene2.nex --format nexus) && "
-        "ln -sf 'alignments/gene one.fas' gene_one.fas && "
-        "ln -sf gene2.nex gene2.nex && "
-        "python -m amas.AMAS remove --taxa-to-remove OTU9 OTU10 Sample_A "
-        "--out-format nexus-int --in-files gene_one.fas gene2.nex "
+        "mkdir -p amas_inputs && "
+        "ln -sf 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
+        "ln -sf gene2.nex amas_inputs/gene2.nex && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS remove --taxa-to-remove OTU9 OTU10 Sample_A "
+        "--out-format nexus-int --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_remove/reduced_alignments && "
         "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_remove/reduced_alignments/ \\;"
@@ -15916,8 +16029,21 @@ def test_amas_remove_renders_checked_multi_alignment_command_and_outputs(tmp_pat
     ]
 
 
-def test_amas_remove_renders_minimal_command(tmp_path: Path) -> None:
+def test_amas_remove_renders_minimal_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     node_class = _node_class("amas_remove")
+    monkeypatch.delenv("BIONODULO_AMAS_TOOL_DIR", raising=False)
+    with pytest.raises(ValueError, match="needs check_interleaved.py"):
+        node_class.render_command(
+            {
+                "input_files": ["gene1.fasta"],
+                "taxa_to_remove": "BadTaxon",
+                "out_format": "fasta",
+                "data_type": "aa",
+                "output": "/work/amas_remove",
+            }
+        )
+    monkeypatch.setenv("BIONODULO_AMAS_TOOL_DIR", str(_galaxy_helper(tmp_path, "check_interleaved.py")))
+    tools = _galaxy_helper(tmp_path)
 
     assert node_class.render_command(
         {
@@ -15929,11 +16055,12 @@ def test_amas_remove_renders_minimal_command(tmp_path: Path) -> None:
         }
     ) == (
         "set -eu && "
-        'IN_FORMAT=$(python "${BIONODULO_AMAS_TOOL_DIR:-.}"/check_interleaved.py '
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "gene1.fasta --format fasta) && "
-        "ln -sf gene1.fasta gene1.fasta && "
-        "python -m amas.AMAS remove --taxa-to-remove BadTaxon --out-format fasta "
-        "--in-files gene1.fasta "
+        "mkdir -p amas_inputs && "
+        "ln -sf gene1.fasta amas_inputs/gene1.fasta && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS remove --taxa-to-remove BadTaxon --out-format fasta "
+        "--in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_remove/reduced_alignments && "
         "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_remove/reduced_alignments/ \\;"
@@ -15953,6 +16080,7 @@ def test_amas_replicate_exposes_galaxy_aligned_outputs() -> None:
 
 def test_amas_replicate_renders_checked_multi_alignment_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("amas_replicate")
+    tools = _galaxy_helper(tmp_path, "check_interleaved.py")
 
     assert node_class.render_command(
         {
@@ -15964,17 +16092,18 @@ def test_amas_replicate_renders_checked_multi_alignment_command_and_outputs(tmp_
             "out_format": "nexus",
             "data_type": "dna",
             "check_align": True,
-            "tool_directory": "/iuc/tools/amas",
+            "tool_directory": str(tools),
             "output": "/work/amas_replicate",
         }
     ) == (
         "set -eu && "
-        "IN_FORMAT=$(python /iuc/tools/amas/check_interleaved.py "
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'alignments/locus one.fas' locus2.nex --format nexus) && "
-        "ln -sf 'alignments/locus one.fas' locus_one.fas && "
-        "ln -sf locus2.nex locus2.nex && "
-        "python -m amas.AMAS replicate --rep-aln 10 2 --out-format nexus "
-        "--in-files locus_one.fas locus2.nex "
+        "mkdir -p amas_inputs && "
+        "ln -sf 'alignments/locus one.fas' amas_inputs/locus_one.fas && "
+        "ln -sf locus2.nex amas_inputs/locus2.nex && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS replicate --rep-aln 10 2 --out-format nexus "
+        "--in-files amas_inputs/locus_one.fas amas_inputs/locus2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_replicate/replicate_alignments && "
         "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_replicate/replicate_alignments/ \\;"
@@ -15985,8 +16114,22 @@ def test_amas_replicate_renders_checked_multi_alignment_command_and_outputs(tmp_
     ]
 
 
-def test_amas_replicate_renders_minimal_command(tmp_path: Path) -> None:
+def test_amas_replicate_renders_minimal_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     node_class = _node_class("amas_replicate")
+    monkeypatch.delenv("BIONODULO_AMAS_TOOL_DIR", raising=False)
+    with pytest.raises(ValueError, match="needs check_interleaved.py"):
+        node_class.render_command(
+            {
+                "input_files": ["locus1.fasta"],
+                "replicate_replicates": 2,
+                "replicate_loci": 1,
+                "out_format": "fasta",
+                "data_type": "aa",
+                "output": "/work/amas_replicate",
+            }
+        )
+    monkeypatch.setenv("BIONODULO_AMAS_TOOL_DIR", str(_galaxy_helper(tmp_path, "check_interleaved.py")))
+    tools = _galaxy_helper(tmp_path)
 
     assert node_class.render_command(
         {
@@ -15999,11 +16142,12 @@ def test_amas_replicate_renders_minimal_command(tmp_path: Path) -> None:
         }
     ) == (
         "set -eu && "
-        'IN_FORMAT=$(python "${BIONODULO_AMAS_TOOL_DIR:-.}"/check_interleaved.py '
+        f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "locus1.fasta --format fasta) && "
-        "ln -sf locus1.fasta locus1.fasta && "
-        "python -m amas.AMAS replicate --rep-aln 2 1 --out-format fasta "
-        "--in-files locus1.fasta "
+        "mkdir -p amas_inputs && "
+        "ln -sf locus1.fasta amas_inputs/locus1.fasta && "
+        "PYTHONSAFEPATH=1 python -m amas.AMAS replicate --rep-aln 2 1 --out-format fasta "
+        "--in-files amas_inputs/locus1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_replicate/replicate_alignments && "
         "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_replicate/replicate_alignments/ \\;"

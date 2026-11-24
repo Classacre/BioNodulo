@@ -9,7 +9,10 @@
 // rebuilds the workflow; toggles and choices commit at once. Only a real edit
 // commits: focusing and leaving a field must not write a default the node does
 // not store. A number or JSON text that does not parse stays as typed, with a
-// message under the field, and nothing is committed until it is fixed.
+// message under the field, and nothing is committed until it is fixed. On
+// the node, an empty required text, path or number field says "Required" as
+// its placeholder, and once an edit has left it empty it has the red edge of
+// a field in error (requiredParamUnset).
 //
 // On the node, Enter in a one-line field commits and gives the keyboard back
 // to the canvas (Tab goes to the next field), and Escape puts back what the
@@ -25,7 +28,7 @@ import {
   formatJsonWidgetValue, isColorParam, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
-import { stepNumber, validateNumber } from '../../utils/paramValidation';
+import { isBlankValue, requiredParamUnset, stepNumber, validateNumber } from '../../utils/paramValidation';
 import FileParamControl, { isFileParamSpec } from './FileParamControl';
 import { useParamField } from './paramField';
 
@@ -80,7 +83,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   const external = value ?? spec.default;
   const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && !(Array.isArray(spec.options) && spec.options.length > 0);
   const {
-    local, setLocal, error, edited, checkedField, change, commit, errorMessage, showError, onFocus, onEscape, onEnter,
+    local, setLocal, error, settled, edited, checkedField, change, commit, errorMessage, showError, onFocus, onEscape, onEnter,
     skipBlur,
   } = useParamField({ spec, value, external, isNumberField, onNode: variant === 'node', onCommit });
 
@@ -94,7 +97,13 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
       {errorNote}
     </>
   );
-  const invalidProps = error ? { 'aria-invalid': true, 'aria-describedby': errorId } as const : {};
+  // An emptied number goes back to the default; emptied text is stored empty.
+  const typed = isNumberField && isBlankValue(local) ? undefined : local;
+  const markRequired = variant === 'node' && !optional && isBlankValue(spec.default);
+  const missing = markRequired && settled && !error && requiredParamUnset({ required: true, linked: false, value: typed, spec });
+  const invalidProps = error ? { 'aria-invalid': true, 'aria-describedby': errorId } as const
+    : missing ? { 'aria-invalid': true } as const : {};
+  const requiredProps = markRequired ? { 'aria-required': true, placeholder: t('canvas.field.required') } as const : {};
   // A choice commits at once, so on the node Escape only leaves it.
   const leaveOnEscape = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape' && variant === 'node') event.currentTarget.blur();
@@ -181,6 +190,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
         className={look.control}
         value={text}
         placeholder={optional ? t('canvas.field.useToolDefault') : undefined}
+        {...requiredProps}
         {...invalidProps}
         onChange={e => {
           change(e.target.value);
@@ -257,6 +267,8 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   const textValue = (target: HTMLInputElement | HTMLTextAreaElement) =>
     (optional && spec.default !== '' && target.value === '' ? undefined : target.value);
   const stringProps = {
+    ...requiredProps,
+    ...invalidProps,
     className: look.control,
     value: String(local ?? ''),
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value),

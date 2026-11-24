@@ -309,7 +309,7 @@ environment, as a container gets, is used as given):
   of `python -m`.
 
 Not done for Python tools: `PYTHONSAFEPATH` would keep the working folder off
-the module path of `python -m` and `python -c` (the AMAS nodes,
+the module path of `python -m` and `python -c` (the AMAS nodes set it for themselves;
 `ivar_removereads`, `pangenome_gene`, `pangenome_stats`, `sv_stats`), but it
 also drops a script's own folder, which a tool that imports a module lying
 next to its entry script needs (SPAdes and QUAST are candidates). It waits
@@ -620,14 +620,15 @@ port of a subgraph counts as a link. The node types come from the registry
 the run will use, never from a list of type names.
 
 Two more rules do not depend on how an input is named. Every Write File step
-counts, whatever it holds (`_WRITES_ANY_FILE`). Many tools start code from
-their working folder by a name in their own code, which no input shows: the
-AMAS nodes run `./check_interleaved.py`, the Circos helpers run
-`scatter-from-wiggle.py` and the like, and `python -m` imports from that
-folder. Write File writes text the workflow
-supplies to a path the workflow names, not confined to the run, so it can put
-a script under such a name into a later step's folder; counting the writer
-closes that for every reader at once. A test fails when another node type
+counts, whatever it holds (`_WRITES_ANY_FILE`): it writes text the workflow
+supplies, which a later step can take as its input. Write File writes only
+inside its own step folder, as text (a relative path; an absolute path, a
+drive, a `..` part, a dot-file name or a link leading out is refused, and so
+is an encoding that can write any bytes), so it no longer reaches another
+step's folder or the app's own files. Many tools still start code from their
+working folder by a name in their own code, which no input shows, or load it
+from there (`python -m`, Rscript's `.Rprofile`); counting the writer closes
+that for every reader at once. A test fails when another node type
 declares a text input named for content and an input named for a path to
 write, unless it is counted or reviewed. And a step that gives `output_dir` or
 `context`, or is fed one by a link, counts unless its type shows an input of
@@ -639,27 +640,47 @@ boundary either: the assistant starts no run, and the check describes a
 workflow for the person who starts it. It names the direct routes: a shell,
 script or command step; a stored form the editor does not write; a step that
 writes a file the workflow supplies; run plumbing that a workflow sets. Every
-run runs its tools with the app's rights, and three routes through ordinary
+run runs its tools with the app's rights, and two routes through ordinary
 tool steps, which no reading of a workflow can see, stay properties of the
-engine and of the tool nodes for any run a person starts, a workflow from
-someone else included (finding cp4-123):
+tool nodes for any run a person starts, a workflow from someone else included
+(finding cp4-123):
 
 - a tool that starts a helper script or loads code from its working folder by
-  a name in its code (AMAS, the Circos helpers, `python -m`),
-  together with any tool that writes its output to a path the workflow names
-  (`taxonkit_create_taxdump` passes its `out_dir` to `--out-dir`): such a
-  tool can leave a file where the next one starts it;
+  a name in its code (`python -m`, `.Rprofile`), together with any tool that
+  writes its output to a path the workflow names (`taxonkit_create_taxdump`
+  passes its `out_dir` to `--out-dir`): such a tool can leave a file where
+  the next one starts it;
 - an input that the tool reads as an expression or a formula in a language of
-  its own: the R formula terms of DESeq2's `design_formula` go through
-  `as.formula` into its model matrix, where R evaluates them; the column
-  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`;
-- a tool option that is shell syntax: the engine passes every value to a
-  shell tool as one argument (see "Tool commands and the shell"), which
-  closes it except in the few nodes listed there that write a value into
-  shell text of their own.
+  its own (R model formulas, whose terms R evaluates when it builds the model
+  frame; awk, Python or R text a node writes around a value).
 
-Of the same kind and also not looked for: tools read configuration and model
-files in their own languages.
+Both are closed for the node types whose files were changed for it. The AMAS
+nodes, assembly-stats, the Circos family, fasta-stats, `Add_a_column1`,
+`calculate_contrast_threshold`, Extract genomic DNA and CoverageReport take a
+Galaxy helper (script, page or configuration file) only from an absolute
+place that exists outside the workspace and the run folders: their
+`tool_directory` or `script_path` input, or `BIONODULO_AMAS_TOOL_DIR`,
+`BIONODULO_ASSEMBLY_STATS_TOOL_DIR` or `BIONODULO_CIRCOS_TOOL_DIR`, read in
+Python (`helper_folder` and `helper_script` in `bionodulo/core/paths.py`).
+BioNodulo ships none of these helpers; without one the node stops before any
+command runs and names the helper and where to give it. AMAS links its inputs
+into a sub-folder of its step folder and starts its module with
+`PYTHONSAFEPATH=1` (Python 3.11 and later leave the working folder off the
+module path with it). DESeq2's `design_formula` and ANCOM-BC's `formula` take
+column names, whole numbers, `+ - * : / ^ |` and parentheses for grouping only
+(`bionodulo/core/r_formula.py`), and the generated DESeq2 script checks
+`all.names` of the formula again in R; ANCOM-BC's `group` is one column name.
+`Add_a_column1` checks its column types and each expression (columns `c1`,
+`c2`, ..., numbers, strings, operators and a short list of pure functions)
+before `column_maker.py` evaluates them, and `collection_column_join` hands
+its labels to awk as data. The node types that still have one of the routes
+are listed for the owner (finding cp4-126).
+
+A tool option that is shell syntax is no route: the engine passes every value
+to a shell tool as one argument (see "Tool commands and the shell"), except in
+the few nodes listed there that write a value into shell text of their own.
+Of the same kind as the two routes and also not looked for: tools read
+configuration and model files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is
 on the user's canvas, and a template opens as a draft that the assistant may
 not run either; there is no other way to save a template.

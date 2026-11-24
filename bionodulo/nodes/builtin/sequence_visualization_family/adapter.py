@@ -2,8 +2,26 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_folder, helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 from .contracts import ToolsIUCCommandContract
+
+# The Circos nodes have no input that names the Galaxy wrapper's folder, which
+# holds the helper scripts, the karyotype presets, the colour profiles and the
+# configuration files these nodes use; it is named in this environment variable.
+CIRCOS_TOOL_DIR = "BIONODULO_CIRCOS_TOOL_DIR"
+# Written by the Galaxy wrapper for each job; the Circos node copies them from the wrapper's folder.
+_CIRCOS_CONFIG_FILES = [
+    "circos.conf", "ticks.conf", "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json",
+]
+
+
+def _circos_helpers(node: str, inputs: dict[str, Any], needs: list[str]) -> Path:
+    """The folder set up on this machine that holds the Circos wrapper files ``needs``."""
+    return helper_folder(
+        node, needs, environment=CIRCOS_TOOL_DIR, output=inputs.get("output"), error=NodeConfigError
+    )
 
 
 class _MappedOutputContract(ToolsIUCCommandContract):
@@ -232,9 +250,17 @@ class _FastaStatsContract(_MappedOutputContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "fasta-stats.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "fasta-stats.py")),
+            str(script),
             "--fasta",
             str(inputs.get("fasta", "")),
             "--stats_output",
@@ -2387,19 +2413,40 @@ class _CircosContract(_MappedOutputContract):
         return f"{cls._conf_dir(inputs)}/karyotype.txt"
 
     @classmethod
-    def _reference_commands(cls, inputs: dict[str, Any]) -> list[str]:
+    def _preset_karyotype(cls, inputs: dict[str, Any]) -> str:
+        return str(inputs.get("preset_karyotype", "karyotype.human.hg38.txt") or "karyotype.human.hg38.txt")
+
+    @classmethod
+    def _wrapper_files(cls, inputs: dict[str, Any]) -> list[str]:
+        """The files of the Galaxy wrapper's folder that this run reads."""
+        source = cls._reference_source(inputs)
+        needs = {
+            "history": ["karyotype-from-fasta.py"],
+            "lengths": ["karyotype-from-lengths.py"],
+            "cached": ["karyotype-from-lengths.py"],
+            "preset": [f"karyotype/{cls._preset_karyotype(inputs)}"],
+        }.get(source, [])
+        needs.append("karyotype-colors.py")
+        if str(inputs.get("colour_profile", "") or "") == "cg":
+            needs.append("colours/cg.conf")
+        return [*needs, *_CIRCOS_CONFIG_FILES]
+
+    @classmethod
+    def _reference_commands(cls, inputs: dict[str, Any], helpers: Path) -> list[str]:
         out = _out(inputs)
         karyotype = cls._karyotype_path(inputs)
         source = cls._reference_source(inputs)
         if source == "history":
             genome_ref = f"{out}/genomeref.fa"
+            from_fasta = _shell_join(["python", str(helpers / "karyotype-from-fasta.py"), genome_ref])
             return [
                 _shell_join(["ln", "-s", str(inputs.get("genome_fasta", "") or ""), genome_ref]),
-                f"{_shell_join(['python', 'karyotype-from-fasta.py', genome_ref])} > {shlex.quote(karyotype)}",
+                f"{from_fasta} > {shlex.quote(karyotype)}",
             ]
+        from_lengths = str(helpers / "karyotype-from-lengths.py")
         if source == "lengths":
             return (
-                f"{_shell_join(['python', 'karyotype-from-lengths.py', str(inputs.get('input_lengths', '') or '')])} "
+                f"{_shell_join(['python', from_lengths, str(inputs.get('input_lengths', '') or '')])} "
                 f"> {shlex.quote(karyotype)}"
             ).split(" && ")
         if source == "cached":
@@ -2409,46 +2456,36 @@ class _CircosContract(_MappedOutputContract):
             else:
                 length_source = f"<(head -n 50 {shlex.quote(lengths)})"
             return [
-                f"{_shell_join(['python', 'karyotype-from-lengths.py', length_source])} > {shlex.quote(karyotype)}"
+                f"{_shell_join(['python', from_lengths, length_source])} > {shlex.quote(karyotype)}"
             ]
         if source == "karyotype":
             return [_shell_join(["cp", str(inputs.get("input_karyotype", "") or ""), karyotype])]
-        return [
-            _shell_join(
-                [
-                    "cp",
-                    f"karyotype/{str(inputs.get('preset_karyotype', 'karyotype.human.hg38.txt') or 'karyotype.human.hg38.txt')}",
-                    karyotype,
-                ]
-            )
-        ]
+        return [_shell_join(["cp", str(helpers / "karyotype" / cls._preset_karyotype(inputs)), karyotype])]
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         karyotype = cls._karyotype_path(inputs)
+        helpers = _circos_helpers(cls.NODE_ID, inputs, cls._wrapper_files(inputs))
         commands = [
             _shell_join(["mkdir", "-p", cls._conf_dir(inputs), cls._data_dir(inputs)]),
-            *cls._reference_commands(inputs),
+            *cls._reference_commands(inputs, helpers),
             (
-                f"python karyotype-colors.py `grep -c '^chr\\s' {shlex.quote(karyotype)}` "
+                f"python {shlex.quote(str(helpers / 'karyotype-colors.py'))} "
+                f"`grep -c '^chr\\s' {shlex.quote(karyotype)}` "
                 f"> {shlex.quote(f'{cls._conf_dir(inputs)}/karyotype-colors.conf')}"
             ),
             _shell_join(["touch", f"{cls._conf_dir(inputs)}/karyotype-colors.conf"]),
         ]
         if str(inputs.get("colour_profile", "") or "") == "cg":
-            commands.append(f"cat colours/cg.conf >> {shlex.quote(f'{cls._conf_dir(inputs)}/karyotype-colors.conf')}")
+            commands.append(
+                f"cat {shlex.quote(str(helpers / 'colours' / 'cg.conf'))} "
+                f">> {shlex.quote(f'{cls._conf_dir(inputs)}/karyotype-colors.conf')}"
+            )
         if cls._outputs_karyotype(inputs):
             commands.append(_shell_join(["cp", karyotype, f"{out}/karyotype.txt"]))
-        for source, target in [
-            ("circos.conf", "circos.conf"),
-            ("ticks.conf", "ticks.conf"),
-            ("ideogram.conf", "ideogram.conf"),
-            ("data.conf", "data.conf"),
-            ("links.conf", "links.conf"),
-            ("galaxy_test_case.json", "galaxy_test_case.json"),
-        ]:
-            commands.append(_shell_join(["cp", source, f"{cls._conf_dir(inputs)}/{target}"]))
+        for name in _CIRCOS_CONFIG_FILES:
+            commands.append(_shell_join(["cp", str(helpers / name), f"{cls._conf_dir(inputs)}/{name}"]))
         for idx, track in enumerate(_as_list(inputs.get("data_tracks"))):
             commands.append(_shell_join(["cp", track, f"{cls._data_dir(inputs)}/data-{idx}.txt"]))
         for idx, track in enumerate(_as_list(inputs.get("link_tracks"))):
@@ -2701,10 +2738,12 @@ class _CircosGCSkewContract(_MappedOutputContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         reference = cls._reference_path(inputs)
+        script = str(_circos_helpers(cls.NODE_ID, inputs, ["gc_skew.py"]) / "gc_skew.py")
+        window = str(inputs.get("window", 100000))
         return (
             f"{_shell_join(['mkdir', '-p', out])} && cd {shlex.quote(out)} && "
             f"{_shell_join(['ln', '-s', '-f', reference, 'reference.fa'])} && "
-            f"{_shell_join(['python', 'gc_skew.py', 'reference.fa', str(inputs.get('window', 100000)), cls._output_path(inputs)])}"
+            f"{_shell_join(['python', script, 'reference.fa', window, cls._output_path(inputs)])}"
         )
 
     @classmethod
@@ -2777,7 +2816,8 @@ class _CircosWiggleToScatterContract(_MappedOutputContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        cmd = ["python", "scatter-from-wiggle.py", str(inputs.get("input", ""))]
+        script = _circos_helpers(cls.NODE_ID, inputs, ["scatter-from-wiggle.py"]) / "scatter-from-wiggle.py"
+        cmd = ["python", str(script), str(inputs.get("input", ""))]
         return f"{_shell_join(cmd)} > {shlex.quote(cls._output_path(inputs))}"
 
     @classmethod
@@ -2841,9 +2881,11 @@ class _CircosIntervalToTextContract(_MappedOutputContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         if cls._ref_source(inputs) == "gff3":
-            cmd = ["python", "text-from-gff3.py", str(inputs.get("input", "")), str(inputs.get("attr", ""))]
+            script = _circos_helpers(cls.NODE_ID, inputs, ["text-from-gff3.py"]) / "text-from-gff3.py"
+            cmd = ["python", str(script), str(inputs.get("input", "")), str(inputs.get("attr", ""))]
         else:
-            cmd = ["python", "text-from-bed.py", str(inputs.get("input", ""))]
+            script = _circos_helpers(cls.NODE_ID, inputs, ["text-from-bed.py"]) / "text-from-bed.py"
+            cmd = ["python", str(script), str(inputs.get("input", ""))]
         return f"{_shell_join(cmd)} > {shlex.quote(cls._output_path(inputs))}"
 
     @classmethod
@@ -2917,9 +2959,11 @@ class _CircosIntervalToTileContract(_MappedOutputContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         if cls._ref_source(inputs) == "gff3":
-            cmd = ["python", "tiles-from-gff3.py", str(inputs.get("input", "")), str(inputs.get("attr", ""))]
+            script = _circos_helpers(cls.NODE_ID, inputs, ["tiles-from-gff3.py"]) / "tiles-from-gff3.py"
+            cmd = ["python", str(script), str(inputs.get("input", "")), str(inputs.get("attr", ""))]
         else:
-            cmd = ["python", "tiles-from-bed.py", str(inputs.get("input", ""))]
+            script = _circos_helpers(cls.NODE_ID, inputs, ["tiles-from-bed.py"]) / "tiles-from-bed.py"
+            cmd = ["python", str(script), str(inputs.get("input", ""))]
         return f"{_shell_join(cmd)} > {shlex.quote(cls._output_path(inputs))}"
 
     @classmethod
@@ -2993,7 +3037,8 @@ class _CircosAlignmentsToLinksContract(_MappedOutputContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        cmd = ["python", "alignments-to-links.py", str(inputs.get("input", "")), cls._input_ext(inputs)]
+        script = _circos_helpers(cls.NODE_ID, inputs, ["alignments-to-links.py"]) / "alignments-to-links.py"
+        cmd = ["python", str(script), str(inputs.get("input", "")), cls._input_ext(inputs)]
         return f"{_shell_join(cmd)} > {shlex.quote(cls._output_path(inputs))}"
 
     @classmethod
@@ -3267,7 +3312,8 @@ class _CircosWiggleToStackedContract(_MappedOutputContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        cmd = ["python", "stack-histogram.py", *_as_list(inputs.get("input"))]
+        script = _circos_helpers(cls.NODE_ID, inputs, ["stack-histogram.py"]) / "stack-histogram.py"
+        cmd = ["python", str(script), *_as_list(inputs.get("input"))]
         return f"{_shell_join(cmd)} > {shlex.quote(cls._output_path(inputs))}"
 
     @classmethod
@@ -3353,11 +3399,15 @@ class _CircosTableviewerContract(_MappedOutputContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
+        helpers = _circos_helpers(
+            cls.NODE_ID, inputs, ["circos_tableviewer.conf", "circos_tableviewer_parse_table.conf"]
+        )
+        parse_conf = str(helpers / "circos_tableviewer_parse_table.conf")
         commands = [
             _shell_join(["mkdir", "-p", f"{out}/circos/data", f"{out}/circos/etc"]),
-            _shell_join(["cp", "circos_tableviewer.conf", f"{out}/circos/etc/circos.conf"]),
+            _shell_join(["cp", str(helpers / "circos_tableviewer.conf"), f"{out}/circos/etc/circos.conf"]),
             (
-                f"{_shell_join(['parse-table', '-file', str(inputs.get('table', '')), '-conf', 'circos_tableviewer_parse_table.conf'])} "
+                f"{_shell_join(['parse-table', '-file', str(inputs.get('table', '')), '-conf', parse_conf])} "
                 f"> {shlex.quote(f'{out}/tmp')}"
             ),
             (

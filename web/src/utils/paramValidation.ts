@@ -39,6 +39,30 @@ export function validateNumber(text: string, spec: Pick<InputSpec, 'type' | 'min
   return { value };
 }
 
+/** Whether a value leaves a parameter empty: nothing, or text of blanks only. */
+export function isBlankValue(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+}
+
+/**
+ * The one rule for "this required parameter is unset": the tool needs it, no
+ * link feeds it, and it has no value of its own or, where it has none, from
+ * the catalogue's default (an empty default is none). The node body marks such
+ * a field once it has been edited and left empty, as it shows a number's
+ * error; the Workflow doctor (missing-<node>-<key>) and the engine's run check
+ * (bionodulo/workflow/validation.py) decide the same question each in their
+ * own way today.
+ */
+export function requiredParamUnset({ required, linked, value, spec }: {
+  required: boolean;
+  linked: boolean;
+  /** The stored value, or the text being typed. */
+  value: unknown;
+  spec: Pick<InputSpec, 'default'>;
+}): boolean {
+  return required && !linked && isBlankValue(value ?? spec.default);
+}
+
 /** The digits after the point of a step (0.05 has 2), so stepping does not drift into 0.30000000000000004. */
 function decimals(step: number): number {
   const [mantissa, exponent] = String(step).toLowerCase().split('e');

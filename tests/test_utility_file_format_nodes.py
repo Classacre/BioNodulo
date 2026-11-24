@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -159,25 +160,28 @@ async def test_read_file_returns_content_lines_and_line_count(tmp_path: Path) ->
 @pytest.mark.asyncio
 async def test_write_file_writes_text_and_formatted_json(tmp_path: Path) -> None:
     node = _node_class("write_file")()
-    text_path = tmp_path / "out" / "notes.txt"
+    context = SimpleNamespace(node_dir=tmp_path)
+    text_path = tmp_path / "write_file" / "out" / "notes.txt"
 
     written_path, bytes_written = await node.run(
         content="alpha\nbeta\n",
-        file_path=str(text_path),
+        file_path="out/notes.txt",
         format="text",
         encoding="utf-8",
+        context=context,
     )
 
     assert written_path == str(text_path)
     assert text_path.read_text(encoding="utf-8") == "alpha\nbeta\n"
     assert bytes_written == len("alpha\nbeta\n".encode("utf-8"))
 
-    json_path = tmp_path / "payload.json"
+    json_path = tmp_path / "write_file" / "payload.json"
     written_path, bytes_written = await node.run(
         content='{"enabled":true,"sample":"S1"}',
-        file_path=str(json_path),
+        file_path="payload.json",
         format="json",
         encoding="utf-8",
+        context=context,
     )
 
     assert written_path == str(json_path)

@@ -13,7 +13,8 @@
 // canvas reads it by (data-port, data-type): the drag feedback dims the ports
 // a link does not fit, and the canvas tooltip describes a port, the title and
 // a parameter, so none of them has a native title of its own. Port labels read
-// as words (utils/paramLabels); the tooltip keeps the raw name.
+// as words and share their rows as portLabels lays out; the tooltip has a cut
+// one whole.
 import '../../styles/ux/selection.css';
 import '../../styles/ux/ports.css';
 import { memo, useContext, useEffect, useRef, type CSSProperties } from 'react';
@@ -30,11 +31,11 @@ import NodeWidgets from './NodeWidgets';
 import NodePreview, { CloudNodePreviewMenu } from './NodePreview';
 import NodeDownloadBar from './NodeDownloadBar';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
-import { paramLabel } from '../../utils/paramLabels';
 import { sameParamLayers } from '../../utils/paramVisibility';
 import { portColorVars, textColorOn } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
+import { portLabel, usePortColumns } from './portLabels';
 
 interface BioNodeData extends Record<string, unknown> {
   g: GraphNode;
@@ -77,6 +78,8 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
     g.headerInputs?.map(port => port.name), g.headerOutputs?.map(port => port.name),
   ]);
   const previousHandleKey = useRef(handleKey);
+  const ioRef = useRef<HTMLDivElement>(null);
+  usePortColumns(ioRef, g.inputs.map(port => portLabel(g, port.name, 'in')), g.outputs.map(port => portLabel(g, port.name, 'out')), g.width);
   useEffect(() => {
     // The canvas keeps React Flow's handle bounds across edits, and a handle
     // that appears or moves without resizing the node (a header-only port, an
@@ -177,7 +180,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
         <div className="bio-node-note-body nodrag nowheel">{String(g.params?.text ?? '')}</div>
       ) : !g.visualOnly && !g.collapsed ? (
         <>
-        <div className="bio-node-io">
+        <div className="bio-node-io" ref={ioRef}>
           <div className="bio-node-inputs">
             {g.inputs.map(input => (
               <div className="bio-node-port bio-node-port-in" key={`in-${input.name}`} style={{ height: NODE_PIN_H }}>
@@ -257,12 +260,6 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
       ) : null}
     </div>
   );
-}
-
-// A subgraph's ports are named after the inner ports they lead to, and keep those names.
-function portLabel(g: GraphNode, name: string, direction: 'in' | 'out'): string {
-  if (g.isSubgraph) return name;
-  return paramLabel(name, direction === 'in' ? g.meta?.input_types?.required?.[name] ?? g.meta?.input_types?.optional?.[name] : null);
 }
 
 /** The linked parameters that are not port rows already, with their types. */
