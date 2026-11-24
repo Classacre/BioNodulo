@@ -15,10 +15,12 @@ const OUT_ROOT = fileURLToPath(new URL('../../test-results/ux/', import.meta.url
  * box of the canvas and the shell's layout (its mode and the panel insets it
  * sets) are the same in two consecutive animation frames, after at least two
  * frames have passed. On a page without a canvas that is after the first
- * frames. Fails when the view is still moving after `timeout` ms.
+ * frames. `quietFrames` asks for that many unchanged frames in a row instead
+ * of one, for a camera move that starts a few frames after its key press.
+ * Fails when the view is still moving after `timeout` ms.
  */
-export async function settled(page: Page, timeout = 5_000): Promise<void> {
-  const still = await page.evaluate(limit => new Promise<boolean>(resolve => {
+export async function settled(page: Page, { quietFrames = 1, timeout = 5_000 } = {}): Promise<void> {
+  const still = await page.evaluate(({ quiet: wanted, limit }) => new Promise<boolean>(resolve => {
     const started = performance.now();
     const state = () => {
       const view = document.querySelector<HTMLElement>('.react-flow__viewport');
@@ -31,17 +33,19 @@ export async function settled(page: Page, timeout = 5_000): Promise<void> {
       ].join('|');
     };
     let frames = 0;
+    let quiet = 0;
     let last = state();
     const tick = () => {
       frames += 1;
       const now = state();
-      if (frames > 2 && now === last) return resolve(true);
+      quiet = now === last ? quiet + 1 : 0;
+      if (frames > 2 && quiet >= wanted) return resolve(true);
       if (performance.now() - started > limit) return resolve(false);
       last = now;
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }), timeout);
+  }), { quiet: quietFrames, limit: timeout });
   expect(still, `the canvas view was still moving after ${timeout} ms`).toBe(true);
 }
 

@@ -721,6 +721,9 @@ async function dragFrame(page: Page, dx: number): Promise<number> {
 
 /** Waits until an animated fit has ended. */
 async function cameraAtRest(page: Page) {
+  // A fit starts a few frames after its key (React Flow queues it behind a
+  // render and a frame); on a busy machine 120 ms can pass before it moves.
+  await settled(page, { quietFrames: 8 });
   const camera = () => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
   await expect.poll(async () => {
     const before = await camera();
