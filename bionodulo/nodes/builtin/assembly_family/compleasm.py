@@ -2,9 +2,11 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import file_name_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+from bionodulo.nodes.command_node import NodeConfigError
 
 class CompleasmNode(CommandNode):
     """Assess genome assembly completeness with compleasm."""
@@ -56,7 +58,15 @@ class CompleasmNode(CommandNode):
         return str(inputs.get("lineage_dataset", inputs.get("lineage", "")) or "")
 
     @classmethod
+    def _lineage_refusal(cls, inputs: dict[str, Any]) -> str | None:
+        """The lineage names a link, a marker file and compleasm's folder in the step's output folder."""
+        return file_name_refusal("lineage_dataset", cls._lineage(inputs))
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        refusal = cls._lineage_refusal(inputs)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
         out = _out(inputs)
         lineage = cls._lineage(inputs)
         galaxy_db = f"{out}/galaxy_db"
@@ -146,6 +156,9 @@ class CompleasmNode(CommandNode):
             return "BUSCO database path is required"
         if not cls._lineage(inputs).strip():
             return "lineage_dataset is required"
+        refusal = cls._lineage_refusal(inputs)
+        if refusal is not None:
+            return refusal
         for output in cls._outputs(inputs):
             if output not in cls.OUTPUT_FILES:
                 return f"unknown compleasm output: {output}"

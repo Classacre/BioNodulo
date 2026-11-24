@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import step_path_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -48,6 +50,18 @@ class SeqkitRenameNode(SeqkitBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # seqkit writes the renamed files into --out-dir and, with --force, removes that folder
+        # first: it is a folder inside the step's own folder, never the folder itself.
+        value = inputs.get("out_dir")
+        if value in (None, ""):
+            return True
+        return step_path_refusal("out_dir", str(value)) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

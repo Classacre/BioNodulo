@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import scratch_place_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import (
     BEDOPS_CITATION_DOI,
     BEDOPS_CITATION_TEXT,
@@ -107,7 +108,9 @@ class BEDOPSSortBedBase(CommandNode):
             return "tmpdir must be a non-empty path-like value"
         if not tmpdir.strip():
             return "tmpdir must be a non-empty path-like value"
-        return True
+        # sort-bed keeps the intermediate files of --max-mem sorting there: a
+        # place inside the step folder, or a scratch folder a person set up.
+        return scratch_place_refusal("tmpdir", tmpdir, output=inputs.get("output")) or True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

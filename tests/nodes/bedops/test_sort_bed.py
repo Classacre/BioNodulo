@@ -25,10 +25,13 @@ def test_bedops_sort_bed_is_source_pinned_and_captures_stdout(node_class: type) 
 
 
 def test_bedops_sort_bed_validates_native_argv_and_outputs(tmp_path: Path) -> None:
+    # A scratch folder outside the workspace must exist to be accepted.
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
     inputs = {
         "inputs": ["a.bed", "b.bed"],
         "memory_mb": 512,
-        "tmpdir": "/scratch",
+        "tmpdir": str(scratch),
         "duplicates": True,
     }
     assert BEDOPSSortBedNode.VALIDATE_INPUTS(inputs) is True
@@ -37,7 +40,7 @@ def test_bedops_sort_bed_validates_native_argv_and_outputs(tmp_path: Path) -> No
         "--max-mem",
         "512M",
         "--tmpdir",
-        "/scratch",
+        str(scratch),
         "--duplicates",
         "a.bed",
         "b.bed",

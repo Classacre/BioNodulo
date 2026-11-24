@@ -238,6 +238,9 @@ class StubResponse(io.BytesIO):
 
 # No network: the FASTA download and the E-utilities request get a stub answer.
 urllib.request.urlopen = lambda request, timeout=None: StubResponse(FASTA)
+# The input nodes open URLs through an opener of their own, which checks
+# every redirect before following it.
+urllib.request.OpenerDirector.open = lambda self, request, data=None, timeout=None: StubResponse(FASTA)
 import httpx
 
 

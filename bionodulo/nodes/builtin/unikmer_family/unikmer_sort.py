@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.core.paths import is_absolute_name, scratch_place_refusal
+
 from .adapter import UnikmerBase
 
 
@@ -48,6 +50,27 @@ class UnikmerSortNode(UnikmerBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        tmp_dir = inputs.get("tmp_dir")
+        if tmp_dir in (None, ""):
+            return True
+        refusal = scratch_place_refusal("tmp_dir", str(tmp_dir), output=inputs.get("output"))
+        if refusal is not None:
+            return refusal
+        # unikmer keeps its chunk files in <tmp_dir>/stdout.tmp (the node writes
+        # to stdout), removes them and the folder when it is done, and with
+        # --force first deletes a stdout.tmp that is already there, whoever made it.
+        if is_absolute_name(str(tmp_dir)) and bool(inputs.get("force")):
+            return (
+                "Input 'force' cannot be used with a tmp_dir outside the step's own folder: unikmer would delete "
+                "stdout.tmp in that folder, which it may not have made"
+            )
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

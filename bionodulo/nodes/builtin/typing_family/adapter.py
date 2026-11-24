@@ -2,9 +2,11 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import label_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
+from bionodulo.nodes.command_node import NodeConfigError
 
 class AutoBIGSCliNode(CommandNode):
     """Perform MLST typing or list schemes from BIGSdb sequence definition databases."""
@@ -183,7 +185,36 @@ class MLSTNode(CommandNode):
         ]
 
     @classmethod
+    def _staged_name_refusal(cls, inputs: dict[str, Any]) -> str | None:
+        """Why the inputs cannot be linked into the working folder under their names, or None.
+
+        Each input is linked under its label, or under its own file name when
+        it has none; mlst then reads them by those names and prints them in
+        its report. A label is one plain name (Galaxy element identifiers such
+        as 'MRSA 0252.fna' hold spaces), never a path, and no name starts with
+        '-' (mlst would read an option) or '.'. Two inputs must not share one name.
+        """
+        labels = _as_list(inputs.get("input_labels"))
+        seen: set[str] = set()
+        for index, (path, name) in enumerate(cls._staged_inputs(inputs)):
+            if index < len(labels):
+                refusal = label_refusal("input_labels", name)
+                if refusal is not None:
+                    return refusal
+            elif name in (".", "..") or name.startswith(("-", ".")) or any(
+                not character.isprintable() for character in name
+            ):
+                return f"Input 'input_files': {path!r} has a file name mlst cannot be given: {name!r}"
+            if name.casefold() in seen:
+                return f"Input 'input_labels': two inputs would be linked under the one name {name!r}"
+            seen.add(name.casefold())
+        return None
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        refusal = cls._staged_name_refusal(inputs)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
         staged_inputs = cls._staged_inputs(inputs)
         parts = [_shell_join(["ln", "-s", path, label]) for path, label in staged_inputs]
         cmd = ["mlst", "--nopath", "--threads", "${GALAXY_SLOTS:-1}"]
@@ -238,7 +269,7 @@ class MLSTNode(CommandNode):
                 return f"set_scheme must be one of: {', '.join(cls.SET_SCHEME_OPTIONS)}"
             if set_scheme in {"list", "manual"} and not str(inputs.get("scheme", "")).strip():
                 return "scheme is required when set_scheme is list or manual"
-        return True
+        return cls._staged_name_refusal(inputs) or True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

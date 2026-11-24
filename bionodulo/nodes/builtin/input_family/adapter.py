@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import logging
 import os
 import re
@@ -26,12 +27,13 @@ import zipfile
 from pathlib import Path
 from typing import Any, ClassVar
 
+from bionodulo.core.netguard import assert_safe_url
 from bionodulo.nodes.command_node import CommandNode
 from bionodulo import __version__ as _BIONODULO_VERSION
 
 logger = logging.getLogger(__name__)
 
-URL_SCHEMES = {"http", "https", "ftp"}
+URL_SCHEMES = frozenset({"http", "https", "ftp"})
 _DOWNLOAD_CHUNK_BYTES = 1024 * 256
 
 # Version comes from the package: the literal used to say 2.0, a release
@@ -41,6 +43,144 @@ _HTTP_USER_AGENT = (
     "(https://github.com/Classacre/BioNodulo; input-node downloader)"
 )
 _DOWNLOAD_TIMEOUT_S = 300
+
+
+def _check_address(url: str) -> None:
+    """Refuse a URL whose host is loopback, link-local or, unless allowed, private.
+
+    The rule of the HTTP Request node (bionodulo.core.netguard): a workflow
+    from someone else must not make this machine fetch from a server inside
+    the person's own network or from a cloud machine's metadata address. A lab
+    that keeps its data on an internal server sets
+    BIONODULO_ALLOW_PRIVATE_EGRESS=1 for the app.
+    """
+    assert_safe_url(url, schemes=URL_SCHEMES)
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to an address the same rule allows."""
+
+    def redirect_request(
+        self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str,
+    ) -> urllib.request.Request | None:
+        try:
+            _check_address(newurl)
+        except ValueError as exc:
+            raise ValueError(f"Refusing the redirect to {newurl!r}: {exc}") from exc
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _urlopen(request: urllib.request.Request, *, timeout: float) -> Any:
+    """Open *request* after checking its address, checking every redirect before it is followed."""
+    _check_address(request.full_url)
+    return urllib.request.build_opener(_CheckedRedirects).open(request, timeout=timeout)
+
+
+class _CorruptDownload(ValueError):
+    """The downloaded bytes are not what the file must hold; a second download may mend it."""
+
+
+# A record next to every file or folder this downloader puts in the cache:
+# what it was fetched from and the digest of what was written. A cache entry
+# without its record, or whose content no longer has the recorded digest,
+# was not written by this downloader and is fetched again.
+_RECORD_SUFFIX = ".bionodulo-download.json"
+_DIGEST_CHUNK_BYTES = 1024 * 1024
+
+
+def _record_path(entry: Path) -> Path:
+    return entry.with_name(f".{entry.name}{_RECORD_SUFFIX}")
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(_DIGEST_CHUNK_BYTES), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _content_digest(entry: Path) -> str | None:
+    """The digest of a file, or of a folder's names, links and file contents; None for anything else."""
+    if entry.is_symlink():
+        return None
+    if entry.is_file():
+        return f"file:{_file_digest(entry)}"
+    if not entry.is_dir():
+        return None
+    digest = hashlib.sha256()
+    for path in sorted(_tree(entry), key=lambda item: item.relative_to(entry).as_posix()):
+        relative = path.relative_to(entry).as_posix()
+        if path.is_symlink():
+            digest.update(f"L\0{relative}\0{os.readlink(path)}\n".encode("utf-8", "surrogateescape"))
+        elif path.is_dir():
+            digest.update(f"D\0{relative}\n".encode("utf-8", "surrogateescape"))
+        elif path.is_file():
+            digest.update(f"F\0{relative}\0{_file_digest(path)}\n".encode("utf-8", "surrogateescape"))
+        else:
+            return None
+    return f"folder:{digest.hexdigest()}"
+
+
+def _tree(folder: Path) -> list[Path]:
+    """Everything below *folder*, without following a link to a folder."""
+    found: list[Path] = []
+    for root, folders, files in os.walk(folder, followlinks=False):
+        found.extend(Path(root) / name for name in (*folders, *files))
+    return found
+
+
+def _record_download(entry: Path, source: str) -> None:
+    """Write the record of *entry*, which this downloader has just put in place from *source*."""
+    record = {"source": source, "name": entry.name, "digest": _content_digest(entry)}
+    staged = _temporary_path(entry.parent, prefix=".record-", suffix=".part")
+    try:
+        staged.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+        os.replace(staged, _record_path(entry))
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _downloaded_here(entry: Path, source: str) -> bool:
+    """Whether *entry* is what this downloader fetched from *source* and recorded."""
+    if not (entry.exists() or entry.is_symlink()):
+        return False
+    try:
+        record = json.loads(_record_path(entry).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = None
+    usable = (
+        isinstance(record, dict)
+        and record.get("source") == source
+        and record.get("name") == entry.name
+        and isinstance(record.get("digest"), str)
+        and record["digest"] == _content_digest(entry)
+    )
+    if not usable:
+        logger.warning(
+            "Not using %s from the download cache: this downloader did not write it as it is now; fetching it again",
+            entry,
+        )
+    return usable
+
+
+def _set_aside(entry: Path) -> Path | None:
+    """Move a cache entry that is not to be used out of the way (deleted after its replacement is in place)."""
+    if not (entry.exists() or entry.is_symlink()):
+        return None
+    aside = Path(tempfile.mkdtemp(prefix=f".{entry.name}.stale-", dir=entry.parent))
+    aside.rmdir()
+    os.replace(entry, aside)
+    return aside
+
+
+def _remove_entry(path: Path | None) -> None:
+    if path is None:
+        return
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def _looks_like_url(value: Any) -> bool:
@@ -257,7 +397,7 @@ def _validate_fasta_lines(path: Path, max_report: int = 3) -> None:
                     break
     # EOF after a short line is a legal tail; pending_short simply expires.
     if bad:
-        raise ValueError(
+        raise _CorruptDownload(
             f"Downloaded FASTA has non-uniform sequence line lengths "
             f"(first bad lines: {bad}); the transfer is corrupt. "
             f"Delete {path} and retry, or verify the source."
@@ -281,6 +421,11 @@ def _download_to_cache(
     When ``decompress_gzip`` is true, URLs ending in ``.gz`` are transparently
     decompressed and the cached filename loses that suffix. Callers such as
     ``InputVCFNode`` disable this to preserve bgzip bytes and sidecar identity.
+
+    A cached file is used only with the record this downloader wrote when it
+    put the file in place, and only while the file still has the recorded
+    digest; anything else found there is fetched again. Every address, and
+    every address a server redirects to, is checked before it is fetched.
     """
     cache_dir = _cache_root(context) / _url_cache_key(url)
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -289,7 +434,7 @@ def _download_to_cache(
     if gunzip:
         fname = fname[:-3] or "download"
     dest = cache_dir / fname
-    if dest.exists():
+    if _downloaded_here(dest, url):
         logger.debug("URL cache hit: %s -> %s", url, dest)
         return dest
 
@@ -304,7 +449,7 @@ def _download_to_cache(
         )
         decoded_path: Path | None = None
         try:
-            with urllib.request.urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as response:
+            with _urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as response:
                 with download_path.open("wb") as fh:
                     _copy_with_progress(response, fh, context, url)
             if gunzip:
@@ -313,14 +458,18 @@ def _download_to_cache(
                     shutil.copyfileobj(gz_fh, out_fh)
                 if is_fasta:
                     _validate_fasta_lines(decoded_path)
+                stale = _set_aside(dest) if dest.is_dir() and not dest.is_symlink() else None
                 os.replace(decoded_path, dest)
                 decoded_path = None
             else:
                 if is_fasta:
                     _validate_fasta_lines(download_path)
+                stale = _set_aside(dest) if dest.is_dir() and not dest.is_symlink() else None
                 os.replace(download_path, dest)
                 download_path = None
-        except ValueError:
+            _remove_entry(stale)
+            _record_download(dest, url)
+        except _CorruptDownload:
             # Structural validation failed: the bytes on disk are corrupt.
             # Drop them and retry once; a second failure propagates.
             if download_path is not None:
@@ -421,8 +570,19 @@ def _wrap_file_in_directory(downloaded: Path) -> Path:
     mistake than an intent, and should keep failing loudly.
     """
     wrapper = downloaded.parent / f"{downloaded.name}.asdir"
-    wrapper.mkdir(parents=True, exist_ok=True)
     target = wrapper / downloaded.name
+    # The folder is handed to the tool whole: it holds the downloaded file
+    # and nothing else, whatever was left in it.
+    if wrapper.is_symlink() or (wrapper.exists() and not wrapper.is_dir()):
+        _remove_entry(wrapper)
+    wrapper.mkdir(parents=True, exist_ok=True)
+    for entry in list(wrapper.iterdir()):
+        if entry.name != downloaded.name or entry.is_symlink() or not entry.is_file():
+            _remove_entry(entry)
+    if target.exists() and not (
+        os.path.samefile(downloaded, target) or _file_digest(target) == _file_digest(downloaded)
+    ):
+        target.unlink()
     if not target.exists():
         try:
             os.link(downloaded, target)
@@ -441,7 +601,7 @@ def _download_archive_to_cache(url: str, context: Any) -> Path:
     cache_dir = _cache_root(context) / _url_cache_key(url)
     cache_dir.mkdir(parents=True, exist_ok=True)
     dest = cache_dir / "extracted"
-    if dest.exists():
+    if _downloaded_here(dest, url):
         logger.debug("URL archive cache hit: %s -> %s", url, dest)
         return _flatten_single_root(dest)
 
@@ -450,12 +610,15 @@ def _download_archive_to_cache(url: str, context: Any) -> Path:
     download_path = _temporary_path(cache_dir, prefix=".archive-", suffix=".part")
     staging = Path(tempfile.mkdtemp(prefix=".extract-", dir=cache_dir))
     try:
-        with urllib.request.urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as response:
+        with _urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as response:
             with download_path.open("wb") as fh:
                 _copy_with_progress(response, fh, context, url)
         _extract_archive(download_path, staging)
+        stale = _set_aside(dest)
         os.replace(staging, dest)
         staging = None  # type: ignore[assignment]
+        _remove_entry(stale)
+        _record_download(dest, url)
     finally:
         download_path.unlink(missing_ok=True)
         if staging is not None:
@@ -463,10 +626,39 @@ def _download_archive_to_cache(url: str, context: Any) -> Path:
     return _flatten_single_root(dest)
 
 
+def _example_source(entry: Any) -> str:
+    return str(getattr(entry, "url", None) or f"generated:{entry.category}/{entry.filename}")
+
+
 def _materialise_example_entry(entry: Any, dest: Path, context: Any) -> bool:
-    """Download or generate a single manifest entry into *dest*."""
-    if dest.exists():
+    """Download or generate a single manifest entry into *dest*, and record it."""
+    if _downloaded_here(dest, _example_source(entry)):
         return True
+    stale = _set_aside(dest)
+    made = _make_example_entry(entry, dest)
+    _remove_entry(stale)
+    if made:
+        _record_download(dest, _example_source(entry))
+    return made
+
+
+def _clear_strays(folder: Path, entries: list[Path]) -> None:
+    """Remove from *folder* all but *entries*, their records and the folders that hold them.
+
+    Such a folder is handed to a tool whole, so a file this downloader did not
+    put there must not travel with it.
+    """
+    keep = {path for entry in entries for path in (entry, _record_path(entry))}
+    for path in sorted(_tree(folder), key=lambda item: len(item.parts), reverse=True):
+        if path in keep:
+            continue
+        if path.is_dir() and not path.is_symlink() and any(kept.is_relative_to(path) for kept in keep):
+            continue
+        logger.warning("Removing %s from the example data cache: this downloader did not write it", path)
+        _remove_entry(path)
+
+
+def _make_example_entry(entry: Any, dest: Path) -> bool:
     if getattr(entry, "url", None):
         try:
             # Use the manifest downloader so the entry's `gunzip` flag is honoured
@@ -547,7 +739,10 @@ def _resolve_example_data_fallback(source: Any, context: Any) -> Path | None:
             dest = cache_dir / entry.filename
             if not _materialise_example_entry(entry, dest, context):
                 complete = False
-        return cache_dir if complete else None
+        if not complete:
+            return None
+        _clear_strays(cache_dir, [cache_dir / entry.filename for entry in entries])
+        return cache_dir
 
     entry = next(
         (df for df in EXAMPLE_DATA_MANIFEST if df.category == category and df.filename == filename),
@@ -573,7 +768,10 @@ def _resolve_example_data_fallback(source: Any, context: Any) -> Path | None:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if not _materialise_example_entry(df, dest, context):
             complete = False
-    return (cache_dir / filename) if complete else None
+    if not complete:
+        return None
+    _clear_strays(cache_dir / filename, [cache_dir / df.filename for df in sub_entries])
+    return cache_dir / filename
 
 
 class CopyInputNode(CommandNode):
