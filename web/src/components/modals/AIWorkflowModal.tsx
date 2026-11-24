@@ -1194,7 +1194,9 @@ function AIWorkflowSession({
                         toolOutcome={step.type === 'tool_call'
                           ? (() => {
                               const result = turn.steps?.find(later => later.type === 'tool_result' && later.id && later.id === step.id);
-                              return result ? toolResultState(result) : undefined;
+                              if (!result) return undefined;
+                              // A run the assistant only proposed has not run: it waits for the person's Run.
+                              return runProposalOf(result) ? 'proposed' : toolResultState(result);
                             })()
                           : undefined}
                       />;
@@ -1398,7 +1400,7 @@ function AIWorkflowSession({
 function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome, elsewhere = null, onShowWorkflow }: {
   step: ChatStep;
   onApply: (step: ChatStep) => void;
-  toolOutcome?: string;
+  toolOutcome?: ReturnType<typeof toolResultState> | 'proposed';
   applyDisabled?: boolean;
   statusOutcome?: 'received' | 'error' | 'ended';
   /** A proposal made for another workflow than the one on screen: that one, and whether a tab holds it. */
@@ -1446,7 +1448,7 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
           <button className="ai-step-header ai-step-expand" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
             <Icon name="settings" size={12} />
             <span className="ai-step-name" title={step.name}>{displayToolName(step.name, t('aiWorkflow.steps.tool'))}</span>
-            <span className="ai-step-state">{t(toolOutcome === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolOutcome === 'error' ? 'aiWorkflow.steps.failed' : toolOutcome ? 'aiWorkflow.steps.completed' : 'aiWorkflow.steps.running')}</span>
+            <span className="ai-step-state">{t(toolOutcome === 'proposed' ? 'aiWorkflow.steps.proposed' : toolOutcome === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolOutcome === 'error' ? 'aiWorkflow.steps.failed' : toolOutcome ? 'aiWorkflow.steps.completed' : 'aiWorkflow.steps.running')}</span>
           </button>
           {expanded && <pre className="ai-step-pre">{JSON.stringify(step.arguments, null, 2)}</pre>}
         </div>

@@ -587,6 +587,7 @@ const es = {
       completed: 'Completado',
       failed: 'Fallido',
       cancelled: 'Cancelado',
+      proposed: 'Esperando tu decisión',
       toolResult: '{{name}} resultado',
       proposedChanges: 'Cambios propuestos',
       proposalFallbackDescription: 'La IA sugiere modificar el flujo de trabajo.',

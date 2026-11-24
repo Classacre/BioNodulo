@@ -138,6 +138,31 @@ describe('a run the assistant proposed', () => {
     expect(screen.queryByText('Run workflow result')).toBeNull();
   });
 
+  it('marks the run tool as waiting for the person, never as completed', async () => {
+    const commands = installTestCommands();
+    onTestFinished(commands.dispose);
+    // The engine streams the tool call before its result; a proposal answers it without starting anything.
+    const call = (name: string) => ({ type: 'tool_call', content: '', name, id: `call_${name}`, arguments: { workflow_id: 'wf-open' } }) as AIChatStep;
+    replyWith(
+      call('run_workflow'), proposalStep(),
+      call('retry_run'), proposalStep({ run_id: 'run-1' }, 'retry_run'),
+      call('get_workflow'),
+      { type: 'tool_result', content: '', name: 'get_workflow', id: 'call_get_workflow', status: 'completed', result: { status: 'ok', result: {} } } as AIChatStep,
+    );
+    await openChat();
+    await ask();
+
+    const runRow = screen.getByText('Run workflow').closest('.ai-step-tool-call') as HTMLElement;
+    const retryRow = screen.getByText('Retry run').closest('.ai-step-tool-call') as HTMLElement;
+    for (const row of [runRow, retryRow]) {
+      expect(within(row).getByText('Waiting for you')).toBeInTheDocument();
+      expect(within(row).queryByText('Completed')).toBeNull();
+    }
+    // A tool that did its work still says so.
+    const readRow = screen.getByText('Get workflow').closest('.ai-step-tool-call') as HTMLElement;
+    expect(within(readRow).getByText('Completed')).toBeInTheDocument();
+  });
+
   it('says plainly when the check found nothing, and what it cannot read', async () => {
     const commands = installTestCommands();
     onTestFinished(commands.dispose);

@@ -589,6 +589,7 @@ const en = {
       completed: 'Completed',
       failed: 'Failed',
       cancelled: 'Cancelled',
+      proposed: 'Waiting for you',
       toolResult: '{{name}} result',
       proposedChanges: 'Proposed changes',
       proposalFallbackDescription: 'The AI suggests modifying the workflow.',
