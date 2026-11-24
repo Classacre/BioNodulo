@@ -431,6 +431,43 @@ class DeclaresOutputDir(BaseNode):
         return {"outputs": {"got": output_dir}}
 
 
+def _api(workspace: Path, registry: NodeRegistry) -> tuple[FastAPI, Any]:
+    from types import SimpleNamespace
+
+    from bionodulo.api.routes import router
+    from bionodulo.core.events import EventHub
+    from bionodulo.execution.queue import RunQueue
+
+    executor = WorkflowExecutor(workspace_dir=workspace, cache_dir=workspace / "cache", registry=registry)
+    queue = RunQueue(executor=executor)
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.state.run_queue = queue
+    app.state.event_hub = EventHub()
+    app.state.node_registry = registry
+    app.state.settings = SimpleNamespace(project_root=workspace)
+    return app, queue
+
+
+def test_the_stored_run_log_keeps_the_warning(place: Place) -> None:
+    before = _outside_the_run(place)
+    app, queue = _api(place.workspace, NodeRegistry.create_isolated())
+
+    with TestClient(app) as client:
+        run_id = client.post(
+            "/api/runs", json={"workflow": _staging_workflow(place, "value"), "name": "Old workflow"}
+        ).json()["run_id"]
+        client.portal.call(queue.drain)
+        logs = client.get(f"/api/runs/{run_id}/logs").json()
+        client.portal.call(queue.shutdown)
+
+    assert logs["status"] == "completed"
+    warned = [line for line in logs["logs"] if line["level"] == "warn"]
+    assert [(line["node_id"], line["stream"]) for line in warned] == [("stage", "event")]
+    assert "output_dir" in warned[0]["message"]
+    assert _outside_the_run(place) == before
+
+
 @pytest.mark.asyncio
 async def test_a_type_that_declares_the_name_gets_its_value(place: Place) -> None:
     workflow = {"nodes": [{"id": "own", "type": DeclaresOutputDir.NODE_ID, "position": [0, 0], "params": {"output_dir": "results"}}], "edges": []}
@@ -491,6 +528,9 @@ BAD_IDS = [
     "../outside", "../../outside", "a/b", "a\\b", ".", "..", "", " lead", "trail ", "trail.", ".hidden",
     "C:drive", "C:\\drive", "a:b", "line\nbreak", "tab\tseparated", "nul\x00byte", "bell\x07",
     "right\u202eleft", "con", "NUL.txt", "COM1", "lpt9", "x" * 129, 'quote"d', "pipe|d", "ask?", "star*", "a<b", "a>b",
+    # The folder's path ends up in shell, R or Python text a node writes itself.
+    "a$(touch MARKER)", "a`touch MARKER`", "a;b", "a&b", "it's", "x'+__import__('os').system('id')+'", "a{b}",
+    "a%b", "~home", "e\u0301",
 ]
 
 
@@ -599,21 +639,9 @@ def test_validation_names_the_node_at_every_level() -> None:
 
 
 def test_the_run_api_and_the_validation_api_refuse_it_and_name_the_node(tmp_path: Path) -> None:
-    from bionodulo.api.routes import router
-    from bionodulo.core.events import EventHub
-    from bionodulo.execution.queue import RunQueue
-    from types import SimpleNamespace
-
     registry = NodeRegistry.create_isolated()
     registry.register(Recorder)
-    executor = WorkflowExecutor(workspace_dir=tmp_path / "ws", cache_dir=tmp_path / "cache", registry=registry)
-    queue = RunQueue(executor=executor)
-    app = FastAPI()
-    app.include_router(router, prefix="/api")
-    app.state.run_queue = queue
-    app.state.event_hub = EventHub()
-    app.state.node_registry = registry
-    app.state.settings = SimpleNamespace(project_root=tmp_path)
+    app, queue = _api(tmp_path / "ws", registry)
     workflow = {"nodes": [{"id": "a/b", "type": Recorder.NODE_ID, "params": {}}], "edges": []}
 
     with TestClient(app) as client:

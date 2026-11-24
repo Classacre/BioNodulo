@@ -23,14 +23,17 @@ _SAFE_SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 # A plain name is wider than a safe segment: a node id holds its type's name,
 # and one type is called "Extract genomic DNA 1". It must still be one folder
 # name that every system the run may reach (the desktop on Windows, a cloud or
-# HPC machine on Linux) reads the same way: no separator, no drive or stream
-# colon, nothing Windows refuses or drops at the end, no device name.
+# HPC machine on Linux) reads the same way, with nothing Windows drops at its
+# end and no device name. And a step's folder ends up in the paths its tool
+# node writes into shell, R or Python text of its own, often unquoted: so a
+# plain name holds letters, digits, spaces, "_", "-" and "." only, never a
+# separator, a colon, a quote or a character a shell or a script reads as
+# syntax.
 PLAIN_NAME_MAX_LENGTH = 128
-_NOT_IN_A_PLAIN_NAME = frozenset('/\\:*?"<>|')
-_CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+_PLAIN_NAME_PUNCTUATION = frozenset(" _-.")
+_CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 _WINDOWS_DEVICE_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {f"{port}{number}" for port in ("COM", "LPT") for number in "0123456789¹²³"}
+    {"CON", "PRN", "AUX", "NUL"} | {f"{port}{number}" for port in ("COM", "LPT") for number in "0123456789¹²³"}
 )
 
 # File names that conventionally hold credentials, wherever they sit, plus the
@@ -99,10 +102,11 @@ def safe_segment(name: str) -> str:
 def plain_name_problem(name: str) -> str | None:
     """Why *name* cannot be the name of one folder, or None when it can.
 
-    A plain name is 1 to 128 characters long; is not "." or ".."; holds no
-    path separator, colon, ``* ? " < > |`` or control character; does not
-    start or end with a space or a dot; and is no Windows device name (CON,
-    NUL, COM1 and the like, also with an extension).
+    A plain name is 1 to 128 characters long and holds letters, digits,
+    spaces, ``_``, ``-`` and ``.`` only (so no path separator, colon, quote,
+    shell or script syntax, or control character); it is not "." or "..",
+    does not start or end with a space or a dot, and is no Windows device
+    name (CON, NUL, COM1 and the like, also with an extension).
     """
     if not name:
         return "it is empty"
@@ -111,10 +115,11 @@ def plain_name_problem(name: str) -> str | None:
     if name in (".", ".."):
         return "it names the current or the parent folder"
     for character in name:
-        if character in _NOT_IN_A_PLAIN_NAME:
-            return f"it holds {character!r}"
+        if character.isalnum() or character in _PLAIN_NAME_PUNCTUATION:
+            continue
         if unicodedata.category(character) in _CONTROL_CATEGORIES:
             return "it holds a control character"
+        return f"it holds {character!r}; a plain name holds letters, digits, spaces, '_', '-' and '.' only"
     if name != name.strip() or name.startswith(".") or name.endswith("."):
         return "it starts or ends with a space or a dot"
     if name.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES:

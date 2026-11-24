@@ -276,10 +276,13 @@ body. A workflow cannot move it.
   keeps the same line under `ignored_run_plumbing`. The CWL importers refuse
   a tool input of either name.
 - A node id is the name of the step's folder, so it must be a plain name
-  (`plain_name_problem` in `bionodulo/core/paths.py`): 1 to 128 characters;
-  not `.` or `..`; no `/`, `\`, `:`, `* ? " < > |` or control character; no
-  space or dot at either end; no Windows device name (`CON`, `NUL`, `COM1`
-  and the like). A space inside is fine: the editor names a node
+  (`plain_name_problem` in `bionodulo/core/paths.py`): 1 to 128 letters,
+  digits, spaces, `_`, `-` and `.`; not `.` or `..`; no space or dot at
+  either end; no Windows device name (`CON`, `NUL`, `COM1` and the like).
+  That leaves out separators, the drive colon and control characters, and
+  also quotes and every character a shell or a script reads as syntax: the
+  folder's path ends up in shell, R and Python text that tool nodes write
+  themselves, often unquoted. A space inside is fine: the editor names a node
   `<type>_<8 hex characters>`, and one type is called "Extract genomic DNA 1".
   Validation reports every node, at any level, whose id is not a plain name,
   and the engine refuses such a workflow before any step runs (`POST
