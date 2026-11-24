@@ -118,11 +118,11 @@ describe('Enter in a one-line field of a node', () => {
   it('keeps text that is not a number in its field, with the reason, and stores nothing', async () => {
     const harness = await canvas();
     const count = fieldIn('a', 'count');
-    type(count, '1,5');
+    type(count, 'abc');
     fireEvent.keyDown(count, { key: 'Enter' });
     expect(count).toHaveFocus();
     expect(count).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByText('Enter a number')).toBeInTheDocument();
+    expect(screen.getByText('Enter a number, like 1500 or 0.5')).toBeInTheDocument();
     expect(harness.historySteps()).toBe(0);
   });
 
