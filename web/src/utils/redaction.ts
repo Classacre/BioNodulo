@@ -28,17 +28,43 @@ export const SECRET_KEY_ENDINGS = [
   'accesskey', 'apikey', 'credential', 'password', 'privatekey', 'secret', 'sshkey', 'token',
 ] as const;
 
+// A token count is not a secret: "token" or "tokens" with a word of the first
+// list (max_token, tokens_used), or "tokens" with a word of the second
+// (prompt_tokens, tokens_per_second), unless a credential word is there too
+// (refresh_token_used, input_access_token).
 export const TOKEN_COUNT_WORDS = [
-  'budget', 'cached', 'completion', 'context', 'count', 'input', 'limit', 'max', 'min', 'num',
-  'number', 'output', 'per', 'prompt', 'rate', 'reasoning', 'remaining', 'total', 'usage', 'used',
+  'budget', 'count', 'limit', 'max', 'min', 'num', 'number', 'rate', 'remaining', 'total', 'usage', 'used',
 ] as const;
 
+export const TOKENS_COUNT_WORDS = [
+  'cached', 'completion', 'context', 'continuation', 'input', 'output', 'per', 'prompt', 'reasoning',
+] as const;
+
+export const TOKEN_CREDENTIAL_WORDS = ['access', 'api', 'id', 'oauth', 'refresh', 'session'] as const;
+
+// A name that is a secret only through a plural ending and starts with one of
+// these is a switch about secrets (inherit_secrets), not a secret.
+export const SECRET_SWITCH_WORDS = ['allow', 'enable', 'has', 'include', 'inherit', 'is', 'use'] as const;
+
 const SECRET_WORDS: ReadonlySet<string> = new Set(SECRET_KEY_WORDS);
-const TOKEN_WORDS: readonly string[] = ['token', 'tokens'];
-const COUNT_WORDS: ReadonlySet<string> = new Set(TOKEN_COUNT_WORDS);
-const RUN_TOGETHER_TOKEN_COUNTS: ReadonlySet<string> = new Set(
-  TOKEN_COUNT_WORDS.flatMap(count => TOKEN_WORDS.flatMap(token => [count + token, token + count])),
-);
+const SINGULAR_COUNT_WORDS: ReadonlySet<string> = new Set(TOKEN_COUNT_WORDS);
+const PLURAL_COUNT_WORDS: ReadonlySet<string> = new Set([...TOKEN_COUNT_WORDS, ...TOKENS_COUNT_WORDS]);
+const CREDENTIAL_WORDS: ReadonlySet<string> = new Set([
+  ...SECRET_KEY_WORDS.filter(word => word !== 'token'),
+  ...TOKEN_CREDENTIAL_WORDS,
+]);
+const SWITCH_WORDS: ReadonlySet<string> = new Set(SECRET_SWITCH_WORDS);
+const RUN_TOGETHER_TOKEN_COUNTS: ReadonlySet<string> = new Set([
+  ...[...SINGULAR_COUNT_WORDS].flatMap(count => [`${count}token`, `token${count}`]),
+  ...[...PLURAL_COUNT_WORDS].flatMap(count => [`${count}tokens`, `tokens${count}`]),
+]);
+
+function isTokenCount(words: readonly string[], compact: string): boolean {
+  if (RUN_TOGETHER_TOKEN_COUNTS.has(compact)) return true;
+  if (words.some(word => CREDENTIAL_WORDS.has(word))) return false;
+  return (words.includes('token') && words.some(word => SINGULAR_COUNT_WORDS.has(word)))
+    || (words.includes('tokens') && words.some(word => PLURAL_COUNT_WORDS.has(word)));
+}
 
 function isSecretKey(key: unknown): boolean {
   const words = String(key ?? '').trim()
@@ -48,11 +74,13 @@ function isSecretKey(key: unknown): boolean {
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
   const compact = words.join('');
-  if ((words.some(word => TOKEN_WORDS.includes(word)) && words.some(word => COUNT_WORDS.has(word)))
-    || RUN_TOGETHER_TOKEN_COUNTS.has(compact)) return false;
+  if (isTokenCount(words, compact)) return false;
   if (SECRET_WORDS.has(words.join('_')) || SECRET_WORDS.has(compact)) return true;
-  if (SECRET_KEY_ENDINGS.some(ending => compact.endsWith(ending) || compact.endsWith(`${ending}s`))) return true;
-  return words.some(word => SECRET_WORDS.has(word));
+  if (SECRET_KEY_ENDINGS.some(ending => compact.endsWith(ending)) || words.some(word => SECRET_WORDS.has(word))) {
+    return true;
+  }
+  return SECRET_KEY_ENDINGS.some(ending => compact.endsWith(`${ending}s`))
+    && !(words.length > 1 && SWITCH_WORDS.has(words[0] ?? ''));
 }
 
 export function redactSecrets(value: unknown, parentKey: unknown = ''): unknown {

@@ -9,7 +9,14 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping
 
-from bionodulo.contract.secret_keys import SECRET_KEY_ENDINGS, SECRET_KEY_WORDS, TOKEN_COUNT_WORDS
+from bionodulo.contract.secret_keys import (
+    SECRET_KEY_ENDINGS,
+    SECRET_KEY_WORDS,
+    SECRET_SWITCH_WORDS,
+    TOKEN_COUNT_WORDS,
+    TOKEN_CREDENTIAL_WORDS,
+    TOKENS_COUNT_WORDS,
+)
 
 REDACTED = "***"
 CREDENTIAL_REFERENCE_PREFIX = "credential://"
@@ -17,12 +24,15 @@ CREDENTIAL_REFERENCE_PREFIX = "credential://"
 # The rule is published through the contract, which the editor's copy
 # (web/src/utils/redaction.ts) is tested against.
 _SECRET_KEY_WORDS = frozenset(SECRET_KEY_WORDS)
-_TOKEN_WORDS = frozenset({"token", "tokens"})
 _TOKEN_COUNT_WORDS = frozenset(TOKEN_COUNT_WORDS)
+_TOKENS_COUNT_WORDS = _TOKEN_COUNT_WORDS | frozenset(TOKENS_COUNT_WORDS)
+_TOKEN_CREDENTIAL_WORDS = (_SECRET_KEY_WORDS - {"token"}) | frozenset(TOKEN_CREDENTIAL_WORDS)
+_SECRET_SWITCH_WORDS = frozenset(SECRET_SWITCH_WORDS)
+_PLURAL_SECRET_ENDINGS = tuple(ending + "s" for ending in SECRET_KEY_ENDINGS)
 _RUN_TOGETHER_TOKEN_COUNTS = frozenset(
     spelling
-    for count in TOKEN_COUNT_WORDS
-    for token in _TOKEN_WORDS
+    for token, counts in (("token", _TOKEN_COUNT_WORDS), ("tokens", _TOKENS_COUNT_WORDS))
+    for count in counts
     for spelling in (count + token, token + count)
 )
 
@@ -46,15 +56,27 @@ def is_secret_key(key: Any) -> bool:
     text = _CAMEL_BOUNDARY.sub(r"\1_\2", _ACRONYM_BOUNDARY.sub(r"\1_\2", str(key).strip()))
     words = [word for word in _WORD_BREAK.split(text.lower()) if word]
     compact = "".join(words)
-    if (_TOKEN_WORDS.intersection(words) and _TOKEN_COUNT_WORDS.intersection(words)) or (
-        compact in _RUN_TOGETHER_TOKEN_COUNTS
-    ):
+    if _is_token_count(words, compact):
         return False
     if "_".join(words) in _SECRET_KEY_WORDS or compact in _SECRET_KEY_WORDS:
         return True
-    if any(compact.endswith((ending, ending + "s")) for ending in SECRET_KEY_ENDINGS):
+    if compact.endswith(SECRET_KEY_ENDINGS) or any(word in _SECRET_KEY_WORDS for word in words):
         return True
-    return any(word in _SECRET_KEY_WORDS for word in words)
+    return compact.endswith(_PLURAL_SECRET_ENDINGS) and not (
+        len(words) > 1 and words[0] in _SECRET_SWITCH_WORDS
+    )
+
+
+def _is_token_count(words: list[str], compact: str) -> bool:
+    """Whether the words name a count of tokens (``max_tokens``), not a token (``refresh_token_used``)."""
+    if compact in _RUN_TOGETHER_TOKEN_COUNTS:
+        return True
+    present = frozenset(words)
+    if present & _TOKEN_CREDENTIAL_WORDS:
+        return False
+    return ("token" in present and bool(present & _TOKEN_COUNT_WORDS)) or (
+        "tokens" in present and bool(present & _TOKENS_COUNT_WORDS)
+    )
 
 
 def _names_a_secret(mapping: dict[Any, Any]) -> bool:

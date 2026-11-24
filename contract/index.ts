@@ -395,28 +395,66 @@ export const SECRET_KEY_ENDINGS = [
   "token",
 ] as const;
 
-/** Words that make `token` a count of tokens rather than a credential. */
+/**
+ * Words that make `token` or `tokens` a count of tokens rather than a credential (`max_token`,
+ * `tokens_used`).
+ */
 export const TOKEN_COUNT_WORDS = [
   "budget",
-  "cached",
-  "completion",
-  "context",
   "count",
-  "input",
   "limit",
   "max",
   "min",
   "num",
   "number",
-  "output",
-  "per",
-  "prompt",
   "rate",
-  "reasoning",
   "remaining",
   "total",
   "usage",
   "used",
+] as const;
+
+/**
+ * Words that make only the plural `tokens` a count (`prompt_tokens`, `tokens_per_second`): with the singular
+ * they name a credential (`github_token_input`, `per_user_token`, `cached_token`).
+ */
+export const TOKENS_COUNT_WORDS = [
+  "cached",
+  "completion",
+  "context",
+  "continuation",
+  "input",
+  "output",
+  "per",
+  "prompt",
+  "reasoning",
+] as const;
+
+/**
+ * Words that keep a token a credential whatever count word the name also has (`refresh_token_used`), together
+ * with every word of `SECRET_KEY_WORDS` other than `token`.
+ */
+export const TOKEN_CREDENTIAL_WORDS = [
+  "access",
+  "api",
+  "id",
+  "oauth",
+  "refresh",
+  "session",
+] as const;
+
+/**
+ * First words of a switch about secrets (`inherit_secrets`, `include_credentials`): they keep a name that is a
+ * secret only through a plural ending visible. A singular match stays a secret (`use_api_key`).
+ */
+export const SECRET_SWITCH_WORDS = [
+  "allow",
+  "enable",
+  "has",
+  "include",
+  "inherit",
+  "is",
+  "use",
 ] as const;
 
 /** Names both implementations must classify as listed. */
@@ -466,6 +504,17 @@ export const SECRET_KEY_EXAMPLES = {
     "token",
     "tokens",
     "accesstoken",
+    "input_access_token",
+    "github_token_input",
+    "refresh_token_used",
+    "per_user_token",
+    "output_token",
+    "cached_token",
+    "session_token_count",
+    "api_token_limit",
+    "inputtoken",
+    "use_api_key",
+    "is_secret",
   ],
   "not_secret": [
     "max_tokens",
@@ -504,6 +553,13 @@ export const SECRET_KEY_EXAMPLES = {
     "name",
     "value",
     "threads",
+    "continuation_tokens",
+    "input_tokens",
+    "outputTokens",
+    "cached_tokens",
+    "prompttokens",
+    "inherit_secrets",
+    "include_credentials",
   ],
 } as const;
 
