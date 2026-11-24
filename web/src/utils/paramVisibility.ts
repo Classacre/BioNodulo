@@ -2,11 +2,13 @@
 // parameters are optional and many are marked advanced, so by default a node
 // shows what it cannot run without and what the user has set: its required
 // parameters, the ones whose value differs from the default, the ones a link
-// feeds and the ones the user chose to keep on the node. The rest is one click
+// feeds, the ones the user chose to keep on the node and the ones a changed
+// parameter switches on. The rest is one click
 // away under "N more", the advanced ones a further click under "Advanced". A
 // node with only a few parameters shows them all, and the setting "Parameters
 // on nodes: All" shows everything everywhere.
 import type { InputSpec, NodeMetadata } from '../types';
+import { isNodeInputVisible } from './nodeInputVisibility';
 import { getInteractiveWidgetEntries, type WidgetEntry } from './nodeLayout';
 
 export type ParamDensity = 'compact' | 'all';
@@ -43,10 +45,28 @@ export function isParamChanged(params: Record<string, unknown>, key: string, spe
 }
 
 /**
+ * A parameter that appears because the user changed another one: it is
+ * visible now and would not be with its controllers back at their defaults.
+ * Choosing "bearer" as the auth mode brings up the token field, and it should
+ * come up where the choice was made.
+ */
+function switchedOn(
+  key: string, spec: InputSpec, meta: NodeMetadata | null | undefined, specs: Record<string, InputSpec>, params: Record<string, unknown>,
+): boolean {
+  const show = spec.displayOptions?.show;
+  if (!show) return false;
+  const changed = Object.keys(show).filter(controller => specs[controller] && isParamChanged(params, controller, specs[controller]));
+  if (!changed.length) return false;
+  const atDefaults = { ...params };
+  for (const controller of changed) delete atDefaults[controller];
+  return !isNodeInputVisible(key, spec, meta, atDefaults);
+}
+
+/**
  * The parameter fields of a node in three layers: shown on the body, under
  * "N more", and under "Advanced". Each layer keeps the catalogue's order.
  * `linked` are the parameters a link feeds, `kept` the ones the user chose to
- * keep on the node.
+ * keep on the node. A parameter that a changed parameter switches on is shown.
  */
 export function partitionParams(
   meta: NodeMetadata | null | undefined,
@@ -58,11 +78,12 @@ export function partitionParams(
   const entries = getInteractiveWidgetEntries(meta, params);
   if (density === 'all' || entries.length <= ALWAYS_SHOWN_PARAMS) return { shown: entries, more: [], advanced: [] };
   const required = meta?.input_types?.required ?? {};
+  const specs = { ...required, ...meta?.input_types?.optional };
   const layers: ParamLayers = { shown: [], more: [], advanced: [] };
   for (const entry of entries) {
     const { key, spec } = entry;
     if (Object.prototype.hasOwnProperty.call(required, key) || isParamChanged(params, key, spec)
-      || linked.includes(key) || kept.includes(key)) {
+      || linked.includes(key) || kept.includes(key) || switchedOn(key, spec, meta, specs, params)) {
       layers.shown.push(entry);
     } else if (spec.advanced) {
       layers.advanced.push(entry);

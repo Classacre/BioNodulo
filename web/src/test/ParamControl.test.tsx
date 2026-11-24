@@ -33,7 +33,7 @@ const length: InputSpec = { type: 'INT', default: 15, min: 0, max: 40 };
 describe('a number field', () => {
   it('keeps text that is not a number, says why and commits nothing', () => {
     const { onCommit, field } = control(length);
-    for (const [text, message] of [['abc', 'Enter a number'], ['1e999', 'Number is too large'], ['7.5', 'Enter a whole number'],
+    for (const [text, message] of [['abc', 'Enter a number, like 1500 or 0.5'], ['1e999', 'Number is too large'], ['7.5', 'Enter a whole number'],
       ['-1', 'Must be at least 0'], ['41', 'Must be at most 40']]) {
       type(field, text);
       fireEvent.blur(field);
@@ -49,10 +49,10 @@ describe('a number field', () => {
     const { onCommit, field } = control(length);
     type(field, 'abc');
     fireEvent.blur(field);
-    expect(screen.getByText('Enter a number')).toBeInTheDocument();
+    expect(screen.getByText('Enter a number, like 1500 or 0.5')).toBeInTheDocument();
     act(() => field.focus());
     fireEvent.change(field, { target: { value: '20' } });
-    expect(screen.queryByText('Enter a number')).toBeNull();
+    expect(screen.queryByText('Enter a number, like 1500 or 0.5')).toBeNull();
     expect(field).not.toHaveAttribute('aria-invalid');
     fireEvent.blur(field);
     expect(onCommit).toHaveBeenCalledExactlyOnceWith(20);
@@ -68,10 +68,10 @@ describe('a number field', () => {
 
   it('stays in the field on Enter while its text is not a number', () => {
     const { onCommit, field } = control(length);
-    type(field, '1,5');
+    type(field, '1,000');
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(field).toHaveFocus();
-    expect(screen.getByText('Enter a number')).toBeInTheDocument();
+    expect(screen.getByText('Enter a number, like 1500 or 0.5')).toBeInTheDocument();
     fireEvent.change(field, { target: { value: '12' } });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(onCommit).toHaveBeenCalledExactlyOnceWith(12);
