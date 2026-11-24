@@ -12,7 +12,7 @@ import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import { executeCommand } from '../commands/registry';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { clipboardText, parseClipboardText, resetClipboardMirror, type ClipboardPayload } from '../components/canvas/clipboard';
-import { restoreBoundary, type CutBoundary, type PortLink } from '../components/canvas/model/cutBoundary';
+import { restoreBoundary, type CutBoundary } from '../components/canvas/model/cutBoundary';
 import { GROUP_PAD, arrangeNodes } from '../components/canvas/model/layout';
 import { GROUP_DEFAULT_COLOR } from '../components/canvas/model/rfElements';
 import { toGraphNode } from '../components/canvas/model/toGraphNode';
@@ -37,6 +37,8 @@ import {
 import { estimateNodeHeight } from '../utils/workflowThumbnail';
 import { measureCanvasInTests, trimInfo, trimNode } from './helpers/canvasHarness';
 import { installTestCommands } from './helpers/commands';
+
+type PortLink = CutBoundary['ports'][number]['links'][number];
 
 // The picker's folder: 2,000 files listed backwards, and two folders.
 const LISTING = {

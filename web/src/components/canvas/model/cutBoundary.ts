@@ -9,11 +9,11 @@ import { normalizePort, resolveLevel, viewPrefix, writeLevelBack } from '../../.
 interface Graph { nodes: WorkflowNode[]; edges: WorkflowEdge[] }
 
 /** A link to a port on the level that holds the subgraph node, with the type of the node at its other end. */
-export interface PortLink extends WorkflowEdge {
+interface PortLink extends WorkflowEdge {
   otherType: string;
 }
 
-export interface BoundaryPort {
+interface BoundaryPort {
   direction: 'input' | 'output';
   /** The port's entry in the subgraph node's list, and where in the list it was. */
   entry: Record<string, unknown>;
