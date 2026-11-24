@@ -349,8 +349,10 @@ command runs:
   folder.
 - S3 Download and Upload refuse extra aws arguments that send the transfer
   elsewhere (`--endpoint-url`, `--profile`, `--ca-bundle`, `--no-verify-ssl`,
-  `--cli-input-json/yaml`) and any second source or target; a bucket holds
-  only what S3 allows, so the anonymous download's host is always the bucket's.
+  `--cli-input-json/yaml`), also abbreviated (the AWS CLI reads `--endpoint`
+  or `--prof` as the full option), and any second source or target; a bucket
+  holds only what S3 allows, so the anonymous download's host is always the
+  bucket's.
 - Memoize and Cache Control keep their stores in BioNodulo's own cache folder
   (the folder of the executor's result cache, `settings.cache_dir`);
   `cache_dir` is a plain name of a store there. A store is diskcache, which

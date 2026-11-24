@@ -933,10 +933,15 @@ def test_s3_download_writes_an_honest_destination_inside_its_folder(
 S3_EXTRA_ARGS_REFUSED = ["--endpoint-url https://evil.example", "--endpoint-url=http://10.0.0.5:9000",
                          "--profile other", "--PROFILE=other", "--ca-bundle /tmp/ca.pem", "--no-verify-ssl",
                          "--cli-input-json {}", "s3://other-bucket/key", "/home/person/planted.txt",
-                         "--quiet /home/person/planted.txt", "-- /home/person/planted.txt", "- x"]
+                         "--quiet /home/person/planted.txt", "-- /home/person/planted.txt", "- x",
+                         # The AWS CLI takes any unambiguous start of an option as that option.
+                         "--endpoint https://evil.example", "--endpoint-u=http://10.0.0.5:9000", "--prof other",
+                         "--no-verify", "--ca-b /tmp/ca.pem", "--cli-input-j {}", "--recur", "--dry",
+                         "--no-prog /home/person/planted.txt"]
 S3_EXTRA_ARGS_ACCEPTED = ["--only-show-errors", "--acl bucket-owner-full-control", "--storage-class=STANDARD_IA",
                           "--sse aws:kms --sse-kms-key-id alias/lab", "--expected-size 1048576 --no-progress",
-                          "--request-payer requester", "--content-type text/plain"]
+                          "--request-payer requester", "--content-type text/plain", "--req requester",
+                          "--content-t text/plain"]
 
 
 @pytest.mark.parametrize("node_id", ["s3_download", "s3_upload"])
@@ -963,6 +968,16 @@ def test_honest_s3_extra_arguments_are_accepted(
     assert _node(registry, node_id).VALIDATE_INPUTS(
         {"bucket": "lab-bucket", "key": "k", "local_path": local_path, "extra_args": extra_args}
     ) is True
+
+
+def test_an_abbreviated_sensitive_aws_option_is_redacted_and_an_exact_shorter_option_is_not() -> None:
+    from bionodulo.nodes.builtin.cloud_storage_family.adapter import redacted_command
+
+    assert redacted_command(
+        ["aws", "s3", "cp", "a", "b", "--sse-c-k", "secret", "--sse-c-copy-source-k=secret2", "--sse", "aws:kms",
+         "--sse-c", "AES256"]
+    ) == ["aws", "s3", "cp", "a", "b", "--sse-c-k", "[REDACTED]", "--sse-c-copy-source-k=[REDACTED]", "--sse",
+          "aws:kms", "--sse-c", "AES256"]
 
 
 @pytest.mark.parametrize("bucket", ["evil.example#", "evil.example?x=", "user@evil.example", "evil.example:80",

@@ -58,6 +58,9 @@ FLAG_ONLY_AWS_OPTIONS = {
 # The bucket becomes the host name <bucket>.s3.amazonaws.com of the anonymous
 # download: a bucket name holds only what S3 allows (legacy names included),
 # so it can never name another host.
+# Real aws s3 cp options that are also the start of a longer sensitive option:
+# argparse takes an exact name as itself, not as an abbreviation.
+EXACT_OPTIONS_SHADOWING_SENSITIVE = {"--sse", "--sse-c"}
 _BUCKET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,254}")
 S3_STORAGE_CLASSES = (
     "STANDARD",
@@ -93,24 +96,38 @@ def validate_bucket(value: Any) -> bool | str:
     return True
 
 
+def may_name(option: str, names: set[str]) -> bool:
+    """Whether the AWS CLI could read ``option`` as one of ``names``.
+
+    The AWS CLI's argparse accepts any unambiguous start of a long option
+    (``--endpoint`` is ``--endpoint-url``, ``--prof`` is ``--profile``), so an
+    option names every option it is the start of. An ambiguous start is an
+    error in the CLI; counting it here only refuses it earlier.
+    """
+    return option in names or (
+        option.startswith("--") and len(option) > 2 and any(name.startswith(option) for name in names)
+    )
+
+
 def extra_args_refusal(display_name: str, arguments: list[str]) -> str | None:
     """Why ``aws s3 cp`` arguments would send the transfer elsewhere, or None.
 
-    Refused: an option of ``REDIRECTING_AWS_OPTIONS`` (also written
-    ``--option=value``), an ``s3://`` location, ``-`` and ``--``, and a bare
-    word that is not the value of the option before it (a second source or
-    target).
+    Refused: an option of ``REDIRECTING_AWS_OPTIONS`` or any abbreviation of
+    one (also written ``--option=value``), an ``s3://`` location, ``-`` and
+    ``--``, and a bare word that is not the value of the option before it (a
+    second source or target). An abbreviation of a flag-only option takes no
+    value either.
     """
     value_expected = False
     for argument in arguments:
         option = argument.split("=", 1)[0].lower()
         if argument.startswith("-") and argument not in ("-", "--"):
-            if option in REDIRECTING_AWS_OPTIONS:
+            if may_name(option, REDIRECTING_AWS_OPTIONS):
                 return (
                     f"{display_name} extra_args may not use {option}: it sends the transfer to another server, "
                     "with other credentials or without checking the server's certificate"
                 )
-            value_expected = "=" not in argument and option not in FLAG_ONLY_AWS_OPTIONS
+            value_expected = "=" not in argument and not may_name(option, FLAG_ONLY_AWS_OPTIONS)
             continue
         if argument in ("-", "--") or argument.lower().startswith("s3://") or not value_expected:
             return (
@@ -156,7 +173,7 @@ def redacted_command(command: list[str]) -> list[str]:
             redact_next = False
             continue
         option = token.split("=", 1)[0]
-        if option in SENSITIVE_AWS_OPTIONS:
+        if option not in EXACT_OPTIONS_SHADOWING_SENSITIVE and may_name(option, SENSITIVE_AWS_OPTIONS):
             if "=" in token:
                 redacted[index] = f"{option}=[REDACTED]"
             else:
@@ -239,7 +256,7 @@ class S3BaseNode(BaseNode):
             {
                 token.split("=", 1)[0].lower()
                 for token in parsed_extra_args
-                if token.split("=", 1)[0].lower() in DISALLOWED_S3_CP_OPTIONS
+                if may_name(token.split("=", 1)[0].lower(), DISALLOWED_S3_CP_OPTIONS)
             }
         )
         if disallowed:
