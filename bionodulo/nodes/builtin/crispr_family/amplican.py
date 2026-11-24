@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from bionodulo.core.paths import file_name_refusal
+from bionodulo.core.r_formula import r_number_literal, r_string_literal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
 from bionodulo.nodes.command_node import NodeConfigError
+
+
+def _r_number(inputs: dict[str, Any], name: str, default: Any) -> str:
+    try:
+        return r_number_literal(inputs.get(name, default), input_name=name)
+    except ValueError as exc:
+        raise NodeConfigError(str(exc)) from None
+
 
 class AmpliCanNode(CommandNode):
     """Analyze genome editing amplicon sequencing data with ampliCan."""
@@ -108,42 +117,57 @@ class AmpliCanNode(CommandNode):
         return "TRUE" if bool(value) else "FALSE"
 
     @classmethod
-    def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
+    def _script_path(cls, inputs: dict[str, Any]) -> str:
+        return f"{_out(inputs)}/amplican_script.R"
+
+    @classmethod
+    def build_script(cls, inputs: dict[str, Any]) -> str:
+        """The R script this node runs, as PREPARE_EXECUTION writes it.
+
+        Paths and texts are R string literals and numbers are R numbers, so no
+        value becomes R code; no shell reads the script.
+        """
+        out = _out(inputs)
         outputs = set(cls._outputs(inputs))
         write_alignment_format = str(inputs.get("write_alignment_format", "txt"))
-        return "\n".join(
-            [
-                "options(show.error.messages = FALSE, error = function() { cat(geterrmessage(), file = stderr()); q(\"no\", 1, FALSE) })",
-                'Sys.setlocale("LC_MESSAGES", "en_US.UTF-8")',
-                'suppressPackageStartupMessages({ library("amplican") })',
-                "amplicanPipeline(",
-                f"  {shlex.quote(str(inputs.get('config_file', '')))},",
-                f"  {shlex.quote(f'{out}/fastq_folder')},",
-                f"  {shlex.quote(f'{out}/output_folder')},",
-                f"  knit_reports = {'TRUE' if 'knit_reports' in outputs else 'FALSE'},",
-                f'  write_alignments_format = "{write_alignment_format}",',
-                f"  average_quality = {inputs.get('average_quality', 0)},",
-                f"  min_quality = {inputs.get('min_quality', 20)},",
-                "  use_parallel = FALSE,",
-                "  scoring_matrix = Biostrings::nucleotideSubstitutionMatrix(",
-                f"    match = {inputs.get('match_scoring', 5)},",
-                f"    mismatch = {inputs.get('mismatch_scoring', -4)},",
-                f"    baseOnly = {cls._r_bool(inputs.get('base_only'), True)},",
-                f'    type = "{inputs.get("scoring_type", "DNA")}"',
-                "  ),",
-                f"  gap_opening = {inputs.get('gap_opening', 25)},",
-                f"  gap_extension = {inputs.get('gap_extension', 0)},",
-                f"  fastqfiles = {inputs.get('fastq_use', '0')},",
-                f"  primer_mismatch = {inputs.get('primer_mismatch', 0)},",
-                f"  donor_mismatch = {inputs.get('donor_mismatch', 3)},",
-                f"  PRIMER_DIMER = {inputs.get('primer_dimer', 30)},",
-                f"  event_filter = {cls._r_bool(inputs.get('event_filter'), True)},",
-                f"  cut_buffer = {inputs.get('cut_buffer', 5)},",
-                f"  promiscuous_consensus = {cls._r_bool(inputs.get('promiscuous_consensus'), True)},",
-                '  normalize = c("guideRNA", "Group")',
-                ")",
-            ]
-        )
+        lines = [
+            "options(show.error.messages = FALSE, error = function() { cat(geterrmessage(), file = stderr()); q(\"no\", 1, FALSE) })",
+            'Sys.setlocale("LC_MESSAGES", "en_US.UTF-8")',
+            'suppressPackageStartupMessages({ library("amplican") })',
+            "amplicanPipeline(",
+            f"  {r_string_literal(inputs.get('config_file', ''))},",
+            f"  {r_string_literal(f'{out}/fastq_folder')},",
+            f"  {r_string_literal(f'{out}/output_folder')},",
+            f"  knit_reports = {'TRUE' if 'knit_reports' in outputs else 'FALSE'},",
+            f"  write_alignments_format = {r_string_literal(write_alignment_format)},",
+            f"  average_quality = {_r_number(inputs, 'average_quality', 0)},",
+            f"  min_quality = {_r_number(inputs, 'min_quality', 20)},",
+            "  use_parallel = FALSE,",
+            "  scoring_matrix = Biostrings::nucleotideSubstitutionMatrix(",
+            f"    match = {_r_number(inputs, 'match_scoring', 5)},",
+            f"    mismatch = {_r_number(inputs, 'mismatch_scoring', -4)},",
+            f"    baseOnly = {cls._r_bool(inputs.get('base_only'), True)},",
+            f"    type = {r_string_literal(inputs.get('scoring_type', 'DNA'))}",
+            "  ),",
+            f"  gap_opening = {_r_number(inputs, 'gap_opening', 25)},",
+            f"  gap_extension = {_r_number(inputs, 'gap_extension', 0)},",
+            f"  fastqfiles = {_r_number(inputs, 'fastq_use', '0')},",
+            f"  primer_mismatch = {_r_number(inputs, 'primer_mismatch', 0)},",
+            f"  donor_mismatch = {_r_number(inputs, 'donor_mismatch', 3)},",
+            f"  PRIMER_DIMER = {_r_number(inputs, 'primer_dimer', 30)},",
+            f"  event_filter = {cls._r_bool(inputs.get('event_filter'), True)},",
+            f"  cut_buffer = {_r_number(inputs, 'cut_buffer', 5)},",
+            f"  promiscuous_consensus = {cls._r_bool(inputs.get('promiscuous_consensus'), True)},",
+            '  normalize = c("guideRNA", "Group")',
+            ")",
+        ]
+        return "\n".join(lines) + "\n"
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        script = Path(cls._script_path(inputs))
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(cls.build_script(inputs), encoding="utf-8", newline="\n")
 
     @classmethod
     def _identifier_refusal(cls, inputs: dict[str, Any]) -> str | None:
@@ -176,9 +200,7 @@ class AmpliCanNode(CommandNode):
         ]
         for fastq_file, identifier in zip(fastq_files, identifiers, strict=False):
             commands.append(_shell_join(["ln", "-s", fastq_file, f"{out}/fastq_folder/{identifier}"]))
-        script_path = f"{out}/amplican_script.R"
-        commands.append(f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT")
-        commands.append(_shell_join(["Rscript", script_path]))
+        commands.append(_shell_join(["Rscript", cls._script_path(inputs)]))
         if "knit_reports" in cls._outputs(inputs):
             extra_files = f"{out}/output_html_extra_files"
             commands.append(_shell_join(["mkdir", "-p", extra_files]))

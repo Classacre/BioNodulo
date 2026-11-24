@@ -2,9 +2,29 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import unicodedata
+
+from bionodulo.core.r_formula import r_number
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
+from bionodulo.nodes.command_node import NodeConfigError
+
+# Allegro reads its option file as one option per line, words separated by
+# white space, with no quoting: a value is written as one word or refused.
+_PENETRANCE_RE = re.compile(r"[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*")
+
+
+def _word_problem(name: str, value: Any) -> str | None:
+    """Why ``value`` cannot be one word of Allegro's option file, or None."""
+    text = str(value)
+    if not text or any(character.isspace() or unicodedata.category(character) == "Cc" for character in text):
+        return (
+            f"Input '{name}' must not be empty or hold white space or control characters: Allegro's option "
+            f"file separates words by white space and options by lines; got {text!r}"
+        )
+    return None
+
 
 class AllegroNode(CommandNode):
     """Run Allegro linkage, haplotype, and IBD sharing analysis."""
@@ -76,8 +96,30 @@ class AllegroNode(CommandNode):
         return str(inputs.get("linkage_type", "defaults") or "defaults")
 
     @classmethod
+    def _choice(cls, inputs: dict[str, Any], name: str, default: str) -> str:
+        return str(inputs.get(name, default) or default)
+
+    @classmethod
+    def _number(cls, inputs: dict[str, Any], name: str, default: Any) -> str:
+        """A number checked by VALIDATE_INPUTS, written as one word."""
+        return str(inputs.get(name, default)).strip(" ")
+
+    @classmethod
+    def _path_inputs(cls, inputs: dict[str, Any]) -> list[str]:
+        names = ["inp_ped", "inp_dat"]
+        if str(inputs.get("inp_map", "")).strip():
+            names.append("inp_map")
+        if cls._analysis_mode(inputs) != "haplotypes" and cls._choice(inputs, "steps_type", "STEPS") == "STEPFILE":
+            names.append("stepfile")
+        return names
+
+    @classmethod
     def _config_lines(cls, inputs: dict[str, Any]) -> list[str]:
         paths = cls._output_paths(inputs)
+        for path in paths.values():
+            problem = _word_problem("output", path)
+            if problem is not None:
+                raise NodeConfigError(problem)
         lines = [
             f"PREFILE {inputs.get('inp_ped', '')}",
             f"DATFILE {inputs.get('inp_dat', '')}",
@@ -91,32 +133,32 @@ class AllegroNode(CommandNode):
             if cls._is_true(inputs, "crossover"):
                 lines.append(f"CROSSOVERRATE combined.out {paths['combined_crossovers']}")
         else:
-            linkage_mptspt = str(inputs.get("linkage_mptspt", "mpt") or "mpt")
+            linkage_mptspt = cls._choice(inputs, "linkage_mptspt", "mpt")
             linkage_type = cls._linkage_type(inputs)
             opt_xlinked = str(inputs.get("xlinked", "") or "")
             if linkage_type == "allele_sharing":
                 lines.append(
                     "MODEL "
                     f"{linkage_mptspt} "
-                    f"{inputs.get('linkage_linexp', 'lin')} "
-                    f"{inputs.get('linkage_scoring', 'pairs')} "
-                    f"{inputs.get('weighting', 'equal')} "
+                    f"{cls._choice(inputs, 'linkage_linexp', 'lin')} "
+                    f"{cls._choice(inputs, 'linkage_scoring', 'pairs')} "
+                    f"{cls._choice(inputs, 'weighting', 'equal')} "
                     f"param.mpt {paths['linear_expression']}"
                 )
             else:
                 suffix = ""
                 if linkage_type == "classical" and cls._is_true(inputs, "custom_freqs"):
-                    suffix = f" freq:{inputs.get('par_freq', 0)} pen:{inputs.get('par_pen', 'p0/p1/p2')}"
-                het = str(inputs.get("par_het", "") or "het")
+                    suffix = f" freq:{cls._number(inputs, 'par_freq', 0)} pen:{inputs.get('par_pen', 'p0/p1/p2')}"
+                het = cls._number(inputs, "par_het", "") if inputs.get("par_het") else "het"
                 lines.append(f"MODEL {linkage_mptspt} par {opt_xlinked}{suffix} {het} param.mpt {paths['linkage']}")
 
-            steps_type = str(inputs.get("steps_type", "STEPS") or "STEPS")
+            steps_type = cls._choice(inputs, "steps_type", "STEPS")
             if steps_type == "STEPFILE":
                 lines.append(f"STEPFILE {inputs.get('stepfile', '')}")
             elif steps_type == "MAXSTEPLENGTH":
-                lines.append(f"MAXSTEPLENGTH {inputs.get('max_step_length', 2)}")
+                lines.append(f"MAXSTEPLENGTH {cls._number(inputs, 'max_step_length', 2)}")
             else:
-                lines.append(f"STEPS {inputs.get('steps', 2)}")
+                lines.append(f"STEPS {cls._number(inputs, 'steps', 2)}")
 
         if cls._is_true(inputs, "sexspecific"):
             lines.append("SEXSPECIFIC on")
@@ -124,33 +166,53 @@ class AllegroNode(CommandNode):
         lines.append(f"NPLEXACTP {'on' if cls._is_true(inputs, 'nplexactp') else 'off'}")
 
         if cls._is_true(inputs, "pairwise"):
-            linkage_mptspt = str(inputs.get("linkage_mptspt", "mpt") or "mpt")
-            lines.append(f"PAIRWISEIBD {linkage_mptspt} {inputs.get('pairwise_type', 'all')}")
+            linkage_mptspt = cls._choice(inputs, "linkage_mptspt", "mpt")
+            lines.append(f"PAIRWISEIBD {linkage_mptspt} {cls._choice(inputs, 'pairwise_type', 'all')}")
 
         if cls._is_true(inputs, "simulate"):
             sim_tokens = []
             if str(inputs.get("sim_dloc", "")).strip():
-                sim_tokens.append(f"dloc:{inputs.get('sim_dloc')}")
+                sim_tokens.append(f"dloc:{cls._number(inputs, 'sim_dloc', '')}")
             sim_tokens.extend(
                 [
-                    f"npre:{inputs.get('sim_npre', 1)}",
-                    f"rep:{inputs.get('sim_rep', 1)}",
-                    f"err:{inputs.get('sim_err', 0)}",
-                    f"yield:{inputs.get('sim_yield', 1)}",
-                    f"het:{inputs.get('sim_het', 0)}",
+                    f"npre:{cls._number(inputs, 'sim_npre', 1)}",
+                    f"rep:{cls._number(inputs, 'sim_rep', 1)}",
+                    f"err:{cls._number(inputs, 'sim_err', 0)}",
+                    f"yield:{cls._number(inputs, 'sim_yield', 1)}",
+                    f"het:{cls._number(inputs, 'sim_het', 0)}",
                 ]
             )
             lines.append(f"SIMULATE {' '.join(sim_tokens)}")
 
-        lines.extend(["MAXMEMORY 102400", f"UNIT {inputs.get('unit', 'recombination')}", "UNINFORMATIVE"])
+        lines.extend(["MAXMEMORY 102400", f"UNIT {cls._choice(inputs, 'unit', 'recombination')}", "UNINFORMATIVE"])
         return lines
 
     @classmethod
+    def build_config(cls, inputs: dict[str, Any]) -> str:
+        """The option file this node hands to Allegro, as PREPARE_EXECUTION writes it."""
+        return "\n".join(cls._config_lines(inputs)) + "\n"
+
+    @classmethod
+    def _config_path(cls, inputs: dict[str, Any]) -> str:
+        return f"{cls._out_dir(inputs)}/allegro.conf"
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        validation = cls.VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            raise NodeConfigError(str(validation))
+        config = Path(cls._config_path(inputs))
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(cls.build_config(inputs), encoding="utf-8", newline="\n")
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = cls._out_dir(inputs)
-        conf = f"{out}/allegro.conf"
-        config = "\n".join(cls._config_lines(inputs)) + "\n"
-        return f"mkdir -p {shlex.quote(out)} && cat > {shlex.quote(conf)} <<'EOF'\n{config}EOF\nallegro {shlex.quote(conf)}"
+        return " && ".join(
+            [
+                _shell_join(["mkdir", "-p", cls._out_dir(inputs)]),
+                _shell_join(["allegro", cls._config_path(inputs)]),
+            ]
+        )
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -176,9 +238,8 @@ class AllegroNode(CommandNode):
 
     @classmethod
     def _validate_min(cls, inputs: dict[str, Any], name: str, default: int | float, minimum: int | float) -> bool | str:
-        try:
-            value = float(inputs.get(name, default))
-        except (TypeError, ValueError):
+        value = r_number(inputs.get(name, default))
+        if value is None:
             return f"{name} must be numeric"
         if value < minimum:
             return f"{name} must be >= {minimum:g}"
@@ -219,12 +280,28 @@ class AllegroNode(CommandNode):
             if result is not True:
                 return result
         if cls._is_true(inputs, "custom_freqs"):
-            try:
-                par_freq = float(inputs.get("par_freq", 0))
-            except (TypeError, ValueError):
+            par_freq = r_number(inputs.get("par_freq", 0))
+            if par_freq is None:
                 return "par_freq must be numeric"
             if not 0 <= par_freq <= 1:
                 return "par_freq must be between 0 and 1"
+            if not _PENETRANCE_RE.fullmatch(str(inputs.get("par_pen", "p0/p1/p2"))):
+                return (
+                    "Input 'par_pen' must be penetrances separated by '/', such as 0.01/0.9/0.9, "
+                    "with letters, digits, '.', '+', '-' and '_' only"
+                )
+        if str(inputs.get("xlinked", "") or "") not in {"", "X"}:
+            return "xlinked must be one of: '' (autosomal), X"
+        if inputs.get("par_het") and r_number(inputs.get("par_het")) is None:
+            return "par_het must be numeric"
+        if str(inputs.get("sim_dloc", "")).strip():
+            result = cls._validate_min(inputs, "sim_dloc", 0, 0)
+            if result is not True:
+                return result
+        for name in cls._path_inputs(inputs):
+            problem = _word_problem(name, inputs.get(name, ""))
+            if problem is not None:
+                return problem
         return True
 
     @classmethod

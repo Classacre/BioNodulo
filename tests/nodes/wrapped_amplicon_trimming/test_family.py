@@ -128,11 +128,11 @@ def test_ampvis2_variable_plots_use_image_ports_and_valid_ggsave_calls() -> None
     assert len(plot_nodes) == 12
     for node in plot_nodes:
         assert "PDF" not in node.RETURN_TYPES
-        command = node.render_command(
+        script = node.build_script(
             {"data": "ampvis.rds", "output": f"/work/{node.NODE_ID}"}
         )
-        assert "ggsave(" in command
-        assert re.search(r",\s*,", command) is None
+        assert "ggsave(" in script
+        assert re.search(r",\s*,", script) is None
 
 
 def test_named_conditional_outputs_are_mapped_without_position_guessing(tmp_path: Path) -> None:

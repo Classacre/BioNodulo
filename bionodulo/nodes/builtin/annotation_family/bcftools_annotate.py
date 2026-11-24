@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode, _shell_join
+from bionodulo.nodes.command_node import CommandNode
 
 from .evidence import attach_evidence
 
@@ -205,17 +205,32 @@ class BcftoolsAnnotateNode(CommandNode):
         return command
 
     @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str | list[str]:
+    def _inline_header_lines(cls, inputs: dict[str, Any]) -> list[str] | None:
+        """The lines of an inline header_lines text, or None when header_lines names a file."""
+        header_lines = str(inputs.get("header_lines", "") or "")
+        if not header_lines or Path(header_lines).suffix:
+            return None
+        return [line for line in header_lines.splitlines() if line.strip()]
+
+    @classmethod
+    def _header_path(cls, inputs: dict[str, Any]) -> str:
+        return f"{cls._out(inputs)}/annotation.hdr"
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        # Inline header text is written as data by Python; no shell reads it.
+        lines = cls._inline_header_lines(inputs)
+        if lines is None:
+            return
+        header = Path(cls._header_path(inputs))
+        header.parent.mkdir(parents=True, exist_ok=True)
+        header.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = cls._out(inputs)
         prep, prepared_annotations, _ = cls._annotation_prep(inputs, out)
-        header_lines = str(inputs.get("header_lines", "") or "")
-        header_path = ""
-        if header_lines and not Path(header_lines).suffix:
-            header_path = f"{out}/annotation.hdr"
-            header_write = f"cat > {header_path} <<'EOF'\n{header_lines}\nEOF\n"
-            return header_write + _shell_join(
-                [*prep, *cls._annotate_cmd(inputs, prepared_annotations, header_path)]
-            )
+        header_path = cls._header_path(inputs) if cls._inline_header_lines(inputs) is not None else ""
         return [*prep, *cls._annotate_cmd(inputs, prepared_annotations, header_path)]
 
     @classmethod
@@ -239,6 +254,12 @@ class BcftoolsAnnotateNode(CommandNode):
         output_type = str(inputs.get("output_type", "z") or "z")
         if output_type not in cls.OUTPUT_TYPES:
             return f"output_type must be one of: {', '.join(cls.OUTPUT_TYPES)}"
+        for line in cls._inline_header_lines(inputs) or []:
+            if not line.startswith("##"):
+                return (
+                    "Input 'header_lines': every line of inline header text must be a VCF meta line "
+                    f"starting with '##', not {line[:60]!r}"
+                )
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation

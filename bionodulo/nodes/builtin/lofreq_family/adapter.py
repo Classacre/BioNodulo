@@ -6,6 +6,28 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
+
+def _declared_choice(value: Any) -> str:
+    """An option-words input as the command reads it (None and a missing value are no option)."""
+    return str(value if value is not None else "")
+
+
+def _choice_problem(node_class: Any, inputs: dict[str, Any], names: tuple[str, ...]) -> str | None:
+    """Why one of the inputs ``names`` is not one of the choices its declaration lists, or None.
+
+    These inputs are split into option words for the tool, so a value outside
+    the declared choices would hand it options nobody chose from the list.
+    """
+    declared = {**node_class.INPUT_TYPES().get("required", {}), **node_class.INPUT_TYPES().get("optional", {})}
+    for name in names:
+        choices = list(declared[name][1]["options"])
+        value = _declared_choice(inputs.get(name, ""))
+        if value not in choices:
+            listed = ", ".join(repr(choice) for choice in choices)
+            return f"Input '{name}' must be one of: {listed}; got {value!r}"
+    return None
+
+
 class LoFreqCallNode(CommandNode):
     """Call SNVs and indels from BAM alignments with LoFreq."""
 
@@ -38,7 +60,7 @@ class LoFreqCallNode(CommandNode):
             "--out",
             f"{out}/variants.vcf",
         ]
-        variant_types = str(inputs.get("variant_types", ""))
+        variant_types = _declared_choice(inputs.get("variant_types", ""))
         if variant_types:
             cmd.extend(variant_types.split())
         _add_if_value(cmd, "--bed", inputs.get("bed"))
@@ -49,10 +71,10 @@ class LoFreqCallNode(CommandNode):
         _add_if_value(cmd, "--min-bq", inputs.get("min_bq"))
         _add_if_value(cmd, "--min-alt-bq", inputs.get("min_alt_bq"))
         _add_if_value(cmd, "--def-alt-bq", inputs.get("def_alt_bq"))
-        alnquals_to_use = str(inputs.get("alnquals_to_use", ""))
+        alnquals_to_use = _declared_choice(inputs.get("alnquals_to_use", ""))
         if alnquals_to_use:
             cmd.extend(alnquals_to_use.split())
-        extended_baq = str(inputs.get("extended_baq", ""))
+        extended_baq = _declared_choice(inputs.get("extended_baq", ""))
         if extended_baq:
             cmd.extend(extended_baq.split())
         _add_if_value(cmd, "--min-mq", inputs.get("min_mq"))
@@ -75,6 +97,13 @@ class LoFreqCallNode(CommandNode):
             cmd.append("--no-default-filter")
         cmd.append(str(inputs.get("reads", "")))
         return cmd
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        problem = _choice_problem(cls, inputs, ("variant_types", "alnquals_to_use", "extended_baq"))
+        if problem is not None:
+            return problem
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -146,6 +175,13 @@ class LoFreqAlnQualNode(CommandNode):
     VERSION = "2.1.5"
     SHELL = False
     STDOUT_OUTPUT_INDEX = 0
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        problem = _choice_problem(cls, inputs, ("alnquals_to_use",))
+        if problem is not None:
+            return problem
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

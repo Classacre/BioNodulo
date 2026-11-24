@@ -37,6 +37,102 @@ def _path_values(value: Any, *, key: str) -> list[str] | str:
     return paths
 
 
+# vcfanno evaluates a 'lua:' op in gopher-lua, which opens all of Lua 5.1's
+# libraries. These globals reach the system (os, io), load or find other code
+# (load*, dofile, require, package, module, debug) or the global table and
+# metatables, through which the others can be found again. Expressions that
+# compute with the annotation's values, string, table and math functions keep
+# working.
+_LUA_REFUSED_NAMES = frozenset({
+    "os", "io", "debug", "package", "require", "module", "load", "loadstring", "loadfile", "dofile",
+    "getfenv", "setfenv", "getmetatable", "setmetatable", "rawget", "rawset", "rawequal", "newproxy", "_G",
+})
+_LUA_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_LUA_LONG_OPEN_RE = re.compile(r"\[(=*)\[")
+
+
+def _lua_names(code: str) -> list[str] | None:
+    """The names in Lua 5.1 ``code`` outside strings and comments, or None when a string or comment does not end.
+
+    Strings ('...', "..." with backslash escapes, [[...]], [==[...]==]) and
+    comments (--... and --[[...]]) are read as Lua reads them, so a name
+    cannot hide in what looks like a string here but is code to Lua.
+    """
+    names: list[str] = []
+    position = 0
+    while position < len(code):
+        character = code[position]
+        if code.startswith("--", position):
+            long_open = _LUA_LONG_OPEN_RE.match(code, position + 2)
+            if long_open:
+                end = code.find(f"]{long_open.group(1)}]", long_open.end())
+                if end < 0:
+                    return None
+                position = end + len(long_open.group(1)) + 2
+            else:
+                line_end = code.find("\n", position)
+                position = len(code) if line_end < 0 else line_end + 1
+            continue
+        long_open = _LUA_LONG_OPEN_RE.match(code, position)
+        if long_open:
+            end = code.find(f"]{long_open.group(1)}]", long_open.end())
+            if end < 0:
+                return None
+            position = end + len(long_open.group(1)) + 2
+            continue
+        if character in "'\"":
+            position += 1
+            while position < len(code) and code[position] != character:
+                if code[position] == "\n":
+                    return None
+                position += 2 if code[position] == "\\" else 1
+            if position >= len(code):
+                return None
+            position += 1
+            continue
+        name = _LUA_NAME_RE.match(code, position)
+        if name:
+            names.append(name.group(0))
+            position = name.end()
+            continue
+        position += 1
+    return names
+
+
+def _lua_op_problem(op: str, where: str) -> str | None:
+    """Why the vcfanno op ``op`` (at ``where`` in the configuration) may not run, or None."""
+    text = op.strip()
+    if not text[:4].lower() == "lua:":
+        return None
+    names = _lua_names(text[4:])
+    if names is None:
+        return f"vcfanno_config {where}: the lua expression has a string or comment that does not end"
+    refused = sorted(set(names) & _LUA_REFUSED_NAMES)
+    if refused:
+        return (
+            f"vcfanno_config {where}: the lua expression may not use {', '.join(refused)}, which reach the "
+            "system, files, other code or the global table; compute with the annotation's values and the "
+            "string, table and math functions only"
+        )
+    return None
+
+
+def _lua_problem(payload: Mapping[str, Any]) -> str | None:
+    """Why a 'lua:' op anywhere in the vcfanno configuration ``payload`` may not run, or None."""
+    for section in ("annotation", "postannotation"):
+        blocks = payload.get(section, [])
+        for number, block in enumerate(blocks if isinstance(blocks, list) else [blocks], start=1):
+            if not isinstance(block, Mapping):
+                continue
+            for key, value in block.items():
+                for op in value if isinstance(value, list) else [value]:
+                    if isinstance(op, str):
+                        problem = _lua_op_problem(op, f"[[{section}]] {number} {key}")
+                        if problem is not None:
+                            return problem
+    return None
+
+
 def _index_suffix(annotation: Path, index: Path) -> str | None:
     for suffix in (".csi", ".tbi"):
         if index.name == f"{annotation.name}{suffix}":
@@ -204,7 +300,7 @@ class AnnotateVCFNode(CommandNode):
         expected = {Path(path).name for path in annotation_files}
         if set(configured_files) != expected:
             return "vcfanno_config annotation basenames must exactly match annotation_files"
-        return True
+        return _lua_problem(payload) or True
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:

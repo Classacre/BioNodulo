@@ -18,7 +18,7 @@ import httpx
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin.api.http import APICache, APIHttpClient, TokenBucketRateLimiter
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, _shell_join
 
 
 EBI_CLUSTALO_BASE_URL = "https://www.ebi.ac.uk/Tools/services/rest/clustalo"
@@ -853,9 +853,8 @@ class _ASTRALContract(CommandNode):
         commands = [
             f"mkdir -p {shlex.quote(out_dir)}",
             f"cd {shlex.quote(out_dir)}",
-            " ".join(shlex.quote(part) for part in cmd)
-            .replace("'2>&1'", "2>&1")
-            .replace("'|'", "|"),
+            # The join keeps this node's own '2>&1' and '|' bare and quotes every value.
+            _shell_join(cmd),
             f"mv ./output.tre {shlex.quote(f'{out_dir}/output.tre')}",
         ]
         if cls._export_branch_annotations(inputs):

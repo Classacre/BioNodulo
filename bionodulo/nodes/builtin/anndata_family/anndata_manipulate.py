@@ -102,59 +102,136 @@ class AnnDataManipulateNode(CommandNode):
             return rows
         return [{"source_key": value}]
 
-    @classmethod
-    def _path(cls, inputs: dict[str, Any], filename: str) -> str:
-        return f"{_out(inputs)}/{filename}"
+    SCRIPT_NAME = "anndata_manipulate.py"
+    PARAMS_NAME = "anndata_manipulate.json"
+    _COPY_CONTAINERS = {"copy_obs": "obs", "copy_uns": "uns", "copy_embed": "obsm", "copy_layers": "layers"}
+    _COPY_LABELS = {"copy_obs": "Obs column", "copy_uns": "Uns key", "copy_embed": "Embedding key", "copy_layers": "Layer"}
 
     @classmethod
-    def _script_body(cls, inputs: dict[str, Any]) -> str:
+    def build_script(cls, inputs: dict[str, Any]) -> str:
+        """The Python script this node runs, as PREPARE_EXECUTION writes it.
+
+        The script is the node's own code for the chosen function; every value
+        it works on is read from the JSON file given as its argument
+        (:meth:`build_params`), never written into the code.
+        """
         lines = [
+            "import json",
+            "import sys",
+            "",
             "import anndata as ad",
-            f"adata = ad.read_h5ad({str(inputs.get('input', ''))!r}, backed='r')",
+            "",
+            "with open(sys.argv[1], encoding='utf-8') as handle:",
+            "    params = json.load(handle)",
+            "adata = ad.read_h5ad(params['input'], backed='r')",
             *cls._branch_script(inputs),
         ]
         if cls._function(inputs) != "split_on_obs":
             lines.extend(["adata.write('anndata.h5ad', compression='gzip')", "print(adata)"])
-        return "\n".join(lines)
+        return "\n".join(lines) + "\n"
+
+    @classmethod
+    def build_params(cls, inputs: dict[str, Any]) -> dict[str, Any]:
+        """The values the script of :meth:`build_script` reads, as plain JSON data."""
+        function = cls._function(inputs)
+        params: dict[str, Any] = {"input": str(inputs.get("input", ""))}
+        if function == "concatenate":
+            index_unique = str(inputs.get("index_unique", "-"))
+            uns_merge = str(inputs.get("uns_merge", "None") or "None")
+            params.update(
+                other_adatas=_as_list(inputs.get("other_adatas")),
+                join=str(inputs.get("join", "inner") or "inner"),
+                index_unique=index_unique if index_unique != "" else None,
+                uns_merge=uns_merge if uns_merge != "None" else None,
+                batch_key=str(inputs.get("batch_key", "batch") or "batch"),
+            )
+        elif function in {"var_names_make_unique", "obs_names_make_unique"}:
+            params["join"] = str(inputs.get("join", "-") or "-")
+        elif function == "rename_categories":
+            params.update(
+                key=str(inputs.get("key", "")),
+                key_name=str(inputs.get("key_name", "")),
+                categories=cls._csv_values(inputs.get("categories")),
+            )
+        elif function == "remove_keys":
+            params.update(obs_keys=cls._csv_values(inputs.get("obs_keys")), var_keys=cls._csv_values(inputs.get("var_keys")))
+        elif function == "flag_genes":
+            params["gene_flags"] = [
+                {
+                    "startswith": str(flag.get("startswith", "")),
+                    "col_in": str(flag.get("col_in", "") or ""),
+                    "col_out": str(flag.get("col_out", "")),
+                }
+                for flag in cls._repeat_dicts(inputs.get("gene_flags"))
+            ]
+        elif function in {"rename_obs", "rename_var"}:
+            axis = function.removeprefix("rename_")
+            params.update(from_key=str(inputs.get(f"from_{axis}", "")), to_key=str(inputs.get(f"to_{axis}", "")))
+        elif function == "add_annotation":
+            params["new_annot"] = str(inputs.get("new_annot", ""))
+        elif function == "split_on_obs":
+            key = str(inputs.get("key", ""))
+            # The key also names the files; as a file name it keeps only letters,
+            # digits, '.', '-' and '_', so a '/' cannot put a file elsewhere.
+            params.update(key=key, file_stem=re.sub(r"[^A-Za-z0-9._-]", "_", key))
+        elif function in cls._COPY_CONTAINERS:
+            params.update(
+                source_adata=str(inputs.get("source_adata", "")),
+                keys=[
+                    {
+                        "source_key": str(row.get("source_key", "") or ""),
+                        "target_key": str(row.get("target_key", "") or "") or str(row.get("source_key", "") or ""),
+                    }
+                    for row in cls._repeat_dicts(inputs.get("keys"))
+                ],
+            )
+        elif function == "copy_X":
+            params.update(
+                source_adata=str(inputs.get("source_adata", "")),
+                target_key=str(inputs.get("target_key", "") or ""),
+            )
+        return params
 
     @classmethod
     def _branch_script(cls, inputs: dict[str, Any]) -> list[str]:
         function = cls._function(inputs)
         if function == "concatenate":
-            lines = ["adata = adata.to_memory()"]
-            other_adatas = _as_list(inputs.get("other_adatas"))
-            for index, path in enumerate(other_adatas):
-                lines.append(f"adata_{index} = ad.read_h5ad({path!r}, backed='r').to_memory()")
-            lines.append("adata = adata.concatenate(")
-            for index, _path_value in enumerate(other_adatas):
-                lines.append(f"    adata_{index},")
-            lines.append(f"    join={str(inputs.get('join', 'inner') or 'inner')!r},")
-            index_unique = str(inputs.get("index_unique", "-"))
-            if index_unique != "":
-                lines.append(f"    index_unique={index_unique!r},")
-            else:
-                lines.append("    index_unique=None,")
-            uns_merge = str(inputs.get("uns_merge", "None") or "None")
-            if uns_merge != "None":
-                lines.append(f"    uns_merge={uns_merge!r},")
-            else:
-                lines.append("    uns_merge=None,")
-            lines.append(f"    batch_key={str(inputs.get('batch_key', 'batch') or 'batch')!r})")
-            return lines
+            return [
+                "adata = adata.to_memory()",
+                "others = [ad.read_h5ad(path, backed='r').to_memory() for path in params['other_adatas']]",
+                "adata = adata.concatenate(",
+                "    *others,",
+                "    join=params['join'],",
+                "    index_unique=params['index_unique'],",
+                "    uns_merge=params['uns_merge'],",
+                "    batch_key=params['batch_key'])",
+            ]
         if function == "var_names_make_unique":
-            return [f"adata.var_names_make_unique(join={str(inputs.get('join', '-') or '-')!r})"]
+            return ["adata.var_names_make_unique(join=params['join'])"]
         if function == "obs_names_make_unique":
-            return [f"adata.obs_names_make_unique(join={str(inputs.get('join', '-') or '-')!r})"]
+            return ["adata.obs_names_make_unique(join=params['join'])"]
         if function == "rename_categories":
             return cls._rename_categories_script(inputs)
         if function == "remove_keys":
             return cls._remove_keys_script(inputs)
         if function == "flag_genes":
-            return cls._flag_genes_script(inputs)
-        if function == "rename_obs":
-            return cls._rename_axis_script(inputs, axis="obs")
-        if function == "rename_var":
-            return cls._rename_axis_script(inputs, axis="var")
+            return [
+                "for flag in params['gene_flags']:",
+                "    if flag['col_in']:",
+                "        k_cat = adata.var[flag['col_in']].str.startswith(flag['startswith'])",
+                "    else:",
+                "        k_cat = adata.var_names.str.startswith(flag['startswith'])",
+                "    if k_cat.sum() > 0:",
+                "        adata.var[flag['col_out']] = k_cat",
+                "    else:",
+                "        print('No genes starting with', flag['startswith'], 'found.')",
+            ]
+        if function in {"rename_obs", "rename_var"}:
+            axis = function.removeprefix("rename_")
+            lines = [f"adata.{axis}[params['to_key']] = adata.{axis}[params['from_key']]"]
+            if not cls._bool_value(inputs.get("keep_original"), default=False):
+                lines.append(f"del adata.{axis}[params['from_key']]")
+            return lines
         if function == "strings_to_categoricals":
             return ["adata.strings_to_categoricals()"]
         if function == "transpose":
@@ -162,38 +239,55 @@ class AnnDataManipulateNode(CommandNode):
         if function == "add_annotation":
             return cls._add_annotation_script(inputs)
         if function == "split_on_obs":
-            return cls._split_on_obs_script(inputs)
-        if function in {"copy_obs", "copy_uns", "copy_embed", "copy_layers"}:
-            return cls._copy_keyed_script(inputs, function)
+            return [
+                "import os",
+                "adata = adata.to_memory()",
+                "res_dir = 'output_split'",
+                "os.makedirs(res_dir, exist_ok=True)",
+                "for s, field_value in enumerate(adata.obs[params['key']].unique()):",
+                "    ad_s = adata[adata.obs[params['key']] == field_value].copy()",
+                "    ad_s.write(os.path.join(res_dir, f\"{params['file_stem']}_{s}.h5ad\"), compression='gzip')",
+            ]
+        if function in cls._COPY_CONTAINERS:
+            container = cls._COPY_CONTAINERS[function]
+            label = cls._COPY_LABELS[function]
+            return [
+                "source_adata = ad.read_h5ad(params['source_adata'], backed='r')",
+                "for row in params['keys']:",
+                f"    if row['source_key'] in source_adata.{container}:",
+                f"        adata.{container}[row['target_key']] = source_adata.{container}[row['source_key']]",
+                "    else:",
+                f"        print({label!r}, row['source_key'], 'not found in source AnnData.')",
+            ]
         if function == "copy_X":
-            return cls._copy_x_script(inputs)
+            target = "adata.layers[params['target_key']]" if str(inputs.get("target_key", "") or "") else "adata.X"
+            return ["source_adata = ad.read_h5ad(params['source_adata'], backed='r')", f"{target} = source_adata.X"]
         if function == "save_raw":
             return ["adata = adata.to_memory()", "adata.raw = adata"]
         return []
 
     @classmethod
     def _rename_categories_script(cls, inputs: dict[str, Any]) -> list[str]:
-        key = str(inputs.get("key", ""))
-        categories = [value.strip() for value in str(inputs.get("categories", "")).split(",") if value.strip()]
-        lines = [f"categories = {categories!r}"]
+        lines = ["categories = params['categories']"]
         if str(inputs.get("new_key", "no") or "no") != "yes":
-            lines.append(f"adata.rename_categories(key={key!r}, categories=categories)")
+            lines.append("adata.rename_categories(key=params['key'], categories=categories)")
             return lines
-        key_name = str(inputs.get("key_name", ""))
         return [
             *lines,
-            f"if {key!r} in adata.obs:",
+            "key = params['key']",
+            "key_name = params['key_name']",
+            "if key in adata.obs:",
             "    print('changing key in obs')",
-            f"    adata.obs[{key_name!r}] = adata.obs[{key!r}]",
-            f"    adata.rename_categories(key={key_name!r}, categories=categories)",
-            f"elif {key!r} in adata.var:",
+            "    adata.obs[key_name] = adata.obs[key]",
+            "    adata.rename_categories(key=key_name, categories=categories)",
+            "elif key in adata.var:",
             "    print('changing key in var')",
-            f"    adata.var[{key_name!r}] = adata.var[{key!r}]",
-            f"    adata.rename_categories(key={key_name!r}, categories=categories)",
+            "    adata.var[key_name] = adata.var[key]",
+            "    adata.rename_categories(key=key_name, categories=categories)",
             "else:",
             "    print('changing key in uns')",
-            f"    adata.uns[{key_name!r}] = adata.uns[{key!r}]",
-            f"    adata.rename_categories(key={key_name!r}, categories=categories)",
+            "    adata.uns[key_name] = adata.uns[key]",
+            "    adata.rename_categories(key=key_name, categories=categories)",
         ]
 
     @staticmethod
@@ -203,127 +297,44 @@ class AnnDataManipulateNode(CommandNode):
     @classmethod
     def _remove_keys_script(cls, inputs: dict[str, Any]) -> list[str]:
         lines: list[str] = []
-        obs_keys = cls._csv_values(inputs.get("obs_keys"))
-        if obs_keys:
-            lines.append(f"adata.obs = adata.obs.drop(columns={obs_keys!r})")
-        var_keys = cls._csv_values(inputs.get("var_keys"))
-        if var_keys:
-            lines.append(f"adata.var = adata.var.drop(columns={var_keys!r})")
-        return lines
-
-    @classmethod
-    def _flag_genes_script(cls, inputs: dict[str, Any]) -> list[str]:
-        lines: list[str] = []
-        for flag in cls._repeat_dicts(inputs.get("gene_flags")):
-            startswith = str(flag.get("startswith", ""))
-            col_in = str(flag.get("col_in", "") or "")
-            col_out = str(flag.get("col_out", ""))
-            if col_in:
-                lines.append(f"k_cat = adata.var[{col_in!r}].str.startswith({startswith!r})")
-            else:
-                lines.append(f"k_cat = adata.var_names.str.startswith({startswith!r})")
-            lines.extend(
-                [
-                    "if k_cat.sum() > 0:",
-                    f"    adata.var[{col_out!r}] = k_cat",
-                    "else:",
-                    f"    print(\"No genes starting with {startswith} found.\")",
-                ]
-            )
-        return lines
-
-    @classmethod
-    def _rename_axis_script(cls, inputs: dict[str, Any], axis: str) -> list[str]:
-        from_key = str(inputs.get(f"from_{axis}", ""))
-        to_key = str(inputs.get(f"to_{axis}", ""))
-        lines = [f"adata.{axis}[{to_key!r}] = adata.{axis}[{from_key!r}]"]
-        if not cls._bool_value(inputs.get("keep_original"), default=False):
-            lines.append(f"del adata.{axis}[{from_key!r}]")
+        if cls._csv_values(inputs.get("obs_keys")):
+            lines.append("adata.obs = adata.obs.drop(columns=params['obs_keys'])")
+        if cls._csv_values(inputs.get("var_keys")):
+            lines.append("adata.var = adata.var.drop(columns=params['var_keys'])")
         return lines
 
     @classmethod
     def _add_annotation_script(cls, inputs: dict[str, Any]) -> list[str]:
-        target = str(inputs.get("var_obs", "var") or "var")
-        new_annot = str(inputs.get("new_annot", ""))
-        if target == "obs":
-            return [
-                "import pandas as pd",
-                f"extra_annot_t = pd.read_csv({new_annot!r}, sep='\\t').reset_index(drop=True)",
-                "obs_index = adata.obs.index",
-                "obs = pd.concat([adata.obs.reset_index(drop=True), extra_annot_t], axis=1)",
-                "obs.index = obs_index",
-                "adata.obs = obs",
-            ]
+        axis = "obs" if str(inputs.get("var_obs", "var") or "var") == "obs" else "var"
+        index = "adata.obs.index" if axis == "obs" else "adata.var_names"
         return [
             "import pandas as pd",
-            f"extra_annot_t = pd.read_csv({new_annot!r}, sep='\\t').reset_index(drop=True)",
-            "var_index = adata.var_names",
-            "var = pd.concat([adata.var.reset_index(drop=True), extra_annot_t], axis=1)",
-            "var.index = var_index",
-            "adata.var = var",
+            "extra_annot_t = pd.read_csv(params['new_annot'], sep='\\t').reset_index(drop=True)",
+            f"{axis}_index = {index}",
+            f"{axis} = pd.concat([adata.{axis}.reset_index(drop=True), extra_annot_t], axis=1)",
+            f"{axis}.index = {axis}_index",
+            f"adata.{axis} = {axis}",
         ]
 
     @classmethod
-    def _split_on_obs_script(cls, inputs: dict[str, Any]) -> list[str]:
-        key = str(inputs.get("key", ""))
-        return [
-            "import os",
-            "adata = adata.to_memory()",
-            "res_dir = 'output_split'",
-            "os.makedirs(res_dir, exist_ok=True)",
-            f"for s, field_value in enumerate(adata.obs[{key!r}].unique()):",
-            f"    ad_s = adata[adata.obs[{key!r}] == field_value].copy()",
-            f"    ad_s.write(f\"{{res_dir}}/{key}_{{s}}.h5ad\", compression='gzip')",
-        ]
-
-    @classmethod
-    def _copy_keyed_script(cls, inputs: dict[str, Any], function: str) -> list[str]:
-        source = str(inputs.get("source_adata", ""))
-        lines = [f"source_adata = ad.read_h5ad({source!r}, backed='r')"]
-        container_by_function = {
-            "copy_obs": "obs",
-            "copy_uns": "uns",
-            "copy_embed": "obsm",
-            "copy_layers": "layers",
-        }
-        label_by_function = {
-            "copy_obs": "Obs column",
-            "copy_uns": "Uns key",
-            "copy_embed": "Embedding key",
-            "copy_layers": "Layer",
-        }
-        container = container_by_function[function]
-        label = label_by_function[function]
-        for row in cls._repeat_dicts(inputs.get("keys")):
-            source_key = str(row.get("source_key", "") or "")
-            target_key = str(row.get("target_key", "") or "") or source_key
-            lines.extend(
-                [
-                    f"if {source_key!r} in source_adata.{container}:",
-                    f"    adata.{container}[{target_key!r}] = source_adata.{container}[{source_key!r}]",
-                    "else:",
-                    f"    print(\"{label} {source_key} not found in source AnnData.\")",
-                ]
-            )
-        return lines
-
-    @classmethod
-    def _copy_x_script(cls, inputs: dict[str, Any]) -> list[str]:
-        source = str(inputs.get("source_adata", ""))
-        target_key = str(inputs.get("target_key", "") or "")
-        lines = [f"source_adata = ad.read_h5ad({source!r}, backed='r')"]
-        if target_key:
-            lines.append(f"adata.layers[{target_key!r}] = source_adata.X")
-        else:
-            lines.append("adata.X = source_adata.X")
-        return lines
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        out = Path(_out(inputs))
+        out.mkdir(parents=True, exist_ok=True)
+        (out / cls.SCRIPT_NAME).write_text(cls.build_script(inputs), encoding="utf-8", newline="\n")
+        (out / cls.PARAMS_NAME).write_text(
+            json.dumps(cls.build_params(inputs), indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        commands = [f"mkdir -p {shlex.quote(out)}", f"cd {shlex.quote(out)}"]
-        commands.append(f"cat > anndata_manipulate.py <<'PY'\n{cls._script_body(inputs)}\nPY\npython anndata_manipulate.py")
-        return " && ".join(commands)
+        return " && ".join(
+            [
+                _shell_join(["mkdir", "-p", out]),
+                _shell_join(["cd", out]),
+                _shell_join(["python", cls.SCRIPT_NAME, cls.PARAMS_NAME]),
+            ]
+        )
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
