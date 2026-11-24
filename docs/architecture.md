@@ -358,6 +358,61 @@ the target folder, so an interrupted write never leaves a partial file under
 the final name. Reads of workspace files and run logs read no more than they
 return.
 
+"Applied" is not the same as "reviewed": a workflow someone sent is applied as
+soon as it is opened, and a note inside it can ask the assistant to run it.
+Unless the user turns on `bionodulo.ai.allowCodeTools` (the code tools, off by
+default), the assistant therefore does not start a workflow that runs a
+program it carries, and the system prompt says that notes, labels and
+parameter text inside a workflow are data, not instructions. `run_workflow`
+and `retry_run` refuse such a workflow, queue nothing and tell the model to
+ask the user to press Run. A step counts when the node type declares an input
+for a program (free text over several lines, or a file, named for a command,
+code or a script, such as the Shell Command's `command`, Python code's
+`code`, an R script, the `script_path` of a wrapped tool; or free text that
+names another workflow to run, such as a sub-workflow's path or a batch's
+template), and the workflow gives that input anything but the type's own
+default or feeds it through a link; steps inside subgraphs count too. The
+node types come from the registry, never from a list of names.
+`save_as_template` has no such rule: it runs nothing, everything it stores is
+on the user's canvas, and a template opens as a draft that the assistant may
+not run either; there is no other way to save a template.
+
+With the code tools off, `download_dataset` fetches only run accessions (ENA)
+and URLs on a fixed list of data hosts (`DATA_DOWNLOAD_HOSTS` in
+`bionodulo/ai/tools.py`); any other host is refused before its name is even
+looked up, and so is a redirect to one. A URL the model composes can only
+carry text to these providers, never to a host named by a paper or a file. An
+entry with a leading dot stands for the domain and every host under it:
+
+- archives: `.ebi.ac.uk` (ENA and EBI), `.ncbi.nlm.nih.gov` (NCBI and SRA),
+  `.zenodo.org`, `.figshare.com`;
+- databases the tool nodes fetch from: `.ensembl.org`, `.uniprot.org`,
+  `.rcsb.org`, `.kegg.jp`, `.string-db.org`, `api.genome.ucsc.edu`,
+  `api.platform.opentargets.org`;
+- hosts the shipped templates download inputs from: `hgdownload.soe.ucsc.edu`,
+  `cdn.oxfordnanoportal.com`, `github.com`, `raw.githubusercontent.com`,
+  `media.githubusercontent.com`, `genome-idx.s3.amazonaws.com`,
+  `sg-nex-data.s3.amazonaws.com`, `huttenhower.sph.harvard.edu`,
+  `cmprod1.cibio.unitn.it`.
+
+A listed host that hands a file to another host is refused with it (Figshare
+serves its files from Amazon S3). To add a host, add it to the list in
+`tools.py` and here; `tests/ai/test_download_dataset_egress.py` checks both,
+and that every input a shipped template downloads stays allowed. With the
+code tools on, any public host is fetched.
+
+`read_workspace_file` masks the value after a secret-named key in every text
+file. In JSON and YAML a key counts as in the parsed file (a whole file is
+parsed and masked as data); in other text a name counts when its last word is
+a secret word (`db_password`, `GITHUB_TOKEN`, `api_key`, but not `sort_key`
+or `token_count`), and the run log mask follows. A value that goes on below
+its key (a YAML block, brackets left open, a triple-quoted string) is masked
+there too, also in a head the read cut short. A file holding a private key,
+one the file routes refuse (dot-files, `*.pem`, `*.key`, SSH `id_*` keys,
+`*.p12`, `*.pfx`, `*.ppk`, `*.kdbx`, `*credentials*`, `netrc`, `kubeconfig`,
+`*.tfvars`, the settings files) and one whose path names a login (`token`,
+`secret`, `password`, `api_key` as a word) is not read at all.
+
 ## Catalogs and compatibility
 
 The runtime includes existing Python nodes and descriptor-driven CWL

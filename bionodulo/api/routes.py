@@ -1512,22 +1512,27 @@ def _list_directory(target: Path, root: Path) -> list[dict[str, Any]]:
     """Directories first, then files, each by case-insensitive name.
 
     Files still being written under a temporary name are left out; they get
-    their real name, or disappear, when the write ends.
+    their real name, or disappear, when the write ends. So is an entry that
+    cannot be inspected (a dangling link, a link loop, one removed since the
+    folder was read, one this account may not look at): the rest of the
+    folder is listed.
     """
     entries: list[dict[str, Any]] = []
-    for entry in sorted(target.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())):
+    for entry in target.iterdir():
         if _is_partial_file(entry.name):
             continue
         try:
-            stat = entry.stat()
-        except FileNotFoundError:
+            info = entry.stat()
+        except OSError:
             continue
+        is_directory = stat_module.S_ISDIR(info.st_mode)
         entries.append({
             "name": entry.name,
             "path": str(entry.relative_to(root)),
-            "type": "directory" if entry.is_dir() else "file",
-            "size": stat.st_size if entry.is_file() else None,
+            "type": "directory" if is_directory else "file",
+            "size": info.st_size if stat_module.S_ISREG(info.st_mode) else None,
         })
+    entries.sort(key=lambda item: (item["type"] != "directory", item["name"].lower()))
     return entries
 
 

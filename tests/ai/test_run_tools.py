@@ -530,11 +530,11 @@ async def test_download_dataset_budget_covers_every_file_of_an_accession(tmp_pat
 
 @pytest.mark.asyncio
 async def test_download_dataset_single_url_takes_dest_name_as_given(tmp_path: Path, fake_downloads) -> None:
-    fake_downloads.sizes = {"https://example.org/files/reads.fq": 10}
+    fake_downloads.sizes = {"https://zenodo.org/records/1/files/reads.fq": 10}
     ctx = ToolContext(workflow={}, settings=SimpleNamespace(project_root=tmp_path))
 
     result = await aexecute_tool(
-        "download_dataset", {"source": "https://example.org/files/reads.fq", "dest_name": "mine.fq"}, ctx)
+        "download_dataset", {"source": "https://zenodo.org/records/1/files/reads.fq", "dest_name": "mine.fq"}, ctx)
 
     assert result["status"] == "ok", result
     assert Path(result["result"]["downloaded"][0]["path"]).name == "mine.fq"

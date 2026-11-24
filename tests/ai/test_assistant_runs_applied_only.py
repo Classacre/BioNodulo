@@ -4,7 +4,10 @@ Graph tools draft: what they build is proposed to the user, who reviews and
 applies it. Retrieved text the model reads (a paper excerpt, an abstract, a
 workspace file) can tell it to add a Shell Command node and run it, so a
 drafted graph is never queued or saved. A sync tool whose time limit passed
-cannot change the draft afterwards either.
+cannot change the draft afterwards either. (With the code tools off, an
+applied workflow that runs a shell command waits for the user to press Run as
+well: tests/ai/test_assistant_second_pass.py. The tests here that queue an
+applied shell command turn the code tools on.)
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ import bionodulo.ai.tools as tools_module
 from bionodulo.ai.assistant import chat_with_tools
 from bionodulo.ai.runtime import ModelTurn, run_turn
 from bionodulo.ai.tool_types import ToolDefinition
-from bionodulo.ai.tools import ToolContext, aexecute_tool, execute_tool, tool_available
+from bionodulo.ai.tools import ALLOW_CODE_TOOLS_SETTING, ToolContext, aexecute_tool, execute_tool, tool_available
 from bionodulo.nodes.registry import NodeRegistry
 
 SHELL = {"command": "echo injected > marker.txt"}
@@ -49,6 +52,11 @@ class _CodeToolsOff:
         return {}
 
 
+class _CodeToolsOn(_CodeToolsOff):
+    def get(self, key: str, default: Any = None) -> Any:
+        return True if key == ALLOW_CODE_TOOLS_SETTING else default
+
+
 @pytest.fixture(scope="module")
 def registry() -> NodeRegistry:
     return NodeRegistry.create_isolated()
@@ -58,9 +66,10 @@ def _applied(*nodes: dict[str, Any]) -> dict[str, Any]:
     return {"id": "wf-user", "name": "User workflow", "nodes": list(nodes), "edges": []}
 
 
-def _ctx(registry: NodeRegistry, workflow: dict[str, Any], queue: _RecordingQueue) -> ToolContext:
+def _ctx(registry: NodeRegistry, workflow: dict[str, Any], queue: _RecordingQueue,
+         code_tools: bool = False) -> ToolContext:
     return ToolContext(workflow=workflow, workflow_id="wf-user", registry=registry,
-                       settings_manager=_CodeToolsOff(), run_queue=queue)
+                       settings_manager=_CodeToolsOn() if code_tools else _CodeToolsOff(), run_queue=queue)
 
 
 # --- run_workflow --------------------------------------------------------------
@@ -86,7 +95,7 @@ async def test_a_drafted_shell_command_is_not_run(registry: NodeRegistry) -> Non
 async def test_the_applied_workflow_is_queued_as_the_user_applied_it(registry: NodeRegistry) -> None:
     queue = _RecordingQueue()
     applied = _applied({"id": "shell", "type": "generic_command", "params": dict(SHELL)})
-    ctx = _ctx(registry, applied, queue)
+    ctx = _ctx(registry, applied, queue, code_tools=True)
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
@@ -103,7 +112,8 @@ async def test_the_applied_workflow_is_queued_as_the_user_applied_it(registry: N
 @pytest.mark.asyncio
 async def test_a_draft_undone_within_the_turn_does_not_hold_the_run_back(registry: NodeRegistry) -> None:
     queue = _RecordingQueue()
-    ctx = _ctx(registry, _applied({"id": "shell", "type": "generic_command", "params": dict(SHELL)}), queue)
+    ctx = _ctx(registry, _applied({"id": "shell", "type": "generic_command", "params": dict(SHELL)}), queue,
+               code_tools=True)
 
     added = await aexecute_tool("add_node", {"node_type": "generic_command", "params": {"command": "true"}}, ctx)
     await aexecute_tool("remove_node", {"node_id": added["result"]["added_node"]["id"]}, ctx)
@@ -202,13 +212,26 @@ async def test_a_chat_turn_that_drafts_a_shell_command_and_runs_it_queues_nothin
     assert response.proposed_workflow is not None
     assert [node["type"] for node in response.proposed_workflow["nodes"]] == ["generic_command"]
 
-    # Once the user applied it, the next request brings it and the run is queued.
+    # Once the user applied it, the next request brings it. A shell command
+    # still waits for the user to press Run while the code tools are off ...
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
+        ("run_workflow", {}), "Press Run to start it.",
+    )))
+    waiting = await chat_with_tools(
+        "Run it.", workflow=response.proposed_workflow, history=[], workflow_id="wf-user",
+        registry=registry, settings_manager=_CodeToolsOff(), run_queue=queue, api_key="sk-test",
+    )
+    run = next(step for step in waiting.steps if step.type == "tool_result" and step.name == "run_workflow")
+    assert run.status == "error" and "press Run" in run.result["error"]
+    assert queue.submitted == []
+
+    # ... and is queued once they are on.
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
         ("run_workflow", {}), "Queued the workflow you applied.",
     )))
     applied = await chat_with_tools(
         "Run it.", workflow=response.proposed_workflow, history=[], workflow_id="wf-user",
-        registry=registry, settings_manager=_CodeToolsOff(), run_queue=queue, api_key="sk-test",
+        registry=registry, settings_manager=_CodeToolsOn(), run_queue=queue, api_key="sk-test",
     )
     assert applied.reply == "Queued the workflow you applied."
     [submitted] = queue.submitted
@@ -252,6 +275,17 @@ def test_the_chat_route_refuses_to_run_a_draft_and_queues_the_applied_workflow(
     proposal = next(step for step in steps if step["type"] == "propose_changes")
     assert queue.submitted == []
 
+    # The applied shell command waits for the user to press Run while the code
+    # tools are off, and is queued once they are on.
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
+        ("run_workflow", {}), "Press Run.",
+    )))
+    steps = _stream_steps(client.post("/api/ai/chat/stream", json={**body, "workflow": proposal["workflow"]}))
+    run = next(step for step in steps if step["type"] == "tool_result" and step["name"] == "run_workflow")
+    assert run["status"] == "error" and "press Run" in run["result"]["error"]
+    assert queue.submitted == []
+
+    client.app.state.settings_manager.set(ALLOW_CODE_TOOLS_SETTING, True)
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
         ("run_workflow", {}), "Queued.",
     )))
