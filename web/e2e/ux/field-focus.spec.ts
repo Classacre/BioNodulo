@@ -485,8 +485,12 @@ test.describe('the keyboard goes only to a field in sight', () => {
     const label = nodeOf(page, ids, 'peaks').locator('[data-widget="qvalue"] .bio-widget-label');
     const at = (await label.boundingBox())!;
     expect(at.x + at.width).toBeLessThan(pane.x + pane.width);
+    await finish(page);
+    await expect(nodeOf(page, ids, 'peaks')).not.toHaveClass(/selected/);
     const before = await seen(page, ids);
     await page.mouse.click(at.x + 4, at.y + at.height / 2);
+    // The press is a press on the node: it selects it.
+    await expect.soft(nodeOf(page, ids, 'peaks')).toHaveClass(/selected/);
     const middle = await seen(page, ids);
     expectCanvasKeyboard(middle);
     await pressCanvasKeys(page);
@@ -503,12 +507,49 @@ test.describe('the keyboard goes only to a field in sight', () => {
     // Half of the field beyond the right edge of the canvas.
     await pan(page, pane.x + pane.width - box.x - box.width / 2, 0);
     const cut = (await qvalue.boundingBox())!;
+    await finish(page);
+    await expect(nodeOf(page, ids, 'peaks')).not.toHaveClass(/selected/);
     const before = await seen(page, ids);
     await page.mouse.click(cut.x + 6, cut.y + cut.height / 2);
+    await expect.soft(nodeOf(page, ids, 'peaks')).toHaveClass(/selected/);
     const middle = await seen(page, ids);
     expectCanvasKeyboard(middle);
     await pressCanvasKeys(page);
     await finish(page);
     judge('11b press on a field cut by the canvas edge, keys', before, middle, await seen(page, ids), []);
+  });
+});
+
+test.describe('while the user edits a field', () => {
+  test('12. every key goes to the field and the canvas shortcuts stay off; a choice list still takes a press and its keys', async ({ editorHost, page }) => {
+    const ids = await open(editorHost, page);
+    await frame(page, ids, 'peaks');
+    const camera = () => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
+    const before = await seen(page, ids);
+    const name = fieldOf(page, ids, 'peaks', 'name');
+    await name.click();
+    await page.keyboard.press('End');
+    const view = await camera();
+    await page.keyboard.type('x');
+    // Fit and Delete are canvas shortcuts; in the field they are text and editing.
+    await page.keyboard.press('Shift+1');
+    await page.keyboard.press('Backspace');
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue('NAx');
+    expect(await camera()).toBe(view);
+    await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
+    await page.keyboard.press('Enter');
+    // A choice list in sight takes the focus from a press, and its keys choose.
+    const format = fieldOf(page, ids, 'peaks', 'format');
+    await format.click();
+    await expect(format).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(format).toHaveValue('BAM');
+    await finish(page);
+    const after = await seen(page, ids);
+    expect(after.stored['peaks.name']).toBe('"NAx"');
+    expect(after.stored['peaks.format']).toBe('"BAM"');
+    expect(changes(before, after).filter(line => !/ peaks\.(name|format):/.test(line))).toEqual([]);
   });
 });
