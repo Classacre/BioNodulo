@@ -143,6 +143,12 @@ def test_looks_like_oom_reads_the_kill_reports_of_pipelines_zsh_and_macos(stderr
         "   12 killed reads removed\n",
         "Killed: 15\n",
         "zsh: command not found: bwa\n",
+        # A tool's own words in the shapes of the shells' kill reports: a
+        # file:line or a time stamp before a count, a table row, a message.
+        "sample1.vcf:1203: 2 killed sites removed\n",
+        "12:01:33: 5 killed workers were restarted\n",
+        "  12 Killed | 3 Survived\n",
+        "zsh: killed by user request\n",
     ],
 )
 def test_looks_like_oom_leaves_other_mentions_of_killed_alone(stderr: str) -> None:

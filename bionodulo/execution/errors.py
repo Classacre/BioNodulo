@@ -27,19 +27,25 @@ OOM_STDERR_PATTERNS = (
 #   whose killed step is not the last one exits non-137 with only this line;
 # - the same report for a later member of a pipeline, which bash writes on an
 #   indented continuation line without "line <n>:", the member's command
-#   behind a "|": "     11577 Killed   | samtools sort -o out.bam -";
+#   behind a "|": "     11577 Killed                     | samtools sort -";
 # - zsh's "zsh: killed     bwa mem ..." (from a script file
 #   "run.zsh:3: 4242 killed     bwa mem ...") and the "Killed: 9" of macOS
 #   shells.
-# "Killed" inside other text ("Killed 3 duplicate reads", "worker killed by the
-# user") is a tool's ordinary output and does not match. Applied to the
-# lowered stderr.
+# A shell pads the word to a column before the command, so the pipeline and
+# zsh reports need two blanks or more after it, and a command after them:
+# "2 killed sites removed", "12:01:33: 5 killed workers were restarted",
+# "  12 Killed | 3 Survived" and "zsh: killed by user request" are a tool's
+# own words. A line read as a kill makes a memory retry policy run the step
+# again (on HPC with a larger memory request); a kill that is missed fails
+# the step with its exit code, as any other failure. "Killed" inside other
+# text ("Killed 3 duplicate reads", "worker killed by the user") does not
+# match either. Applied to the lowered stderr.
 _SHELL_KILLED_LINE = re.compile(
     r"^\s*killed(?::\s*9)?\s*$"
     r"|^.*\bline \d+:\s+\d+\s+killed\b"
-    r"|^\s+\d+\s+killed\s+\|"
-    r"|^(?:\S*/)?zsh:\s+killed\b"
-    r"|^\S+:\d+:\s+\d+\s+killed\b",
+    r"|^\s+\d+\s+killed[ \t]{2,}\|[ \t]+\S"
+    r"|^(?:\S*/)?zsh:[ \t]+killed[ \t]{2,}\S"
+    r"|^\S+:\d+:[ \t]+\d+[ \t]+killed[ \t]{2,}\S",
     re.MULTILINE,
 )
 OOM_EXIT_CODES = frozenset({137, -9})

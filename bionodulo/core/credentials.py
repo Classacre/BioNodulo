@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping
 
@@ -128,14 +130,27 @@ _SECRET_SHAPE_RE = re.compile(
 # value that is not a path (an ODBC connection string's "Uid=sa;Pwd=x;", R's
 # PWD = "x"). A name may end in "password" or "passwd" without a separator
 # (PGPASSWORD=x, DBPASSWD=x, userPassword: x); "pwd" may not, so OLDPWD=/home
-# stays.
+# stays. "pass" is read the same way as "pwd": a flag (--pass, openssl's
+# -pass, --ftp-pass) or the end of a longer name after a separator (DB_PASS,
+# ASPERA_SCP_PASS), and SSHPASS; so "bypass", "--pass-through", "PASS" in a
+# VCF and "tests pass: 12" stay. "bearer" names a secret as a flag only
+# (curl's --oauth2-bearer). An option written in camelCase names a secret
+# when it ends in Token, Secret or Passphrase, or in Key after api, access,
+# secret, private or account (--accessToken, --clientSecret, --accountKey);
+# --sortKey stays, as --sort-key does.
 #
 # A quoted value is read to its closing quote: a double-quoted one past an
 # escaped quote ("it\"s"), a single-quoted one to the end of its shell word
 # (_SINGLE_QUOTED), and so is a bare value that stands inside a quoted word
-# ('--password=it'"'"'s').
+# ('--password=it'"'"'s'). A bare value ends at a comma that begins the next
+# pair of a list ("user=alice,password=x,host=db": host stays).
 _SECRET_KEYWORD = (
-    r"(?:[A-Za-z0-9]*(?:password|passwd)|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
+    r"(?:[A-Za-z0-9]*(?:password|passwd)|passphrase|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key"
+    r"|private[_-]?key|account[_-]?key)"
+)
+_CAMEL_CASE_SECRET = (
+    r"[A-Za-z0-9]+(?-i:Token|Secret|Passphrase)"
+    r"|[A-Za-z0-9]*(?-i:[Aa]pi|[Aa]ccess|[Ss]ecret|[Pp]rivate|[Aa]ccount)(?-i:Key)"
 )
 # The inside of a double-quoted span, where a backslash escapes the next
 # character; a single-quoted span has no escapes.
@@ -150,11 +165,14 @@ _QUOTE_BREAK = rf"""'(?:\\.|"{_DOUBLE_QUOTED}*")+'"""
 _SINGLE_QUOTED = rf"(?:[^'\n]|{_QUOTE_BREAK})"
 # The two ways a secret is named: as an option, and as the name in front of
 # "=" or ":". redact_argument_list reads single arguments with the same names.
-_OPTION_NAME = rf"--?(?:[A-Za-z0-9]+[._-])*(?:{_SECRET_KEYWORD}|pwd)"
+_OPTION_NAME = rf"--?(?:[A-Za-z0-9]+[._-])*(?:{_SECRET_KEYWORD}|pwd|pass|bearer|{_CAMEL_CASE_SECRET})"
 _ASSIGNED_NAME = (
-    rf"""(?:(?:(?:[A-Za-z0-9]+[._-])*{_SECRET_KEYWORD}|(?:[A-Za-z0-9]+[._-])+pwd)["']?[ \t]*[=:][ \t]*"""
+    rf"""(?:(?:(?:[A-Za-z0-9]+[._-])*{_SECRET_KEYWORD}|(?:[A-Za-z0-9]+[._-])+(?:pwd|pass)|sshpass)"""
+    r"""["']?[ \t]*[=:][ \t]*"""
     r"""|pwd["']?[ \t]*=[ \t]*(?!["']?(?:[/~\\]|\.\.?[/\\]|[A-Za-z]:[/\\])))"""
 )
+# The name of a pair in a list of NAME=value pairs.
+_PAIR_NAME = r"[A-Za-z_][A-Za-z0-9_.-]*"
 _KEYWORD_VALUE_RE = re.compile(
     rf"""
     (?<![A-Za-z0-9_./\\-])
@@ -165,7 +183,7 @@ _KEYWORD_VALUE_RE = re.compile(
     (
         "(?={_DOUBLE_QUOTED}*[A-Za-z0-9]){_DOUBLE_QUOTED}+
       | '(?:(?=[^'\n]*[A-Za-z0-9])|(?=[^'\n]*{_QUOTE_BREAK})){_SINGLE_QUOTED}+
-      | (?=[^\s;&'"]*[A-Za-z0-9])[^\s;&'"]+(?:{_QUOTE_BREAK}{_SINGLE_QUOTED}*)?
+      | (?=[^\s;&'"]*[A-Za-z0-9])(?:[^\s;&'",]|,(?!{_PAIR_NAME}=))+(?:{_QUOTE_BREAK}{_SINGLE_QUOTED}*)?
     )
     """,
     re.IGNORECASE | re.VERBOSE,
@@ -194,6 +212,11 @@ _NO_VALUE_RE = re.compile(r"""["']?(?:yes|no|true|false|none|null)[.,:!?)\]]*"""
 # The payload of HTTP basic authentication is the user name and password,
 # base64 encoded: short, so no other rule recognises it.
 _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+""", re.IGNORECASE)
+# HTTP reads the scheme name in any case: "authorization: bearer x" and
+# "Authorization: BEARER x" carry a token as "Authorization: Bearer x" does,
+# whatever its length. Without the header name only "Bearer" (as written by
+# HTTP clients) is read as one, so "invalid bearer credentials" stays.
+_BEARER_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?)bearer\s+[A-Za-z0-9._~+/=-]+""", re.IGNORECASE)
 # A password handed to a command on its own flag, which no keyword names:
 # "curl -u user:password" (also --user, --user=, the proxy's -U and
 # --proxy-user, short flags run together such as -su, and a quoted value) and
@@ -208,10 +231,29 @@ _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0
 # does not end the command. A quoted span ends on its own line, so a lone
 # apostrophe in an error message ("can't") does not join the lines after it.
 #
+# A quoted word that holds "curl" may be a whole script, given to a shell
+# (bash -c '...', ssh host "...", and the engine's own wrapping of a shell
+# command for an environment): inside it "&&", ";" and "|" end commands of
+# the script, which the quotes hide from the reading above. Such a word is
+# read again as the script it quotes (_script_view), nested up to
+# _SCRIPT_DEPTH times, so "curl x && pip install -U git+https://h/p" quoted
+# as one word ends curl's command at "&&" as it does unquoted.
+#
 # Masking stays linear in the length of the text: no part of it is read again
 # from each "curl" or "sshpass" in front of it.
 _CURL_WORD_RE = re.compile(r"\bcurl\b")
 _COMMAND_TOKEN_RE = re.compile(rf"""\\(?:\r?\n|.)|'[^'\n]*'|"{_DOUBLE_QUOTED}*"|(?P<end>[\n|;&])""")
+_SCRIPT_DEPTH = 3
+_SEPARATOR_RE = re.compile(r"[\n|;&]")
+# The rest of a shell word after one of its quoted parts.
+_WORD_TAIL_RE = re.compile(rf"""(?:[^\s"'\\]|\\(?:\r?\n|.)|'[^'\n]*'|"{_DOUBLE_QUOTED}*")*""")
+_BLANKS = " \t\n\r\f\v"
+# The quoting of a shell word: its single- and double-quoted parts and the
+# characters a backslash escapes; inside double quotes a backslash escapes
+# only these five.
+_WORD_QUOTING_RE = re.compile(rf"""'([^'\n]*)'|"({_DOUBLE_QUOTED}*)"|\\(\r?\n|.)""")
+_DOUBLE_QUOTED_ESCAPE_RE = re.compile(r"""\\([$`"\\\n])""")
+_NUL_ESCAPE = "\0\\1"
 # Blanks between words, a backslash line continuation included.
 _GAP = r"(?:[ \t]|\\\r?\n)"
 # An unquoted shell word, which may hold quoted parts (alice:"pass word").
@@ -290,13 +332,177 @@ def _mask_signed_url(match: re.Match[str]) -> str:
 
 
 def _mask_secret_words(text: str) -> str:
-    """Mask known token shapes, basic authentication, command passwords and values after a secret keyword."""
+    """Mask printed argument lists, known token shapes, authorization headers, command passwords and values after a secret keyword."""
+    text = _mask_printed_argument_lists(text)
     text = _SECRET_SHAPE_RE.sub(REDACTED, text)
     text = _BASIC_AUTH_RE.sub(rf"\g<1>{REDACTED}", text)
+    text = _BEARER_AUTH_RE.sub(rf"\g<1>{REDACTED}", text)
     text = _mask_curl_passwords(text)
     text = _SSHPASS_RE.sub(_mask_sshpass_password, text)
     text = _QUOTED_OPTION_RE.sub(_mask_quoted_option, text)
     return _KEYWORD_VALUE_RE.sub(_mask_keyword_value, text)
+
+
+@dataclass
+class _Script:
+    """A quoted word read as the script it quotes: where it is, and where its commands end."""
+
+    start: int
+    end: int
+    ends: list[int]
+
+
+def _read_commands(text: str, offset: int, curls: list[int], depth: int, scripts: list[list[_Script]]) -> list[int]:
+    """Where the commands of *text* end, as positions in the whole text (*text* starts at *offset*).
+
+    Each quoted word of *text* that holds a curl is read as a script and
+    added to ``scripts[depth]``, its own scripts to the next level.
+    """
+    ends: list[int] = []
+    quoted_starts: list[int] = []
+    quoted_ends: list[int] = []
+    for token in _COMMAND_TOKEN_RE.finditer(text):
+        if token.lastgroup == "end":
+            ends.append(offset + token.start())
+        elif text[token.start()] != "\\":
+            quoted_starts.append(token.start())
+            quoted_ends.append(token.end())
+    if depth == _SCRIPT_DEPTH or not quoted_starts:
+        return ends
+    read_up_to = 0
+    for curl in curls[bisect_left(curls, offset) : bisect_left(curls, offset + len(text))]:
+        local = curl - offset
+        quoted = bisect_right(quoted_starts, local) - 1
+        if local < read_up_to or quoted < 0 or local >= quoted_ends[quoted]:
+            continue
+        word_start = _word_start(text, quoted_starts, quoted_ends, quoted, read_up_to)
+        match = _WORD_TAIL_RE.match(text, quoted_ends[quoted])
+        word_end = match.end() if match else quoted_ends[quoted]
+        read_up_to = word_end
+        # Without a separator in it no command of the script ends inside it.
+        if _SEPARATOR_RE.search(text, word_start, word_end):
+            view = _script_view(text[word_start:word_end])
+            inner = _read_commands(view, offset + word_start, curls, depth + 1, scripts)
+            scripts[depth].append(_Script(offset + word_start, offset + word_end, inner))
+    return ends
+
+
+def _word_start(text: str, quoted_starts: list[int], quoted_ends: list[int], quoted: int, bound: int) -> int:
+    """Where the shell word that holds quoted part *quoted* begins, not before *bound*.
+
+    A blank ends the word unless it stands inside a quoted part; each gap
+    between two quoted parts is searched once.
+    """
+    while True:
+        previous = quoted - 1
+        gap_start = quoted_ends[previous] if previous >= 0 and quoted_ends[previous] > bound else bound
+        blank = max(text.rfind(character, gap_start, quoted_starts[quoted]) for character in _BLANKS)
+        if blank >= 0:
+            return blank + 1
+        if gap_start == bound:
+            return bound
+        quoted = previous
+
+
+def _script_view(word: str) -> str:
+    """The script a shell word quotes, its own quoting characters replaced by NUL.
+
+    The view is as long as the word, so a position in it is a position in
+    the word. What the word's quotes held is kept: the script's own quotes
+    (an apostrophe written '"'"'), separators and escapes.
+    """
+
+    def unquote(part: re.Match[str]) -> str:
+        single, double, escaped = part.groups()
+        if single is not None:
+            return f"\0{single}\0"
+        if double is not None:
+            return f"\0{_DOUBLE_QUOTED_ESCAPE_RE.sub(_NUL_ESCAPE, double)}\0"
+        return f"\0{escaped}"
+
+    return _WORD_QUOTING_RE.sub(unquote, word)
+
+
+def _command_start(position: int, ends: list[int], scripts: list[list[_Script]]) -> int:
+    """Where the innermost command that holds *position* starts."""
+    separators_before = bisect_left(ends, position)
+    start = ends[separators_before - 1] + 1 if separators_before else 0
+    for level in scripts:
+        index = bisect_right(level, position, key=lambda script: script.start) - 1
+        if index < 0 or position >= level[index].end:
+            break
+        script = level[index]
+        separators_before = bisect_left(script.ends, position)
+        if separators_before:
+            start = max(start, script.ends[separators_before - 1] + 1)
+    return start
+
+
+# An argument list as Python prints it, which an error text may quote:
+# "Command '['curl', '-u', 'alice:x', URL]' returned non-zero exit status 22."
+# (CalledProcessError, TimeoutExpired, f"{argv}"); also a tuple, bytes and
+# Path items, and the same list written as JSON. Printed, an argument and its
+# option no longer stand side by side ("'--password', 'x'") and the quotes
+# Python adds pair up wrongly for a shell's reading, so the text rules cannot
+# read them: the arguments are masked as an argument list first, each with
+# the text rules on its own text (a script after "sh -c" included). Each
+# bracket is read once: what follows a bracket that does not open a whole
+# printed list is not read again from a bracket inside it.
+_PRINTED_STRING = r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*\""""
+_PRINTED_ITEM = rf"""(?:[A-Za-z]*Path\((?:{_PRINTED_STRING})\)|b?(?:{_PRINTED_STRING}))"""
+_PRINTED_LIST_START_RE = re.compile(r"""[\[(][ \t]*(?:[A-Za-z]*Path\(|b)?['"]""")
+_PRINTED_ITEMS_RE = re.compile(rf"""[\[(][ \t]*{_PRINTED_ITEM}(?:[ \t]*,[ \t]*{_PRINTED_ITEM})*+""")
+_PRINTED_LIST_END_RE = re.compile(r"""[ \t]*,?[ \t]*([\])])""")
+_PRINTED_ITEM_RE = re.compile(_PRINTED_STRING)
+_PRINTED_ESCAPE_RE = re.compile(r"""\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)""")
+_PRINTED_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "v": "\v", "a": "\a"}
+_CLOSING_BRACKET = {"[": "]", "(": ")"}
+
+
+def _mask_printed_argument_lists(text: str) -> str:
+    """Mask the arguments of every argument list printed in *text*, each by the rules of an argument list."""
+    pieces: list[str] = []
+    copied = position = 0
+    while opening := _PRINTED_LIST_START_RE.search(text, position):
+        items = _PRINTED_ITEMS_RE.match(text, opening.start())
+        if items is None:
+            position = opening.start() + 1
+            continue
+        closing = _PRINTED_LIST_END_RE.match(text, items.end())
+        position = items.end()
+        if closing is None or closing.group(1) != _CLOSING_BRACKET[text[opening.start()]]:
+            continue
+        literals = list(_PRINTED_ITEM_RE.finditer(text, opening.start() + 1, items.end()))
+        values = [_printed_value(literal.group()) for literal in literals]
+        # Python prints a string in double quotes only when it holds an
+        # apostrophe; a list of double-quoted strings alone is JSON's.
+        printed_by_python = any(literal.group()[0] == "'" for literal in literals)
+        for literal, value, shown in zip(literals, values, redact_argument_list(values)):
+            if shown != value:
+                printed = repr(shown) if printed_by_python else json.dumps(shown, ensure_ascii=False)
+                pieces += (text[copied : literal.start()], printed)
+                copied = literal.end()
+        position = closing.end()
+    if not pieces:
+        return text
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
+def _printed_value(literal: str) -> str:
+    """The text of a string literal as Python's repr or JSON prints it."""
+    body = literal[1:-1]
+    return _PRINTED_ESCAPE_RE.sub(_printed_character, body) if "\\" in body else body
+
+
+def _printed_character(escape: re.Match[str]) -> str:
+    code = escape.group(1)
+    if len(code) > 1:
+        number = int(code[1:], 16)
+        return chr(number) if number <= 0x10FFFF else escape.group()
+    if code in _PRINTED_ESCAPES:
+        return _PRINTED_ESCAPES[code]
+    return code if code in "\\'\"/" else escape.group()
 
 
 def _mask_curl_passwords(text: str) -> str:
@@ -304,14 +510,14 @@ def _mask_curl_passwords(text: str) -> str:
     curls = [match.start() for match in _CURL_WORD_RE.finditer(text)]
     if not curls:
         return text
-    ends = [match.start() for match in _COMMAND_TOKEN_RE.finditer(text) if match.lastgroup == "end"]
+    scripts: list[list[_Script]] = [[] for _ in range(_SCRIPT_DEPTH)]
+    ends = _read_commands(text, 0, curls, 0, scripts)
     pieces: list[str] = []
     copied = position = 0
     while flag := _CURL_USER_RE.search(text, position):
         # The command holding the flag starts after the last separator in
-        # front of the blank before the flag.
-        separators_before = bisect_left(ends, flag.start())
-        command_start = ends[separators_before - 1] + 1 if separators_before else 0
+        # front of the blank before the flag, in the script that holds it.
+        command_start = _command_start(flag.start(), ends, scripts)
         first_curl = bisect_left(curls, command_start)
         if first_curl < len(curls) and curls[first_curl] < flag.start():
             start, end = _password_span(flag)
@@ -395,14 +601,17 @@ def redact_secret_text(text: str) -> str:
 
     :func:`redact_tree` only knows a secret by the name of its key. Text that
     is stored or shown without one (an error message quoting a command line, a
-    node output on a port called ``text``) is masked here instead: known token
-    shapes, the payload of basic authentication, a value written after a
-    secret keyword (``--password hunter2``, ``DB_PASSWORD=tiger123``), the
-    password of ``curl -u user:password`` and ``sshpass -p password``, the
-    user info and the query string of a URL (where a signed URL keeps its
-    signature), and long random-looking runs such as hex digests and base64
-    keys. File paths, sample names, sequences and UUIDs are left alone; a
-    random-looking part of a path is masked on its own.
+    node output on a port called ``text``) is masked here instead: an
+    argument list printed in it (``['curl', '-u', 'alice:x']``) with the
+    rules of an argument list, known token shapes, the payload of basic
+    authentication and the token of a bearer authorization header, a value
+    written after a secret keyword (``--password hunter2``,
+    ``DB_PASSWORD=tiger123``), the password of ``curl -u user:password`` and
+    ``sshpass -p password``, the user info and the query string of a URL
+    (where a signed URL keeps its signature), and long random-looking runs
+    such as hex digests and base64 keys. File paths, sample names, sequences
+    and UUIDs are left alone; a random-looking part of a path is masked on
+    its own.
     """
     text = _mask_secret_words(text)
     text = _URL_RE.sub(_mask_url, text)
@@ -414,12 +623,13 @@ def redact_error_text(text: str) -> str:
 
     A failure reason often quotes the command or the request that failed, so
     it gets the rules of :func:`redact_secret_text` that recognise a secret
-    for certain: token shapes, basic authentication, a value after a secret
-    keyword, the password given to curl or sshpass on its own flag, the user
-    info of a URL and the query of a URL that a parameter signs or
-    authorises. It does not get the guesses: a checksum in "expected
-    <md5>, got <md5>", a plain query string, a hashed directory in a path or
-    an image digest is what the user needs to act on the failure.
+    for certain: a printed argument list, token shapes, basic and bearer
+    authorization, a value after a secret keyword, the password given to curl
+    or sshpass on its own flag, the user info of a URL and the query of a URL
+    that a parameter signs or authorises. It does not get the guesses: a
+    checksum in "expected <md5>, got <md5>", a plain query string, a hashed
+    directory in a path or an image digest is what the user needs to act on
+    the failure.
     """
     return _URL_RE.sub(_mask_signed_url, _mask_secret_words(text))
 
@@ -437,21 +647,284 @@ _SECRET_OPTION_RE = re.compile(_OPTION_NAME, re.IGNORECASE)
 _SECRET_ASSIGNMENT_RE = re.compile(
     rf"((?:--?[A-Za-z][A-Za-z0-9_.-]*=)?(?:{_OPTION_NAME}=|{_ASSIGNED_NAME}))(.+)", re.IGNORECASE | re.DOTALL
 )
+# An authorization header given as one argument carries its credentials to
+# the end of the argument, whatever the scheme (curl -H "Authorization: ...").
+# The scheme stays, except Bearer, which is masked with its token as the text
+# rule masks it.
+_AUTHORIZATION_ARGUMENT_RE = re.compile(
+    r"((?:--?[A-Za-z][A-Za-z0-9_.-]*=)?(?:Proxy-)?Authorization[ \t]*:[ \t]*(?:(?!bearer\b)[A-Za-z][A-Za-z0-9._-]*[ \t]+)?)"
+    r"(\S.*)",
+    re.IGNORECASE | re.DOTALL,
+)
 # The separators of a list of NAME=value pairs given as one argument, each in
-# a group so that splitting keeps them.
-_PAIR_SEPARATORS = (re.compile("(&)"), re.compile("(;)"), re.compile(r"(\s+)"))
+# a group so that splitting keeps them (mount -o user=a,password=x,uid=1000).
+_PAIR_SEPARATORS = (re.compile("(&)"), re.compile("(;)"), re.compile(r"(\s+)"), re.compile("(,)"))
 # What stands after a secret option is its value unless it reads as the next
 # option ("--no-password --verbose", "--use-token -v").
 _OPTION_SHAPED_RE = re.compile(r"--[A-Za-z][A-Za-z0-9_.-]*(?:=.*)?|-[A-Za-z]", re.DOTALL)
-# Programs that the password reaches on a flag no keyword names, the program
-# matched by its base name (also behind a path and env NAME=value): the
-# MySQL and MariaDB clients take it attached to -p (a bare -p prompts for it,
-# -P is the port); docker login, podman login and az login take it after -p.
-_MYSQL_PROGRAM_RE = re.compile(
-    r"(?:\A|[/\\])(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)(?:\.exe)?\Z", re.IGNORECASE
-)
-_LOGIN_PROGRAM_RE = re.compile(r"(?:\A|[/\\])(?:docker|podman|az)(?:\.exe|\.cmd)?\Z", re.IGNORECASE)
+# Programs that take a password on a flag no keyword names. Such a rule
+# applies only to the arguments of its program, the program being the
+# command (_CommandReader): "find /data/mysql -print" and "docker run img
+# tool login -p 4" keep their -p. The MySQL and MariaDB clients take the
+# password attached to -p (a bare -p prompts for it, -P is the port); the
+# login commands of container and cloud tools take it after -p or attached;
+# unzip and zip after -P; 7-Zip attached to -p; openssl after -k (-K is a raw
+# key) and as pass:<password> after -passin or -passout; lftp after the comma
+# of -u user,password; synapse after -p; redis-cli after -a.
+_MYSQL_CLIENTS = frozenset({
+    "mysql", "mysqldump", "mysqladmin", "mysqlimport", "mysqlcheck", "mysqlshow", "mysqlslap", "mysqlpump",
+    "mysqlbinlog", "mariadb", "mariadb-dump", "mariadb-admin", "mariadb-import", "mariadb-check", "mariadb-show",
+    "mariadb-slap", "mariadb-binlog",
+})
+_LOGIN_PROGRAMS = frozenset({
+    "docker", "podman", "nerdctl", "buildah", "skopeo", "oras", "helm", "crane", "az", "apptainer", "singularity",
+})
+_SEVEN_ZIP = frozenset({"7z", "7za", "7zr", "7zz"})
 _ATTACHED_P_RE = re.compile(r"-p(?=.)", re.DOTALL)
+# NAME=value in front of a command, as a shell or env reads it.
+_ENVIRONMENT_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _options(names: str) -> frozenset[str]:
+    return frozenset(names.split())
+
+
+@dataclass(frozen=True)
+class _Launcher:
+    """A program that runs a command written after its own arguments.
+
+    ``values``: its options that take the next argument as their value;
+    ``long_values``: every other long option does too, except ``flags``;
+    ``words``: the words (an image, a container, a host, a time limit) that
+    stand between its options and the command; ``assignments``: NAME=value
+    may stand before the command; ``command_options``: an option followed by
+    the command; ``after_double_dash``: the command is only what follows
+    "--"; ``subcommands``: the program runs a command only through these.
+    """
+
+    values: frozenset[str] = frozenset()
+    long_values: bool = False
+    flags: frozenset[str] = frozenset()
+    words: int = 0
+    assignments: bool = False
+    command_options: frozenset[str] = frozenset()
+    after_double_dash: bool = False
+    subcommands: Mapping[str, _Launcher] = field(default_factory=dict)
+
+    def takes_value(self, option: str) -> bool:
+        if option.startswith("--"):
+            return "=" not in option and (option in self.values or (self.long_values and option not in self.flags))
+        # Short options run together (-it, -euo); a value-taking one takes
+        # the rest of the argument, or the next argument when it is last.
+        for position in range(1, len(option)):
+            if f"-{option[position]}" in self.values:
+                return position == len(option) - 1
+        return False
+
+
+_CONTAINER_FLAGS = _options(
+    "--rm --init --privileged --read-only --interactive --tty --detach --publish-all --no-healthcheck"
+    " --oom-kill-disable --disable-content-trust --quiet --help --sig-proxy --replace --rmi --no-hosts"
+    " --read-only-tmpfs --use-api-socket --latest --no-deps --service-ports --use-aliases --build"
+    " --remove-orphans --quiet-pull --no-TTY --dry-run --env-host --passwd --rootfs --tls-verify --http-proxy"
+    " --unsetenv-all --no-hostname"
+)
+_CONTAINER_RUN = _Launcher(_options("-a -c -e -h -l -m -p -u -v -w"), True, _CONTAINER_FLAGS, words=1)
+_CONTAINER_EXEC = _Launcher(_options("-e -u -w"), True, _CONTAINER_FLAGS, words=1)
+_CONTAINER_TOOL = {
+    "run": _CONTAINER_RUN,
+    "exec": _CONTAINER_EXEC,
+    "container": _Launcher(subcommands={"run": _CONTAINER_RUN, "exec": _CONTAINER_EXEC}),
+    "compose": _Launcher(
+        _options("-f -p --file --project-name --env-file --profile --project-directory --ansi --progress --parallel"),
+        subcommands={"run": _CONTAINER_RUN, "exec": _CONTAINER_EXEC},
+    ),
+}
+_CONTAINER_GLOBAL_VALUES = _options(
+    "-c -H -l --config --context --host --log-level --tlscacert --tlscert --tlskey --connection --url --identity"
+    " --root --runroot --storage-driver --storage-opt --cgroup-manager --runtime --tmpdir --namespace -n --address -a"
+)
+_IMAGE_EXEC = _Launcher(
+    _options(
+        "-B -H -W -o -S --bind --home --workdir --overlay --scratch --env --env-file --pwd --mount --security --app"
+        " --network --network-args --dns --hostname --fusemount --drop-caps --add-caps --apply-cgroups --memory --cpus"
+    ),
+    words=1,
+)
+_ENVIRONMENT_RUN = _Launcher(
+    _options(
+        "-n -p -a -e -w --name --prefix --cwd --attach --env --label --environment --manifest-path --color"
+        " --executable --auth-file --concurrent-solves --concurrent-downloads --workspace"
+    )
+)
+_KUBERNETES = _Launcher(
+    _options("-n -s --namespace --context --kubeconfig --server --cluster --user --token --as --as-group"),
+    subcommands={"exec": _Launcher(after_double_dash=True)},
+)
+_LAUNCHERS: dict[str, _Launcher] = {
+    "env": _Launcher(_options("-u -C -S --unset --chdir --split-string"), assignments=True),
+    "sudo": _Launcher(
+        _options(
+            "-u -g -h -p -C -D -R -T -U -r -t --user --group --host --prompt --close-from --chdir --chroot"
+            " --command-timeout --other-user --role --type"
+        ),
+        assignments=True,
+    ),
+    "doas": _Launcher(_options("-u -C")),
+    "time": _Launcher(_options("-f -o --format --output")),
+    "nice": _Launcher(_options("-n --adjustment")),
+    "nohup": _Launcher(),
+    "setsid": _Launcher(),
+    "timeout": _Launcher(_options("-s -k --signal --kill-after"), words=1),
+    "stdbuf": _Launcher(_options("-i -o -e --input --output --error")),
+    "xargs": _Launcher(
+        _options(
+            "-a -d -E -I -L -n -P -s --arg-file --delimiter --eof --replace --max-lines --max-args --max-procs"
+            " --max-chars --process-slot-var"
+        )
+    ),
+    "ssh": _Launcher(_options("-B -b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w"), words=1),
+    "sshpass": _Launcher(_options("-p -f -d -P")),
+    "wsl": _Launcher(
+        _options("-d -u --distribution --user --cd --shell-type --distribution-id"),
+        command_options=_options("-e --exec"),
+    ),
+    "docker": _Launcher(_CONTAINER_GLOBAL_VALUES, subcommands=_CONTAINER_TOOL),
+    "podman": _Launcher(_CONTAINER_GLOBAL_VALUES, subcommands=_CONTAINER_TOOL),
+    "nerdctl": _Launcher(_CONTAINER_GLOBAL_VALUES, subcommands=_CONTAINER_TOOL),
+    "kubectl": _KUBERNETES,
+    "oc": _KUBERNETES,
+    "apptainer": _Launcher(subcommands={"exec": _IMAGE_EXEC, "run": _IMAGE_EXEC}),
+    "singularity": _Launcher(subcommands={"exec": _IMAGE_EXEC, "run": _IMAGE_EXEC}),
+    "conda": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
+    "mamba": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
+    "micromamba": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
+    "pixi": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
+}
+
+
+def _program_name(argument: str) -> str:
+    """A program's base name in lower case, without .exe, .cmd or .bat."""
+    name = argument[max(argument.rfind("/"), argument.rfind("\\")) + 1 :].lower()
+    stem, dot, suffix = name.rpartition(".")
+    return stem if dot and suffix in ("exe", "cmd", "bat") else name
+
+
+class _CommandReader:
+    """Follows an argument list to tell which program each argument is given to.
+
+    The program is the first word that is not NAME=value. Behind a launcher
+    (env, sudo, time, nice, timeout, xargs, ssh HOST, sshpass, docker or
+    podman run IMAGE and exec CONTAINER, kubectl exec ... --, wsl, apptainer
+    or singularity exec or run IMAGE, conda, mamba, micromamba or pixi run) it is the command the launcher
+    runs; a container started with --entrypoint runs that program with the
+    words after its image. An argument that only contains a program's name
+    (a path such as /data/mysql, a word after another program) is not that
+    program.
+    """
+
+    def __init__(self) -> None:
+        self.program = ""
+        # Whether the program's own arguments named its login command.
+        self.login = False
+        self._launcher: _Launcher | None = None
+        self._command_next = True
+        self._value_next = False
+        self._option = ""
+        self._entrypoint = ""
+        self._words = 0
+        self._options_ended = False
+
+    def read(self, argument: str) -> bool:
+        """Take the next argument; whether it is one of the program's own arguments."""
+        if self._command_next:
+            if not _ENVIRONMENT_ASSIGNMENT_RE.match(argument):
+                self._start(argument)
+            return False
+        launcher = self._launcher
+        if launcher is None:
+            if argument == "login" and self.program in _LOGIN_PROGRAMS:
+                self.login = True
+            return True
+        if self._value_next:
+            self._value_next = False
+            if self._option == "--entrypoint":
+                self._entrypoint = argument
+        elif argument == "--" and not self._options_ended:
+            self._options_ended = True
+            self._command_next = launcher.after_double_dash or (not self._words and not launcher.subcommands)
+        elif argument.startswith("-") and len(argument) > 1 and not self._options_ended:
+            self._command_next = argument in launcher.command_options
+            self._value_next = not self._command_next and launcher.takes_value(argument)
+            self._option = argument
+            if argument.startswith("--entrypoint="):
+                self._entrypoint = argument.partition("=")[2]
+        elif launcher.after_double_dash:
+            pass
+        elif launcher.subcommands:
+            subcommand = launcher.subcommands.get(argument)
+            if subcommand is None:
+                # The program runs no command: this is its own argument.
+                self._launcher = None
+                return self.read(argument)
+            self._launcher, self._words, self._options_ended = subcommand, subcommand.words, False
+        elif self._words:
+            # What follows the image, the container or the host is the
+            # command, or the arguments of the container's entrypoint.
+            self._words -= 1
+            if not self._words and self._entrypoint:
+                self._start(self._entrypoint)
+            else:
+                self._command_next = not self._words
+        elif not (launcher.assignments and _ENVIRONMENT_ASSIGNMENT_RE.match(argument)):
+            self._start(argument)
+        return False
+
+    def _start(self, argument: str) -> None:
+        self.program = _program_name(argument)
+        self.login = False
+        self._launcher = _LAUNCHERS.get(self.program)
+        self._command_next = self._value_next = self._options_ended = False
+        self._option = self._entrypoint = ""
+        self._words = self._launcher.words if self._launcher else 0
+
+
+def _mask_program_option(program: str, login: bool, argument: str) -> tuple[str | None, str]:
+    """An argument of *program* masked by a rule of that program, and what the next argument is.
+
+    ``None`` when no rule of the program reads the argument.
+    """
+    if program in _MYSQL_CLIENTS:
+        return (f"-p{REDACTED}", "") if _ATTACHED_P_RE.match(argument) else (None, "")
+    if login or program == "synapse":
+        if argument == "-p":
+            return argument, "password"
+        return (f"-p{REDACTED}", "") if _ATTACHED_P_RE.match(argument) else (None, "")
+    if program in ("unzip", "zip"):
+        if argument == "-P":
+            return argument, "password"
+        return (f"-P{REDACTED}", "") if argument.startswith("-P") else (None, "")
+    if program in _SEVEN_ZIP:
+        return (f"{argument[:2]}{REDACTED}", "") if len(argument) > 2 and argument[:2] in ("-p", "-P") else (None, "")
+    if program == "openssl":
+        if argument in ("-k", "-K"):
+            return argument, "password"
+        return (argument, "pass phrase") if argument in ("-passin", "-passout") else (None, "")
+    if program == "lftp":
+        if argument == "-u":
+            return argument, "lftp user"
+        return ("-u" + _mask_after(argument[2:], ","), "") if argument.startswith("-u") else (None, "")
+    if program == "redis-cli" and argument == "-a":
+        return argument, "password"
+    return None, ""
+
+
+def _mask_after(value: str, separator: str) -> str:
+    """Mask what follows the first *separator* of ``user<separator>password``."""
+    name, found, password = value.partition(separator)
+    return f"{name}{separator}{REDACTED}" if found and password else value
+
+
 # What stands after -c is a script, not one value, when a shell or Python
 # runs it (bash -c, sh -lc, python -c): one that begins "PGPASSWORD=x psql
 # ..." keeps the rest of its text. That holds while every argument since the
@@ -481,9 +954,12 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
     (``--password``, ``--db-password``, ``--token``, ``--api-key``) and what
     follows its ``=``; the value of an argument that is ``NAME=value`` or
     ``Name: value`` with a secret's name (``PGPASSWORD=x``, ``X-Api-Key: x``);
-    the password attached to ``-p`` of the MySQL and MariaDB clients
-    (``mysql -px``) and the argument after ``-p`` of ``docker login``,
-    ``podman login`` and ``az login``; and the user info of a URL argument.
+    the password a program takes on a flag no keyword names (``mysql -px``,
+    ``docker login -p x``, ``unzip -P x``, ``7z x -px``, ``openssl -k x``
+    and ``-passin pass:x``, ``lftp -u user,x``, ``synapse -p x``,
+    ``redis-cli -a x``), read only among the arguments of that program, the
+    command itself or the command a launcher runs (``sudo``, ``env``,
+    ``docker run IMAGE``, ``ssh HOST``); and the user info of a URL argument.
     Everything :func:`redact_error_text` recognises inside one argument (an
     authorization header, a token, a signed URL) is masked as well. The
     argument after ``-c`` of a shell or Python (``bash -c``, ``python -c``)
@@ -493,14 +969,15 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
     here.
     """
     shown: list[str] = []
-    after_curl = after_mysql = after_login = False
-    login_program = False
+    reader = _CommandReader()
+    after_curl = False
     sshpass_options = False
     # "shell" or "python" while every argument since such a program has been one of its options.
     script_options = ""
     expected = ""
     for argument in map(str, arguments):
         value_of, expected = expected, ""
+        program_argument = reader.read(argument)
         curl_flags, after_curl = after_curl, after_curl or bool(_CURL_WORD_RE.search(argument))
         opens_script = bool(script_options) and not value_of and bool(_SCRIPT_OPTION_RE.fullmatch(argument))
         if script_program := _SCRIPT_PROGRAM_RE.search(argument):
@@ -518,6 +995,12 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
         if value_of == "secret" and _is_secret_value(argument):
             shown.append(REDACTED)
             continue
+        if value_of == "pass phrase" and argument.startswith("pass:"):
+            shown.append(f"pass:{REDACTED}")
+            continue
+        if value_of == "lftp user":
+            shown.append(_mask_after(argument, ","))
+            continue
         if sshpass_options and not value_of:
             # sshpass's own options; the first other word is the command it runs.
             if argument.startswith("-"):
@@ -527,18 +1010,12 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
             sshpass_options = False
         if _SSHPASS_PROGRAM_RE.search(argument):
             sshpass_options = True
-        after_mysql = after_mysql or bool(_MYSQL_PROGRAM_RE.search(argument))
-        if _LOGIN_PROGRAM_RE.search(argument):
-            login_program = True
-        elif login_program and argument == "login":
-            after_login = True
-        if not value_of and (after_mysql or after_login) and _ATTACHED_P_RE.match(argument):
-            shown.append(f"-p{REDACTED}")
-            continue
-        if not value_of and after_login and argument == "-p":
-            expected = "password"
-            shown.append(argument)
-            continue
+        if program_argument and not value_of:
+            masked_option, next_value = _mask_program_option(reader.program, reader.login, argument)
+            if masked_option is not None:
+                shown.append(masked_option)
+                expected = next_value
+                continue
         if curl_flags and (user_flag := _CURL_USER_ARGUMENT_RE.fullmatch(argument)):
             flag, user = user_flag.groups()
             expected = "" if user else "user"
@@ -613,8 +1090,8 @@ def _mask_secret_pairs(argument: str) -> str:
 
 
 def _mask_secret_pair(pair: str) -> str:
-    """Mask the value of ``NAME=value`` or ``Name: value`` when the name is a secret's."""
-    assignment = _SECRET_ASSIGNMENT_RE.fullmatch(pair)
+    """Mask the value of ``NAME=value`` or ``Name: value`` when the name is a secret's, and of an authorization header."""
+    assignment = _SECRET_ASSIGNMENT_RE.fullmatch(pair) or _AUTHORIZATION_ARGUMENT_RE.fullmatch(pair)
     if assignment and _is_secret_value(assignment.group(2), assignment.group(1)):
         return assignment.group(1) + REDACTED
     return pair
