@@ -1492,6 +1492,25 @@ def _declared_inputs(registry: Any, node_type: str) -> dict[str, Any]:
     return declared if isinstance(declared, dict) else {}
 
 
+def _node_values(node: dict[str, Any], name: str) -> list[Any]:
+    """Every value a node gives its input ``name``, from each place the executor reads one.
+
+    The executor starts from the node's ``inputs`` (a literal, or a dict
+    holding it under ``"value"``), then its ``widgets``, then its ``params``;
+    a value the editor does not show still runs.
+    """
+    values: list[Any] = []
+    for key in ("params", "widgets", "inputs"):
+        given = node.get(key)
+        if not isinstance(given, dict) or name not in given:
+            continue
+        value = given[name]
+        if key == "inputs" and isinstance(value, dict) and "value" in value:
+            value = value["value"]
+        values.append(value)
+    return values
+
+
 def _code_steps(
     workflow: dict[str, Any],
     registry: Any,
@@ -1503,8 +1522,9 @@ def _code_steps(
     """The steps of ``workflow`` that run a program the workflow supplies or start another workflow.
 
     A step counts when one of its program inputs (:func:`_program_inputs`)
-    holds anything but its node type's own default, or is fed by a link,
-    whose value is known only at run time. Steps inside a subgraph count under
+    holds anything but its node type's own default in its params, widgets or
+    inputs (:func:`_node_values`), or is fed by a link, whose value is known
+    only at run time. Steps inside a subgraph count under
     their path ('group_1/cmd_1'). A type the registry does not know is left to
     validation, which refuses to run it.
     """
@@ -1537,7 +1557,8 @@ def _code_steps(
             continue
         inputs = sorted(
             name for name, default in _program_inputs(_declared_inputs(registry, node_type)).items()
-            if (node_id, name) in linked or params.get(name) not in (None, "", default)
+            if (node_id, name) in linked
+            or any(value not in (None, "", default) for value in _node_values(node, name))
         )
         if inputs:
             found.append({"id": f"{path}{node_id}", "type": node_type, "inputs": inputs})

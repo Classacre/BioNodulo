@@ -371,8 +371,10 @@ code or a script, such as the Shell Command's `command`, Python code's
 `code`, an R script, the `script_path` of a wrapped tool; a program to start,
 named as an executable, a jar or an interpreter; or another workflow to run,
 such as a sub-workflow's path or a batch's template), and the workflow gives
-that input anything but the type's own default or feeds it through a link;
-steps inside subgraphs count too. The node types come from the registry,
+that input anything but the type's own default, in any place the executor
+reads it from (the node's `params`, `widgets` or `inputs`, also those the
+editor does not show), or feeds it through a link; steps inside subgraphs
+count too. The node types come from the registry,
 never from a list of names. Known limit: a tool node that runs its command
 through a shell leaves a parameter value that is exactly a shell operator
 (`;`, `&&`, `|`) unquoted, and this rule does not look for one.
