@@ -117,12 +117,20 @@ class AMASSummaryNode(CommandNode):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
+        staged_names: set[str] = set()
         for name, label in cls._labelled_inputs(inputs):
             if not _plain_file_name(label):
                 return (
                     f"Input '{name}': {label!r} is not a plain file name (no path separators, no leading dot, "
                     "no control characters); AMAS stages each input under its label"
                 )
+            staged = _safe_identifier(label)
+            if staged in staged_names:
+                return (
+                    f"Input '{name}': {label!r} is staged as {staged!r} like an earlier input; "
+                    "AMAS needs a distinct name per input"
+                )
+            staged_names.add(staged)
         return True
 
     @classmethod

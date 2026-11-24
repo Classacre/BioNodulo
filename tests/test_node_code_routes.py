@@ -440,6 +440,39 @@ def test_an_amas_label_that_is_a_plain_file_name_is_accepted(registry: NodeRegis
     assert _node(registry, "amas_summary").VALIDATE_INPUTS({**inputs, "input_labels": [label, "other.fas"]}) is True
 
 
+AMAS_MULTI_INPUT_TYPES = ["amas_summary", "amas_concat", "amas_remove", "amas_replicate"]
+# Two inputs that stage under one name: `ln -sf` would link the second one through the first.
+AMAS_COLLIDING_INPUTS = {
+    "the same label twice": {"input_files": ["/data/a.fas", "/data/b.fas"], "input_labels": ["a", "a"]},
+    "the same element identifier twice": {
+        "input_files": ["/data/a.fas", "/data/b.fas"], "element_identifiers": ["a", "a"]},
+    "the same file name in two folders": {"input_files": ["/x/gene.fas", "/y/gene.fas"]},
+    "labels that differ only before staging": {
+        "input_files": ["/data/a.fas", "/data/b.fas"], "input_labels": ["a b", "a_b"]},
+    "a folder named as an input, then a file under the same label": {
+        "input_files": ["..", "/data/argparse.py"], "input_labels": ["a", "a"]},
+}
+
+
+@pytest.mark.parametrize("case", list(AMAS_COLLIDING_INPUTS))
+@pytest.mark.parametrize("node_id", AMAS_MULTI_INPUT_TYPES)
+def test_two_amas_inputs_staged_under_one_name_are_refused(registry: NodeRegistry, node_id: str, case: str) -> None:
+    inputs, _, _ = HELPER_NODES[node_id]
+    colliding = {key: value for key, value in inputs.items() if key != "input_files"}
+
+    validation = _node(registry, node_id).VALIDATE_INPUTS({**colliding, **AMAS_COLLIDING_INPUTS[case]})
+
+    assert isinstance(validation, str) and "is staged as" in validation and "distinct name" in validation
+
+
+@pytest.mark.parametrize("node_id", AMAS_MULTI_INPUT_TYPES)
+def test_amas_inputs_with_distinct_staged_names_are_accepted(registry: NodeRegistry, node_id: str) -> None:
+    inputs, _, _ = HELPER_NODES[node_id]
+    distinct = {**inputs, "input_files": ["/x/gene.fas", "/y/other.fas"], "input_labels": ["a b", "a_c"]}
+
+    assert _node(registry, node_id).VALIDATE_INPUTS(distinct) is True
+
+
 def test_a_hidden_input_file_name_is_refused_under_the_input_that_gave_it(registry: NodeRegistry) -> None:
     inputs, _, _ = HELPER_NODES["amas_summary"]
 
