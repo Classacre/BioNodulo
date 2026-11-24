@@ -1,8 +1,10 @@
 // Choose a file (or a folder) for a parameter from the workspace: the same
 // listing the Workspace panel shows (GET /workspace/files?path=), a filter
 // box, folders opened by a click and a file chosen by a click, which hands
-// back its workspace-relative path. In the cloud editor, which has no local
-// workspace, it lists the uploaded files instead and hands back their key.
+// back its workspace-relative path. A large folder shows its first few
+// hundred entries and the filter finds the rest. In the cloud editor, which
+// has no local workspace, it lists the uploaded files instead and hands back
+// their key.
 import '../../styles/ux/node-body.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
@@ -26,6 +28,16 @@ interface Entry {
 function parentOf(path: string): string {
   const cut = path.lastIndexOf('/');
   return cut < 0 ? '' : path.slice(0, cut);
+}
+
+// A folder of per-sample files can hold thousands of entries: the list draws
+// this many, and the filter finds the rest.
+const PICKER_MAX_ROWS = 300;
+
+const collator = new Intl.Collator();
+/** Folders first, then by name; done once per listing, not on each keystroke. */
+function sortEntries(entries: Entry[]): Entry[] {
+  return entries.sort((a, b) => (a.type === b.type ? collator.compare(a.name, b.name) : a.type === 'directory' ? -1 : 1));
 }
 
 interface WorkspaceFilePickerProps {
@@ -67,7 +79,7 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
         shownFolder = workspaceRelativePath(data.path ?? path);
       }
       if (id !== request.current) return;
-      setEntries(next);
+      setEntries(sortEntries(next));
       setFolder(shownFolder);
     } catch (error) {
       if (id !== request.current) return;
@@ -89,13 +101,14 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
     filterRef.current?.focus();
   };
 
+  const listed = useMemo(() => entries
+    .filter(entry => showHidden || !entry.name.startsWith('.'))
+    .map(entry => ({ entry, name: entry.name.toLowerCase() })), [entries, showHidden]);
   const rows = useMemo(() => {
     const needle = filter.trim().toLowerCase();
-    return entries
-      .filter(entry => showHidden || !entry.name.startsWith('.'))
-      .filter(entry => !needle || entry.name.toLowerCase().includes(needle))
-      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1));
-  }, [entries, filter, showHidden]);
+    return needle ? listed.filter(item => item.name.includes(needle)) : listed;
+  }, [listed, filter]);
+  const drawn = rows.length > PICKER_MAX_ROWS ? rows.slice(0, PICKER_MAX_ROWS) : rows;
 
   const footer = (
     <>
@@ -144,24 +157,31 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
       ) : rows.length === 0 ? (
         <div className="file-picker-state">{filter ? t('canvas.file.noMatch') : t('canvas.file.empty')}</div>
       ) : (
-        <ul className="file-picker-list" aria-label={t('canvas.file.listLabel')}>
-          {rows.map(entry => {
-            const isFolder = entry.type === 'directory';
-            return (
-              <li key={entry.path}>
-                <button
-                  type="button"
-                  className="file-picker-row"
-                  disabled={directory && !isFolder}
-                  onClick={() => (isFolder ? open(entry.path) : onPick(entry.path))}
-                >
-                  <Icon name={isFolder ? 'folder' : 'file'} size={14} />
-                  <span className="file-picker-name">{entry.name}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <ul className="file-picker-list" aria-label={t('canvas.file.listLabel')}>
+            {drawn.map(({ entry }) => {
+              const isFolder = entry.type === 'directory';
+              return (
+                <li key={entry.path}>
+                  <button
+                    type="button"
+                    className="file-picker-row"
+                    disabled={directory && !isFolder}
+                    onClick={() => (isFolder ? open(entry.path) : onPick(entry.path))}
+                  >
+                    <Icon name={isFolder ? 'folder' : 'file'} size={14} />
+                    <span className="file-picker-name">{entry.name}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {drawn.length < rows.length && (
+            <div className="file-picker-state" role="status">
+              {t('canvas.file.firstShown', { shown: drawn.length, count: rows.length })}
+            </div>
+          )}
+        </>
       )}
     </Dialog>
   );

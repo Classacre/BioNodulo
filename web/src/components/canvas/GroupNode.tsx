@@ -7,8 +7,10 @@
 import '../../styles/ux/selection.css';
 import { memo, useContext } from 'react';
 import { NodeResizer, type NodeProps } from '@xyflow/react';
+import { frameTitleVars, parseColor } from '../../utils/typeColors';
 import { BioNodeActionsContext } from './bioNodeActions';
 import InlineTitle from './InlineTitle';
+import { GROUP_DEFAULT_COLOR } from './model/rfElements';
 
 interface GroupNodeData extends Record<string, unknown> {
   title: string;
@@ -18,11 +20,15 @@ interface GroupNodeData extends Record<string, unknown> {
 function GroupNodeComponent({ id, data, selected }: NodeProps) {
   const actions = useContext(BioNodeActionsContext);
   const { title, color } = data as GroupNodeData;
+  // A colour that cannot be read is drawn as the default one. The title is
+  // the frame's colour taken as far towards dark or light as it must go to be
+  // read on the frame's tint.
+  const shown = parseColor(color) ? color : GROUP_DEFAULT_COLOR;
 
   return (
     <div
       className={`bio-group-node ${selected ? 'selected' : ''}`}
-      style={{ ['--bio-group-color' as string]: color }}
+      style={{ ['--bio-group-color' as string]: shown, ...frameTitleVars(shown) }}
     >
       <NodeResizer
         isVisible={selected}

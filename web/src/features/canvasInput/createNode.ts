@@ -11,7 +11,7 @@ import { settleFrames } from '../../components/canvas/model/groups';
 import { getCanvasPlacementReader, newNodePosition } from '../../state/canvasViewport';
 import type { NodeMetadata, Workflow, WorkflowEdge, WorkflowNode } from '../../types';
 import { defaultsFor } from '../../utils';
-import { findFreePosition, newNodeSize } from './placement';
+import { findFreePosition, linkedInputs, newNodeSize } from './placement';
 
 export interface CreateNodeOptions {
   /** Top-left corner in flow coordinates; the centre of the visible canvas when left out. */
@@ -80,7 +80,8 @@ export function addNodesToActiveWorkflow(
   edges: readonly WorkflowEdge[] = [],
 ): boolean {
   const current = target.activeWorkflowRef.current;
-  const next = settleFrames([...current.nodes, ...nodes], new Set(nodes.map(node => node.id)), node => newNodeSize(node, node.node_info));
+  const next = settleFrames([...current.nodes, ...nodes], new Set(nodes.map(node => node.id)),
+    node => newNodeSize(node, node.node_info, linkedInputs(edges, node.id)));
   const added = target.commitHistoryPatch(edges.length
     ? { nodes: next, edges: [...current.edges, ...edges] }
     : { nodes: next });

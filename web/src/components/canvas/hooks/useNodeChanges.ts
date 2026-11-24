@@ -1,6 +1,7 @@
 // The node changes React Flow reports back: a drag (with alignment helper
 // lines) and an arrow-key nudge each end in one history step that folds the
-// live positions back into the workflow. A drag that starts with Alt held
+// live positions of the nodes moved back into the workflow, and only theirs.
+// A drag that starts with Alt held
 // leaves a copy of what it drags behind, in the same step; a node dropped
 // ends in the group frame it lands in (or in none), a frame grows to hold the
 // nodes dropped in it, and a pinned node stays put while its frame moves.
@@ -61,13 +62,13 @@ interface NodeChangesInput {
   setRfNodes: Dispatch<SetStateAction<RFNode[]>>;
   /** Set while React Flow owns the positions; the reconcile waits for the drop. */
   isDraggingRef: RefObject<boolean>;
-  /** A drag ended without moving anything, so it committed nothing; `shownCopies` when an Alt-drag showed copies that go again. */
-  onDragEndUnmoved: (shownCopies: boolean) => void;
+  /** A drag ended; `committed` when the drop wrote positions, `shownCopies` when an Alt-drag showed copies. */
+  onDragEnd: (committed: boolean, shownCopies: boolean) => void;
   onPushHistory: () => void;
 }
 
 export function useNodeChanges({
-  view, workflowId, snapToGrid, setRfNodes, isDraggingRef, onDragEndUnmoved, onPushHistory,
+  view, workflowId, snapToGrid, setRfNodes, isDraggingRef, onDragEnd, onPushHistory,
 }: NodeChangesInput) {
   const rf = useReactFlow();
   const store = useStoreApi();
@@ -75,14 +76,33 @@ export function useNodeChanges({
   // The copy an Alt-drag leaves behind: shown from the start of the drag,
   // saved with the drop.
   const copyRef = useRef<Instantiated | null>(null);
+  // The nodes this person moves (dragged or nudged) until their positions are
+  // written, and the workflow as the drag found it. A node that moved for
+  // another reason meanwhile (a collaborator, Arrange in another tab) is drawn
+  // where it was, because the reconcile waits for the drop; its position is not
+  // this person's to write.
+  const movingRef = useRef(new Set<string>());
+  const dragStartRef = useRef<ReadonlyMap<string, WorkflowNode>>(new Map());
 
-  // Fold React Flow's live positions (after a drag or an arrow-key nudge) back
+  // Fold React Flow's live positions of the nodes this person moved (after a
+  // drag or an arrow-key nudge), and of the nodes their frames carry, back
   // into the workflow as one history step. React Flow reports a grouped
-  // child's position RELATIVE to its parent, so the parent's (absolute,
-  // top-level) position is added back to store absolutes. Nothing is emitted
-  // when nothing moved.
+  // child's position RELATIVE to the parent it draws it in, so that parent's
+  // (absolute, top-level) position is added back to store absolutes. Nothing
+  // is emitted when nothing moved.
   const commitLivePositions = useCallback((): boolean => {
-    const rfById = new Map(rf.getNodes().map(n => [n.id, n]));
+    const moving = movingRef.current;
+    const start = dragStartRef.current;
+    movingRef.current = new Set();
+    dragStartRef.current = new Map();
+    const rfNodes = rf.getNodes();
+    const rfById = new Map(rfNodes.map(n => [n.id, n]));
+    const carried = new Set(rfNodes.filter(n => n.parentId && moving.has(n.parentId) && !moving.has(n.id)).map(n => n.id));
+    // A node in a moved frame that someone else moved during the drag stays where they put it.
+    const movedElsewhere = (wn: WorkflowNode) => {
+      const was = start.get(wn.id);
+      return Boolean(was) && (was!.parentId !== wn.parentId || was!.position[0] !== wn.position[0] || was!.position[1] !== wn.position[1]);
+    };
     const levelPath = refs.path.current;
     // IO panel positions are canvas state, not document state: cache them per
     // nav level instead of writing them into the workflow.
@@ -97,12 +117,13 @@ export function useNodeChanges({
     }
     const moved = new Set<string>();
     const updated = refs.nodes.current.map(wn => {
+      if (!moving.has(wn.id) && (!carried.has(wn.id) || movedElsewhere(wn))) return wn;
       const rfn = rfById.get(wn.id);
       if (!rfn) return wn;
       let ax = rfn.position.x;
       let ay = rfn.position.y;
-      if (wn.parentId && rfById.has(wn.parentId)) {
-        const parent = rfById.get(wn.parentId)!;
+      const parent = rfn.parentId ? rfById.get(rfn.parentId) : undefined;
+      if (parent) {
         ax += parent.position.x;
         ay += parent.position.y;
       }
@@ -174,7 +195,9 @@ export function useNodeChanges({
     // Strictly `dragging === false`: a NodeResizer position change leaves it
     // undefined and commits through actions.resize, and the last change of a
     // drag arrives while isDraggingRef is still set and commits on drag stop.
-    if (!isDraggingRef.current && changes.some(c => c.type === 'position' && c.dragging === false)) {
+    const nudged = isDraggingRef.current ? [] : changes.filter((c): c is NodePositionChange => c.type === 'position' && c.dragging === false);
+    if (nudged.length) {
+      for (const change of nudged) movingRef.current.add(change.id);
       cancelNudgeCommit();
       nudgeTimerRef.current = window.setTimeout(() => {
         nudgeTimerRef.current = null;
@@ -220,20 +243,22 @@ export function useNodeChanges({
   // Whether nodes are being dragged, for what hides during a drag.
   const [dragging, setDragging] = useState(false);
   const onNodeDragStart = useCallback((event: MouseEvent | TouchEvent, _node: RFNode, dragged: RFNode[]) => {
-    // The drag stop commits every live position, a pending nudge included.
+    // The drag stop commits the dragged nodes and a pending nudge with them.
     cancelNudgeCommit();
     isDraggingRef.current = true;
     setDragging(true);
+    for (const node of dragged) movingRef.current.add(node.id);
+    dragStartRef.current = new Map(refs.nodes.current.map(node => [node.id, node]));
     if (event.altKey) leaveCopy(dragged);
-  }, [cancelNudgeCommit, isDraggingRef, leaveCopy]);
+  }, [cancelNudgeCommit, isDraggingRef, leaveCopy, refs]);
 
   const onNodeDragStop = useCallback(() => {
     isDraggingRef.current = false;
     setDragging(false);
     setHelperLines({});
     const shownCopies = copyRef.current !== null;
-    if (!commitLivePositions()) onDragEndUnmoved(shownCopies);
-  }, [commitLivePositions, isDraggingRef, onDragEndUnmoved]);
+    onDragEnd(commitLivePositions(), shownCopies);
+  }, [commitLivePositions, isDraggingRef, onDragEnd]);
 
   return { helperLines, dragging, onNodesChange, onNodeDragStart, onNodeDragStop };
 }
