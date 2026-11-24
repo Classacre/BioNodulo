@@ -96,8 +96,8 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
     return Boolean(objectInfo[nodeType]?.visual_only);
   };
 
-  // A required input is unset by the one rule the node body, the Issues panel
-  // and the run gate use (a value or a default fills it); a node inside a
+  // A required input is unset by the rule the Issues panel, the run gate and
+  // the engine use (a link, a value or a default fills it); a node inside a
   // subgraph is shown through the subgraph node that holds it.
   for (const issue of checkGraph(workflow, objectInfo)) {
     if (!issue.nodeId || !issue.input) continue;

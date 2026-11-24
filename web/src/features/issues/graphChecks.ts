@@ -1,12 +1,21 @@
 // What the editor can tell about a workflow before it runs, from the graph and
 // the node catalogue alone: a required input that nothing feeds, a required
-// parameter that is empty. Each is a blocker, found at every subgraph level
-// and reported with the path of subgraphs it lies in. A required input has the
-// same meaning here as on the node body (requiredParamUnset): a value or a
-// catalogue default fills it, empty text does not, a link does.
+// parameter that has no value. Each is a blocker, found at every subgraph
+// level and reported with the path of subgraphs it lies in.
+//
+// When is a required input filled? An input drawn as a connection point (a
+// file, a table, an object handed on by another step) is filled by a link or
+// by a path that is not blank: the empty text the editor stores in a new
+// node's inputs means nothing there (requiredParamUnset, as on the node body).
+// A parameter drawn as a field follows the engine's rule
+// (bionodulo/workflow/validation.py): a stored value fills it, empty text
+// included, and so does a catalogue default; shipped workflows store "" in
+// such fields on purpose (a filter whose operator needs no value, a model a
+// step treats as "none yet"), and the gate does not refuse what the engine and
+// the step accept.
 
 import { isFlagOn } from '../../components/canvas/model/nodeFlags';
-import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
+import type { InputSpec, NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
@@ -45,6 +54,20 @@ function linkedInputs(edges: readonly WorkflowEdge[]): Set<string> {
   return new Set(edges.map(edge => `${edge.to.node}:${edge.to.input}`));
 }
 
+/** An input drawn as a connection point; a parameter field otherwise. A file input with a picker is both, and counts as a point. */
+function drawnAsPort(meta: NodeMetadata, key: string, spec: InputSpec): boolean {
+  return !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec);
+}
+
+/** Whether a required input would reach its step empty (see the head of this file for the rule). */
+export function requiredInputUnfilled(
+  params: Record<string, unknown>, key: string, spec: InputSpec, linked: boolean, port: boolean,
+): boolean {
+  if (port) return requiredParamUnset({ required: true, linked, value: params[key], spec });
+  if (linked || (Object.prototype.hasOwnProperty.call(params, key) && params[key] !== undefined)) return false;
+  return spec.default === undefined;
+}
+
 /**
  * The inputs of one node that would be empty when it runs. A port (an input
  * drawn as a connection point only) asks for a link; a parameter drawn as a
@@ -56,10 +79,10 @@ function nodeProblems(
   const params = node.params ?? {};
   const issues: Issue[] = [];
   for (const [key, spec] of Object.entries(getVisibleInputSpecs(meta, params).required)) {
-    const isLinked = linked.has(`${node.id}:${key}`);
-    if (!requiredParamUnset({ required: true, linked: isLinked, value: params[key], spec })) continue;
-    const port = !isInteractiveWidgetSpec(spec) && !isInlineFileValueSpec(meta, key, spec);
-    const kind = port ? 'connection' : 'value';
+    if (!requiredInputUnfilled(params, key, spec, linked.has(`${node.id}:${key}`), drawnAsPort(meta, key, spec))) continue;
+    // A file input with a picker asks for a file; a plain point asks for a link.
+    const kind = isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec) ? 'value' : 'connection';
+    const port = kind === 'connection';
     const label = paramLabel(key, spec);
     issues.push({
       id: issueId(kind, path, node.id, key),
@@ -91,7 +114,7 @@ function subgraphPortProblems(
     const meta = metaOf(target, objectInfo);
     if (!meta || !isCheckedNode(target, meta)) continue;
     const spec = getVisibleInputSpecs(meta, target.params ?? {}).required[port.innerSlot];
-    if (!spec || !requiredParamUnset({ required: true, linked: false, value: target.params?.[port.innerSlot], spec })) continue;
+    if (!spec || !requiredInputUnfilled(target.params ?? {}, port.innerSlot, spec, false, drawnAsPort(meta, port.innerSlot, spec))) continue;
     issues.push({
       id: issueId('connection', path, host.id, port.name),
       kind: 'connection',

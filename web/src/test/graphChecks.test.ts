@@ -39,7 +39,7 @@ const summary = (issues: ReturnType<typeof checkGraph>) => issues.map(issue => [
 
 describe('checkGraph', () => {
   it('asks for a link into a required input nothing feeds, and a value for an empty required parameter', () => {
-    const issues = checkGraph({ nodes: [node('trim', 'fastp', { adapter: '' })], edges: [] }, objectInfo);
+    const issues = checkGraph({ nodes: [node('trim', 'fastp', {})], edges: [] }, objectInfo);
 
     expect(summary(issues)).toEqual([
       ['connection', 'blocker', 'trim', 'reads', 'issues.connect', 'Reads', []],
@@ -48,18 +48,40 @@ describe('checkGraph', () => {
     expect(issues[0]).toMatchObject({ id: 'connection:trim:reads', title: 'fastp' });
   });
 
-  it('counts a value, a default and a link as filled, and empty text as empty even with a default', () => {
+  it('counts a link, a value and a default as filled, empty text included, as the engine does', () => {
     const linked = checkGraph({
       nodes: [node('src', 'reader'), node('trim', 'fastp', { adapter: 'AGATCGG', threads: 8 }, { title: 'Trim reads' })],
       edges: [edge('src', 'reads', 'trim', 'reads')],
     }, objectInfo);
     expect(linked).toEqual([]);
 
+    // A step may take empty text on purpose (no value for an "is empty" filter).
     const blank = checkGraph({
-      nodes: [node('src', 'reader'), node('trim', 'fastp', { adapter: '  ', mode: '' })],
+      nodes: [node('src', 'reader'), node('trim', 'fastp', { adapter: '', mode: '' })],
       edges: [edge('src', 'reads', 'trim', 'reads')],
     }, objectInfo);
-    expect(summary(blank).map(row => row[3])).toEqual(['adapter', 'mode']);
+    expect(blank).toEqual([]);
+
+    // A value taken back (stored as nothing) is no value.
+    const cleared = checkGraph({
+      nodes: [node('src', 'reader'), node('trim', 'fastp', { adapter: undefined })],
+      edges: [edge('src', 'reads', 'trim', 'reads')],
+    }, objectInfo);
+    expect(summary(cleared).map(row => row[3])).toEqual(['adapter']);
+  });
+
+  it('lets every shipped template through except where it really lacks an input', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { join, resolve } = await import('node:path');
+    const { normalizeObjectInfo } = await import('../hooks/data/useObjectInfo');
+    const { default: raw } = await import('../../../bionodulo/nodes/node_metadata.json');
+    const catalogue = normalizeObjectInfo(raw);
+    const dir = resolve(process.cwd(), '../templates');
+    const blocked = readdirSync(dir).filter(name => name.endsWith('.json')).flatMap(name => {
+      const workflow = JSON.parse(readFileSync(join(dir, name), 'utf8')) as { nodes?: WorkflowNode[]; edges?: WorkflowEdge[] };
+      return checkGraph({ nodes: workflow.nodes ?? [], edges: workflow.edges ?? [] }, catalogue).map(issue => `${name} ${issue.nodeId}.${issue.input}`);
+    });
+    expect(blocked).toEqual([]);
   });
 
   it('checks only the inputs the node shows for its other values', () => {
@@ -70,10 +92,19 @@ describe('checkGraph', () => {
     expect(summary(shown).map(row => row[3])).toEqual(['index']);
   });
 
-  it('asks for a file on an input file node as a value, not a link', () => {
-    expect(summary(checkGraph({ nodes: [node('in', 'input_file')], edges: [] }, objectInfo))).toEqual([
-      ['value', 'blocker', 'in', 'file', 'issues.set', 'File', []],
-    ]);
+  it('asks for a file on an input file node as a value, not a link, and takes no blank path for one', () => {
+    for (const params of [{}, { file: '' }, { file: '  ' }]) {
+      expect(summary(checkGraph({ nodes: [node('in', 'input_file', params)], edges: [] }, objectInfo))).toEqual([
+        ['value', 'blocker', 'in', 'file', 'issues.set', 'File', []],
+      ]);
+    }
+    expect(checkGraph({ nodes: [node('in', 'input_file', { file: 'reads.fq' })], edges: [] }, objectInfo)).toEqual([]);
+  });
+
+  it('takes the empty text a new node stores in a connection point for nothing', () => {
+    // The editor fills every required input of a new node, a point with "".
+    expect(summary(checkGraph({ nodes: [node('trim', 'fastp', { reads: '', adapter: 'A' })], edges: [] }, objectInfo)))
+      .toEqual([['connection', 'blocker', 'trim', 'reads', 'issues.connect', 'Reads', []]]);
   });
 
   it('leaves out muted, bypassed and drawing-only nodes, and nodes of an unknown type', () => {
@@ -94,7 +125,7 @@ describe('checkGraph', () => {
 
   it('reports a node inside a subgraph with its path, and a port of the subgraph that its inner input needs', () => {
     const inner = {
-      nodes: [node('src', 'reader'), node('trim', 'fastp', { adapter: '' }), node('deep', 'subgraph', {
+      nodes: [node('src', 'reader'), node('trim', 'fastp'), node('deep', 'subgraph', {
         workflow: { nodes: [node('qc', 'fastp', { adapter: 'A' })], edges: [] }, input_ports: [], output_ports: [],
       })],
       edges: [edge('src', 'reads', 'trim', 'reads')],

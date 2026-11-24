@@ -290,7 +290,7 @@ test.describe('Issues', () => {
     const graph = {
       nodes: [
         ...previewFlow(false).nodes,
-        { id: 'empty', type: 'input_file', position: [0, 260] as [number, number], params: { file: '' } },
+        { id: 'empty', type: 'input_file', position: [0, 260] as [number, number], params: {} },
         ...chain.nodes.map(item => ({ ...item, position: [item.position[0], item.position[1] + 520] as [number, number] })),
       ],
       edges: chain.edges,
