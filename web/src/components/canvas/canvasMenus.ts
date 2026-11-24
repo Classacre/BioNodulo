@@ -1,9 +1,9 @@
 // The canvas context menus as data: one function from what was right-clicked
 // to the items of its menu. Every action item names a command (in
-// commands/definitions/canvas.ts and selection.ts) and passes it the node,
-// link or point the menu was opened on, so a menu row, the selection toolbar's
-// button and the key bound to the same command share one title, one shortcut,
-// one rule and one action.
+// commands/definitions/canvas.ts, selection.ts and inspector.ts) and passes
+// it the node, link or point the menu was opened on, so a menu row, the
+// selection toolbar's button and the key bound to the same command share one
+// title, one shortcut, one rule and one action.
 import type { MenuItem } from '../ui/Menu';
 import type { WorkflowNode } from '../../types';
 import { isIOPanelNode } from '../../utils/subgraphView';
@@ -92,7 +92,8 @@ function nodeItems(wn: WorkflowNode, ctx: MenuContext): MenuItem[] {
     { key: 'duplicate', commandId: 'canvas.duplicate', args, icon: 'layers' },
     { key: 'copy', commandId: 'canvas.copy', args, icon: 'copy' },
     { key: 'sep0', kind: SEPARATOR },
-    { key: 'info', commandId: 'canvas.properties', args, icon: 'info' },
+    { key: 'properties', commandId: 'inspector.showParameters', args, label: ctx.t('canvas.menu.properties'), icon: 'settings' },
+    { key: 'info', commandId: 'inspector.showInfo', args, label: ctx.t('canvas.menu.nodeInfo'), icon: 'info' },
     { key: 'logs', commandId: 'canvas.viewLogs', args, icon: 'console' },
   ];
   if (ctx.canComment) items.push({ key: 'comment', commandId: 'canvas.addComment', args, icon: 'comment' });

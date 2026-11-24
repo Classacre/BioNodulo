@@ -1,25 +1,27 @@
 // One parameter's control, chosen from its spec: a checkbox or a three-way
 // choice for booleans, a select for options, a slider or number field, a JSON
 // box, a colour swatch, a file path with Browse, a text field or a multiline
-// box. The node body and the properties dialog render the same control, so a
-// value is parsed and committed the same way wherever it is edited.
+// box. The node body and the inspector render the same control, so a value is
+// parsed and committed the same way wherever it is edited.
 //
 // Typed values (text, numbers, sliders, colours, JSON) are edited as local
 // state and committed on blur, Enter or slider release, so a keystroke never
 // rebuilds the workflow; toggles and choices commit at once. Only a real edit
 // commits: focusing and leaving a field must not write a default the node does
 // not store. A number or JSON text that does not parse stays as typed, with a
-// message under the field, and nothing is committed until it is fixed. On
-// the node, an empty required text, path or number field says "Required" as
-// its placeholder, and once an edit has left it empty it has the red edge of
-// a field in error (requiredParamUnset).
+// message under the field, and nothing is committed until it is fixed. An
+// empty required text, path or number field says "Required" as its
+// placeholder, and once an edit has left it empty it has the red edge of a
+// field in error (requiredParamUnset).
 //
 // On the node, Enter in a one-line field commits and gives the keyboard back
 // to the canvas (Tab goes to the next field), and Escape puts back what the
 // field held when it was focused and leaves it.
-// In the dialog, Escape in a field with an edit puts the stored value back and
-// leaves the dialog open, as in Settings. That editing state and those keys
-// are in paramField (useParamField).
+// In the inspector, Enter commits and keeps the field, and Escape in a field
+// with an edit puts the stored value back and leaves the panel open, as in
+// Settings. That editing state and those keys are in paramField
+// (useParamField). Text of several lines, JSON and a file path take a row of
+// their own under the label (labelOnOwnRow), wherever the control is drawn.
 import '../../styles/ux/node-body.css';
 import { useId, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,9 +32,9 @@ import {
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue, requiredParamUnset, stepNumber, validateNumber } from '../../utils/paramValidation';
 import FileParamControl, { isFileParamSpec } from './FileParamControl';
-import { useParamField } from './paramField';
+import { labelOnOwnRow, useParamField } from './paramField';
 
-export type ParamControlVariant = 'node' | 'dialog' | 'inspector';
+export type ParamControlVariant = 'node' | 'inspector';
 
 interface Look {
   field: string;
@@ -46,9 +48,9 @@ interface Look {
 }
 
 // On the node, `nodrag`/`nopan` stop a control from dragging the node or
-// panning the canvas; the canvas tooltip describes the parameter there. The
-// inspector lays fields out like the dialog.
-const DIALOG_LOOK: Look = { field: 'bio-props-field', bool: 'bio-props-bool' };
+// panning the canvas; the canvas tooltip describes the parameter there. In the
+// inspector the label and the control are laid out by the parameter's row
+// (styles/ux/inspector.css), which also shows the raw name and description.
 const LOOKS: Record<ParamControlVariant, Look> = {
   node: {
     field: 'bio-widget nodrag nopan',
@@ -60,8 +62,14 @@ const LOOKS: Record<ParamControlVariant, Look> = {
     value: 'bio-widget-value',
     block: 'bio-widget-block',
   },
-  dialog: DIALOG_LOOK,
-  inspector: DIALOG_LOOK,
+  inspector: {
+    field: 'inspector-field',
+    label: 'inspector-param-label',
+    bool: 'is-bool',
+    slider: 'is-slider',
+    color: 'is-color',
+    block: 'is-block',
+  },
 };
 
 export interface ParamControlProps {
@@ -88,6 +96,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   } = useParamField({ spec, value, external, isNumberField, onNode: variant === 'node', onCommit });
 
   const errorNote = error ? <span className="bio-field-error" id={errorId}>{errorMessage(error)}</span> : null;
+  const ownRow = labelOnOwnRow(pKey, spec) ? look.block : undefined;
   const field = (control: ReactNode, modifier?: string) => (
     <>
       <label className={modifier ? `${look.field} ${modifier}` : look.field}>
@@ -99,7 +108,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   );
   // An emptied number goes back to the default; emptied text is stored empty.
   const typed = isNumberField && isBlankValue(local) ? undefined : local;
-  const markRequired = variant === 'node' && !optional && isBlankValue(spec.default);
+  const markRequired = !optional && isBlankValue(spec.default);
   const missing = markRequired && settled && !error && requiredParamUnset({ required: true, linked: false, value: typed, spec });
   const invalidProps = error ? { 'aria-invalid': true, 'aria-describedby': errorId } as const
     : missing ? { 'aria-invalid': true } as const : {};
@@ -243,7 +252,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
           }
         }}
       />,
-      look.block,
+      ownRow,
     );
   }
 
@@ -278,7 +287,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   if (spec.multiline) {
     return field(
       <textarea {...stringProps} rows={3} onKeyDown={e => { if (e.key === 'Escape') onEscape(e); }} />,
-      look.block,
+      ownRow,
     );
   }
   const input = (
@@ -300,7 +309,8 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
       }}>
         {input}
       </FileParamControl>,
-      variant === 'node' ? 'bio-widget-file' : undefined,
+      // On the node the Browse button stands beside the path.
+      variant === 'node' ? 'bio-widget-file' : ownRow,
     );
   }
   return field(input);

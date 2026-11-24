@@ -43,7 +43,6 @@ function nodeCommand(id: string, titleKey: string, group: Group, act: (actions: 
 const { Edit, View } = COMMAND_GROUPS;
 
 export const CANVAS_COMMANDS: Command[] = [
-  nodeCommand('canvas.properties', 'canvas.menu.nodeInfo', View, (actions, id) => actions.openProperties(id)),
   nodeCommand('canvas.viewLogs', 'canvas.menu.viewLogs', View, (actions, id) => actions.openLogs(id)),
   nodeCommand('canvas.addComment', 'canvas.menu.addComment', Edit, (actions, id) => actions.openComments(id)),
   nodeCommand('canvas.enterSubgraph', 'canvas.subgraphEnter', View, (actions, id) => actions.enterSubgraph(id)),

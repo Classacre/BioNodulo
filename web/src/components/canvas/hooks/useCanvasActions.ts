@@ -23,6 +23,7 @@ import type { CanvasActions, FlowPoint } from '../canvasModel';
 import { startTitleEdit } from '../InlineTitle';
 import { applyDeletion, deletionPlan, settleFrames } from '../model/groups';
 import { groupAround } from '../model/layout';
+import { keptParams } from '../model/toGraphNode';
 import { useSelectionEdits, type DeleteRequest } from './useSelectionEdits';
 import { handUpGraph, type SubgraphView } from './useSubgraphView';
 
@@ -46,13 +47,12 @@ interface CanvasActionsInput {
   pastePoint: () => { point: FlowPoint; centred: boolean };
   /** A context menu is open: it owns Escape. */
   menuOpen: boolean;
-  openProperties: (nodeId: string) => void;
   openComments: (nodeId: string) => void;
 }
 
 export function useCanvasActions({
   view, objectInfo, hostRef, setRfNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
-  onNodesChange, onEdgesChange, fitView, revealBox, frameAspect, pastePoint, menuOpen, openProperties, openComments,
+  onNodesChange, onEdgesChange, fitView, revealBox, frameAspect, pastePoint, menuOpen, openComments,
 }: CanvasActionsInput) {
   const { t } = useTranslation();
   const tRef = useRef(t); tRef.current = t;
@@ -244,13 +244,21 @@ export function useCanvasActions({
           return { ...n, ui: expanded ? { ...ui, paramsExpanded: expanded } : ui };
         });
       },
+      setShownParam: (id, key, shown) => {
+        updateNode(id, n => {
+          const kept = keptParams(n).filter(other => other !== key);
+          const { shownParams: _old, ...ui } = n.ui ?? {};
+          const next = shown ? [...kept, key] : kept;
+          return { ...n, ui: next.length ? { ...ui, shownParams: next } : ui };
+        });
+        onPushHistory();
+      },
       ungroup: (groupId) => {
         emitNodes(nodes()
           .filter(n => n.id !== groupId)
           .map(n => n.parentId === groupId ? { ...n, parentId: undefined } : n));
         onPushHistory();
       },
-      openProperties,
       openComments,
       openLogs,
       enterSubgraph: enterSubgraphNode,
@@ -305,7 +313,7 @@ export function useCanvasActions({
     };
   }, [
     refs, edits, emitNodes, emitEdges, emitView, emitRoot, onPushHistory, setRfNodes, hostRef, selectedIdsRef,
-    openProperties, openComments, openLogs, enterSubgraphNode, unpackSubgraphNode, convertSelection,
+    openComments, openLogs, enterSubgraphNode, unpackSubgraphNode, convertSelection,
   ]);
 
   // Exits one level (unless a context menu is open — the menu owns Esc).

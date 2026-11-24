@@ -41,7 +41,7 @@ vi.mock('../features/modals/modalRegistry', async importOriginal => {
 });
 vi.mock('../components/modals/AIWorkflowModal', () => ({ default: () => { throw chunkError('AIWorkflowModal'); } }));
 vi.mock('../components/modals/ImageLightbox', () => ({ default: () => { throw chunkError('ImageLightbox'); } }));
-vi.mock('../components/canvas/NodePropertiesDialog', () => ({ default: () => { throw chunkError('NodePropertiesDialog'); } }));
+vi.mock('../features/inspector/InspectorPanel', () => ({ default: () => { throw chunkError('InspectorPanel'); } }));
 vi.mock('../api/client', () => ({
   apiGet: vi.fn().mockRejectedValue(new Error('offline')),
   apiGetText: vi.fn().mockRejectedValue(new Error('offline')),
@@ -84,6 +84,7 @@ afterEach(() => {
   act(() => {
     closeModal('export');
     closeRightDock('ai');
+    closeRightDock('inspector');
     store.set(lightboxOpenAtom, false);
   });
   cleanup();
@@ -158,26 +159,43 @@ describe('a registry modal whose code fails to load', () => {
   });
 });
 
-describe('the node properties dialog whose code fails to load', () => {
+describe('the inspector whose code fails to load', () => {
   const objectInfo: ObjectInfo = {
     debug: { id: 'debug', display_name: 'Debug', category: 'Utility', input_types: { required: {} }, return_names: [], return_types: [] },
   };
   const nodes: WorkflowNode[] = [{ id: 'first', type: 'debug', position: [0, 0], params: {}, ui: { title: 'First' } }];
 
-  it('fails inside a dialog and leaves the canvas in place', async () => {
-    const ref = createRef<WorkflowCanvasRef>();
-    render(<WorkflowCanvas ref={ref} nodes={nodes} edges={[]} objectInfo={objectInfo}
-      workflowId="props" workflowName="Props" onNodesChange={vi.fn()} onEdgesChange={vi.fn()}
-      onPushHistory={vi.fn()} snapToGrid={false} showMinimap={false} />);
+  it('fails inside a dialog, frees the right side and leaves the canvas in place', async () => {
+    function Editor() {
+      const ref = createRef<WorkflowCanvasRef>();
+      const { rightDock } = useAtomValue(shellLayoutAtom);
+      return (
+        <>
+          <WorkflowCanvas ref={ref} nodes={nodes} edges={[]} objectInfo={objectInfo}
+            workflowId="inspector" workflowName="Inspector" onNodesChange={vi.fn()} onEdgesChange={vi.fn()}
+            onPushHistory={vi.fn()} snapToGrid={false} showMinimap={false} />
+          <RightDock
+            dock={rightDock}
+            runs={{} as RightDockProps['runs']}
+            comments={{} as RightDockProps['comments']}
+            workflow={workflow}
+            applyWorkflow={vi.fn()}
+            aiDrawerRef={vi.fn()}
+          />
+        </>
+      );
+    }
+    render(<Editor />);
     await screen.findByText('First');
 
-    act(() => ref.current?.actions.openProperties('first'));
+    act(() => openRightDock('inspector'));
     const dialog = await errorDialog();
     expect(document.querySelector('.react-flow')).not.toBeNull();
     expect(screen.getByText('First')).toBeInTheDocument();
 
     clickClose(dialog);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(store.get(rightDockAtom)).toBeNull();
     expect(document.querySelector('.react-flow')).not.toBeNull();
     expect(screen.getByText('First')).toBeInTheDocument();
     expect(hasOpenOverlay()).toBe(false);

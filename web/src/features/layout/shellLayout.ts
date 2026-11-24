@@ -20,12 +20,15 @@ import { AI_DRAWER_MIN_WIDTH } from '../../utils/aiAssistant';
 import { isDialogPanel, type PanelId } from '../panels/panelRegistry';
 import {
   COMMENTS_DOCK_WIDTH,
+  INSPECTOR_MAX_WIDTH,
+  INSPECTOR_MIN_WIDTH,
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   RUNS_DOCK_WIDTH,
   assistantKeptAtom,
   assistantReplyAtom,
   dockLayout,
+  inspectorWidthAtom,
   rightDockAtom,
   type DockRequest,
   type DockSide,
@@ -55,6 +58,11 @@ export interface ShellLayout {
   panels: PanelPlacement[];
   /** What the right side holds besides a rail panel, and whether there is room to show it. */
   rightDock: { id: RightDock; collapsed: boolean } | null;
+  /**
+   * The inspector's width while it holds the right side, and the widest it can
+   * be made beside the left side and the canvas's minimum: where resizing it stops.
+   */
+  inspector: { width: number; max: number } | null;
   /** The assistant is open but something else has the right side: mounted, hidden, taking no column. */
   assistantKept: boolean;
   /** The widest the assistant's drawer may be on the right side: what the left side leaves beside the canvas's minimum. */
@@ -77,9 +85,10 @@ function assistantRequest(width: number): DockRequest {
   return { width: Math.max(width, AI_DRAWER_MIN_WIDTH), min: AI_DRAWER_MIN_WIDTH, max: Number.POSITIVE_INFINITY };
 }
 
-function rightDockRequest(dock: RightDock | null, aiWidth: number): DockRequest | null {
+function rightDockRequest(dock: RightDock | null, aiWidth: number, inspectorWidth: number): DockRequest | null {
   if (dock === 'runs') return fixedWidth(RUNS_DOCK_WIDTH);
   if (dock === 'comments') return fixedWidth(COMMENTS_DOCK_WIDTH);
+  if (dock === 'inspector') return { width: inspectorWidth, min: INSPECTOR_MIN_WIDTH, max: INSPECTOR_MAX_WIDTH };
   // The assistant has a width once its drawer is on screen; popped out to a window it takes none.
   if (dock === 'ai' && aiWidth > 0) return assistantRequest(aiWidth);
   return null;
@@ -104,6 +113,7 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
     (id ? { width: width(id), min: PANEL_MIN_WIDTH, max: PANEL_MAX_WIDTH } : null);
 
   const aiWidth = get(aiDrawerWidthAtom);
+  const inspectorWidth = get(inspectorWidthAtom);
   const layoutWith = (right: DockRequest | null) => dockLayout({
     windowWidth: bounds.windowWidth,
     mainWidth: Math.max(0, bounds.windowWidth - RAIL_WIDTH),
@@ -111,7 +121,7 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
     right,
     lastOpened: get(lastDockSideAtom),
   });
-  const docks = layoutWith(panelRequest(rightPanel) ?? rightDockRequest(rightDock, aiWidth));
+  const docks = layoutWith(panelRequest(rightPanel) ?? rightDockRequest(rightDock, aiWidth, inspectorWidth));
   // Also before its drawer is measured (it is loading, or back from its own
   // window), so it never shows wider than the layout can hold for a moment.
   const assistantMaxWidth = layoutWith(assistantRequest(aiWidth)).right?.max ?? 0;
@@ -132,6 +142,9 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
     mode: docks.mode,
     panels: framed.map(placed),
     rightDock: rightDock && { id: rightDock, collapsed: rightPanel ? true : docks.right?.collapsed ?? false },
+    inspector: rightDock === 'inspector' && !rightPanel && docks.right
+      ? { width: docks.right.width, max: docks.right.max }
+      : null,
     assistantKept: rightDock !== 'ai' && get(assistantKeptAtom),
     assistantMaxWidth,
     dialogs: open.filter(isDialogPanel),

@@ -1,6 +1,7 @@
 // What the last run produced, shown on the node under its parameters: short
 // values as "name  value" rows, files as chips, or the failure reason with a
-// way to the node's log. Takes no space when there is nothing to show.
+// way to the node's log. Takes no space when there is nothing to show. The
+// inspector's Run tab lists the same rows, all of them.
 
 import { memo, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
@@ -93,6 +94,35 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
   );
 }
 
+/**
+ * The outputs of a finished node as rows and chips: the first `limit`, then
+ * "+N more", which opens the node's log; every one without a limit.
+ */
+export function NodeRunOutputs({ nodeId, result, limit }: { nodeId: string; result: NodeResult; limit?: number }) {
+  const { t } = useTranslation();
+  const openLogs = useSetAtom(nodeLogsTargetAtom);
+  const [copied, copy] = useCopied();
+  const entries = Object.entries(result.outputs ?? {});
+  const shown = limit === undefined ? entries : entries.slice(0, limit);
+  const hidden = entries.length - shown.length;
+  const nodePaths = entries.filter(([, value]) => classifyOutput(value) === 'path').map(([, value]) => outputText(value));
+  return (
+    <>
+      {shown.map(([name, value]) => (
+        <OutputRow
+          key={name} nodeId={nodeId} name={name} value={value} result={result} nodePaths={nodePaths}
+          copied={copied === name} onCopy={copy}
+        />
+      ))}
+      {hidden > 0 && (
+        <button type="button" className="node-run-link node-run-more nodrag" onClick={() => openLogs(nodeId)}>
+          {t('runFeedback.more', { count: hidden })}
+        </button>
+      )}
+    </>
+  );
+}
+
 function NodeRunResult({ nodeId }: { nodeId: string }) {
   const { t } = useTranslation();
   const result = useAtomValue(nodeResultAtomFamily(nodeId));
@@ -122,24 +152,11 @@ function NodeRunResult({ nodeId }: { nodeId: string }) {
   }
 
   if ((result.status !== 'completed' && result.status !== 'cached') || !result.outputs) return null;
-  const entries = Object.entries(result.outputs);
-  if (entries.length === 0) return null;
-  const hidden = entries.length - VISIBLE_OUTPUTS;
-  const nodePaths = entries.filter(([, value]) => classifyOutput(value) === 'path').map(([, value]) => outputText(value));
+  if (Object.keys(result.outputs).length === 0) return null;
 
   return (
     <div className="node-run-result nodrag" {...staleProps}>
-      {entries.slice(0, VISIBLE_OUTPUTS).map(([name, value]) => (
-        <OutputRow
-          key={name} nodeId={nodeId} name={name} value={value} result={result} nodePaths={nodePaths}
-          copied={copied === name} onCopy={copy}
-        />
-      ))}
-      {hidden > 0 && (
-        <button type="button" className="node-run-link node-run-more nodrag" onClick={() => openLogs(nodeId)}>
-          {t('runFeedback.more', { count: hidden })}
-        </button>
-      )}
+      <NodeRunOutputs nodeId={nodeId} result={result} limit={VISIBLE_OUTPUTS} />
     </div>
   );
 }

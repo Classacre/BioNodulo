@@ -104,11 +104,11 @@ export const APP_MENU: readonly AppMenuSection[] = [
 
 /**
  * Ids the menu already lists for commands that a later part of the editor
- * registers (saving a copy, reopening a closed tab, the inspector, the issues
- * panel). Until then the rows are skipped like any unregistered id. Whoever
- * registers one of them removes it from this list.
+ * registers (saving a copy, reopening a closed tab, the issues panel). Until
+ * then the rows are skipped like any unregistered id. Whoever registers one of
+ * them removes it from this list.
  */
-export const LATER_IDS: readonly string[] = ['workflow.saveCopy', 'tabs.reopenClosed', 'inspector.toggle', 'issues.toggle'];
+export const LATER_IDS: readonly string[] = ['workflow.saveCopy', 'tabs.reopenClosed', 'issues.toggle'];
 
 let menuButton: HTMLElement | null = null;
 

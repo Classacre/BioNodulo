@@ -58,9 +58,12 @@ describe('canvas menu items', () => {
     const items = buildMenuItems({ kind: 'node', nodeId: 'n1', at }, context(node, { canComment: true }));
 
     expect(keys(items)).toEqual([
-      'run', 'rename', 'duplicate', 'copy', 'sep0', 'info', 'logs', 'comment',
+      'run', 'rename', 'duplicate', 'copy', 'sep0', 'properties', 'info', 'logs', 'comment',
       'sep1', 'mute', 'bypass', 'pin', 'output', 'collapse', 'sep2', 'delete',
     ]);
+    // Properties and Node info open the inspector on its Parameters and Info tabs.
+    expect(item(items, 'properties')).toMatchObject({ commandId: 'inspector.showParameters', label: 'canvas.menu.properties' });
+    expect(item(items, 'info')).toMatchObject({ commandId: 'inspector.showInfo', label: 'canvas.menu.nodeInfo' });
     expect(item(items, 'run')).toMatchObject({ commandId: 'workflow.runSelected', label: 'canvas.menu.run' });
     for (const row of items.filter(candidate => candidate.commandId && candidate.key !== 'run')) expect(row.args).toEqual({ nodeId: 'n1' });
     expect(items.filter(row => row.kind === 'checkbox').map(row => [row.commandId, row.checked])).toEqual([
@@ -98,7 +101,7 @@ describe('canvas menu items', () => {
     const subgraph: WorkflowNode = { id: 's1', type: 'subgraph', position: [0, 0], params: {} };
     const items = buildMenuItems({ kind: 'node', nodeId: 's1', at }, context(subgraph, { selectionSize: 2 }));
 
-    expect(keys(items).slice(5, 12)).toEqual(['info', 'logs', 'enterSubgraph', 'unpackSubgraph', 'group', 'convertToSubgraph', 'align']);
+    expect(keys(items).slice(5, 13)).toEqual(['properties', 'info', 'logs', 'enterSubgraph', 'unpackSubgraph', 'group', 'convertToSubgraph', 'align']);
     expect(item(items, 'enterSubgraph').args).toEqual({ nodeId: 's1' });
     expect(item(items, 'convertToSubgraph').args).toBeUndefined();
     expect(item(items, 'align').children).toBe(ALIGN_MENU_ITEMS);

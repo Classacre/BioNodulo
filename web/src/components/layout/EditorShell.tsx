@@ -22,6 +22,7 @@ import { CommentsPanel } from '../../collab';
 import { CollabModals, type CollabModalContext } from '../modals/Modals';
 import { CommandPaletteHost, ConfirmDialogHost } from '../ui';
 import { useCommand } from '../../commands/useCommand';
+import type { InspectorHost } from '../../features/inspector/InspectorPanel';
 import type { RightDock as RightDockId } from '../../features/layout/dockLayout';
 import { closeRightDock, hideConsole, rightDockOpener, showConsole } from '../../features/layout/layoutActions';
 import type { ShellLayout } from '../../features/layout/shellLayout';
@@ -34,9 +35,10 @@ import { focusModeAtom } from '../../state/layoutAtoms';
 import { selectedNodeIdAtom } from '../../state/uiAtoms';
 
 const AIWorkflowModal = lazy(() => import('../modals/AIWorkflowModal'));
-// The Runs panel and the console are mounted only while open, so their code
-// loads the first time someone opens them.
+// The Runs panel, the inspector and the console are mounted only while open,
+// so their code loads the first time someone opens them.
 const RunsDrawer = lazy(() => import('./RunsDrawer'));
+const InspectorPanel = lazy(() => import('../../features/inspector/InspectorPanel'));
 const BottomConsole = lazy(() => import('./BottomConsole'));
 
 export interface EditorShellProps {
@@ -87,6 +89,19 @@ const RIGHT_DOCK_OPENER: Partial<Record<RightDockId, string>> = {
   comments: '.topbar .collab-badge',
 };
 
+/**
+ * Where the focus goes when a right-side panel closes from the keyboard: the
+ * node the inspector showed, else where the panel was opened from, else the
+ * panel's button.
+ */
+function focusAfterClose(id: RightDockId): void {
+  const node = id === 'inspector' ? document.querySelector<HTMLElement>('.react-flow__node.selected') : null;
+  const fallback = RIGHT_DOCK_OPENER[id];
+  (node ?? rightDockOpener(id) ?? (fallback ? document.querySelector<HTMLElement>(fallback) : null))?.focus({ preventScroll: true });
+}
+
+const NO_INSPECTOR_HOST: InspectorHost = { objectInfo: {}, resolveReport: null, localEngine: false, focusNode: () => {} };
+
 export interface RightDockProps {
   dock: ShellLayout['rightDock'];
   /** The assistant is open behind what the right side shows (or behind nothing): kept mounted, out of sight. */
@@ -100,20 +115,22 @@ export interface RightDockProps {
   /** The open workflow tabs, and how one is brought on screen: the assistant offers the tab a proposal was made for. */
   tabs?: Pick<EditorShellProps['tabs'], 'tabs' | 'onChange'>;
   aiDrawerRef: (element: HTMLElement | null) => void;
+  /** What the inspector reads beyond the canvas. */
+  inspector?: InspectorHost;
 }
 
 /**
- * The right side of the canvas: the Runs panel, the AI assistant or the
- * comments, one at a time (a rail panel docked on the right is the panel
- * dock's). Out of sight when the window has no room for it beside the left
- * panel, it stays mounted, so a draft or a scroll position is kept. An
+ * The right side of the canvas: the Runs panel, the AI assistant, the
+ * comments or the inspector, one at a time (a rail panel docked on the right
+ * is the panel dock's). Out of sight when the window has no room for it
+ * beside the left panel, it stays mounted, so a draft or a scroll position is kept. An
  * assistant that something else replaced stays mounted too, hidden and inert
  * in an element of its own that takes no column, so its reply finishes and
  * its unsent message waits; it is always the first child, so showing it again
  * keeps the same element and the same chat.
  */
 export function RightDock({
-  dock, assistantKept = false, assistantMaxWidth, runs, comments, workflow, applyWorkflow, tabs, aiDrawerRef,
+  dock, assistantKept = false, assistantMaxWidth, runs, comments, workflow, applyWorkflow, tabs, aiDrawerRef, inspector,
 }: RightDockProps) {
   const { t } = useTranslation();
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
@@ -122,16 +139,17 @@ export function RightDock({
   const assistantHidden = !assistantShown || dock.collapsed;
 
   // Escape closes the panel that holds the focus, unless something inside
-  // used the key for itself, and gives the focus back to where the panel was
-  // opened from, else to the panel's button.
+  // used the key for itself, and gives the focus back (focusAfterClose).
   const escapeCloses = (id: RightDockId) => (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     event.stopPropagation();
-    const opener = rightDockOpener(id);
     closeRightDock(id);
-    const fallback = RIGHT_DOCK_OPENER[id];
-    (opener ?? (fallback ? document.querySelector<HTMLElement>(fallback) : null))?.focus();
+    focusAfterClose(id);
+  };
+  const closeInspector = () => {
+    closeRightDock('inspector');
+    focusAfterClose('inspector');
   };
   const showWorkflow = tabs && ((id: string) => {
     const index = tabs.tabs.findIndex(tab => tab.id === id);
@@ -174,6 +192,11 @@ export function RightDock({
           {dock.id === 'runs' && (
             <LazySurface name={t('runsDrawer.title')} onClose={() => closeRightDock('runs')}>
               <RunsDrawer open onClose={() => closeRightDock('runs')} {...runs} />
+            </LazySurface>
+          )}
+          {dock.id === 'inspector' && (
+            <LazySurface name={t('inspector.title')} onClose={() => closeRightDock('inspector')}>
+              <InspectorPanel host={inspector ?? NO_INSPECTOR_HOST} onClose={closeInspector} />
             </LazySurface>
           )}
           {dock.id === 'comments' && (
@@ -238,6 +261,12 @@ export default function EditorShell({
         applyWorkflow={modalShell.applyWorkflow}
         tabs={tabs}
         aiDrawerRef={aiDrawerRef}
+        inspector={{
+          objectInfo: modalShell.objectInfo,
+          resolveReport: banners.resolveReport,
+          localEngine: !consoleProps.editorMode,
+          focusNode: modalShell.focusNode,
+        }}
       />
 
       {layout.consoleOpen && (

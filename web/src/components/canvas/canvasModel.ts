@@ -70,7 +70,8 @@ export interface FlowPoint {
  * selection, or the node a menu was opened on) or the target of a menu.
  */
 export interface CanvasActions extends BioNodeActions {
-  openProperties: (nodeId: string) => void;
+  /** Keep a parameter on the node whatever its value (ui.shownParams), or stop keeping it there. One undo step. */
+  setShownParam: (id: string, key: string, shown: boolean) => void;
   /** Open the node's comment thread (also to start one). */
   openComments: (nodeId: string) => void;
   /** Open the node's log beside it. */
