@@ -8,9 +8,19 @@ implement, plus a shared job script generator.
 from __future__ import annotations
 
 import abc
+import shlex
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+# The app's own Python started as a module, the form the HPC step uses for the
+# job's workflow runner. A job script changes into the job's folder, which
+# earlier steps of the workflow can write, and "python -m" puts the working
+# folder first on its module path: a package planted there under the app's
+# name would be the one imported. "-P" (Python 3.11, which the app requires)
+# leaves it off.
+_APP_PYTHON_AS_MODULE = f"{shlex.quote(sys.executable)} -m "
 
 
 @dataclass
@@ -158,7 +168,7 @@ class HPCBackend(abc.ABC):
         lines.append('cd "' + str(output_dir.absolute()) + '"')
         lines.append("")
         for cmd in commands:
-            lines.append(cmd)
+            lines.append(_without_working_folder_modules(cmd))
         lines.append("")
         lines.append("# Job completed")
         return "\n".join(lines) + "\n"
@@ -243,3 +253,10 @@ class HPCBackend(abc.ABC):
             lines.append("#$ -M " + email)
             lines.append("#$ -m ae")
         return lines
+
+
+def _without_working_folder_modules(command: str) -> str:
+    """*command* with ``-P`` added when it starts the app's own Python as a module; any other command as it is."""
+    if command.startswith(_APP_PYTHON_AS_MODULE):
+        return f"{shlex.quote(sys.executable)} -P -m {command[len(_APP_PYTHON_AS_MODULE):]}"
+    return command

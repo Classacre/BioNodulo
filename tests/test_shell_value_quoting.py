@@ -16,6 +16,7 @@ import os
 import shlex
 import shutil
 import subprocess
+from collections import OrderedDict, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -309,6 +310,56 @@ def test_a_dict_key_runs_nothing(tmp_path: Path, case: str, values: dict[str, An
     assert finished.returncode == 0, finished.stderr
     assert not list(tmp_path.glob(f"{MARKER}*"))
     assert (tmp_path / "args.txt").read_text(encoding="utf-8").splitlines() == arguments
+
+
+class _Items(list):  # type: ignore[type-arg]
+    """A list of a type of its own, as an in-process step could hand on."""
+
+
+@pytest.mark.parametrize(
+    ("case", "values", "arguments"),
+    [
+        ("ordered dict", {"opts": OrderedDict([(";", "touch"), (MARKER, "x")])}, [";", "touch", MARKER, "x", "--fields", "id"]),
+        ("default dict", {"opts": defaultdict(str, {"&&": "touch", MARKER: "x"})}, ["&&", "touch", MARKER, "x", "--fields", "id"]),
+    ],
+    ids=["ordered dict", "default dict"],
+)
+def test_a_dict_of_a_derived_type_is_a_value_too(case: str, values: dict[str, Any], arguments: list[str]) -> None:
+    command, shown = render_command_for_run(KeyedOptions, dict(values))
+
+    assert command == " ".join(["printf", shlex.quote("%s\\n"), *map(shlex.quote, arguments), ">", "args.txt"])
+    assert shown == command
+
+
+def test_a_list_of_a_derived_type_is_a_value_too() -> None:
+    command, shown = render_command_for_run(
+        CodeBuiltTool, _inputs(extra=_Items(["&&", "touch", MARKER]), output=".")
+    )
+
+    assert command == "printf '%s\\n' --label=x reads.fq --delimiter , '&&' touch MARKER > ./args.txt"
+    assert shown == command
+
+
+class ReadsOptions(CommandNode):
+    """Looks a key up in an input it expects to be a mapping."""
+
+    NODE_ID = "shell_value_reads_options"
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+        return {"required": {"opts": ("JSON", {})}, "optional": {}, "hidden": {}}
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        return ["tool", str(inputs["opts"].get("threads"))]
+
+
+def test_an_error_about_a_text_value_calls_it_a_str() -> None:
+    with pytest.raises(AttributeError) as raised:
+        render_command_for_run(ReadsOptions, {"opts": "4"})
+
+    assert str(raised.value) == "'str' object has no attribute 'get'"
+    assert not hasattr(ValueText("4"), "get")
 
 
 class OwnSyntax(CommandNode):

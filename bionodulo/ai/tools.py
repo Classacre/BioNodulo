@@ -27,7 +27,7 @@ from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
 from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
 from bionodulo.core.credentials import REDACTED, is_pass_name, is_secret_key, redact_error_text, redact_tree
-from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, run_id_stem, safe_run_dir
+from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, plain_name_problem, run_id_stem, safe_run_dir
 
 logger = logging.getLogger(__name__)
 
@@ -1603,7 +1603,7 @@ def _node_problems(
         return [f"{where}: node {index + 1} is not an object"]
     node_id = node.get("id")
     # The id names the node's folder in the run and its place in a subgraph path.
-    if not isinstance(node_id, str) or not _is_name(node_id) or "/" in node_id or "\\" in node_id or node_id in (".", ".."):
+    if not isinstance(node_id, str) or plain_name_problem(node_id) is not None:
         return [f"{where}: node {index + 1} has no id, or one that is not a plain name"]
     label = f"node '{_shown(path + node_id)}'"
     problems = [f"{label} has the unknown key '{_shown(key)}'"
@@ -1766,11 +1766,11 @@ def _declared_inputs(registry: Any, node_type: str) -> dict[str, Any] | None:
 #: names. Every such step counts, whatever its values. Many tools start code
 #: from their working folder by a name in their own code, not in an input: the
 #: AMAS nodes run ./check_interleaved.py, the Circos helpers run
-#: scatter-from-wiggle.py and the like, `python -m` imports from that folder,
-#: Rscript reads its .Rprofile there. Write File can put a script under such a
-#: name into a later step's folder (the path is not confined to the run, so it
-#: can also reach the app's own modules or a startup folder). No reading of the
-#: tools' inputs can see this, so the writing side is what counts.
+#: scatter-from-wiggle.py and the like, `python -m` imports from that folder.
+#: Write File can put a script under such a name into a later step's folder
+#: (the path is not confined to the run, so it can also reach the app's own
+#: modules or a startup folder). No reading of the tools' inputs can see this,
+#: so the writing side is what counts.
 _WRITES_ANY_FILE = frozenset({"write_file"})
 #: Names a node's run takes as run plumbing, not as an input: `output_dir` is
 #: the folder the tool runs in and writes to (CommandNode.run and the CWL
