@@ -657,6 +657,17 @@ def test_the_run_api_and_the_validation_api_refuse_it_and_name_the_node(tmp_path
     assert Recorder.folders == []
 
 
+@pytest.mark.parametrize("node_id", ["a$(touch MARKER)", "a:b", "it's", "string_primitive_1a2b3c4d"])
+def test_the_assistant_checks_ids_by_the_same_rule(node_id: str) -> None:
+    from bionodulo.ai.tools import _shape_problems
+
+    workflow = {"nodes": [{"id": node_id, "type": "string_primitive", "position": [0, 0], "params": {"value": "x"}}], "edges": []}
+
+    problems = _shape_problems(workflow, NodeRegistry.create_isolated())
+
+    assert any("not a plain name" in problem for problem in problems) is (plain_name_problem(node_id) is not None)
+
+
 def _workflows_in(value: Any) -> list[dict[str, Any]]:
     """Every workflow in a JSON document (a dict with nodes and edges), at every nesting level."""
     found: list[dict[str, Any]] = []

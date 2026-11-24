@@ -27,7 +27,7 @@ from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
 from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
 from bionodulo.core.credentials import REDACTED, is_pass_name, is_secret_key, redact_error_text, redact_tree
-from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, run_id_stem, safe_run_dir
+from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, plain_name_problem, run_id_stem, safe_run_dir
 
 logger = logging.getLogger(__name__)
 
@@ -1593,7 +1593,7 @@ def _node_problems(
         return [f"{where}: node {index + 1} is not an object"]
     node_id = node.get("id")
     # The id names the node's folder in the run and its place in a subgraph path.
-    if not isinstance(node_id, str) or not _is_name(node_id) or "/" in node_id or "\\" in node_id or node_id in (".", ".."):
+    if not isinstance(node_id, str) or plain_name_problem(node_id) is not None:
         return [f"{where}: node {index + 1} has no id, or one that is not a plain name"]
     label = f"node '{_shown(path + node_id)}'"
     problems = [f"{label} has the unknown key '{_shown(key)}'"
