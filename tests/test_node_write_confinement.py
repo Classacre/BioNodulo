@@ -1065,6 +1065,14 @@ def test_a_trigger_record_is_written_only_in_the_trigger_folder(registry: NodeRe
     assert list(place.root.rglob("*planted*")) == []
 
 
+def test_a_trigger_run_without_a_context_writes_and_checks_nothing(registry: NodeRegistry, place: Place) -> None:
+    info, triggered = asyncio.run(_node(registry, "workflow_trigger")().run(
+        trigger_type="schedule", cron_expression="0 2 * * *", payload={"workflow": {"nodes": {}}}))
+
+    assert triggered is True and "schedule_file" not in json.loads(info)
+    assert not (place.workspace / "workflow_triggers").exists()
+
+
 def test_a_trigger_cannot_be_checked_without_a_registry(registry: NodeRegistry, place: Place) -> None:
     context = _trigger_context(place, registry)
     context.registry = None
@@ -1264,13 +1272,14 @@ def proxy(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 INPUT_NODE_CASES = [
-    ("input_file", "file", {}),
-    ("input_fasta", "reference", {}),
-    ("input_fastq", "reads", {}),
-    ("input_gff", "annotation", {}),
-    ("input_vcf", "vcf", {}),
-    ("input_sample_sheet", "sample_sheet", {}),
-    ("input_directory", "directory", {}),
+    ("input_file", "file"),
+    ("input_fasta", "reference"),
+    ("input_fastq", "reads"),
+    ("input_gff", "annotation"),
+    ("input_vcf", "vcf"),
+    ("input_sample_sheet", "sample_sheet"),
+    ("input_directory", "directory"),
+    ("cwl_file_input", "file"),
 ]
 URLS_REFUSED = {
     "a private address": "http://private.test/secret.txt",
@@ -1290,10 +1299,10 @@ def _input_context(place: Place, node_id: str) -> SimpleNamespace:
     return SimpleNamespace(workspace_dir=place.workspace, node_dir=node_dir, node_id=node_id, run_id="run1")
 
 
-@pytest.mark.parametrize(("node_id", "port", "extra"), INPUT_NODE_CASES)
+@pytest.mark.parametrize(("node_id", "port"), INPUT_NODE_CASES)
 @pytest.mark.parametrize("case", sorted(URLS_REFUSED))
 def test_an_input_node_never_fetches_from_an_address_inside_the_network(
-    registry: NodeRegistry, place: Place, proxy: Any, node_id: str, port: str, extra: dict[str, Any], case: str,
+    registry: NodeRegistry, place: Place, proxy: Any, node_id: str, port: str, case: str,
 ) -> None:
     url = URLS_REFUSED[case]
     value: Any = [url] if node_id == "input_fastq" else url

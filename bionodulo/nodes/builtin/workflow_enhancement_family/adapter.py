@@ -2395,9 +2395,9 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             }
         )
         trigger_file = ""
-        if trigger_type in {"schedule", "file_watch"} and triggered:
+        if trigger_type in {"schedule", "file_watch"} and triggered and context is not None:
             self._check_embedded_workflow(context, payload)
-            replaced = self._trigger_path(context, trigger_type).exists() if context is not None else False
+            replaced = self._trigger_path(context, trigger_type).exists()
             trigger_file = self._write_trigger_file(context, trigger_type, info)
             if trigger_file:
                 info["schedule_file" if trigger_type == "schedule" else "watch_file"] = trigger_file
