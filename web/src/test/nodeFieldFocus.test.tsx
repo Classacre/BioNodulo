@@ -227,13 +227,14 @@ describe('the keyboard in a node body', () => {
     expect(field('Notes')).toHaveFocus();
   });
 
-  it('commits with Enter in a one-line field and goes on to the next field; Enter in a text box is a new line', () => {
+  it('commits with Enter in a one-line field and leaves it for no other field; Enter in a text box is a new line', () => {
     const { setParam } = body();
     act(() => field('First').focus());
     fireEvent.change(field('First'), { target: { value: 'reads' } });
     fireEvent.keyDown(field('First'), { key: 'Enter' });
     expect(setParam).toHaveBeenCalledExactlyOnceWith('n', 'first', 'reads', true);
-    expect(field('Notes')).toHaveFocus();
+    expect(document.activeElement).toBe(document.body);
+    act(() => field('Notes').focus());
     fireEvent.keyDown(field('Notes'), { key: 'Enter' });
     expect(field('Notes')).toHaveFocus();
   });
