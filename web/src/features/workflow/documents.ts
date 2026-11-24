@@ -27,6 +27,7 @@ type ViewportReader = () => DocumentViewport | undefined;
 const MAX_SNAPSHOTS = 50;
 const MAX_HISTORIES = 20;
 const MAX_VIEWPORTS = 200;
+const MAX_RENAMES = 200;
 const VIEWPORT_STORE_KEY = 'bionodulo.viewport.byWorkflow';
 
 function snapshot(workflow: Workflow): WorkflowHistorySnapshot {
@@ -230,6 +231,8 @@ export class WorkflowDocuments {
   private localStatus: SaveStatus = 'saved';
   private sharedId: string | null = null;
   private roomFed = new Set<string>();
+  // Draft ids whose row was created, to the row's id, oldest first.
+  private renamed = new Map<string, string>();
   // Least recently opened first.
   private histories = new Map<string, DocumentHistory>();
   private historyOwner: unknown;
@@ -252,6 +255,7 @@ export class WorkflowDocuments {
     this.localStatus = 'saved';
     this.sharedId = null;
     this.roomFed.clear();
+    this.renamed.clear();
     this.viewports = null;
     this.changed();
     this.statusChanged();
@@ -406,6 +410,12 @@ export class WorkflowDocuments {
   /** A draft's row was created: the tab goes on under the row's id with its undo steps. */
   rename(from: string, to: string): void {
     if (from === to) return;
+    this.renamed.delete(from);
+    this.renamed.set(from, to);
+    for (const oldest of this.renamed.keys()) {
+      if (this.renamed.size <= MAX_RENAMES) break;
+      this.renamed.delete(oldest);
+    }
     const history = this.histories.get(from);
     if (history) {
       this.histories.delete(from);
@@ -424,6 +434,17 @@ export class WorkflowDocuments {
       this.statusChanged();
     }
     this.changed();
+  }
+
+  /**
+   * The id the document that had `id` goes by now: a draft that got its row
+   * since is the row. What refers to a tab by its id (an assistant's
+   * proposal) still finds it after that.
+   */
+  currentId(id: string): string {
+    let current = id;
+    for (let hops = 0; hops < MAX_RENAMES && this.renamed.has(current); hops += 1) current = this.renamed.get(current)!;
+    return current;
   }
 
   /** Forgets every document that is no longer open in a tab. */
@@ -473,7 +494,8 @@ export class WorkflowDocuments {
   }
 
   /**
-   * The tab's content is about to be replaced by a newer revision of its row.
+   * The tab's content is about to be replaced from outside the canvas: by a
+   * newer revision of its row, or by an assistant's proposal that is applied.
    * What the tab holds becomes a step, whatever put it there, and the new
    * content becomes the next one, so an undo goes back to exactly what was
    * there. `held` is the tab's workflow, for a tab that is not on screen.

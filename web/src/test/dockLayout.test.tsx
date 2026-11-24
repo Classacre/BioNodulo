@@ -7,6 +7,9 @@ import { RightDock, type RightDockProps } from '../components/layout/EditorShell
 import {
   DOCK_MIN_WINDOW_WIDTH,
   IDLE_ASSISTANT_REPLY,
+  MIN_CANVAS_WIDTH,
+  PANEL_MAX_WIDTH,
+  PANEL_MIN_WIDTH,
   aiDrawerOpenAtom,
   assistantKeptAtom,
   assistantReplyAtom,
@@ -21,7 +24,6 @@ import {
   openNodeSearch,
   openPanel,
   openRightDock,
-  setCommentsOpen,
   setFloatingPanel,
   setPanelSide,
   setPanelWidth,
@@ -150,8 +152,10 @@ function resetLayoutWidth(windowWidth: number) {
   store.set(editorBoundsAtom, { windowWidth, width: windowWidth - RAIL, height: 700 });
 }
 
-const panel = (width: number): DockRequest => ({ width, resizable: true });
-const drawer = (width: number): DockRequest => ({ width, resizable: false });
+const panel = (width: number): DockRequest => ({ width, min: PANEL_MIN_WIDTH, max: PANEL_MAX_WIDTH });
+const drawer = (width: number): DockRequest => ({ width, min: width, max: width });
+/** The assistant asks for its drawer's width and can be narrowed to 320 px. */
+const assistant = (width: number): DockRequest => ({ width, min: 320, max: Number.POSITIVE_INFINITY });
 
 describe('dockLayout', () => {
   const at = (windowWidth: number, left: DockRequest | null, right: DockRequest | null, lastOpened: 'left' | 'right' = 'left') =>
@@ -166,42 +170,76 @@ describe('dockLayout', () => {
   });
 
   it('gives one side the width it asks for, within the panel limits and the window', () => {
-    expect(at(1440, panel(340), null)).toEqual({ mode: 'docked', left: { width: 340, collapsed: false }, right: null });
-    expect(at(1440, null, drawer(380)).right).toEqual({ width: 380, collapsed: false });
+    expect(at(1440, panel(340), null)).toEqual({ mode: 'docked', left: { width: 340, max: 620, collapsed: false }, right: null });
+    expect(at(1440, null, drawer(380)).right).toEqual({ width: 380, max: 380, collapsed: false });
     expect(at(1440, panel(9000), null).left?.width).toBe(620);
     expect(at(1440, panel(10), null).left?.width).toBe(280);
-    // A narrow window: the panel keeps its least width before it keeps a strip of canvas...
-    expect(at(500, panel(340), null).left?.width).toBe(280);
+    // A narrow window: the panel keeps its least width before it keeps the canvas's minimum...
+    expect(at(800, panel(340), null).left).toEqual({ width: 280, max: 280, collapsed: false });
     // ...and never more than there is.
     expect(at(300, panel(340), null).left?.width).toBe(300 - RAIL);
   });
 
-  it('shows both sides while 240 px of canvas are left between them', () => {
+  it('shows both sides while 480 px of canvas are left between them', () => {
+    expect(MIN_CANVAS_WIDTH).toBe(480);
     expect(at(1440, panel(340), drawer(380))).toEqual({
-      mode: 'docked', left: { width: 340, collapsed: false }, right: { width: 380, collapsed: false },
+      mode: 'docked', left: { width: 340, max: 516, collapsed: false }, right: { width: 380, max: 380, collapsed: false },
     });
-    // 1024: 960 beside the rail = 340 + 380 + 240.
-    expect(at(1024, panel(340), drawer(380))).toEqual({
-      mode: 'overlay', left: { width: 340, collapsed: false }, right: { width: 380, collapsed: false },
+    // 1204: 1140 beside the rail = 280 + 380 + 480.
+    expect(at(1204, panel(340), drawer(380))).toEqual({
+      mode: 'docked', left: { width: 280, max: 280, collapsed: false }, right: { width: 380, max: 380, collapsed: false },
     });
+    expect(at(1203, panel(340), drawer(380)).right?.collapsed).toBe(true);
   });
 
   it('narrows a panel before it hides a side', () => {
-    // 964 beside the rail: 964 - 240 - 380 leaves the panel 344 of the 500 it asked for.
-    expect(at(1028, panel(500), drawer(380), 'right').left).toEqual({ width: 344, collapsed: false });
-    expect(at(1028, panel(500), drawer(380), 'left').left).toEqual({ width: 344, collapsed: false });
+    // 1216 beside the rail: 1216 - 480 - 380 leaves the panel 356 of the 500 it asked for.
+    expect(at(1280, panel(500), drawer(380), 'right').left).toEqual({ width: 356, max: 356, collapsed: false });
+    expect(at(1280, panel(500), drawer(380), 'left').left).toEqual({ width: 356, max: 356, collapsed: false });
     // Two rail panels share: the one opened last gets what it asks for first.
-    expect(at(1024, panel(500), panel(500), 'left')).toMatchObject({ left: { width: 440 }, right: { width: 280, collapsed: false } });
-    expect(at(1024, panel(500), panel(500), 'right')).toMatchObject({ left: { width: 280, collapsed: false }, right: { width: 440 } });
+    expect(at(1280, panel(500), panel(500), 'left')).toMatchObject({ left: { width: 456 }, right: { width: 280, collapsed: false } });
+    expect(at(1280, panel(500), panel(500), 'right')).toMatchObject({ left: { width: 280, collapsed: false }, right: { width: 456 } });
   });
 
   it('keeps the side opened last when both do not fit, and hides the other without closing it', () => {
-    expect(at(800, panel(340), drawer(380), 'right')).toEqual({
-      mode: 'overlay', left: { width: 340, collapsed: true }, right: { width: 380, collapsed: false },
+    // 1024 holds one of Nodes and Runs beside 480 px of canvas: the one opened last.
+    expect(at(1024, panel(340), drawer(380), 'right')).toEqual({
+      mode: 'overlay', left: { width: 340, max: 480, collapsed: true }, right: { width: 380, max: 380, collapsed: false },
     });
-    expect(at(800, panel(340), drawer(380), 'left')).toEqual({
-      mode: 'overlay', left: { width: 340, collapsed: false }, right: { width: 380, collapsed: true },
+    expect(at(1024, panel(340), drawer(380), 'left')).toEqual({
+      mode: 'overlay', left: { width: 340, max: 480, collapsed: false }, right: { width: 380, max: 380, collapsed: true },
     });
+  });
+
+  it('never lets the assistant take the canvas below its minimum, beside a panel or alone', () => {
+    // Widened to 1536 px in a 1920 px window, then the window is 1200 px wide.
+    expect(at(1200, null, assistant(1536)).right).toEqual({ width: 656, max: 656, collapsed: false });
+    // Opened last, it narrows the panel to its least; opened first, it is narrowed to what the panel leaves.
+    expect(at(1200, panel(340), assistant(1536), 'right')).toMatchObject({
+      left: { width: 280, collapsed: false }, right: { width: 376, max: 376, collapsed: false },
+    });
+    expect(at(1200, panel(340), assistant(1536), 'left')).toMatchObject({
+      left: { width: 336, collapsed: false }, right: { width: 320, max: 320, collapsed: false },
+    });
+    // How wide it may get does not depend on how wide it is.
+    for (const width of [320, 500, 900]) {
+      expect(at(1440, panel(340), assistant(width), 'right').right?.max).toBe(616);
+      expect(at(1440, panel(340), assistant(width), 'left').right?.max).toBe(556);
+    }
+  });
+
+  it('leaves the canvas 480 px for every pair of sides in every window that docks or covers', () => {
+    const lefts = [panel(280), panel(340), panel(620)];
+    const rights = [drawer(380), drawer(320), panel(500), assistant(320), assistant(1536)];
+    for (let windowWidth = 1024; windowWidth <= 1920; windowWidth += 8) {
+      const mainWidth = windowWidth - RAIL;
+      for (const left of lefts) for (const right of rights) for (const lastOpened of ['left', 'right'] as const) {
+        const { left: l, right: r } = at(windowWidth, left, right, lastOpened);
+        const shown = [l, r].filter(side => side && !side.collapsed).reduce((sum, side) => sum + side!.width, 0);
+        expect(mainWidth - shown, `${windowWidth} ${JSON.stringify([left, right, lastOpened])}`).toBeGreaterThanOrEqual(MIN_CANVAS_WIDTH);
+        for (const side of [l, r]) if (side) expect(side.width).toBeLessThanOrEqual(side.max);
+      }
+    }
   });
 });
 
@@ -245,7 +283,7 @@ describe('the right side has one owner', () => {
 
   it('closes only what it is asked to close', () => {
     setRunsDrawerOpen(true);
-    setCommentsOpen(false);
+    closeRightDock('comments');
     closeRightDock('ai');
     expect(store.get(rightDockAtom)).toBe('runs');
     setRunsDrawerOpen(false);
@@ -269,7 +307,7 @@ describe('the right side has one owner', () => {
     expect(store.get(rightDockAtom)).toBe('ai');
     togglePanelSide('environments');
     expect(store.get(rightDockAtom)).toBeNull();
-    expect(store.get(shellLayoutAtom).panels).toEqual([{ id: 'environments', placement: 'right', width: 340, collapsed: false }]);
+    expect(store.get(shellLayoutAtom).panels).toEqual([{ id: 'environments', placement: 'right', width: 340, max: 620, collapsed: false }]);
   });
 
   it('brings back a right side that is out of sight instead of closing it', () => {
@@ -302,8 +340,11 @@ describe('the right side has one owner', () => {
     resetLayout(1024);
     openRightDock('ai');
     expect(store.get(shellLayoutAtom).insets).toEqual({ left: 0, right: 0 });
+    store.set(aiDrawerWidthAtom, 420);
+    expect(store.get(shellLayoutAtom).insets).toEqual({ left: 0, right: 420 });
+    // A drawer wider than the canvas's minimum leaves is counted at the most it may take.
     store.set(aiDrawerWidthAtom, 520);
-    expect(store.get(shellLayoutAtom).insets).toEqual({ left: 0, right: 520 });
+    expect(store.get(shellLayoutAtom).insets).toEqual({ left: 0, right: 480 });
   });
 });
 
@@ -316,7 +357,7 @@ describe('an assistant that something else replaced', () => {
     ['the Runs button', () => toggleRunsDrawer()],
     ['a run that opens Runs, "Show results" or the MCP host', () => setRunsDrawerOpen(true)],
     ['the comments button', () => toggleComments()],
-    ['the comments opened from the collaboration menu', () => setCommentsOpen(true)],
+    ['the comments opened from the collaboration menu', () => openRightDock('comments')],
     ['a rail panel docked on the right', () => { setPanelSide('environments', 'right'); openPanel('environments'); }],
     ['an open panel moved to the right', () => { openPanel('environments'); togglePanelSide('environments'); }],
     ['a floating panel docked on the right', () => {
@@ -497,7 +538,7 @@ describe('panels: one per side', () => {
     expect(store.get(openPanelsAtom)).toEqual(['data', 'templates']);
 
     togglePanelSide('data');
-    expect(store.get(shellLayoutAtom).panels).toEqual([{ id: 'data', placement: 'right', width: 620, collapsed: false }]);
+    expect(store.get(shellLayoutAtom).panels).toEqual([{ id: 'data', placement: 'right', width: 620, max: 620, collapsed: false }]);
     expect(JSON.parse(localStorage.getItem('bionodulo.panel.rightDocked')!)).toEqual({ data: true });
   });
 
@@ -566,10 +607,14 @@ describe('what the docks take from the canvas', () => {
     expect(view.shell).toHaveClass('docks-overlay');
     expect(view.inset('left')).toBe('340px');
     expect(view.inset('right')).toBe('0px');
+    // Runs beside Nodes would leave 240 px: Nodes steps out of sight, and 580 px hold the minimap.
     act(() => { openRightDock('runs'); });
+    expect(view.inset('left')).toBe('0px');
     expect(view.inset('right')).toBe('380px');
-    // 240 px are left: no room for a minimap.
-    expect(view.shell).toHaveClass('canvas-crowded');
+    expect(view.shell).not.toHaveClass('canvas-crowded');
+    act(() => { openPanel('nodes'); });
+    expect(view.inset('left')).toBe('340px');
+    expect(view.inset('right')).toBe('0px');
 
     // Focus mode hides the docks: nothing is covered.
     act(() => { store.set(focusModeAtom, true); });
@@ -942,7 +987,7 @@ describe('the assistant\'s width', () => {
 
   beforeEach(() => {
     resetLayout(1024);
-    aiDrawer.width = 520;
+    aiDrawer.width = 420;
     vi.stubGlobal('ResizeObserver', FakeResizeObserver);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const width = parseFloat(this.style.width) || 0;
@@ -962,13 +1007,13 @@ describe('the assistant\'s width', () => {
     expect(store.get(shellLayoutAtom).insets.right).toBe(0);
     act(() => openRightDock('ai'));
 
-    await waitFor(() => expect(store.get(aiDrawerWidthAtom)).toBe(520));
-    expect(store.get(shellLayoutAtom).insets.right).toBe(520);
+    await waitFor(() => expect(store.get(aiDrawerWidthAtom)).toBe(420));
+    expect(store.get(shellLayoutAtom).insets.right).toBe(420);
 
     // The user drags the drawer's edge: the observer started on the mounted drawer reports it.
-    (document.querySelector('.ai-drawer') as HTMLElement).style.width = '600px';
+    (document.querySelector('.ai-drawer') as HTMLElement).style.width = '460px';
     act(() => { for (const measure of observers) measure(); });
-    expect(store.get(aiDrawerWidthAtom)).toBe(600);
+    expect(store.get(aiDrawerWidthAtom)).toBe(460);
 
     act(() => closeRightDock('ai'));
     expect(store.get(aiDrawerWidthAtom)).toBe(0);
@@ -978,7 +1023,7 @@ describe('the assistant\'s width', () => {
   it('covers nothing while the assistant is kept behind another occupant or behind nothing', async () => {
     render(<Editor />);
     act(() => openRightDock('ai'));
-    await waitFor(() => expect(store.get(aiDrawerWidthAtom)).toBe(520));
+    await waitFor(() => expect(store.get(aiDrawerWidthAtom)).toBe(420));
 
     act(() => openRightDock('comments'));
     expect(store.get(shellLayoutAtom).insets.right).toBe(320);

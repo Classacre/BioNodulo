@@ -3100,8 +3100,24 @@ kbd {
 }
 .ai-step-propose-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 6px;
+}
+/* A proposal made for another workflow says which, in place of Apply. */
+.ai-step-propose-elsewhere {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.ai-step-propose-elsewhere > svg { flex: 0 0 auto; margin-top: 2px; }
+.ai-step-propose-go {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ai-model-badge {
   font-size: 10px;

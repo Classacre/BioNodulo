@@ -16,9 +16,12 @@ import {
   rightDockedPanelsAtom,
   type EditorBounds,
 } from '../../state/layoutAtoms';
+import { AI_DRAWER_MIN_WIDTH } from '../../utils/aiAssistant';
 import { isDialogPanel, type PanelId } from '../panels/panelRegistry';
 import {
   COMMENTS_DOCK_WIDTH,
+  PANEL_MAX_WIDTH,
+  PANEL_MIN_WIDTH,
   RUNS_DOCK_WIDTH,
   assistantKeptAtom,
   assistantReplyAtom,
@@ -38,6 +41,8 @@ export interface PanelPlacement {
   id: PanelId;
   placement: 'left' | 'right' | 'float';
   width: number;
+  /** The widest it can be made now (beside the canvas's minimum, or inside the window when it floats): where resizing it stops. */
+  max: number;
   /** Mounted but out of sight: the side has no room, or a newer panel holds it. */
   collapsed: boolean;
 }
@@ -52,6 +57,8 @@ export interface ShellLayout {
   rightDock: { id: RightDock; collapsed: boolean } | null;
   /** The assistant is open but something else has the right side: mounted, hidden, taking no column. */
   assistantKept: boolean;
+  /** The widest the assistant's drawer may be on the right side: what the left side leaves beside the canvas's minimum. */
+  assistantMaxWidth: number;
   /** Open panels that show themselves as a dialog. */
   dialogs: PanelId[];
   /** What the docks cover of the canvas on each side; 0 where a dock has its own column. */
@@ -59,11 +66,22 @@ export interface ShellLayout {
   consoleOpen: boolean;
 }
 
+const fixedWidth = (width: number): DockRequest => ({ width, min: width, max: width });
+
+/**
+ * The assistant asks for the width its drawer has on screen. The layout may
+ * make it narrower, down to its least width; the drawer keeps itself within
+ * assistantMaxWidth, which does not depend on its own width.
+ */
+function assistantRequest(width: number): DockRequest {
+  return { width: Math.max(width, AI_DRAWER_MIN_WIDTH), min: AI_DRAWER_MIN_WIDTH, max: Number.POSITIVE_INFINITY };
+}
+
 function rightDockRequest(dock: RightDock | null, aiWidth: number): DockRequest | null {
-  if (dock === 'runs') return { width: RUNS_DOCK_WIDTH, resizable: false };
-  if (dock === 'comments') return { width: COMMENTS_DOCK_WIDTH, resizable: false };
+  if (dock === 'runs') return fixedWidth(RUNS_DOCK_WIDTH);
+  if (dock === 'comments') return fixedWidth(COMMENTS_DOCK_WIDTH);
   // The assistant has a width once its drawer is on screen; popped out to a window it takes none.
-  if (dock === 'ai' && aiWidth > 0) return { width: aiWidth, resizable: false };
+  if (dock === 'ai' && aiWidth > 0) return assistantRequest(aiWidth);
   return null;
 }
 
@@ -82,21 +100,29 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
   const newest = (ids: PanelId[]): PanelId | undefined => ids[ids.length - 1];
   const leftPanel = newest(docked.filter(id => !rightDocked[id]));
   const rightPanel = newest(docked.filter(id => rightDocked[id]));
-  const panelRequest = (id: PanelId | undefined): DockRequest | null => (id ? { width: width(id), resizable: true } : null);
+  const panelRequest = (id: PanelId | undefined): DockRequest | null =>
+    (id ? { width: width(id), min: PANEL_MIN_WIDTH, max: PANEL_MAX_WIDTH } : null);
 
-  const docks = dockLayout({
+  const aiWidth = get(aiDrawerWidthAtom);
+  const layoutWith = (right: DockRequest | null) => dockLayout({
     windowWidth: bounds.windowWidth,
     mainWidth: Math.max(0, bounds.windowWidth - RAIL_WIDTH),
     left: panelRequest(leftPanel),
-    right: panelRequest(rightPanel) ?? rightDockRequest(rightDock, get(aiDrawerWidthAtom)),
+    right,
     lastOpened: get(lastDockSideAtom),
   });
+  const docks = layoutWith(panelRequest(rightPanel) ?? rightDockRequest(rightDock, aiWidth));
+  // Also before its drawer is measured (it is loading, or back from its own
+  // window), so it never shows wider than the layout can hold for a moment.
+  const assistantMaxWidth = layoutWith(assistantRequest(aiWidth)).right?.max ?? 0;
 
   const placed = (id: PanelId): PanelPlacement => {
-    if (floats[id]) return { id, placement: 'float', width: Math.min(width(id), bounds.width), collapsed: false };
+    if (floats[id]) {
+      return { id, placement: 'float', width: Math.min(width(id), bounds.width), max: Math.min(PANEL_MAX_WIDTH, bounds.width), collapsed: false };
+    }
     const placement = rightDocked[id] ? 'right' : 'left';
     const side: DockSide | null = id === (placement === 'left' ? leftPanel : rightPanel) ? docks[placement] : null;
-    return { id, placement, width: side?.width ?? width(id), collapsed: side?.collapsed ?? true };
+    return { id, placement, width: side?.width ?? width(id), max: side?.max ?? width(id), collapsed: side?.collapsed ?? true };
   };
   const shown = (side: DockSide | null) => (side && !side.collapsed ? side.width : 0);
   const covers = docks.mode === 'overlay' && !get(focusModeAtom);
@@ -107,6 +133,7 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
     panels: framed.map(placed),
     rightDock: rightDock && { id: rightDock, collapsed: rightPanel ? true : docks.right?.collapsed ?? false },
     assistantKept: rightDock !== 'ai' && get(assistantKeptAtom),
+    assistantMaxWidth,
     dialogs: open.filter(isDialogPanel),
     insets: { left: covers ? shown(docks.left) : 0, right: covers ? shown(docks.right) : 0 },
     consoleOpen: get(consoleOpenAtom),
