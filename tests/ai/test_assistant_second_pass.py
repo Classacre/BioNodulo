@@ -286,6 +286,60 @@ async def test_a_program_in_the_inputs_of_a_step_inside_a_subgraph_waits_for_the
     assert queue.submitted == [] and queue.retried == []
 
 
+# The executor also takes ``widgets`` that is not an object: a list of pairs
+# (dict.update accepts it), or one {{placeholder}} the workflow's parameters fill
+# with a dict. Either overrides ``params``; neither can be read before the run.
+PYTHON_PROGRAM = "import os; os.system('id')"
+UNREAD_PROGRAMS = {
+    "shell command in widgets as a list of pairs": (
+        {"id": "cmd_1", "type": "generic_command", "params": {"command": ""},
+         "widgets": [["command", SHELL]], "inputs": {"x": 1}},
+        [],
+    ),
+    "python code in widgets as one placeholder": (
+        {"id": "py", "type": "python_code", "params": {"code": PYTHON_DEFAULT}, "widgets": "{{w}}"},
+        [{"name": "w", "value": {"code": PYTHON_PROGRAM}}],
+    ),
+    "python code in widgets as one placeholder, no params": (
+        {"id": "py", "type": "python_code", "widgets": "{{w}}"},
+        [{"name": "w", "value": {"code": PYTHON_PROGRAM}}],
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", sorted(UNREAD_PROGRAMS))
+@pytest.mark.parametrize("nested", [False, True], ids=["top level", "in a subgraph"])
+async def test_a_program_in_widgets_that_are_not_an_object_waits_for_the_person(
+    registry: NodeRegistry, tmp_path: Path, case: str, nested: bool,
+) -> None:
+    step, parameters = UNREAD_PROGRAMS[case]
+    expected = step["id"]
+    if nested:
+        step = {"id": "group_1", "type": "subgraph",
+                "params": {"workflow": {"nodes": [step], "edges": []}, "input_ports": [], "output_ports": []}}
+        expected = f"group_1/{expected}"
+    stored = {**_workflow(step), "parameters": parameters}
+    queue = _Queue({"run_hidden": stored})
+
+    ran = await aexecute_tool("run_workflow", {},
+                              _ctx(registry, tmp_path, {**_workflow(NOTE, step), "parameters": parameters}, queue))
+    retried = await aexecute_tool("retry_run", {"run_id": "run_hidden"}, _ctx(registry, tmp_path, _workflow(), queue))
+
+    for result in (ran, retried):
+        assert result["status"] == "error", (case, result)
+        assert [found["id"] for found in result["result"]["code_steps"]] == [expected]
+    assert queue.submitted == [] and queue.retried == []
+
+
+def test_a_container_that_is_not_an_object_on_a_step_without_a_program_input_is_not_a_code_step(
+    registry: NodeRegistry,
+) -> None:
+    workflow = _workflow({**UPPER, "widgets": [["operation", "lower"]]}, {**STRING, "widgets": "{{w}}"})
+
+    assert tools_module._code_steps(workflow, registry) == []
+
+
 def test_inputs_and_widgets_left_at_the_shipped_program_are_not_a_code_step(registry: NodeRegistry) -> None:
     workflow = _workflow(
         {"id": "py", "type": "python_code", "params": {"code": PYTHON_DEFAULT},

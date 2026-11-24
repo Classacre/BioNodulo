@@ -1524,7 +1524,8 @@ def _code_steps(
     A step counts when one of its program inputs (:func:`_program_inputs`)
     holds anything but its node type's own default in its params, widgets or
     inputs (:func:`_node_values`), or is fed by a link, whose value is known
-    only at run time. Steps inside a subgraph count under
+    only at run time; all of them count when the node gives its params, widgets
+    or inputs as anything but an object. Steps inside a subgraph count under
     their path ('group_1/cmd_1'). A type the registry does not know is left to
     validation, which refuses to run it.
     """
@@ -1555,9 +1556,16 @@ def _code_steps(
             )
             found += _code_steps(inner, registry, fed=ports, path=f"{path}{node_id}/", depth=depth + 1)
             continue
+        program = _program_inputs(_declared_inputs(registry, node_type))
+        # The executor also takes ``widgets`` given as a list of pairs, or as one
+        # {{placeholder}} the workflow's parameters fill with a dict; values given
+        # in such a shape cannot be read here, so every program input counts.
+        unread = any(node.get(key) is not None and not isinstance(node.get(key), dict)
+                     for key in ("params", "widgets", "inputs"))
         inputs = sorted(
-            name for name, default in _program_inputs(_declared_inputs(registry, node_type)).items()
-            if (node_id, name) in linked
+            name for name, default in program.items()
+            if unread
+            or (node_id, name) in linked
             or any(value not in (None, "", default) for value in _node_values(node, name))
         )
         if inputs:
