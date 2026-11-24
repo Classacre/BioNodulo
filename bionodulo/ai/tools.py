@@ -1762,16 +1762,16 @@ def _declared_inputs(registry: Any, node_type: str) -> dict[str, Any] | None:
 #: can also reach the app's own modules or a startup folder). No reading of the
 #: tools' inputs can see this, so the writing side is what counts.
 _WRITES_ANY_FILE = frozenset({"write_file"})
-#: Names a node's run takes from its values as run plumbing, not as an input:
-#: CommandNode.run (and the CWL runtimes) take `output_dir` as the folder the
-#: tool runs in and writes to, so a workflow that sets it puts a step's outputs
-#: into another step's folder; `context` is the run's own ExecutionContext,
-#: which the executor hands every node (a value under that name makes the
-#: node's call fail today, but it is not the workflow's to give). Other names
-#: in that path are not plumbing a workflow can set: CommandNode overwrites
-#: `output`, and the executor drops names starting with '_' that the type does
-#: not declare. A step that gives `output_dir` or `context`, or is fed one by
-#: a link, counts unless its type shows an input of that name.
+#: Names a node's run takes as run plumbing, not as an input: `output_dir` is
+#: the folder the tool runs in and writes to (CommandNode.run and the CWL
+#: runtimes), `context` the run's own ExecutionContext. Neither is the
+#: workflow's to give, and the executor drops a value a workflow gives or
+#: links under them unless the type declares an input of that name; the check
+#: counts such a step all the same, as it reads the workflow, not the engine.
+#: Other names in that path are not plumbing a workflow can set: CommandNode
+#: overwrites `output`, and the executor drops names starting with '_' that
+#: the type does not declare. A step that gives `output_dir` or `context`, or
+#: is fed one by a link, counts unless its type shows an input of that name.
 _RUN_PLUMBING = frozenset({"output_dir", "context"})
 
 

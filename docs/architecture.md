@@ -245,6 +245,10 @@ template writes the shell syntax around it: in `<(zcat {inputs.reads})` or
 `2>{output}/log.txt` the operator stays and its target is quoted. To write an
 operator, a template writes it as a token of its own.
 
+The executor alone decides where a step runs: a value a workflow gives or
+links under `output_dir` or `context` is dropped before the node runs, unless
+the node's type declares an input of that name.
+
 Not covered: shell text that a node writes as one string without the join
 (an f-string around a value) is quoted only as well as that node quotes it.
 Of the builtin shell nodes, three put a value inside double quotes, where `$(`
@@ -522,9 +526,8 @@ closes that for every reader at once. A test fails when another node type
 declares a text input named for content and an input named for a path to
 write, unless it is counted or reviewed. And a step that gives `output_dir` or
 `context`, or is fed one by a link, counts unless its type shows an input of
-that name (`_RUN_PLUMBING`): `CommandNode` takes `output_dir` from the node's
-values as the folder the tool runs in and writes to, and `context` is the
-run's own context.
+that name (`_RUN_PLUMBING`): the executor drops such a value before the node
+runs (see "Tool commands and the shell"), and the check still counts the step.
 
 The check is not a sandbox. It stops the direct routes: a shell, script or
 command step; a stored form the editor does not write; a step that writes a

@@ -445,6 +445,31 @@ async def test_a_value_given_any_way_a_workflow_gives_one_is_quoted(
     assert "--delimiter ';' >" in ran[0][0]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["value", "empty value", "link"])
+async def test_a_workflow_cannot_choose_the_folder_a_step_runs_in(
+    tmp_path: Path, how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    if how == "link":
+        workflow = _workflow(
+            {"params": {"reads": "r.fq"}},
+            extra_nodes=[
+                {"id": "dir", "type": "string_primitive", "position": [0, 0], "params": {"value": str(elsewhere)}}
+            ],
+            edges=[{"id": "e1", "from": {"node": "dir", "output": "value"}, "to": {"node": "tool", "input": "output_dir"}}],
+        )
+    else:
+        workflow = _workflow({"params": {"reads": "r.fq", "output_dir": "" if how == "empty value" else str(elsewhere)}})
+
+    ran = await _run(tmp_path, workflow, monkeypatch)
+
+    run_dir = tmp_path / "ws"
+    assert Path(ran[0][1]["cwd"]).resolve().is_relative_to(run_dir.resolve())
+    assert f"{Path(ran[0][1]['cwd']) / CodeBuiltTool.NODE_ID}/args.txt" in ran[0][0]
+    assert not elsewhere.exists()
+
+
 def test_a_preview_renders_the_command_as_the_run_does(tmp_path: Path) -> None:
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_registry())
 
