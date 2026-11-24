@@ -277,7 +277,16 @@ whatever it holds (a quote, a blank, a line break):
   `-P` of `unzip` and `zip`; attached to `-p` of 7-Zip (`7z`, `7za`, `7zr`,
   `7zz`); after `-k` and `-K` of `openssl`, and `pass:x` after its
   `-passin` and `-passout`; after the comma of `lftp -u user,x`; after `-a`
-  of `redis-cli`. Such a rule reads only the arguments of its program, and
+  of `redis-cli`; after the percent sign of `-U user%x` (also `--user` and
+  `--username`) of the Samba tools (`smbclient`, `smbget`, `net`, `rpcclient`,
+  `smbcacls`, `smbcquotas`, `smbtree`); after `-P` of `sqlcmd` and `bcp`;
+  after `-p` of the MongoDB tools (`mongo`, `mongosh`, `mongodump`,
+  `mongorestore`, `mongoexport`, `mongoimport`, `mongostat`, `mongotop`,
+  `mongofiles`; a bare `-p` of `mongosh` prompts, so what follows it is read as
+  the password only when it does not look like the next option); and the last
+  argument of `htpasswd -b` (the options come first, `-C` and `-r` take a
+  value, `-n` leaves the password file out and `-D` takes no password). Such a
+  rule reads only the arguments of its program, and
   the program is the command: its first word that is not `NAME=value`, known
   by its base name (behind a path too, without `.exe`), or the command that
   a launcher runs: `env`, `sudo`, `doas`, `time`, `nice`, `nohup`, `setsid`,
@@ -360,12 +369,14 @@ which hold for a shell string and for the text inside one argument:
   SQL (`PASSWORD 'x'`), a password in the source text of a script, a name in
   camelCase in front of `=` or `:` (`accessToken: x`; as an option it is
   masked), a name that ends in `pass` without a separator (`PGPASS=x`, other
-  than `SSHPASS`), `htpasswd -b file user x`, `smbclient -U user%x`,
-  `sqlcmd -P x`, `mongo`'s and `mongodump`'s `-p x`; in a shell string (not
-  in an argument list) also every password that only a rule of a program
-  reads: `mysql -pSECRET`, the login commands' `-p`, `unzip -P`, `7z -p`,
-  `openssl -k` and `-passin pass:`, `lftp -u user,x`, `synapse -p`,
-  `redis-cli -a`.
+  than `SSHPASS`), the password that `smbclient` takes as its second word
+  (`smbclient //srv/share x`); in a shell string (not in an argument list)
+  also every password that only a rule of a program reads: `mysql -pSECRET`,
+  the login commands' `-p`, `unzip -P`, `7z -p`, `openssl -k` and
+  `-passin pass:`, `lftp -u user,x`, `synapse -p`, `redis-cli -a`,
+  `htpasswd -b file user x`, `smbclient -U user%x`, `sqlcmd -P x`, and the
+  `-p x` of the MongoDB tools. A MongoDB address with a password
+  (`mongodb://user:x@host`) is masked as any URL is, in a shell string too.
 
 Limits in an argument list: the argument after a secret option is left alone
 when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
@@ -377,7 +388,8 @@ host and port (`name:digits`, or an empty port). A rule of a program does
 not reach that program behind a launcher the list above does not name
 (`srun`, `mpirun`, `parallel`, `bash -c 'mysql -px'`), nor a command given
 to `ssh` or a launcher as one argument (`ssh host 'mysql -px'`), nor options
-run together with its flag (`mysql -vpx`, `unzip -oP x`); behind `ssh`, an
+run together with its flag (`mysql -vpx`, `unzip -oP x`, the Samba
+tools' `-NU user%x`, `sqlcmd -EP x`); behind `ssh`, an
 option written after the host is read as the command. sshpass and curl are
 known by their word, as in a text, wherever it stands.
 
@@ -420,6 +432,20 @@ without an explicit overwrite argument, and write through a temporary name in
 the target folder, so an interrupted write never leaves a partial file under
 the final name. Reads of workspace files and run logs read no more than they
 return.
+
+The assistant's only network traffic is the request to the model provider the
+user chose. The model library (litellm) would also fetch its price list and the
+beta headers of Anthropic requests from `raw.githubusercontent.com`; the app
+sets `LITELLM_LOCAL_MODEL_COST_MAP` and `LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS`
+to `True` (`bionodulo/ai/llm_backend.py`, before any import of litellm) so it
+reads the copies that ship with the installed version, and a value the person
+set stays. The app shows no cost or context size from that list; litellm uses
+it for the cost of a response (not read) and to recognise a bare model name.
+A model released after the installed litellm therefore has no price and no
+capability flags there, so the OpenAI provider adds the `openai/` prefix to a
+bare name, which needs no list; for a custom or LiteLLM-proxy endpoint a bare
+name that is not in the list needs the `openai/` prefix written in the model
+setting.
 
 "Applied" is not the same as "reviewed": a workflow someone sent is applied as
 soon as it is opened, and a note inside it can ask the assistant to run it.
@@ -536,9 +562,23 @@ code tools on, any public host is fetched.
 
 `read_workspace_file` masks the value after a secret-named key in every text
 file. In JSON and YAML a key counts as in the parsed file (a whole file is
-parsed and masked as data); in other text a name counts when its last word is
+parsed and masked as data): the names `key`, `token`, `secret`, `password`,
+`credential`, `passphrase` and their plurals (`credentials`, `secrets`,
+`passwords`), `pass` alone or after a word that says whose it is (`db_pass`,
+`smtpPass`; not `two_pass`, `n_pass`, `tag_pass`, `bypass`), and `api_keys`,
+`refreshTokens` and the like, where the plural of key or token follows a word
+such as api, access, private, refresh or session (a bare `keys` or `tokens` is
+a list of column names or words; `token_counts` is a count). A true or false
+under such a name is shown, as it says only whether there is a secret
+(`inherit_secrets: true`). In other text a name counts when its last word is
 a secret word (`db_password`, `GITHUB_TOKEN`, `api_key`, but not `sort_key`
-or `token_count`), and the run log mask follows. A value that goes on below
+or `token_count`); in a file that is a configuration (`.env`, `.ini`, `.cfg`,
+`.conf`, `.properties`, `.toml`) the plural names and `pass` count too, which
+code and reports do not read that way (`secrets: set[str]`, `pass: 12`). The
+run log mask follows. A hard link to a key or `.env` file under an ordinary
+name is read like any file: its private-key markers are refused and the
+values after secret names are masked, but a secret under a neutral name
+(`DATABASE_URL`'s user info apart) is shown. A value that goes on below
 its key (a YAML block, brackets left open, a triple-quoted string) is masked
 there too, also in a head the read cut short. A file holding a private key,
 one the file routes refuse (dot-files, `*.pem`, `*.key`, SSH `id_*` keys,
