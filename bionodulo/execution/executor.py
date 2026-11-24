@@ -72,6 +72,11 @@ OUTPUT_SUMMARY_MAX_KEYS = 12
 OUTPUT_SUMMARY_MAX_CHARS = 200
 OUTPUT_SUMMARY_SCAN_CHARS = 2000
 
+# Names the executor itself hands a node's run: the step's own folder and the
+# run's context. A value a workflow gives or links under one of them is dropped
+# unless the node's type declares an input of that name.
+_RUN_PLUMBING = frozenset({"output_dir", "context"})
+
 # Holds its keys (run functions) weakly so node classes defined at runtime
 # (tests, custom nodes) can still be collected.
 _RUN_AWAITS_CACHE: weakref.WeakKeyDictionary[Any, bool] = weakref.WeakKeyDictionary()
@@ -3004,22 +3009,22 @@ class WorkflowExecutor:
         if node_class is None or not hasattr(node_class, "render_command"):
             return None
 
-        from bionodulo.nodes.command_node import _shell_join
+        from bionodulo.nodes.command_node import render_command_for_run
 
         command_inputs = dict(resolved_params)
         node_output_dir = node_dir / str(getattr(node_class, "NODE_ID", "") or "")
         command_inputs["output"] = str(node_output_dir)
         command_inputs["output_dir"] = str(node_output_dir)
         try:
-            command = node_class.render_command(command_inputs)
+            # The same rendering as the run: a shell node's values quoted, its
+            # own operators bare, a value that would become syntax refused.
+            command, _shown = render_command_for_run(node_class, command_inputs)
         except Exception as exc:  # noqa: BLE001 - a preview must not fail the plan
             # Command rendering can legitimately depend on runtime inputs a dry
             # run cannot know yet (e.g. a subgraph port placeholder). Surface the
             # reason on the plan entry instead of failing the whole preview.
             logger.debug("dry-run command render failed for %s: %s", node_class, exc)
             return None
-        if getattr(node_class, "SHELL", False) and isinstance(command, list):
-            return _shell_join(command)
         return command
 
     @staticmethod
@@ -4888,6 +4893,7 @@ class WorkflowExecutor:
                 for k, v in kwargs.items()
                 if not str(k).startswith("_") or k in hidden_inputs
             }
+            kwargs = self._without_run_plumbing(node_class, kwargs)
             kwargs = self._resolve_file_paths(node_class, kwargs)
             node_instance = node_class()
             if asyncio.iscoroutinefunction(node_class.run) and self._run_body_awaits(
@@ -4947,6 +4953,22 @@ class WorkflowExecutor:
             return set()
         hidden = input_types.get("hidden") or {}
         return {str(name) for name in hidden}
+
+    @staticmethod
+    def _without_run_plumbing(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+        """``values`` without the run plumbing a workflow gave or linked, unless the type declares it as an input.
+
+        The executor alone says where a step runs: ``output_dir`` would become
+        the folder a tool runs in and writes to (another step's, or the
+        server's when empty), and ``context`` is the run's own context.
+        """
+        input_types = _input_types(node_class) or {}
+        declared = {
+            str(name)
+            for section in ("required", "optional", "hidden")
+            for name in input_types.get(section) or {}
+        }
+        return {key: value for key, value in values.items() if key not in _RUN_PLUMBING or key in declared}
 
     async def _execute_node_with_retry(
         self,
@@ -5190,7 +5212,7 @@ class WorkflowExecutor:
         for output_name, rule in rules.items():
             if output_name not in outputs:
                 raise RuntimeError(f"Inline validation output '{output_name}' not found for node '{ctx.node_id}'")
-            validator_kwargs = dict(rule)
+            validator_kwargs = self._without_run_plumbing(DataValidatorNode, dict(rule))
             validator_kwargs.pop("enabled", None)
             validator_kwargs["input"] = outputs[output_name]
             validator_kwargs.setdefault("fail_on_error", True)
