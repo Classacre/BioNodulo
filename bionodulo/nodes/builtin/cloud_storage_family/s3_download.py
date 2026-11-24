@@ -9,6 +9,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from bionodulo.core.paths import step_path, step_path_refusal
+
 from .adapter import (
     S3BaseNode,
     node_output_dir,
@@ -56,6 +58,10 @@ class S3DownloadNode(S3BaseNode):
             error = required_text(inputs, field, cls.DISPLAY_NAME)
             if error:
                 return error
+        # The object is written to a file inside the step's own folder.
+        refusal = step_path_refusal("local_path", str(inputs.get("local_path")))
+        if refusal is not None:
+            return refusal
         local_path = normalized_local_path(inputs.get("local_path"), inputs.get("_working_dir"))
         if local_path.exists() and local_path.is_dir():
             return "S3 Download local_path must name a file, not a directory"
@@ -75,15 +81,20 @@ class S3DownloadNode(S3BaseNode):
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         context = kwargs.pop("context", None)
         output_dir = node_output_dir(self, context)
-        local_path = normalized_local_path(kwargs.get("local_path"), output_dir)
-        run_inputs = {
-            **kwargs,
-            "_working_dir": str(output_dir),
-            "local_path": str(local_path),
-        }
+        run_inputs = {**kwargs, "_working_dir": str(output_dir)}
         validation = self.__class__.VALIDATE_INPUTS(run_inputs)
         if validation is not True:
             raise ValueError(f"Input validation failed: {validation}")
+        # Again with links followed, before any folder for it is made.
+        requested = str(kwargs.get("local_path"))
+        try:
+            local_path = step_path(output_dir, requested)
+        except ValueError as exc:
+            raise ValueError(
+                "Input validation failed: Input 'local_path' must be a relative name inside the step's own "
+                f"folder: {requested!r} {exc}"
+            ) from exc
+        run_inputs["local_path"] = str(local_path)
 
         local_path.parent.mkdir(parents=True, exist_ok=True)
         transfer_path = local_path.with_name(f".{local_path.name}.bionodulo-part")
