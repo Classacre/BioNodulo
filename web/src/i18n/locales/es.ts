@@ -1609,7 +1609,7 @@ const es = {
       true: 'Verdadero',
       false: 'Falso',
       invalidJson: 'Introduce un JSON válido',
-      notANumber: 'Introduce un número',
+      notANumber: 'Introduce un número, como 1500 o 0,5',
       belowMin: 'Debe ser al menos {{min}}',
       aboveMax: 'Debe ser como máximo {{max}}',
       notInteger: 'Introduce un número entero',
@@ -1633,6 +1633,8 @@ const es = {
       listFailed: 'No se pudieron listar los archivos.',
       noMatch: 'Ningún archivo coincide con el filtro.',
       empty: 'Esta carpeta está vacía.',
+      firstShown_one: 'Se muestran los primeros {{shown}} de {{count}}. Escribe en el filtro para acotar la lista.',
+      firstShown_other: 'Se muestran los primeros {{shown}} de {{count}}. Escribe en el filtro para acotar la lista.',
     },
   },
   errors: {

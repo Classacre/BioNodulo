@@ -1610,7 +1610,7 @@ const en = {
       true: 'True',
       false: 'False',
       invalidJson: 'Enter valid JSON',
-      notANumber: 'Enter a number',
+      notANumber: 'Enter a number, like 1500 or 0.5',
       belowMin: 'Must be at least {{min}}',
       aboveMax: 'Must be at most {{max}}',
       notInteger: 'Enter a whole number',
@@ -1634,6 +1634,8 @@ const en = {
       listFailed: 'Could not list the files.',
       noMatch: 'No file matches the filter.',
       empty: 'This folder is empty.',
+      firstShown_one: 'The first {{shown}} of {{count}} are shown. Type in the filter to narrow the list.',
+      firstShown_other: 'The first {{shown}} of {{count}} are shown. Type in the filter to narrow the list.',
     },
   },
   errors: {
