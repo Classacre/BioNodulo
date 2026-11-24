@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { isCuratedTemplateInputArtifact } from '../localTemplates';
+import { CURATED_TEMPLATE_INPUTS } from '../generated/curatedTemplateInputs';
+import { curatedInputKeys, outputFile, readTemplates, render } from '../../scripts/gen-curated-template-inputs.mjs';
 
 describe('curated template worker inputs', () => {
   it.each([
@@ -33,5 +36,12 @@ describe('curated template worker inputs', () => {
     'uploads/team-id/counts.csv',
   ])('does not trust a caller-controlled namespace or alias: %s', path => {
     expect(isCuratedTemplateInputArtifact({ path, kind: 'file' })).toBe(false);
+  });
+
+  it('is the list the shipped templates name now (run scripts/gen-curated-template-inputs.mjs after a template change)', () => {
+    const keys = curatedInputKeys(readTemplates());
+    expect(keys.length).toBeGreaterThan(0);
+    expect([...CURATED_TEMPLATE_INPUTS]).toEqual(keys);
+    expect(readFileSync(outputFile, 'utf8').replace(/\r\n/g, '\n')).toBe(render(keys));
   });
 });

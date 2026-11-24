@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertUploadOrigin, decodeToolResult, isMcpApp, listItems, safeHttpsUrl } from './host';
+import { assertUploadOrigin, decodeToolResult, isMcpApp, listItems, safeHttpsUrl } from './hostUtils';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import { defaultsFor } from '../utils';
 import { contextDraft } from './context';

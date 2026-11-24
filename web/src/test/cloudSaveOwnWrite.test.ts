@@ -25,7 +25,7 @@ import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../featur
 import { useMcpRevisionPoller } from '../features/workflow/useMcpRevisionPoller';
 import { useCollabDocSync } from '../hooks/collab/useCollabDocSync';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
-import type { WorkbenchHost } from '../mcp/host';
+import type { WorkbenchHost } from '../mcp/hostUtils';
 import { installMcpRuntime, McpCloudRuntime } from '../mcp/runtime';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { dismissAllNotifications, dismissNotification, getNotificationsSnapshot } from '../state/notifications';

@@ -1,15 +1,21 @@
 /// <reference types="vite/client" />
 
+import { CURATED_TEMPLATE_INPUTS } from './generated/curatedTemplateInputs';
 import type { TemplateInfo, Workflow } from './types';
-import { collectLocalInputArtifacts, type LocalInputArtifact } from './utils/workflowFiles';
+import type { LocalInputArtifact } from './utils/workflowFiles';
 
-type TemplateModule = { default: Workflow } | Workflow;
+// The templates bundled with the editor are the fallback for a host that cannot
+// list or serve its own, so each one is a chunk of its own, loaded only then.
+const loaders = import.meta.glob<Workflow>('../../templates/*.json', { import: 'default' });
 
-const modules = import.meta.glob<TemplateModule>('../../templates/*.json', { eager: true });
+async function templateData(load: () => Promise<Workflow>): Promise<Workflow> {
+  // The module's object is shared by every importer; callers get their own copy.
+  return structuredClone(await load());
+}
 
-function templateData(module: TemplateModule): Workflow {
-  const data = 'default' in module ? module.default : module;
-  return JSON.parse(JSON.stringify(data)) as Workflow;
+// Frames (type "group") and notes are not steps of the workflow.
+function isStep(node: Workflow['nodes'][number]): boolean {
+  return node.type !== 'note' && node.type !== 'group';
 }
 
 function filenameFromPath(path: string): string {
@@ -47,17 +53,17 @@ function deriveTags(name: string, description: string, tools: string[]): string[
 
 function derivePreviewSteps(nodes: Workflow['nodes']): string[] {
   return nodes
-    .filter(node => node.type !== 'note')
+    .filter(isStep)
     .slice(0, 5)
     .map(node => node.ui?.title || node.type.replace(/_/g, ' '))
     .filter(Boolean);
 }
 
-export function listLocalTemplates(): TemplateInfo[] {
-  return Object.entries(modules).map(([path, module]) => {
+export async function listLocalTemplates(): Promise<TemplateInfo[]> {
+  const templates = await Promise.all(Object.entries(loaders).map(async ([path, load]) => {
     const filename = filenameFromPath(path);
     const stem = filename.replace(/\.json$/i, '');
-    const workflow = templateData(module);
+    const workflow = await templateData(load);
     const nodes = Array.isArray(workflow.nodes) ? workflow.nodes : [];
     const meta = workflow as Workflow & { category?: string; tags?: string[]; tools?: string[] };
     const tools = (meta.tools || Array.from(new Set(nodes.map(node => node.type).filter(Boolean)))).sort();
@@ -72,27 +78,21 @@ export function listLocalTemplates(): TemplateInfo[] {
       tags: meta.tags || deriveTags(name, description, tools),
       tools,
       preview_steps: derivePreviewSteps(nodes),
-      node_count: nodes.filter(node => node.type !== 'note').length,
+      node_count: nodes.filter(isStep).length,
     };
-  }).sort((a, b) => a.name.localeCompare(b.name));
+  }));
+  return templates.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function getLocalTemplateWorkflow(filename: string): Workflow | null {
-  const match = Object.entries(modules).find(([path]) => filenameFromPath(path) === filename);
-  if (!match) return null;
-  return templateData(match[1]);
+export async function getLocalTemplateWorkflow(filename: string): Promise<Workflow | null> {
+  const match = Object.entries(loaders).find(([path]) => filenameFromPath(path) === filename);
+  return match ? templateData(match[1]) : null;
 }
 
 // These inputs are supplied by the worker's packaged template fixtures or its
 // public example-data manifest. Trust exact paths from shipped definitions,
 // never a caller's prefix alone: arbitrary local paths still require uploads.
-const curatedInputArtifacts = new Set(
-  Object.values(modules).flatMap(module => collectLocalInputArtifacts(templateData(module)))
-    .filter(({ path }) => /^(?:templates|examples)\/data\//.test(path)
-      && !path.includes('\\')
-      && !path.split('/').some(segment => !segment || segment === '.' || segment === '..'))
-    .map(({ path, kind }) => `${kind}:${path}`),
-);
+const curatedInputArtifacts = new Set(CURATED_TEMPLATE_INPUTS);
 
 export function isCuratedTemplateInputArtifact(artifact: LocalInputArtifact): boolean {
   return curatedInputArtifacts.has(`${artifact.kind}:${artifact.path}`);
