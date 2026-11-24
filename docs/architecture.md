@@ -247,15 +247,24 @@ operator, a template writes it as a token of its own.
 
 The executor alone decides where a step runs (see "Where a step works").
 
-Not covered: shell text that a node writes as one string without the join
-(an f-string around a value) is quoted only as well as that node quotes it.
-Of the builtin shell nodes, three put a value inside double quotes, where `$(`
-and a backtick still run (`artic_minion`, `krona_build_taxonomy`,
-`metaphlan_build_index`), and nine write a value into a here-document, which
-a value holding a line break and the document's end line ends early
-(`allegro`, `bcftools_annotate` and seven ampvis2 nodes); the preview of
-`astral` takes the quotes off a `|` again. They are listed for the node
-owners.
+Shell text, a script or an option file that a node writes itself as one
+string, without the join, holds no value as program text. A script or option
+file is written by Python into the step folder in `PREPARE_EXECUTION` and the
+command starts it by its path, never through a here-document: the ampvis2
+nodes and `amplican` write their R script with every text value as an R string
+literal (`r_string_literal` in `bionodulo/core/r_formula.py`), every number as
+a number and every metadata variable name checked as an R name (ampvis2 may
+read it as code; `ampvis2_setmetadata` indexes columns by string, so any name
+works there); `anndata_manipulate`'s Python script reads its values from a
+JSON file beside it; `allegro`'s option file takes a value only as one word of
+its own format, anything else is refused naming the input; `bcftools_annotate`
+writes inline header lines that are VCF meta lines (`##...`). The
+`amrfinderplus` version-column script gets its values as arguments.
+`krona_build_taxonomy` and `metaphlan_build_index` single-quote their paths
+(the MetaPhlAn index must be a plain name), `artic_minion` writes its checked
+sample name once inside its own quotes, and the preview of `astral` joins its
+words with the engine's join. Not covered: a node that writes such text around
+a value without one of these forms is quoted only as well as it quotes.
 
 ### Where a step works
 
@@ -752,8 +761,15 @@ its labels to awk as data. The node types that still have one of the routes
 are listed for the owner (finding cp4-126).
 
 A tool option that is shell syntax is no route: the engine passes every value
-to a shell tool as one argument (see "Tool commands and the shell"), except in
-the few nodes listed there that write a value into shell text of their own.
+to a shell tool as one argument (see "Tool commands and the shell"). A tool
+that pastes an option into a shell of its own gets only option words and plain
+values (Snippy's `bwaopt` and `rgid`, Shovill's `opts` and `kmers`: letters,
+digits, spaces and `. , : = / + - _`); inputs that a node splits into option
+words take only their declared choices (`lofreq_call`, `lofreq_alnqual`); a
+vcfanno configuration's `lua:` operations may compute with the annotation's
+values and Lua's string, table and math functions, but may not name `os`,
+`io`, code loading (`load*`, `dofile`, `require`, `package`, `module`,
+`debug`) or the global table and metatables (`annotate_vcf`).
 Of the same kind as the two routes and also not looked for: tools read
 configuration and model files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is
