@@ -48,7 +48,7 @@ from bionodulo.core.config import (
 )
 from bionodulo.core.events import EventHub
 from bionodulo.core.workspace import ensure_examples_link, resolve_workspace_root
-from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.execution.headless import build_executor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
 from bionodulo.nodes.registry import NodeRegistry
@@ -275,12 +275,7 @@ def create_app() -> FastAPI:
         app.state.collab_tunnel_url = None
     else:
         # Run queue
-        executor = WorkflowExecutor(
-            workspace_dir=settings.project_root,
-            cache_dir=settings.cache_dir,
-            registry=registry,
-            settings=settings,
-        )
+        executor = build_executor(settings.project_root, settings=settings, registry=registry)
 
         # Durable run store so the queue survives restarts.
         try:

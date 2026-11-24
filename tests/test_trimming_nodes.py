@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
-from bionodulo.environments.manifest import workflow_to_packages
+from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.builtin.trimming_family import CutadaptNode, TrimGaloreNode, TrimmomaticNode
 from bionodulo.nodes.registry import NodeRegistry
 from scripts.gen_node_index import build_index
@@ -236,7 +236,7 @@ def test_trim_galore_environment_metadata_is_declared() -> None:
 
     registry = NodeRegistry.create_isolated()
     registry.load_builtin_nodes()
-    assert workflow_to_packages({"nodes": [{"id": "trim", "type": "trim_galore"}]}, registry) == [
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "trim", "type": "trim_galore"}]}, registry).all_packages) == [
         "cutadapt",
         "fastqc",
         "trim-galore",

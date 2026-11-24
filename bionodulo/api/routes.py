@@ -61,7 +61,7 @@ from bionodulo.execution.queue import RunQueue, RunStatus, node_failure_reason
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.export import export_workflow
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
-from bionodulo.environments.manifest import (
+from bionodulo.environments.store import (
     delete_env_dir,
     duplicate_env_dir,
     get_env_dir,
@@ -572,8 +572,6 @@ def _environment_readiness(workflow: dict[str, Any], registry: Any) -> dict[str,
     Never raises: a readiness check must not be able to fail validation.
     ``lock_available: None`` means "could not determine".
     """
-    import tempfile
-
     from bionodulo.nodes.registry_catalog import registry_execution_blockers
 
     blockers = registry_execution_blockers(workflow, registry)
@@ -581,9 +579,10 @@ def _environment_readiness(workflow: dict[str, Any], registry: Any) -> dict[str,
         return {"id": None, "packages": [], "lock_available": False,
                 "execution_ready": False, "blockers": blockers}
 
-    from bionodulo.environments.manifest import (
+    from bionodulo.environments.lockfiles import environment_lock_available
+    from bionodulo.environments.plan import (
+        _manifest_text_for_plan,
         get_environment_plan_id,
-        materialize_committed_environment,
         workflow_to_environment_plan,
     )
     from bionodulo.execution import env_lock_cache
@@ -594,8 +593,7 @@ def _environment_readiness(workflow: dict[str, Any], registry: Any) -> dict[str,
         if not packages:
             return {"id": "base", "packages": [], "lock_available": True}
         env_lock_cache.install()
-        with tempfile.TemporaryDirectory() as probe:
-            available = materialize_committed_environment(probe, plan) is not None
+        available = environment_lock_available(plan)
         readiness = {
             "id": get_environment_plan_id(plan),
             "packages": packages,
@@ -605,8 +603,6 @@ def _environment_readiness(workflow: dict[str, Any], registry: Any) -> dict[str,
             # Hand back the manifest so the caller can have it solved without
             # reimplementing plan rendering. Only on a miss — it is useless
             # otherwise and just inflates every validate response.
-            from bionodulo.environments.manifest import _manifest_text_for_plan
-
             readiness["manifest"] = _manifest_text_for_plan(plan)
         return readiness
     except Exception as error:  # noqa: BLE001
@@ -1507,11 +1503,25 @@ async def list_workspace_files(request: Request, path: str = "") -> dict[str, An
     }
 
 
+def _is_partial_file(name: str) -> bool:
+    """A download or assistant write still in progress: ``.<name>.<random>.part``."""
+    return name.startswith(".") and name.endswith(".part")
+
+
 def _list_directory(target: Path, root: Path) -> list[dict[str, Any]]:
-    """Directories first, then files, each by case-insensitive name."""
+    """Directories first, then files, each by case-insensitive name.
+
+    Files still being written under a temporary name are left out; they get
+    their real name, or disappear, when the write ends.
+    """
     entries: list[dict[str, Any]] = []
     for entry in sorted(target.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())):
-        stat = entry.stat()
+        if _is_partial_file(entry.name):
+            continue
+        try:
+            stat = entry.stat()
+        except FileNotFoundError:
+            continue
         entries.append({
             "name": entry.name,
             "path": str(entry.relative_to(root)),
@@ -2343,7 +2353,7 @@ async def api_install_pixi(request: Request) -> dict[str, Any]:
     Emits progress events via the WebSocket event hub so the
     frontend can stream logs in real-time.
     """
-    from bionodulo.manager.runtime_installer import (
+    from bionodulo.environments.pixi import (
         install_managed_pixi,
         is_pixi_installed,
     )
@@ -2463,7 +2473,6 @@ async def list_environments(request: Request) -> dict[str, Any]:
 # Environment ids are always 16 lowercase hex characters (a manifest hash or a
 # uuid4 prefix for duplicates); anything else cannot name an environment.
 _ENV_ID_RE = re.compile(r"[0-9a-f]{16}")
-_ENV_PACKAGE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def _env_dir_or_404(settings: Settings, env_id: str) -> Path:

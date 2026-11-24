@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
-from bionodulo.environments.manifest import workflow_to_packages
+from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -380,8 +380,8 @@ def test_s3_environment_metadata_is_declared() -> None:
 
     assert EXECUTABLE_TO_CONDA_PACKAGE["aws"] == "awscli"
     assert PACKAGE_MIN_VERSIONS["awscli"] == "2.36.2"
-    assert workflow_to_packages({"nodes": [{"id": "upload", "type": "s3_upload"}]}, registry) == ["awscli"]
-    assert workflow_to_packages({"nodes": [{"id": "download", "type": "s3_download"}]}, registry) == ["awscli"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "upload", "type": "s3_upload"}]}, registry).all_packages) == ["awscli"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "download", "type": "s3_download"}]}, registry).all_packages) == ["awscli"]
 
 
 def test_s3_download_anonymous_adds_no_sign_request(tmp_path: Path) -> None:

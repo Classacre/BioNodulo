@@ -251,3 +251,66 @@ def test_native_linux_workspace_supports_stdout_publication(tmp_path: Path) -> N
 
     resolver._verify_declarative_stdout_workspace(spec, tmp_path)
     assert not tuple(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_a_proven_executable_is_not_hashed_or_run_again_until_it_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import threading
+
+    import bionodulo.execution.subprocess_runner as subprocess_runner
+    import bionodulo.nodes.declarative_cwl as runtime
+
+    executable = tmp_path / "tool"
+    executable.write_bytes(b"tool v1")
+    digest = "sha256:" + "1" * 64
+    environment = SimpleNamespace(environment_id="locked-runtime")
+    spec = SimpleNamespace(environment=environment, outputs=())
+    probe = SimpleNamespace(
+        probe_id="tool-version",
+        fingerprint="sha256:tool",
+        expected_version="1.0",
+        version_arguments=("--version",),
+        version_line_prefix="tool",
+    )
+    node_class = SimpleNamespace(
+        CONTRACT_SPEC=spec,
+        ENVIRONMENT={"type": "declarative_cwl", "name": "locked-runtime", "digest": digest},
+    )
+    hashed_on: list[bool] = []
+    version_output = {"stdout": "tool 1.0\n"}
+    runs: list[list[str]] = []
+
+    def sha256_file(_path: Path) -> str:
+        hashed_on.append(threading.current_thread() is threading.main_thread())
+        return probe.fingerprint
+
+    async def run(command: list[str], **_kwargs: Any) -> dict[str, Any]:
+        runs.append(command)
+        return dict(version_output)
+
+    monkeypatch.setattr(runtime, "_validate_bound_spec", lambda _spec: spec)
+    monkeypatch.setattr(runtime, "_environment_digest", lambda _spec: digest)
+    monkeypatch.setattr(runtime, "_assert_supported_host", lambda _spec: None)
+    monkeypatch.setattr(runtime, "_probe_for", lambda _spec: probe)
+    monkeypatch.setattr(runtime, "_locked_executable", lambda _spec, _probe: executable)
+    monkeypatch.setattr(runtime, "_sha256_file", sha256_file)
+    monkeypatch.setattr(subprocess_runner, "run_subprocess", run)
+    monkeypatch.setattr(resolver, "_VERIFIED_EXECUTABLES", type(resolver._VERIFIED_EXECUTABLES)())
+
+    assert await resolver._verify_declarative_cwl_class(node_class, tmp_path) is None
+    assert await resolver._verify_declarative_cwl_class(node_class, tmp_path) is None
+    # The digest is computed in a worker thread, once.
+    assert hashed_on == [False]
+    assert len(runs) == 1
+
+    # A changed executable is proven again, and a failure is never remembered.
+    executable.write_bytes(b"tool v2, longer")
+    version_output["stdout"] = "tool 2.0\n"
+    for _ in range(2):
+        error = await resolver._verify_declarative_cwl_class(node_class, tmp_path)
+        assert error is not None and "did not report locked version" in error
+    assert len(hashed_on) == 3
+    assert len(runs) == 3

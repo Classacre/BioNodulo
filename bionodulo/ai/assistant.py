@@ -321,9 +321,15 @@ def _complete_cited_paper_draft(
                 return None, f"Could not connect the input placeholder to {port}."
     # Lay out this new method draft without stacking all tool-created nodes.
     # Existing user workflows are excluded by the caller's paper_scope guard.
-    for index, node in enumerate(method_nodes):
-        node["position"] = [520, 100 + index * 600]
-    helper_nodes = [node for node in draft.workflow.get("nodes", []) if node not in method_nodes]
+    # Every tool call copies the draft, so a node a tool returned is not the
+    # draft's own node any more: place the draft's nodes, found by id.
+    method_node_ids = [node["id"] for node in method_nodes]
+    draft_nodes = [node for node in draft.workflow.get("nodes", []) if isinstance(node, dict)]
+    by_id = {node.get("id"): node for node in draft_nodes}
+    for index, node_id in enumerate(method_node_ids):
+        by_id[node_id]["position"] = [520, 100 + index * 600]
+    placed = set(method_node_ids)
+    helper_nodes = [node for node in draft_nodes if node.get("id") not in placed]
     for index, node in enumerate(helper_nodes):
         node["position"] = [80, 80 + index * 280]
     checked = execute_tool("validate_workflow", {}, draft)

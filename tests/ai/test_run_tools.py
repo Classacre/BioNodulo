@@ -86,7 +86,7 @@ async def test_run_workflow_queues_the_run_and_returns_at_once(tmp_path: Path) -
         record = await _settled(queue, run_id)
         assert record["status"] == "completed"
         status = await aexecute_tool("get_run_status", {"run_id": run_id}, ctx)
-        assert status["result"]["status"] == "completed"
+        assert status["result"]["run_status"] == "completed"
     finally:
         await queue.shutdown()
 
@@ -186,7 +186,7 @@ async def test_assistant_queues_reads_the_failure_drafts_the_fix_and_queues_it_o
     assert drafted.proposed_workflow["nodes"][0]["params"]["fixed"] is True
 
     second = {step.name: step.result for step in applied.steps if step.type == "tool_result"}
-    assert second["get_run_status"]["result"]["status"] == "completed"
+    assert second["get_run_status"]["result"]["run_status"] == "completed"
     assert len(run_ids) == 2
     assert applied.reply == "The applied fix ran and the run completed."
 
@@ -293,6 +293,59 @@ async def test_explain_last_failure_without_failures_or_queue() -> None:
 
     missing = await aexecute_tool("explain_last_failure", {}, ToolContext(workflow={}))
     assert missing["status"] == "error"
+
+
+# --- get_run_status ----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_is_a_successful_status_answer_without_the_workflow() -> None:
+    from bionodulo.ai.runtime import tool_failed
+
+    record = {
+        "run_id": "r7", "status": "failed", "workflow_id": "wf", "workflow_name": "Alignment",
+        "created_at": 100.0, "started_at": 101.0, "finished_at": 130.5,
+        "workflow": {"nodes": [{"id": "align", "type": "bwa_mem", "params": {"reference": "ref.fa"}}]},
+        "node_statuses": [
+            {"node_id": "fetch", "status": "completed", "type": "input_file"},
+            {"node_id": "align", "status": "failed", "type": "bwa_mem", "error": "bwa exited with code 1"},
+        ],
+        "result": {
+            "status": "failed",
+            "error": "Node align failed",
+            "node_results": {"align": {"status": "failed", "outputs": {"bam": "/very/large/output"}}},
+            "metadata": {"nodes": {
+                "fetch": {"status": "completed", "started_at": 101.0, "finished_at": 101.25},
+                "align": {"status": "failed", "started_at": 101.25, "finished_at": 130.5},
+            }},
+        },
+    }
+    ctx = ToolContext(workflow={}, run_queue=_FakeQueue(history=[], records={"r7": record}))
+
+    answer = await aexecute_tool("get_run_status", {"run_id": "r7"}, ctx)
+
+    assert answer["status"] == "ok", answer
+    assert tool_failed(answer) is False
+    assert answer["result"] == {
+        "run_id": "r7", "workflow_id": "wf", "workflow_name": "Alignment",
+        "run_status": "failed", "run_error": "Node align failed",
+        "created_at": 100.0, "started_at": 101.0, "finished_at": 130.5,
+        "node_statuses": [
+            {"node_id": "fetch", "status": "completed", "type": "input_file", "seconds": 0.25},
+            {"node_id": "align", "status": "failed", "type": "bwa_mem", "error": "bwa exited with code 1",
+             "seconds": 29.25},
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_run_status_of_an_unknown_run_is_a_tool_error() -> None:
+    ctx = ToolContext(workflow={}, run_queue=_FakeQueue(history=[], records={}))
+
+    answer = await aexecute_tool("get_run_status", {"run_id": "nope"}, ctx)
+
+    assert answer["status"] == "error"
+    assert "not found" in answer["error"]
 
 
 # --- get_dependency_report ---------------------------------------------------------

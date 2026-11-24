@@ -2292,7 +2292,8 @@ def test_env_prefix_skips_unready_env(tmp_path: Path) -> None:
     so a half-installed (red) env wrapped every command in `pixi run` against an
     unsolvable env — which hangs the run. The env must be fully installed first.
     """
-    from bionodulo.environments.manifest import get_env_dir, get_env_id, workflow_to_packages
+    from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
+    from bionodulo.environments.store import get_env_dir
 
     class ToolNode:
         REQUIRED_CONDA_PACKAGES = ["samtools"]
@@ -2313,8 +2314,7 @@ def test_env_prefix_skips_unready_env(tmp_path: Path) -> None:
     assert executor._env_prefix_for_node(node, executor._workflow_env(workflow)) == []
 
     # Manifest present but env never installed -> still system PATH (no pixi run).
-    packages = workflow_to_packages(workflow, Registry())
-    env_dir = get_env_dir(get_env_id(packages), tmp_path)
+    env_dir = get_env_dir(get_environment_plan_id(workflow_to_environment_plan(workflow, Registry())), tmp_path)
     env_dir.mkdir(parents=True, exist_ok=True)
     (env_dir / "pixi.toml").write_text("[workspace]\n", encoding="utf-8")
     assert executor._workflow_env(workflow).ready is False
@@ -2325,12 +2325,9 @@ def test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from bionodulo.environments.manifest import (
-        get_env_dir,
-        get_environment_plan_id,
-        workflow_to_environment_plan,
-    )
-    from bionodulo.manager import runtime_installer
+    from bionodulo.environments import pixi
+    from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
+    from bionodulo.environments.store import get_env_dir
 
     class DefaultNode:
         REQUIRED_CONDA_PACKAGES = ["samtools"]
@@ -2363,7 +2360,7 @@ def test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env(
     (env_dir / ".pixi/envs/manta/bin").mkdir(parents=True)
     manifest_path = env_dir / "pixi.toml"
     manifest_path.write_text("[workspace]\n", encoding="utf-8")
-    monkeypatch.setattr(runtime_installer, "get_pixi_path", lambda: Path("/opt/pixi"))
+    monkeypatch.setattr(pixi, "get_pixi_path", lambda: Path("/opt/pixi"))
 
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
     node = {"id": "sv", "type": "manta", "_node_class": MantaNode}
@@ -2682,12 +2679,9 @@ async def test_loop_body_nodes_follow_the_env_isolation_setting(
     monkeypatch: pytest.MonkeyPatch,
     isolation: str,
 ) -> None:
-    from bionodulo.environments.manifest import (
-        get_env_dir,
-        get_environment_plan_id,
-        workflow_to_environment_plan,
-    )
-    from bionodulo.manager import runtime_installer
+    from bionodulo.environments import pixi
+    from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
+    from bionodulo.environments.store import get_env_dir
 
     class Tool:
         RETURN_NAMES = ("out",)
@@ -2719,7 +2713,7 @@ async def test_loop_body_nodes_follow_the_env_isolation_setting(
     (env_dir / ".pixi/envs/default/bin").mkdir(parents=True)
     manifest_path = env_dir / "pixi.toml"
     manifest_path.write_text("[workspace]\n", encoding="utf-8")
-    monkeypatch.setattr(runtime_installer, "get_pixi_path", lambda: Path("/opt/pixi"))
+    monkeypatch.setattr(pixi, "get_pixi_path", lambda: Path("/opt/pixi"))
     Tool.prefixes = []
     executor = WorkflowExecutor(
         workspace_dir=tmp_path,

@@ -43,6 +43,7 @@ def _loaded_after(statement: str, candidates: tuple[str, ...]) -> list[str]:
         ("import bionodulo.execution.errors", ("bionodulo.execution.executor", "bionodulo.execution.queue")),
         ("import bionodulo.ai.llm_backend", ("bionodulo.ai.assistant", "bionodulo.ai.tools")),
         ("import bionodulo.environments.manifest", ("bionodulo.execution.executor",)),
+        ("import bionodulo.environments.provision", ("bionodulo.execution.executor", "bionodulo.nodes.registry")),
         ("from bionodulo.converter import import_from_galaxy", ("bionodulo.converter.cwl_converter",)),
     ],
 )
