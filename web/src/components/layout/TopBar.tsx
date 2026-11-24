@@ -11,7 +11,7 @@ import { useCommand } from '../../commands/useCommand';
 import { openPanel } from '../../features/layout/layoutActions';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
-import { assistantMarkAtom } from '../../features/layout/shellLayout';
+import { assistantMarkAtom, rightDockWaiting, shellLayoutAtom } from '../../features/layout/shellLayout';
 import { batchCountAtom } from '../../state/runAtoms';
 import { connectionStatusAtom, queuedRunCountAtom, type ConnectionStatus } from '../../state/runs';
 import type { QueueMode } from '../../types';
@@ -113,16 +113,26 @@ function RunsButton() {
   const { t } = useTranslation();
   const activeRuns = useAtomValue(queuedRunCountAtom);
   const open = useAtomValue(runsDrawerOpenAtom);
+  // Open for want of nothing but room: not pressed, and pressing it brings it back.
+  const layout = useAtomValue(shellLayoutAtom);
+  const waiting = open && rightDockWaiting(layout, 'runs');
+  const label = activeRuns > 0 ? t('topbar.runsActive', { count: activeRuns }) : t('topbar.runs');
   return (
     <CommandButton
       commandId="runs.toggle"
-      className="btn btn-sm runs-button"
-      label={t('topbar.showRuns')}
-      aria-label={activeRuns > 0 ? t('topbar.runsActive', { count: activeRuns }) : t('topbar.runs')}
-      aria-pressed={open}
+      className={`btn btn-sm runs-button${waiting ? ' is-waiting' : ''}`}
+      label={waiting ? `${t('topbar.showRuns')}. ${t('panels.waitingHint')}` : t('topbar.showRuns')}
+      aria-label={waiting ? `${label}. ${t('panels.waitingHint')}` : label}
+      aria-pressed={open && !waiting}
     >
       {t('topbar.runs')}
-      {activeRuns > 0 && <span className="runs-button-badge" aria-hidden>{activeRuns > 99 ? '99+' : activeRuns}</span>}
+      {/* Always in the layout, its number drawn by CSS: a run starting must not move the controls beside this button. */}
+      <span
+        className="runs-button-badge"
+        data-count={activeRuns > 99 ? '99+' : activeRuns}
+        data-idle={activeRuns === 0 ? '' : undefined}
+        aria-hidden
+      />
     </CommandButton>
   );
 }
@@ -140,15 +150,18 @@ function AIButton() {
   const { t } = useTranslation();
   const command = useCommand('ai.open');
   const open = useAtomValue(aiDrawerOpenAtom);
+  const layout = useAtomValue(shellLayoutAtom);
+  const waiting = open && rightDockWaiting(layout, 'ai');
   const mark = useAtomValue(assistantMarkAtom);
-  const label = withShortcut(t(mark ? AI_BUTTON_LABEL_KEYS[mark] : 'topbar.aiAssistant'), command.shortcut);
+  const name = withShortcut(t(mark ? AI_BUTTON_LABEL_KEYS[mark] : 'topbar.aiAssistant'), command.shortcut);
+  const label = waiting ? `${name}. ${t('panels.waitingHint')}` : name;
   return (
     <button
-      className="btn btn-ai btn-sm"
+      className={`btn btn-ai btn-sm${waiting ? ' is-waiting' : ''}`}
       onClick={() => { void command.run(); }}
       title={label}
       aria-label={label}
-      aria-pressed={open}
+      aria-pressed={open && !waiting}
     >
       <Icon name="wand" size={14} />
       {mark && <span className="btn-ai-mark" data-mark={mark} aria-hidden="true" />}

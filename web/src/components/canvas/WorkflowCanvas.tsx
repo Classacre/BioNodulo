@@ -134,7 +134,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   const view = useSubgraphView({ nodes, edges, workflowId, onNodesChange, onEdgesChange, onPushHistory });
   const { refs, jumpToNavDepth } = view;
-  const { selectedIds, selectedIdsRef, onSelectionChange } = useCanvasSelection(onCollabSelection);
+  const { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange } = useCanvasSelection(onCollabSelection);
   const cursor = useCursorBroadcast(onCollabCursor);
   const graph = useRfGraph({ view, objectInfo, settings, missingDependencyNodeIds, snapToGrid, workflowId, onPushHistory });
   const camera = useCanvasCamera({
@@ -163,7 +163,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   const edits = useCanvasActions({
     view, hostRef, setRfNodes: graph.setNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
-    onNodesChange, onEdgesChange, fitView, frameAspect: camera.frameAspect, pastePoint: placement.pastePoint, menuOpen: menu !== null,
+    onNodesChange, onEdgesChange, fitView, revealBox: camera.revealBox, frameAspect: camera.frameAspect, pastePoint: placement.pastePoint, menuOpen: menu !== null,
     openProperties: setPropsNodeId, openComments: setCommentOpenNodeId, objectInfo,
   });
   const { actions, executeSelected, createGroupFromSelection, ungroupSelection, autoLayout, exitSubgraph } = edits;
@@ -182,9 +182,12 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   useImperativeHandle(ref, () => ({
     fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect,
     getSelectedNodeIds: () => Array.from(selectedIdsRef.current),
+    getSelectedLinkIds: () => Array.from(selectedLinkIdsRef.current),
+    getSelectedFrameIds: () => refs.nodes.current
+      .filter(node => node.type === 'group' && selectedIdsRef.current.has(node.id)).map(node => node.id),
     executeSelected, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout, actions,
   }), [
-    fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect, selectedIdsRef,
+    fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect, selectedIdsRef, selectedLinkIdsRef, refs,
     executeSelected, createGroupFromSelection, ungroupSelection, exitSubgraph, autoLayout, actions,
   ]);
 
@@ -270,8 +273,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         {(graph.helperLines.horizontal !== undefined || graph.helperLines.vertical !== undefined) && (
           <HelperLines horizontal={graph.helperLines.horizontal} vertical={graph.helperLines.vertical} />
         )}
-        {/* Multiplayer: remote cursors + on-node comment pins/threads, both drawn
-            in flow coords via <ViewportPortal> so they pan/zoom with the graph. */}
+        {/* Multiplayer: remote cursors and comment pins are drawn in flow coords via
+            <ViewportPortal> so they pan and zoom with the graph; the comment thread
+            popover is placed on the screen beside its node (NodeComments). */}
         {collabSessionActive && collabUsers && (
           <CollabCursors users={collabUsers} currentUserId={currentUserId} />
         )}

@@ -689,10 +689,10 @@ HOSTILE: dict[str, tuple[dict[str, Any], str, bool]] = {
                   edges=[{"id": "e1", "from": {"node": 1, "output": "value"}, "to": {"node": 2, "input": "command"}}]), SHAPE, True),
     "ids that are the same once read as text": (_workflow({**TEXT, "id": "1"}, {**CMD, "id": 1}), SHAPE, True),
     "an id used twice: the last node runs": (_workflow({**TEXT, "id": "x"}, {**CMD, "id": "x"}), SHAPE, True),
-    "an empty id": (_workflow({**CMD, "id": ""}), SHAPE, True),
-    "an id with space around it": (
+    "an empty id: the executor refuses it (not a plain name)": (_workflow({**CMD, "id": ""}), SHAPE, False),
+    "an id with space around it: the executor refuses it (not a plain name)": (
         _workflow(TEXT, {**EMPTY_CMD, "id": " cmd_1"},
-                  edges=[{**TEXT_TO_CMD, "to": {"node": " cmd_1", "input": "command"}}]), SHAPE, True),
+                  edges=[{**TEXT_TO_CMD, "to": {"node": " cmd_1", "input": "command"}}]), SHAPE, False),
     "an id that is null: the executor leaves the node out": (_workflow({**CMD, "id": None}), SHAPE, False),
     # how a node gets its type
     "a type in another case: the executor finds no class": (_workflow({**CMD, "type": "Generic_Command"}), SHAPE, False),

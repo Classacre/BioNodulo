@@ -18,7 +18,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
+import { isColorParam } from '../../utils/nodeLayout';
 import type { NumberError } from '../../utils/paramValidation';
+import { isFileParamSpec } from './FileParamControl';
 
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 
@@ -55,6 +57,18 @@ export function leaveFieldForNode(field: HTMLElement): void {
   else field.blur();
 }
 
+/**
+ * Whether ParamControl lays the parameter's label out on a row of its own,
+ * above a control as wide as the node (JSON, text of several lines, a file
+ * path), rather than in the node's label column.
+ */
+export function labelOnOwnRow(pKey: string, spec: InputSpec): boolean {
+  if (spec.type === 'BOOLEAN' || (Array.isArray(spec.options) && spec.options.length > 0)) return false;
+  if (spec.type === 'INT' || spec.type === 'FLOAT') return false;
+  if (spec.type === 'JSON') return true;
+  return !isColorParam(pKey, spec) && (Boolean(spec.multiline) || isFileParamSpec(spec));
+}
+
 export type FieldError = NumberError | 'invalid-json';
 
 /** The text a number field starts from: the stored number, or text a value was stored as. */
@@ -80,6 +94,9 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
   const { t } = useTranslation();
   const [local, setLocal] = useState<unknown>(() => (isNumberField ? numberText(external) : external));
   const [error, setError] = useState<FieldError | null>(null);
+  // An edit has been committed here: from then on an empty required field is
+  // marked, as a number's reason shows only once the user has left the field.
+  const [settled, setSettled] = useState(false);
   const edited = useRef(false);
   // The number or JSON field, whose own validity the dialog checks before it closes.
   const checkedField = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
@@ -109,6 +126,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
   const commit = (next: unknown) => {
     if (!edited.current) return;
     edited.current = false;
+    setSettled(true);
     onCommit(next);
   };
 
@@ -167,7 +185,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
   };
 
   return {
-    local, setLocal, error, edited, checkedField, change, commit, errorMessage, showError, onFocus, onEscape, onEnter,
+    local, setLocal, error, settled, edited, checkedField, change, commit, errorMessage, showError, onFocus, onEscape, onEnter,
     skipBlur,
   };
 }

@@ -78,7 +78,7 @@ export default function RunFilters({ runs, value, onChange, t }: {
           className={`run-filter is-${filter}`}
           onClick={() => onChange(filter)}
         >
-          <span className="run-filter-label">{t(FILTER_KEYS[filter])}</span>{' '}
+          {t(FILTER_KEYS[filter])}{' '}
           <span className="run-filter-count">{counts[filter]}</span>
         </button>
       ))}

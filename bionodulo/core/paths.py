@@ -20,6 +20,24 @@ from bionodulo.core.workspace import resolve_workspace_root
 # name. No separators, no leading dot (so never "." or ".."), bounded length.
 _SAFE_SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
+# A plain name is wider than a safe segment: a node id holds its type's name,
+# and one type is called "Extract genomic DNA 1". It must still be one folder
+# name that every system the run may reach (the desktop on Windows, a cloud or
+# HPC machine on Linux) reads the same way, with nothing Windows drops at its
+# end and no device name. And a step's folder ends up in the paths its tool
+# node writes into shell, R or Python text of its own, often unquoted: so a
+# plain name holds letters, digits, spaces, "_", "-" and "." only, never a
+# separator, a colon, a quote or a character a shell or a script reads as
+# syntax. The length bound counts UTF-8 bytes: file systems limit a name in
+# bytes (ext4: 255) or UTF-16 units (NTFS: 255), and 128 UTF-8 bytes stay
+# within both, whatever the characters.
+PLAIN_NAME_MAX_LENGTH = 128
+_PLAIN_NAME_PUNCTUATION = frozenset(" _-.")
+_CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"} | {f"{port}{number}" for port in ("COM", "LPT") for number in "0123456789¹²³"}
+)
+
 # File names that conventionally hold credentials, wherever they sit, plus the
 # default settings/config names as a second layer behind the resolved-path check.
 # The key files: SSH keys (no extension), PKCS#12 bundles, PuTTY keys and
@@ -81,6 +99,39 @@ def safe_segment(name: str) -> str:
     if not isinstance(name, str) or not _SAFE_SEGMENT_RE.fullmatch(name):
         raise ValueError(f"Invalid name: {name!r}")
     return name
+
+
+def plain_name_problem(name: str) -> str | None:
+    """Why *name* cannot be the name of one folder, or None when it can.
+
+    A plain name is 1 to 128 bytes long in UTF-8 and holds letters, digits,
+    spaces, ``_``, ``-`` and ``.`` only (so no path separator, colon, quote,
+    shell or script syntax, or control character); it is not "." or "..",
+    does not start or end with a space or a dot, and is no Windows device
+    name (CON, NUL, COM1 and the like, also with an extension).
+    """
+    if not name:
+        return "it is empty"
+    if len(name.encode("utf-8", "surrogatepass")) > PLAIN_NAME_MAX_LENGTH:
+        return f"it is longer than {PLAIN_NAME_MAX_LENGTH} bytes"
+    if name in (".", ".."):
+        return "it names the current or the parent folder"
+    for character in name:
+        if character.isalnum() or character in _PLAIN_NAME_PUNCTUATION:
+            continue
+        if unicodedata.category(character) in _CONTROL_CATEGORIES:
+            return "it holds a control character"
+        return f"it holds {character!r}; a plain name holds letters, digits, spaces, '_', '-' and '.' only"
+    if name != name.strip() or name.startswith(".") or name.endswith("."):
+        return "it starts or ends with a space or a dot"
+    if name.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES:
+        return "it is a device name on Windows"
+    return None
+
+
+def printable_name(name: str) -> str:
+    """*name* as a message can show it: a name with a control character in it escaped as a whole."""
+    return name if name.isprintable() else name.encode("unicode_escape").decode("ascii")
 
 
 def safe_child(root: Path, name: str) -> Path:

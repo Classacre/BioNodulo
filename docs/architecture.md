@@ -245,9 +245,7 @@ template writes the shell syntax around it: in `<(zcat {inputs.reads})` or
 `2>{output}/log.txt` the operator stays and its target is quoted. To write an
 operator, a template writes it as a token of its own.
 
-The executor alone decides where a step runs: a value a workflow gives or
-links under `output_dir` or `context` is dropped before the node runs, unless
-the node's type declares an input of that name.
+The executor alone decides where a step runs (see "Where a step works").
 
 Not covered: shell text that a node writes as one string without the join
 (an f-string around a value) is quoted only as well as that node quotes it.
@@ -258,6 +256,65 @@ a value holding a line break and the document's end line ends early
 (`allegro`, `bcftools_annotate` and seven ampvis2 nodes); the preview of
 `astral` takes the quotes off a `|` again. They are listed for the node
 owners.
+
+### Where a step works
+
+Each step works in a folder of its own that the engine makes:
+`<workspace>/runs/<run id>/<node id>`; for the nodes of a subgraph, the same
+inside the subgraph's folder; for the steps of a loop or try/catch body,
+`iterations/<n>/<node id>`, `parallel/<n>/<node id>` or
+`try_catch/<branch>/<node id>` inside the folder of the step that runs the
+body. A workflow cannot move it.
+
+- The names the engine hands a node itself are not workflow values. A value
+  a workflow gives or links under `output_dir` or `context` (`_RUN_PLUMBING`
+  in `bionodulo/execution/executor.py`) is dropped before the node runs, at
+  every depth: a parameter, the `{"value": ...}` form, a workflow parameter,
+  a link, a subgraph port, a step of a loop or try/catch body. A type that
+  declares an input of that name keeps its value. The run goes on; the
+  step's log says once that the value was ignored, and `run_metadata.json`
+  keeps the same line under `ignored_run_plumbing`. The CWL importers refuse
+  a tool input of either name.
+- A node id is the name of the step's folder, so it must be a plain name
+  (`plain_name_problem` in `bionodulo/core/paths.py`): letters, digits,
+  spaces, `_`, `-` and `.`, 1 to 128 bytes in UTF-8 (file systems limit a
+  name in bytes or UTF-16 units, not characters); not `.` or `..`; no
+  space or dot at either end; no Windows device name (`CON`, `NUL`, `COM1`
+  and the like). That leaves out separators, the drive colon and control
+  characters, and also quotes and every character a shell or a script reads
+  as syntax: the folder's path ends up in shell, R and Python text that tool
+  nodes write themselves, often unquoted. A space inside is fine: the editor
+  names a node `<type>_<8 hex characters>`, and one type is called "Extract
+  genomic DNA 1".
+  Validation reports every node, at any level, whose id is not a plain name,
+  and the engine refuses such a workflow before any step runs (`POST
+  /api/runs` answers 400 with the same message). As a second line, a step's
+  folder that resolves outside its parent folder (through a link an earlier
+  step left in its place) is not used: the step fails.
+
+The programs a step starts run in its folder, which the steps before it can
+write. They get the server's environment without credentials, changed so
+that an interpreter does not load start-up code from there
+(`_tool_environment` in `bionodulo/execution/subprocess_runner.py`; an exact
+environment, as a container gets, is used as given):
+
+- R: `R_PROFILE_USER` and `R_ENVIRON_USER` name the person's own
+  `.Rprofile` and `.Renviron` in the home folder when they exist, else an
+  empty file, so R no longer reads those files from the working folder. A
+  value the person set for the server, or that the node sets, is kept.
+  `Rscript --vanilla` reads neither, as before.
+- Perl: `PERL_USE_UNSAFE_INC` is not passed on, so `.` stays off `@INC`.
+- The app's own Python in an HPC job is started with `-P`: the job runs in
+  its submission folder, which would otherwise come first on the module path
+  of `python -m`.
+
+Not done for Python tools: `PYTHONSAFEPATH` would keep the working folder off
+the module path of `python -m` and `python -c` (the AMAS nodes set it for themselves;
+`ivar_removereads`, `pangenome_gene`, `pangenome_stats`, `sv_stats`), but it
+also drops a script's own folder, which a tool that imports a module lying
+next to its entry script needs (SPAdes and QUAST are candidates). It waits
+for a check of every tool environment on Linux. A tool that starts a helper
+script by a relative name from its working folder is a matter of its node.
 
 ### Secrets in what a run shows and stores
 
@@ -554,7 +611,7 @@ declares a text input named for content and an input named for a path to
 write, unless it is counted or reviewed. And a step that gives `output_dir` or
 `context`, or is fed one by a link, counts unless its type shows an input of
 that name (`_RUN_PLUMBING`): the executor drops such a value before the node
-runs (see "Tool commands and the shell"), and the check still counts the step.
+runs (see "Where a step works"), and the check still counts the step.
 
 The check is not a sandbox. It stops the direct routes: a shell, script or
 command step; a stored form the editor does not write; a step that writes a

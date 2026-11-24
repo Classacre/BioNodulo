@@ -161,6 +161,72 @@ export function fitPaddingPx(...args: Parameters<typeof fitPadding>) {
   return px(fitPadding(...args));
 }
 
+/** A camera: the flow origin on the canvas, in pixels, and the zoom. */
+export interface Camera {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/** How far a span [from, to] must move to lie inside [min, max]; its start wins when it does not fit. */
+function shiftInto(from: number, to: number, min: number, max: number): number {
+  if (from < min) return min - from;
+  if (to > max) return Math.max(max - to, min - from);
+  return 0;
+}
+
+/**
+ * The camera that brings `box` (flow coordinates; something just placed, such
+ * as a paste) into sight with the least change, or null when it is in sight
+ * already: wholly inside the canvas, clear of what lies along its edges and of
+ * the corner overlays. A box that fits at the current zoom is moved by the
+ * smallest pan that brings it in, to the margin a fit keeps, and clear of a
+ * corner overlay it would come to lie under; the zoom never changes. Only a
+ * box larger than the canvas lowers the zoom, as a fit capped at the current
+ * zoom does; the zoom is never raised.
+ */
+export function revealCamera(cover: FrameCover, camera: Camera, box: Box, minZoom: number, ratio: number = FIT_ALL.padding): Camera | null {
+  const corners = cover.corners.filter(corner => corner.width > 0 && corner.height > 0);
+  const onScreen = (at: Camera): Box => ({
+    x: box.x * at.zoom + at.x, y: box.y * at.zoom + at.y, width: box.width * at.zoom, height: box.height * at.zoom,
+  });
+  const underCorner = (shown: Box) => corners.find(corner => overlaps(shown, {
+    x: corner.x - CORNER_REACH, y: corner.y - CORNER_REACH,
+    width: corner.width + 2 * CORNER_REACH, height: corner.height + 2 * CORNER_REACH,
+  }));
+  const free = { left: cover.edges.left, top: cover.edges.top, right: cover.width - cover.edges.right, bottom: cover.height - cover.edges.bottom };
+  const now = onScreen(camera);
+  const inSight = now.x >= free.left - 0.5 && now.y >= free.top - 0.5
+    && now.x + now.width <= free.right + 0.5 && now.y + now.height <= free.bottom + 0.5;
+  if (inSight && !underCorner(now)) return null;
+
+  const padding = fitPadding(cover, ratio);
+  const room = { left: padding.left, top: padding.top, right: cover.width - padding.right, bottom: cover.height - padding.bottom };
+  if (now.width > room.right - room.left || now.height > room.bottom - room.top) {
+    const view = getViewportForBounds(box, cover.width, cover.height, minZoom, camera.zoom, px(fitPadding(cover, ratio, [box], { min: minZoom, max: camera.zoom })));
+    return { x: view.x, y: view.y, zoom: Math.min(view.zoom, camera.zoom) };
+  }
+  const pan = (shown: Box, limits: typeof room): Camera => ({
+    x: camera.x + shiftInto(shown.x, shown.x + shown.width, limits.left, limits.right),
+    y: camera.y + shiftInto(shown.y, shown.y + shown.height, limits.top, limits.bottom),
+    zoom: camera.zoom,
+  });
+  const moved = pan(now, room);
+  const corner = underCorner(onScreen(moved));
+  if (!corner) return moved;
+  // Under a corner overlay: above it, or beside it, whichever moves the view
+  // least; a way that has no room for the box is not taken.
+  const onLeft = corner.x + corner.width / 2 < cover.width / 2;
+  const ways = [
+    { ...room, bottom: Math.min(room.bottom, corner.y - CORNER_MARGIN) },
+    onLeft ? { ...room, left: Math.max(room.left, corner.x + corner.width + CORNER_MARGIN) }
+      : { ...room, right: Math.min(room.right, corner.x - CORNER_MARGIN) },
+  ].filter(limits => limits.right - limits.left >= now.width && limits.bottom - limits.top >= now.height)
+    .map(limits => pan(now, limits));
+  const distance = (to: Camera) => Math.hypot(to.x - camera.x, to.y - camera.y);
+  return ways.sort((a, b) => distance(a) - distance(b))[0] ?? moved;
+}
+
 /**
  * Frames a shared workflow once, when collaboration fills a tab that opened
  * with no nodes (joining a room, following someone, opening an invite that

@@ -129,6 +129,7 @@ describe('the shortcut sheet', () => {
       ['Duplicate the selection', 'Alt+drag a selected node'],
       ['Rename a node or group', 'Double-click its title'],
       ['Go to the next field of a node', 'Tab (Shift+Tab goes back)'],
+      ['Finish editing a field', 'Enter (Escape puts it back)'],
     ]);
   });
 

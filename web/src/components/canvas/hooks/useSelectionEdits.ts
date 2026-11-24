@@ -4,7 +4,7 @@
 // (the commands pass the selection, or the node a menu was opened on) at the
 // level on screen, and is one history step.
 import { useCallback, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { useReactFlow, type FitViewOptions, type Node as RFNode } from '@xyflow/react';
+import { useReactFlow, type Node as RFNode } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { portsOfNode } from '../../../features/canvasInput/connectNewNode';
 import { requestNodeSelection } from '../../../features/canvasInput/createNode';
@@ -13,6 +13,7 @@ import { getCanvasPlacementReader } from '../../../state/canvasViewport';
 import { toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowNode } from '../../../types';
 import { isIOPanelNode, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
+import type { Box } from '../../../utils/cameraPolicy';
 import { typesCompatible } from '../../../utils/typeCompat';
 import { alignRects, distributeRects, type AlignEdge, type AlignRect, type DistributeAxis, type Moves } from '../alignment';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
@@ -56,11 +57,12 @@ interface SelectionEditsInput {
   /** Where a paste goes when no point is given; see useCanvasPlacement. */
   pastePoint: () => { point: FlowPoint; centred: boolean };
   deleteRequestRef: RefObject<DeleteRequest | null>;
-  fitView: (options?: FitViewOptions) => void;
+  /** Brings a box placed on the level into sight with the least move (useCanvasCamera). */
+  revealBox: (box: Box) => void;
 }
 
 export function useSelectionEdits({
-  view, objectInfo, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, fitView,
+  view, objectInfo, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, revealBox,
 }: SelectionEditsInput): SelectionEdits {
   const rf = useReactFlow();
   const { t } = useTranslation();
@@ -111,13 +113,13 @@ export function useSelectionEdits({
     // Puts the copy where asked or, when something is there, at the nearest
     // free spot, in the frame it lands in; the new nodes become the selection.
     // With the links from outside, a cut's subgraph ports come back too. A
-    // copy too large for the view (a big snippet) is framed, so it is not
-    // added out of sight.
+    // copy that lands out of sight is brought into it with the least move:
+    // a pan at the same zoom, and a lower zoom only for a copy larger than
+    // the canvas (a big snippet). A copy in sight moves nothing.
     const place = (payload: ClipboardPayload, desired: FlowPoint, withIncoming: boolean): WorkflowNode[] => {
       const reader = getCanvasPlacementReader();
-      const visible = reader?.visibleRect() ?? null;
       const size = { width: payload.bbox.width, height: payload.bbox.height };
-      const at = reader ? findFreePosition(desired, size, reader.occupiedRects(), visible, { grid: reader.snapGrid() }) : desired;
+      const at = reader ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid() }) : desired;
       const made = instantiate(payload, at, { withIncoming, prefix: prefix(), canLink });
       const ids = made.nodes.map(node => node.id);
       const added = new Set(ids);
@@ -137,9 +139,7 @@ export function useSelectionEdits({
       onEndHistory();
       requestNodeSelection(ids);
       if (unlinked) toast.info(t('canvas.pasteLinksLeftOut', { count: unlinked }));
-      const inView = !visible || (at.x >= visible.x && at.y >= visible.y
-        && at.x + size.width <= visible.x + visible.width && at.y + size.height <= visible.y + visible.height);
-      if (!inView) fitView({ nodes: ids.map(id => ({ id })) });
+      revealBox({ ...at, ...size });
       return next.filter(node => added.has(node.id));
     };
 
@@ -250,6 +250,6 @@ export function useSelectionEdits({
     };
   }, [
     rf, t, objectInfo, refs, emitView, emitNodes, emitRoot, onPushHistory, onBeginHistory, onEndHistory, pastePoint, sizeOf, newSizeOf,
-    setRfNodes, deleteRequestRef, fitView,
+    setRfNodes, deleteRequestRef, revealBox,
   ]);
 }

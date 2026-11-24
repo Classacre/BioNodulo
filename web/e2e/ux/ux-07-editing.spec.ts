@@ -57,7 +57,10 @@ const big = (() => {
 // neutral grey; String Operations has free outputs in several type colours.
 const lone = workflowOf('Lone', [dbg('lone', 0, 0), upper('ops', 320, 0)], []);
 
-const TEMPLATES = { chain, loose, big, lone } as const;
+// One node near each corner of the canvas once the workflow is framed.
+const corners = workflowOf('Corners', [str('tl', 0, 0), str('tr', 1500, 0), str('bl', 0, 900), str('br', 1500, 900)], []);
+
+const TEMPLATES = { chain, loose, big, lone, corners } as const;
 type TemplateId = keyof typeof TEMPLATES;
 
 const ready = {
@@ -250,6 +253,41 @@ test.describe('copy, paste and duplicate', () => {
     // The second paste at the same point goes next to the first, not on it.
     expect(second).not.toBe(first);
     await expectNoOverlap(node(page, second), node(page, first));
+  });
+
+  test('a paste keeps the zoom; it moves the view only when the copy would be out of sight, and then only by a pan', async ({ editorHost, page }) => {
+    const ids = await openTemplate(editorHost, page, 'chain');
+    await page.locator('.react-flow__controls-zoomout').click();
+    await settled(page);
+    const zoom = await zoomOf(page);
+    expect(zoom).toBeLessThan(1);
+    const camera = () => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
+    await selectNodes(page, [ids.other]);
+    await page.keyboard.press('Control+c');
+
+    // At the pointer, with room for the copy: nothing moves.
+    const before = await camera();
+    const inView = await spot(page, 0.45, 0.3);
+    await page.mouse.move(inView.x, inView.y);
+    await page.keyboard.press('Control+v');
+    await expect(nodes(page)).toHaveCount(5);
+    await settled(page);
+    expect(await camera()).toBe(before);
+    await expectInside(selected(page), pane(page));
+
+    // At the pointer near the bottom-right corner, where the copy would hang out of the canvas:
+    // the view pans just enough to show it, at the same zoom.
+    const corner = await spot(page, 0.97, 0.97);
+    await page.mouse.move(corner.x, corner.y);
+    await page.keyboard.press('Control+v');
+    await expect(nodes(page)).toHaveCount(6);
+    await settled(page, { quietFrames: 6 });
+    expect(await camera()).not.toBe(before);
+    expect(await zoomOf(page)).toBeCloseTo(zoom, 5);
+    await expectInside(selected(page), pane(page));
+    for (const overlay of ['.react-flow__minimap', '.react-flow__controls']) {
+      if (await page.locator(overlay).count()) await expectNoOverlap(selected(page), page.locator(overlay));
+    }
   });
 
   test('a copy made in one tab pastes in another', async ({ editorHost, page, context }) => {
@@ -901,4 +939,26 @@ test.describe('cut, frames and menus act on what they name', () => {
       await look(page, PKG, `10-free-port-ring-${palette}`);
     });
   }
+});
+
+test.describe('popovers on the canvas', () => {
+  test('the comment and the log popover of a node in each corner lie wholly inside the canvas, beside their node, at 1024 x 700', async ({ editorHost, page }) => {
+    await resizeTo(page, { width: 1024, height: 700 });
+    const ids = await openTemplate(editorHost, page, 'corners');
+    await settled(page);
+    const canvas = page.locator('.workflow-canvas-host');
+    for (const name of ['tl', 'tr', 'bl', 'br']) {
+      for (const [item, popover] of [['Add comment', '.collab-comment-popover'], ['View logs', '.node-logs-popover']] as const) {
+        await header(page, ids[name]).click({ button: 'right', position: { x: 12, y: 10 } });
+        await contextMenu(page).getByRole('menuitem', { name: item }).click();
+        const shown = page.locator(popover);
+        await expect(shown).toBeVisible();
+        await settled(page);
+        await expectInside(shown, canvas);
+        await expectNoOverlap(shown, node(page, ids[name]));
+        await shown.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect(shown).toHaveCount(0);
+      }
+    }
+  });
 });

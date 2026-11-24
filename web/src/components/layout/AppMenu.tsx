@@ -3,8 +3,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent a
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { APP_MENU, SEPARATOR, setAppMenuButton, visibleEntries, type AppMenuEntry } from '../../commands/appMenu';
-import { useCommandContext } from '../../commands/context';
-import { executeCommand, isCommandVisible, useCommands, type Command } from '../../commands/registry';
+import { useCommandContext, type CommandContext } from '../../commands/context';
+import { executeCommand, isCommandEnabled, isCommandVisible, useCommands, type Command } from '../../commands/registry';
 import { hasOpenOverlay } from '../../state/overlays';
 import { getPaletteRevision, listPalettes, paletteDisplayName, subscribePalette } from '../../state/palettes';
 import Icon from '../ui/Icon';
@@ -22,15 +22,39 @@ function BrandMark() {
   );
 }
 
-function toMenuItems(entries: readonly AppMenuEntry[], commands: ReadonlyMap<string, Command>, t: TFunction): MenuItem[] {
-  return entries.map((entry, index): MenuItem => {
+/**
+ * A menu shows icons on every row or on none: rows with and without one side
+ * by side read as a menu that was never finished. Checkbox and radio rows draw
+ * their mark in the icon's place and take no part in the count.
+ */
+function withUniformIcons(items: MenuItem[]): MenuItem[] {
+  const rows = items.filter(item => item.kind !== 'separator' && item.kind !== 'checkbox' && item.kind !== 'radio');
+  const complete = rows.every(item => item.icon);
+  return items.map(item => (!complete && item.icon ? { ...item, icon: undefined } : item));
+}
+
+function toMenuItems(
+  entries: readonly AppMenuEntry[],
+  commands: ReadonlyMap<string, Command>,
+  t: TFunction,
+  ctx: CommandContext | null,
+): MenuItem[] {
+  const items = entries.map((entry, index): MenuItem => {
     if (entry === SEPARATOR) return { key: `separator-${index}`, kind: 'separator' };
     if (typeof entry === 'string') {
       const command = commands.get(entry);
       // A command that reports a state is a toggle and shows its mark.
       return { key: entry, commandId: entry, icon: command?.icon, kind: command?.checked ? 'checkbox' : 'action' };
     }
-    if ('items' in entry) return { key: entry.id, label: t(entry.titleKey), children: toMenuItems(entry.items, commands, t) };
+    if ('items' in entry) {
+      const children = toMenuItems(entry.items, commands, t, ctx);
+      // A submenu none of whose commands can act now is greyed out, as they are.
+      const allDisabled = ctx !== null && entry.items.every(item => {
+        const command = typeof item === 'string' ? commands.get(item) : undefined;
+        return item === SEPARATOR || (command !== undefined && !isCommandEnabled(command, ctx));
+      });
+      return { key: entry.id, label: t(entry.titleKey), children, disabled: allDisabled };
+    }
     // Trying a palette keeps the menu open, so several can be compared.
     const palettes = listPalettes().filter(palette => commands.has(`palette.${palette.id}`));
     return {
@@ -47,6 +71,7 @@ function toMenuItems(entries: readonly AppMenuEntry[], commands: ReadonlyMap<str
         })),
     };
   });
+  return withUniformIcons(items);
 }
 
 /**
@@ -115,7 +140,7 @@ export default function AppMenu() {
     ? APP_MENU.flatMap(section => {
       const entries = visibleEntries(section.items, isVisible);
       return entries.length > 0
-        ? [{ key: section.id, label: t(section.titleKey), children: toMenuItems(entries, commands, t) }]
+        ? [{ key: section.id, label: t(section.titleKey), children: toMenuItems(entries, commands, t, ctx) }]
         : [];
     })
     : [];

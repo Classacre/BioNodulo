@@ -36,6 +36,31 @@ describe('workflow history ownership', () => {
     expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: edited.nodes }));
   });
 
+  it('says whether there is a step to go back to or forward to, also for an edit still waiting for its step', () => {
+    const { result, rerender, props } = setup();
+    // A document nobody has edited has nothing to undo or redo.
+    expect(result.current.canUndo()).toBe(false);
+    expect(result.current.canRedo()).toBe(false);
+
+    const edited = graph('doc-a', 'edited A');
+    act(() => { result.current.queuePatch({ nodes: edited.nodes }); });
+    rerender({ ...props, workflow: edited });
+    // Undo works before the 350 ms flush, so the menu must offer it then.
+    expect(result.current.canUndo()).toBe(true);
+    expect(result.current.canRedo()).toBe(false);
+
+    act(() => vi.advanceTimersByTime(350));
+    expect(result.current.canUndo()).toBe(true);
+    act(() => result.current.undo());
+    expect(result.current.canUndo()).toBe(false);
+    expect(result.current.canRedo()).toBe(true);
+
+    // A new edit after an undo cuts off the redo.
+    const other = graph('doc-a', 'other A');
+    act(() => { result.current.queuePatch({ nodes: other.nodes }); });
+    expect(result.current.canRedo()).toBe(false);
+  });
+
   it('commits a pending graph after 350 ms and deduplicates identical edits', () => {
     const { result, rerender, apply, props } = setup();
     const edited = graph('doc-a', 'edited A');

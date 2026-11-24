@@ -99,7 +99,9 @@ export default function RunButton({ menuItems, menuTitle, modes = [], blockedCou
         {progress
           ? <Icon name="stop" size={14} />
           : submitting ? <Icon name="spinner" size={14} /> : <Icon name="play" size={14} />}
-        <span className="run-split-label">{progress ? t('topbar.stop') : t('topbar.run')}</span>
+        <span className="run-split-label" data-sizer={progress ? t('topbar.run') : t('topbar.stop')}>
+          {progress ? t('topbar.stop') : t('topbar.run')}
+        </span>
         {blocked && (
           <span className="run-blocked-mark" aria-hidden>
             <Icon name="warning" size={12} />

@@ -23,7 +23,7 @@ import {
   type DockSideName,
   type RightDock,
 } from './dockLayout';
-import { shellLayoutAtom } from './shellLayout';
+import { panelWaiting, shellLayoutAtom } from './shellLayout';
 
 const store = getDefaultStore();
 
@@ -81,7 +81,7 @@ function claimSide(id: PanelId): void {
 
 /** Open, but out of sight because the two sides do not fit beside each other. */
 function panelCollapsed(id: PanelId): boolean {
-  return store.get(shellLayoutAtom).panels.some(panel => panel.id === id && panel.collapsed);
+  return panelWaiting(store.get(shellLayoutAtom), id);
 }
 
 /**

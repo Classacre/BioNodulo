@@ -60,8 +60,8 @@ export interface RunFeedbackHost {
   showNode: (nodeId: string) => void;
   /** Bring the run's results into view. */
   showResults: (runId: string) => void;
-  /** Open the console: on that run's lines when a run is named, else as it is (a dry run's plan). */
-  showConsole: (runId?: string) => void;
+  /** Open the console: on that run's lines (on one node's when a node is named) when a run is named, else as it is (a dry run's plan). */
+  showConsole: (runId?: string, nodeId?: string) => void;
 }
 
 /** What a dry run planned: nodes that would execute and nodes whose result is already cached. */
@@ -321,14 +321,11 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     const reason = state.error ? firstLine(failureReason(state.error)) : '';
     const subject = state.failedNodeId ? nodeTitle(state, state.failedNodeId) : runName(state);
     const actions: NotificationOptions['actions'] = [];
-    if (state.failedNodeId) {
-      const nodeId = state.failedNodeId;
-      actions.push({ label: t('runFeedback.showNode'), onClick: () => host.showNode(nodeId) });
-    } else {
-      // No node to point at (a cloud run that failed while setting up): the
-      // log is where the rest of the story is.
-      actions.push({ label: t('runFeedback.showLog'), onClick: () => host.showConsole(state.runId) });
-    }
+    const nodeId = state.failedNodeId;
+    if (nodeId) actions.push({ label: t('runFeedback.showNode'), onClick: () => host.showNode(nodeId) });
+    // The log is where the rest of the story is, and for a run that failed
+    // while setting up (no node to point at) the only place.
+    actions.push({ label: t('runFeedback.showLog'), onClick: () => host.showConsole(state.runId, nodeId) });
     if (state.error) {
       const full = failureReason(state.error);
       actions.push({ label: t('runFeedback.copyError'), onClick: () => deps.copy(full) });

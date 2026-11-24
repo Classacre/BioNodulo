@@ -36,7 +36,7 @@ export const RUN_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Workflow,
     when: hostOnly,
     allowRepeat: false,
-    enabled: canSubmitRun,
+    enabled: ctx => canSubmitRun(ctx) && ctx.hasSelection,
     run: ctx => { ctx.canvas?.executeSelected(); },
   },
   {

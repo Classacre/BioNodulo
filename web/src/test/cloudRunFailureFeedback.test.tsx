@@ -99,7 +99,7 @@ describe('a cloud run reports its end like a local run', () => {
     expect(toast.actions.map(action => action.label)).toEqual(['Show log', 'Copy error']);
     toast.actions[0].onClick(toast.id);
     // The console opens on this run's lines.
-    expect(host.showConsole).toHaveBeenCalledExactlyOnceWith('run-fail');
+    expect(host.showConsole).toHaveBeenCalledExactlyOnceWith('run-fail', undefined);
     expect(runFeedback.phaseOf('run-fail')).toBe('failed');
 
     // The poller is asked about the run again (a reload of the run list, a

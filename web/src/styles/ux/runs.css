@@ -6,7 +6,9 @@
 /* --- Status filters: one row of chips with counts ----------------------- */
 .run-filters {
   display: flex;
-  gap: 3px;
+  /* A long translation moves its chip to a second row; it is never cut. */
+  flex-wrap: wrap;
+  gap: 4px;
   width: 100%;
 }
 .run-filter {
@@ -14,9 +16,7 @@
   align-items: center;
   justify-content: center;
   gap: 3px;
-  /* The chips share the row: a long translation shrinks its chip before the row wraps. */
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
   padding: 2px 6px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -26,11 +26,6 @@
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-}
-.run-filter-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .run-filter:hover {
   border-color: var(--border-2);
@@ -324,7 +319,7 @@
 .run-detail-chip.is-file:hover {
   border-color: var(--border);
 }
-/* The label over the path; the path wraps beside its Copy button. */
+/* The label over the path; the path shares its line with the Copy button. */
 .run-detail-folder {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -336,10 +331,7 @@
   color: var(--text-2);
 }
 .run-detail-folder-path {
-  min-width: 0;
   padding-top: 2px;
-  overflow-wrap: anywhere;
-  font-family: 'JetBrains Mono', monospace;
 }
 .run-detail-folder .btn,
 .run-detail-load-error .btn {
@@ -402,34 +394,45 @@
   color: var(--text-2);
 }
 /*
- * The head gives way first, down to 2ch; then the tail (the run's own folder)
- * is cut with an ellipsis inside its own box. The tail does not flex-shrink,
- * so it never loses a pixel while the head still has room to give; its
- * max-width caps it at what is left beside the shortest head. Nothing paints
- * outside the path's box.
+ * A path on one line (the console header and the run detail). The head gives
+ * way first, down to 2ch; then the start of the tail (the run's own folder) is
+ * cut with an ellipsis, and the last characters of it stay. The tail does not
+ * flex-shrink, so it never loses a pixel while the head still has room to
+ * give; its max-width caps it at what is left beside the shortest head.
+ * Nothing paints outside the path's box.
  */
-.console-outputs-path {
+.middle-path {
   display: flex;
   min-width: 0;
   overflow: hidden;
   font-family: 'JetBrains Mono', monospace;
   color: var(--text);
 }
-.console-outputs-path-head {
+.middle-path-head {
   flex: 0 1 auto;
   min-width: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.console-outputs-path-tail {
+.middle-path-tail {
+  display: flex;
   flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+}
+.middle-path-head + .middle-path-tail {
+  max-width: calc(100% - 2ch);
+}
+.middle-path-tail-start {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.console-outputs-path-head + .console-outputs-path-tail {
-  max-width: calc(100% - 2ch);
+.middle-path-tail-end {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
