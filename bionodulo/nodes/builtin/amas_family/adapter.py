@@ -20,8 +20,14 @@ AMAS_MODULE = ["PYTHONSAFEPATH=1", "python", "-m", "amas.AMAS"]
 
 
 def _plain_file_name(label: str) -> bool:
-    """A label AMAS can stage under: one file name, not hidden, without path separators or control characters."""
-    return bool(label.strip()) and not label.startswith(".") and not any(
+    """A label AMAS can stage under: one file name, not hidden, without path separators or control characters.
+
+    The input is staged under `_safe_identifier(label)`, which strips surrounding
+    whitespace first, so the leading-dot and empty checks read that staged name:
+    ' ..' would otherwise pass and link the input into the working folder itself.
+    """
+    staged = _safe_identifier(label)
+    return bool(staged) and not staged.startswith(".") and not any(
         character in "/\\" or ord(character) < 32 or ord(character) == 127 for character in label
     )
 

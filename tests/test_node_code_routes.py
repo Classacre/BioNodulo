@@ -390,21 +390,47 @@ def test_amas_stages_its_inputs_in_a_sub_folder_and_starts_the_module_safely(
 
 
 AMAS_LABELS_REFUSED = ["../argparse.py", "sub/gene.fas", "sub\\gene.fas", ".hidden.fas", "..", "gene\n.fas",
-                       "gene\x00.fas", "gene\x1b.fas", "   "]
-AMAS_LABELS_ACCEPTED = ["gene one.fas", "argparse.py", "locus_1.nex", "a..b.fas"]
+                       "gene\x00.fas", "gene\x1b.fas", "   ",
+                       # staged under the stripped name: a leading space must not hide the dot or the separator
+                       " ..", " .hidden.fas", " ../x", "\t..", "\u00a0.."]
+AMAS_LABELS_ACCEPTED = ["gene one.fas", "argparse.py", "locus_1.nex", "a..b.fas", " gene.fas"]
+# Every place an AMAS type takes the name it stages an input under.
+AMAS_LABEL_SOURCES = [
+    *((node_id, source) for node_id in ["amas_summary", "amas_concat", "amas_remove", "amas_replicate"]
+      for source in ["input_labels", "element_identifiers", "input_files"]),
+    *(("amas_split", source) for source in ["input_label", "input_labels", "element_identifier", "input_file"]),
+]
 
 
-@pytest.mark.parametrize("label", AMAS_LABELS_REFUSED)
-@pytest.mark.parametrize("node_id", ["amas_summary", "amas_split"])
-def test_an_amas_label_that_is_not_a_plain_file_name_is_refused(registry: NodeRegistry, node_id: str, label: str) -> None:
+def _amas_labelled(inputs: dict[str, Any], source: str, label: str) -> dict[str, Any]:
+    """The node's inputs with `label` given through `source` (a file path's own name for the file inputs)."""
+    if source == "input_files":
+        return {**inputs, source: [f"/data/{label}", "/data/other.fas"]}
+    if source == "input_file":
+        return {**inputs, source: f"/data/{label}"}
+    if source in {"input_labels", "element_identifiers"}:
+        return {**inputs, source: [label, "other.fas"]}
+    return {**inputs, source: label}
+
+
+@pytest.mark.parametrize(
+    ("node_id", "source", "label"),
+    [
+        (node_id, source, label)
+        for node_id, source in AMAS_LABEL_SOURCES
+        for label in AMAS_LABELS_REFUSED
+        # a file path's own name cannot hold a separator: the label is what follows the last one
+        if not (source.startswith("input_file") and ("/" in label or "\\" in label))
+    ],
+)
+def test_an_amas_label_that_is_not_a_plain_file_name_is_refused(
+    registry: NodeRegistry, node_id: str, source: str, label: str,
+) -> None:
     inputs, _, _ = HELPER_NODES[node_id]
-    node_class = _node(registry, node_id)
-    name = "input_label" if node_id == "amas_split" else "input_labels"
-    given = {**inputs, name: label if node_id == "amas_split" else [label, "other.fas"]}
 
-    validation = node_class.VALIDATE_INPUTS(given)
+    validation = _node(registry, node_id).VALIDATE_INPUTS(_amas_labelled(inputs, source, label))
 
-    assert isinstance(validation, str) and f"Input '{name}'" in validation and "plain file name" in validation
+    assert isinstance(validation, str) and f"Input '{source}'" in validation and "plain file name" in validation
 
 
 @pytest.mark.parametrize("label", AMAS_LABELS_ACCEPTED)
