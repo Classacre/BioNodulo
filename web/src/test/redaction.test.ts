@@ -6,6 +6,7 @@ import {
   PASS_COUNT_WORDS,
   redactSecrets,
   SECRET_KEY_ENDINGS,
+  SECRET_KEY_PLURAL_WORDS,
   SECRET_KEY_WORDS,
   TOKEN_COUNT_WORDS,
   TOKEN_CREDENTIAL_WORDS,
@@ -113,6 +114,7 @@ describe('the contract secret-key rule', () => {
 
   it('uses the word lists the contract publishes', () => {
     expect(SECRET_KEY_WORDS).toEqual(contract.SECRET_KEY_WORDS);
+    expect(SECRET_KEY_PLURAL_WORDS).toEqual(contract.SECRET_KEY_PLURAL_WORDS);
     expect(SECRET_KEY_ENDINGS).toEqual(contract.SECRET_KEY_ENDINGS);
     expect(TOKEN_COUNT_WORDS).toEqual(contract.TOKEN_COUNT_WORDS);
     expect(TOKENS_COUNT_WORDS).toEqual(contract.TOKENS_COUNT_WORDS);
@@ -172,6 +174,13 @@ describe('the contract secret-key rule', () => {
   it.each(contract.PASS_COUNT_WORDS)('keeps %s_pass visible and masks other pass names', word => {
     expect(masked(`${word}_pass`)).toBe(false);
     for (const key of ['pass', 'db_pass', 'smtpPass', 'user.pass']) expect(masked(key), key).toBe(true);
+  });
+
+  it.each(contract.SECRET_KEY_PLURAL_WORDS)('masks a name with %s wherever the word stands', plural => {
+    for (const key of [`${plural}_json`, `${plural.toUpperCase()}_FILE`, `aws_${plural}_file`, `${plural}Manager`]) {
+      expect(masked(key), key).toBe(true);
+    }
+    expect(masked(`${plural}_count`)).toBe(false);
   });
 
   it('shows a true or false under a secret name and masks anything else there', () => {

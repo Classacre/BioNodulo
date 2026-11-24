@@ -383,14 +383,36 @@ export const SECRET_KEY_WORDS = [
 ] as const;
 
 /**
+ * The plural of every one-word entry of `SECRET_KEY_WORDS` but `key` and `token`: a word that marks a secret
+ * wherever it stands in the name (`credentials_json`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `secrets_dict`,
+ * `auths` of a Docker config). `keys` and `tokens` are everyday words (column names, the words of a text) and
+ * mark a secret only as the ending of an owner word (`api_keys`, `refreshTokens`).
+ */
+export const SECRET_KEY_PLURAL_WORDS = [
+  "apikeys",
+  "authorizations",
+  "auths",
+  "bearers",
+  "credentials",
+  "passphrases",
+  "passwds",
+  "passwords",
+  "secrets",
+] as const;
+
+/**
  * Endings of names whose words run together (`accesstoken`), also in the plural (`encryption_keys`). Bare "key"
- * and "auth" are left out: "monkey", "oauth", "sort_keys".
+ * and "auth" are left out: "monkey", "oauth", "sort_keys". `accesstoken`, `authtoken` and `refreshtoken` add
+ * nothing to `token` in rule 6; in rule 5 they keep a name that ends in one from reading as a count
+ * (`limit_primaryaccess_tokens`).
  */
 export const SECRET_KEY_ENDINGS = [
   "accesskey",
+  "accesstoken",
   "accountkey",
   "apikey",
   "authkey",
+  "authtoken",
   "bearerkey",
   "clientkey",
   "credential",
@@ -401,6 +423,7 @@ export const SECRET_KEY_ENDINGS = [
   "password",
   "privatekey",
   "refreshkey",
+  "refreshtoken",
   "secret",
   "secretkey",
   "sessionkey",
@@ -463,16 +486,23 @@ export const TOKENS_COUNT_WORDS = [
 ] as const;
 
 /**
- * Words that keep a token a credential whatever count word the name also has (`refresh_token_used`), together
- * with every word of `SECRET_KEY_WORDS` other than `token` and its plural.
+ * Words that keep a token a credential whatever count word the name also has (`refresh_token_used`,
+ * `max_client_tokens`), together with every word of `SECRET_KEY_WORDS` other than `token` and its plural and
+ * every word that ends in a secret ending.
  */
 export const TOKEN_CREDENTIAL_WORDS = [
   "access",
+  "account",
   "api",
+  "client",
+  "encryption",
   "id",
+  "master",
   "oauth",
+  "private",
   "refresh",
   "session",
+  "signing",
 ] as const;
 
 /**
@@ -584,6 +614,17 @@ export const SECRET_KEY_EXAMPLES = {
     "smtpPass",
     "keys_token_max",
     "count_secrets_token",
+    "credentials_json",
+    "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+    "secrets_dict",
+    "passwords_map",
+    "secretsManager",
+    "auths",
+    "max_client_tokens",
+    "max_tokens_pass",
+    "prompt_tokens_privatekey",
+    "access_keys_file",
+    "refresh_tokens_used",
   ],
   "not_secret": [
     "max_tokens",
@@ -638,6 +679,9 @@ export const SECRET_KEY_EXAMPLES = {
     "passage",
     "bypass",
     "dbpass",
+    "keys_file",
+    "tokens_list",
+    "sort_keys_list",
   ],
 } as const;
 
