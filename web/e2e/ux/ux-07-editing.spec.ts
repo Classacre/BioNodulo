@@ -949,8 +949,7 @@ test.describe('popovers on the canvas', () => {
     const canvas = page.locator('.workflow-canvas-host');
     for (const name of ['tl', 'tr', 'bl', 'br']) {
       for (const [item, popover] of [['Add comment', '.collab-comment-popover'], ['View logs', '.node-logs-popover']] as const) {
-        const at = await grip(page, ids[name]);
-        await page.mouse.click(at.x, at.y, { button: 'right' });
+        await header(page, ids[name]).click({ button: 'right', position: { x: 12, y: 10 } });
         await contextMenu(page).getByRole('menuitem', { name: item }).click();
         const shown = page.locator(popover);
         await expect(shown).toBeVisible();
