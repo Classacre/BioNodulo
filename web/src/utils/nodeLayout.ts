@@ -1,5 +1,6 @@
 import type { InputSpec, NodeMetadata } from '../types';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
+import { hexColor } from './typeColors';
 
 // Node geometry shared by the canvas, snippet placement and workflow
 // thumbnails (scripts/relayout_templates.py mirrors these values).
@@ -128,25 +129,10 @@ export function isColorParam(key: string, spec: unknown): boolean {
   return /colou?r$/i.test(key);
 }
 
-/** Coerce a stored colour value (named or hex) into a `#rrggbb` the picker accepts. */
+/** Coerce a stored colour value (any form parseColor reads) into a `#rrggbb` the picker accepts. */
 export function toHexColor(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
-  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
-    const r = raw[1], g = raw[2], b = raw[3];
-    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
-  }
-  return NAMED_COLORS[raw.toLowerCase()] ?? '#4682b4'; // steelblue default
+  return hexColor(value) ?? '#4682b4'; // steelblue default
 }
-
-// Minimal named-colour map covering the defaults used by the chart nodes.
-const NAMED_COLORS: Record<string, string> = {
-  steelblue: '#4682b4', red: '#ff0000', green: '#008000', blue: '#0000ff',
-  black: '#000000', white: '#ffffff', gray: '#808080', grey: '#808080',
-  orange: '#ffa500', purple: '#800080', teal: '#008080', navy: '#000080',
-  firebrick: '#b22222', forestgreen: '#228b22', goldenrod: '#daa520',
-  tomato: '#ff6347', slategray: '#708090', darkblue: '#00008b',
-};
 
 export function getInteractiveWidgetEntries(
   meta: NodeMetadata | null | undefined,

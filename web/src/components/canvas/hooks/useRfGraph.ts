@@ -305,13 +305,15 @@ export function useRfGraph({
     setRfEdges(prev => applyEdgeChanges(changes, prev));
   }, []);
 
-  // A drag that moved nothing emits nothing, so a reconcile it held back (or
-  // one that takes away the copies an Alt-drag showed) is run now.
-  const onDragEndUnmoved = useCallback((shownCopies: boolean) => {
-    if (shownCopies || reconcileSkippedRef.current) requestReconcile();
+  // A reconcile the drag held back is run now: the drop writes only what was
+  // dragged, so a node someone else moved meanwhile is drawn where the
+  // workflow has it. A drag that moved nothing emits nothing, so the copies an
+  // Alt-drag showed are taken away the same way.
+  const onDragEnd = useCallback((committed: boolean, shownCopies: boolean) => {
+    if ((shownCopies && !committed) || reconcileSkippedRef.current) requestReconcile();
   }, []);
   const { helperLines, dragging, onNodesChange, onNodeDragStart, onNodeDragStop } = useNodeChanges({
-    view, workflowId, snapToGrid, setRfNodes, isDraggingRef, onDragEndUnmoved, onPushHistory,
+    view, workflowId, snapToGrid, setRfNodes, isDraggingRef, onDragEnd, onPushHistory,
   });
 
   return {
