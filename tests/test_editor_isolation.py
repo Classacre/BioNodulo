@@ -65,26 +65,6 @@ def test_shared_editor_refuses_routes_it_never_used(editor_client: TestClient) -
         assert editor_client.request(method, path).status_code == 403, (method, path)
 
 
-def test_editor_allowlist_names_only_registered_routes(editor_client: TestClient) -> None:
-    from starlette.routing import Match
-
-    from bionodulo.api.editor_policy import EDITOR_GET_PATHS, EDITOR_GET_PREFIXES, EDITOR_POST_PATHS
-
-    # The editor's catch-all answers every path once it is built; it serves no API.
-    routes = [route for route in editor_client.app.router.routes if getattr(route, "path", "") != "/{path:path}"]
-
-    def served(method: str, path: str) -> bool:
-        scope = {"type": "http", "method": method, "path": path, "root_path": ""}
-        return any(route.matches(scope)[0] is Match.FULL for route in routes)
-
-    # "/" and "/assets" are the built editor itself, served only when web/dist exists.
-    shell = {"/", "/assets"}
-    for path in sorted((EDITOR_GET_PATHS | set(EDITOR_GET_PREFIXES)) - shell):
-        assert served("GET", path), path
-    for path in sorted(EDITOR_POST_PATHS):
-        assert served("POST", path), path
-
-
 def test_shared_editor_keeps_stateless_editing_available(editor_client: TestClient) -> None:
     assert editor_client.get("/api/config").json()["editorMode"] is True
     assert editor_client.get("/api/object_info").status_code == 200

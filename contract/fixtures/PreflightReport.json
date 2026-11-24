@@ -1,0 +1,26 @@
+{
+  "environment": {
+    "id": "env-3f9a1c2b7d4e",
+    "lock_available": true,
+    "packages": [
+      "fastqc"
+    ]
+  },
+  "errors": [],
+  "preflight": {
+    "execution_node_ids": [
+      "reads",
+      "fastqc"
+    ],
+    "gpu_nodes": [],
+    "requires_gpu": false,
+    "reserved_node_types": []
+  },
+  "semantics": {},
+  "sorted_node_order": [
+    "reads",
+    "fastqc"
+  ],
+  "valid": true,
+  "warnings": []
+}

@@ -1,0 +1,8 @@
+{
+  "contentType": "text/html",
+  "key": "7f1e2d3c-4b5a-4968-8776-655443322110/f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a/fastqc/reads_fastqc.html",
+  "name": "fastqc/reads_fastqc.html",
+  "sha256": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
+  "size": 612034,
+  "url": "https://storage.example.org/outputs/reads_fastqc.html?X-Amz-Signature=example"
+}

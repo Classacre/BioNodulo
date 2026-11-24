@@ -1,0 +1,3901 @@
+{
+  "$defs": {
+    "CloudFile": {
+      "additionalProperties": false,
+      "description": "A stored file of the team: an upload or a run output.",
+      "examples": [
+        {
+          "key": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz",
+          "name": "reads.fastq.gz",
+          "runId": null,
+          "size": 104857600,
+          "source": "upload",
+          "updatedAt": "2026-11-20T09:14:31.512Z",
+          "url": "https://storage.example.org/uploads/reads.fastq.gz?X-Amz-Signature=example"
+        }
+      ],
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Runid"
+        },
+        "size": {
+          "title": "Size",
+          "type": "integer"
+        },
+        "source": {
+          "enum": [
+            "upload",
+            "output"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A presigned GET; absent when the list was asked with presign=0.",
+          "title": "Url"
+        },
+        "verificationPending": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An upload whose bytes were not confirmed yet (POST /api/files/complete).",
+          "title": "Verificationpending"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "size",
+        "updatedAt",
+        "source",
+        "runId"
+      ],
+      "title": "CloudFile",
+      "type": "object"
+    },
+    "CloudFilePage": {
+      "additionalProperties": false,
+      "description": "Answer of GET /api/files: one page; follow ``nextCursor`` while ``truncated``.",
+      "examples": [
+        {
+          "data": [
+            {
+              "key": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz",
+              "name": "reads.fastq.gz",
+              "runId": null,
+              "size": 104857600,
+              "source": "upload",
+              "updatedAt": "2026-11-20T09:14:31.512Z"
+            }
+          ],
+          "nextCursor": null,
+          "success": true,
+          "truncated": false
+        }
+      ],
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/CloudFile"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Data"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nextcursor"
+        },
+        "success": {
+          "title": "Success",
+          "type": "boolean"
+        },
+        "truncated": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Truncated"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "title": "CloudFilePage",
+      "type": "object"
+    },
+    "CollabGuest": {
+      "additionalProperties": false,
+      "description": "How a guest appears to the other people in the room.",
+      "examples": [
+        {
+          "kind": "guest",
+          "name": "Guest 4821"
+        }
+      ],
+      "properties": {
+        "kind": {
+          "const": "guest",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "title": "CollabGuest",
+      "type": "object"
+    },
+    "CollabJoin": {
+      "additionalProperties": false,
+      "description": "Answer of POST /api/collab/join for an invite (``{invite: \"bni_...\", name?}``).\n\nA member of the owning team gets ``member: true`` and opens the workflow\nas usual; a guest gets an identity and a ``renewalToken``.",
+      "examples": [
+        {
+          "expiresAt": 1763631000,
+          "host": "collab.example.org",
+          "identity": {
+            "kind": "guest",
+            "name": "Guest 4821"
+          },
+          "member": false,
+          "renewalToken": "bns_eyJpbnZpdGUiOiJleGFtcGxlIn0.c2lnbmF0dXJl",
+          "role": "editor",
+          "room": "team:7f1e2d3c-4b5a-4968-8776-655443322110:workflow:0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+          "runToken": "bns_eyJpbnZpdGUiOiJleGFtcGxlIn0.c2lnbmF0dXJl",
+          "token": "1763631000.editor.c2lnbmF0dXJl",
+          "workflow": {
+            "definition": {
+              "app": "bionodulo",
+              "edges": [],
+              "nodes": [
+                {
+                  "id": "fastqc",
+                  "params": {},
+                  "position": [
+                    320,
+                    80
+                  ],
+                  "type": "fastqc"
+                }
+              ],
+              "version": "2.0"
+            },
+            "id": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+            "name": "Read quality"
+          }
+        }
+      ],
+      "properties": {
+        "expiresAt": {
+          "description": "Unix time in seconds.",
+          "title": "Expiresat",
+          "type": "integer"
+        },
+        "host": {
+          "title": "Host",
+          "type": "string"
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CollabGuest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "member": {
+          "title": "Member",
+          "type": "boolean"
+        },
+        "renewalToken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Guests only; see CollabToken.",
+          "title": "Renewaltoken"
+        },
+        "role": {
+          "enum": [
+            "viewer",
+            "editor"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "room": {
+          "title": "Room",
+          "type": "string"
+        },
+        "runToken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Guests only; the same value as renewalToken.",
+          "title": "Runtoken"
+        },
+        "token": {
+          "title": "Token",
+          "type": "string"
+        },
+        "workflow": {
+          "$ref": "#/$defs/CollabWorkflow"
+        }
+      },
+      "required": [
+        "member",
+        "role",
+        "workflow",
+        "room",
+        "token",
+        "host",
+        "expiresAt"
+      ],
+      "title": "CollabJoin",
+      "type": "object"
+    },
+    "CollabJoinRequest": {
+      "additionalProperties": false,
+      "description": "Body of POST /api/collab/join.",
+      "examples": [
+        {
+          "invite": "bni_8c2d4e6f8a0b1c3d5e7f9a1b",
+          "name": "Ada"
+        }
+      ],
+      "properties": {
+        "invite": {
+          "title": "Invite",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The name a guest wants to be shown as.",
+          "title": "Name"
+        }
+      },
+      "required": [
+        "invite"
+      ],
+      "title": "CollabJoinRequest",
+      "type": "object"
+    },
+    "CollabToken": {
+      "additionalProperties": false,
+      "description": "A room token for live collaboration on one workflow (POST /api/collab/token).\n\nA team member asks with ``{workflowId}``. A guest renews with its\n``renewalToken`` as the bearer and gets the next one back: replace the\nstored one with every answer, and treat 401 or 404 as the end of the visit.",
+      "examples": [
+        {
+          "expiresAt": 1763631000,
+          "host": "collab.example.org",
+          "room": "team:7f1e2d3c-4b5a-4968-8776-655443322110:workflow:0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+          "token": "1763631000.editor.c2lnbmF0dXJl"
+        }
+      ],
+      "properties": {
+        "expiresAt": {
+          "description": "Unix time in seconds.",
+          "title": "Expiresat",
+          "type": "integer"
+        },
+        "host": {
+          "title": "Host",
+          "type": "string"
+        },
+        "renewalToken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Guests only: the invite session (bns_...) that renews the room token.",
+          "title": "Renewaltoken"
+        },
+        "room": {
+          "title": "Room",
+          "type": "string"
+        },
+        "runToken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The same value as renewalToken, under the name editors read before it was renamed.",
+          "title": "Runtoken"
+        },
+        "token": {
+          "title": "Token",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room",
+        "token",
+        "host",
+        "expiresAt"
+      ],
+      "title": "CollabToken",
+      "type": "object"
+    },
+    "CollabTokenRequest": {
+      "additionalProperties": false,
+      "description": "Body of POST /api/collab/token. A guest may leave it out.",
+      "examples": [
+        {
+          "workflowId": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30"
+        }
+      ],
+      "properties": {
+        "workflowId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workflowid"
+        }
+      },
+      "title": "CollabTokenRequest",
+      "type": "object"
+    },
+    "CollabWorkflow": {
+      "additionalProperties": false,
+      "description": "The workflow an invite opens.",
+      "examples": [
+        {
+          "definition": {
+            "app": "bionodulo",
+            "edges": [],
+            "nodes": [
+              {
+                "id": "fastqc",
+                "params": {},
+                "position": [
+                  320,
+                  80
+                ],
+                "type": "fastqc"
+              }
+            ],
+            "version": "2.0"
+          },
+          "id": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+          "name": "Read quality"
+        }
+      ],
+      "properties": {
+        "definition": {
+          "$ref": "#/$defs/Workflow"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "definition"
+      ],
+      "title": "CollabWorkflow",
+      "type": "object"
+    },
+    "ComputeCaps": {
+      "additionalProperties": false,
+      "description": "The largest machine the team's plan allows.",
+      "examples": [
+        {
+          "allowedProfiles": [
+            "micro",
+            "small",
+            "medium",
+            "gpu"
+          ],
+          "allowsCustom": true,
+          "maxRamGb": 64,
+          "maxVcpu": 16
+        }
+      ],
+      "properties": {
+        "allowedProfiles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowedprofiles",
+          "type": "array"
+        },
+        "allowsCustom": {
+          "title": "Allowscustom",
+          "type": "boolean"
+        },
+        "maxRamGb": {
+          "title": "Maxramgb",
+          "type": "number"
+        },
+        "maxVcpu": {
+          "title": "Maxvcpu",
+          "type": "number"
+        }
+      },
+      "required": [
+        "maxRamGb",
+        "maxVcpu",
+        "allowsCustom",
+        "allowedProfiles"
+      ],
+      "title": "ComputeCaps",
+      "type": "object"
+    },
+    "ComputeEstimate": {
+      "additionalProperties": false,
+      "description": "What a machine costs and whether the plan allows it (POST /api/billing/estimate, answered bare).",
+      "examples": [
+        {
+          "allowed": true,
+          "caps": {
+            "allowedProfiles": [
+              "micro",
+              "small",
+              "medium",
+              "gpu"
+            ],
+            "allowsCustom": true,
+            "maxRamGb": 64,
+            "maxVcpu": 16
+          },
+          "creditPerSecond": 0.0035,
+          "creditsPerHour": 13,
+          "error": null,
+          "gpuCount": null,
+          "plan": "starter",
+          "ramGb": 16,
+          "vcpu": 4
+        }
+      ],
+      "properties": {
+        "allowed": {
+          "title": "Allowed",
+          "type": "boolean"
+        },
+        "caps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComputeCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "creditPerSecond": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Creditpersecond"
+        },
+        "creditsPerHour": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Creditsperhour"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "gpuCount": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gpucount"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plan"
+        },
+        "ramGb": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ramgb"
+        },
+        "vcpu": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Vcpu"
+        }
+      },
+      "required": [
+        "allowed",
+        "creditsPerHour",
+        "vcpu",
+        "ramGb",
+        "gpuCount"
+      ],
+      "title": "ComputeEstimate",
+      "type": "object"
+    },
+    "ComputeSize": {
+      "additionalProperties": false,
+      "description": "A custom machine size.",
+      "examples": [
+        {
+          "ramGb": 16,
+          "vcpu": 4
+        }
+      ],
+      "properties": {
+        "ramGb": {
+          "exclusiveMinimum": 0,
+          "title": "Ramgb",
+          "type": "number"
+        },
+        "vcpu": {
+          "exclusiveMinimum": 0,
+          "title": "Vcpu",
+          "type": "number"
+        }
+      },
+      "required": [
+        "vcpu",
+        "ramGb"
+      ],
+      "title": "ComputeSize",
+      "type": "object"
+    },
+    "Credits": {
+      "additionalProperties": false,
+      "description": "The team's credit balance (GET /api/billing/credits, answered bare).",
+      "examples": [
+        {
+          "aiAnalysisQuota": 50,
+          "aiAnalysisUsed": 3,
+          "monthlyCredits": 1000,
+          "percentUsed": 12.0,
+          "plan": "starter",
+          "remaining": 880,
+          "usedCredits": 120
+        }
+      ],
+      "properties": {
+        "aiAnalysisQuota": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aianalysisquota"
+        },
+        "aiAnalysisUsed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aianalysisused"
+        },
+        "monthlyCredits": {
+          "title": "Monthlycredits",
+          "type": "integer"
+        },
+        "percentUsed": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Percentused"
+        },
+        "plan": {
+          "title": "Plan",
+          "type": "string"
+        },
+        "remaining": {
+          "title": "Remaining",
+          "type": "integer"
+        },
+        "usedCredits": {
+          "title": "Usedcredits",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "remaining",
+        "monthlyCredits",
+        "usedCredits",
+        "plan"
+      ],
+      "title": "Credits",
+      "type": "object"
+    },
+    "DesktopDiscovery": {
+      "additionalProperties": false,
+      "description": "``backend.json`` in the desktop app's data folder, present while its backend runs.\n\nOther programs on the machine (the desktop MCP server) find the backend\nhere and confirm it with GET /api/health before they use it.",
+      "examples": [
+        {
+          "app_version": "0.1.1-alpha.10",
+          "port": 8188,
+          "schema": 1,
+          "started_at": 1763630071,
+          "url": "http://127.0.0.1:8188"
+        }
+      ],
+      "properties": {
+        "app_version": {
+          "title": "App Version",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer"
+        },
+        "schema": {
+          "const": 1,
+          "title": "Schema",
+          "type": "integer"
+        },
+        "started_at": {
+          "description": "Unix time in seconds.",
+          "title": "Started At",
+          "type": "integer"
+        },
+        "url": {
+          "description": "Always the loopback address.",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "url",
+        "port",
+        "app_version",
+        "started_at"
+      ],
+      "title": "DesktopDiscovery",
+      "type": "object"
+    },
+    "EditorMethod": {
+      "description": "An HTTP method of the editor surface. A GET route answers HEAD too.",
+      "enum": [
+        "GET",
+        "POST"
+      ],
+      "title": "EditorMethod",
+      "type": "string"
+    },
+    "EditorRoute": {
+      "additionalProperties": false,
+      "description": "One route of the shared editor.",
+      "examples": [
+        {
+          "anonymous": false,
+          "match": "exact",
+          "mcp_scope": "bionodulo:read",
+          "method": "POST",
+          "path": "/api/workflow/validate"
+        }
+      ],
+      "properties": {
+        "anonymous": {
+          "description": "A signed-out visitor may make this request (share links and DOI pages open the editor signed out).",
+          "title": "Anonymous",
+          "type": "boolean"
+        },
+        "match": {
+          "$ref": "#/$defs/RouteMatch"
+        },
+        "mcp_scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The scope an MCP connection needs; null when MCP may not use it."
+        },
+        "method": {
+          "$ref": "#/$defs/EditorMethod"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "path",
+        "match",
+        "anonymous",
+        "mcp_scope"
+      ],
+      "title": "EditorRoute",
+      "type": "object"
+    },
+    "EnvironmentReadiness": {
+      "additionalProperties": false,
+      "description": "Whether the workflow's tool environment can be installed without solving it again.\n\nCloud workers refuse to solve an environment at run time, so the website\nrefuses a run whose lock is not available before it starts a machine.",
+      "examples": [
+        {
+          "id": "env-3f9a1c2b7d4e",
+          "lock_available": true,
+          "packages": [
+            "fastqc"
+          ]
+        }
+      ],
+      "properties": {
+        "blockers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Blockers"
+        },
+        "execution_ready": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "false when a node can never run (blockers).",
+          "title": "Execution Ready"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Id"
+        },
+        "lock_available": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null when the check could not tell.",
+          "title": "Lock Available"
+        },
+        "manifest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The environment manifest, sent only when no lock is available.",
+          "title": "Manifest"
+        },
+        "packages": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Packages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "packages",
+        "lock_available"
+      ],
+      "title": "EnvironmentReadiness",
+      "type": "object"
+    },
+    "GpuNode": {
+      "additionalProperties": false,
+      "description": "A node that needs a GPU.",
+      "examples": [
+        {
+          "id": "basecall",
+          "type": "dorado_basecaller"
+        }
+      ],
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ],
+      "title": "GpuNode",
+      "type": "object"
+    },
+    "HealthInfo": {
+      "additionalProperties": false,
+      "description": "The answer of GET /api/health: the backend is up, and which release it runs.",
+      "examples": [
+        {
+          "catalog_digest": "sha256:175e6cfe88f62fd7c2a658b9214c839ee7e473547b561bbf4f679446de35ed95",
+          "commit": "fd934616a3c2e1b0d9f8e7c6b5a4f3e2d1c0b9a8",
+          "contract_version": 1,
+          "status": "ok",
+          "version": "0.1.1a10"
+        }
+      ],
+      "properties": {
+        "catalog_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Digest of the node catalogue the backend serves; null when unknown.",
+          "title": "Catalog Digest"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the backend was built from (BIONODULO_APP_COMMIT); null when the build does not say.",
+          "title": "Commit"
+        },
+        "contract_version": {
+          "description": "CONTRACT_VERSION of the backend.",
+          "title": "Contract Version",
+          "type": "integer"
+        },
+        "status": {
+          "const": "ok",
+          "title": "Status",
+          "type": "string"
+        },
+        "version": {
+          "description": "The application version (bionodulo.__version__).",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "version",
+        "commit",
+        "catalog_digest",
+        "contract_version"
+      ],
+      "title": "HealthInfo",
+      "type": "object"
+    },
+    "LogBatchPayload": {
+      "additionalProperties": false,
+      "description": "Payload of a ``log`` event in a cloud run's event log: a bounded batch of lines.",
+      "examples": [
+        {
+          "lines": [
+            {
+              "level": "INFO",
+              "message": "Started analysis of reads.fastq.gz",
+              "node_id": "fastqc",
+              "ts": "2026-11-20T09:15:01.002Z"
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/LogLine"
+          },
+          "title": "Lines",
+          "type": "array"
+        }
+      },
+      "required": [
+        "lines"
+      ],
+      "title": "LogBatchPayload",
+      "type": "object"
+    },
+    "LogEntry": {
+      "additionalProperties": false,
+      "description": "One log line in a progress report; the website appends it to the run's log.",
+      "examples": [
+        {
+          "level": "INFO",
+          "message": "node Quality report started [node:fastqc]",
+          "timestamp": "2026-11-20T09:15:01.002+00:00"
+        }
+      ],
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/LogLevel"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "timestamp": {
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "level",
+        "message"
+      ],
+      "title": "LogEntry",
+      "type": "object"
+    },
+    "LogLevel": {
+      "description": "Level of a log line the worker reports.",
+      "enum": [
+        "DEBUG",
+        "INFO",
+        "WARN",
+        "ERROR"
+      ],
+      "title": "LogLevel",
+      "type": "string"
+    },
+    "LogLine": {
+      "additionalProperties": false,
+      "description": "One line of a log batch.",
+      "examples": [
+        {
+          "level": "INFO",
+          "message": "Started analysis of reads.fastq.gz",
+          "node_id": "fastqc",
+          "ts": "2026-11-20T09:15:01.002Z"
+        }
+      ],
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/LogLevel"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Node Id"
+        },
+        "ts": {
+          "title": "Ts",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "level",
+        "message"
+      ],
+      "title": "LogLine",
+      "type": "object"
+    },
+    "McpScope": {
+      "description": "An OAuth scope of a website MCP connection.",
+      "enum": [
+        "bionodulo:read",
+        "bionodulo:write",
+        "bionodulo:run"
+      ],
+      "title": "McpScope",
+      "type": "string"
+    },
+    "Me": {
+      "additionalProperties": false,
+      "description": "The signed-in user (GET /api/me).",
+      "examples": [
+        {
+          "clerkUserId": "user_2xyz",
+          "email": "ada@example.org",
+          "id": "5e4d3c2b-1a09-4877-8665-544332211009",
+          "name": "Ada Lovelace",
+          "team": {
+            "clerkOrgId": "org_2abc",
+            "id": "7f1e2d3c-4b5a-4968-8776-655443322110",
+            "name": "Genomics Lab"
+          }
+        }
+      ],
+      "properties": {
+        "clerkUserId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clerkuserid"
+        },
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Email"
+        },
+        "id": {
+          "description": "The website's user id.",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Name"
+        },
+        "team": {
+          "$ref": "#/$defs/MeTeam"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email",
+        "team"
+      ],
+      "title": "Me",
+      "type": "object"
+    },
+    "MeTeam": {
+      "additionalProperties": false,
+      "description": "The team a website request acts for.",
+      "examples": [
+        {
+          "clerkOrgId": "org_2abc",
+          "id": "7f1e2d3c-4b5a-4968-8776-655443322110",
+          "name": "Genomics Lab"
+        }
+      ],
+      "properties": {
+        "clerkOrgId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clerkorgid"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "MeTeam",
+      "type": "object"
+    },
+    "NodeEventPayload": {
+      "additionalProperties": true,
+      "description": "Payload of a node event in a cloud run's event log: the engine's fields plus the node's name.",
+      "examples": [
+        {
+          "node_id": "fastqc",
+          "node_name": "Quality report",
+          "node_type": "fastqc",
+          "run_id": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a"
+        }
+      ],
+      "properties": {
+        "node_id": {
+          "title": "Node Id",
+          "type": "string"
+        },
+        "node_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The node's title in the workflow, added by the worker.",
+          "title": "Node Name"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "title": "NodeEventPayload",
+      "type": "object"
+    },
+    "NodeUi": {
+      "additionalProperties": true,
+      "description": "Editor state of one node. The engine reads only ``muted`` and ``bypassed``.",
+      "examples": [
+        {
+          "bypassed": false,
+          "collapsed": false,
+          "muted": false,
+          "title": "Quality report"
+        }
+      ],
+      "properties": {
+        "bypassed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The node does not run and passes its main input on.",
+          "title": "Bypassed"
+        },
+        "collapsed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collapsed"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
+        "muted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The node does not run and passes nothing on.",
+          "title": "Muted"
+        },
+        "output": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output"
+        },
+        "paramsExpanded": {
+          "anyOf": [
+            {
+              "enum": [
+                "more",
+                "all"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paramsexpanded"
+        },
+        "pinned": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pinned"
+        },
+        "previewCollapsed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Previewcollapsed"
+        },
+        "promotedInputs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Written by older editors only; kept in saved documents and read by the export converters.",
+          "title": "Promotedinputs"
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "enum": [
+                "round",
+                "box",
+                "card"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shape"
+        },
+        "shownParams": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shownparams"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "validation": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        }
+      },
+      "title": "NodeUi",
+      "type": "object"
+    },
+    "PreflightFacts": {
+      "additionalProperties": false,
+      "description": "What the website needs to admit a cloud run, computed from the node catalogue.",
+      "examples": [
+        {
+          "execution_node_ids": [
+            "reads",
+            "fastqc"
+          ],
+          "gpu_nodes": [],
+          "requires_gpu": false,
+          "reserved_node_types": []
+        }
+      ],
+      "properties": {
+        "execution_node_ids": {
+          "description": "The nodes that execute, in run order (no notes, reroutes or frames).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Execution Node Ids",
+          "type": "array"
+        },
+        "gpu_nodes": {
+          "items": {
+            "$ref": "#/$defs/GpuNode"
+          },
+          "title": "Gpu Nodes",
+          "type": "array"
+        },
+        "requires_gpu": {
+          "title": "Requires Gpu",
+          "type": "boolean"
+        },
+        "reserved_node_types": {
+          "description": "Catalogue definitions that cannot execute.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Reserved Node Types",
+          "type": "array"
+        }
+      },
+      "required": [
+        "execution_node_ids",
+        "requires_gpu",
+        "gpu_nodes",
+        "reserved_node_types"
+      ],
+      "title": "PreflightFacts",
+      "type": "object"
+    },
+    "PreflightReport": {
+      "additionalProperties": false,
+      "description": "The validation report of one workflow.",
+      "examples": [
+        {
+          "environment": {
+            "id": "env-3f9a1c2b7d4e",
+            "lock_available": true,
+            "packages": [
+              "fastqc"
+            ]
+          },
+          "errors": [],
+          "preflight": {
+            "execution_node_ids": [
+              "reads",
+              "fastqc"
+            ],
+            "gpu_nodes": [],
+            "requires_gpu": false,
+            "reserved_node_types": []
+          },
+          "semantics": {},
+          "sorted_node_order": [
+            "reads",
+            "fastqc"
+          ],
+          "valid": true,
+          "warnings": []
+        }
+      ],
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/EnvironmentReadiness"
+        },
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Errors",
+          "type": "array"
+        },
+        "preflight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PreflightFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absent from a backend that does not compute these facts yet."
+        },
+        "semantics": {
+          "additionalProperties": true,
+          "title": "Semantics",
+          "type": "object"
+        },
+        "sorted_node_order": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sorted Node Order",
+          "type": "array"
+        },
+        "valid": {
+          "title": "Valid",
+          "type": "boolean"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "valid",
+        "errors",
+        "warnings",
+        "sorted_node_order",
+        "semantics",
+        "environment"
+      ],
+      "title": "PreflightReport",
+      "type": "object"
+    },
+    "PresignRequest": {
+      "additionalProperties": false,
+      "description": "Body of POST /api/files/presign.",
+      "examples": [
+        {
+          "contentType": "application/gzip",
+          "filename": "reads.fastq.gz",
+          "size": 104857600
+        }
+      ],
+      "properties": {
+        "contentType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contenttype"
+        },
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "size": {
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "filename",
+        "size"
+      ],
+      "title": "PresignRequest",
+      "type": "object"
+    },
+    "PresignResponse": {
+      "additionalProperties": false,
+      "description": "Answer of POST /api/files/presign: PUT the bytes to ``url``, then confirm the key.",
+      "examples": [
+        {
+          "key": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz",
+          "method": "PUT",
+          "url": "https://storage.example.org/uploads/reads.fastq.gz?X-Amz-Signature=example"
+        }
+      ],
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "method": {
+          "const": "PUT",
+          "title": "Method",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "key",
+        "method"
+      ],
+      "title": "PresignResponse",
+      "type": "object"
+    },
+    "ProgressEvent": {
+      "additionalProperties": false,
+      "description": "An engine event the worker appends to the website's run-event log.",
+      "examples": [
+        {
+          "payload": {
+            "attempt": 2,
+            "node_id": "fastqc",
+            "run_id": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a"
+          },
+          "seq": 3,
+          "type": "node_retry"
+        }
+      ],
+      "properties": {
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Kept increasing by the worker; a retried report with the same seq is stored once.",
+          "title": "Seq"
+        },
+        "type": {
+          "$ref": "#/$defs/RunEventType"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "ProgressEvent",
+      "type": "object"
+    },
+    "ProgressUpdate": {
+      "additionalProperties": false,
+      "description": "One progress report of the cloud worker; every field but ``status`` is optional.",
+      "examples": [
+        {
+          "currentStep": "running Quality report",
+          "logs": [
+            {
+              "level": "INFO",
+              "message": "node Quality report started [node:fastqc]",
+              "timestamp": "2026-11-20T09:15:01.002+00:00"
+            }
+          ],
+          "nodeId": "fastqc",
+          "nodeName": "Quality report",
+          "progressPercent": 50.0,
+          "resources": null,
+          "status": "running",
+          "timestamp": "2026-11-20T09:15:01.010+00:00"
+        }
+      ],
+      "properties": {
+        "currentStep": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Currentstep"
+        },
+        "errorMessage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sent with failed and interrupted.",
+          "title": "Errormessage"
+        },
+        "events": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProgressEvent"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Events"
+        },
+        "logs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/LogEntry"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Logs"
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nodeid"
+        },
+        "nodeName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nodename"
+        },
+        "outputLocation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The run's output prefix; sent with completed.",
+          "title": "Outputlocation"
+        },
+        "progressPercent": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Progresspercent"
+        },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceUsage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus",
+          "description": "The worker sends running, completed, failed or interrupted."
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ProgressUpdate",
+      "type": "object"
+    },
+    "ResourceUsage": {
+      "additionalProperties": false,
+      "description": "What the worker measured. It sends the figures it has; CPU is left out on purpose.",
+      "examples": [
+        {
+          "ramGb": 3.21,
+          "runtimeSeconds": 312.4
+        }
+      ],
+      "properties": {
+        "cpuPercent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpupercent"
+        },
+        "ramGb": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ramgb"
+        },
+        "ramLimitGb": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ramlimitgb"
+        },
+        "runtimeSeconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runtimeseconds"
+        }
+      },
+      "title": "ResourceUsage",
+      "type": "object"
+    },
+    "RouteMatch": {
+      "description": "``exact``: the path only. ``prefix``: the path and every path below it.",
+      "enum": [
+        "exact",
+        "prefix"
+      ],
+      "title": "RouteMatch",
+      "type": "string"
+    },
+    "RunCancelled": {
+      "additionalProperties": false,
+      "description": "Answer of POST /api/runs/{id}/cancel.",
+      "examples": [
+        {
+          "runId": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a",
+          "status": "cancelled"
+        }
+      ],
+      "properties": {
+        "runId": {
+          "title": "Runid",
+          "type": "string"
+        },
+        "status": {
+          "const": "cancelled",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "status"
+      ],
+      "title": "RunCancelled",
+      "type": "object"
+    },
+    "RunCompute": {
+      "additionalProperties": false,
+      "description": "The machine a cloud run asks for (POST /api/billing/estimate takes it as its body).",
+      "examples": [
+        {
+          "customMemoryGb": 64,
+          "customVcpu": 8,
+          "gpuCount": 1,
+          "resourceProfile": "gpu"
+        }
+      ],
+      "properties": {
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComputeSize"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "customMemoryGb": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Same as compute.ramGb.",
+          "title": "Custommemorygb"
+        },
+        "customVcpu": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Same as compute.vcpu (the GPU profile's sizing).",
+          "title": "Customvcpu"
+        },
+        "gpuCount": {
+          "anyOf": [
+            {
+              "maximum": 4,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "GPU profile only.",
+          "title": "Gpucount"
+        },
+        "resourceProfile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A named profile; \"small\" when nothing is given.",
+          "title": "Resourceprofile"
+        }
+      },
+      "title": "RunCompute",
+      "type": "object"
+    },
+    "RunEvent": {
+      "additionalProperties": false,
+      "description": "One row of a cloud run's event log (GET /api/runs/{id}/events).\n\n``type`` is a ``RunEventType`` forwarded by the worker, or an event the\nwebsite writes itself (``run_submission_context`` at sequence 0).",
+      "examples": [
+        {
+          "createdAt": "2026-11-20T09:15:02.418Z",
+          "payload": {
+            "error": "FastQC exited with status 2",
+            "node_id": "fastqc",
+            "node_name": "Quality report",
+            "run_id": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a"
+          },
+          "seq": 4,
+          "type": "node_error"
+        }
+      ],
+      "properties": {
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        },
+        "payload": {
+          "title": "Payload"
+        },
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "type",
+        "payload",
+        "createdAt"
+      ],
+      "title": "RunEvent",
+      "type": "object"
+    },
+    "RunEventPage": {
+      "additionalProperties": false,
+      "description": "Answer of GET /api/runs/{id}/events?after_seq=N&limit=K, in seq order.",
+      "examples": [
+        {
+          "events": [
+            {
+              "createdAt": "2026-11-20T09:15:02.418Z",
+              "payload": {
+                "error": "FastQC exited with status 2",
+                "node_id": "fastqc",
+                "run_id": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a"
+              },
+              "seq": 4,
+              "type": "node_error"
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "#/$defs/RunEvent"
+          },
+          "title": "Events",
+          "type": "array"
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "title": "RunEventPage",
+      "type": "object"
+    },
+    "RunEventType": {
+      "description": "Every event name the run queue, the executor and the environment installer publish.",
+      "enum": [
+        "queue_submit",
+        "queue_requeued",
+        "queue_start",
+        "queue_finish",
+        "queue_error",
+        "queue_cancel",
+        "queue_clear",
+        "queue_reorder",
+        "queue_state",
+        "execution.run_submitted",
+        "start",
+        "complete",
+        "cancelled",
+        "error",
+        "node_start",
+        "node_complete",
+        "node_finished",
+        "node_cache_hit",
+        "node_error",
+        "node_skip",
+        "node_skipped_cancelled",
+        "node_bypass",
+        "node_resume",
+        "node_retry",
+        "node_escalate",
+        "node_download_progress",
+        "log",
+        "preview",
+        "install.log",
+        "install.progress"
+      ],
+      "title": "RunEventType",
+      "type": "string"
+    },
+    "RunInputArtifact": {
+      "additionalProperties": false,
+      "description": "An uploaded file or folder a cloud run reads.",
+      "examples": [
+        {
+          "kind": "file",
+          "uploadKey": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz"
+        }
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "file",
+            "directory"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "uploadKey": {
+          "title": "Uploadkey",
+          "type": "string"
+        }
+      },
+      "required": [
+        "uploadKey",
+        "kind"
+      ],
+      "title": "RunInputArtifact",
+      "type": "object"
+    },
+    "RunInputs": {
+      "additionalProperties": false,
+      "description": "The uploads a cloud run reads, by the input they fill.",
+      "examples": [
+        {
+          "artifacts": {
+            "reads.path": {
+              "kind": "file",
+              "uploadKey": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz"
+            }
+          }
+        }
+      ],
+      "properties": {
+        "artifacts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/RunInputArtifact"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Artifacts"
+        }
+      },
+      "title": "RunInputs",
+      "type": "object"
+    },
+    "RunOutput": {
+      "additionalProperties": false,
+      "description": "A verified output file of a completed cloud run, with a short-lived download URL.",
+      "examples": [
+        {
+          "contentType": "text/html",
+          "key": "7f1e2d3c-4b5a-4968-8776-655443322110/f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a/fastqc/reads_fastqc.html",
+          "name": "fastqc/reads_fastqc.html",
+          "sha256": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
+          "size": 612034,
+          "url": "https://storage.example.org/outputs/reads_fastqc.html?X-Amz-Signature=example"
+        }
+      ],
+      "properties": {
+        "contentType": {
+          "title": "Contenttype",
+          "type": "string"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "title": "Size",
+          "type": "integer"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "size",
+        "sha256",
+        "contentType",
+        "url"
+      ],
+      "title": "RunOutput",
+      "type": "object"
+    },
+    "RunOutputs": {
+      "additionalProperties": false,
+      "description": "Answer of GET /api/runs/{id}/outputs.",
+      "examples": [
+        {
+          "outputs": [
+            {
+              "contentType": "text/html",
+              "key": "7f1e2d3c-4b5a-4968-8776-655443322110/f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a/fastqc/reads_fastqc.html",
+              "name": "fastqc/reads_fastqc.html",
+              "sha256": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
+              "size": 612034,
+              "url": "https://storage.example.org/outputs/reads_fastqc.html?X-Amz-Signature=example"
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/RunOutput"
+          },
+          "title": "Outputs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "outputs"
+      ],
+      "title": "RunOutputs",
+      "type": "object"
+    },
+    "RunSnapshot": {
+      "additionalProperties": false,
+      "description": "A cloud run and its log (GET /api/runs/{id}, answered bare).\n\n``?logsFrom=N`` answers the log text after offset N (JavaScript string\nlength); ``logsReset`` then says the text is the whole log. ``?logs=none``\nleaves ``logs`` out.",
+      "examples": [
+        {
+          "completedAt": null,
+          "createdAt": "2026-11-20T09:14:31.512Z",
+          "creditsUsed": null,
+          "durationMs": null,
+          "errorMessage": null,
+          "id": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a",
+          "logs": "[2026-11-20T09:15:01.002+00:00] INFO: node Quality report started [node:fastqc]",
+          "logsLength": 76,
+          "mine": true,
+          "outputLocation": null,
+          "status": "running",
+          "workflowContext": {
+            "executionNodeIds": [
+              "reads",
+              "fastqc"
+            ],
+            "schemaVersion": 1,
+            "workflowName": "Read quality"
+          },
+          "workflowId": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30"
+        }
+      ],
+      "properties": {
+        "completedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Completedat"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Createdat"
+        },
+        "creditsUsed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Creditsused"
+        },
+        "durationMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Durationms"
+        },
+        "errorMessage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Errormessage"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "logs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Logs"
+        },
+        "logsLength": {
+          "description": "Length of the whole stored log: the next logsFrom.",
+          "minimum": 0,
+          "title": "Logslength",
+          "type": "integer"
+        },
+        "logsReset": {
+          "anyOf": [
+            {
+              "const": true,
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Logsreset"
+        },
+        "mine": {
+          "description": "The caller submitted this run.",
+          "title": "Mine",
+          "type": "boolean"
+        },
+        "outputLocation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outputlocation"
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "workflowContext": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunSubmissionContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workflowId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Workflowid"
+        }
+      },
+      "required": [
+        "id",
+        "workflowId",
+        "workflowContext",
+        "status",
+        "logsLength",
+        "mine",
+        "errorMessage",
+        "outputLocation",
+        "durationMs",
+        "creditsUsed",
+        "createdAt",
+        "completedAt"
+      ],
+      "title": "RunSnapshot",
+      "type": "object"
+    },
+    "RunStatus": {
+      "description": "The state of a cloud run, as the website stores and answers it.",
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ],
+      "title": "RunStatus",
+      "type": "string"
+    },
+    "RunSubmissionContext": {
+      "additionalProperties": false,
+      "description": "What the website recorded about the workflow when the run was submitted.",
+      "examples": [
+        {
+          "executionNodeIds": [
+            "reads",
+            "fastqc"
+          ],
+          "schemaVersion": 1,
+          "workflowName": "Read quality"
+        }
+      ],
+      "properties": {
+        "executionNodeIds": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null for a run older than this record.",
+          "title": "Executionnodeids"
+        },
+        "schemaVersion": {
+          "const": 1,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "workflowName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Workflowname"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "workflowName",
+        "executionNodeIds"
+      ],
+      "title": "RunSubmissionContext",
+      "type": "object"
+    },
+    "RunSubmit": {
+      "additionalProperties": false,
+      "description": "Body of POST /api/runs.",
+      "examples": [
+        {
+          "expectedWorkflowUpdatedAt": "2026-11-20T09:14:31.512Z",
+          "inputs": {
+            "artifacts": {
+              "reads.path": {
+                "kind": "file",
+                "uploadKey": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz"
+              }
+            }
+          },
+          "parameters": {
+            "sample": "S1"
+          },
+          "resourceProfile": "small",
+          "workflowId": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30"
+        }
+      ],
+      "properties": {
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComputeSize"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "customMemoryGb": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Same as compute.ramGb.",
+          "title": "Custommemorygb"
+        },
+        "customVcpu": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Same as compute.vcpu (the GPU profile's sizing).",
+          "title": "Customvcpu"
+        },
+        "expectedWorkflowUpdatedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Refuse the run (409) when the workflow is no longer at this revision.",
+          "title": "Expectedworkflowupdatedat"
+        },
+        "gpuCount": {
+          "anyOf": [
+            {
+              "maximum": 4,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "GPU profile only.",
+          "title": "Gpucount"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunInputs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameters"
+        },
+        "resourceProfile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A named profile; \"small\" when nothing is given.",
+          "title": "Resourceprofile"
+        },
+        "workflowId": {
+          "title": "Workflowid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflowId"
+      ],
+      "title": "RunSubmit",
+      "type": "object"
+    },
+    "RunSubmitted": {
+      "additionalProperties": false,
+      "description": "Answer of POST /api/runs.",
+      "examples": [
+        {
+          "runId": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a",
+          "status": "queued"
+        }
+      ],
+      "properties": {
+        "runId": {
+          "title": "Runid",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        }
+      },
+      "required": [
+        "runId",
+        "status"
+      ],
+      "title": "RunSubmitted",
+      "type": "object"
+    },
+    "RunSummary": {
+      "additionalProperties": false,
+      "description": "A cloud run in the team's list (GET /api/runs?view=summary).",
+      "examples": [
+        {
+          "completedAt": "2026-11-20T09:20:12.007Z",
+          "createdAt": "2026-11-20T09:14:31.512Z",
+          "creditsUsed": 3,
+          "durationMs": 340495,
+          "id": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a",
+          "mine": true,
+          "startedAt": "2026-11-20T09:14:31.512Z",
+          "status": "completed",
+          "workflowId": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+          "workflowName": "Read quality"
+        }
+      ],
+      "properties": {
+        "completedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Completedat"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Createdat"
+        },
+        "creditsUsed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Creditsused"
+        },
+        "durationMs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Durationms"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "mine": {
+          "title": "Mine",
+          "type": "boolean"
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Startedat"
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "workflowId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Workflowid"
+        },
+        "workflowName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Workflowname"
+        }
+      },
+      "required": [
+        "id",
+        "workflowId",
+        "workflowName",
+        "status",
+        "createdAt",
+        "startedAt",
+        "completedAt",
+        "durationMs",
+        "creditsUsed",
+        "mine"
+      ],
+      "title": "RunSummary",
+      "type": "object"
+    },
+    "SocketMessageType": {
+      "description": "Messages ``/ws`` sends by itself, next to the run events.",
+      "enum": [
+        "connected",
+        "snapshot",
+        "ping"
+      ],
+      "title": "SocketMessageType",
+      "type": "string"
+    },
+    "SourcePort": {
+      "additionalProperties": false,
+      "description": "The output end of a link.",
+      "examples": [
+        {
+          "node": "reads",
+          "output": "file"
+        }
+      ],
+      "properties": {
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "output": {
+          "title": "Output",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "output"
+      ],
+      "title": "SourcePort",
+      "type": "object"
+    },
+    "TargetPort": {
+      "additionalProperties": false,
+      "description": "The input end of a link.",
+      "examples": [
+        {
+          "input": "reads",
+          "node": "fastqc"
+        }
+      ],
+      "properties": {
+        "input": {
+          "title": "Input",
+          "type": "string"
+        },
+        "node": {
+          "title": "Node",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "input"
+      ],
+      "title": "TargetPort",
+      "type": "object"
+    },
+    "UploadKey": {
+      "additionalProperties": false,
+      "description": "Body and answer of POST /api/files/complete: the upload whose bytes are in place.",
+      "examples": [
+        {
+          "key": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz"
+        }
+      ],
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "UploadKey",
+      "type": "object"
+    },
+    "Workflow": {
+      "additionalProperties": true,
+      "description": "A workflow document as the editor exports it and the website stores its definition.\n\nThe website keeps ``id``, ``name`` and ``description`` in its own columns and\nstores the rest as the definition; templates and exports carry all of them.",
+      "examples": [
+        {
+          "app": "bionodulo",
+          "description": "FastQC on one FASTQ file.",
+          "edges": [
+            {
+              "from": {
+                "node": "reads",
+                "output": "file"
+              },
+              "id": "reads-fastqc",
+              "to": {
+                "input": "reads",
+                "node": "fastqc"
+              }
+            }
+          ],
+          "groups": [],
+          "name": "Read quality",
+          "nodes": [
+            {
+              "id": "reads",
+              "params": {
+                "path": "reads.fastq.gz"
+              },
+              "position": [
+                0,
+                80
+              ],
+              "type": "file_input"
+            },
+            {
+              "id": "fastqc",
+              "params": {},
+              "position": [
+                320,
+                80
+              ],
+              "type": "fastqc"
+            }
+          ],
+          "outputs": {},
+          "version": "2.0"
+        }
+      ],
+      "properties": {
+        "app": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "App"
+        },
+        "comments": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Collaboration comments, stored flat (threads through parent_id).",
+          "title": "Comments"
+        },
+        "dependencies": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dependencies"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/WorkflowEdge"
+          },
+          "title": "Edges",
+          "type": "array"
+        },
+        "environment": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Environment"
+        },
+        "groups": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Frames saved by older editors; frames are nodes of type \"group\" now.",
+          "title": "Groups"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/WorkflowNode"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Outputs"
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/WorkflowParameter"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameters"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "nodes",
+        "edges"
+      ],
+      "title": "Workflow",
+      "type": "object"
+    },
+    "WorkflowCreate": {
+      "additionalProperties": false,
+      "description": "Body of POST /api/workflows.",
+      "examples": [
+        {
+          "clientRequestId": "9b2f6c1e-3d4a-4b5c-8d6e-7f8091a2b3c4",
+          "definition": {
+            "app": "bionodulo",
+            "edges": [],
+            "nodes": [
+              {
+                "id": "fastqc",
+                "params": {},
+                "position": [
+                  320,
+                  80
+                ],
+                "type": "fastqc"
+              }
+            ],
+            "version": "2.0"
+          },
+          "expectedTeamId": "7f1e2d3c-4b5a-4968-8776-655443322110",
+          "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009",
+          "name": "Read quality"
+        }
+      ],
+      "properties": {
+        "clientRequestId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A UUID: sending it again answers the row it created instead of a second one.",
+          "title": "Clientrequestid"
+        },
+        "definition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Workflow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "expectedTeamId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedteamid"
+        },
+        "expectedUserId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expecteduserid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "WorkflowCreate",
+      "type": "object"
+    },
+    "WorkflowEdge": {
+      "additionalProperties": true,
+      "description": "A link from one node's output to another node's input.",
+      "examples": [
+        {
+          "from": {
+            "node": "reads",
+            "output": "file"
+          },
+          "id": "reads-fastqc",
+          "to": {
+            "input": "reads",
+            "node": "fastqc"
+          }
+        }
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/SourcePort"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/TargetPort"
+        }
+      },
+      "required": [
+        "id",
+        "from",
+        "to"
+      ],
+      "title": "WorkflowEdge",
+      "type": "object"
+    },
+    "WorkflowNode": {
+      "additionalProperties": true,
+      "description": "One node: an instance of a node type with its parameter values.",
+      "examples": [
+        {
+          "id": "fastqc",
+          "params": {
+            "threads": 2
+          },
+          "position": [
+            320,
+            80
+          ],
+          "type": "fastqc",
+          "ui": {
+            "title": "Quality report"
+          }
+        }
+      ],
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The frame or subgraph this node belongs to.",
+          "title": "Parentid"
+        },
+        "position": {
+          "description": "Canvas position [x, y].",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position",
+          "type": "array"
+        },
+        "type": {
+          "description": "Node type id from the catalogue (GET /api/object_info).",
+          "title": "Type",
+          "type": "string"
+        },
+        "ui": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeUi"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "position"
+      ],
+      "title": "WorkflowNode",
+      "type": "object"
+    },
+    "WorkflowParameter": {
+      "additionalProperties": false,
+      "description": "A run-time parameter a workflow declares; nodes refer to it as ``{{name}}``.",
+      "examples": [
+        {
+          "description": "Sample name",
+          "name": "sample",
+          "required": true,
+          "type": "STRING"
+        }
+      ],
+      "properties": {
+        "default": {
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "required": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Required"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "title": "WorkflowParameter",
+      "type": "object"
+    },
+    "WorkflowRow": {
+      "additionalProperties": false,
+      "description": "A saved workflow with its definition (GET /api/workflows/{id}; POST /api/workflows answers it too).",
+      "examples": [
+        {
+          "createdAt": "2026-11-20T09:14:31.512Z",
+          "createdBy": null,
+          "definition": {
+            "app": "bionodulo",
+            "edges": [],
+            "nodes": [
+              {
+                "id": "fastqc",
+                "params": {},
+                "position": [
+                  320,
+                  80
+                ],
+                "type": "fastqc"
+              }
+            ],
+            "version": "2.0"
+          },
+          "description": null,
+          "id": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+          "isPublic": false,
+          "name": "Read quality",
+          "tags": [],
+          "teamId": "7f1e2d3c-4b5a-4968-8776-655443322110",
+          "updatedAt": "2026-11-20T09:14:31.512Z",
+          "version": 1
+        }
+      ],
+      "properties": {
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Createdat"
+        },
+        "createdBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Createdby"
+        },
+        "definition": {
+          "$ref": "#/$defs/Workflow"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Description"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "isPublic": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ispublic"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "tags": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tags"
+        },
+        "teamId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Teamid"
+        },
+        "updatedAt": {
+          "description": "The row's revision: name it as expectedUpdatedAt to refuse a lost update.",
+          "title": "Updatedat",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "definition",
+        "updatedAt"
+      ],
+      "title": "WorkflowRow",
+      "type": "object"
+    },
+    "WorkflowSaved": {
+      "additionalProperties": false,
+      "description": "Answer of PUT /api/workflows/{id}: the saved row without its definition.",
+      "examples": [
+        {
+          "description": null,
+          "id": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+          "name": "Read quality",
+          "updatedAt": "2026-11-20T09:14:31.512Z",
+          "version": 1
+        }
+      ],
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Description"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "updatedAt"
+      ],
+      "title": "WorkflowSaved",
+      "type": "object"
+    },
+    "WorkflowSummary": {
+      "additionalProperties": false,
+      "description": "A saved workflow in the team's list, without its definition (GET /api/workflows).",
+      "examples": [
+        {
+          "createdAt": "2026-11-20T09:14:31.512Z",
+          "description": null,
+          "id": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+          "name": "Read quality",
+          "updatedAt": "2026-11-20T09:14:31.512Z",
+          "version": 1
+        }
+      ],
+      "properties": {
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Createdat"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Description"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "updatedAt"
+      ],
+      "title": "WorkflowSummary",
+      "type": "object"
+    },
+    "WorkflowWrite": {
+      "additionalProperties": false,
+      "description": "Body of PUT /api/workflows/{id}.",
+      "examples": [
+        {
+          "definition": {
+            "app": "bionodulo",
+            "edges": [],
+            "nodes": [
+              {
+                "id": "fastqc",
+                "params": {},
+                "position": [
+                  320,
+                  80
+                ],
+                "type": "fastqc"
+              }
+            ],
+            "version": "2.0"
+          },
+          "description": null,
+          "expectedTeamId": "7f1e2d3c-4b5a-4968-8776-655443322110",
+          "expectedUpdatedAt": "2026-11-20T09:14:31.512Z",
+          "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009",
+          "name": "Read quality"
+        }
+      ],
+      "properties": {
+        "definition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Workflow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "expectedTeamId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedteamid"
+        },
+        "expectedUpdatedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Refuse the write (409) when the row is no longer at this revision.",
+          "title": "Expectedupdatedat"
+        },
+        "expectedUserId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expecteduserid"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        }
+      },
+      "title": "WorkflowWrite",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Payloads exchanged between the BioNodulo editor, backend and website.",
+  "title": "BioNodulo contract",
+  "x-bionodulo-contract-version": 1
+}

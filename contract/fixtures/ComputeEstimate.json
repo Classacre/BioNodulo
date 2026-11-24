@@ -1,0 +1,21 @@
+{
+  "allowed": true,
+  "caps": {
+    "allowedProfiles": [
+      "micro",
+      "small",
+      "medium",
+      "gpu"
+    ],
+    "allowsCustom": true,
+    "maxRamGb": 64,
+    "maxVcpu": 16
+  },
+  "creditPerSecond": 0.0035,
+  "creditsPerHour": 13,
+  "error": null,
+  "gpuCount": null,
+  "plan": "starter",
+  "ramGb": 16,
+  "vcpu": 4
+}
