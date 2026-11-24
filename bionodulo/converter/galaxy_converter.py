@@ -17,6 +17,7 @@ from bionodulo.converter.edge_utils import (
 )
 from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_input_ports, node_parameters
 from bionodulo.converter.roundtrip import restore_workflow_document, stamp_workflow_document
+from bionodulo.core.paths import plain_name_problem
 
 
 def export_to_galaxy(
@@ -157,7 +158,11 @@ def import_from_galaxy(
             nodes.append(node)
 
         elif step_type == "tool":
-            node_id = "node_" + step.get("label", step_id_str)
+            # A step's label is free text, and a node id names the folder the
+            # step works in: a label that cannot be one gives way to the step number.
+            label = str(step.get("label") or "")
+            labelled = f"node_{label}"
+            node_id = labelled if label and plain_name_problem(labelled) is None else f"node_{step_id_str}"
             node_id_map[step_id_str] = node_id
             tool_id = step.get("tool_id", "")
             node_type = "generic_command"
