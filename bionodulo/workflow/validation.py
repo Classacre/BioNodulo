@@ -11,6 +11,7 @@ import fnmatch
 import re
 from typing import Any
 
+from bionodulo.core.paths import plain_name_problem, printable_name
 from bionodulo.workflow.graph import (
     edge_source,
     edge_source_port,
@@ -64,7 +65,8 @@ def validate_workflow(
     """Validate a workflow for structural and semantic correctness.
 
     Checks:
-    1. Node types are registered (``subgraph`` nodes instead carry an embedded
+    1. Node ids are plain names (see :func:`node_id_errors`) and node types
+       are registered (``subgraph`` nodes instead carry an embedded
        workflow that is validated recursively with these same rules; UI-only
        nodes such as notes and group frames are never executed and are skipped).
     2. Edges reference valid node IDs.
@@ -83,6 +85,7 @@ def validate_workflow(
         )
 
     nodes_raw = workflow.get("nodes", {})
+    errors.extend(_level_node_id_errors(nodes_raw))
     if isinstance(nodes_raw, dict):
         nodes = dict(nodes_raw)
     elif isinstance(nodes_raw, list):
@@ -373,6 +376,61 @@ def _workflow_node_ids(workflow: dict[str, Any]) -> set[str]:
             for n in nodes_raw
         }
     return set()
+
+
+def _level_node_id_errors(nodes_raw: Any) -> list[str]:
+    """An error for each node of one workflow level whose id cannot be the name of its folder."""
+    if isinstance(nodes_raw, dict):
+        # The executor takes a node's own id over its key, the checks before
+        # it the key: both have to be plain names.
+        candidates = [
+            name
+            for key, node in nodes_raw.items()
+            for name in (key, node.get("id") if isinstance(node, dict) else None)
+            if name is not None
+        ]
+    elif isinstance(nodes_raw, list):
+        candidates = [node["id"] for node in nodes_raw if isinstance(node, dict) and node.get("id") is not None]
+    else:
+        return []
+    errors: list[str] = []
+    for node_id in dict.fromkeys(str(candidate) for candidate in candidates):
+        problem = plain_name_problem(node_id)
+        if problem is not None:
+            errors.append(
+                f"Node '{printable_name(node_id)}' has an id that cannot be the name of its folder: {problem}"
+            )
+    return errors
+
+
+def node_id_errors(workflow: dict[str, Any], *, _depth: int = 0) -> list[str]:
+    """An error for each node, at every level, whose id is not a plain name.
+
+    A node's id is the name of the folder it works in, inside its run's
+    folder (or its subgraph's, loop's or branch's), so it must be one plain
+    folder name (:func:`bionodulo.core.paths.plain_name_problem`). The errors
+    of a subgraph's nodes are prefixed with the subgraph, as in
+    :func:`validate_workflow`; levels deeper than ``MAX_SUBGRAPH_DEPTH``,
+    which validation refuses, are checked when their own execution starts.
+    """
+    nodes_raw = workflow.get("nodes")
+    errors = _level_node_id_errors(nodes_raw)
+    if _depth >= MAX_SUBGRAPH_DEPTH:
+        return errors
+    if isinstance(nodes_raw, dict):
+        nodes = [(node.get("id", key), node) for key, node in nodes_raw.items() if isinstance(node, dict)]
+    elif isinstance(nodes_raw, list):
+        nodes = [(node.get("id"), node) for node in nodes_raw if isinstance(node, dict)]
+    else:
+        nodes = []
+    for node_id, node in nodes:
+        inner = subgraph_inner_workflow(node) if _node_is_subgraph(node) else None
+        if inner is not None:
+            errors.extend(
+                f"Subgraph '{printable_name(str(node_id))}': {error}"
+                for error in node_id_errors(inner, _depth=_depth + 1)
+            )
+    return errors
 
 
 def _validate_subgraph_node(
