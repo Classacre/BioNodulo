@@ -26,7 +26,7 @@ from bionodulo.ai.skills import SKILL_TOOLS, plain_name_refusal
 from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
 from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
-from bionodulo.core.credentials import REDACTED, is_secret_key, redact_error_text, redact_tree
+from bionodulo.core.credentials import REDACTED, is_pass_name, is_secret_key, redact_error_text, redact_tree
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, run_id_stem, safe_run_dir
 
 logger = logging.getLogger(__name__)
@@ -2217,7 +2217,10 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
     if _PRIVATE_KEY_RE.search(data):
         return {"error": "This workspace file holds a private key; it is not accessible to the assistant."}
     suffix = target.suffix.lower()
-    data = _redact_structured_text(data, suffix) if suffix in _STRUCTURED_SUFFIXES else _redact_plain_text(data)
+    if suffix in _STRUCTURED_SUFFIXES:
+        data = _redact_structured_text(data, suffix)
+    else:
+        data = _redact_plain_text(data, config=suffix in _CONFIG_SUFFIXES)
     return {"path": path, "content": data[:cap], "truncated": not whole or len(data) > cap}
 
 
@@ -2317,6 +2320,9 @@ _QUOTED_VALUE_RE = re.compile(r""""(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'"""
 # A YAML block scalar header ('|', '>-', '!vault |'): the secret is on the
 # more-indented lines that follow.
 _BLOCK_SCALAR_RE = re.compile(r"(?:!\S*[ \t]+)?[|>][+-]?[0-9]?[ \t]*(?:#.*)?")
+# A true or false that is the whole value says whether there is a secret
+# (inherit_secrets: true), and is none.
+_SWITCH_RE = re.compile(r"(?:true|false)[ \t]*[,;]?[ \t]*(?:(?:#|//).*)?\Z", re.IGNORECASE)
 # A string in triple quotes (TOML, Python) may run over several lines.
 _TRIPLE_QUOTES = ('"""', "'''")
 # A comment to the end of the line: '#' (YAML, TOML, shell) or '//' (JSON
@@ -2352,24 +2358,42 @@ _TEXT_SECRET_NAME_RE = re.compile(
     r"(?:[a-z0-9]+[._-])*(?:[a-z0-9]*(?:password|passwd|passphrase)|secret|token|authorization"
     r"|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
 )
+# A file that is a configuration (.env, .ini) also names a secret in the plural
+# (credentials, secrets, passwords) and by "pass", alone or after a word that
+# says whose it is (db_pass). In code and notes these are variables, types and
+# words ("secrets: set[str]", "pass: 12" in a report), so they do not count
+# there; db_pass=x is masked there by the rules of the run log mask.
+_CONFIG_SECRET_NAME_RE = re.compile(
+    r"(?:[a-z0-9]+[._-])*(?:[a-z0-9]*(?:password|passwd|passphrase)s|secrets|credentials)"
+)
+_CONFIG_SUFFIXES = frozenset({".env", ".ini", ".cfg", ".conf", ".properties", ".toml"})
 
 
 def _names_a_secret_in_text(name: str) -> bool:
     return bool(_TEXT_SECRET_NAME_RE.fullmatch(_CAMEL_HUMP_RE.sub(r"\1_\2", name).lower()))
 
 
-def _redact_plain_text(text: str) -> str:
+def _names_a_secret_in_config(name: str) -> bool:
+    return (
+        _names_a_secret_in_text(name)
+        or bool(_CONFIG_SECRET_NAME_RE.fullmatch(_CAMEL_HUMP_RE.sub(r"\1_\2", name).lower()))
+        or is_pass_name(name)
+    )
+
+
+def _redact_plain_text(text: str, *, config: bool = False) -> str:
     """Mask the secrets in a text file that is not JSON or YAML: a script, a config, notes, a log, data.
 
     The value after a name that ends in a secret word is masked, over the
     lines its brackets or triple quotes keep open too; then the rules of the
     run log mask apply (token shapes, the passwords of curl and sshpass, a
-    URL's user info and signed query).
+    URL's user info and signed query). ``config`` says the file is a
+    configuration, which names secrets more widely.
     """
-    return redact_error_text(_redact_secret_lines(text, structured=False))
+    return redact_error_text(_redact_secret_lines(text, structured=False, config=config))
 
 
-def _redact_secret_lines(text: str, *, structured: bool = True) -> str:
+def _redact_secret_lines(text: str, *, structured: bool = True, config: bool = False) -> str:
     """Mask the values after secret-looking keys, line by line, in text that is not parsed.
 
     A value that goes on below its key's line (see :class:`_Below`) is masked
@@ -2408,17 +2432,17 @@ def _redact_secret_lines(text: str, *, structured: bool = True) -> str:
                 output.append(masked_line)
                 continue
             below = _Below()
-        masked, below = _redact_secret_line(body, structured)
+        masked, below = _redact_secret_line(body, structured, config)
         block_indent = indent
         output.append(masked + ending)
     return "".join(output)
 
 
-def _redact_secret_line(body: str, structured: bool = True) -> tuple[str, _Below]:
+def _redact_secret_line(body: str, structured: bool = True, config: bool = False) -> tuple[str, _Below]:
     """Mask one line; also report where a secret value started here goes on."""
     parts: list[str] = []
     position = 0
-    names_a_secret = is_secret_key if structured else _names_a_secret_in_text
+    names_a_secret = is_secret_key if structured else _names_a_secret_in_config if config else _names_a_secret_in_text
     while (lead := _KEY_LEAD_RE.search(body, position)) is not None:
         parts.append(body[position:lead.end()])
         position = lead.end()
@@ -2439,6 +2463,8 @@ def _redact_secret_line(body: str, structured: bool = True) -> tuple[str, _Below
         if quoted:
             parts.append(f"{quoted.group(0)[0]}{REDACTED}{quoted.group(0)[0]}")
             position = quoted.end()
+            continue
+        if _SWITCH_RE.match(body, position):
             continue
         rest = body[position:]
         if not rest.strip() or (structured and _BLOCK_SCALAR_RE.fullmatch(rest)):

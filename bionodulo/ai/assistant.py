@@ -359,7 +359,12 @@ def _provider_model(provider: str, model: str | None) -> str:
     if provider == "openrouter":
         chosen = model or DEFAULT_MODELS["openrouter"]
         return chosen if chosen.startswith("openrouter/") else f"openrouter/{chosen}"
-    return model or DEFAULT_MODELS["openai"]
+    chosen = model or DEFAULT_MODELS["openai"]
+    # A bare model name is found by litellm in the model list that ships with
+    # it, so one released after that version is refused ("LLM Provider NOT
+    # provided"); with the openai/ prefix it needs no list. A name that has a
+    # prefix of its own (azure/..., gemini/...) keeps it.
+    return chosen if provider != "openai" or "/" in chosen else f"openai/{chosen}"
 
 
 def _provider_api_key(provider: str, explicit: str | None) -> str:

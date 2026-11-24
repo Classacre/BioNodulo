@@ -20,10 +20,35 @@ _SECRET_KEY_PARTS = frozenset({
     "bearer",
     "client_secret",
     "credential",
+    "credentials",
     "key",
+    "passphrase",
+    "passphrases",
+    "passwd",
     "password",
+    "passwords",
     "secret",
+    "secrets",
     "token",
+})
+
+# "keys" and "tokens" are everyday words in data files (a list of column
+# names, the words of a text, a model's token budget), so a plural counts only
+# behind a word that says what the key or token opens: api_keys, refreshTokens.
+_SECRET_QUALIFIERS = frozenset({
+    "access", "account", "api", "auth", "bearer", "client", "encryption", "id", "master", "private", "refresh",
+    "secret", "session", "signing",
+})
+_SECRET_QUALIFIED_PLURALS = frozenset({"keys", "tokens"})
+
+# "pass" is a password as the whole name or after a word that says whose
+# ("db_pass", "smtpPass"). After a word that counts or orders passes it is
+# not: two_pass (a mode that reads a file twice), n_pass, first_pass, tag_pass
+# (the name of a tag), qc_pass, filter_pass, high_pass, band_pass.
+_PASS_COUNT_WORDS = frozenset({
+    "n", "num", "number", "count", "total", "min", "max", "per", "each", "all", "any",
+    "first", "second", "third", "last", "next", "prev", "one", "two", "three", "single", "double", "dual", "multi",
+    "tag", "qc", "filter", "high", "low", "band", "notch", "by", "hard", "soft",
 })
 
 
@@ -33,10 +58,24 @@ _SECRET_KEY_PARTS = frozenset({
 _SECRET_KEY_SUFFIXES = (
     "apikey",
     "credential",
+    "credentials",
+    "passphrase",
+    "passphrases",
     "password",
+    "passwords",
     "privatekey",
     "secret",
+    "secrets",
     "token",
+    # Plurals of the run-together spellings, long enough that no ordinary
+    # word ends in the same letters.
+    "apikeys",
+    "accesskeys",
+    "privatekeys",
+    "secretkeys",
+    "accesstokens",
+    "refreshtokens",
+    "authtokens",
 )
 
 _ACRONYM_BOUNDARY = re.compile(r"([A-Z]+)([A-Z][a-z])")
@@ -48,16 +87,43 @@ _PAIR_NAME_KEYS = frozenset({"name", "key"})
 _PAIR_VALUE_KEY = "value"
 
 
+def _name_words(name: Any) -> list[str]:
+    """The lower-case words of a name written in snake, kebab, dotted or camel case."""
+    text = _CAMEL_BOUNDARY.sub(r"\1_\2", _ACRONYM_BOUNDARY.sub(r"\1_\2", str(name).strip()))
+    return text.lower().replace("-", "_").replace(".", "_").split("_")
+
+
+def is_pass_name(name: Any, *, bare: bool = True) -> bool:
+    """Whether a name ends in the word "pass" the way a password's name does.
+
+    ``bare`` says whether the name "pass" alone counts: it does as a key of a
+    JSON or YAML file, not in free text, where "tests pass: 12" and a VCF's
+    "PASS" are not passwords.
+    """
+    return _ends_in_pass(_name_words(name), bare)
+
+
+def _ends_in_pass(words: list[str], bare: bool) -> bool:
+    if words[-1] != "pass":
+        return False
+    return bare if len(words) == 1 else words[-2] not in _PASS_COUNT_WORDS
+
+
 def is_secret_key(key: Any) -> bool:
     """Return whether a mapping key is likely to contain a secret value."""
-    text = _CAMEL_BOUNDARY.sub(r"\1_\2", _ACRONYM_BOUNDARY.sub(r"\1_\2", str(key).strip()))
-    normalized = text.lower().replace("-", "_").replace(".", "_")
-    compact = normalized.replace("_", "")
+    words = _name_words(key)
+    if len(words) > 1 and words[-1] in ("count", "counts"):
+        # How many tokens or keys there are, not one of them.
+        return False
+    normalized = "_".join(words)
+    compact = "".join(words)
     if normalized in _SECRET_KEY_PARTS or compact in _SECRET_KEY_PARTS:
         return True
-    if compact.endswith(_SECRET_KEY_SUFFIXES):
+    if compact.endswith(_SECRET_KEY_SUFFIXES) or _ends_in_pass(words, True):
         return True
-    return any(part in normalized.split("_") for part in _SECRET_KEY_PARTS)
+    if len(words) > 1 and words[-1] in _SECRET_QUALIFIED_PLURALS and words[-2] in _SECRET_QUALIFIERS:
+        return True
+    return any(part in words for part in _SECRET_KEY_PARTS)
 
 
 def _names_a_secret(mapping: dict[Any, Any]) -> bool:
@@ -71,8 +137,10 @@ def redact_tree(value: Any, *, parent_key: Any = "") -> Any:
     """Recursively mask values under secret-like keys.
 
     The ``value`` of a name/value pair whose name is secret-like is masked too.
+    A true or false stays: it says whether there is a secret, as a switch named
+    ``inherit_secrets`` or ``pass`` does, and is none itself.
     """
-    if is_secret_key(parent_key):
+    if is_secret_key(parent_key) and not isinstance(value, bool):
         return REDACTED
     if isinstance(value, dict):
         names_secret = _names_a_secret(value)
@@ -670,7 +738,12 @@ _OPTION_SHAPED_RE = re.compile(r"--[A-Za-z][A-Za-z0-9_.-]*(?:=.*)?|-[A-Za-z]", r
 # login commands of container and cloud tools take it after -p or attached;
 # unzip and zip after -P; 7-Zip attached to -p; openssl after -k (-K is a raw
 # key) and as pass:<password> after -passin or -passout; lftp after the comma
-# of -u user,password; synapse after -p; redis-cli after -a.
+# of -u user,password; synapse after -p; redis-cli after -a; the Samba tools
+# after the percent sign of -U user%password (also --user and --username);
+# sqlcmd and bcp after -P, separate or attached; the MongoDB tools after -p,
+# separate or attached (mongosh and mongo prompt for a bare -p, so what stands
+# after it is its value only when it does not read as the next option);
+# htpasswd as the last argument when -b gives it on the command line.
 _MYSQL_CLIENTS = frozenset({
     "mysql", "mysqldump", "mysqladmin", "mysqlimport", "mysqlcheck", "mysqlshow", "mysqlslap", "mysqlpump",
     "mysqlbinlog", "mariadb", "mariadb-dump", "mariadb-admin", "mariadb-import", "mariadb-check", "mariadb-show",
@@ -680,6 +753,12 @@ _LOGIN_PROGRAMS = frozenset({
     "docker", "podman", "nerdctl", "buildah", "skopeo", "oras", "helm", "crane", "az", "apptainer", "singularity",
 })
 _SEVEN_ZIP = frozenset({"7z", "7za", "7zr", "7zz"})
+_SAMBA_CLIENTS = frozenset({"smbclient", "smbget", "net", "rpcclient", "smbcacls", "smbcquotas", "smbtree"})
+_SQL_SERVER_CLIENTS = frozenset({"sqlcmd", "bcp"})
+_MONGODB_TOOLS = frozenset({
+    "mongo", "mongosh", "mongodump", "mongorestore", "mongoexport", "mongoimport", "mongostat", "mongotop",
+    "mongofiles",
+})
 _ATTACHED_P_RE = re.compile(r"-p(?=.)", re.DOTALL)
 # NAME=value in front of a command, as a shell or env reads it.
 _ENVIRONMENT_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -916,7 +995,71 @@ def _mask_program_option(program: str, login: bool, argument: str) -> tuple[str 
         return ("-u" + _mask_after(argument[2:], ","), "") if argument.startswith("-u") else (None, "")
     if program == "redis-cli" and argument == "-a":
         return argument, "password"
+    if program in _SAMBA_CLIENTS:
+        if argument in ("-U", "--user", "--username"):
+            return argument, "samba user"
+        if argument.startswith("-U"):
+            return "-U" + _mask_after(argument[2:], "%"), ""
+        name, equals, user = argument.partition("=")
+        return (f"{name}={_mask_after(user, '%')}", "") if equals and name in ("--user", "--username") else (None, "")
+    if program in _SQL_SERVER_CLIENTS:
+        if argument == "-P":
+            return argument, "password"
+        return (f"-P{REDACTED}", "") if argument.startswith("-P") else (None, "")
+    if program in _MONGODB_TOOLS:
+        if argument == "-p":
+            return argument, "optional password"
+        return (f"-p{REDACTED}", "") if _ATTACHED_P_RE.match(argument) else (None, "")
     return None, ""
+
+
+# What begins a redirection of a shell node's argument list ("2>", ">>", "<").
+_REDIRECTION_RE = re.compile(r"[0-9]*(?:<>|>>|>&|<&|&>|>|<)")
+
+
+class _HtpasswdArguments:
+    """The arguments of ``htpasswd``, to find the password that ``-b`` puts on its command line.
+
+    The options come first (htpasswd stops reading them at the first other
+    argument, so a password that begins with "-" is still one); ``-C`` and
+    ``-r`` take a value. With ``-b`` the arguments are the password file, the
+    user and the password, and with ``-n`` (the result goes to the screen)
+    the file is left out; ``-D`` deletes a user and takes no password.
+    """
+
+    def __init__(self) -> None:
+        self._flags = ""
+        self._positions: list[int] = []
+        self._value_next = False
+        self._options_ended = False
+        self._redirected = False
+
+    def read(self, argument: str, position: int) -> None:
+        """Take the next argument, which will stand at *position* of the shown list."""
+        if self._redirected:
+            return
+        if self._value_next:
+            self._value_next = False
+        elif not self._options_ended and argument == "--":
+            self._options_ended = True
+        elif not self._options_ended and argument.startswith("-") and len(argument) > 1:
+            for index, letter in enumerate(argument[1:], start=1):
+                if letter in "Cr":
+                    self._value_next = index == len(argument) - 1
+                    break
+                self._flags += letter
+        elif _REDIRECTION_RE.match(argument):
+            self._redirected = True
+        else:
+            self._options_ended = True
+            self._positions.append(position)
+
+    def password_position(self) -> int | None:
+        """Where the password is in the shown list, when the command gives one."""
+        if "b" not in self._flags or "D" in self._flags:
+            return None
+        needed = 2 if "n" in self._flags else 3
+        return self._positions[-1] if len(self._positions) >= needed else None
 
 
 def _mask_after(value: str, separator: str) -> str:
@@ -975,9 +1118,12 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
     # "shell" or "python" while every argument since such a program has been one of its options.
     script_options = ""
     expected = ""
+    htpasswd = _HtpasswdArguments()
     for argument in map(str, arguments):
         value_of, expected = expected, ""
         program_argument = reader.read(argument)
+        if program_argument and reader.program == "htpasswd":
+            htpasswd.read(argument, len(shown))
         curl_flags, after_curl = after_curl, after_curl or bool(_CURL_WORD_RE.search(argument))
         opens_script = bool(script_options) and not value_of and bool(_SCRIPT_OPTION_RE.fullmatch(argument))
         if script_program := _SCRIPT_PROGRAM_RE.search(argument):
@@ -1000,6 +1146,12 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
             continue
         if value_of == "lftp user":
             shown.append(_mask_after(argument, ","))
+            continue
+        if value_of == "samba user":
+            shown.append(_mask_after(argument, "%"))
+            continue
+        if value_of == "optional password" and argument and not _OPTION_SHAPED_RE.fullmatch(argument):
+            shown.append(REDACTED)
             continue
         if sshpass_options and not value_of:
             # sshpass's own options; the first other word is the command it runs.
@@ -1035,6 +1187,8 @@ def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True
                 continue
             argument = _mask_url_user_info(_mask_secret_pairs(argument))
         shown.append(redact_error_text(argument) if text_rules else argument)
+    if (password := htpasswd.password_position()) is not None:
+        shown[password] = REDACTED
     return shown
 
 
