@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 from typing import Any
 
 from bionodulo.nodes.base import BaseNode
@@ -142,6 +143,40 @@ def _validate_encoding(value: Any) -> str:
     except LookupError as exc:
         raise ValueError(f"Unknown text encoding: {encoding}") from exc
     return encoding
+
+
+# The encodings Write File writes in. Each either cannot encode an arbitrary
+# byte sequence (ascii, utf-8) or starts the file with a byte-order mark
+# (utf-8-sig, utf-16), so a workflow's text never becomes a file of chosen bytes.
+_WRITE_ENCODINGS = frozenset({"ascii", "utf-8", "utf-8-sig", "utf-16"})
+_DRIVE_OR_ROOT_RE = re.compile(r"^(?:[A-Za-z]:|[\\/])")
+
+
+def _write_destination(file_path: Any, folder: Path) -> Path:
+    """Where Write File writes ``file_path``: a relative path inside its own step folder ``folder``.
+
+    Refused, naming the input: an absolute path or one with a drive letter
+    (in either system's spelling), a ``..`` part, an empty name, a name whose
+    last part starts with a dot, and a path that a link leads out of the folder.
+    """
+    text = str(file_path or "")
+    parts = [part for part in re.split(r"[\\/]", text) if part not in ("", ".")]
+    if _DRIVE_OR_ROOT_RE.match(text):
+        problem = "it is absolute or names a drive; give a path relative to the step's folder"
+    elif ".." in parts:
+        problem = "it has a '..' part"
+    elif not parts or not parts[-1].strip() or text.endswith(("/", "\\")):
+        problem = "it names no file"
+    elif parts[-1].startswith("."):
+        problem = "the file name starts with a dot"
+    else:
+        target = folder.joinpath(*parts)
+        if target.resolve().is_relative_to(folder.resolve()):
+            return target
+        problem = "a link in it leads out of the step's folder"
+    raise ValueError(
+        f"Input 'file_path' {text!r} is refused: {problem}. Write File writes only inside its step's folder"
+    )
 
 
 def _read_text_or_literal(value: Any, *, label: str) -> str:
@@ -599,18 +634,20 @@ class _WriteFileContract(UtilityFileFormatNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        del output_dir
-        file_path = str(inputs.get("file_path", "") or "")
-        if not file_path:
-            raise ValueError("file_path is required")
-        return [Path(file_path)]
+        return [_write_destination(inputs.get("file_path"), Path(output_dir) / cls.NODE_ID)]
 
     async def run(self, **kwargs: Any) -> tuple[str, int]:
         self.require_valid_inputs(kwargs, skip_choices=frozenset({"format"}))
-        file_path = str(kwargs.get("file_path", "") or "")
-        if not file_path:
-            raise ValueError("file_path is required")
+        step_folder = getattr(kwargs.get("context"), "node_dir", None)
+        if step_folder is None:
+            raise ValueError("Write File writes only inside its step's folder, and it was started without one")
+        path = _write_destination(kwargs.get("file_path"), Path(step_folder) / self.NODE_ID)
         encoding = _validate_encoding(kwargs.get("encoding", "utf-8"))
+        if codecs.lookup(encoding).name not in _WRITE_ENCODINGS:
+            raise ValueError(
+                f"Input 'encoding' must be one of {', '.join(sorted(_WRITE_ENCODINGS))}, not {encoding!r}: "
+                "Write File writes text, not arbitrary bytes"
+            )
         output_format = str(kwargs.get("format", "text") or "text").lower()
         content = str(kwargs.get("content", ""))
 
@@ -624,7 +661,6 @@ class _WriteFileContract(UtilityFileFormatNode):
         else:
             raise ValueError(f"Unsupported write format: {output_format}")
 
-        path = Path(file_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(output, encoding=encoding, newline="\n")
         return (str(path), len(output.encode(encoding)))
