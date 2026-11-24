@@ -15,16 +15,22 @@ from bionodulo.execution import external_binary
 from bionodulo.nodes.command_node import CommandNode, NodeConfigError
 
 
-def _template(*command: str) -> type[CommandNode]:
+def _template(*command: str, inputs: tuple[str, ...] = ()) -> type[CommandNode]:
+    """A template node that declares ``inputs`` (a template takes values only for declared inputs)."""
+
     class _TemplateNode(CommandNode):
         NODE_ID = "template_probe"
         COMMAND = list(command)
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+            return {"required": {}, "optional": {name: ("STRING", {}) for name in inputs}, "hidden": {}}
 
     return _TemplateNode
 
 
 def test_whole_token_placeholder_expands_a_list_into_separate_arguments() -> None:
-    node = _template("cp", "-r", "{inputs.reads}", "{output}")
+    node = _template("cp", "-r", "{inputs.reads}", "{output}", inputs=("reads",))
 
     assert node.render_command({"reads": ["a.fq", "b.fq"], "output": "/out"}) == [
         "cp", "-r", "a.fq", "b.fq", "/out",
@@ -33,7 +39,10 @@ def test_whole_token_placeholder_expands_a_list_into_separate_arguments() -> Non
 
 
 def test_whole_token_placeholder_formats_scalars_and_drops_unset_values() -> None:
-    node = _template("tool", "{inputs.flag}", "{params.path}", "{inputs.absent}", "{inputs.empty}", "{output}")
+    node = _template(
+        "tool", "{inputs.flag}", "{params.path}", "{inputs.absent}", "{inputs.empty}", "{output}",
+        inputs=("flag", "path", "absent", "empty"),
+    )
 
     rendered = node.render_command({"flag": True, "path": Path("data") / "x.bin", "empty": ""})
 
@@ -41,7 +50,9 @@ def test_whole_token_placeholder_formats_scalars_and_drops_unset_values() -> Non
 
 
 def test_embedded_placeholder_substitutes_a_scalar() -> None:
-    node = _template("tool", "--in={inputs.reads}", "threads={params.threads}", "{output}/result.txt")
+    node = _template(
+        "tool", "--in={inputs.reads}", "threads={params.threads}", "{output}/result.txt", inputs=("reads", "threads")
+    )
 
     assert node.render_command({"reads": "a.fq", "threads": 4, "output": "/out"}) == [
         "tool", "--in=a.fq", "threads=4", "/out/result.txt",
@@ -49,7 +60,7 @@ def test_embedded_placeholder_substitutes_a_scalar() -> None:
 
 
 def test_embedded_placeholder_rejects_a_list_naming_the_parameter() -> None:
-    node = _template("tool", "--in={inputs.reads}")
+    node = _template("tool", "--in={inputs.reads}", inputs=("reads",))
 
     with pytest.raises(NodeConfigError, match="parameter 'reads' is a list") as raised:
         node.render_command({"reads": ["a.fq", "b.fq"]})
@@ -57,7 +68,7 @@ def test_embedded_placeholder_rejects_a_list_naming_the_parameter() -> None:
 
 
 def test_embedded_placeholder_rejects_a_missing_value_naming_the_parameter() -> None:
-    node = _template("tool", "{inputs.left}:{inputs.right}")
+    node = _template("tool", "{inputs.left}:{inputs.right}", inputs=("left", "right"))
 
     with pytest.raises(NodeConfigError, match="parameter 'right' has no value"):
         node.render_command({"left": "x"})
@@ -71,14 +82,14 @@ def test_config_error_is_a_value_error_with_a_taxonomy_code() -> None:
 
 
 def test_unsupported_namespaced_placeholder_fails_loudly() -> None:
-    node = _template("tool", "{inputs.reads[0]}")
+    node = _template("tool", "{inputs.reads[0]}", inputs=("reads",))
 
     with pytest.raises(NodeConfigError, match="unsupported command placeholder"):
         node.render_command({"reads": ["a.fq"]})
 
 
 def test_bare_indexed_placeholder_of_a_set_input_fails_loudly() -> None:
-    node = _template("tool", "--first={reads[0]}")
+    node = _template("tool", "--first={reads[0]}", inputs=("reads",))
 
     with pytest.raises(NodeConfigError, match=r"unsupported command placeholder '\{reads\[0\]\}'"):
         node.render_command({"reads": ["a.fq", "b.fq"]})
@@ -87,9 +98,34 @@ def test_bare_indexed_placeholder_of_a_set_input_fails_loudly() -> None:
 
 
 def test_braces_that_name_no_input_stay_literal_command_text() -> None:
-    node = _template("awk", "{print}", "{print $1}", "${HOME}/x", "{inputs.name}")
+    node = _template("awk", "{print}", "{print $1}", "${HOME}/x", "{inputs.name}", inputs=("name",))
 
     assert node.render_command({"name": "f.txt"}) == ["awk", "{print}", "{print $1}", "${HOME}/x", "f.txt"]
+
+
+def test_a_key_the_type_does_not_declare_fills_no_placeholder() -> None:
+    # A workflow can give a node any key; only the inputs its type declares
+    # (and the engine's output folder) are template values.
+    node = _template("tool", "{inputs.mode}", "--x={inputs.mode}", "{mode}", "{inputs.reads}", "{output}", inputs=("reads",))
+
+    with pytest.raises(NodeConfigError, match="parameter 'mode' has no value"):
+        node.render_command({"mode": "--danger", "reads": "r.fq", "output": "/o"})
+    lenient = _template("tool", "{inputs.mode}", "{mode}", "{inputs.reads}", "{output}", inputs=("reads",))
+    assert lenient.render_command({"mode": "--danger", "reads": "r.fq", "output": "/o"}) == [
+        "tool", "{mode}", "r.fq", "/o",
+    ]
+
+
+def test_a_hidden_input_fills_its_placeholder() -> None:
+    class _Hidden(CommandNode):
+        NODE_ID = "template_hidden_probe"
+        COMMAND = ["tool", "{inputs.token}"]
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+            return {"required": {}, "optional": {}, "hidden": {"token": ("STRING", {})}}
+
+    assert _Hidden.render_command({"token": "t"}) == ["tool", "t"]
 
 
 def test_output_dir_alias_and_default() -> None:
