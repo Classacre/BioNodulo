@@ -18,6 +18,17 @@
   outline-offset: 1px;
 }
 
+/* The node that has the keyboard (after Enter in one of its fields, or Tab
+   onto it): a dashed ring in the text colour a little outside the node, so it
+   reads on the canvas of every palette and is told from the selection outline
+   (solid, in the accent colour, close to the node). React Flow takes the
+   browser's own ring away. */
+.workflow-canvas-host .react-flow__node.selectable:focus-visible {
+  outline: 2px dashed var(--text);
+  outline-offset: 5px;
+  border-radius: 10px;
+}
+
 /* Colour: the swatch shows the colour, the native colour field over it opens the picker. */
 .selection-toolbar-colour {
   position: relative;

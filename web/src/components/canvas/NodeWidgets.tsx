@@ -7,7 +7,10 @@
 // A node shows its parameters in layers (utils/paramVisibility): the required
 // ones and the ones set or linked, then a row "N more" that opens the rest in
 // place, and inside that "Advanced". How far a node is opened is kept on the
-// node (ui.paramsExpanded). While a field of the node has the focus, no row
+// node (ui.paramsExpanded). The label column is as wide as the longest label
+// of the node, hidden rows included (held in place with no height), so
+// opening or closing a layer moves no column. While a field of the node has
+// the focus, no row
 // changes layer, so a value set back to its default does not take its row
 // away from under the user; the layers settle when the focus leaves the node.
 // Tab and Shift+Tab go round the fields of the node in the order they are
@@ -37,7 +40,7 @@ import { portColorVars } from '../../utils/typeColors';
 import Icon from '../ui/Icon';
 import { BioNodeActionsContext } from './bioNodeActions';
 import ParamControl from './ParamControl';
-import { moveFieldFocus } from './paramField';
+import { labelOnOwnRow, moveFieldFocus } from './paramField';
 import { canvasLowDetailAtom } from './ZoomLod';
 
 type Layer = keyof ParamLayers;
@@ -157,6 +160,8 @@ function NodeWidgetsComponent({ nodeId, meta, params, linked, layers, expanded }
     </div>
   );
   const hiddenCount = drawn.more.length + drawn.advanced.length;
+  const hidden = [...(moreOpen ? [] : drawn.more), ...(advancedOpen ? [] : drawn.advanced)]
+    .filter(({ key, spec }) => !labelOnOwnRow(key, spec));
   const advancedNext = drawn.more.length === 0 ? (advancedOpen ? undefined : 'all') : (advancedOpen ? 'more' : 'all');
 
   const onFocus = () => {
@@ -178,6 +183,11 @@ function NodeWidgetsComponent({ nodeId, meta, params, linked, layers, expanded }
       {drawn.advanced.length > 0 && (drawn.more.length === 0 || moreOpen)
         && toggle('advanced', advancedOpen, t('canvas.params.advanced', { count: drawn.advanced.length }), advancedNext)}
       {advancedOpen && drawn.advanced.map(row)}
+      {hidden.map(({ key, spec }) => (
+        <div className="bio-widget-sizer" key={`size-${key}`} aria-hidden="true">
+          <span className="bio-widget-sizer-label">{paramLabel(key, spec)}</span>
+        </div>
+      ))}
     </div>
   );
 }

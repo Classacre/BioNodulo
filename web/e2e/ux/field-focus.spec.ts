@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test, type ApiRoutes, type EditorHost } from '../fixtures';
 
 // The keyboard is in a field of a node only while the user is editing that
@@ -196,6 +196,33 @@ function judge(path: string, before: Seen, middle: Seen, after: Seen, edited: st
 /** The keyboard is not in a field of a node. */
 function expectCanvasKeyboard(state: Seen) {
   expect.soft(state.active, 'the keyboard is still in a field').not.toMatch(/^field /);
+}
+
+/** Whether the element lies wholly inside the canvas. */
+async function wholeInSight(page: Page, element: Locator): Promise<boolean> {
+  const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+  const box = (await element.boundingBox())!;
+  return box.x >= pane.x - 0.5 && box.y >= pane.y - 0.5
+    && box.x + box.width <= pane.x + pane.width + 0.5 && box.y + box.height <= pane.y + pane.height + 0.5;
+}
+
+/** The zoom the canvas is drawn at. */
+async function zoomOf(page: Page): Promise<number> {
+  const transform = await page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
+  return Number(/scale\(([^)]+)\)/.exec(transform)?.[1] ?? NaN);
+}
+
+/**
+ * After a press on a field out of sight (owner decision D-96): the node is
+ * selected, the keyboard stays on the canvas, and the view has moved, at the
+ * same zoom, so the whole field shows and a second press can edit it.
+ */
+async function expectBroughtIntoSight(page: Page, node: Locator, field: Locator, zoom: number, state: Seen) {
+  await expect.soft(node).toHaveClass(/selected/);
+  expectCanvasKeyboard(state);
+  await cameraAtRest(page);
+  expect.soft(await wholeInSight(page, field), 'the press brought the whole field into sight').toBe(true);
+  expect.soft(await zoomOf(page), 'the press kept the zoom').toBeCloseTo(zoom, 5);
 }
 
 test.describe('the keyboard leaves a field', () => {
@@ -482,7 +509,7 @@ test.describe('the keyboard goes only to a field in sight', () => {
     expect(changes(before, middle)).toEqual([]);
   });
 
-  test('11a. a press on the label of a field whose box lies outside the canvas leaves the keyboard on the canvas', async ({ editorHost, page }) => {
+  test('11a. a press on the label of a field whose box lies outside the canvas selects the node and brings the field into sight; a second press edits it', async ({ editorHost, page }) => {
     // The path the wave 4 look hit at 1024 x 700: a press near the edge of the
     // canvas landed on the label of MACS2's Qvalue, whose box lay beyond the
     // edge, and the next Shift+1 typed into it.
@@ -500,17 +527,23 @@ test.describe('the keyboard goes only to a field in sight', () => {
     await finish(page);
     await expect(nodeOf(page, ids, 'peaks')).not.toHaveClass(/selected/);
     const before = await seen(page, ids);
+    const zoom = await zoomOf(page);
     await page.mouse.click(at.x + 4, at.y + at.height / 2);
-    // The press is a press on the node: it selects it.
-    await expect.soft(nodeOf(page, ids, 'peaks')).toHaveClass(/selected/);
+    // The press is a press on the node: it selects it, and the view moves to show the field.
     const middle = await seen(page, ids);
-    expectCanvasKeyboard(middle);
+    await expectBroughtIntoSight(page, nodeOf(page, ids, 'peaks'), qvalue, zoom, middle);
     await pressCanvasKeys(page);
+    expect.soft(changes(before, await seen(page, ids)), 'keys after the first press').toEqual([]);
+    // The second press, on the label now in sight, edits the field.
+    const shown = (await label.boundingBox())!;
+    await page.mouse.click(shown.x + 4, shown.y + shown.height / 2);
+    await expect.soft(qvalue).toBeFocused();
+    await page.keyboard.press('Escape');
     await finish(page);
-    judge('11a press on the label of a field beyond the canvas edge, keys', before, middle, await seen(page, ids), []);
+    judge('11a press on the label of a field beyond the canvas edge, keys, second press', before, middle, await seen(page, ids), []);
   });
 
-  test('11b. a press on a field cut by the edge of the canvas leaves the keyboard on the canvas', async ({ editorHost, page }) => {
+  test('11b. a press on a field cut by the edge of the canvas selects the node and brings the field into sight; a second press edits it', async ({ editorHost, page }) => {
     const ids = await open(editorHost, page);
     await frame(page, ids, 'peaks');
     const qvalue = fieldOf(page, ids, 'peaks', 'qvalue');
@@ -522,16 +555,21 @@ test.describe('the keyboard goes only to a field in sight', () => {
     await finish(page);
     await expect(nodeOf(page, ids, 'peaks')).not.toHaveClass(/selected/);
     const before = await seen(page, ids);
+    const zoom = await zoomOf(page);
     await page.mouse.click(cut.x + 6, cut.y + cut.height / 2);
-    await expect.soft(nodeOf(page, ids, 'peaks')).toHaveClass(/selected/);
     const middle = await seen(page, ids);
-    expectCanvasKeyboard(middle);
+    await expectBroughtIntoSight(page, nodeOf(page, ids, 'peaks'), qvalue, zoom, middle);
     await pressCanvasKeys(page);
+    expect.soft(changes(before, await seen(page, ids)), 'keys after the first press').toEqual([]);
+    const shown = (await qvalue.boundingBox())!;
+    await page.mouse.click(shown.x + 6, shown.y + shown.height / 2);
+    await expect.soft(qvalue).toBeFocused();
+    await page.keyboard.press('Escape');
     await finish(page);
-    judge('11b press on a field cut by the canvas edge, keys', before, middle, await seen(page, ids), []);
+    judge('11b press on a field cut by the canvas edge, keys, second press', before, middle, await seen(page, ids), []);
   });
 
-  test('11c. a press on a check box cut by the edge of the canvas does not turn it over', async ({ editorHost, page }) => {
+  test('11c. a press on a check box cut by the edge of the canvas does not turn it over but brings it into sight; a second press does', async ({ editorHost, page }) => {
     const ids = await open(editorHost, page);
     await frame(page, ids, 'show');
     const flag = fieldOf(page, ids, 'show', 'show_type');
@@ -545,14 +583,20 @@ test.describe('the keyboard goes only to a field in sight', () => {
     await finish(page);
     await expect(nodeOf(page, ids, 'show')).not.toHaveClass(/selected/);
     const before = await seen(page, ids);
+    const zoom = await zoomOf(page);
     await page.mouse.click(cut.x + 3, cut.y + cut.height / 2);
-    await expect.soft(nodeOf(page, ids, 'show')).toHaveClass(/selected/);
     const middle = await seen(page, ids);
-    expectCanvasKeyboard(middle);
+    await expectBroughtIntoSight(page, nodeOf(page, ids, 'show'), flag, zoom, middle);
     expect.soft(changes(before, middle), 'the press changed a parameter').toEqual([]);
     await pressCanvasKeys(page);
+    expect.soft(changes(before, await seen(page, ids)), 'keys after the first press').toEqual([]);
+    // The second press, on the check box now in sight, turns it over, once.
+    const wasChecked = await flag.isChecked();
+    const shown = (await flag.boundingBox())!;
+    await page.mouse.click(shown.x + shown.width / 2, shown.y + shown.height / 2);
+    await expect.soft(flag).toBeChecked({ checked: !wasChecked });
     await finish(page);
-    judge('11c press on a check box cut by the canvas edge, keys', before, middle, await seen(page, ids), []);
+    judge('11c press on a check box cut by the canvas edge, keys, second press', before, middle, await seen(page, ids), ['show.show_type']);
   });
 });
 

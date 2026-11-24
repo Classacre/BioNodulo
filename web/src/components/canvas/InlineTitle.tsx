@@ -5,7 +5,7 @@
 // default one. Which title is being edited is one atom; each title reads only
 // whether it is the one, so starting an edit re-renders two titles at most.
 import '../../styles/ux/selection.css';
-import { useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +15,13 @@ const editingTitleAtom = atom<string | null>(null);
 /** Turn the title of node (or group frame) `nodeId` into a field. */
 export function startTitleEdit(nodeId: string): void {
   getDefaultStore().set(editingTitleAtom, nodeId);
+}
+
+const someTitleEditedAtom = selectAtom(editingTitleAtom, id => id !== null);
+
+/** Whether a title on the canvas is being edited (the selection toolbar steps aside meanwhile). */
+export function useTitleEditing(): boolean {
+  return useAtomValue(someTitleEditedAtom);
 }
 
 function stopTitleEdit(nodeId: string): void {
@@ -51,6 +58,20 @@ function TitleField({ nodeId, title, onCommit }: Omit<InlineTitleProps, 'classNa
     inputRef.current?.focus({ preventScroll: true });
     inputRef.current?.select();
   }, []);
+
+  // A field taken away before Enter, Escape or a blur ended it (its node
+  // deleted or left on another level, its tab closed) ends the edit, so the
+  // canvas is not left with a title "being edited" that no field shows.
+  // Checked a moment later, so the effect replay of a development build,
+  // which mounts the field again at once, does not end it.
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      queueMicrotask(() => { if (!alive.current) stopTitleEdit(nodeId); });
+    };
+  }, [nodeId]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {

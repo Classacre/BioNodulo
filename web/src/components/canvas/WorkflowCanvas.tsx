@@ -163,7 +163,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   const edits = useCanvasActions({
     view, hostRef, setRfNodes: graph.setNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
-    onNodesChange, onEdgesChange, fitView, frameAspect: camera.frameAspect, pastePoint: placement.pastePoint, menuOpen: menu !== null,
+    onNodesChange, onEdgesChange, fitView, revealBox: camera.revealBox, frameAspect: camera.frameAspect, pastePoint: placement.pastePoint, menuOpen: menu !== null,
     openProperties: setPropsNodeId, openComments: setCommentOpenNodeId, objectInfo,
   });
   const { actions, executeSelected, createGroupFromSelection, ungroupSelection, autoLayout, exitSubgraph } = edits;
@@ -273,8 +273,9 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         {(graph.helperLines.horizontal !== undefined || graph.helperLines.vertical !== undefined) && (
           <HelperLines horizontal={graph.helperLines.horizontal} vertical={graph.helperLines.vertical} />
         )}
-        {/* Multiplayer: remote cursors + on-node comment pins/threads, both drawn
-            in flow coords via <ViewportPortal> so they pan/zoom with the graph. */}
+        {/* Multiplayer: remote cursors and comment pins are drawn in flow coords via
+            <ViewportPortal> so they pan and zoom with the graph; the comment thread
+            popover is placed on the screen beside its node (NodeComments). */}
         {collabSessionActive && collabUsers && (
           <CollabCursors users={collabUsers} currentUserId={currentUserId} />
         )}

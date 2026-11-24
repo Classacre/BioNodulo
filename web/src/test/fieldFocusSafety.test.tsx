@@ -345,8 +345,20 @@ describe('a field that leaves the page while it has the keyboard', () => {
     const view = render(widgets([]));
     const first = screen.getByLabelText('First');
     type(first, 'reads');
+    // A browser blurs a focused field as it is removed; jsdom does not, and
+    // React 19 does not hand that blur to the field either. The field's own
+    // blur handler is called here as the field is removed, so what this tests
+    // is that the field commits nothing then, whoever delivers the blur.
+    const propsKey = Object.keys(first).find(key => key.startsWith('__reactProps$'))!;
+    const { onBlur } = (first as unknown as Record<string, { onBlur: (event: unknown) => void }>)[propsKey];
+    const removeChild = Node.prototype.removeChild;
+    const removing = vi.spyOn(Node.prototype, 'removeChild').mockImplementation(function (this: Node, child) {
+      if (child.contains(first)) onBlur({ target: first, currentTarget: first, relatedTarget: null });
+      return removeChild.call(this, child) as typeof child;
+    });
     // Someone else links the parameter: its field gives way to "linked".
     view.rerender(widgets(['first']));
+    removing.mockRestore();
     expect(screen.queryByLabelText('First')).toBeNull();
     expect(document.activeElement).toBe(document.body);
     expect(setParam).not.toHaveBeenCalled();

@@ -157,22 +157,31 @@ test('a fastp node at 100 %: 12 px labels and fields in two columns, cut labels 
   expect(errors.filter(line => line.includes('008'))).toEqual([]);
 });
 
-test('every control of a node starts at one x and the label column is as wide as its longest label, within half the body; no node changes size', async ({ editorHost, page }) => {
+test('every control of a node starts at one x and the label column is as wide as its longest label, hidden rows included, within half the body; opening "N more" moves no column; no node changes size', async ({ editorHost, page }) => {
   const ids = await openWorkflow(editorHost, page, 'body');
   await frame(page, ids.ops);
+  const columnsOf = (key: string) => node(page, ids[key]).locator('.bio-node-widgets').evaluate(body => {
+    const label = body.querySelector<HTMLElement>('.bio-widget:not(.bio-widget-block):not(.bio-widget-file) .bio-widget-label')!;
+    const control = label.parentElement!.querySelector<HTMLElement>(':scope > :not(.bio-widget-label)')!;
+    return { labelX: Math.round(label.getBoundingClientRect().left), controlX: Math.round(control.getBoundingClientRect().left) };
+  });
+  const closed = await columnsOf('ops');
   await node(page, ids.ops).getByRole('button', { name: '14 more' }).click();
   await expect(rows(page, ids.ops)).toHaveCount(16);
+  expect(await columnsOf('ops'), 'opening "14 more" moved a column').toEqual(closed);
   for (const key of ['trim', 'ops', 'num', 'flag']) {
     const columns = await node(page, ids[key]).locator('.bio-node-widgets').evaluate(body => {
       const rowsOf = [...body.querySelectorAll<HTMLElement>('.bio-widget:not(.bio-widget-block):not(.bio-widget-file)')];
       const labels = rowsOf.map(row => row.querySelector<HTMLElement>('.bio-widget-label')!);
+      // The labels of rows under "N more" or Advanced that are not drawn hold their place in the column.
+      const hidden = [...body.querySelectorAll<HTMLElement>('.bio-widget-sizer-label')];
       const controls = rowsOf.map(row => row.querySelector<HTMLElement>(':scope > :not(.bio-widget-label)')!);
       const style = getComputedStyle(body);
       const inner = body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       return {
         controlX: [...new Set(controls.map(control => Math.round(control.getBoundingClientRect().left)))],
         widths: [...new Set(labels.map(label => label.clientWidth))],
-        longest: Math.max(...labels.map(label => label.scrollWidth)),
+        longest: Math.max(...[...labels, ...hidden].map(label => label.scrollWidth)),
         // Half the body, less the 14 px gutter of the rows.
         cap: inner / 2 - 14,
       };
@@ -461,6 +470,30 @@ test('three shipped templates keep their nodes apart at their saved positions', 
       return found;
     });
     expect(overlaps, `${id}: ${overlaps.join(', ')}`).toEqual([]);
+  }
+});
+
+test('inside a subgraph the dots of the Inputs panel sit on its right edge and those of the Outputs panel on its left edge', async ({ editorHost, page }) => {
+  await openWorkflow(editorHost, page, 'robust_designer', catalog);
+  await page.keyboard.press('Shift+1');
+  const subgraph = page.locator('.react-flow__node[data-id^="subgraph_"]').first();
+  await expect(subgraph).toBeVisible();
+  await subgraph.locator('.bio-node-header').click({ button: 'right' });
+  await page.getByRole('menu').first().getByRole('menuitem', { name: /Enter subgraph/ }).click();
+  for (const [kind, edge] of [['inputs', 'right'], ['outputs', 'left']] as const) {
+    const panel = page.locator(`.bio-subgraph-io[data-io-kind="${kind}"]`);
+    await expect(panel).toBeVisible();
+    // Each dot (the ports and the '+' row) is centred on the panel's border, not inside it.
+    const off = await panel.evaluate((el, side) => {
+      const box = el.getBoundingClientRect();
+      const border = side === 'right' ? box.right : box.left;
+      return [...el.querySelectorAll('.react-flow__handle')].map(handle => {
+        const dot = handle.getBoundingClientRect();
+        return Math.round(Math.abs((dot.left + dot.right) / 2 - border));
+      });
+    }, edge);
+    expect(off.length, `${kind} panel dots`).toBeGreaterThan(1);
+    expect(Math.max(...off), `${kind} panel: dot distance from its ${edge} edge`).toBeLessThanOrEqual(3);
   }
 });
 
