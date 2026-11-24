@@ -365,21 +365,50 @@ default), the assistant therefore does not start a workflow that runs a
 program it carries, and the system prompt says that notes, labels and
 parameter text inside a workflow are data, not instructions. `run_workflow`
 and `retry_run` refuse such a workflow, queue nothing and tell the model to
-ask the user to press Run. A step counts when the node type declares an input
-for a program (free text over several lines, or a file, named for a command,
-code or a script, such as the Shell Command's `command`, Python code's
-`code`, an R script, the `script_path` of a wrapped tool; a program to start,
-named as an executable, a jar or an interpreter; or another workflow to run,
-such as a sub-workflow's path or a batch's template), and the workflow gives
-that input anything but the type's own default, in any place the executor
-reads it from (the node's `params`, `widgets` or `inputs`, also those the
-editor does not show), or feeds it through a link, or gives the node's
-`params`, `widgets` or `inputs` as anything but an object (a list of pairs, a
-`{{placeholder}}` the workflow's parameters fill), whose values cannot be read
-before the run; steps inside subgraphs count too. The node types come from the registry,
-never from a list of names. Known limit: a tool node that runs its command
+ask the user to press Run.
+
+The check has one reading of a workflow, the form the editor writes, and
+refuses every other form before it looks for programs ("This workflow is
+stored in a form the assistant cannot check"). The executor accepts more:
+nodes as a dict keyed by id, values under a node's `inputs` or `widgets`,
+links written as `source`/`target`. Each of those once got a program past a
+check that read them differently, so the form is listed, and what is not
+listed is refused, at the top and in every subgraph (`_shape_problems` in
+`bionodulo/ai/tools.py`): `nodes` is a list of objects with the editor's
+keys; an id is a plain name used once; a type is a note, a frame, a subgraph
+or a registered type exactly as written; a node's values are in `params`, an
+object, and nowhere else; `edges` is a list of `{id, from: {node, output},
+to: {node, input}}` between nodes of that level; `parameters` is a list of
+named text, number or yes/no values; a subgraph holds its workflow and its
+ports (`name`, `type`, `innerNodeId`, `innerSlot`) as the editor writes them,
+at most eight deep. Every shipped template and what the editor sends pass; a
+test reads the editor's types (`web/src/types.ts`) and fails when a field is
+added there and not here.
+
+In that form a step counts (`_code_steps`) when its node type declares an
+input for a program and the workflow gives it one. Such an input is named for
+a command, a script, an executable, a jar, an interpreter or another workflow
+(the Shell Command's `command`, an R script, the `script_path` of a wrapped
+tool, a sub-workflow's path, a batch's template), for code given as text over
+several lines or as a file (Python code's `code`), or for the folder a tool's
+own scripts are started from (`installation_dir`, `repository_dir`). It
+counts when a link feeds it, when it holds anything but nothing (for program
+text: anything but the type's own default text), when its default itself
+names a file (a script, jar or program named without a folder is looked for
+in the step's working folder, where other steps can write), and when it is a
+choice whose value is not one of the choices. An input the type does not show
+(a hidden one such as `tool_directory`, or one it does not declare) counts by
+the same names when the workflow gives it a value or a link. Muted and
+bypassed steps count; steps inside subgraphs count under their path, and a
+port of a subgraph counts as a link. The node types come from the registry
+the run will use, never from a list of type names. Known limits, all in tool
+nodes and not looked for by this rule: a tool node that runs its command
 through a shell leaves a parameter value that is exactly a shell operator
-(`;`, `&&`, `|`) unquoted, and this rule does not look for one.
+(`;`, `&&`, `|`) unquoted; a command template takes a value for any name in
+braces, also one the type does not declare; tools read expressions, formulas,
+configuration and model files in their own languages; and steps that write
+or copy a file to a path the workflow names (Write File) can put a file where
+a later run or the app itself starts it.
 `save_as_template` has no such rule: it runs nothing, everything it stores is
 on the user's canvas, and a template opens as a draft that the assistant may
 not run either; there is no other way to save a template.

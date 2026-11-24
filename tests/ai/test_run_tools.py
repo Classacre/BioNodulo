@@ -100,12 +100,23 @@ async def test_run_workflow_refuses_an_invalid_graph_without_queueing(tmp_path: 
         return "never"
 
     workflow = {"id": "wf", "nodes": [{"id": "n1", "type": "does_not_exist"}], "edges": []}
-    ctx = ToolContext(workflow=workflow, registry=_Registry(), run_queue=SimpleNamespace(submit=submit))
+    queue = SimpleNamespace(submit=submit)
+    # With the code tools on, validation answers, as it does for a run from the editor.
+    code_tools_on = SimpleNamespace(get=lambda key, default=None: True)
+    ctx = ToolContext(workflow=workflow, registry=_Registry(), run_queue=queue, settings_manager=code_tools_on)
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
     assert result["status"] == "error"
     assert "validation_errors" in result["result"]
+    assert submitted == []
+
+    # With them off (the default), a type the app does not have is refused before that: its
+    # steps cannot be read for programs.
+    result = await aexecute_tool("run_workflow", {}, ToolContext(workflow=workflow, registry=_Registry(), run_queue=queue))
+
+    assert result["status"] == "error"
+    assert result["result"]["shape_problems"] == ["node 'n1': 'does_not_exist' is not a node type this app has"]
     assert submitted == []
 
 
