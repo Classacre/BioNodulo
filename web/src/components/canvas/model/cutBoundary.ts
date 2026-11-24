@@ -70,19 +70,20 @@ export function boundaryOfCut(root: Graph, path: readonly string[], gone: Readon
  * when the paste is on the level the cut was made on. A port whose name is
  * taken, or whose slot something else feeds now, stays away, and so does a
  * link whose other end is gone or is no longer of its type, or whose input
- * another link feeds. `missing` counts the input ports, each a link into the
- * copy on screen, that were not made again.
+ * another link feeds. `missing` counts the recorded links on the level above,
+ * into the copy and out of it, that were not made again: every link of a port
+ * that stays away, and each link of a restored port that does.
  */
 export function restoreBoundary(
   root: Graph, path: readonly string[], boundary: CutBoundary | undefined, idMap: ReadonlyMap<string, string>,
 ): Graph & { missing: number } {
   const ports = boundary?.ports ?? [];
-  let missing = ports.filter(port => port.direction === 'input').length;
+  let missing = 0;
   const sameLevel = Boolean(boundary) && path.length > 0 && boundary!.path.join('\u0000') === path.join('\u0000');
   const containing = sameLevel ? resolveLevel(root.nodes, root.edges, path.slice(0, -1)) : null;
   const hostId = path[path.length - 1];
   const host = containing?.nodes.find(node => node.id === hostId && node.type === 'subgraph');
-  if (!containing || !host) return { ...root, missing };
+  if (!containing || !host) return { ...root, missing: ports.reduce((sum, port) => sum + port.links.length, 0) };
   const prefix = viewPrefix([...path]);
   const inner = (host.params?.workflow as { edges?: WorkflowEdge[] } | undefined)?.edges ?? [];
   const typeOf = new Map(containing.nodes.map(node => [node.id, node.type]));
@@ -95,15 +96,19 @@ export function restoreBoundary(
     const list = lists[port.direction];
     const taken = list.some(entry => normalizePort(entry)?.name === name);
     const fed = port.direction === 'input' && inner.some(edge => edge.to.node === pasted && edge.to.input === port.slot);
-    if (!pasted || !name || taken || fed) continue;
+    if (!pasted || !name || taken || fed) {
+      missing += port.links.length;
+      continue;
+    }
     const { inner_node_id: _node, inner_slot: _slot, ...entry } = port.entry;
     list.splice(Math.min(port.index, list.length), 0, { ...entry, innerNodeId: pasted, innerSlot: port.slot });
     restored = true;
-    if (port.direction === 'input') missing -= 1;
     for (const { otherType, ...link } of port.links) {
-      const other = port.direction === 'input' ? link.from.node : link.to.node;
+      const input = port.direction === 'input';
+      const atPort = input ? link.to.node === hostId && link.to.input === name : link.from.node === hostId && link.from.output === name;
       const inputTaken = levelEdges.some(edge => edge.to.node === link.to.node && edge.to.input === link.to.input);
-      if (typeOf.get(other) === otherType && !inputTaken) levelEdges = [...levelEdges, link];
+      if (atPort && typeOf.get(input ? link.from.node : link.to.node) === otherType && !inputTaken) levelEdges = [...levelEdges, link];
+      else missing += 1;
     }
   }
   if (!restored) return { ...root, missing };

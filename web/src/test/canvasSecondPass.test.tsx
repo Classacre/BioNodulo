@@ -12,6 +12,7 @@ import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import { executeCommand } from '../commands/registry';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { clipboardText, parseClipboardText, resetClipboardMirror, type ClipboardPayload } from '../components/canvas/clipboard';
+import { restoreBoundary, type CutBoundary, type PortLink } from '../components/canvas/model/cutBoundary';
 import { GROUP_PAD, arrangeNodes } from '../components/canvas/model/layout';
 import { GROUP_DEFAULT_COLOR } from '../components/canvas/model/rfElements';
 import { toGraphNode } from '../components/canvas/model/toGraphNode';
@@ -444,7 +445,59 @@ describe('Cut and Paste with links inside a subgraph', () => {
     await waitFor(() => expect(inner(app)).toHaveLength(3));
     expect(sub(app).params.input_ports).toHaveLength(1);
     expect(rootLinks(app).filter(link => link.endsWith('sub1.in__innerX__data'))).toHaveLength(1);
-    expect(info).toHaveBeenCalledWith('1 link into the copy was left out: its node is not here or does not fit');
+    expect(info).toHaveBeenCalledWith('1 link to or from the copy was left out: the node at its other end is not here or does not fit');
+  });
+
+  it('says so when a Paste with links on another level leaves out the link an output port fed', async () => {
+    const app = await enterSub();
+    await cut(app, 'innerY');
+    expect(rootLinks(app)).toEqual(['inputA.out->sub1.in__innerX__data']);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('.bio-node[data-node-id="sink"]')).not.toBeNull());
+    const info = vi.spyOn(toast, 'info');
+    onTestFinished(() => info.mockRestore());
+
+    await act(async () => { await executeCommand('canvas.pasteWithLinks', { at: { x: 0, y: 400 } }); });
+    await waitFor(() => expect(app.current.nodes()).toHaveLength(4));
+
+    // Neither the port nor the link to sink comes back on the root level, and
+    // neither does the link from innerX, which is not on it: two links left out.
+    expect(sub(app).params.output_ports).toEqual([]);
+    expect(rootLinks(app)).toEqual(['inputA.out->sub1.in__innerX__data']);
+    expect(info).toHaveBeenCalledWith('2 links to or from the copy were left out: the nodes at their other ends are not here or do not fit');
+  });
+
+  it('counts the recorded links not made again, in both directions, and a port without links as none', () => {
+    const graph = workflow();
+    const ports = (graph.nodes[1].params as { input_ports: Record<string, unknown>[]; output_ports: Record<string, unknown>[] });
+    const cutPort = (direction: 'input' | 'output', links: PortLink[]) => ({
+      direction, entry: { ...(direction === 'input' ? ports.input_ports[0] : ports.output_ports[0]) }, index: 0,
+      node: direction === 'input' ? 'innerX' : 'innerY', slot: direction === 'input' ? 'data' : 'result', links,
+    });
+    const intoSub: PortLink = { ...graph.edges[0], otherType: 'python_code' };
+    const toSink: PortLink = { ...graph.edges[1], otherType: 'python_code' };
+    const emptied = (wf: Workflow) => {
+      const host = wf.nodes[1];
+      const params = { ...host.params, input_ports: [], output_ports: [], workflow: { ...(host.params.workflow as object), nodes: [] } };
+      return { nodes: [wf.nodes[0], { ...host, params }, wf.nodes[2]], edges: [] as WorkflowEdge[] };
+    };
+    const idMap = new Map([['innerX', 'sub1.px'], ['innerY', 'sub1.py']]);
+    const boundary: CutBoundary = { path: ['sub1'], ports: [cutPort('input', [intoSub]), cutPort('output', [toSink])] };
+
+    // On the level of the cut, both ports and both links come back.
+    expect(restoreBoundary(emptied(graph), ['sub1'], boundary, idMap).missing).toBe(0);
+    // On another level, every recorded link is left out, the one out of the copy too.
+    expect(restoreBoundary(emptied(graph), [], boundary, idMap).missing).toBe(2);
+    // A restored port whose link cannot be made again (sink is now of another type) counts that link.
+    const changed = emptied(graph);
+    changed.nodes[2] = { ...changed.nodes[2], type: 'trim' };
+    const back = restoreBoundary(changed, ['sub1'], boundary, idMap);
+    expect(back.missing).toBe(1);
+    expect(back.edges.map(edge => edge.id)).toEqual(['e1']);
+    // An input port no link fed leaves out nothing, wherever it is pasted.
+    const bare: CutBoundary = { path: ['sub1'], ports: [cutPort('input', [])] };
+    expect(restoreBoundary(emptied(graph), [], bare, idMap).missing).toBe(0);
+    expect(restoreBoundary(emptied(graph), ['sub1'], bare, idMap).missing).toBe(0);
   });
 
   it('travels with the copy on the clipboard, and a malformed one is left out', () => {
