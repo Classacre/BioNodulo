@@ -211,6 +211,50 @@ names); a small table in `cache.py` does it for builtin nodes whose name
 misleads (the VEP `cache_dir` and the BUSCO `download_path` are databases the
 node reads).
 
+### Tool commands and the shell
+
+A tool node (`CommandNode`) gives its command as a `COMMAND` template or
+builds it in `render_command`. With `SHELL = True` the list is joined into one
+shell command line (`_shell_join` in `bionodulo/nodes/command_node.py`, which
+node code also calls for parts of the commands it writes itself). Shell
+syntax that the node writes stays bare there: a token that is exactly an
+operator (`|`, `&&`, `;`, `>`, `2>`), a redirection such as `2>&1` or
+`>out.txt`, or a whole process substitution `<(...)`. A value is never shell
+syntax: every input, parameter, list element and file name reaches
+`render_command` marked as a value (`ValueText`, a `str` whose string methods
+keep the mark), and a marked token is quoted whatever it looks like, so a
+delimiter `|` or `;` reaches the tool as one argument. Text that joins a value
+to the node's own text (`f"--sep={value}"`) is quoted as a whole. When a node
+takes a value apart in a way the mark does not follow (`",".join`, an f-string,
+`Path(value).name`, `shlex.split`) and the result has the shape of an
+operator, the run renders the command once more with the value's syntax
+characters (`; & | < > ( ) $` and the backtick) replaced by characters no
+shell reads and compares the two renders token by token: a token that is an
+operator only with the real value is quoted; one the node wrote around a value
+(its own `<(zcat ...)` or `2>{log}`) runs only if the value's characters in it
+are inside quotes. Otherwise nothing runs: the node fails with a
+`NodeConfigError` that names the parameter. The preview of a dry run renders
+the same way, and the command shown in logs is the one that runs, masked.
+
+A `COMMAND` template fills a placeholder only for an input its type declares
+(required, optional or hidden) and for `{output}`; another key a workflow
+gives is no template value. In a shell template a placeholder that is a whole
+token is a value; one inside a token makes that token a value, unless the
+template writes the shell syntax around it: in `<(zcat {inputs.reads})` or
+`$(cat {inputs.list})` the value is quoted inside the substitution, and in
+`2>{output}/log.txt` the operator stays and its target is quoted. To write an
+operator, a template writes it as a token of its own.
+
+Not covered: shell text that a node writes as one string without the join
+(an f-string around a value) is quoted only as well as that node quotes it.
+Of the builtin shell nodes, three put a value inside double quotes, where `$(`
+and a backtick still run (`artic_minion`, `krona_build_taxonomy`,
+`metaphlan_build_index`), and nine write a value into a here-document, which
+a value holding a line break and the document's end line ends early
+(`allegro`, `bcftools_annotate` and seven ampvis2 nodes); the preview of
+`astral` takes the quotes off a `|` again. They are listed for the node
+owners.
+
 ### Secrets in what a run shows and stores
 
 Command text and error text are masked where they leave the engine, with
@@ -485,9 +529,9 @@ run's own context.
 The check is not a sandbox. It stops the direct routes: a shell, script or
 command step; a stored form the editor does not write; a step that writes a
 file the workflow supplies; run plumbing that a workflow sets. A workflow it
-lets through still runs its tools with the app's rights, and three routes
-stay open. They are known limits, in the engine and in tool nodes, and go to
-a package of their own (finding cp4-123):
+lets through still runs its tools with the app's rights, and two routes stay
+open. They are known limits, in tool nodes, and go to a package of their own
+(finding cp4-123):
 
 - a tool that starts a helper script or loads code from its working folder by
   a name in its code (AMAS, the Circos helpers, `python -m`, `.Rprofile`),
@@ -497,14 +541,12 @@ a package of their own (finding cp4-123):
 - an input that the tool reads as an expression or a formula in a language of
   its own: the R formula terms of DESeq2's `design_formula` go through
   `as.formula` into its model matrix, where R evaluates them; the column
-  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`;
-- a value that is exactly a shell operator (`;`, `&&`, `|`) in a tool that
-  runs its command through a shell: `_shell_join` in
-  `bionodulo/nodes/command_node.py` leaves it unquoted (cp4-121, package
-  CP-46).
+  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`.
 
-Of the same kind and also not looked for: a command template takes a value
-for any name in braces, also one the type does not declare, and tools read
+A tool option that is shell syntax is no route: the engine passes every value
+to a shell tool as one argument (see "Tool commands and the shell"), except in
+the few nodes listed there that write a value into shell text of their own.
+Of the same kind as the two routes and also not looked for: tools read
 configuration and model files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is
 on the user's canvas, and a template opens as a draft that the assistant may

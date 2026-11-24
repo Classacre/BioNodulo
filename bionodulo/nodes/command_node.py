@@ -6,6 +6,7 @@ via the workflow context.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
 import re
@@ -13,7 +14,9 @@ import shlex
 import shutil
 import tempfile
 import threading
-from pathlib import Path
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path, PurePath
 from typing import Any, ClassVar, Optional, Union
 
 from bionodulo.core.credentials import redact_argument_list, redact_error_text
@@ -27,14 +30,129 @@ _SHELL_METACHARS = {">", ">>", "|", "||", "&&", ";", "<", "<<", "$(", "${", "`",
 # Those of them that end one command and start the next.
 _COMMAND_SEPARATORS = {"|", "||", "&&", ";", "&"}
 _FD_REDIRECT_RE = re.compile(r"^\d*(?:<>|>>|>|<|>&|<&|&>)[^\s]*$")
-# Process substitution ( <(...) / >(...) ) is emitted by node templates with any
-# embedded user value already shlex-quoted inside, so the whole construct must
-# stay bare for bash to interpret it.
+# Process substitution ( <(...) / >(...) ) that a node's code writes, with any
+# value inside quoted by that code, so the whole construct stays bare for bash.
 _PROCESS_SUB_RE = re.compile(r"^[<>]\(.*\)$")
+# The operator at the start of a redirection a command template writes.
+_TEMPLATE_REDIRECT_RE = re.compile(r"\d*(?:&>>|&>|>>|>&|>\||<<<|<<|<>|<&|>|<)")
+# Characters that make shell syntax where they stand unquoted: separators,
+# pipes, redirections, groups, substitutions and the line end.
+_SYNTAX_CHARACTERS = frozenset(";&|<>()$`\n")
+# Of those, the ones that still act inside double quotes.
+_ACTIVE_IN_DOUBLE_QUOTES = frozenset("$`")
 
 
 def _is_shell_operator(token: str) -> bool:
     return bool(token in _SHELL_METACHARS or _FD_REDIRECT_RE.match(token) or _PROCESS_SUB_RE.match(token))
+
+
+class ValueText(str):
+    """Text that came from a node's values (an input, a parameter, a file name), not from its own code.
+
+    A shell node's command list is joined into one shell command line, in which
+    a token that is exactly an operator (``|``, ``;``, ``2>``, ``<(...)``) stays
+    bare so that the node's own pipes and redirections work. Whether a token was
+    written by the node or supplied by a value cannot be read from its text, so
+    the values are marked on their way into ``render_command`` and a marked
+    token is always quoted: a delimiter ``|`` reaches the tool as ``'|'``.
+
+    The string methods a node uses to tidy, split or format a value keep the
+    mark, so a value stays a value through ordinary use. Text that joins a
+    value to the node's own text (``f"--sep={value}"``, ``">" + value``) is a
+    new, unmarked string: it is quoted as a whole unless it is shaped like an
+    operator, which :func:`render_command_for_run` then checks.
+    """
+
+    __slots__ = ()
+
+    def __str__(self) -> str:
+        return self
+
+    def __format__(self, format_spec: str) -> str:
+        return self if not format_spec else ValueText(str.__format__(self, format_spec))
+
+    def __iter__(self) -> Iterator[str]:
+        return (ValueText(character) for character in str.__iter__(self))
+
+
+def _keeps_the_mark(name: str) -> Callable[..., Any]:
+    method = getattr(str, name)
+
+    def marked(self: str, *args: Any, **kwargs: Any) -> Any:
+        result = method(self, *args, **kwargs)
+        if isinstance(result, str):
+            return ValueText(result)
+        if isinstance(result, (list, tuple)):
+            return type(result)(ValueText(part) if isinstance(part, str) else part for part in result)
+        return result
+
+    marked.__name__ = name
+    marked.__doc__ = method.__doc__
+    return marked
+
+
+for _name in (
+    "__getitem__", "__mod__", "__mul__", "__rmul__", "capitalize", "casefold", "center", "expandtabs", "format",
+    "format_map", "join", "ljust", "lower", "lstrip", "partition", "removeprefix", "removesuffix", "replace",
+    "rjust", "rpartition", "rsplit", "rstrip", "split", "splitlines", "strip", "swapcase", "title", "translate",
+    "upper", "zfill",
+):
+    setattr(ValueText, _name, _keeps_the_mark(_name))
+del _name
+
+
+class _TemplateShellText(str):
+    """Shell text a command template wrote, with every value in it already quoted: joined as it is."""
+
+    __slots__ = ()
+
+
+def _marked(value: Any) -> Any:
+    """``value`` with every piece of text in it marked as a value (lists, tuples and dicts are walked)."""
+    kind = type(value)
+    if kind is ValueText:
+        return value
+    if isinstance(value, str):
+        return ValueText(value)
+    if kind is list:
+        return [_marked(item) for item in value]
+    if kind is tuple:
+        return tuple(_marked(item) for item in value)
+    if kind is dict:
+        return {key: _marked(item) for key, item in value.items()}
+    return value
+
+
+def _plain(value: Any) -> Any:
+    """``value`` without the marks, for what leaves the renderer."""
+    if isinstance(value, str):
+        return str.__str__(value)
+    if type(value) is list:
+        return [_plain(item) for item in value]
+    return value
+
+
+def _written_bare(token: str) -> bool:
+    """Whether a token of a shell node's command list stays unquoted in the joined command line."""
+    return isinstance(token, _TemplateShellText) or (not isinstance(token, ValueText) and _is_shell_operator(token))
+
+
+@dataclass
+class _Rendering:
+    """What the joins of one render wrote: per join, per token, whether it stayed bare and its text.
+
+    ``quote`` names tokens (join, position) a probe showed to hold a value's
+    syntax: those are quoted whatever they look like.
+    """
+
+    quote: frozenset[tuple[int, int]] = frozenset()
+    joins: list[list[tuple[bool, str]]] = field(default_factory=list)
+
+    def bare(self) -> list[str]:
+        return [text for tokens in self.joins for bare, text in tokens if bare]
+
+
+_RENDERING: contextvars.ContextVar[_Rendering | None] = contextvars.ContextVar("command_rendering", default=None)
 
 
 def _shown_shell_command(cmd: list[str]) -> str:
@@ -43,15 +161,16 @@ def _shown_shell_command(cmd: list[str]) -> str:
     The arguments of each command are masked before they are quoted
     (``redact_argument_list``): once ``--user=alice:two words`` reads
     ``'--user=alice:two words'``, the text rules no longer find its password.
+    A separator that came from a value is an argument, as in the joined line.
     """
     shown: list[str] = []
     command: list[str] = []
     for token in [*cmd, ";"]:
-        if token not in _COMMAND_SEPARATORS:
+        if token not in _COMMAND_SEPARATORS or isinstance(token, ValueText):
             command.append(token)
             continue
         shown += [
-            masked if _is_shell_operator(argument) else quote_shown_argument(masked)
+            masked if _written_bare(argument) else quote_shown_argument(masked)
             for argument, masked in zip(command, redact_argument_list(command))
         ]
         shown.append(token)
@@ -60,18 +179,28 @@ def _shown_shell_command(cmd: list[str]) -> str:
 
 
 def _shell_join(cmd: list[str]) -> str:
-    """Join a command list into a shell-safe string.
+    """Join a command list into one shell command line.
 
-    Every token is quoted with ``shlex.quote()`` EXCEPT the exact operator
-    tokens the node's own template emits: a token that is precisely a known shell
-    metacharacter, matches the strict FD-redirect pattern (e.g. ``2>``, ``>>``),
-    or is a full process-substitution construct (``<(...)`` / ``>(...)``).
-    Previously any token merely *starting* with a metacharacter was left bare
-    (audit LOW), which would pass e.g. ``>foo;bar`` through unquoted. Anchoring to
-    exact/whole-construct matches keeps the intended operators working while
-    ensuring nothing else escapes quoting.
+    Every token is quoted with ``shlex.quote()`` except shell syntax the node's
+    own code wrote: a token that is exactly a known shell metacharacter, a
+    redirection (``2>``, ``>>``, ``2>&1``, ``>out.txt``) or a whole process
+    substitution (``<(...)`` / ``>(...)``). A token that came from a value
+    (:class:`ValueText`) is always quoted, whatever it looks like, so a
+    parameter set to ``;`` or ``2>x`` is an argument, never a command end or a
+    redirection. What stays bare is recorded for :func:`render_command_for_run`,
+    which checks that no value reached it by a way the mark does not follow.
     """
-    return " ".join(token if _is_shell_operator(token) else shlex.quote(token) for token in cmd)
+    rendering = _RENDERING.get()
+    call = len(rendering.joins) if rendering is not None else 0
+    tokens: list[tuple[bool, str]] = []
+    words: list[str] = []
+    for position, token in enumerate(cmd):
+        bare = _written_bare(token) and not (rendering is not None and (call, position) in rendering.quote)
+        tokens.append((bare and not isinstance(token, _TemplateShellText), str.__str__(token)))
+        words.append(token if bare else shlex.quote(token))
+    if rendering is not None:
+        rendering.joins.append(tokens)
+    return " ".join(words)
 
 
 class NodeConfigError(ValueError):
@@ -85,35 +214,308 @@ class NodeConfigError(ValueError):
     code = "node_config"
 
 
+def _texts(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, PurePath):
+        yield str(value)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _texts(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _texts(item)
+
+
+# The probe render writes each syntax character of a value as a private-use
+# character of plane 15: the same text to every string method, never syntax.
+_PROBE_OFFSET = 0xF0000
+
+
+def _probe_text(text: str) -> str:
+    return "".join(chr(_PROBE_OFFSET + ord(c)) if c in _SYNTAX_CHARACTERS else c for c in text)
+
+
+def _probe_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _probe_text(value)
+    if isinstance(value, PurePath):
+        return type(value)(_probe_text(str(value)))
+    if type(value) is list:
+        return [_probe_value(item) for item in value]
+    if type(value) is tuple:
+        return tuple(_probe_value(item) for item in value)
+    if type(value) is dict:
+        return {key: _probe_value(item) for key, item in value.items()}
+    return value
+
+
+def _unprobed(text: str) -> str:
+    return "".join(
+        chr(ord(c) - _PROBE_OFFSET) if _PROBE_OFFSET <= ord(c) < _PROBE_OFFSET + 128 else c for c in text
+    )
+
+
+def _probe_stays_text(token: str) -> bool:
+    """Whether every probed character in ``token`` sits where the shell reads it as text.
+
+    Unquoted, a syntax character is syntax; inside double quotes ``$`` and a
+    backtick still are; inside single quotes nothing is.
+    """
+    quote = ""
+    escaped = False
+    for character in token:
+        if escaped:
+            escaped = False
+            continue
+        if quote == "'":
+            if character == "'":
+                quote = ""
+            continue
+        if character == "\\":
+            escaped = True
+            continue
+        if quote == '"':
+            if character == '"':
+                quote = ""
+            elif _PROBE_OFFSET <= ord(character) < _PROBE_OFFSET + 128:
+                if chr(ord(character) - _PROBE_OFFSET) in _ACTIVE_IN_DOUBLE_QUOTES:
+                    return False
+            continue
+        if character in "'\"":
+            quote = character
+        elif _PROBE_OFFSET <= ord(character) < _PROBE_OFFSET + 128:
+            return False
+    return True
+
+
+@dataclass
+class _Rendered:
+    command: str | list[str]
+    shown: str | None
+    rendering: _Rendering
+
+
+def _render_once(
+    node_class: Any, inputs: dict[str, Any], quote: frozenset[tuple[int, int]] = frozenset()
+) -> _Rendered:
+    """Render ``node_class``'s command with every value marked, joining a shell node's list.
+
+    ``render_command`` gets a marked copy of ``inputs``; what it sets or
+    removes there is carried back, as when it got ``inputs`` itself.
+    """
+    marked = {key: _marked(value) for key, value in inputs.items()}
+    given = dict(marked)
+    rendering = _Rendering(quote=quote)
+    token = _RENDERING.set(rendering)
+    try:
+        command = node_class.render_command(marked)
+        shown: str | None = None
+        if isinstance(command, list) and getattr(node_class, "SHELL", False):
+            call = len(rendering.joins)
+            command = [
+                ValueText(part) if (call, position) in quote else part for position, part in enumerate(command)
+            ]
+            shown = _shown_shell_command(command)
+            command = _shell_join(command)
+    finally:
+        _RENDERING.reset(token)
+    for key in [key for key in inputs if key not in marked]:
+        del inputs[key]
+    for key, value in marked.items():
+        if key not in given or value is not given[key]:
+            inputs[key] = value
+    return _Rendered(_plain(command), shown, rendering)
+
+
+def _syntax_from_values(rendered: _Rendered, inputs: dict[str, Any]) -> list[str]:
+    """The inputs whose text holds a syntax character that the command left bare somewhere."""
+    bare = rendered.rendering.bare()
+    if isinstance(rendered.command, list) or not bare:
+        return []
+    bare_syntax = set().union(*(set(token) for token in bare)) & _SYNTAX_CHARACTERS
+    return [
+        name for name, value in inputs.items()
+        if any(bare_syntax.intersection(text) for text in _texts(value))
+    ]
+
+
+def _syntax_of_values(real: _Rendering, probe: _Rendering) -> frozenset[tuple[int, int]] | None:
+    """The bare tokens of the real render whose syntax a value supplied; None when that cannot be told.
+
+    The probe made the same joins with the suspect values' syntax written as
+    private-use characters. A token bare in both was written by the node:
+    the value's characters in it must stay text there. A token bare only in
+    the real render got its syntax from a value. Joins that differ in number
+    or length mean the node took another path for the probe.
+    """
+    if len(real.joins) != len(probe.joins):
+        return None
+    from_values: set[tuple[int, int]] = set()
+    for call, (tokens, probed) in enumerate(zip(real.joins, probe.joins)):
+        if len(tokens) != len(probed):
+            return None
+        for position, ((bare, text), (probe_bare, probe_text)) in enumerate(zip(tokens, probed)):
+            if bare and probe_bare:
+                if _unprobed(probe_text) != text or not _probe_stays_text(probe_text):
+                    return None
+            elif bare:
+                from_values.add((call, position))
+            elif probe_bare:
+                return None
+    return frozenset(from_values)
+
+
+def render_command_for_run(node_class: Any, inputs: dict[str, Any]) -> tuple[str | list[str], str | None]:
+    """The command ``node_class`` runs for ``inputs``, and the line shown for a joined list.
+
+    A shell node's list is joined with every value quoted (:class:`ValueText`).
+    When a value holds a syntax character that the command also left bare
+    somewhere, the mark alone does not prove where that bare syntax came from:
+    a node can take a value apart with something that does not keep the mark
+    (``",".join``, a regular expression, ``Path(value).name``, an f-string)
+    or write a value into a redirection or a process substitution of its own.
+    Then the command is rendered once more with those values' syntax
+    characters written as private-use characters, which no shell reads, and
+    the two renders are compared join by join and token by token: a token
+    that is bare only with the real values took its syntax from a value and
+    is quoted; one bare in both is the node's own and every value character
+    in it must sit where the shell reads it as text (single quotes, or double
+    quotes for all but ``$`` and a backtick). When that cannot be told, or a
+    node's own syntax holds a value's syntax unquoted, nothing runs:
+    NodeConfigError names the inputs. The command is rendered a last time
+    with the real values, so a node that writes a file while it renders
+    leaves that file as the run needs it.
+    """
+    given = dict(inputs)
+    rendered = _render_once(node_class, inputs)
+    suspects = _syntax_from_values(rendered, given)
+    if not suspects:
+        return rendered.command, rendered.shown
+    probe_inputs = {key: _probe_value(value) if key in suspects else value for key, value in given.items()}
+    try:
+        probe = _render_once(node_class, probe_inputs)
+    except Exception as exc:  # noqa: BLE001 - any failure means the bare syntax cannot be traced
+        raise NodeConfigError(_syntax_refusal(node_class, suspects)) from exc
+    quote = _syntax_of_values(rendered.rendering, probe.rendering)
+    if quote is None:
+        raise NodeConfigError(_syntax_refusal(node_class, suspects))
+    inputs.clear()
+    inputs.update(given)
+    final = _render_once(node_class, inputs, quote)
+    if [len(tokens) for tokens in final.rendering.joins] != [len(tokens) for tokens in rendered.rendering.joins]:
+        raise NodeConfigError(_syntax_refusal(node_class, suspects))
+    return final.command, final.shown
+
+
+def _syntax_refusal(node_class: Any, names: list[str]) -> str:
+    listed = ", ".join(f"'{name}'" for name in names)
+    which = "parameter" if len(names) == 1 else "parameters"
+    return (
+        f"{getattr(node_class, 'NODE_ID', node_class)}: the {which} {listed} hold shell characters "
+        "(; & | < > ( ) $ ` or a line break) that this tool's command would not keep as text, "
+        "so it was not run; remove those characters from the value"
+    )
+
+
 # ``{output}``, ``{inputs.NAME}``, ``{params.NAME}`` or a bare ``{NAME}``.
 _PLACEHOLDER_RE = re.compile(r"\{(?:(inputs|params)\.)?([^{}\s]+)\}")
 _INDEXED_RE = re.compile(r"(\w+)\[\d+\]")
+# Names the engine fills itself: the node's output folder.
+_ENGINE_TEMPLATE_NAMES = frozenset({"output", "output_dir"})
 
 
-def _placeholder_value(match: re.Match[str], inputs: dict[str, Any]) -> tuple[bool, Any]:
-    """Resolve one placeholder; the flag is False when the braces are literal text."""
+def _template_names(node_class: Any) -> frozenset[str]:
+    """The names a command template may take a value for: the inputs the type declares and the engine's own."""
+    try:
+        declared = node_class.INPUT_TYPES() or {}
+    except Exception:  # noqa: BLE001 - a type that cannot list its inputs fills nothing
+        declared = {}
+    names = {str(name) for section in ("required", "optional", "hidden") for name in declared.get(section) or {}}
+    return frozenset(names) | _ENGINE_TEMPLATE_NAMES
+
+
+def _placeholder_value(match: re.Match[str], inputs: dict[str, Any], names: frozenset[str]) -> tuple[bool, Any]:
+    """Resolve one placeholder; the flag is False when the braces are literal text.
+
+    Only a name in ``names`` takes a value: a key the node was given that its
+    type does not declare is not a template value.
+    """
     namespace, name = match.groups()
     if namespace is None:
         if name in ("output", "output_dir"):
             return True, inputs.get("output", inputs.get("output_dir", "."))
         # Bare braces that name no set input belong to the command itself,
         # e.g. awk '{print}' or a shell ${VAR}.
-        value = inputs.get(name)
+        value = inputs.get(name) if name in names else None
         # Indexing (``{reads[0]}``) is not template syntax; left literal it would
         # reach the tool as a bogus argument instead of failing here.
         indexed = _INDEXED_RE.fullmatch(name)
-        if value is None and indexed is not None and inputs.get(indexed.group(1)) is not None:
+        if (
+            value is None
+            and indexed is not None
+            and indexed.group(1) in names
+            and inputs.get(indexed.group(1)) is not None
+        ):
             raise NodeConfigError(f"unsupported command placeholder {match.group(0)!r}")
         return value is not None, value
     if not name.isidentifier():
         raise NodeConfigError(f"unsupported command placeholder {match.group(0)!r}")
-    return True, inputs.get(name)
+    return True, inputs.get(name) if name in names else None
 
 
 def _format_scalar(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
+
+
+def _is_template_construct(token: str) -> bool:
+    """A whole process or command substitution: ``<(...)``, ``>(...)``, ``$(...)`` or a backtick pair."""
+    return (token.startswith(("<(", ">(", "$(")) and token.endswith(")")) or (
+        len(token) > 1 and token.startswith("`") and token.endswith("`")
+    )
+
+
+def _render_template_token(
+    node_class: Any, token: str, inputs: dict[str, Any], names: frozenset[str], shell: bool
+) -> str | None:
+    """One template token that is not a single placeholder, with its values filled in; None when it is empty.
+
+    For a shell node, text that holds a value is a value and is quoted as a
+    whole, except where the template itself writes shell syntax around it: in
+    a whole substitution each value is quoted and the template's text stays
+    syntax; in a redirection the operator stays and its target is quoted.
+    """
+    filled: list[bool] = []
+
+    def value_of(match: re.Match[str], quote: bool = False) -> str:
+        is_placeholder, value = _placeholder_value(match, inputs, names)
+        if not is_placeholder:
+            return match.group(0)
+        if value is None or isinstance(value, (list, tuple)):
+            problem = "has no value" if value is None else "is a list"
+            raise NodeConfigError(
+                f"{node_class.NODE_ID}: parameter '{match.group(2)}' {problem}, but the command "
+                f"template embeds it in {token!r}, which takes exactly one value"
+            )
+        filled.append(True)
+        text = _format_scalar(value)
+        return shlex.quote(text) if quote else text
+
+    if shell and _is_template_construct(token):
+        return _TemplateShellText(_PLACEHOLDER_RE.sub(lambda match: value_of(match, quote=True), token))
+    redirect = _TEMPLATE_REDIRECT_RE.match(token) if shell else None
+    first = _PLACEHOLDER_RE.search(token)
+    if redirect is not None and first is not None and redirect.end() <= first.start():
+        target = _PLACEHOLDER_RE.sub(value_of, token[redirect.end():])
+        if filled:
+            return _TemplateShellText(redirect.group(0) + shlex.quote(target))
+        return token
+    text = _PLACEHOLDER_RE.sub(value_of, token)
+    if not text:
+        return None
+    return ValueText(text) if shell and filled else text
 
 
 # Serialises blocking calls that share a staged reference on disk now that they
@@ -204,35 +606,30 @@ class CommandNode(BaseNode):
         A token that is exactly one placeholder becomes one argument per value
         (several for a list, none for an unset value). A placeholder embedded in
         a longer token takes exactly one value; a list or an unset value there
-        raises NodeConfigError instead of producing a malformed argument.
+        raises NodeConfigError instead of producing a malformed argument. A
+        placeholder takes a value only for an input the type declares
+        (required, optional or hidden) or for the engine's ``output``.
+
+        In a shell node every value stays an argument: see
+        :func:`_render_template_token` for text that mixes a value with the
+        template's own shell syntax.
         """
+        names = _template_names(cls)
+        shell = bool(cls.SHELL)
         rendered: list[str] = []
         for token in cls.COMMAND:
             whole = _PLACEHOLDER_RE.fullmatch(token)
             if whole is not None:
-                is_placeholder, value = _placeholder_value(whole, inputs)
+                is_placeholder, value = _placeholder_value(whole, inputs, names)
                 if is_placeholder:
                     if isinstance(value, (list, tuple)):
-                        rendered.extend(str(item) for item in value)
+                        rendered.extend(ValueText(item) for item in value)
                     elif value is not None and (text := _format_scalar(value)):
-                        rendered.append(text)
+                        rendered.append(ValueText(text))
                     continue
-
-            def _substitute(match: re.Match[str], token: str = token) -> str:
-                is_placeholder, value = _placeholder_value(match, inputs)
-                if not is_placeholder:
-                    return match.group(0)
-                if value is None or isinstance(value, (list, tuple)):
-                    problem = "has no value" if value is None else "is a list"
-                    raise NodeConfigError(
-                        f"{cls.NODE_ID}: parameter '{match.group(2)}' {problem}, but the command "
-                        f"template embeds it in {token!r}, which takes exactly one value"
-                    )
-                return _format_scalar(value)
-
-            text = _PLACEHOLDER_RE.sub(_substitute, token)
-            if text:
-                rendered.append(text)
+            filled = _render_template_token(cls, token, inputs, names, shell)
+            if filled is not None:
+                rendered.append(filled)
         return rendered
 
     @classmethod
@@ -441,19 +838,12 @@ class CommandNode(BaseNode):
 
             self.__class__.PREPARE_EXECUTION(kwargs, prepare_outputs)
 
-            # Render command from the prepared inputs.
-            cmd: str | list[str] = self.__class__.render_command(kwargs)
+            # Render command from the prepared inputs. A shell node's list is
+            # joined with its values quoted and its own operators bare; what is
+            # shown for it is made from the list, masked before quoting.
+            cmd, shown_cmd = render_command_for_run(self.__class__, kwargs)
             if not cmd:
                 raise RuntimeError(f"No command rendered for {self.__class__.NODE_ID}")
-
-            # When SHELL=True, join command list so shell operators (>, |) work.
-            # Arguments with whitespace or special chars are safely quoted;
-            # shell metacharacters themselves are left bare.
-            # What is shown for it is made from the list, masked before quoting.
-            shown_cmd: str | None = None
-            if getattr(self.__class__, "SHELL", False) and isinstance(cmd, list):
-                shown_cmd = _shown_shell_command(cmd)
-                cmd = _shell_join(cmd)
 
             cwd = self.__class__.WORKING_DIR or (
                 str(node_out) if self.__class__.RUN_IN_NODE_OUTPUT_DIR else output_dir
