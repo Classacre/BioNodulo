@@ -666,6 +666,19 @@ def test_bcftools_annotate_takes_several_meta_lines(registry: NodeRegistry, tmp_
     assert (tmp_path / "annotation.hdr").read_text(encoding="utf-8") == "".join(f"{line}\n" for line in lines)
 
 
+def test_bcftools_annotate_reads_header_text_with_a_dot_as_text_and_a_path_as_a_file(registry: NodeRegistry) -> None:
+    node_class = _node(registry, "bcftools_annotate")
+    dotted = '##INFO=<ID=AF,Number=A,Type=Float,Description="Allele frequency (0.5 = half)">'
+
+    text_command = node_class.render_command({"input_file": "c.vcf.gz", "header_lines": dotted, "output": "/w/o"})
+    file_command = node_class.render_command({"input_file": "c.vcf.gz", "header_lines": "/data/extra.hdr",
+                                              "output": "/w/o"})
+
+    # Before, a dot in a description made the whole text a file name for bcftools to open.
+    assert text_command[text_command.index("--header-lines") + 1] == "/w/o/annotation.hdr"
+    assert file_command[file_command.index("--header-lines") + 1] == "/data/extra.hdr"
+
+
 # --- Row E7: allegro's option file -----------------------------------------------------------
 
 ALLEGRO_WORD_INPUTS = ("inp_ped", "inp_dat", "inp_map", "stepfile")

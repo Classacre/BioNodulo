@@ -170,7 +170,7 @@ class BcftoolsAnnotateNode(CommandNode):
         columns = inputs.get("columns", inputs.get("annotation_columns"))
         header_lines = str(inputs.get("header_lines", "") or "")
         header_file = header_path or inputs.get("header_file")
-        if not header_file and header_lines and Path(header_lines).suffix:
+        if not header_file and header_lines and cls._inline_header_lines(inputs) is None:
             header_file = header_lines
         cls._add_if_value(command, "--columns", columns)
         cls._add_if_value(command, "--annotations", prepared_annotations)
@@ -206,9 +206,13 @@ class BcftoolsAnnotateNode(CommandNode):
 
     @classmethod
     def _inline_header_lines(cls, inputs: dict[str, Any]) -> list[str] | None:
-        """The lines of an inline header_lines text, or None when header_lines names a file."""
+        """The lines of an inline header_lines text, or None when header_lines names a file.
+
+        Text that starts with '##' is header text even when a description in it
+        holds a dot (which would read as a file suffix).
+        """
         header_lines = str(inputs.get("header_lines", "") or "")
-        if not header_lines or Path(header_lines).suffix:
+        if not header_lines or (not header_lines.startswith("##") and Path(header_lines).suffix):
             return None
         return [line for line in header_lines.splitlines() if line.strip()]
 
