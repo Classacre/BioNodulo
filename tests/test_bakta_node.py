@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
-from bionodulo.environments.manifest import workflow_to_packages
+from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -209,7 +209,7 @@ def test_bakta_environment_metadata_is_declared() -> None:
 
     assert EXECUTABLE_TO_CONDA_PACKAGE["bakta"] == "bakta"
     assert PACKAGE_MIN_VERSIONS["bakta"] == "1.9.4"
-    assert workflow_to_packages({"nodes": [{"id": "annotate", "type": "bakta"}]}, registry) == [
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "annotate", "type": "bakta"}]}, registry).all_packages) == [
         "bakta",
         "coreutils",
     ]

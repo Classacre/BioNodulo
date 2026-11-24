@@ -1,0 +1,536 @@
+"""The pixi executable: finding it, installing a pinned copy, and running lock and install.
+
+Committed locks were made with one pixi release, and what ``pixi install
+--locked`` accepts changes between releases. The managed copy is therefore
+that release, downloaded by version and checked against the digest the
+release publishes, never "latest".
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import os
+import platform
+import re
+import shutil
+import subprocess
+import threading
+from collections import deque
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from bionodulo.execution.line_reader import iter_lines
+
+logger = logging.getLogger(__name__)
+
+EmitCallback = Callable[[str, dict[str, Any]], Any]
+
+PIXI_VERSION = "0.75.0"
+
+# (system, normalised machine) -> release asset. Windows ships a .zip, the rest
+# a .tar.gz; both contain a single `pixi` executable at the archive root.
+_PIXI_ASSETS = {
+    ("Windows", "x86_64"): "pixi-x86_64-pc-windows-msvc.zip",
+    ("Windows", "aarch64"): "pixi-aarch64-pc-windows-msvc.zip",
+    ("Darwin", "x86_64"): "pixi-x86_64-apple-darwin.tar.gz",
+    ("Darwin", "aarch64"): "pixi-aarch64-apple-darwin.tar.gz",
+    ("Linux", "x86_64"): "pixi-x86_64-unknown-linux-musl.tar.gz",
+    ("Linux", "aarch64"): "pixi-aarch64-unknown-linux-musl.tar.gz",
+}
+
+# The sha256 the release publishes next to each asset (<asset>.sha256) for
+# PIXI_VERSION. A download that does not match is never extracted.
+PIXI_SHA256 = {
+    "pixi-x86_64-pc-windows-msvc.zip": "0c478f9efcb0f8ba984b21c3fa9f484a3d098fc9a46be896f0ac260939ddeaa9",
+    "pixi-aarch64-pc-windows-msvc.zip": "826d9c588092351d5b15d485fca02cb7df984dbee647bb8a62e1b93c58cdf15d",
+    "pixi-x86_64-apple-darwin.tar.gz": "f129e890366ad5502304c8f863cc5585d82143b64731f36bcd1283a27781097e",
+    "pixi-aarch64-apple-darwin.tar.gz": "52a43f9268f3accb7155cf229937f2f5333559b1333615d610362c6151fded66",
+    "pixi-x86_64-unknown-linux-musl.tar.gz": "bcd825d62905c29b3c754b71f9cdc9d6f119454398f58330f111a7b6a0de0a3f",
+    "pixi-aarch64-unknown-linux-musl.tar.gz": "6476588859faa7232def49ff590f199390bd93fae3826617596befc52382724f",
+}
+
+# Default paths for managed pixi installation
+_DEFAULT_ROOT = Path.home() / ".pixi"
+_PIXI_BIN = Path("bin") / "pixi" if platform.system() != "Windows" else Path("bin") / "pixi.exe"
+# Written beside the managed binary: the version it was installed as.
+_VERSION_MARKER = "pixi.version"
+
+# GitHub rejects urllib's default User-Agent with 403.
+_USER_AGENT = "BioNodulo-runtime-installer"
+
+_VERSION_RE = re.compile(r"\bpixi\s+v?(\d+\.\d+\.\d+\S*)")
+
+# Version per (binary path, mtime, size), so each binary is asked once.
+_VERSIONS: dict[tuple[str, int, int], str | None] = {}
+_VERSIONS_GUARD = threading.Lock()
+_WARNED: set[tuple[str, str]] = set()
+
+
+def _normalise_machine(machine: str) -> str:
+    """Map platform.machine() spellings onto the release naming."""
+    m = machine.lower()
+    if m in ("amd64", "x86_64", "x64"):
+        return "x86_64"
+    if m in ("arm64", "aarch64"):
+        return "aarch64"
+    return m
+
+
+def _pixi_asset_name() -> str | None:
+    return _PIXI_ASSETS.get((platform.system(), _normalise_machine(platform.machine())))
+
+
+def _pixi_download_url(asset: str) -> str:
+    return f"https://github.com/prefix-dev/pixi/releases/download/v{PIXI_VERSION}/{asset}"
+
+
+def _extract_pixi(archive: Path, bin_path: Path) -> None:
+    """Extract the single pixi executable from `archive` to `bin_path`."""
+    import tarfile
+    import zipfile
+
+    wanted = bin_path.name  # pixi or pixi.exe
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as zf:
+            member = next(
+                (n for n in zf.namelist() if Path(n).name.lower() == wanted.lower()),
+                None,
+            )
+            if member is None:
+                raise RuntimeError(f"{wanted} not found inside {archive.name}")
+            with zf.open(member) as src:
+                bin_path.write_bytes(src.read())
+        return
+
+    with tarfile.open(archive, "r:gz") as tf:
+        tar_member = next(
+            (m for m in tf.getmembers() if Path(m.name).name == wanted), None
+        )
+        if tar_member is None:
+            raise RuntimeError(f"{wanted} not found inside {archive.name}")
+        extracted = tf.extractfile(tar_member)
+        if extracted is None:
+            raise RuntimeError(f"could not read {wanted} from {archive.name}")
+        bin_path.write_bytes(extracted.read())
+
+
+def managed_pixi_root() -> Path:
+    """Root of the managed pixi installation (``BIONODULO_PIXI_ROOT`` or ~/.pixi)."""
+    env_root = os.environ.get("BIONODULO_PIXI_ROOT", "")
+    if env_root:
+        return Path(env_root)
+    return _DEFAULT_ROOT
+
+
+def managed_pixi_path() -> Path:
+    """Path of the managed pixi executable."""
+    return managed_pixi_root() / _PIXI_BIN
+
+
+def get_pixi_path() -> Path | None:
+    """The pixi to run: the one on PATH first, then the managed copy, else None."""
+    sys_path = shutil.which("pixi")
+    if sys_path:
+        return Path(sys_path)
+    managed = managed_pixi_path()
+    if managed.exists():
+        return managed
+    return None
+
+
+def is_pixi_installed() -> bool:
+    """Whether pixi is available on PATH or in the managed location."""
+    return get_pixi_path() is not None
+
+
+def pixi_version(pixi: Path) -> str | None:
+    """Version of the pixi at *pixi*, or None when it cannot be told.
+
+    The managed copy says so in its version marker; any other binary is asked
+    once (per path, size and modification time).
+    """
+    try:
+        stat = pixi.stat()
+    except OSError:
+        return None
+    key = (str(pixi), stat.st_mtime_ns, stat.st_size)
+    with _VERSIONS_GUARD:
+        if key in _VERSIONS:
+            return _VERSIONS[key]
+    version = _read_version_marker(pixi) or _ask_version(pixi)
+    with _VERSIONS_GUARD:
+        _VERSIONS[key] = version
+    return version
+
+
+def _read_version_marker(pixi: Path) -> str | None:
+    if pixi != managed_pixi_path():
+        return None
+    try:
+        return (pixi.parent / _VERSION_MARKER).read_text(encoding="ascii").strip() or None
+    except (OSError, UnicodeError):
+        return None
+
+
+def _ask_version(pixi: Path) -> str | None:
+    try:
+        completed = subprocess.run(
+            [str(pixi), "--version"], capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = _VERSION_RE.search(completed.stdout or "")
+    return match.group(1) if match else None
+
+
+def warn_if_unpinned(pixi: Path) -> str | None:
+    """Return the version of *pixi*, logging once when it is not :data:`PIXI_VERSION`."""
+    version = pixi_version(pixi)
+    if version is not None and version != PIXI_VERSION:
+        key = (str(pixi), version)
+        with _VERSIONS_GUARD:
+            first = key not in _WARNED
+            _WARNED.add(key)
+        if first:
+            logger.warning(
+                "Using pixi %s at %s; environment locks are made and tested with pixi %s",
+                version, pixi, PIXI_VERSION,
+            )
+    return version
+
+
+def _emit_log(emit: EmitCallback | None, level: str, message: str) -> None:
+    """Emit a log event if a callback is provided."""
+    if emit is not None:
+        try:
+            emit(level, {"message": message, "source": "pixi-installer"})
+        except Exception:
+            pass
+
+
+def install_managed_pixi(
+    prefix: Path | None = None,
+    force: bool = False,
+    emit: EmitCallback | None = None,
+) -> bool:
+    """Install pixi :data:`PIXI_VERSION` to the managed location.
+
+    Args:
+        prefix: Override the installation prefix.
+        force: Re-install even if already present.
+        emit: Optional callback for progress events. Called with (level, data).
+
+    Returns:
+        True if installation succeeded or was already present.
+    """
+    root = prefix or managed_pixi_root()
+    bin_path = root / _PIXI_BIN
+
+    if bin_path.exists() and not force:
+        logger.info("pixi already installed at %s", bin_path)
+        _emit_log(emit, "info", f"pixi already installed at {bin_path}")
+        return True
+
+    logger.info("Installing pixi to %s", bin_path.parent)
+    _emit_log(emit, "info", "Starting pixi installation...")
+    bin_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Fetch the release BINARY, not the install script.
+    #
+    # The previous implementation downloaded https://pixi.sh/install.sh and ran
+    # it with `bash`. That is broken on Windows three separate ways: install.sh
+    # is a POSIX shell script, stock Windows has no `bash`, and
+    # urllib.urlretrieve sends "Python-urllib/3.x" as its User-Agent, which the
+    # CDN rejects -- the reported failure was exactly
+    # "failed to install pixi ... HTTP Error 403: Forbidden".
+    #
+    # pixi publishes a plain binary per platform, so no shell is involved at
+    # all and the same code path works everywhere.
+    asset = _pixi_asset_name()
+    if asset is None:
+        err = (
+            f"No pixi build for this platform ({platform.system()} "
+            f"{platform.machine()})."
+        )
+        logger.error(err)
+        _emit_log(emit, "error", err)
+        return False
+
+    url = _pixi_download_url(asset)
+    archive = bin_path.parent / asset
+    try:
+        import urllib.request
+
+        logger.info("Downloading pixi from %s", url)
+        _emit_log(emit, "info", f"Downloading pixi {PIXI_VERSION} ({asset}) ...")
+        # An explicit User-Agent is required: the default one is 403'd.
+        request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+        with urllib.request.urlopen(request, timeout=300) as response:
+            payload = response.read()
+
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != PIXI_SHA256[asset]:
+            err = (
+                f"Refusing the downloaded {asset}: its sha256 {digest} is not the "
+                f"{PIXI_SHA256[asset]} published for pixi {PIXI_VERSION}."
+            )
+            logger.error(err)
+            _emit_log(emit, "error", err)
+            return False
+
+        archive.write_bytes(payload)
+        _emit_log(emit, "info", "Extracting pixi ...")
+        _extract_pixi(archive, bin_path)
+
+        if bin_path.exists():
+            if platform.system() != "Windows":
+                bin_path.chmod(0o755)
+            (bin_path.parent / _VERSION_MARKER).write_text(f"{PIXI_VERSION}\n", encoding="ascii")
+            msg = f"pixi {PIXI_VERSION} installed successfully at {bin_path}"
+            logger.info(msg)
+            _emit_log(emit, "success", msg)
+            return True
+
+        err = f"pixi binary not found after installation: {bin_path}"
+        logger.error(err)
+        _emit_log(emit, "error", err)
+        return False
+
+    except Exception as exc:
+        err = f"Failed to install pixi: {exc}"
+        logger.error(err)
+        _emit_log(emit, "error", err)
+        return False
+    finally:
+        archive.unlink(missing_ok=True)
+
+
+def host_conda_subdir() -> str:
+    """Return this machine's conda subdir, e.g. linux-64 / win-64 / osx-arm64."""
+    system = platform.system()
+    machine = platform.machine().lower()
+    is_arm = machine in ("arm64", "aarch64")
+    if system == "Windows":
+        return "win-64"
+    if system == "Darwin":
+        return "osx-arm64" if is_arm else "osx-64"
+    return "linux-aarch64" if is_arm else "linux-64"
+
+
+def manifest_platforms(manifest: Path) -> list[str]:
+    """Platforms declared by a pixi manifest, in declaration order."""
+    try:
+        text = manifest.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    match = re.search(r"^platforms\s*=\s*\[([^\]]*)\]", text, re.M)
+    if not match:
+        return []
+    return re.findall(r"['\"]([^'\"]+)['\"]", match.group(1))
+
+
+def explain_unsupported_platform(declared: list[str], host: str) -> str:
+    """Human-readable reason a workflow environment cannot install here.
+
+    pixi's own error ends with "Add it with 'pixi workspace platform add
+    win-64'", which is actively misleading here: bioconda publishes NO Windows
+    packages at all -- blast and samtools exist only for linux-64,
+    linux-aarch64, osx-64 and osx-arm64 -- so following that advice trades a
+    clear install failure for a confusing solve failure.
+    """
+    declared_text = ", ".join(declared) or "none"
+    if host == "win-64":
+        return (
+            "This workflow's tools are not available for Windows. Its "
+            f"environment targets {declared_text}, and the bioconda channel that "
+            "provides most bioinformatics tools publishes no Windows builds at "
+            "all. Running on the cloud is the quickest route and needs no setup. "
+            "To run locally instead, enable local execution in Settings: it "
+            "installs a private Linux environment via WSL2, which needs "
+            "administrator rights once and a few GB of disk."
+        )
+    return (
+        f"This workflow's environment targets {declared_text}, which does not "
+        f"include this machine ({host}). Run it on the cloud, or use a machine "
+        "matching one of those platforms."
+    )
+
+
+# ANSI escape sequence pattern (colors, cursor movement, etc.)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+_PIXI_LOCK_TIMEOUT = 1800
+_PIXI_INSTALL_TIMEOUT = 3600
+# The failure message quotes the end of the output; older lines are not kept.
+_PIXI_KEPT_LINES = 2000
+_PIXI_LINE_MAX_CHARS = 8192
+
+
+async def _read_stream(
+    stream: asyncio.StreamReader,
+    name: str,
+    lines: deque[str],
+    emit: EmitCallback | None,
+    job_id: str | None,
+) -> None:
+    """Read lines from an asyncio stream and optionally emit them.
+
+    Pixi and other Rust tools redraw a progress line with a bare carriage
+    return, which ends a line here, so each redraw is one line. ANSI escape
+    codes and surrounding whitespace are stripped and empty lines dropped.
+    """
+    async for line in iter_lines(stream, max_line_chars=_PIXI_LINE_MAX_CHARS):
+        decoded = _ANSI_RE.sub("", line).strip()
+        if decoded:
+            lines.append(decoded)
+            if emit:
+                emit("install.log", {"job_id": job_id, "stream": name, "message": decoded})
+
+
+async def _stop_process(proc: asyncio.subprocess.Process | None) -> None:
+    """Stop a timed-out Pixi child so it does not keep solving in the background."""
+    if proc is None or proc.returncode is not None:
+        return
+    proc.kill()
+    await proc.wait()
+
+
+def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[str]) -> str:
+    """Prefer Pixi errors, but keep stdout when Pixi reports there instead."""
+    lines = list(stderr_lines) or list(stdout_lines)
+    if not lines:
+        return "pixi exited without output"
+    return "\n".join(lines)[-500:]
+
+
+async def _read_until_exit(
+    proc: asyncio.subprocess.Process,
+    stdout_lines: deque[str],
+    stderr_lines: deque[str],
+    emit: EmitCallback | None,
+    job_id: str | None,
+) -> int:
+    """Stream both pipes to their end, then return the exit code."""
+    assert proc.stdout is not None and proc.stderr is not None
+    await asyncio.gather(
+        _read_stream(proc.stdout, "stdout", stdout_lines, emit, job_id),
+        _read_stream(proc.stderr, "stderr", stderr_lines, emit, job_id),
+    )
+    # Both pipes at their end does not mean the child has been reaped: on
+    # Windows returncode is still None at this point.
+    return await proc.wait()
+
+
+async def _run_pixi(
+    pixi: Path,
+    env_dir: Path,
+    args: list[str],
+    *,
+    timeout: int,
+    emit: EmitCallback | None,
+    job_id: str | None,
+    done_message: str,
+) -> tuple[bool, str]:
+    """Run ``pixi <args>`` in *env_dir*, streaming its output to *emit*.
+
+    Returns (success, message).
+    """
+    command = args[0]
+    if emit:
+        emit("install.log", {"job_id": job_id, "stream": "stdout", "message": f"[pixi] Starting pixi {command} in {env_dir}"})
+    await asyncio.to_thread(warn_if_unpinned, pixi)
+
+    stdout_lines: deque[str] = deque(maxlen=_PIXI_KEPT_LINES)
+    stderr_lines: deque[str] = deque(maxlen=_PIXI_KEPT_LINES)
+    proc: asyncio.subprocess.Process | None = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            str(pixi), *args,
+            cwd=str(env_dir),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        returncode = await asyncio.wait_for(
+            _read_until_exit(proc, stdout_lines, stderr_lines, emit, job_id), timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        await _stop_process(proc)
+        return False, f"pixi {command} timed out after {timeout}s"
+    except FileNotFoundError:
+        return False, "pixi executable not found"
+
+    if returncode == 0:
+        return True, done_message
+    return False, f"pixi {command} failed: {_pixi_failure_excerpt(stderr_lines, stdout_lines)}"
+
+
+async def run_pixi_lock(
+    env_dir: str | Path,
+    timeout: int = _PIXI_LOCK_TIMEOUT,
+    emit: EmitCallback | None = None,
+    job_id: str | None = None,
+) -> tuple[bool, str]:
+    """Run `pixi lock` in the environment directory.
+
+    When *emit* is provided, stdout/stderr are streamed in real time via
+    ``emit("install.log", {"job_id": ..., "stream": "stdout|stderr", "message": ...})``.
+
+    Returns (success, message).
+    """
+    env_dir = Path(env_dir)
+    if not (env_dir / "pixi.toml").exists():
+        return False, "Manifest not found"
+
+    pixi = get_pixi_path()
+    if pixi is None:
+        return False, "pixi executable not found"
+    return await _run_pixi(
+        pixi, env_dir, ["lock"], timeout=timeout, emit=emit, job_id=job_id,
+        done_message="Lockfile updated",
+    )
+
+
+async def run_pixi_install(
+    env_dir: str | Path,
+    timeout: int = _PIXI_INSTALL_TIMEOUT,
+    emit: EmitCallback | None = None,
+    job_id: str | None = None,
+    locked: bool = False,
+    all_environments: bool = False,
+) -> tuple[bool, str]:
+    """Run `pixi install` in the environment directory.
+
+    When *emit* is provided, stdout/stderr are streamed in real time via
+    ``emit("install.log", {"job_id": ..., "stream": "stdout|stderr", "message": ...})``.
+
+    Returns (success, message).
+    """
+    env_dir = Path(env_dir)
+    manifest = env_dir / "pixi.toml"
+    if not manifest.exists():
+        return False, "Manifest not found"
+
+    pixi = get_pixi_path()
+    if pixi is None:
+        return False, "pixi executable not found"
+
+    # Fail before pixi does, with a reason the user can act on: pixi's own
+    # message suggests adding the platform, which cannot work when the packages
+    # do not exist for it.
+    declared = manifest_platforms(manifest)
+    host = host_conda_subdir()
+    if declared and host not in declared:
+        reason = explain_unsupported_platform(declared, host)
+        if emit:
+            emit("install.log", {"job_id": job_id, "stream": "stderr", "message": reason})
+        return False, reason
+
+    args = ["install"]
+    if locked:
+        args.append("--locked")
+    if all_environments:
+        args.append("--all")
+    return await _run_pixi(
+        pixi, env_dir, args, timeout=timeout, emit=emit, job_id=job_id,
+        done_message="Environment installed",
+    )

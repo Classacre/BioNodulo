@@ -7,8 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.execution.headless import build_executor
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -24,12 +23,7 @@ async def _execute(args: argparse.Namespace) -> dict[str, Any]:
     workflow = json.loads(Path(args.workflow).read_text(encoding="utf-8"))
     if not isinstance(workflow, dict):
         raise ValueError("HPC workflow payload must be a JSON object")
-    workspace = Path(args.workspace)
-    executor = WorkflowExecutor(
-        workspace_dir=workspace,
-        cache_dir=workspace / "cache",
-        registry=NodeRegistry.create_isolated(),
-    )
+    executor = build_executor(Path(args.workspace))
     try:
         return await executor.execute(run_id=str(args.run_id), workflow=workflow)
     finally:

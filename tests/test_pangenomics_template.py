@@ -22,10 +22,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_pggb_environment_resolves_the_portable_wfa_build_and_invalidates_unsafe_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from bionodulo.environments.constants import PACKAGE_BUILD_CONSTRAINTS
-    from bionodulo.environments.manifest import (
+    from bionodulo.environments.lockfiles import materialize_committed_environment
+    from bionodulo.environments.plan import (
         _manifest_text_for_plan,
         get_environment_plan_id,
-        materialize_committed_lock,
         workflow_to_environment_plan,
     )
 
@@ -47,11 +47,11 @@ def test_pggb_environment_resolves_the_portable_wfa_build_and_invalidates_unsafe
     # Independently downloaded official package, verified by SHA and disassembly:
     # _3 has no AVX512; 2.3.6 _0 and 2.3.5 _2 cannot run on the tested Milan CPU.
     assert package["sha256"] == "7f72dd792fb72d80b0b0c49d397b5cb50431c672c88b5a9b3e67fbdda005a60a"
-    assert materialize_committed_lock(tmp_path / "portable", list(plan.default_packages)) == hashlib.sha256((bundle / "pixi.lock").read_bytes()).hexdigest()
+    assert materialize_committed_environment(tmp_path / "portable", plan) == hashlib.sha256((bundle / "pixi.lock").read_bytes()).hexdigest()
     assert (tmp_path / "portable/pixi.lock").read_bytes() == (bundle / "pixi.lock").read_bytes()
     monkeypatch.setitem(PACKAGE_BUILD_CONSTRAINTS, "wfa2-lib", "h4ac6f70_2")
     assert get_environment_plan_id(plan) != environment_id
-    assert materialize_committed_lock(tmp_path / "unsafe", list(plan.default_packages)) is None
+    assert materialize_committed_environment(tmp_path / "unsafe", plan) is None
 
 
 def _load_template(name: str) -> dict[str, Any]:

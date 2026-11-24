@@ -119,3 +119,18 @@ def test_relayout_estimate_is_never_shorter_than_the_editor_draws(filename: str)
     for node_id, measured in MEASUREMENTS[filename].items():
         assert estimated[node_id]["width"] == measured["width"], node_id
         assert estimated[node_id]["height"] >= measured["height"], node_id
+
+
+def test_relayout_script_draws_frames_and_never_lays_them_out() -> None:
+    """A frame is drawn at its stored size behind its nodes; a column layout would leave it behind."""
+    pytest.importorskip("PIL")
+    from scripts.relayout_templates import _node_dimensions, relayout, render_thumbnail
+
+    workflow = json.loads((TEMPLATES / "robust_designer.json").read_text(encoding="utf-8"))
+    frames = [node for node in workflow["nodes"] if node["type"] == "group"]
+    assert len(frames) == 7
+    for frame in frames:
+        assert _node_dimensions(frame, {}) == (frame["ui"]["width"], frame["ui"]["height"])
+    assert render_thumbnail(workflow).size == (640, 400)
+    with pytest.raises(ValueError, match="frames"):
+        relayout(workflow)

@@ -171,6 +171,24 @@ async def test_bare_doi_without_model_edits_still_drafts_cited_method(monkeypatc
     assert "Only the abstract" in response.reply
 
 
+def test_cited_draft_puts_the_method_to_the_right_of_its_inputs() -> None:
+    registry = NodeRegistry.create_isolated()
+    ctx = assistant.ToolContext(workflow={"nodes": [], "edges": []}, registry=registry)
+    contracts = assistant.catalog_matches_for_paper(ctx, DOI, "DESeq2")
+    methods = [contract for contract in contracts if contract["match_reason"] == "paper DOI cited by node"]
+    helpers = assistant.input_helpers_for_contracts(ctx, methods)
+
+    graph, error = assistant._complete_cited_paper_draft(ctx.workflow, registry, methods, helpers)
+
+    assert not error and graph is not None
+    method_types = {str(contract["id"]) for contract in methods}
+    method_nodes = [node for node in graph["nodes"] if node["type"] in method_types]
+    input_nodes = [node for node in graph["nodes"] if node["type"] not in method_types]
+    assert method_nodes and input_nodes
+    assert {node["position"][0] for node in method_nodes} == {520}
+    assert {node["position"][0] for node in input_nodes} == {80}
+
+
 def test_cited_draft_rejects_incompatible_edges_and_separates_placeholders() -> None:
     registry = NodeRegistry.create_isolated()
     ctx = assistant.ToolContext(workflow={"nodes": [], "edges": []}, registry=registry)

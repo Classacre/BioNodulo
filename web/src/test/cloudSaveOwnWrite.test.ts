@@ -555,27 +555,38 @@ describe('a save while the workflow is shared live', () => {
     expect(documents.isConflicted('wf')).toBe(true);
   });
 
-  it('checks the first save after the session against the revision the room left', async () => {
+  it('checks the first save after the session against what the room left in the row', async () => {
     const { queue, documents } = editor();
     queue.trackServerRow(loaded, START);
     queue.setShared('wf');
     const merged = { ...loaded, name: 'Merged' };
     queue.sync([merged], true);
     await settle(1200);
+    const own = site.revision();
     // The other participant saves last, then the session ends.
     site.saveElsewhere({ ...merged, name: 'Merged by them' });
     const left = site.revision();
     queue.setShared(null);
     await settle();
     expect(website.getCloudWorkflow).toHaveBeenCalledTimes(1);
-    expect(documents.updatedAt('wf')).toBe(left);
+    // The row holds their form of the content, not the tab's: the tab is not moved to that revision.
+    expect(documents.updatedAt('wf')).toBe(own);
     expect(documents.isRoomFed('wf')).toBe(false);
 
-    // A save by someone who was in the room is not a conflict: the next save names the revision it left.
+    // A save by someone who was in the room is not a conflict: the next save replaces it, naming the revision it left.
     const alone = { ...merged, name: 'Alone again' };
     queue.sync([alone], true);
     await settle(1200);
     expect(site.puts.at(-1)).toEqual({ status: 200, name: 'Alone again', expected: left });
+    expect(documents.isConflicted('wf')).toBe(false);
+    expect(queue.getStates()).toEqual({});
+
+    // A row the room only wrote again hands the tab its revision when the room is left.
+    queue.setShared('wf');
+    site.saveElsewhere(alone);
+    queue.setShared(null);
+    await settle();
+    expect(documents.updatedAt('wf')).toBe(site.revision());
 
     // A later change from anywhere else is.
     site.saveElsewhere({ ...merged, name: 'From outside, after the session' });

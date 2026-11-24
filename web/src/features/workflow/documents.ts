@@ -33,9 +33,20 @@ function snapshot(workflow: Workflow): WorkflowHistorySnapshot {
   return { nodes: workflow.nodes, edges: workflow.edges, groups: workflow.groups, parameters: workflow.parameters };
 }
 
+/**
+ * A node's ui as far as undo goes. How far its parameters are opened
+ * (paramsExpanded) is a view of the node, stored with it but not an edit, so
+ * opening or closing them is no step of its own.
+ */
+function editedUi(ui: Workflow['nodes'][number]['ui']): unknown {
+  if (!ui) return undefined;
+  const { paramsExpanded: _view, ...edited } = ui;
+  return Object.keys(edited).length > 0 ? edited : undefined;
+}
+
 function signature(value: WorkflowHistorySnapshot): string {
   return JSON.stringify([
-    value.nodes.map(node => [node.id, node.type, node.position, node.params, node.ui]),
+    value.nodes.map(node => [node.id, node.type, node.position, node.params, editedUi(node.ui)]),
     value.edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]),
     value.groups.map(group => [group.id, group.name, group.position, group.width, group.height, group.color, group.collapsed]),
     value.parameters ?? [],
@@ -99,11 +110,20 @@ export class DocumentHistory {
     const next = { ...snapshot(nextWorkflow), viewport: viewport() };
     const tip = this.snapshots[this.index];
     if (tip && this.sameGraph(tip, next)) {
-      if (next.viewport) tip.viewport = next.viewport;
+      // The step takes what the comparison leaves out (the camera, how far a
+      // node is opened), so a later undo comes back to the document as it was
+      // left, not as it was when the step was made.
+      const kept = { ...next, viewport: next.viewport ?? tip.viewport };
+      if (this.tip?.step === tip) this.tip.step = kept;
+      this.snapshots[this.index] = kept;
       return;
     }
+    this.append(next);
+  }
+
+  private append(step: WorkflowHistorySnapshot): void {
     this.snapshots = this.snapshots.slice(0, this.index + 1);
-    this.snapshots.push(next);
+    this.snapshots.push(step);
     if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.shift();
     this.index = this.snapshots.length - 1;
   }
@@ -137,24 +157,39 @@ export class DocumentHistory {
   /**
    * Takes in content that did not come through this history: what changed
    * while the document was away (a build that went on filling it), or a newer
-   * revision that replaced it. It becomes a step of its own, or the first step
-   * when there is nothing to go back to, so the next undo does not take it
-   * along with the user's own edit.
+   * revision that replaced it. It becomes a step of its own, so the next undo
+   * does not take it along with the user's own edit. Content that only grew
+   * while away becomes the first step when there is nothing to go back to;
+   * content that was replaced always leaves what it replaced one undo away.
    */
   resume(workflow: Workflow): void {
+    const replaced = this.replaced;
     this.replaced = false;
     this.workflow = workflow;
     if (this.hasPending) return;
     const shown = snapshot(workflow);
     if (this.sameGraph(this.snapshots[this.index], shown)) return;
-    if (this.snapshots.length === 1) {
+    if (this.snapshots.length === 1 && !replaced) {
       this.snapshots[0] = shown;
       return;
     }
-    this.snapshots = this.snapshots.slice(0, this.index + 1);
-    this.snapshots.push(shown);
-    if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.shift();
-    this.index = this.snapshots.length - 1;
+    this.append(shown);
+  }
+
+  /**
+   * The document is about to be replaced from outside. What it holds becomes
+   * the step the history stands on: what was queued, and also content that
+   * reached the document without a canvas edit (an applied assistant change,
+   * a template or an import loaded into the tab), which no step holds yet.
+   * `held` is the document itself when it is not the one on screen, whose last
+   * render may be older than what it holds.
+   */
+  keepBeforeReplace(viewport: ViewportReader, held?: Workflow): void {
+    if (held) this.workflow = held;
+    this.settle(viewport);
+    const shown = { ...snapshot(this.workflow), viewport: viewport() };
+    if (!this.sameGraph(this.snapshots[this.index], shown)) this.append(shown);
+    this.replaced = true;
   }
 
   /** One step back or forward; null at either end. */
@@ -312,14 +347,19 @@ export class WorkflowDocuments {
   }
 
   /**
-   * The row moved to this revision without changing what the tab's content is
-   * based on: its saves name it from here on. A tab in conflict keeps the
-   * revision it was refused at.
+   * The row is at this revision and the tab's saves name it from here on. A
+   * row that only moved still holds what the tab saved. `savedKey` is given
+   * when it holds something else that the tab's next save may replace: that
+   * is the saved state then, so a tab is never taken for saved at a revision
+   * that holds other content. A tab in conflict keeps the revision it was
+   * refused at.
    */
-  rebase(id: string, updatedAt: string): void {
+  rebase(id: string, updatedAt: string, savedKey?: string): void {
     const previous = this.baselines.get(id);
-    if (!previous || previous.conflict || previous.updatedAt === updatedAt) return;
-    this.baselines.set(id, { ...previous, updatedAt });
+    if (!previous || previous.conflict) return;
+    const next = { ...previous, updatedAt, savedKey: savedKey ?? previous.savedKey };
+    if (next.updatedAt === previous.updatedAt && next.savedKey === previous.savedKey) return;
+    this.baselines.set(id, next);
     this.changed();
   }
 
@@ -434,14 +474,15 @@ export class WorkflowDocuments {
 
   /**
    * The tab's content is about to be replaced by a newer revision of its row.
-   * What was queued becomes a step of the content being replaced, and the new
-   * content becomes the next one, so an undo goes back to exactly what was there.
+   * What the tab holds becomes a step, whatever put it there, and the new
+   * content becomes the next one, so an undo goes back to exactly what was
+   * there. `held` is the tab's workflow, for a tab that is not on screen.
    */
-  contentReplaced(id: string): void {
+  contentReplaced(id: string, held?: Workflow): void {
     const history = this.histories.get(id);
     if (!history?.valid) return;
-    history.settle(() => undefined);
-    history.replaced = true;
+    const onScreen = this.active?.history === history;
+    history.keepBeforeReplace(onScreen ? this.active!.viewport : () => undefined, onScreen ? undefined : held);
   }
 
   /** The history that begin and end act on: the open tab's. */

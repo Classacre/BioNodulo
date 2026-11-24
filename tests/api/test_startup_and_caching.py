@@ -161,11 +161,11 @@ def test_host_status_cache_is_not_mutated_through_a_returned_payload(host_status
 def test_install_pixi_invalidates_the_cached_host_status(
     host_status_client, monkeypatch: pytest.MonkeyPatch, already_installed: bool
 ) -> None:
-    from bionodulo.manager import runtime_installer
+    from bionodulo.environments import pixi
 
     client, computations = host_status_client
-    monkeypatch.setattr(runtime_installer, "is_pixi_installed", lambda: already_installed)
-    monkeypatch.setattr(runtime_installer, "install_managed_pixi", lambda emit=None: True)
+    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: already_installed)
+    monkeypatch.setattr(pixi, "install_managed_pixi", lambda emit=None: True)
 
     client.get("/api/host_status")
     response = client.post("/api/host_status/install-pixi")
@@ -179,11 +179,11 @@ def test_install_pixi_invalidates_the_cached_host_status(
 def test_failed_pixi_install_keeps_the_cached_host_status(
     host_status_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from bionodulo.manager import runtime_installer
+    from bionodulo.environments import pixi
 
     client, computations = host_status_client
-    monkeypatch.setattr(runtime_installer, "is_pixi_installed", lambda: False)
-    monkeypatch.setattr(runtime_installer, "install_managed_pixi", lambda emit=None: False)
+    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: False)
+    monkeypatch.setattr(pixi, "install_managed_pixi", lambda emit=None: False)
 
     client.get("/api/host_status")
     assert client.post("/api/host_status/install-pixi").json()["success"] is False

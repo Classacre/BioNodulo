@@ -13,23 +13,31 @@ from bionodulo.environments.constants import (
     PACKAGE_BUILD_CONSTRAINTS,
     PACKAGE_MIN_VERSIONS,
 )
-from bionodulo.environments import manifest as environment_manifest
-from bionodulo.environments.manifest import (
+from bionodulo.environments import lockfiles, pixi
+from bionodulo.environments.lockfiles import (
+    is_env_ready,
+    is_environment_ready_for_lock,
+    mark_env_lock_installed,
+    materialize_committed_environment,
+)
+from bionodulo.environments.plan import (
     WorkflowEnvironmentPlan,
     _manifest_text_for_plan,
-    generate_manifest,
-    get_env_dir,
-    get_env_id,
+    generate_environment_manifest,
     get_environment_plan_id,
-    is_env_ready,
-    is_env_ready_for_lock,
-    mark_env_lock_installed,
-    materialize_committed_lock,
     workflow_to_environment_plan,
-    workflow_to_packages,
 )
+from bionodulo.environments.provision import DependencyInstaller
+from bionodulo.environments.store import _parse_manifest_packages, get_env_dir
 from bionodulo.manager.resolver import resolve_workflow
-from bionodulo.manager.installer import DependencyInstaller
+
+
+def _plan(*packages: str) -> WorkflowEnvironmentPlan:
+    return WorkflowEnvironmentPlan(default_packages=packages)
+
+
+def _id(*packages: str) -> str:
+    return get_environment_plan_id(_plan(*packages))
 
 
 def test_wave_two_environment_contracts_are_exact() -> None:
@@ -141,23 +149,23 @@ def test_mageck_helper_executables_resolve_to_the_mageck_package() -> None:
 
 def test_environment_id_changes_with_effective_package_constraint(monkeypatch) -> None:
     monkeypatch.setitem(PACKAGE_MIN_VERSIONS, "samtools", ">=1.15")
-    old_id = get_env_id(["samtools"])
+    old_id = _id("samtools")
 
     monkeypatch.setitem(PACKAGE_MIN_VERSIONS, "samtools", "==1.23.1")
 
-    assert get_env_id(["samtools"]) != old_id
+    assert _id("samtools") != old_id
 
 
 def test_environment_id_changes_with_effective_package_build(monkeypatch) -> None:
-    old_id = get_env_id(["macs2"])
+    old_id = _id("macs2")
 
     monkeypatch.setitem(PACKAGE_BUILD_CONSTRAINTS, "macs2", "py311haab0aaa_5")
 
-    assert get_env_id(["macs2"]) != old_id
+    assert _id("macs2") != old_id
 
 
 def test_manifest_renders_exact_macs2_build_constraint() -> None:
-    manifest = tomllib.loads(environment_manifest._manifest_text(["macs2"]))
+    manifest = tomllib.loads(_manifest_text_for_plan(_plan("macs2")))
 
     assert manifest["dependencies"]["macs2"] == {
         "version": "2.2.9.1",
@@ -166,9 +174,7 @@ def test_manifest_renders_exact_macs2_build_constraint() -> None:
 
 
 def test_environment_id_still_normalizes_order_case_and_duplicates() -> None:
-    assert get_env_id(["samtools", "bcftools"]) == get_env_id(
-        [" BCFTOOLS ", "samtools", "SAMTOOLS"]
-    )
+    assert _id("samtools", "bcftools") == _id(" BCFTOOLS ", "samtools", "SAMTOOLS")
 
 
 def test_committed_samtools_manifests_use_explicit_exact_constraint() -> None:
@@ -282,8 +288,8 @@ def test_named_environment_plan_partitions_manta_without_changing_flat_requireme
         default_packages=("samtools",),
         named_environments=(("manta", ("manta",)),),
     )
-    assert workflow_to_packages(workflow, Registry()) == ["manta", "samtools"]
-    assert get_environment_plan_id(plan) != get_env_id(["manta", "samtools"])
+    assert plan.all_packages == ("manta", "samtools")
+    assert get_environment_plan_id(plan) != _id("manta", "samtools")
     assert _manifest_text_for_plan(plan).splitlines()[-5:] == [
         "[feature.manta.dependencies]",
         'manta = "1.6.0"',
@@ -305,13 +311,13 @@ def test_named_environment_manifest_drives_status_and_package_listing(tmp_path: 
         default_packages=("samtools",),
         named_environments=(("manta", ("manta",)),),
     )
-    environment_manifest.generate_environment_manifest(tmp_path, plan)
+    generate_environment_manifest(tmp_path, plan)
     (tmp_path / ".pixi/envs/default/bin").mkdir(parents=True)
     assert is_env_ready(tmp_path) is False
 
     (tmp_path / ".pixi/envs/manta/bin").mkdir(parents=True)
     assert is_env_ready(tmp_path) is True
-    assert environment_manifest._parse_manifest_packages(tmp_path / "pixi.toml") == ["manta", "samtools"]
+    assert _parse_manifest_packages(tmp_path / "pixi.toml") == ["manta", "samtools"]
 
 
 @pytest.mark.parametrize(
@@ -326,7 +332,7 @@ def test_committed_locks_materialize_exact_repository_bytes(
     packages: list[str],
     environment_id: str,
 ) -> None:
-    digest = materialize_committed_lock(tmp_path, packages)
+    digest = materialize_committed_environment(tmp_path, _plan(*packages))
     source = (
         Path(__file__).resolve().parents[1]
         / "bionodulo/environments/locks"
@@ -339,13 +345,14 @@ def test_committed_locks_materialize_exact_repository_bytes(
 
 
 def test_committed_lock_readiness_requires_matching_digest_marker(tmp_path: Path) -> None:
-    digest = materialize_committed_lock(tmp_path, ["samtools"])
+    plan = _plan("samtools")
+    digest = materialize_committed_environment(tmp_path, plan)
     (tmp_path / ".pixi/envs/default/bin").mkdir(parents=True)
 
     assert digest is not None
-    assert is_env_ready_for_lock(tmp_path, digest) is False
+    assert is_environment_ready_for_lock(tmp_path, digest, plan) is False
     mark_env_lock_installed(tmp_path, digest)
-    assert is_env_ready_for_lock(tmp_path, digest) is True
+    assert is_environment_ready_for_lock(tmp_path, digest, plan) is True
 
 
 @pytest.mark.asyncio
@@ -380,8 +387,8 @@ async def test_dependency_installer_uses_committed_lock_without_solving(
         (Path(env_dir) / ".pixi/envs/default/bin").mkdir(parents=True)
         return True, "installed"
 
-    monkeypatch.setattr(environment_manifest, "run_pixi_lock", unexpected_lock)
-    monkeypatch.setattr(environment_manifest, "run_pixi_install", fake_install)
+    monkeypatch.setattr(pixi, "run_pixi_lock", unexpected_lock)
+    monkeypatch.setattr(pixi, "run_pixi_install", fake_install)
 
     installer = DependencyInstaller()
     job_id = await installer.install_workflow_env(
@@ -393,7 +400,7 @@ async def test_dependency_installer_uses_committed_lock_without_solving(
     assert job is not None and job._task is not None
     await job._task
 
-    env_dir = tmp_path / "envs" / get_env_id(["samtools"])
+    env_dir = tmp_path / "envs" / _id("samtools")
     source_lock = (
         Path(__file__).resolve().parents[1]
         / "bionodulo/environments/locks/a8aef18369bd202f/pixi.lock"
@@ -402,10 +409,10 @@ async def test_dependency_installer_uses_committed_lock_without_solving(
     assert lock_calls == []
     assert install_calls == [True]
     assert job.progress.status == "completed"
-    assert job.progress.message == f"Environment {get_env_id(['samtools'])[:8]} ready with 1 packages"
+    assert job.progress.message == f"Environment {_id('samtools')[:8]} ready with 1 packages"
     assert (env_dir / "pixi.lock").read_bytes() == source_lock.read_bytes()
     assert (env_dir / ".bionodulo-lock-sha256").read_text(encoding="ascii").strip() == digest
-    assert is_env_ready_for_lock(env_dir, digest) is True
+    assert is_environment_ready_for_lock(env_dir, digest, _plan("samtools")) is True
 
 
 @pytest.mark.asyncio
@@ -441,9 +448,9 @@ async def test_dependency_installer_installs_all_named_environments_from_one_loc
     plan = workflow_to_environment_plan(workflow, registry)
     committed_root = tmp_path / "committed"
     bundle = committed_root / get_environment_plan_id(plan)
-    environment_manifest.generate_environment_manifest(bundle, plan)
+    generate_environment_manifest(bundle, plan)
     (bundle / "pixi.lock").write_text("version: 7\n", encoding="utf-8")
-    monkeypatch.setattr(environment_manifest, "_COMMITTED_LOCKS_ROOT", committed_root)
+    monkeypatch.setattr(lockfiles, "_COMMITTED_LOCKS_ROOT", committed_root)
 
     install_calls: list[tuple[bool, bool]] = []
 
@@ -462,8 +469,8 @@ async def test_dependency_installer_installs_all_named_environments_from_one_loc
             (Path(env_dir) / ".pixi" / "envs" / name / "bin").mkdir(parents=True)
         return True, "installed"
 
-    monkeypatch.setattr(environment_manifest, "run_pixi_lock", unexpected_lock)
-    monkeypatch.setattr(environment_manifest, "run_pixi_install", fake_install)
+    monkeypatch.setattr(pixi, "run_pixi_lock", unexpected_lock)
+    monkeypatch.setattr(pixi, "run_pixi_install", fake_install)
     installer = DependencyInstaller()
     job_id = await installer.install_workflow_env(workflow, registry, tmp_path / "workspace")
     job = installer.get_job(job_id)
@@ -492,8 +499,8 @@ def test_resolver_does_not_reuse_ready_environment_from_old_constraint(
             return ToolNode if node_type == "tool" else None
 
     monkeypatch.setitem(PACKAGE_MIN_VERSIONS, "samtools", ">=1.15")
-    old_env_dir = get_env_dir(get_env_id(["samtools"]), tmp_path)
-    generate_manifest(old_env_dir, ["samtools"])
+    old_env_dir = get_env_dir(_id("samtools"), tmp_path)
+    generate_environment_manifest(old_env_dir, _plan("samtools"))
     (old_env_dir / ".pixi" / "envs" / "default" / "bin").mkdir(parents=True)
     assert is_env_ready(old_env_dir) is True
 

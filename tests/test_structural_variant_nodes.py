@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
-from bionodulo.environments.manifest import workflow_to_environment_plan, workflow_to_packages
+from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -139,19 +139,19 @@ def test_sv_workflow_alias_environment_metadata_is_available() -> None:
     registry = NodeRegistry.create_isolated()
     registry.load_builtin_nodes()
 
-    assert workflow_to_packages({"nodes": [{"id": "manta", "type": "manta_call"}]}, registry) == ["manta"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "manta", "type": "manta_call"}]}, registry).all_packages) == ["manta"]
     manta_plan = workflow_to_environment_plan(
         {"nodes": [{"id": "manta", "type": "manta_call"}]},
         registry,
     )
     assert manta_plan.default_packages == ()
     assert manta_plan.named_environments == (("manta", ("manta",)),)
-    assert workflow_to_packages({"nodes": [{"id": "delly", "type": "delly_call"}]}, registry) == [
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "delly", "type": "delly_call"}]}, registry).all_packages) == [
         "bcftools",
         "delly",
         "htslib",
     ]
-    assert workflow_to_packages({"nodes": [{"id": "sniffles2", "type": "sniffles2_call"}]}, registry) == [
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "sniffles2", "type": "sniffles2_call"}]}, registry).all_packages) == [
         "sniffles"
     ]
 
@@ -509,7 +509,7 @@ def test_gridss_environment_metadata_is_available() -> None:
 
     assert EXECUTABLE_TO_CONDA_PACKAGE["gridss"] == "gridss"
     assert PACKAGE_MIN_VERSIONS["gridss"] == ">=2.13.2"
-    assert workflow_to_packages({"nodes": [{"id": "gridss", "type": "gridss"}]}, registry) == ["gridss"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "gridss", "type": "gridss"}]}, registry).all_packages) == ["gridss"]
 
 
 def test_melt_mobile_elements_is_registered_for_frontend_discovery() -> None:
@@ -630,7 +630,7 @@ def test_melt_mobile_elements_environment_metadata_uses_java_without_fake_melt_p
 
     assert EXECUTABLE_TO_CONDA_PACKAGE["java"] == "openjdk"
     assert PACKAGE_MIN_VERSIONS["openjdk"] == ">=17"
-    assert workflow_to_packages({"nodes": [{"id": "melt", "type": "melt_mobile_elements"}]}, registry) == ["openjdk"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "melt", "type": "melt_mobile_elements"}]}, registry).all_packages) == ["openjdk"]
 
 
 def test_survivor_merge_is_registered_for_frontend_discovery() -> None:

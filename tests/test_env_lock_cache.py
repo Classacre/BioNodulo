@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import pytest
 
-from bionodulo.environments import manifest as environment_manifest
-from bionodulo.environments.manifest import set_lock_cache
+from bionodulo.environments.lockfiles import materialize_committed_environment, set_lock_cache
+from bionodulo.environments.plan import (
+    WorkflowEnvironmentPlan,
+    _manifest_text_for_plan,
+    get_environment_plan_id,
+)
 from bionodulo.execution import env_lock_cache
 
 
@@ -108,17 +112,17 @@ def test_refuses_to_publish_an_empty_bundle(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_install_wires_the_manifest_fallback(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    """End to end: a published bundle satisfies materialize_committed_lock."""
-    packages = ["definitely-not-a-real-package-xyz"]
-    manifest_text = environment_manifest._manifest_text(packages)
-    env_id = environment_manifest.get_env_id(packages)
+    """End to end: a published bundle satisfies materialize_committed_environment."""
+    plan = WorkflowEnvironmentPlan(default_packages=("definitely-not-a-real-package-xyz",))
+    manifest_text = _manifest_text_for_plan(plan)
+    env_id = get_environment_plan_id(plan)
 
     s3 = FakeS3()
     _install(monkeypatch, s3)
     env_lock_cache.publish(env_id, "linux-64", manifest_text, b"version: 6\n")
     assert env_lock_cache.install() is True
 
-    digest = environment_manifest.materialize_committed_lock(tmp_path, packages)
+    digest = materialize_committed_environment(tmp_path, plan)
     assert digest is not None
     assert (tmp_path / "pixi.lock").read_bytes() == b"version: 6\n"
 
@@ -126,12 +130,12 @@ def test_install_wires_the_manifest_fallback(monkeypatch: pytest.MonkeyPatch, tm
 def test_a_cached_bundle_for_the_wrong_environment_is_rejected(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
-    packages = ["definitely-not-a-real-package-xyz"]
-    env_id = environment_manifest.get_env_id(packages)
+    plan = WorkflowEnvironmentPlan(default_packages=("definitely-not-a-real-package-xyz",))
+    env_id = get_environment_plan_id(plan)
     s3 = FakeS3()
     _install(monkeypatch, s3)
     env_lock_cache.publish(env_id, "linux-64", "[project]\nname = 'wrong'\n", b"lock")
     env_lock_cache.install()
 
     with pytest.raises(RuntimeError, match="stale"):
-        environment_manifest.materialize_committed_lock(tmp_path, packages)
+        materialize_committed_environment(tmp_path, plan)

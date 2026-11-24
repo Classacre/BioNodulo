@@ -65,11 +65,116 @@
   ],
   "nodes": [
     {
+      "id": "g0_gate",
+      "type": "group",
+      "position": [
+        -590,
+        -136
+      ],
+      "params": {},
+      "ui": {
+        "title": "0 · Accession Gate",
+        "color": "#f59e0b",
+        "width": 940,
+        "height": 478
+      }
+    },
+    {
+      "id": "g1_cfg",
+      "type": "group",
+      "position": [
+        -1150,
+        384
+      ],
+      "params": {},
+      "ui": {
+        "title": "1 · Campaign Config",
+        "color": "#f59e0b",
+        "width": 840,
+        "height": 3734
+      }
+    },
+    {
+      "id": "g2_e1",
+      "type": "group",
+      "position": [
+        -250,
+        644
+      ],
+      "params": {},
+      "ui": {
+        "title": "2 · E1 Campaign (+ learned-member rerun)",
+        "color": "#3b82f6",
+        "width": 280,
+        "height": 4768
+      }
+    },
+    {
+      "id": "g3_e2",
+      "type": "group",
+      "position": [
+        190,
+        1444
+      ],
+      "params": {},
+      "ui": {
+        "title": "3 · E2 Baselines",
+        "color": "#10b981",
+        "width": 320,
+        "height": 594
+      }
+    },
+    {
+      "id": "g4_e3",
+      "type": "group",
+      "position": [
+        90,
+        3844
+      ],
+      "params": {},
+      "ui": {
+        "title": "4 · E3 Learned Evaluator",
+        "color": "#10b981",
+        "width": 720,
+        "height": 778
+      }
+    },
+    {
+      "id": "g5_e4",
+      "type": "group",
+      "position": [
+        530,
+        4
+      ],
+      "params": {},
+      "ui": {
+        "title": "5 · E4 m6A Validation (GPU)",
+        "color": "#8b5cf6",
+        "width": 320,
+        "height": 836
+      }
+    },
+    {
+      "id": "g6_export",
+      "type": "group",
+      "position": [
+        870,
+        4144
+      ],
+      "params": {},
+      "ui": {
+        "title": "6 · Export",
+        "color": "#ef4444",
+        "width": 320,
+        "height": 784
+      }
+    },
+    {
       "id": "gate_manifest",
       "type": "input_file",
       "position": [
         -560,
-        40
+        -80
       ],
       "params": {
         "file": "templates/data/accession_manifest.tsv"
@@ -79,14 +184,15 @@
       },
       "ui": {
         "title": "Input File"
-      }
+      },
+      "parentId": "g0_gate"
     },
     {
       "id": "gate",
       "type": "accession_gate",
       "position": [
         -220,
-        40
+        -80
       ],
       "params": {
         "require_files_exist": true,
@@ -99,14 +205,15 @@
       },
       "ui": {
         "title": "Accession Gate"
-      }
+      },
+      "parentId": "g0_gate"
     },
     {
       "id": "gate_halt",
       "type": "note",
       "position": [
         60,
-        260
+        140
       ],
       "params": {
         "text": "HALTED: accession verification failed. The gate wrote per-row failures to its manifest_status.json (missing file, sha256 mismatch, or bad fetch_date). Nothing downstream of the branch runs; fix the staged data or the manifest, then rerun."
@@ -114,7 +221,8 @@
       "ui": {
         "title": "HALTED: accession verification failed",
         "color": "#ef4444"
-      }
+      },
+      "parentId": "g0_gate"
     },
     {
       "id": "cfg",
@@ -145,7 +253,8 @@
           "objective_ports",
           "ablation_weights"
         ]
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "e1",
@@ -165,7 +274,7 @@
               "type": "merge",
               "position": [
                 0,
-                0
+                -110
               ],
               "params": {
                 "num_inputs": 1,
@@ -319,7 +428,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                -120
+                -90
               ],
               "params": {
                 "operation": "set",
@@ -341,7 +450,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                60
+                120
               ],
               "params": {
                 "operation": "increment",
@@ -362,7 +471,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                240
+                330
               ],
               "params": {
                 "operation": "add",
@@ -458,7 +567,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -480,7 +589,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -530,7 +639,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -548,7 +657,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -788,7 +897,7 @@
               "type": "best_so_far",
               "position": [
                 1820,
-                80
+                310
               ],
               "params": {
                 "mode": "maximize",
@@ -808,7 +917,7 @@
               "type": "group_relative_optimizer",
               "position": [
                 1820,
-                370
+                550
               ],
               "params": {
                 "top_k": 8,
@@ -1362,7 +1471,8 @@
         "title": "Subgraph: E1 (design loop)",
         "color": "#6366f1",
         "shape": "card"
-      }
+      },
+      "parentId": "g2_e1"
     },
     {
       "id": "e1_aug",
@@ -1543,7 +1653,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                -20
+                10
               ],
               "params": {
                 "operation": "set",
@@ -1565,7 +1675,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                160
+                220
               ],
               "params": {
                 "operation": "increment",
@@ -1586,7 +1696,7 @@
               "type": "counter_accumulator",
               "position": [
                 1060,
-                340
+                430
               ],
               "params": {
                 "operation": "add",
@@ -1682,7 +1792,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -1704,7 +1814,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -1754,7 +1864,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -1772,7 +1882,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -2012,7 +2122,7 @@
               "type": "best_so_far",
               "position": [
                 1820,
-                180
+                410
               ],
               "params": {
                 "mode": "maximize",
@@ -2032,7 +2142,7 @@
               "type": "group_relative_optimizer",
               "position": [
                 1820,
-                470
+                650
               ],
               "params": {
                 "top_k": 8,
@@ -2565,7 +2675,8 @@
         "title": "Subgraph: E1 Augmented (learned member)",
         "color": "#6366f1",
         "shape": "card"
-      }
+      },
+      "parentId": "g2_e1"
     },
     {
       "id": "e2",
@@ -2585,7 +2696,7 @@
               "type": "merge",
               "position": [
                 0,
-                0
+                -130
               ],
               "params": {
                 "num_inputs": 1,
@@ -2797,7 +2908,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -2819,7 +2930,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -2869,7 +2980,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -2887,7 +2998,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -3127,7 +3238,7 @@
               "type": "counter_accumulator",
               "position": [
                 2180,
-                340
+                520
               ],
               "params": {
                 "operation": "set",
@@ -3149,7 +3260,7 @@
               "type": "best_so_far",
               "position": [
                 2180,
-                540
+                730
               ],
               "params": {
                 "mode": "maximize",
@@ -3380,7 +3491,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -3402,7 +3513,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -3452,7 +3563,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -3470,7 +3581,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -3710,7 +3821,7 @@
               "type": "counter_accumulator",
               "position": [
                 2180,
-                4440
+                4610
               ],
               "params": {
                 "operation": "set",
@@ -3732,7 +3843,7 @@
               "type": "best_so_far",
               "position": [
                 2180,
-                4640
+                4820
               ],
               "params": {
                 "mode": "maximize",
@@ -3965,7 +4076,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -3987,7 +4098,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -4037,7 +4148,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -4055,7 +4166,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -4295,7 +4406,7 @@
               "type": "counter_accumulator",
               "position": [
                 2180,
-                6140
+                6310
               ],
               "params": {
                 "operation": "set",
@@ -4317,7 +4428,7 @@
               "type": "best_so_far",
               "position": [
                 2180,
-                6340
+                6520
               ],
               "params": {
                 "mode": "maximize",
@@ -4377,7 +4488,7 @@
               "type": "string_format",
               "position": [
                 0,
-                7800
+                7880
               ],
               "params": {
                 "template": "{evaluator_weights}"
@@ -4576,7 +4687,7 @@
               "type": "counter_accumulator",
               "position": [
                 1780,
-                7160
+                7190
               ],
               "params": {
                 "operation": "set",
@@ -4598,7 +4709,7 @@
               "type": "counter_accumulator",
               "position": [
                 1780,
-                7340
+                7400
               ],
               "params": {
                 "operation": "increment",
@@ -4619,7 +4730,7 @@
               "type": "counter_accumulator",
               "position": [
                 1780,
-                7520
+                7610
               ],
               "params": {
                 "operation": "add",
@@ -4715,7 +4826,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -4737,7 +4848,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -4787,7 +4898,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -4805,7 +4916,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -5045,7 +5156,7 @@
               "type": "best_so_far",
               "position": [
                 2540,
-                7360
+                7590
               ],
               "params": {
                 "mode": "maximize",
@@ -5065,7 +5176,7 @@
               "type": "group_relative_optimizer",
               "position": [
                 2540,
-                7650
+                7830
               ],
               "params": {
                 "top_k": 8,
@@ -7194,13 +7305,14 @@
         "title": "Subgraph: E2 Baselines + Ablations + Stats",
         "color": "#6366f1",
         "shape": "card"
-      }
+      },
+      "parentId": "g3_e2"
     },
     {
       "id": "e3",
       "type": "subgraph",
       "position": [
-        220,
+        560,
         4200
       ],
       "params": {
@@ -7214,7 +7326,7 @@
               "type": "merge",
               "position": [
                 0,
-                0
+                -130
               ],
               "params": {
                 "num_inputs": 1,
@@ -7333,7 +7445,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        480
+                        560
                       ],
                       "params": {
                         "context_length": 10,
@@ -7355,7 +7467,7 @@
                       "type": "utr_feature_builder",
                       "position": [
                         40,
-                        700
+                        790
                       ],
                       "params": {
                         "poly_u_min": 6
@@ -7405,7 +7517,7 @@
                       "type": "join_tables",
                       "position": [
                         420,
-                        260
+                        340
                       ],
                       "params": {
                         "join_keys": "id",
@@ -7423,7 +7535,7 @@
                       "type": "simple_predictor_score",
                       "position": [
                         420,
-                        480
+                        570
                       ],
                       "params": {
                         "id_column": "id",
@@ -7904,7 +8016,7 @@
                       "type": "mirna_seed_scanner",
                       "position": [
                         40,
-                        260
+                        340
                       ],
                       "params": {
                         "context_length": 10,
@@ -8686,13 +8798,14 @@
         "title": "Subgraph: E3 Learned Evaluator",
         "color": "#6366f1",
         "shape": "card"
-      }
+      },
+      "parentId": "g4_e3"
     },
     {
       "id": "constructs_in",
       "type": "input_file",
       "position": [
-        -220,
+        120,
         3900
       ],
       "params": {
@@ -8703,13 +8816,14 @@
       },
       "ui": {
         "title": "Input File"
-      }
+      },
+      "parentId": "g4_e3"
     },
     {
       "id": "ov_in",
       "type": "input_file",
       "position": [
-        -220,
+        120,
         4120
       ],
       "params": {
@@ -8720,7 +8834,8 @@
       },
       "ui": {
         "title": "Input File"
-      }
+      },
+      "parentId": "g4_e3"
     },
     {
       "id": "e4",
@@ -8740,7 +8855,7 @@
               "type": "merge",
               "position": [
                 0,
-                0
+                -130
               ],
               "params": {
                 "num_inputs": 1,
@@ -9499,7 +9614,8 @@
         "title": "Subgraph: E4 m6A Validation (GPU)",
         "color": "#6366f1",
         "shape": "card"
-      }
+      },
+      "parentId": "g5_e4"
     },
     {
       "id": "x",
@@ -9518,7 +9634,8 @@
       },
       "ui": {
         "title": "Campaign Results Builder"
-      }
+      },
+      "parentId": "g6_export"
     },
     {
       "id": "note_overview",
@@ -9539,8 +9656,8 @@
       "id": "note_cfg",
       "type": "note",
       "position": [
-        -1620,
-        2000
+        -1120,
+        3250
       ],
       "params": {
         "text": "Config provenance.\n\nTargets (six, repo-relative FASTAs under data/): EGFP U55762.1, insulin NM_000207, IL12B NM_002187, firefly luciferase M15077.1, SARS-CoV-2 RBA fragment NC_045512.2 nt 22517-23185, WT1 NM_000378. Seeds: 13, 101, 2024, 4242, 9001 (paired across methods). iterations=30, batch=48, top_k=8: these numbers are set once on the loop nodes (single-set node params) and echoed by campaign_config_builder into campaign_config.json for the record/export.\n\nAccession manifest: templates/data/verified_inputs_manifest.tsv pins sha256 of every repo-staged input the workflow reads (targets, constructs, samples, GLORI, OpenVaccine, Kazusa codon table). The full provenance manifest with external URLs/s3 keys lives at templates/data/accession_manifest.tsv. The gate resolves relative 'file' entries against base_dir, then the manifest directory, then cwd - so staged workspaces pass with base_dir=<workspace root> and repo checkouts pass with cwd=repo root.\n\nKazusa equivalence: codon_metrics CAI uses the bundled human codon-usage table (data/hsapiens_codon_usage.tsv, Kazusa CTG-OSD Homo sapiens [9606]); campaign weights are unit weights by default - {cai:1, structure:1, gc:1, immune:1, mirna:1} - mapped onto scorer ports scores_1..scores_5 by campaign_config_builder.objective_ports; the learned member rides scores_6 in the augmented rerun."
@@ -9548,7 +9665,8 @@
       "ui": {
         "title": "Config Provenance",
         "color": "#f59e0b"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "note_bars",
@@ -9599,8 +9717,8 @@
       "id": "note_ld",
       "type": "note",
       "position": [
-        -560,
-        6050
+        220,
+        1710
       ],
       "params": {
         "text": "LinearDesign license: LinearDesign (Zhang et al. 2023, Nat Comput Sci) is Microsoft Research code released under the MS-RSL license (research, non-commercial); the lineardesign_optimize node clones the pinned upstream commit on Linux workers only. B3 is therefore Linux-only, per-target (6 runs), continue-on-fail, and excluded from paired stats (single deterministic design per target gives no seed replicates); its scores are reported descriptively in per_subgraph.tsv."
@@ -9608,14 +9726,15 @@
       "ui": {
         "title": "LinearDesign License",
         "color": "#f59e0b"
-      }
+      },
+      "parentId": "g3_e2"
     },
     {
       "id": "note_persist",
       "type": "note",
       "position": [
-        -560,
-        6370
+        120,
+        4330
       ],
       "params": {
         "text": "PERSIST label column: degradation_coef_in_cell (GSE173083 barnalab/persist; Ma et al., PERSIST mRNA stability panel). 203 of 233 constructs carry a non-null label; rows with an empty label or empty CDS.sequence are dropped before training (filter_rows). RNA.sequence/X5UTR.sequence are U-RNA; CDS.sequence is DNA - the evaluator maps U->T internally where needed."
@@ -9623,14 +9742,15 @@
       "ui": {
         "title": "PERSIST Label Column",
         "color": "#10b981"
-      }
+      },
+      "parentId": "g4_e3"
     },
     {
       "id": "note_pod5",
       "type": "note",
       "position": [
         560,
-        1400
+        190
       ],
       "params": {
         "text": "POD5 subsample justification: the full SG-Nex Hek293T directRNA rep5 run is 435 GiB (>20 GB download quoted in the provenance manifest as NOT_DOWNLOADED). The open-data bucket is accessed anonymously (s3_download anonymous=true -> aws s3 cp --no-sign-request). pod5_subset keeps a seed-13 deterministic 1,000,000-read subset (~2-3 GiB), which at >=20x coverage over expressed transcripts is sufficient for per-site m6A validation at min_coverage=20."
@@ -9638,14 +9758,15 @@
       "ui": {
         "title": "POD5 Subsample Justification",
         "color": "#8b5cf6"
-      }
+      },
+      "parentId": "g5_e4"
     },
     {
       "id": "note_gpu",
       "type": "note",
       "position": [
         560,
-        1720
+        530
       ],
       "params": {
         "text": "GPU justification: dorado_basecaller with the RNA004 130bps hac v5.1.0 simplex model plus the m6A_DRACH modified-base model requires a CUDA device (device=auto). GRCh38 alignment happens inside dorado (reference wired to the faidx'd primary assembly), so the modBAM is genome-aligned for modkit extract and GLORI coordinate joining. The whole E4 group is a parallel gate branch: E1-E3 never wait on the GPU."
@@ -9653,7 +9774,8 @@
       "ui": {
         "title": "GPU Justification",
         "color": "#8b5cf6"
-      }
+      },
+      "parentId": "g5_e4"
     },
     {
       "id": "note_export",
@@ -9668,7 +9790,8 @@
       "ui": {
         "title": "Export Notes",
         "color": "#ef4444"
-      }
+      },
+      "parentId": "g6_export"
     },
     {
       "id": "cfg_target_egfp",
@@ -9685,7 +9808,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_target_insulin",
@@ -9702,7 +9826,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_target_il12b",
@@ -9719,7 +9844,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_target_luc",
@@ -9736,7 +9862,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_target_rbd",
@@ -9753,7 +9880,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_target_wt1",
@@ -9770,7 +9898,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_targets_merge",
@@ -9790,7 +9919,8 @@
       },
       "ui": {
         "title": "Merge"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_seed_13",
@@ -9807,7 +9937,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_seed_101",
@@ -9824,7 +9955,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_seed_2024",
@@ -9841,7 +9973,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_seed_4242",
@@ -9858,7 +9991,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_seed_9001",
@@ -9875,7 +10009,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_seeds_merge",
@@ -9895,7 +10030,8 @@
       },
       "ui": {
         "title": "Merge"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_evaluator_weights",
@@ -9912,7 +10048,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_objective_ports",
@@ -9929,7 +10066,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_ablation_no_cai",
@@ -9946,7 +10084,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_ablation_no_structure",
@@ -9963,7 +10102,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_ablation_no_gc",
@@ -9980,7 +10120,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_ablation_no_immune",
@@ -9997,7 +10138,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_ablation_no_mirna",
@@ -10014,7 +10156,8 @@
       },
       "ui": {
         "title": "String"
-      }
+      },
+      "parentId": "g1_cfg"
     },
     {
       "id": "cfg_ablations_merge",
@@ -10034,7 +10177,8 @@
       },
       "ui": {
         "title": "Merge"
-      }
+      },
+      "parentId": "g1_cfg"
     }
   ],
   "edges": [
@@ -10468,92 +10612,7 @@
       }
     }
   ],
-  "groups": [
-    {
-      "id": "g0_gate",
-      "name": "0 · Accession Gate",
-      "position": [
-        -1660,
-        0
-      ],
-      "width": 1560,
-      "height": 620,
-      "color": "#f59e0b",
-      "collapsed": false
-    },
-    {
-      "id": "g1_cfg",
-      "name": "1 · Campaign Config",
-      "position": [
-        -1660,
-        660
-      ],
-      "width": 1560,
-      "height": 700,
-      "color": "#f59e0b",
-      "collapsed": false
-    },
-    {
-      "id": "g2_e1",
-      "name": "2 · E1 Campaign (+ learned-member rerun)",
-      "position": [
-        -1660,
-        1400
-      ],
-      "width": 1560,
-      "height": 5400,
-      "color": "#3b82f6",
-      "collapsed": false
-    },
-    {
-      "id": "g3_e2",
-      "name": "3 · E2 Baselines",
-      "position": [
-        160,
-        1400
-      ],
-      "width": 1600,
-      "height": 3000,
-      "color": "#10b981",
-      "collapsed": false
-    },
-    {
-      "id": "g4_e3",
-      "name": "4 · E3 Learned Evaluator",
-      "position": [
-        160,
-        4460
-      ],
-      "width": 1600,
-      "height": 1900,
-      "color": "#10b981",
-      "collapsed": false
-    },
-    {
-      "id": "g5_e4",
-      "name": "5 · E4 m6A Validation (GPU)",
-      "position": [
-        500,
-        0
-      ],
-      "width": 1600,
-      "height": 1300,
-      "color": "#8b5cf6",
-      "collapsed": false
-    },
-    {
-      "id": "g6_export",
-      "name": "6 · Export",
-      "position": [
-        840,
-        4120
-      ],
-      "width": 1400,
-      "height": 900,
-      "color": "#ef4444",
-      "collapsed": false
-    }
-  ],
+  "groups": [],
   "outputs": {
     "gate_status": "gate",
     "campaign_pairs": "cfg",

@@ -4,10 +4,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from bionodulo.environments.manifest import (
+from bionodulo.environments.plan import (
+    WorkflowEnvironmentPlan,
     generate_environment_manifest,
-    generate_manifest,
-    get_env_id,
     get_environment_plan_id,
     workflow_to_environment_plan,
 )
@@ -15,6 +14,8 @@ from scripts.audit_template_environment_locks import (
     audit_template_environment_locks,
     format_report,
 )
+
+SAMTOOLS = WorkflowEnvironmentPlan(default_packages=("samtools",))
 
 
 class StubNode:
@@ -72,7 +73,7 @@ def test_audit_reports_missing_bundle_with_stable_actionable_inventory(tmp_path:
     _write_template(templates / "a_template.json", "tool")
 
     report = audit_template_environment_locks(templates, locks, StubRegistry())
-    environment_id = get_env_id(["samtools"])
+    environment_id = get_environment_plan_id(SAMTOOLS)
 
     assert report.ok is False
     assert [record.template for record in report.records] == ["a_template.json", "z_template.json"]
@@ -99,9 +100,9 @@ def test_audit_accepts_an_exact_linux_64_bundle_without_running_pixi(tmp_path: P
     templates.mkdir()
     locks.mkdir()
     _write_template(templates / "tool.json", "tool")
-    environment_id = get_env_id(["samtools"])
+    environment_id = get_environment_plan_id(SAMTOOLS)
     bundle = locks / environment_id
-    generate_manifest(bundle, ["samtools"])
+    generate_environment_manifest(bundle, SAMTOOLS)
     _write_minimal_lock(bundle / "pixi.lock")
 
     report = audit_template_environment_locks(templates, locks, StubRegistry())
@@ -121,7 +122,7 @@ def test_audit_rejects_unknown_nodes_and_incomplete_or_stale_bundles(tmp_path: P
     locks.mkdir()
     _write_template(templates / "unknown.json", "unknown")
     _write_template(templates / "tool.json", "tool")
-    environment_id = get_env_id(["samtools"])
+    environment_id = get_environment_plan_id(SAMTOOLS)
     bundle = locks / environment_id
     bundle.mkdir()
     (bundle / "pixi.toml").write_text("stale\n", encoding="utf-8")
