@@ -1,0 +1,6 @@
+{
+  "node_id": "fastqc",
+  "node_name": "Quality report",
+  "node_type": "fastqc",
+  "run_id": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a"
+}

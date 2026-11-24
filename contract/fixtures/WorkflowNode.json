@@ -1,0 +1,14 @@
+{
+  "id": "fastqc",
+  "params": {
+    "threads": 2
+  },
+  "position": [
+    320,
+    80
+  ],
+  "type": "fastqc",
+  "ui": {
+    "title": "Quality report"
+  }
+}

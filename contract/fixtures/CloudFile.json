@@ -1,0 +1,9 @@
+{
+  "key": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz",
+  "name": "reads.fastq.gz",
+  "runId": null,
+  "size": 104857600,
+  "source": "upload",
+  "updatedAt": "2026-11-20T09:14:31.512Z",
+  "url": "https://storage.example.org/uploads/reads.fastq.gz?X-Amz-Signature=example"
+}

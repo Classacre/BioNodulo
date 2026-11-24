@@ -1,0 +1,52 @@
+"""Every event name the engine publishes is a member of the contract's RunEventType."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from bionodulo.contract.run_events import RunEventType, SocketMessageType
+from bionodulo.execution import events
+
+PACKAGE = Path(__file__).resolve().parents[2] / "bionodulo"
+# emit("name", ...), self.emit("name", ...), and the executor's durable-only
+# writes, _record_run_event(run_id, "name", ...).
+_LITERAL_EVENT = re.compile(
+    r"\b(?:emit\(\s*|_record_run_event\(\s*[A-Za-z_][\w.]*\s*,\s*)\"(?P<name>[^\"]+)\""
+)
+
+
+def _literal_event_names() -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        relative = path.relative_to(PACKAGE).as_posix()
+        if relative.startswith("contract/"):
+            continue
+        for match in _LITERAL_EVENT.finditer(path.read_text(encoding="utf-8")):
+            found.setdefault(match.group("name"), set()).add(relative)
+    return found
+
+
+def test_every_literal_event_name_is_in_the_contract() -> None:
+    found = _literal_event_names()
+    assert {"start", "node_start", "node_complete", "node_error", "log"} <= set(found), sorted(found)
+    unknown = {name: sorted(where) for name, where in found.items() if name not in set(RunEventType)}
+    assert not unknown, f"add these names to RunEventType in bionodulo/contract/run_events.py: {unknown}"
+
+
+def test_the_engine_constants_are_the_contract_names() -> None:
+    constants = {
+        name: value for name, value in vars(events).items()
+        if name.isupper() and isinstance(value, str) and name != "RESYNC"
+    }
+    contract = {member.name: member.value for member in (*RunEventType, *SocketMessageType)}
+    assert constants == contract
+    # RESYNC never leaves the process: /ws answers it with a snapshot.
+    assert events.RESYNC not in contract.values()
+
+
+def test_every_event_group_is_made_of_contract_names() -> None:
+    names = set(RunEventType)
+    for group in (events.RUN_TERMINAL_EVENTS, events.NODE_TERMINAL_EVENTS, events.DURABLE_EVENTS,
+                  events.DROPPABLE_EVENTS):
+        assert group <= names

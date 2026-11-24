@@ -9,77 +9,47 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping
 
+from bionodulo.contract.secret_keys import (
+    COUNT_NAME_ENDINGS,
+    ORDINARY_PLURALS,
+    PASS_COUNT_WORDS,
+    SECRET_KEY_ENDINGS,
+    SECRET_KEY_PLURAL_WORDS,
+    SECRET_KEY_WORDS,
+    TOKEN_COUNT_WORDS,
+    TOKEN_CREDENTIAL_WORDS,
+    TOKENS_COUNT_WORDS,
+)
+
 REDACTED = "***"
 CREDENTIAL_REFERENCE_PREFIX = "credential://"
 
-_SECRET_KEY_PARTS = frozenset({
-    "apikey",
-    "api_key",
-    "authorization",
-    "auth",
-    "bearer",
-    "client_secret",
-    "credential",
-    "credentials",
-    "key",
-    "passphrase",
-    "passphrases",
-    "passwd",
-    "password",
-    "passwords",
-    "secret",
-    "secrets",
-    "token",
-})
-
-# "keys" and "tokens" are everyday words in data files (a list of column
-# names, the words of a text, a model's token budget), so a plural counts only
-# behind a word that says what the key or token opens: api_keys, refreshTokens.
-_SECRET_QUALIFIERS = frozenset({
-    "access", "account", "api", "auth", "bearer", "client", "encryption", "id", "master", "private", "refresh",
-    "secret", "session", "signing",
-})
-_SECRET_QUALIFIED_PLURALS = frozenset({"keys", "tokens"})
-
-# "pass" is a password as the whole name or after a word that says whose
-# ("db_pass", "smtpPass"). After a word that counts or orders passes it is
-# not: two_pass (a mode that reads a file twice), n_pass, first_pass, tag_pass
-# (the name of a tag), qc_pass, filter_pass, high_pass, band_pass.
-_PASS_COUNT_WORDS = frozenset({
-    "n", "num", "number", "count", "total", "min", "max", "per", "each", "all", "any",
-    "first", "second", "third", "last", "next", "prev", "one", "two", "three", "single", "double", "dual", "multi",
-    "tag", "qc", "filter", "high", "low", "band", "notch", "by", "hard", "soft",
-})
-
-
-# Run-together spellings such as "accesstoken" or "openaiapikey" are matched by
-# their ending. Bare "key" and "auth" are left out on purpose: "monkey",
-# "turnkey" and "oauth" are not secrets.
-_SECRET_KEY_SUFFIXES = (
-    "apikey",
-    "credential",
-    "credentials",
-    "passphrase",
-    "passphrases",
-    "password",
-    "passwords",
-    "privatekey",
-    "secret",
-    "secrets",
-    "token",
-    # Plurals of the run-together spellings, long enough that no ordinary
-    # word ends in the same letters.
-    "apikeys",
-    "accesskeys",
-    "privatekeys",
-    "secretkeys",
-    "accesstokens",
-    "refreshtokens",
-    "authtokens",
+# The rule is published through the contract, which the editor's copy
+# (web/src/utils/redaction.ts) is tested against.
+_SECRET_KEY_WORDS = frozenset(SECRET_KEY_WORDS)
+_SECRET_WORDS = _SECRET_KEY_WORDS | frozenset(SECRET_KEY_PLURAL_WORDS)
+_COUNT_NAME_ENDINGS = frozenset(COUNT_NAME_ENDINGS)
+_ORDINARY_PLURALS = frozenset(ORDINARY_PLURALS)
+_PASS_COUNT_WORDS = frozenset(PASS_COUNT_WORDS)
+_TOKEN_COUNT_WORDS = frozenset(TOKEN_COUNT_WORDS)
+_TOKENS_COUNT_WORDS = _TOKEN_COUNT_WORDS | frozenset(TOKENS_COUNT_WORDS)
+_CREDENTIAL_KEY_WORDS = _SECRET_KEY_WORDS - {"token"}
+_TOKEN_CREDENTIAL_WORDS = (
+    _CREDENTIAL_KEY_WORDS | {word + "s" for word in _CREDENTIAL_KEY_WORDS} | frozenset(TOKEN_CREDENTIAL_WORDS)
+)
+_SECRET_ENDINGS = (*SECRET_KEY_ENDINGS, *(ending + "s" for ending in SECRET_KEY_ENDINGS))
+_TOKEN_WORDS = frozenset({"token", "tokens"})
+_NON_TOKEN_ENDINGS = tuple(ending for ending in _SECRET_ENDINGS if ending not in _TOKEN_WORDS)
+_RUN_TOGETHER_TOKEN_COUNTS = frozenset(
+    spelling
+    for token, counts in (("token", _TOKEN_COUNT_WORDS), ("tokens", _TOKENS_COUNT_WORDS))
+    for count in counts
+    for spelling in (count + token, token + count)
 )
 
 _ACRONYM_BOUNDARY = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])")
+_WORD_BREAK = re.compile(r"[^a-z0-9]+")
 
 # Entries of a {"name": "OPENAI_API_KEY", "value": "..."} list (container env,
 # CI variables) carry the secret under a neutral key.
@@ -88,9 +58,9 @@ _PAIR_VALUE_KEY = "value"
 
 
 def _name_words(name: Any) -> list[str]:
-    """The lower-case words of a name written in snake, kebab, dotted or camel case."""
+    """The lower-case words of a name written in snake, kebab, dotted, spaced or camel case."""
     text = _CAMEL_BOUNDARY.sub(r"\1_\2", _ACRONYM_BOUNDARY.sub(r"\1_\2", str(name).strip()))
-    return text.lower().replace("-", "_").replace(".", "_").split("_")
+    return [word for word in _WORD_BREAK.split(text.lower()) if word]
 
 
 def is_pass_name(name: Any, *, bare: bool = True) -> bool:
@@ -104,26 +74,62 @@ def is_pass_name(name: Any, *, bare: bool = True) -> bool:
 
 
 def _ends_in_pass(words: list[str], bare: bool) -> bool:
-    if words[-1] != "pass":
+    if not words or words[-1] != "pass":
         return False
     return bare if len(words) == 1 else words[-2] not in _PASS_COUNT_WORDS
 
 
 def is_secret_key(key: Any) -> bool:
-    """Return whether a mapping key is likely to contain a secret value."""
+    """Return whether a mapping key is likely to contain a secret value.
+
+    The rule is spelt out in :mod:`bionodulo.contract.secret_keys`. A count
+    (``max_tokens``, ``key_count``) is not a secret; an access, refresh or API
+    token is, and so are plural names (``api_keys``, ``credentials``) and a
+    password called ``pass``.
+    """
     words = _name_words(key)
-    if len(words) > 1 and words[-1] in ("count", "counts"):
-        # How many tokens or keys there are, not one of them.
+    if not words:
         return False
-    normalized = "_".join(words)
+    if len(words) > 1 and words[-1] in _COUNT_NAME_ENDINGS:
+        return False
+    if len(words) == 1 and words[0] in _ORDINARY_PLURALS:
+        return False
+    if _ends_in_pass(words, True):
+        return True
     compact = "".join(words)
-    if normalized in _SECRET_KEY_PARTS or compact in _SECRET_KEY_PARTS:
+    if _is_token_count(words, compact):
+        return False
+    if "_".join(words) in _SECRET_KEY_WORDS or compact in _SECRET_KEY_WORDS:
         return True
-    if compact.endswith(_SECRET_KEY_SUFFIXES) or _ends_in_pass(words, True):
+    if compact.endswith(_SECRET_ENDINGS) or any(word in _SECRET_WORDS for word in words):
         return True
-    if len(words) > 1 and words[-1] in _SECRET_QUALIFIED_PLURALS and words[-2] in _SECRET_QUALIFIERS:
-        return True
-    return any(part in words for part in _SECRET_KEY_PARTS)
+    # An owner word before "keys" or "tokens" inside the name: access_keys_file, refresh_tokens_used.
+    return any(
+        "".join(words[: index + 1]).endswith(_SECRET_ENDINGS)
+        for index, word in enumerate(words[:-1])
+        if index and word in _ORDINARY_PLURALS
+    )
+
+
+def _is_token_count(words: list[str], compact: str) -> bool:
+    """Whether the words name a count of tokens (``max_tokens``), not a token (``refresh_token_used``)."""
+    if len(words) == 1:
+        return compact in _RUN_TOGETHER_TOKEN_COUNTS
+    present = frozenset(words)
+    if present & _TOKEN_CREDENTIAL_WORDS or any(_ends_like_a_secret(word) for word in present):
+        return False
+    if compact.endswith(_NON_TOKEN_ENDINGS):
+        return False
+    if any(_ends_in_pass(words[: index + 1], True) for index, word in enumerate(words) if word == "pass"):
+        return False
+    if "token" in present:
+        return bool(present & _TOKEN_COUNT_WORDS)
+    return "tokens" in present and bool(present & _TOKENS_COUNT_WORDS)
+
+
+def _ends_like_a_secret(word: str) -> bool:
+    """Whether one word is a run-together secret (``privatekey``, ``accesstokens``), not ``token`` or ``maxtokens``."""
+    return word not in _TOKEN_WORDS and word not in _RUN_TOGETHER_TOKEN_COUNTS and word.endswith(_SECRET_ENDINGS)
 
 
 def _names_a_secret(mapping: dict[Any, Any]) -> bool:

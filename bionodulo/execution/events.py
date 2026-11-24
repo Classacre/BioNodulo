@@ -1,9 +1,10 @@
-"""Names of the events the engine publishes, and how each kind is treated.
+"""The events the engine publishes, and how each kind is treated.
 
-Every event the run queue, the executor, the dependency installer and the API
-send to WebSocket clients is named here once, with the value it has always
-had: the editor, the MCP desktop tools, the website and the cloud worker match
-these strings, so a value never changes without all of them.
+The names are declared once in the contract (``RunEventType`` and
+``SocketMessageType`` in :mod:`bionodulo.contract.run_events`), because the
+editor, the MCP desktop tools, the website and the cloud worker match the same
+strings; a value never changes without all of them. Engine code imports the
+constants below; this module adds the groupings the engine acts on.
 
 A client reads ``PROTOCOL_VERSION`` from the ``snapshot`` message and from
 ``GET /api/config`` (``apiVersion``). It rises only when a name or a payload
@@ -13,55 +14,57 @@ raise it.
 
 from __future__ import annotations
 
+from bionodulo.contract.run_events import RunEventType, SocketMessageType
+
 PROTOCOL_VERSION = 1
 
 # Sent by /ws itself.
-CONNECTED = "connected"
-SNAPSHOT = "snapshot"
-PING = "ping"
+CONNECTED = SocketMessageType.CONNECTED.value
+SNAPSHOT = SocketMessageType.SNAPSHOT.value
+PING = SocketMessageType.PING.value
 # Put on a subscriber's queue in place of events it was too slow to take; /ws
 # answers it with a fresh snapshot instead of forwarding it.
 RESYNC = "resync"
 
 # Run lifecycle from the queue. QUEUE_REQUEUED is only written to the durable
 # run-event log (a pending run put back after a restart).
-QUEUE_SUBMIT = "queue_submit"
-QUEUE_REQUEUED = "queue_requeued"
-QUEUE_START = "queue_start"
-QUEUE_FINISH = "queue_finish"
-QUEUE_ERROR = "queue_error"
-QUEUE_CANCEL = "queue_cancel"
-QUEUE_CLEAR = "queue_clear"
-QUEUE_REORDER = "queue_reorder"
-QUEUE_STATE = "queue_state"
-RUN_SUBMITTED = "execution.run_submitted"
+QUEUE_SUBMIT = RunEventType.QUEUE_SUBMIT.value
+QUEUE_REQUEUED = RunEventType.QUEUE_REQUEUED.value
+QUEUE_START = RunEventType.QUEUE_START.value
+QUEUE_FINISH = RunEventType.QUEUE_FINISH.value
+QUEUE_ERROR = RunEventType.QUEUE_ERROR.value
+QUEUE_CANCEL = RunEventType.QUEUE_CANCEL.value
+QUEUE_CLEAR = RunEventType.QUEUE_CLEAR.value
+QUEUE_REORDER = RunEventType.QUEUE_REORDER.value
+QUEUE_STATE = RunEventType.QUEUE_STATE.value
+RUN_SUBMITTED = RunEventType.RUN_SUBMITTED.value
 
 # Run lifecycle from the executor.
-RUN_START = "start"
-RUN_COMPLETE = "complete"
-RUN_CANCELLED = "cancelled"
-RUN_ERROR = "error"
+RUN_START = RunEventType.RUN_START.value
+RUN_COMPLETE = RunEventType.RUN_COMPLETE.value
+RUN_CANCELLED = RunEventType.RUN_CANCELLED.value
+RUN_ERROR = RunEventType.RUN_ERROR.value
 
 # One node of a run. NODE_FINISHED and NODE_SKIPPED_CANCELLED are only written
 # to the durable log; live clients see NODE_COMPLETE and NODE_SKIP for them.
-NODE_START = "node_start"
-NODE_COMPLETE = "node_complete"
-NODE_FINISHED = "node_finished"
-NODE_CACHE_HIT = "node_cache_hit"
-NODE_ERROR = "node_error"
-NODE_SKIP = "node_skip"
-NODE_SKIPPED_CANCELLED = "node_skipped_cancelled"
-NODE_BYPASS = "node_bypass"
-NODE_RESUME = "node_resume"
-NODE_RETRY = "node_retry"
-NODE_ESCALATE = "node_escalate"
-NODE_DOWNLOAD_PROGRESS = "node_download_progress"
+NODE_START = RunEventType.NODE_START.value
+NODE_COMPLETE = RunEventType.NODE_COMPLETE.value
+NODE_FINISHED = RunEventType.NODE_FINISHED.value
+NODE_CACHE_HIT = RunEventType.NODE_CACHE_HIT.value
+NODE_ERROR = RunEventType.NODE_ERROR.value
+NODE_SKIP = RunEventType.NODE_SKIP.value
+NODE_SKIPPED_CANCELLED = RunEventType.NODE_SKIPPED_CANCELLED.value
+NODE_BYPASS = RunEventType.NODE_BYPASS.value
+NODE_RESUME = RunEventType.NODE_RESUME.value
+NODE_RETRY = RunEventType.NODE_RETRY.value
+NODE_ESCALATE = RunEventType.NODE_ESCALATE.value
+NODE_DOWNLOAD_PROGRESS = RunEventType.NODE_DOWNLOAD_PROGRESS.value
 
 # Output while a run or an installation works.
-LOG = "log"
-PREVIEW = "preview"
-INSTALL_LOG = "install.log"
-INSTALL_PROGRESS = "install.progress"
+LOG = RunEventType.LOG.value
+PREVIEW = RunEventType.PREVIEW.value
+INSTALL_LOG = RunEventType.INSTALL_LOG.value
+INSTALL_PROGRESS = RunEventType.INSTALL_PROGRESS.value
 
 # The queue's events that end a run, the ones a client waits for. Every run
 # the queue started ends with QUEUE_FINISH (QUEUE_ERROR just before it when the

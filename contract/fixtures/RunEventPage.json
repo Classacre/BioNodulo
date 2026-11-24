@@ -1,0 +1,14 @@
+{
+  "events": [
+    {
+      "createdAt": "2026-11-20T09:15:02.418Z",
+      "payload": {
+        "error": "FastQC exited with status 2",
+        "node_id": "fastqc",
+        "run_id": "f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a"
+      },
+      "seq": 4,
+      "type": "node_error"
+    }
+  ]
+}

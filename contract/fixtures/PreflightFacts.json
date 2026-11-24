@@ -1,0 +1,9 @@
+{
+  "execution_node_ids": [
+    "reads",
+    "fastqc"
+  ],
+  "gpu_nodes": [],
+  "requires_gpu": false,
+  "reserved_node_types": []
+}

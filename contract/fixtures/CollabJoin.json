@@ -1,0 +1,34 @@
+{
+  "expiresAt": 1763631000,
+  "host": "collab.example.org",
+  "identity": {
+    "kind": "guest",
+    "name": "Guest 4821"
+  },
+  "member": false,
+  "renewalToken": "bns_eyJpbnZpdGUiOiJleGFtcGxlIn0.c2lnbmF0dXJl",
+  "role": "editor",
+  "room": "team:7f1e2d3c-4b5a-4968-8776-655443322110:workflow:0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+  "runToken": "bns_eyJpbnZpdGUiOiJleGFtcGxlIn0.c2lnbmF0dXJl",
+  "token": "1763631000.editor.c2lnbmF0dXJl",
+  "workflow": {
+    "definition": {
+      "app": "bionodulo",
+      "edges": [],
+      "nodes": [
+        {
+          "id": "fastqc",
+          "params": {},
+          "position": [
+            320,
+            80
+          ],
+          "type": "fastqc"
+        }
+      ],
+      "version": "2.0"
+    },
+    "id": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
+    "name": "Read quality"
+  }
+}

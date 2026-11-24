@@ -91,6 +91,7 @@ def test_secret_key_shapes_are_recognised(key: str) -> None:
     [
         "monkey", "keyboard", "turnkey", "author", "authorName", "tokens_per_second", "tokensPerSecond",
         "max_tokens", "maxTokens", "bionodulo.llm.maxTokens", "sort_keys", "oauth", "secretary",
+        "max_token", "token_count",
         "bionodulo.execution.maxWorkers", "name", "value",
     ],
 )
