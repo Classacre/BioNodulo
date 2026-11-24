@@ -262,9 +262,17 @@ test.describe('runs read after the fact', () => {
     const left = page.locator('.rail-panel-wrap.docked-left');
     await expect(left).toBeVisible();
     await atEachSize(page, '4-console-runs-and-left-panel', async () => {
-      await expectNoOverlap(left, runsPanel(page));
       await expectNoOverlap(left, consolePanel(page));
-      await expectNoOverlap(runsPanel(page), consolePanel(page));
+      if (page.viewportSize()!.width >= 1440) {
+        await expectNoOverlap(left, runsPanel(page));
+        await expectNoOverlap(runsPanel(page), consolePanel(page));
+      } else {
+        // Both beside each other would leave the canvas 240 px: Nodes, opened last, stays and Runs waits out of sight.
+        await expect(runsPanel(page)).toBeHidden();
+        const panel = (await left.boundingBox())!;
+        const canvas = (await page.locator('.main-canvas').boundingBox())!;
+        expect(canvas.x + canvas.width - (panel.x + panel.width)).toBeGreaterThanOrEqual(480);
+      }
     });
   });
 

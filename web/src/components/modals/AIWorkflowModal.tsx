@@ -16,7 +16,9 @@ import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { claimAssistantRun } from '../../features/runs/runSubmission';
-import { IDLE_ASSISTANT_REPLY, assistantReplyAtom } from '../../features/layout/dockLayout';
+import { IDLE_ASSISTANT_REPLY, MIN_CANVAS_WIDTH, assistantReplyAtom } from '../../features/layout/dockLayout';
+import { RAIL_WIDTH } from '../../features/layout/shellLayout';
+import { workflowDocuments } from '../../features/workflow/documents';
 import {
   AI_DRAWER_DEFAULT_WIDTH,
   clampDrawerWidth,
@@ -24,17 +26,34 @@ import {
   type SkillSummary,
 } from '../../utils/aiAssistant';
 
+/** An open workflow tab, as the assistant names it. */
+interface WorkflowTabRef {
+  id: string;
+  name: string;
+}
+
 interface AIWorkflowModalProps {
   presentationHidden?: boolean;
   /** Receives the docked drawer's element while it is mounted (not the popped-out window). */
   drawerRef?: (element: HTMLElement | null) => void;
+  /** The widest the docked drawer may be: what the editor's layout leaves it beside the canvas. */
+  maxDrawerWidth?: number;
   workflow: Workflow;
+  /** The open tabs: a proposal made for another workflow names it and offers to bring its tab on screen. */
+  workflowTabs?: readonly WorkflowTabRef[];
+  onShowWorkflow?: (id: string) => void;
   onClose: () => void;
   onApplyWorkflow: (wf: Workflow) => void;
 }
 
 interface ChatStep extends Omit<AIChatStep, 'workflow'> {
   workflow?: Workflow;
+  /**
+   * The workflow on screen when the message was sent, the one a proposal is
+   * made for and may be applied to. Saved with the step; steps saved before
+   * it was recorded belong to whichever workflow they are shown on.
+   */
+  proposedFor?: WorkflowTabRef;
 }
 
 interface ChatTurn {
@@ -200,6 +219,25 @@ function loadDrawerWidth(): number {
   return AI_DRAWER_DEFAULT_WIDTH;
 }
 
+/** What a window this wide leaves the drawer beside the rail and the canvas's minimum width. */
+function windowRoom(windowWidth: number): number {
+  return windowWidth - RAIL_WIDTH - MIN_CANVAS_WIDTH;
+}
+
+/**
+ * The workflow a proposal was made for, when that is not the one on screen,
+ * with the name its tab has now and whether a tab holds it. A tab whose draft
+ * got its cloud row since keeps the proposal under its new id.
+ */
+function proposalElsewhere(step: ChatStep, shownId: string | undefined, tabs: readonly WorkflowTabRef[] | undefined): (WorkflowTabRef & { open: boolean }) | null {
+  const madeFor = step.proposedFor;
+  if (!madeFor) return null;
+  const id = workflowDocuments.currentId(madeFor.id);
+  if (id === shownId) return null;
+  const tab = tabs?.find(candidate => candidate.id === id);
+  return { id, name: tab?.name || madeFor.name, open: Boolean(tab) };
+}
+
 function makeId() {
   return `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -312,7 +350,9 @@ export default function AIWorkflowModal(props: AIWorkflowModalProps) {
   return <AIWorkflowSession key={storageKey || scope} {...props} storageKey={storageKey} mcpRuntime={mcpRuntime} />;
 }
 
-function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcpRuntime, presentationHidden = false, drawerRef }: AIWorkflowModalProps & {
+function AIWorkflowSession({
+  workflow, workflowTabs, onShowWorkflow, onClose, onApplyWorkflow, storageKey, mcpRuntime, presentationHidden = false, drawerRef, maxDrawerWidth,
+}: AIWorkflowModalProps & {
   storageKey: string | null;
   mcpRuntime: ReturnType<typeof getMcpRuntime>;
 }) {
@@ -333,14 +373,19 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   // Pop-out mode: same chat state, larger centered window with a session
   // sidebar. `false` is the classic right-hand drawer.
   const [isPoppedOut, setIsPoppedOut] = useState(false);
-  // Resizable drawer width (drawer mode only; persisted).
-  const [drawerWidth, setDrawerWidth] = useState(() =>
-    clampDrawerWidth(loadDrawerWidth(), typeof window === 'undefined' ? 1024 : window.innerWidth)
-  );
+  // Resizable drawer width (drawer mode only; persisted). What shows is that
+  // width as far as the editor's layout has room for it beside the canvas.
+  const [drawerWidth, setDrawerWidth] = useState(() => {
+    const windowWidth = typeof window === 'undefined' ? 1024 : window.innerWidth;
+    return clampDrawerWidth(loadDrawerWidth(), windowWidth, windowRoom(windowWidth));
+  });
   const [isResizing, setIsResizing] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window === 'undefined' ? 1024 : window.innerWidth
   );
+  const shownWidth = clampDrawerWidth(drawerWidth, viewportWidth, maxDrawerWidth);
+  const maxDrawerWidthRef = useRef(maxDrawerWidth);
+  useLayoutEffect(() => { maxDrawerWidthRef.current = maxDrawerWidth; }, [maxDrawerWidth]);
   // Slash-command skill autocomplete. skillQuery === null means the dropdown
   // is closed; otherwise it is the text after the leading '/'.
   const [availableSkills, setAvailableSkills] = useState<SkillSummary[]>(skillsCache || []);
@@ -444,10 +489,12 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   }, [drawerWidth]);
 
   // Track the viewport so the inline drawer width can be suppressed when the
-  // CSS media query takes over (mobile full-width drawer).
+  // CSS media query takes over (mobile full-width drawer). A narrower window
+  // also narrows the stored width to what it leaves beside the canvas.
   useEffect(() => {
     function handleResize() {
       setViewportWidth(window.innerWidth);
+      setDrawerWidth(width => clampDrawerWidth(width, window.innerWidth, windowRoom(window.innerWidth)));
     }
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
@@ -694,6 +741,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
           workflow: event.workflow
             ? sanitizeWorkflow(event.workflow, workflow, t('common.untitled'))
             : undefined,
+          ...(event.workflow && workflow.id ? { proposedFor: { id: workflow.id, name: workflow.name || t('common.untitled') } } : {}),
         };
         updateTurn(turn => ({
           ...turn,
@@ -792,9 +840,11 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   }, []);
 
   const handleApply = useCallback(
-    (proposed: Workflow) => {
-      if (!mountedRef.current || sending || inFlightRef.current) return;
-      onApplyWorkflow(proposed);
+    (step: ChatStep) => {
+      if (!mountedRef.current || sending || inFlightRef.current || !step.workflow) return;
+      // Asked again at the press: a proposal only ever goes into the workflow it was made for.
+      if (proposalElsewhere(step, workflow.id, undefined)) return;
+      onApplyWorkflow(step.workflow);
       setSessions(prev =>
         prev.map(s =>
           s.id === activeSessionId
@@ -809,7 +859,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
         )
       );
     },
-    [onApplyWorkflow, activeSessionId, sending, t]
+    [onApplyWorkflow, activeSessionId, sending, t, workflow.id]
   );
 
   // --- Slash-command skill autocomplete -----------------------------------
@@ -869,14 +919,15 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
 
   const startResize = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
-    resizeDragRef.current = { startX: e.clientX, startWidth: drawerWidth };
+    resizeDragRef.current = { startX: e.clientX, startWidth: shownWidth };
     setIsResizing(true);
     document.body.style.userSelect = 'none';
     const handleMove = (ev: MouseEvent) => {
       const drag = resizeDragRef.current;
       if (!drag) return;
-      // The handle sits on the LEFT edge: dragging left grows the drawer.
-      setDrawerWidth(clampDrawerWidth(drag.startWidth + (drag.startX - ev.clientX), window.innerWidth));
+      // The handle sits on the LEFT edge: dragging left grows the drawer, up
+      // to where the canvas would get less than its minimum.
+      setDrawerWidth(clampDrawerWidth(drag.startWidth + (drag.startX - ev.clientX), window.innerWidth, maxDrawerWidthRef.current));
     };
     const handleUp = () => {
       resizeDragRef.current = null;
@@ -887,7 +938,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     };
     window.addEventListener('mousemove', handleMove);
     window.addEventListener('mouseup', handleUp);
-  }, [drawerWidth]);
+  }, [shownWidth]);
 
   // --- Shared JSX (drawer + pop-out render the same chat, same state) ------
 
@@ -1064,6 +1115,8 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
                         step={step}
                         onApply={handleApply}
                         applyDisabled={sending}
+                        elsewhere={step.type === 'propose_changes' ? proposalElsewhere(step, workflow.id, workflowTabs) : null}
+                        onShowWorkflow={onShowWorkflow}
                         statusOutcome={step.type === 'status' && step.status === 'running'
                           ? (() => {
                               const later = turn.steps?.slice(si + 1) || [];
@@ -1248,7 +1301,7 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
     <div
       ref={drawerRef}
       className={`ai-drawer ${isResizing ? 'ai-drawer-resizing' : ''}`}
-      style={viewportWidth > DRAWER_FULL_WIDTH_BREAKPOINT ? { width: drawerWidth } : undefined}
+      style={viewportWidth > DRAWER_FULL_WIDTH_BREAKPOINT ? { width: shownWidth } : undefined}
       onClick={e => e.stopPropagation()}
       onKeyDown={keepOnEscape}
     >
@@ -1276,7 +1329,16 @@ function AIWorkflowSession({ workflow, onClose, onApplyWorkflow, storageKey, mcp
   );
 }
 
-function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome }: { step: ChatStep; onApply: (wf: Workflow) => void; toolOutcome?: string; applyDisabled?: boolean; statusOutcome?: 'received' | 'error' | 'ended' }) {
+function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome, elsewhere = null, onShowWorkflow }: {
+  step: ChatStep;
+  onApply: (step: ChatStep) => void;
+  toolOutcome?: string;
+  applyDisabled?: boolean;
+  statusOutcome?: 'received' | 'error' | 'ended';
+  /** A proposal made for another workflow than the one on screen: that one, and whether a tab holds it. */
+  elsewhere?: (WorkflowTabRef & { open: boolean }) | null;
+  onShowWorkflow?: (id: string) => void;
+}) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
 
@@ -1345,11 +1407,24 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
             <strong>{t('aiWorkflow.steps.proposedChanges')}</strong>
           </div>
           <p className="ai-step-propose-desc">{step.description || t('aiWorkflow.steps.proposalFallbackDescription')}</p>
+          {step.workflow && elsewhere && (
+            <p className="ai-step-propose-elsewhere" role="note">
+              <Icon name="info" size={12} />
+              <span>{t(elsewhere.open ? 'aiWorkflow.steps.madeForOtherWorkflow' : 'aiWorkflow.steps.madeForClosedWorkflow', { name: elsewhere.name })}</span>
+            </p>
+          )}
           {step.workflow && (
             <div className="ai-step-propose-actions">
-              <button className="btn btn-primary btn-sm" disabled={applyDisabled} onClick={() => onApply(step.workflow!)}>
-                {t('aiWorkflow.steps.applyChanges')}
-              </button>
+              {!elsewhere && (
+                <button className="btn btn-primary btn-sm" disabled={applyDisabled} onClick={() => onApply(step)}>
+                  {t('aiWorkflow.steps.applyChanges')}
+                </button>
+              )}
+              {elsewhere?.open && onShowWorkflow && (
+                <button className="btn btn-primary btn-sm ai-step-propose-go" onClick={() => onShowWorkflow(elsewhere.id)}>
+                  {t('aiWorkflow.steps.goToWorkflow', { name: elsewhere.name })}
+                </button>
+              )}
               <button
                 className="btn btn-sm"
                 onClick={async () => {

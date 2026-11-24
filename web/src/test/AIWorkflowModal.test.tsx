@@ -433,7 +433,63 @@ describe('AIWorkflowModal i18n', () => {
     const view = render(<Provider store={store}><AIWorkflowModal workflow={workflow({ id: 'own-a' })} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     view.rerender(<Provider store={store}><AIWorkflowModal workflow={workflow({ id: 'own-b' })} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     expect(screen.getByText('MEMBER_CONVERSATION')).toBeInTheDocument();
+    // Saved before proposals named their workflow: it is applied to the workflow it is shown on.
     expect(screen.getByRole('button', { name: 'Apply Changes' })).toBeInTheDocument();
+  });
+
+  it('offers a saved proposal only on the workflow it was made for, and the way there from another tab', async () => {
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const store = createStore(); store.set(cloudConfigAtom, cloudConfig('team-a'));
+    const sessions = privateSessions('MEMBER_CONVERSATION');
+    Object.assign(sessions[0].turns[1].steps![0], { proposedFor: { id: 'own-a', name: 'Workflow A' } });
+    localStorage.setItem('bionodulo-ai-sessions.cloud.user-a.team-a', JSON.stringify(sessions));
+    const apply = vi.fn();
+    const show = vi.fn();
+    const tabs = [{ id: 'own-a', name: 'Workflow A (renamed)' }, { id: 'own-b', name: 'Workflow B' }];
+    const modal = (id: string) => (
+      <Provider store={store}>
+        <AIWorkflowModal workflow={workflow({ id })} workflowTabs={tabs} onShowWorkflow={show} onClose={() => undefined} onApplyWorkflow={apply} />
+      </Provider>
+    );
+    const view = render(modal('own-b'));
+    expect(screen.queryByRole('button', { name: 'Apply Changes' })).not.toBeInTheDocument();
+    // Named as its tab is named now.
+    expect(screen.getByRole('note')).toHaveTextContent('Made for "Workflow A (renamed)". Apply it in that workflow’s tab.');
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Workflow A (renamed)' }));
+    expect(show).toHaveBeenCalledWith('own-a');
+    expect(apply).not.toHaveBeenCalled();
+
+    view.rerender(modal('own-a'));
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Changes' }));
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: 'MEMBER_CONVERSATION proposal' }));
+    // The step keeps its workflow when the chat is saved again.
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    const saved = JSON.parse(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-a')!);
+    expect(saved[0].turns[1].steps[0].proposedFor).toEqual({ id: 'own-a', name: 'Workflow A' });
+  });
+
+  it('records the workflow a proposal is made for and offers Apply on that workflow only', async () => {
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    vi.mocked(apiPost).mockResolvedValueOnce({
+      steps: [{ type: 'propose_changes', content: '', workflow: { nodes: [{ id: 'trim', type: 'fastp', x: 0, y: 0 }], edges: [] } }],
+    });
+    const apply = vi.fn();
+    const modal = (wf: Workflow) => <AIWorkflowModal workflow={wf} onClose={() => undefined} onApplyWorkflow={apply} />;
+    const view = render(modal(workflow({ id: 'own-a', name: 'Workflow A' })));
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows... (Paste images directly)'), { target: { value: 'Add trimming' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByRole('button', { name: 'Apply Changes' });
+
+    view.rerender(modal(workflow({ id: 'own-b', name: 'Workflow B' })));
+    expect(screen.queryByRole('button', { name: 'Apply Changes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent('Made for "Workflow A", which is not open. Open it to apply this proposal.');
+
+    view.rerender(modal(workflow({ id: 'own-a', name: 'Workflow A' })));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Changes' }));
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: 'own-a', nodes: [expect.objectContaining({ id: 'trim' })] }));
   });
 
   it('renders shell and session chrome from the active locale', async () => {

@@ -62,4 +62,11 @@ describe('clampDrawerWidth', () => {
   it('lets the minimum win on extremely narrow viewports', () => {
     expect(clampDrawerWidth(500, 300)).toBe(AI_DRAWER_MIN_WIDTH);
   });
+
+  it('keeps to the room the layout leaves beside the canvas, the minimum still winning', () => {
+    expect(clampDrawerWidth(1536, 1920, 1376)).toBe(1376);
+    expect(clampDrawerWidth(1536, 1200, 656.5)).toBe(656);
+    expect(clampDrawerWidth(500, 1920, 1376)).toBe(500);
+    expect(clampDrawerWidth(500, 1200, 200)).toBe(AI_DRAWER_MIN_WIDTH);
+  });
 });

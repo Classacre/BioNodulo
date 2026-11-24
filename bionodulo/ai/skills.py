@@ -281,12 +281,45 @@ def _install_skill_folder(source: Path, dest: Path) -> None:
             shutil.rmtree(staging, ignore_errors=True)
 
 
+def _not_just_the_skill(dest: Path, name: str) -> str | None:
+    """Why overwrite may not replace ``dest``, or None when it holds exactly the skill ``name``.
+
+    A skills folder may hold a library of skills in subfolders (the bundled
+    feynman/ library does), or another skill under this folder name; replacing
+    the folder would delete them.
+    """
+    shown = f"skills/{dest.name}"
+    keep = "it was left as it is. Remove it first or choose another name."
+    if dest.is_symlink() or not dest.is_dir():
+        return f"'{shown}' is not a skill folder; {keep}"
+    # Any letter case: discovery on a case-insensitive file system finds skill.md too.
+    found: list[Path] = []
+    for folder, subfolders, files in os.walk(dest):
+        subfolders.sort()
+        found += [Path(folder) / file for file in sorted(files) if file.lower() == "skill.md"]
+        if len(found) > 10:
+            break
+    if not found:
+        return f"'{shown}' holds no skill; {keep}"
+    if len(found) == 1 and found[0].parent == dest:
+        try:
+            parsed = parse_skill_md(found[0].read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            parsed = None
+        held = parsed[0].get("name", "").strip() if parsed else ""
+        return None if held == name else f"'{shown}' holds the skill '{held}', not '{name}'; {keep}"
+    places = [path.parent.relative_to(dest).as_posix() for path in found[:10]]
+    listed = ", ".join(dest.name if place == "." else f"{dest.name}/{place}" for place in places)
+    return f"'{shown}' holds other skills ({listed}); {keep}"
+
+
 def _import_skills(ctx: ToolContext, path: str, overwrite: bool | None = False, **kwargs: Any) -> dict[str, Any]:
     """Copy skill pack(s) from ``path`` into the workspace skills directory.
 
     The source must lie inside the workspace. Each skill's name is one folder
     inside the skills directory, and an existing skill of the same name (that
-    folder alone) is replaced only when ``overwrite`` is passed.
+    folder alone) is replaced only when ``overwrite`` is passed and the folder
+    holds exactly that skill.
     """
     workspace = _workspace_root(ctx).resolve()
     source = Path(path).expanduser()
@@ -349,6 +382,10 @@ def _import_skills(ctx: ToolContext, path: str, overwrite: bool | None = False, 
         if os.path.lexists(dest) and not overwrite:
             errors.append({"path": str(candidate),
                            "error": f"Skill '{name}' already exists; pass overwrite to replace it"})
+            continue
+        in_the_way = _not_just_the_skill(dest, name) if os.path.lexists(dest) else None
+        if in_the_way:
+            errors.append({"path": str(candidate), "error": in_the_way})
             continue
         try:
             skills_root.mkdir(parents=True, exist_ok=True)
@@ -532,7 +569,7 @@ SKILL_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "import_skills",
-        "Import skill pack(s) from inside the workspace into the workspace skills directory. Accepts a directory containing SKILL.md, a tree of skill directories, or a path to a single SKILL.md. Every skill must define name+description; imported names are returned and discovery is refreshed. An existing skill is replaced only with overwrite=true.",
+        "Import skill pack(s) from inside the workspace into the workspace skills directory. Accepts a directory containing SKILL.md, a tree of skill directories, or a path to a single SKILL.md. Every skill must define name+description; imported names are returned and discovery is refreshed. An existing skill is replaced only with overwrite=true, and only when its folder holds exactly that skill; a folder holding other skills is never replaced.",
         [
             ToolParameter("path", "string", "Source directory or SKILL.md path inside the workspace"),
             ToolParameter("overwrite", "boolean", "Replace a workspace skill of the same name", required=False, default=False),

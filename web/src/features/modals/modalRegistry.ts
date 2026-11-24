@@ -55,10 +55,6 @@ export function closeModal(id: ModalId): void {
   if (store.get(activeModalAtom)?.id === id) store.set(activeModalAtom, null);
 }
 
-export function isModalOpen(id: ModalId): boolean {
-  return store.get(activeModalAtom)?.id === id;
-}
-
 export function useActiveModal(): OpenModal | null {
   return useAtomValue(activeModalAtom, { store });
 }
