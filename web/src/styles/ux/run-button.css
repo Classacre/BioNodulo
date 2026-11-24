@@ -8,6 +8,19 @@
   /* Wide enough for both Run and Stop, so the controls beside it do not jump. */
   min-width: 70px;
 }
+/* The label is as wide as the longer of Run and Stop in this language: the
+   other word is drawn invisibly after it, so the button keeps its width. */
+.run-split-label {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+.run-split-label::after {
+  content: attr(data-sizer);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
 
 /* Only colours ease: the outline Stop gains must not animate the layout of the
    split button and move the controls beside it. */
@@ -119,6 +132,16 @@
 .runs-button[aria-pressed="true"] {
   background: var(--surface-2);
   border-color: var(--accent);
+}
+.runs-button.is-waiting {
+  outline: 1px dashed var(--border-2);
+  outline-offset: -3px;
+}
+.runs-button-badge[data-idle] {
+  visibility: hidden;
+}
+.runs-button-badge::after {
+  content: attr(data-count);
 }
 .runs-button-badge {
   min-width: 16px;

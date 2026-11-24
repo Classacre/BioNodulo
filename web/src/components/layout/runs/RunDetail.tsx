@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import { CommandButton } from '../../../commands/CommandButton';
 import Icon from '../../ui/Icon';
 import { derivePreviews } from '../console/ConsolePreviewGrid';
+import MiddlePath from './MiddlePath';
 import {
   copyText, runDetailNodes, runNodeStateLabel, useRunDetail, type RunDetailNode, type RunNodeState,
 } from '../../../features/runs/runDetail';
@@ -223,7 +224,7 @@ export default function RunDetail({ run, id, names, objectInfo, outputFolder, t,
       {runDir && (
         <div className="run-detail-folder">
           <span className="run-detail-folder-label">{t('runDetail.outputFolder')}</span>
-          <span className="run-detail-folder-path" title={runDir}>{runDir}</span>
+          <MiddlePath className="run-detail-folder-path" path={runDir} />
           <button type="button" className="btn btn-sm" onClick={() => { void copyText(runDir); }}>
             <Icon name="copy" size={12} /> {t('common.copy')}
           </button>

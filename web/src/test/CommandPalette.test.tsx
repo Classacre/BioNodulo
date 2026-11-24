@@ -84,7 +84,7 @@ describe('CommandPalette', () => {
     search('Apariencia');
     const localized = optionNames();
     expect(localized.length).toBeGreaterThan(0);
-    expect(localized.every(name => name.startsWith('Usar paleta '))).toBe(true);
+    expect(localized.every(name => name.startsWith('Usar tema '))).toBe(true);
 
     search('Appearance');
     expect(optionNames()).toEqual(localized);
@@ -207,7 +207,7 @@ describe('CommandPalette', () => {
 
     const names = optionNames();
     expect(names.length).toBeGreaterThanOrEqual(listPalettes().length);
-    expect(names.filter(name => /^Use .+ palette$/.test(name))).toHaveLength(listPalettes().length);
+    expect(names.filter(name => /^Use .+ theme$/.test(name))).toHaveLength(listPalettes().length);
   });
 
   it('finds a panel by the name it had before', async () => {
@@ -300,11 +300,11 @@ describe('CommandPalette', () => {
       try {
         open({ services: { nodeCatalog: () => nodes } });
 
-        search('agregar fastqc');
-        expect(optionNames()[0]).toBe('Agregar FastQC');
+        search('añadir fastqc');
+        expect(optionNames()[0]).toBe('Añadir FastQC');
 
-        search('Agregar Sleep');
-        expect(optionNames()[0]).toBe('Agregar Sleep');
+        search('Añadir Sleep');
+        expect(optionNames()[0]).toBe('Añadir Sleep');
       } finally {
         await setLanguage('en');
       }

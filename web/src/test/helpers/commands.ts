@@ -46,6 +46,8 @@ export function stubCommandServices(overrides: Partial<CommandServices> = {}): M
     toggleFocusMode: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),
+    canUndo: vi.fn(() => true),
+    canRedo: vi.fn(() => true),
     toggleSetting: vi.fn(),
     addNode: vi.fn(),
     nodeCatalog: vi.fn(() => ({})),

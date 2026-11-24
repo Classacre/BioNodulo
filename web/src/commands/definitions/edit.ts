@@ -9,6 +9,7 @@ export const EDIT_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.edit.bulkParams',
     descriptionKey: 'commandPalette.commands.edit.bulkParamsDescription',
     group: COMMAND_GROUPS.Edit,
+    enabled: ctx => ctx.hasSelection,
     run: ctx => {
       const selected = ctx.canvas?.getSelectedNodeIds() ?? [];
       if (selected.length < 2) {
@@ -24,6 +25,7 @@ export const EDIT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Edit,
     defaultBinding: 'Mod+Z',
     scope: 'canvas',
+    enabled: ctx => ctx.services.canUndo(),
     run: ctx => ctx.services.undo(),
   },
   {
@@ -32,6 +34,7 @@ export const EDIT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Edit,
     defaultBinding: 'Mod+Y',
     scope: 'canvas',
+    enabled: ctx => ctx.services.canRedo(),
     run: ctx => ctx.services.redo(),
   },
   {
@@ -43,6 +46,7 @@ export const EDIT_COMMANDS: Command[] = [
     defaultBinding: 'Mod+Shift+Z',
     scope: 'canvas',
     palette: false,
+    enabled: ctx => ctx.services.canRedo(),
     run: ctx => ctx.services.redo(),
   },
   {

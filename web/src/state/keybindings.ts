@@ -1,4 +1,5 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import i18n from '../i18n';
 import { listCommands, subscribeCommands, type Command, type CommandScope } from '../commands/registry';
 
 export type KeybindingScope = CommandScope;
@@ -153,14 +154,23 @@ export function normalizeKeybinding(binding: string | null | undefined): string 
 
 const APPLE_MODIFIER_SYMBOLS: [string, string][] = [['Ctrl', '⌃'], ['Alt', '⌥'], ['Shift', '⇧'], ['Meta', '⌘']];
 
+// The key names a keycap spells out; the stored binding keeps the English name.
+const KEYCAP_WORDS = new Set(['Delete', 'Backspace', 'Enter', 'Space', 'Escape']);
+
+function keycapWord(part: string): string {
+  return KEYCAP_WORDS.has(part) ? i18n.t(`keyNames.${part}`) : part;
+}
+
 /** A binding as key caps for display: `Ctrl`, `Shift`, `Z` or, on Apple platforms, `⇧`, `⌘`, `Z`. */
 export function keybindingParts(binding: string): string[] {
   const parts = binding.split('+').filter(Boolean);
-  if (!isApplePlatform() || parts.length === 0) return parts;
+  if (!isApplePlatform() || parts.length === 0) {
+    return parts.map(keycapWord);
+  }
   const modifiers = parts.slice(0, -1);
   return [
     ...APPLE_MODIFIER_SYMBOLS.filter(([name]) => modifiers.includes(name)).map(([, symbol]) => symbol),
-    parts[parts.length - 1],
+    keycapWord(parts[parts.length - 1]),
   ];
 }
 

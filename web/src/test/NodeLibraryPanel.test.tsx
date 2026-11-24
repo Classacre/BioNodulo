@@ -83,8 +83,8 @@ describe('NodeLibraryPanel i18n', () => {
     expect(screen.getByText('2 nodos disponibles')).toBeInTheDocument();
     expect(screen.getAllByText('Control de calidad').length).toBeGreaterThan(0);
     expect(screen.queryByText('Quality Control')).not.toBeInTheDocument();
-    expect(screen.getByTitle('Agregar FastQC')).toBeInTheDocument();
-    expect(screen.getByTitle('Agregar FastQC a favoritos (Ctrl+D)')).toBeInTheDocument();
+    expect(screen.getByTitle('Añadir FastQC')).toBeInTheDocument();
+    expect(screen.getByTitle('Añadir FastQC a favoritos (Ctrl+D)')).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Buscar nodos' }), {
       target: { value: 'Quality Control' },

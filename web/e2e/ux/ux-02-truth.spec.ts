@@ -181,8 +181,8 @@ test.describe('the editor does not lie or jump', () => {
 
     await page.locator('.react-flow__controls-zoomin').click();
     await page.keyboard.press('Control+K');
-    await page.getByRole('textbox', { name: 'Search commands' }).fill('Fit all nodes');
-    await page.getByRole('option', { name: /Fit all nodes/ }).first().click();
+    await page.getByRole('textbox', { name: 'Search commands' }).fill('Fit view');
+    await page.getByRole('option', { name: /Fit view/ }).first().click();
     await page.waitForTimeout(400);
     expect(await zoomOf(page)).toBeLessThanOrEqual(1);
   });

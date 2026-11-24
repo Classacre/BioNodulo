@@ -152,12 +152,12 @@ const DEFAULT_MAKER_COLORS: Record<PaletteMakerKey, string> = {
 function PaletteMakerRow({ row }: CustomRowProps) {
   const { t } = useTranslation();
   const { setPalette } = usePaletteTheme();
-  const [name, setName] = useState('Custom Palette');
+  const [name, setName] = useState('');
   const [mode, setMode] = useState<PaletteMode>('light');
   const [colors, setColors] = useState<Record<PaletteMakerKey, string>>(DEFAULT_MAKER_COLORS);
 
   const save = () => {
-    const paletteName = name.trim() || 'Custom Palette';
+    const paletteName = name.trim() || t('settings.appearance.makerDefaultName');
     const id = `custom-${paletteName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || Date.now()}`;
     const baseTokens: PaletteTokens = { ...colors };
     const completed = completePalette({

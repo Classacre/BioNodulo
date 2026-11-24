@@ -162,7 +162,7 @@ describe('WorkspacePanel', () => {
     );
     expect(screen.getByText('sample.fastq').closest('.workspace-file-row')).toHaveAttribute(
       'title',
-      'Doble clic para previsualizar; arrastra al lienzo para agregar como entrada',
+      'Doble clic para previsualizar; arrastra al lienzo para añadir como entrada',
     );
 
     fireEvent.click(screen.getByText('workflow.json'));

@@ -32,6 +32,9 @@ export default function SettingsPanel({ onClose, ...collab }: SettingsPanelProps
     [rows, trimmedQuery, t],
   );
   const shown = matches ?? rows.filter(row => row.section === currentSection);
+  // While a search shows results from several sections, the navigation marks
+  // the section of the first one, or none when nothing matches.
+  const highlighted = matches ? matches[0]?.section : currentSection;
   const groups = sections
     .map(section => ({ section, rows: shown.filter(row => row.section === section.id) }))
     .filter(group => group.rows.length > 0);
@@ -50,9 +53,9 @@ export default function SettingsPanel({ onClose, ...collab }: SettingsPanelProps
             <button
               key={section.id}
               type="button"
-              className={`settings-section-tab ${currentSection === section.id ? 'active' : ''}`}
-              onClick={() => setActiveSection(section.id)}
-              aria-current={currentSection === section.id ? 'page' : undefined}
+              className={`settings-section-tab ${highlighted === section.id ? 'active' : ''}`}
+              onClick={() => { setQuery(''); setActiveSection(section.id); }}
+              aria-current={highlighted === section.id ? 'page' : undefined}
             >
               {t(section.titleKey)}
             </button>

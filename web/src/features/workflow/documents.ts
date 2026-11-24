@@ -193,6 +193,16 @@ export class DocumentHistory {
     this.replaced = true;
   }
 
+  /** A step back exists, or an edit is queued that the move settles into one. */
+  get canUndo(): boolean {
+    return this.hasPending || this.index > 0;
+  }
+
+  /** A step forward exists. An edit still queued would cut it off, so it counts as none. */
+  get canRedo(): boolean {
+    return !this.hasPending && this.index < this.snapshots.length - 1;
+  }
+
   /** One step back or forward; null at either end. */
   move(direction: -1 | 1, viewport: ViewportReader): WorkflowHistorySnapshot | null {
     // Undo immediately after an edit must work before the 350 ms debounce.

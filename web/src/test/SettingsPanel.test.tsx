@@ -46,7 +46,7 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByRole('button', { name: 'Telemetría' })).toBeInTheDocument();
 
     const search = screen.getByRole('searchbox', { name: 'Buscar ajustes' });
-    expect(search).toHaveAttribute('placeholder', 'Buscar ajustes... (p. ej. tema, almacenamiento)');
+    expect(search).toHaveAttribute('placeholder', 'Buscar ajustes... (p. ej. tema, caché)');
 
     fireEvent.change(search, { target: { value: 'zzzz-no-match' } });
 
@@ -62,19 +62,19 @@ describe('SettingsPanel shell i18n', () => {
 
     render(<SettingsPanel onClose={() => undefined} />);
 
-    expect(screen.queryByText('Tema')).not.toBeInTheDocument();
+    expect(screen.getByText('Tema')).toBeInTheDocument();
     expect(screen.getByText('Ayudas emergentes')).toBeInTheDocument();
     expect(screen.getByText('Mostrar ayudas emergentes al pasar el cursor')).toBeInTheDocument();
-    expect(screen.getByText('Paleta')).toBeInTheDocument();
-    expect(screen.getByText('Cambiar paleta de colores')).toBeInTheDocument();
+    expect(screen.getByText('Tema')).toBeInTheDocument();
+    expect(screen.getByText('Cambiar el tema de colores')).toBeInTheDocument();
     expect(screen.getAllByRole('option', { name: 'Claro' }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('option', { name: 'Oscuro' }).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Restablecer' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Exportar paleta' })).toBeInTheDocument();
-    expect(screen.getByText('Importar paleta')).toBeInTheDocument();
-    expect(screen.getByText('Creador de paletas')).toBeInTheDocument();
-    expect(screen.getByLabelText('Nombre de paleta')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Guardar paleta' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exportar tema' })).toBeInTheDocument();
+    expect(screen.getByText('Importar tema')).toBeInTheDocument();
+    expect(screen.getByText('Creador de temas')).toBeInTheDocument();
+    expect(screen.getByLabelText('Nombre del tema')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar tema' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Lienzo' }));
 
@@ -118,11 +118,11 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByText('Devolver este navegador al modo sin conexión.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Detener' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Almacenamiento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Caché' }));
 
-    expect(screen.getByText('Activar almacenamiento temporal')).toBeInTheDocument();
+    expect(screen.getByText('Activar caché')).toBeInTheDocument();
     expect(screen.getByText('Guardar resultados de nodos de flujo de trabajo entre ejecuciones')).toBeInTheDocument();
-    expect(screen.getByText('Limpiar almacenamiento temporal')).toBeInTheDocument();
+    expect(screen.getByText('Limpiar caché')).toBeInTheDocument();
     expect(screen.getByText('Eliminar todos los resultados de ejecución guardados temporalmente')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Limpiar' })).toBeInTheDocument();
 
@@ -191,16 +191,16 @@ describe('SettingsPanel shell i18n', () => {
     try {
       render(<SettingsPanel onClose={() => undefined} />);
 
-      fireEvent.click(screen.getByRole('button', { name: 'Exportar paleta' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Exportar tema' }));
 
-      expect(getNotificationsSnapshot().at(0)?.title).toBe('Paleta exportada');
+      expect(getNotificationsSnapshot().at(0)?.title).toBe('Tema exportado');
 
       const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
       expect(fileInput).not.toBeNull();
       const invalidPalette = new File(['{}'], 'invalid.palette.json', { type: 'application/json' });
       fireEvent.change(fileInput!, { target: { files: [invalidPalette] } });
 
-      await waitFor(() => expect(getNotificationsSnapshot().at(0)?.title).toBe('No se pudo importar la paleta'));
+      await waitFor(() => expect(getNotificationsSnapshot().at(0)?.title).toBe('No se pudo importar el tema'));
       expect(loggingMock.logError).toHaveBeenCalledWith('settings.palette.import', expect.any(Error));
     } finally {
       createObjectURL.mockRestore();
@@ -363,7 +363,7 @@ describe('SettingsPanel generated rows', () => {
 
     render(<SettingsPanel onClose={() => undefined} />);
     fireEvent.click(screen.getByRole('button', { name: 'Execution' }));
-    const workers = screen.getByRole('spinbutton', { name: 'Parallel Nodes' });
+    const workers = screen.getByRole('spinbutton', { name: 'Parallel nodes' });
 
     fireEvent.change(workers, { target: { value: '' } });
     fireEvent.blur(workers);
@@ -382,7 +382,7 @@ describe('SettingsPanel generated rows', () => {
     render(<SettingsPanel onClose={() => undefined} />);
     fireEvent.click(screen.getByRole('button', { name: 'AI Assistant' }));
     expect(screen.getByText('Not set')).toBeInTheDocument();
-    const field = screen.getByLabelText('API Key');
+    const field = screen.getByLabelText('API key');
     expect(field).toHaveAttribute('type', 'password');
 
     fireEvent.change(field, { target: { value: 'sk-test-only' } });
@@ -432,7 +432,7 @@ describe('SettingsPanel generated rows', () => {
     expect(screen.queryByRole('button', { name: 'Cache' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Execution' }));
     expect(screen.getByRole('switch', { name: 'Prompt before installing dependencies' })).toBeInTheDocument();
-    expect(screen.queryByText('Parallel Nodes')).not.toBeInTheDocument();
-    expect(screen.queryByText('Queue History Size')).not.toBeInTheDocument();
+    expect(screen.queryByText('Parallel nodes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Queue history size')).not.toBeInTheDocument();
   });
 });
