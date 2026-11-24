@@ -47,6 +47,9 @@
   line-height: 13px;
 }
 .rail-spacer { flex: 1 1 auto; min-height: 8px; }
+/* A panel that is open but waiting out of sight: not lit, and marked so it
+   does not read as an ordinary closed panel. */
+.rail-btn.is-waiting { outline: 1px dashed var(--border-2); outline-offset: -3px; }
 .rail-tooltip { display: inline-flex; align-items: center; gap: 8px; }
 .rail-tooltip kbd {
   padding: 1px 5px;
@@ -132,6 +135,7 @@
 /* The AI button's mark: the assistant is out of sight and its reply is on its
    way (pulsing) or has arrived. */
 .topbar .btn-ai { position: relative; }
+.topbar .btn-ai.is-waiting { outline: 1px dashed currentColor; outline-offset: -3px; }
 .btn-ai-mark {
   position: absolute;
   top: -3px;

@@ -1232,7 +1232,7 @@ function AIWorkflowSession({
           onChange={e => handleInputChange(e.target.value)}
           onKeyDown={handleInputKeyDown}
           onPaste={mcpRuntime ? undefined : handlePaste}
-          placeholder={mcpRuntime ? 'Ask your host AI about this workflow...' : t('aiWorkflow.input.placeholder')}
+          placeholder={t(mcpRuntime ? 'aiWorkflow.input.hostPlaceholder' : 'aiWorkflow.input.placeholder')}
           disabled={sending}
         />
         {sending && !mcpRuntime ? (

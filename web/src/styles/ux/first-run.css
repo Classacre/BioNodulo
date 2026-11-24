@@ -306,6 +306,19 @@
 .template-section + .template-section {
   margin-top: 16px;
 }
+/* The search stays in view while the cards scroll under it. */
+.templates-panel .template-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: -8px 0 0;
+  padding: 8px 0;
+  background: var(--surface);
+}
+/* A card alone on its row (the only one of a section, or the odd one out) takes the row instead of leaving half of it empty. */
+.templates-panel .template-grid > .template-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 .template-section-title {
   margin: 0 0 8px;
   color: var(--text-2);

@@ -22,6 +22,14 @@ const LOG_RENDER_BUDGET = 2000;
 const PIXI_INSTALL_RUN = 'install-pixi';
 const PIXI_INSTALL_NODE = `${PIXI_INSTALL_RUN}:host`;
 
+// Log groups that belong to the app itself, not to a node of the workflow.
+const NON_NODE_GROUPS: ReadonlySet<string> = new Set(['queue', 'engine', 'unknown']);
+
+/** The nodes of the workflow a run group has lines for: the queue and engine steps are not nodes. */
+export function workflowNodeCount(run: RunLogGroup): number {
+  return run.nodes.filter(node => !NON_NODE_GROUPS.has(node.nodeId)).length;
+}
+
 function logFallbackLabel(t: TFunction, value: string): string {
   return value === 'unknown' ? t('console.unknownLogLabel') : value;
 }
@@ -215,6 +223,10 @@ export default function ConsoleLogTree({
         const status = record ? runDisplayStatus(record) : null;
         const duration = record && status !== 'queued' && status !== 'running' ? runDurationMs(record) : null;
         const runLabel = record ? runTitle(record, t, locale) : logFallbackLabel(t, run.runId);
+        const nodeCount = workflowNodeCount(run);
+        const summary = nodeCount > 0
+          ? `${t('console.logGroupLines', { count: run.lineCount })}, ${t('console.logGroupNodes', { count: nodeCount })}`
+          : t('console.logGroupLines', { count: run.lineCount });
         return (
           <div
             key={run.runId}
@@ -241,7 +253,7 @@ export default function ConsoleLogTree({
                 <span className="console-log-group-title">{runLabel}</span>
                 {duration !== null && <span className="console-log-group-duration">{formatDuration(duration, locale)}</span>}
                 <span className="console-log-group-count">
-                  ({t('console.logGroupCount', { lines: run.lineCount, nodes: run.nodes.length })})
+                  ({summary})
                 </span>
               </button>
               {record && (

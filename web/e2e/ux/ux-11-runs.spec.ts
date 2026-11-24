@@ -169,9 +169,13 @@ test.describe('runs read after the fact', () => {
       .toHaveText(/^bcftools call: \[E::bcf_hdr_parse\] Could not parse the header line/);
 
     await atEachSize(page, '1-runs-panel', async () => {
-      const radios = await filters.getByRole('radio').evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
-      expect(new Set(radios.map(Math.round)).size, 'the filters wrapped onto a second row').toBe(1);
+      // A chip that does not fit goes to a second row; none is ever cut.
+      const cut = await filters.getByRole('radio').evaluateAll(
+        els => els.filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent),
+      );
+      expect(cut, 'chips with their text cut').toEqual([]);
       await expectInside(filters, panel);
+      for (const chip of await filters.getByRole('radio').all()) await expectInside(chip, panel);
       // The list scrolls; every row and its failure line keep within the panel's width.
       const panelBox = (await panel.boundingBox())!;
       for (const part of [...await panel.locator('.run-row').all(), ...await panel.locator('.run-row-failure').all()]) {
@@ -233,17 +237,17 @@ test.describe('runs read after the fact', () => {
     await expect(console_.getByRole('button', { name: 'Outputs' })).toBeVisible();
     await expect(console_.locator('.console-tabs + .console-body')).toHaveCount(1);
     const folder = console_.getByRole('group', { name: 'Output folder of the selected run' });
-    await expect(folder.locator('.console-outputs-path')).toHaveAttribute('title', RUN_DIR);
+    await expect(folder.locator('.middle-path')).toHaveAttribute('title', RUN_DIR);
 
     await atEachSize(page, '3-console-after-failed-run', async () => {
       await expectNoOverlap(folder, console_.getByRole('button', { name: 'Report' }));
       await expectInside(folder, console_.locator('.console-tabs'));
-      const path = folder.locator('.console-outputs-path');
-      await expect(folder.locator('.console-outputs-path-tail')).toBeVisible();
+      const path = folder.locator('.middle-path');
+      await expect(folder.locator('.middle-path-tail')).toBeVisible();
       // The text itself, not just the group box, stays clear of the Copy button.
       await expectNoOverlap(path, folder.getByRole('button', { name: 'Copy output folder path' }));
-      await expectInside(folder.locator('.console-outputs-path-tail'), path);
-      await expectInside(folder.locator('.console-outputs-path-head'), path);
+      await expectInside(folder.locator('.middle-path-tail'), path);
+      await expectInside(folder.locator('.middle-path-head'), path);
       // Nothing paints past the path's box: its children together fit in it.
       expect(await path.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     });

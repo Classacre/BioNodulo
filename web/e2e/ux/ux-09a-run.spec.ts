@@ -202,6 +202,44 @@ test.describe('Run and Stop', () => {
     await expect.poll(() => page.title()).toMatch(/^(• )?Run controls — BioNodulo$/);
   });
 
+  test('starting a run moves nothing in the top bar, and neither does Run becoming Stop', async ({ editorHost, page }) => {
+    const socket = socketControl(editorHost);
+    editorHost.api({ '/runs': submissions(['r-still']).reply });
+    const ids = await openWorkflow(editorHost, page);
+    const parts: Array<[string, Locator]> = [
+      ['connection badge', page.locator('.collab-badge')],
+      ['Runs', page.locator('.topbar .runs-button')],
+      ['Run or Stop', runButton(page)],
+      ['run options', page.locator('.run-split-toggle')],
+      ['export', page.getByRole('button', { name: /^Export workflow/ })],
+      ['AI assistant', page.getByRole('button', { name: /^AI Assistant/ })],
+    ];
+    const measure = async () => Object.fromEntries(await Promise.all(parts.map(async ([name, part]) => {
+      const box = (await part.boundingBox())!;
+      return [name, { left: Math.round(box.x * 2) / 2, width: Math.round(box.width * 2) / 2 }];
+    })));
+
+    const idle: Record<string, Awaited<ReturnType<typeof measure>>> = {};
+    for (const size of VIEWPORTS) {
+      await resizeTo(page, size);
+      idle[size.width] = await measure();
+    }
+    await run(page);
+    socket.send(frames.start('r-still', ids));
+    await expect(runButton(page)).toHaveText('Stop');
+    await expect(page.getByRole('button', { name: 'Runs, 1 active' })).toBeVisible();
+    for (const size of VIEWPORTS) {
+      await resizeTo(page, size);
+      expect(await measure(), `the top bar moved when the run started at ${size.width}`).toEqual(idle[size.width]);
+    }
+    socket.send(frames.finish('r-still', ids));
+    await expect(runButton(page)).toHaveText('Run');
+    for (const size of VIEWPORTS) {
+      await resizeTo(page, size);
+      expect(await measure(), `the top bar moved when the run ended at ${size.width}`).toEqual(idle[size.width]);
+    }
+  });
+
   test('finished: back to Run, and the title loses the progress', async ({ editorHost, page }) => {
     const socket = socketControl(editorHost);
     editorHost.api({ '/runs': submissions(['r-ok']).reply });

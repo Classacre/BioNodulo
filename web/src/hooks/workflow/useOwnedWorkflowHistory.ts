@@ -91,6 +91,8 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
   }, [isCurrent, session, viewport]);
   const undo = useCallback(() => move(-1), [move]);
   const redo = useCallback(() => move(1), [move]);
+  const canUndo = useCallback(() => isCurrent() && session.canUndo, [isCurrent, session]);
+  const canRedo = useCallback(() => isCurrent() && session.canRedo, [isCurrent, session]);
 
   useEffect(() => {
     if (!session.hasPending) return;
@@ -113,5 +115,5 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
     return () => documents.setActiveHistory(null);
   }, [documents, session, viewport]);
 
-  return { queuePatch, pushHistory, commitPatch, undo, redo, begin, end, isCurrent };
+  return { queuePatch, pushHistory, commitPatch, undo, redo, canUndo, canRedo, begin, end, isCurrent };
 }
