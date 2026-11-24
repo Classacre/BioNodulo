@@ -596,7 +596,7 @@ const en = {
       madeForOtherWorkflow: 'Made for "{{name}}". Apply it in that workflow’s tab.',
       madeForClosedWorkflow: 'Made for "{{name}}", which is not open. Open it to apply this proposal.',
       goToWorkflow: 'Go to {{name}}',
-      copyToCanvas: 'Copy to Canvas',
+      copyToCanvas: 'Copy to canvas',
       previewJson: 'Preview JSON',
       applySuccess: 'Workflow applied successfully! Let me know if you need any adjustments.',
     },

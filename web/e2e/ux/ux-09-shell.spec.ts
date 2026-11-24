@@ -133,11 +133,19 @@ test.describe('application menu', () => {
         await expectMenuInWindow(page, menu);
         await shoot(page, `1-menu-${name.toLowerCase()}`);
       }
+      // Nothing to align with nothing selected: the submenu is greyed out and does not open.
+      await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
+      await expect((await openMenu(page, 'Edit')).getByRole('menuitem', { name: 'Align and distribute' })).toBeDisabled();
+      await closeMenus(page);
       // Submenus stay in the window as well.
+      await page.locator('.react-flow__pane').click({ position: { x: 4, y: 4 } });
+      await page.keyboard.press('Control+a');
+      await expect(page.locator('.react-flow__node.selected')).not.toHaveCount(0);
       const edit = await openMenu(page, 'Edit');
       await edit.getByRole('menuitem', { name: 'Align and distribute' }).hover();
       await expectMenuInWindow(page, page.getByRole('menu', { name: 'Align and distribute' }));
       await closeMenus(page);
+      await page.locator('.react-flow__pane').click({ position: { x: 4, y: 4 } });
     }
   });
 

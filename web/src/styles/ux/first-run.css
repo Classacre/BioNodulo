@@ -306,10 +306,12 @@
 .template-section + .template-section {
   margin-top: 16px;
 }
-/* The search stays in view while the cards scroll under it. */
+/* The search stays in view while the cards scroll under it. The dialog's body
+   has 16px of padding, and a sticky box sticks inside it: -16px puts the
+   toolbar flush under the header, so no card shows above the search. */
 .templates-panel .template-toolbar {
   position: sticky;
-  top: 0;
+  top: -16px;
   z-index: 2;
   margin: -8px 0 0;
   padding: 8px 0;
