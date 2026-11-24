@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.r_formula import model_formula_problem, r_name_problem
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_amplicon_trimming_family.assets import asset_path
@@ -446,8 +447,14 @@ class ANCOMBCNode(CommandNode):
             return "phyloseq is required"
         if not str(inputs.get("formula", "")).strip():
             return "formula is required"
-        if (inputs.get("struc_zero") or inputs.get("global_test")) and not str(inputs.get("group", "")).strip():
+        problem = model_formula_problem(inputs.get("formula"), input_name="formula", tilde=False)
+        if problem is not None:
+            return problem
+        group = str(inputs.get("group", "") or "").strip()
+        if (inputs.get("struc_zero") or inputs.get("global_test")) and not group:
             return "group is required for structural-zero detection or the global test"
+        if group and (problem := r_name_problem(group, input_name="group")) is not None:
+            return problem
         p_adj_method = str(inputs.get("p_adj_method", "holm") or "holm")
         if p_adj_method not in cls.P_ADJ_METHODS:
             return f"p_adj_method must be one of: {', '.join(cls.P_ADJ_METHODS)}"

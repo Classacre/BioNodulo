@@ -2,9 +2,14 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_folder
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
+
+ASSEMBLY_STATS_TOOL_DIR = "BIONODULO_ASSEMBLY_STATS_TOOL_DIR"
+
 
 class AssemblyStatsNode(CommandNode):
     """Render assembly metric visualisations using assembly-stats."""
@@ -41,11 +46,17 @@ class AssemblyStatsNode(CommandNode):
         return "json" if output_format == "json" else "html"
 
     @classmethod
-    def _tool_directory(cls, inputs: dict[str, Any]) -> str:
-        tool_directory = inputs.get("tool_directory")
-        if tool_directory:
-            return shlex.quote(str(tool_directory))
-        return '"${BIONODULO_ASSEMBLY_STATS_TOOL_DIR:-.}"'
+    def _tool_directory(cls, inputs: dict[str, Any]) -> Path:
+        """The Galaxy wrapper's folder with the report page and its tooltip script, set up on this machine."""
+        return helper_folder(
+            cls.NODE_ID,
+            ["d3-tip.js", "assembly-stats.html"],
+            given=inputs.get("tool_directory"),
+            input_name="tool_directory",
+            environment=ASSEMBLY_STATS_TOOL_DIR,
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -57,14 +68,15 @@ class AssemblyStatsNode(CommandNode):
         output_files = f"{out}/output_files"
         json_dir = f"{output_files}/json"
         tool_directory = cls._tool_directory(inputs)
+        page = str(tool_directory / "assembly-stats.html")
         parts = [
             'SRC="$(dirname $(which asm2stats.pl))/../opt/assembly-stats"',
             f"mkdir -p {shlex.quote(json_dir)}",
             f'cp -r "$SRC/css/" {shlex.quote(output_files)}',
             f'cp -r "$SRC/js/" {shlex.quote(output_files)}',
-            f"cp {tool_directory}/d3-tip.js {shlex.quote(f'{output_files}/js/d3-tip.js')}",
-            f"cp {tool_directory}/assembly-stats.html {shlex.quote(f'{out}/output.html')}",
-            f"cp {tool_directory}/assembly-stats.html {shlex.quote(output_files)}",
+            _shell_join(["cp", str(tool_directory / "d3-tip.js"), f"{output_files}/js/d3-tip.js"]),
+            _shell_join(["cp", page, f"{out}/output.html"]),
+            _shell_join(["cp", page, output_files]),
             f"asm2stats.minmaxgc.pl {input_fasta} > {shlex.quote(f'{json_dir}/output.assembly-stats.json')}",
         ]
         return " && ".join(parts)
