@@ -15,6 +15,7 @@ describe('validateNumber', () => {
     ['3.', float, 3],
     ['+2', float, 2],
     ['1E-3', float, 0.001],
+    ['1,5', float, 1.5],
   ])('%s is the number it says', (text, spec, value) => {
     expect(validateNumber(text, spec)).toEqual({ value });
   });
@@ -27,7 +28,7 @@ describe('validateNumber', () => {
   it.each([
     ['abc', float, 'not-a-number'],
     ['-', float, 'not-a-number'],
-    ['1,5', float, 'not-a-number'],
+    ['1.234,5', float, 'not-a-number'],
     ['12abc', float, 'not-a-number'],
     ['Infinity', float, 'not-a-number'],
     ['0x10', float, 'not-a-number'],

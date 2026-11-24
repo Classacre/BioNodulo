@@ -9,10 +9,23 @@ export type NumberCheck = { value: number | undefined } | { error: NumberError }
 
 // Plain decimal notation with an optional exponent: "12", "-0.5", ".5", "1e3".
 const NUMBER_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+// Digits grouped in thousands by commas ("1,000", "12,500,000"): read as a
+// decimal comma it would be a thousand times smaller than meant, so it is refused.
+const THOUSANDS_TEXT = /^[+-]?[1-9]\d{0,2}(,\d{3})+$/;
+
+/**
+ * The text as plain decimal notation: a comma is a decimal point when it is
+ * the only one ("0,5", as typed with a comma keyboard or keypad), unless the
+ * text reads as thousands.
+ */
+function decimalText(text: string): string {
+  if (text.includes('.') || text.indexOf(',') !== text.lastIndexOf(',') || THOUSANDS_TEXT.test(text)) return text;
+  return text.replace(',', '.');
+}
 
 /** Empty text means "use the tool's default" and checks as no value. */
 export function validateNumber(text: string, spec: Pick<InputSpec, 'type' | 'min' | 'max'>): NumberCheck {
-  const trimmed = text.trim();
+  const trimmed = decimalText(text.trim());
   if (!trimmed) return { value: undefined };
   if (!NUMBER_TEXT.test(trimmed)) return { error: 'not-a-number' };
   const value = Number(trimmed);

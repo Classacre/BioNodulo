@@ -268,12 +268,12 @@ test('String Operations shows its operation and string and "14 more", opens the 
   expect(errors.filter(line => line.includes('008'))).toEqual([]);
 });
 
-test('a number that is not one keeps its text with a reason inside the node; Tab, Shift+Tab, Enter and Escape move between fields', async ({ editorHost, page }) => {
+test('a number that is not one keeps its text with a reason inside the node; Enter leaves a valid one, Escape puts it back, Tab and Shift+Tab move between fields', async ({ editorHost, page }) => {
   const ids = await openWorkflow(editorHost, page, 'body');
   await frame(page, ids.num);
   const value = field(page, ids.num, 'value');
   await expect(value).toHaveAttribute('inputmode', 'decimal');
-  for (const [text, reason] of [['abc', 'Enter a number'], ['1e999', 'Number is too large'], ['7.5', 'Enter a whole number']]) {
+  for (const [text, reason] of [['abc', 'Enter a number, like 1500 or 0.5'], ['1e999', 'Number is too large'], ['7.5', 'Enter a whole number']]) {
     await value.fill(text);
     await value.press('Enter');
     await expect(value).toHaveValue(text);
@@ -286,6 +286,10 @@ test('a number that is not one keeps its text with a reason inside the node; Tab
   await value.fill('12');
   await value.press('Enter');
   await expect(node(page, ids.num).locator('.bio-field-error')).toHaveCount(0);
+  // Enter ends the edit: the node, still selected, has the keyboard again.
+  await expect(value).not.toBeFocused();
+  await expect(node(page, ids.num)).toBeFocused();
+  await expect(node(page, ids.num)).toHaveClass(/selected/);
   await value.press('ArrowUp');
   await expect(value).toHaveValue('13');
   await value.press('Escape');

@@ -1439,10 +1439,13 @@ body.is-dragging-panel {
   position: absolute;
   top: 6px; left: 10px;
   font-size: 12px; font-weight: 600; line-height: 16px;
-  color: var(--bio-group-color, #6366f1);
+  /* The frame's colour, as dark (light palettes) or light (dark ones) as 4.5:1
+     on its tint needs: frameTitleVars in utils/typeColors.ts sets both. */
+  color: var(--bio-group-title-light, var(--bio-group-color, #6366f1));
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   max-width: calc(100% - 20px);
 }
+:root.dark .bio-group-node-label { color: var(--bio-group-title-dark, var(--bio-group-color, #6366f1)); }
 
 /* Native React Flow <NodeToolbar> — the selection toolbar (SelectionToolbar.tsx). */
 .bio-node-toolbar {

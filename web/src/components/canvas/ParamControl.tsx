@@ -11,8 +11,9 @@
 // not store. A number or JSON text that does not parse stays as typed, with a
 // message under the field, and nothing is committed until it is fixed.
 //
-// On the node, Enter in a one-line field commits and goes to the next field,
-// and Escape puts back what the field held when it was focused and leaves it.
+// On the node, Enter in a one-line field commits and gives the keyboard back
+// to the canvas (Tab goes to the next field), and Escape puts back what the
+// field held when it was focused and leaves it.
 // In the dialog, Escape in a field with an edit puts the stored value back and
 // leaves the dialog open, as in Settings. That editing state and those keys
 // are in paramField (useParamField).

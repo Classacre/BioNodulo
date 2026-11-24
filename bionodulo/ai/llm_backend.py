@@ -11,6 +11,15 @@ from typing import Any
 
 from bionodulo.core.credentials import resolve_secret_value
 
+# litellm reads these two files from raw.githubusercontent.com while it is
+# imported (its model price list) and at the first Anthropic request (the beta
+# headers it may send). The copies that ship with the installed version are
+# used instead, so the assistant makes no request but the one the person asked
+# for. Every import of litellm follows an import of this module, which sets
+# them first; a value the person has set stays.
+for _name in ("LITELLM_LOCAL_MODEL_COST_MAP", "LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS"):
+    os.environ.setdefault(_name, "True")
+
 
 @dataclass(frozen=True)
 class LLMConfig:

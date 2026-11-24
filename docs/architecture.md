@@ -211,6 +211,54 @@ names); a small table in `cache.py` does it for builtin nodes whose name
 misleads (the VEP `cache_dir` and the BUSCO `download_path` are databases the
 node reads).
 
+### Tool commands and the shell
+
+A tool node (`CommandNode`) gives its command as a `COMMAND` template or
+builds it in `render_command`. With `SHELL = True` the list is joined into one
+shell command line (`_shell_join` in `bionodulo/nodes/command_node.py`, which
+node code also calls for parts of the commands it writes itself). Shell
+syntax that the node writes stays bare there: a token that is exactly an
+operator (`|`, `&&`, `;`, `>`, `2>`), a redirection such as `2>&1` or
+`>out.txt`, or a whole process substitution `<(...)`. A value is never shell
+syntax: every input, parameter, list element and file name reaches
+`render_command` marked as a value (`ValueText`, a `str` whose string methods
+keep the mark), and a marked token is quoted whatever it looks like, so a
+delimiter `|` or `;` reaches the tool as one argument. Text that joins a value
+to the node's own text (`f"--sep={value}"`) is quoted as a whole. When a node
+takes a value apart in a way the mark does not follow (`",".join`, an f-string,
+`Path(value).name`, `shlex.split`) and the result has the shape of an
+operator, the run renders the command once more with the value's syntax
+characters (`; & | < > ( ) $` and the backtick) replaced by characters no
+shell reads and compares the two renders token by token: a token that is an
+operator only with the real value is quoted; one the node wrote around a value
+(its own `<(zcat ...)` or `2>{log}`) runs only if the value's characters in it
+are inside quotes. Otherwise nothing runs: the node fails with a
+`NodeConfigError` that names the parameter. The preview of a dry run renders
+the same way, and the command shown in logs is the one that runs, masked.
+
+A `COMMAND` template fills a placeholder only for an input its type declares
+(required, optional or hidden) and for `{output}`; another key a workflow
+gives is no template value. In a shell template a placeholder that is a whole
+token is a value; one inside a token makes that token a value, unless the
+template writes the shell syntax around it: in `<(zcat {inputs.reads})` or
+`$(cat {inputs.list})` the value is quoted inside the substitution, and in
+`2>{output}/log.txt` the operator stays and its target is quoted. To write an
+operator, a template writes it as a token of its own.
+
+The executor alone decides where a step runs: a value a workflow gives or
+links under `output_dir` or `context` is dropped before the node runs, unless
+the node's type declares an input of that name.
+
+Not covered: shell text that a node writes as one string without the join
+(an f-string around a value) is quoted only as well as that node quotes it.
+Of the builtin shell nodes, three put a value inside double quotes, where `$(`
+and a backtick still run (`artic_minion`, `krona_build_taxonomy`,
+`metaphlan_build_index`), and nine write a value into a here-document, which
+a value holding a line break and the document's end line ends early
+(`allegro`, `bcftools_annotate` and seven ampvis2 nodes); the preview of
+`astral` takes the quotes off a `|` again. They are listed for the node
+owners.
+
 ### Secrets in what a run shows and stores
 
 Command text and error text are masked where they leave the engine, with
@@ -277,7 +325,16 @@ whatever it holds (a quote, a blank, a line break):
   `-P` of `unzip` and `zip`; attached to `-p` of 7-Zip (`7z`, `7za`, `7zr`,
   `7zz`); after `-k` and `-K` of `openssl`, and `pass:x` after its
   `-passin` and `-passout`; after the comma of `lftp -u user,x`; after `-a`
-  of `redis-cli`. Such a rule reads only the arguments of its program, and
+  of `redis-cli`; after the percent sign of `-U user%x` (also `--user` and
+  `--username`) of the Samba tools (`smbclient`, `smbget`, `net`, `rpcclient`,
+  `smbcacls`, `smbcquotas`, `smbtree`); after `-P` of `sqlcmd` and `bcp`;
+  after `-p` of the MongoDB tools (`mongo`, `mongosh`, `mongodump`,
+  `mongorestore`, `mongoexport`, `mongoimport`, `mongostat`, `mongotop`,
+  `mongofiles`; a bare `-p` of `mongosh` prompts, so what follows it is read as
+  the password only when it does not look like the next option); and the last
+  argument of `htpasswd -b` (the options come first, `-C` and `-r` take a
+  value, `-n` leaves the password file out and `-D` takes no password). Such a
+  rule reads only the arguments of its program, and
   the program is the command: its first word that is not `NAME=value`, known
   by its base name (behind a path too, without `.exe`), or the command that
   a launcher runs: `env`, `sudo`, `doas`, `time`, `nice`, `nohup`, `setsid`,
@@ -360,12 +417,14 @@ which hold for a shell string and for the text inside one argument:
   SQL (`PASSWORD 'x'`), a password in the source text of a script, a name in
   camelCase in front of `=` or `:` (`accessToken: x`; as an option it is
   masked), a name that ends in `pass` without a separator (`PGPASS=x`, other
-  than `SSHPASS`), `htpasswd -b file user x`, `smbclient -U user%x`,
-  `sqlcmd -P x`, `mongo`'s and `mongodump`'s `-p x`; in a shell string (not
-  in an argument list) also every password that only a rule of a program
-  reads: `mysql -pSECRET`, the login commands' `-p`, `unzip -P`, `7z -p`,
-  `openssl -k` and `-passin pass:`, `lftp -u user,x`, `synapse -p`,
-  `redis-cli -a`.
+  than `SSHPASS`), the password that `smbclient` takes as its second word
+  (`smbclient //srv/share x`); in a shell string (not in an argument list)
+  also every password that only a rule of a program reads: `mysql -pSECRET`,
+  the login commands' `-p`, `unzip -P`, `7z -p`, `openssl -k` and
+  `-passin pass:`, `lftp -u user,x`, `synapse -p`, `redis-cli -a`,
+  `htpasswd -b file user x`, `smbclient -U user%x`, `sqlcmd -P x`, and the
+  `-p x` of the MongoDB tools. A MongoDB address with a password
+  (`mongodb://user:x@host`) is masked as any URL is, in a shell string too.
 
 Limits in an argument list: the argument after a secret option is left alone
 when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
@@ -377,7 +436,8 @@ host and port (`name:digits`, or an empty port). A rule of a program does
 not reach that program behind a launcher the list above does not name
 (`srun`, `mpirun`, `parallel`, `bash -c 'mysql -px'`), nor a command given
 to `ssh` or a launcher as one argument (`ssh host 'mysql -px'`), nor options
-run together with its flag (`mysql -vpx`, `unzip -oP x`); behind `ssh`, an
+run together with its flag (`mysql -vpx`, `unzip -oP x`, the Samba
+tools' `-NU user%x`, `sqlcmd -EP x`); behind `ssh`, an
 option written after the host is read as the command. sshpass and curl are
 known by their word, as in a text, wherever it stands.
 
@@ -420,6 +480,20 @@ without an explicit overwrite argument, and write through a temporary name in
 the target folder, so an interrupted write never leaves a partial file under
 the final name. Reads of workspace files and run logs read no more than they
 return.
+
+The assistant's only network traffic is the request to the model provider the
+user chose. The model library (litellm) would also fetch its price list and the
+beta headers of Anthropic requests from `raw.githubusercontent.com`; the app
+sets `LITELLM_LOCAL_MODEL_COST_MAP` and `LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS`
+to `True` (`bionodulo/ai/llm_backend.py`, before any import of litellm) so it
+reads the copies that ship with the installed version, and a value the person
+set stays. The app shows no cost or context size from that list; litellm uses
+it for the cost of a response (not read) and to recognise a bare model name.
+A model released after the installed litellm therefore has no price and no
+capability flags there, so the OpenAI provider adds the `openai/` prefix to a
+bare name, which needs no list; for a custom or LiteLLM-proxy endpoint a bare
+name that is not in the list needs the `openai/` prefix written in the model
+setting.
 
 "Applied" is not the same as "reviewed": a workflow someone sent is applied as
 soon as it is opened, and a note inside it can ask the assistant to run it.
@@ -478,16 +552,15 @@ closes that for every reader at once. A test fails when another node type
 declares a text input named for content and an input named for a path to
 write, unless it is counted or reviewed. And a step that gives `output_dir` or
 `context`, or is fed one by a link, counts unless its type shows an input of
-that name (`_RUN_PLUMBING`): `CommandNode` takes `output_dir` from the node's
-values as the folder the tool runs in and writes to, and `context` is the
-run's own context.
+that name (`_RUN_PLUMBING`): the executor drops such a value before the node
+runs (see "Tool commands and the shell"), and the check still counts the step.
 
 The check is not a sandbox. It stops the direct routes: a shell, script or
 command step; a stored form the editor does not write; a step that writes a
 file the workflow supplies; run plumbing that a workflow sets. A workflow it
-lets through still runs its tools with the app's rights, and three routes
-stay open. They are known limits, in the engine and in tool nodes, and go to
-a package of their own (finding cp4-123):
+lets through still runs its tools with the app's rights, and two routes stay
+open. They are known limits, in tool nodes, and go to a package of their own
+(finding cp4-123):
 
 - a tool that starts a helper script or loads code from its working folder by
   a name in its code (AMAS, the Circos helpers, `python -m`, `.Rprofile`),
@@ -497,14 +570,12 @@ a package of their own (finding cp4-123):
 - an input that the tool reads as an expression or a formula in a language of
   its own: the R formula terms of DESeq2's `design_formula` go through
   `as.formula` into its model matrix, where R evaluates them; the column
-  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`;
-- a value that is exactly a shell operator (`;`, `&&`, `|`) in a tool that
-  runs its command through a shell: `_shell_join` in
-  `bionodulo/nodes/command_node.py` leaves it unquoted (cp4-121, package
-  CP-46).
+  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`.
 
-Of the same kind and also not looked for: a command template takes a value
-for any name in braces, also one the type does not declare, and tools read
+A tool option that is shell syntax is no route: the engine passes every value
+to a shell tool as one argument (see "Tool commands and the shell"), except in
+the few nodes listed there that write a value into shell text of their own.
+Of the same kind as the two routes and also not looked for: tools read
 configuration and model files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is
 on the user's canvas, and a template opens as a draft that the assistant may
@@ -536,9 +607,23 @@ code tools on, any public host is fetched.
 
 `read_workspace_file` masks the value after a secret-named key in every text
 file. In JSON and YAML a key counts as in the parsed file (a whole file is
-parsed and masked as data); in other text a name counts when its last word is
+parsed and masked as data): the names `key`, `token`, `secret`, `password`,
+`credential`, `passphrase` and their plurals (`credentials`, `secrets`,
+`passwords`), `pass` alone or after a word that says whose it is (`db_pass`,
+`smtpPass`; not `two_pass`, `n_pass`, `tag_pass`, `bypass`), and `api_keys`,
+`refreshTokens` and the like, where the plural of key or token follows a word
+such as api, access, private, refresh or session (a bare `keys` or `tokens` is
+a list of column names or words; `token_counts` is a count). A true or false
+under such a name is shown, as it says only whether there is a secret
+(`inherit_secrets: true`). In other text a name counts when its last word is
 a secret word (`db_password`, `GITHUB_TOKEN`, `api_key`, but not `sort_key`
-or `token_count`), and the run log mask follows. A value that goes on below
+or `token_count`); in a file that is a configuration (`.env`, `.ini`, `.cfg`,
+`.conf`, `.properties`, `.toml`) the plural names and `pass` count too, which
+code and reports do not read that way (`secrets: set[str]`, `pass: 12`). The
+run log mask follows. A hard link to a key or `.env` file under an ordinary
+name is read like any file: its private-key markers are refused and the
+values after secret names are masked, but a secret under a neutral name
+(`DATABASE_URL`'s user info apart) is shown. A value that goes on below
 its key (a YAML block, brackets left open, a triple-quoted string) is masked
 there too, also in a head the read cut short. A file holding a private key,
 one the file routes refuse (dot-files, `*.pem`, `*.key`, SSH `id_*` keys,

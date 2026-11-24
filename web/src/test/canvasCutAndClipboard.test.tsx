@@ -316,7 +316,7 @@ describe('Paste with links', () => {
 
     await waitFor(() => expect(harness.current.nodes()).toHaveLength(2));
     expect(harness.current.edges()).toEqual([]);
-    expect(info).toHaveBeenCalledWith('1 link into the copy was left out: its node is not here or does not fit');
+    expect(info).toHaveBeenCalledWith('1 link to or from the copy was left out: the node at its other end is not here or does not fit');
   });
 
   it('links it where that node is the one it was', async () => {

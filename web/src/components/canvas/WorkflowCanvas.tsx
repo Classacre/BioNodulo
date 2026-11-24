@@ -51,6 +51,7 @@ import { useCanvasCamera } from './hooks/useCanvasCamera';
 import { useCanvasMenu } from './hooks/useCanvasMenu';
 import { useCanvasPlacement } from './hooks/useCanvasPlacement';
 import { endOutsideTextSelection, useCanvasSelection, useCursorBroadcast } from './hooks/useCanvasPresence';
+import { useFieldFocusGuard } from './hooks/useFieldFocusGuard';
 
 export type { WorkflowCanvasRef };
 
@@ -140,6 +141,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     hostRef, view, rfNodesRef: graph.nodesRef, setRfNodes: graph.setNodes, workflowId, savedViewport, onLeaveWorkflow, locked,
   });
   const { fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect } = camera;
+  useFieldFocusGuard({ hostRef, locked });
   const connections = useConnections({
     view, objectInfo, outTypeByNodeOutput: graph.outTypeByNodeOutput, inTypeByNodeInput: graph.inTypeByNodeInput,
     screenToFlow, onPushHistory,

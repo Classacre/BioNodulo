@@ -26,7 +26,7 @@ from bionodulo.ai.skills import SKILL_TOOLS, plain_name_refusal
 from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
 from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
-from bionodulo.core.credentials import REDACTED, is_secret_key, redact_error_text, redact_tree
+from bionodulo.core.credentials import REDACTED, is_pass_name, is_secret_key, redact_error_text, redact_tree
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, run_id_stem, safe_run_dir
 
 logger = logging.getLogger(__name__)
@@ -1762,16 +1762,16 @@ def _declared_inputs(registry: Any, node_type: str) -> dict[str, Any] | None:
 #: can also reach the app's own modules or a startup folder). No reading of the
 #: tools' inputs can see this, so the writing side is what counts.
 _WRITES_ANY_FILE = frozenset({"write_file"})
-#: Names a node's run takes from its values as run plumbing, not as an input:
-#: CommandNode.run (and the CWL runtimes) take `output_dir` as the folder the
-#: tool runs in and writes to, so a workflow that sets it puts a step's outputs
-#: into another step's folder; `context` is the run's own ExecutionContext,
-#: which the executor hands every node (a value under that name makes the
-#: node's call fail today, but it is not the workflow's to give). Other names
-#: in that path are not plumbing a workflow can set: CommandNode overwrites
-#: `output`, and the executor drops names starting with '_' that the type does
-#: not declare. A step that gives `output_dir` or `context`, or is fed one by
-#: a link, counts unless its type shows an input of that name.
+#: Names a node's run takes as run plumbing, not as an input: `output_dir` is
+#: the folder the tool runs in and writes to (CommandNode.run and the CWL
+#: runtimes), `context` the run's own ExecutionContext. Neither is the
+#: workflow's to give, and the executor drops a value a workflow gives or
+#: links under them unless the type declares an input of that name; the check
+#: counts such a step all the same, as it reads the workflow, not the engine.
+#: Other names in that path are not plumbing a workflow can set: CommandNode
+#: overwrites `output`, and the executor drops names starting with '_' that
+#: the type does not declare. A step that gives `output_dir` or `context`, or
+#: is fed one by a link, counts unless its type shows an input of that name.
 _RUN_PLUMBING = frozenset({"output_dir", "context"})
 
 
@@ -2217,7 +2217,10 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
     if _PRIVATE_KEY_RE.search(data):
         return {"error": "This workspace file holds a private key; it is not accessible to the assistant."}
     suffix = target.suffix.lower()
-    data = _redact_structured_text(data, suffix) if suffix in _STRUCTURED_SUFFIXES else _redact_plain_text(data)
+    if suffix in _STRUCTURED_SUFFIXES:
+        data = _redact_structured_text(data, suffix)
+    else:
+        data = _redact_plain_text(data, config=suffix in _CONFIG_SUFFIXES)
     return {"path": path, "content": data[:cap], "truncated": not whole or len(data) > cap}
 
 
@@ -2281,16 +2284,31 @@ def _tagged_safe_loader() -> type:
 
 
 def _collect_masked_strings(original: Any, redacted: Any, found: set[str]) -> None:
-    """Gather the non-empty strings that sat directly under a masked key."""
+    """Gather the non-empty strings (the values, not the keys) held under a masked key.
+
+    A plural name (``secrets``, ``credentials``) usually holds a mapping or a
+    list, whose every leaf is masked with it, so every leaf is gathered.
+    """
     if redacted == REDACTED and original != REDACTED:
-        items = original if isinstance(original, list) else [original]
-        found.update(item for item in items if isinstance(item, str) and item)
+        _collect_leaf_strings(original, found)
     elif isinstance(original, dict) and isinstance(redacted, dict):
         for key, item in original.items():
             _collect_masked_strings(item, redacted.get(key), found)
     elif isinstance(original, list) and isinstance(redacted, list):
         for item, masked in zip(original, redacted):
             _collect_masked_strings(item, masked, found)
+
+
+def _collect_leaf_strings(value: Any, found: set[str]) -> None:
+    if isinstance(value, str):
+        if value and value != REDACTED:
+            found.add(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _collect_leaf_strings(item, found)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_leaf_strings(item, found)
 
 
 def _mask_strings(value: Any, secrets: set[str]) -> Any:
@@ -2317,6 +2335,9 @@ _QUOTED_VALUE_RE = re.compile(r""""(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'"""
 # A YAML block scalar header ('|', '>-', '!vault |'): the secret is on the
 # more-indented lines that follow.
 _BLOCK_SCALAR_RE = re.compile(r"(?:!\S*[ \t]+)?[|>][+-]?[0-9]?[ \t]*(?:#.*)?")
+# A true or false that is the whole value says whether there is a secret
+# (inherit_secrets: true), and is none.
+_SWITCH_RE = re.compile(r"(?:true|false)[ \t]*[,;]?[ \t]*(?:(?:#|//).*)?\Z", re.IGNORECASE)
 # A string in triple quotes (TOML, Python) may run over several lines.
 _TRIPLE_QUOTES = ('"""', "'''")
 # A comment to the end of the line: '#' (YAML, TOML, shell) or '//' (JSON
@@ -2352,24 +2373,42 @@ _TEXT_SECRET_NAME_RE = re.compile(
     r"(?:[a-z0-9]+[._-])*(?:[a-z0-9]*(?:password|passwd|passphrase)|secret|token|authorization"
     r"|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)"
 )
+# A file that is a configuration (.env, .ini) also names a secret in the plural
+# (credentials, secrets, passwords) and by "pass", alone or after a word that
+# says whose it is (db_pass). In code and notes these are variables, types and
+# words ("secrets: set[str]", "pass: 12" in a report), so they do not count
+# there; db_pass=x is masked there by the rules of the run log mask.
+_CONFIG_SECRET_NAME_RE = re.compile(
+    r"(?:[a-z0-9]+[._-])*(?:[a-z0-9]*(?:password|passwd|passphrase)s|secrets|credentials)"
+)
+_CONFIG_SUFFIXES = frozenset({".env", ".ini", ".cfg", ".conf", ".properties", ".toml"})
 
 
 def _names_a_secret_in_text(name: str) -> bool:
     return bool(_TEXT_SECRET_NAME_RE.fullmatch(_CAMEL_HUMP_RE.sub(r"\1_\2", name).lower()))
 
 
-def _redact_plain_text(text: str) -> str:
+def _names_a_secret_in_config(name: str) -> bool:
+    return (
+        _names_a_secret_in_text(name)
+        or bool(_CONFIG_SECRET_NAME_RE.fullmatch(_CAMEL_HUMP_RE.sub(r"\1_\2", name).lower()))
+        or is_pass_name(name)
+    )
+
+
+def _redact_plain_text(text: str, *, config: bool = False) -> str:
     """Mask the secrets in a text file that is not JSON or YAML: a script, a config, notes, a log, data.
 
     The value after a name that ends in a secret word is masked, over the
     lines its brackets or triple quotes keep open too; then the rules of the
     run log mask apply (token shapes, the passwords of curl and sshpass, a
-    URL's user info and signed query).
+    URL's user info and signed query). ``config`` says the file is a
+    configuration, which names secrets more widely.
     """
-    return redact_error_text(_redact_secret_lines(text, structured=False))
+    return redact_error_text(_redact_secret_lines(text, structured=False, config=config))
 
 
-def _redact_secret_lines(text: str, *, structured: bool = True) -> str:
+def _redact_secret_lines(text: str, *, structured: bool = True, config: bool = False) -> str:
     """Mask the values after secret-looking keys, line by line, in text that is not parsed.
 
     A value that goes on below its key's line (see :class:`_Below`) is masked
@@ -2408,17 +2447,17 @@ def _redact_secret_lines(text: str, *, structured: bool = True) -> str:
                 output.append(masked_line)
                 continue
             below = _Below()
-        masked, below = _redact_secret_line(body, structured)
+        masked, below = _redact_secret_line(body, structured, config)
         block_indent = indent
         output.append(masked + ending)
     return "".join(output)
 
 
-def _redact_secret_line(body: str, structured: bool = True) -> tuple[str, _Below]:
+def _redact_secret_line(body: str, structured: bool = True, config: bool = False) -> tuple[str, _Below]:
     """Mask one line; also report where a secret value started here goes on."""
     parts: list[str] = []
     position = 0
-    names_a_secret = is_secret_key if structured else _names_a_secret_in_text
+    names_a_secret = is_secret_key if structured else _names_a_secret_in_config if config else _names_a_secret_in_text
     while (lead := _KEY_LEAD_RE.search(body, position)) is not None:
         parts.append(body[position:lead.end()])
         position = lead.end()
@@ -2439,6 +2478,8 @@ def _redact_secret_line(body: str, structured: bool = True) -> tuple[str, _Below
         if quoted:
             parts.append(f"{quoted.group(0)[0]}{REDACTED}{quoted.group(0)[0]}")
             position = quoted.end()
+            continue
+        if _SWITCH_RE.match(body, position):
             continue
         rest = body[position:]
         if not rest.strip() or (structured and _BLOCK_SCALAR_RE.fullmatch(rest)):
