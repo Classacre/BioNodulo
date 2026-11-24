@@ -1,5 +1,5 @@
 import type { CloudRunOutput } from '../types';
-import { safeHttpsUrl } from '../mcp/host';
+import { safeHttpsUrl } from '../mcp/hostUtils';
 import { getMcpRuntime } from '../mcp/runtime';
 
 /** Open a fresh, manifest-verified attachment URL without buffering file bytes.

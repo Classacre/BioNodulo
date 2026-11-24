@@ -265,23 +265,24 @@ describe('the right dock gives the focus back to where it was opened from', () =
     expect(badge).toHaveFocus();
   });
 
-  it('to the control that held the focus when the panel opened, when it is still there', () => {
+  it('to the control that held the focus when the panel opened, when it is still there', async () => {
     render(<><button type="button" onClick={() => openRightDock('runs')}>On the canvas</button><Dock /></>);
     const canvas = screen.getByRole('button', { name: 'On the canvas' });
     canvas.focus();
     fireEvent.click(canvas);
-    const filter = screen.getByRole('textbox', { name: 'Filter runs' });
+    // The Runs panel's code loads the first time it opens.
+    const filter = await screen.findByRole('textbox', { name: 'Filter runs' });
     filter.focus();
     fireEvent.keyDown(filter, { key: 'Escape' });
     expect(store.get(rightDockAtom)).toBeNull();
     expect(canvas).toHaveFocus();
   });
 
-  it('to the panel\'s own button when the focus was nowhere in particular', () => {
+  it('to the panel\'s own button when the focus was nowhere in particular', async () => {
     render(<><header className="topbar"><button type="button" className="runs-button">Runs</button></header><Dock /></>);
     (document.activeElement as HTMLElement | null)?.blur();
     act(() => openRightDock('runs'));
-    const filter = screen.getByRole('textbox', { name: 'Filter runs' });
+    const filter = await screen.findByRole('textbox', { name: 'Filter runs' });
     filter.focus();
     fireEvent.keyDown(filter, { key: 'Escape' });
     expect(screen.getByRole('button', { name: 'Runs' })).toHaveFocus();

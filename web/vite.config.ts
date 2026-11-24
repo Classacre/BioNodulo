@@ -49,7 +49,8 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       output: {
-        // Cache large runtime libraries separately from application code.
+        // Cache large runtime libraries separately from application code. The
+        // names are what scripts/check-bundle-size.mjs looks for.
         manualChunks(id) {
           // Normalise Windows backslashes so the checks work on every OS.
           const p = id.replace(/\\/g, '/');
@@ -61,10 +62,15 @@ export default defineConfig({
               p.includes('/node_modules/y-protocols/') ||
               p.includes('/node_modules/y-websocket/') ||
               p.includes('/node_modules/lib0/')) return 'yjs';
+          // React Flow's stylesheet stays with the canvas styles that override it,
+          // so the order of those rules does not change.
+          if ((p.includes('/node_modules/@xyflow/') && !p.endsWith('.css')) ||
+              p.includes('/node_modules/d3-')) return 'xyflow';
           if (p.includes('/node_modules/fuse.js/')) return 'fuse';
           if (p.includes('/node_modules/i18next/') ||
               p.includes('/node_modules/react-i18next/')) return 'i18n';
           if (p.includes('/node_modules/zod/')) return 'zod';
+          if (p.includes('/node_modules/@clerk/')) return 'clerk';
           return undefined;
         },
       },

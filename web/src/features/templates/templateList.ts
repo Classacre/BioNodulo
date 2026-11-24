@@ -51,7 +51,10 @@ export async function fetchTemplateList(): Promise<TemplateList> {
     return { templates, failed: false };
   } catch (err) {
     logError('templates.load', err);
-    const templates = listLocalTemplates() as TemplateCardInfo[];
+    const templates: TemplateCardInfo[] = await listLocalTemplates().catch(error => {
+      logError('templates.local', error);
+      return [];
+    });
     return { templates, failed: templates.length === 0 };
   }
 }
