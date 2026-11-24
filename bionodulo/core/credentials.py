@@ -815,8 +815,10 @@ class _CommandReader:
     (env, sudo, time, nice, timeout, xargs, ssh HOST, docker or podman run
     IMAGE and exec CONTAINER, kubectl exec ... --, wsl, apptainer exec IMAGE,
     conda, mamba, micromamba or pixi run) it is the command the launcher
-    runs. An argument that only contains a program's name (a path such as
-    /data/mysql, a word after another program) is not that program.
+    runs; a container started with --entrypoint runs that program with the
+    words after its image. An argument that only contains a program's name
+    (a path such as /data/mysql, a word after another program) is not that
+    program.
     """
 
     def __init__(self) -> None:
@@ -826,6 +828,8 @@ class _CommandReader:
         self._launcher: _Launcher | None = None
         self._command_next = True
         self._value_next = False
+        self._option = ""
+        self._entrypoint = ""
         self._words = 0
         self._options_ended = False
 
@@ -842,12 +846,17 @@ class _CommandReader:
             return True
         if self._value_next:
             self._value_next = False
+            if self._option == "--entrypoint":
+                self._entrypoint = argument
         elif argument == "--" and not self._options_ended:
             self._options_ended = True
             self._command_next = launcher.after_double_dash or (not self._words and not launcher.subcommands)
         elif argument.startswith("-") and len(argument) > 1 and not self._options_ended:
             self._command_next = argument in launcher.command_options
             self._value_next = not self._command_next and launcher.takes_value(argument)
+            self._option = argument
+            if argument.startswith("--entrypoint="):
+                self._entrypoint = argument.partition("=")[2]
         elif launcher.after_double_dash:
             pass
         elif launcher.subcommands:
@@ -858,9 +867,13 @@ class _CommandReader:
                 return self.read(argument)
             self._launcher, self._words, self._options_ended = subcommand, subcommand.words, False
         elif self._words:
-            # What follows the image, the container or the host is the command.
+            # What follows the image, the container or the host is the
+            # command, or the arguments of the container's entrypoint.
             self._words -= 1
-            self._command_next = not self._words
+            if not self._words and self._entrypoint:
+                self._start(self._entrypoint)
+            else:
+                self._command_next = not self._words
         elif not (launcher.assignments and _ENVIRONMENT_ASSIGNMENT_RE.match(argument)):
             self._start(argument)
         return False
@@ -870,6 +883,7 @@ class _CommandReader:
         self.login = False
         self._launcher = _LAUNCHERS.get(self.program)
         self._command_next = self._value_next = self._options_ended = False
+        self._option = self._entrypoint = ""
         self._words = self._launcher.words if self._launcher else 0
 
 

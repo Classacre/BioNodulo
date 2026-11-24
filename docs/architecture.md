@@ -284,9 +284,11 @@ whatever it holds (a quote, a blank, a line break):
   `timeout`, `stdbuf`, `xargs`, `ssh HOST`, `docker` or `podman` `run
   IMAGE`, `exec CONTAINER` and `compose run` or `exec SERVICE`, `kubectl exec
   ... --`, `wsl` (after `--` or `-e`), `apptainer exec IMAGE`, and `conda`,
-  `mamba`, `micromamba` or `pixi` `run`. A path or an argument that only
-  holds a program's name switches nothing on (`find /data/mysql -print`,
-  `docker run img tool login -p 4` keep their `-p`);
+  `mamba`, `micromamba` or `pixi` `run`; a container started with
+  `--entrypoint` runs that program with the words after its image. A path or
+  an argument that only holds a program's name switches nothing on
+  (`find /data/mysql -print`, `docker run img tool login -p 4` keep their
+  `-p`);
 - the argument after an option that names a secret (`--password`,
   `--db-password`, `--token`, `--api-key`, `--passphrase`, `--accessToken`)
   and what follows its `=`;
@@ -341,6 +343,9 @@ which hold for a shell string and for the text inside one argument:
   angle bracket;
 - the value after an option and a blank is not masked when it begins with
   `-` (`--password -x`);
+- a bare value ends at a comma that begins the next pair, so a bare password
+  that holds a comma followed by a name and `=` (`--password=a,b=c`) is shown
+  from that comma (a quoted one is masked whole);
 - a flag and its value in one double-quoted word (`"-ualice:x y"`) is not
   read for curl and sshpass;
 - a password that is quoted inside a script that is itself quoted
