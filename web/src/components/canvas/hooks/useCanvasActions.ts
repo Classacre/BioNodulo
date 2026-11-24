@@ -78,14 +78,19 @@ export function useCanvasActions({
 
   // Lays out with the sizes React Flow measured, into the block that is
   // largest in the frame a fit leaves of the canvas, then frames the result.
+  // The nodes it moved end in the frame they lie in, as after any move.
   const autoLayout = useCallback(() => {
-    emitNodes(arrangeNodes(refs.nodes.current, refs.edges.current, n => {
+    const sizeOf = (n: WorkflowNode) => {
       const rfn = rf.getNode(n.id);
       return {
         width: rfn?.measured?.width ?? n.ui?.width ?? NODE_WIDTH,
         height: rfn?.measured?.height ?? n.ui?.height ?? 80,
       };
-    }, frameAspect()));
+    };
+    const before = refs.nodes.current;
+    const arranged = arrangeNodes(before, refs.edges.current, sizeOf, frameAspect());
+    const moved = new Set(arranged.filter((n, i) => n !== before[i]).map(n => n.id));
+    emitNodes(moved.size ? settleFrames(arranged, moved, sizeOf) : arranged);
     onPushHistory();
     requestAnimationFrame(() => fitView());
   }, [rf, refs, frameAspect, emitNodes, onPushHistory, fitView]);
