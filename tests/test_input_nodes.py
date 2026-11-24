@@ -347,7 +347,7 @@ def test_url_cache_uses_the_complete_url_not_only_the_basename(
         calls.append(request.full_url)
         return _Response(urls[request.full_url])
 
-    monkeypatch.setattr(input_adapter.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(input_adapter, "_urlopen", fake_urlopen)
     context = SimpleNamespace(workspace_dir=tmp_path)
     first = input_adapter._download_to_cache(
         next(iter(urls)), context, decompress_gzip=False
@@ -379,7 +379,7 @@ def test_failed_gzip_decode_does_not_poison_the_cache(
         calls += 1
         return _Response(next(payloads))
 
-    monkeypatch.setattr(input_adapter.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(input_adapter, "_urlopen", fake_urlopen)
     context = SimpleNamespace(workspace_dir=tmp_path)
     url = "https://example.org/reference.fa.gz"
 
@@ -407,8 +407,8 @@ async def test_remote_fasta_gzip_is_atomically_decoded_for_legacy_templates(
 ) -> None:
     payload = gzip.compress(b">ref\nACGT\n")
     monkeypatch.setattr(
-        input_adapter.urllib.request,
-        "urlopen",
+        input_adapter,
+        "_urlopen",
         lambda *_args, **_kwargs: _Response(payload),
     )
     context = SimpleNamespace(
@@ -440,7 +440,7 @@ async def test_remote_fastq_and_generic_gzip_preserve_compressed_bytes(
     def fake_urlopen(request: Any, **_kwargs: Any) -> _Response:
         return _Response(payloads[request.full_url])
 
-    monkeypatch.setattr(input_adapter.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(input_adapter, "_urlopen", fake_urlopen)
     context = SimpleNamespace(workspace_dir=tmp_path / "workspace")
 
     fastq_result = await InputFASTQNode().run(
@@ -532,8 +532,8 @@ async def test_remote_vcf_gzip_bytes_and_suffix_are_preserved(
 ) -> None:
     payload = gzip.compress(b"##fileformat=VCFv4.5\n")
     monkeypatch.setattr(
-        input_adapter.urllib.request,
-        "urlopen",
+        input_adapter,
+        "_urlopen",
         lambda *_args, **_kwargs: _Response(payload),
     )
     context = SimpleNamespace(
@@ -675,7 +675,7 @@ def test_url_cache_validates_fasta_before_promotion(tmp_path, monkeypatch):
 
         return _Resp()
 
-    monkeypatch.setattr(adapter_mod.urllib.request, "urlopen", fake_urlopen_gz)
+    monkeypatch.setattr(adapter_mod, "_urlopen", fake_urlopen_gz)
     dest = adapter_mod._download_to_cache(
         "https://example.org/genome.fa.gz", ctx, decompress_gzip=True
     )
