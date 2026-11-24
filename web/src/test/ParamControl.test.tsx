@@ -13,7 +13,7 @@ function control(spec: InputSpec, { value, optional = false, variant = 'node', p
   value?: unknown; optional?: boolean; variant?: ParamControlVariant; pKey?: string;
 } = {}) {
   const onCommit = vi.fn();
-  // A node body, so Enter has a next field to go to.
+  // A node body with a second field, which Enter must not go into.
   render(
     <div className="bio-node-widgets">
       <ParamControl variant={variant} pKey={pKey} spec={spec} value={value} optional={optional} onCommit={onCommit} />
@@ -75,7 +75,8 @@ describe('a number field', () => {
     fireEvent.change(field, { target: { value: '12' } });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(onCommit).toHaveBeenCalledExactlyOnceWith(12);
-    expect(screen.getByLabelText('Next field')).toHaveFocus();
+    expect(field).not.toHaveFocus();
+    expect(screen.getByLabelText('Next field')).not.toHaveFocus();
   });
 
   it('steps with the arrow keys by its step, within its bounds', () => {
@@ -101,8 +102,7 @@ describe('a number field', () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it('keeps a value committed with Enter when Escape follows in the same field', () => {
-    // The only field of a node: Enter commits and the focus stays where it is.
+  it('leaves the field on Enter; focused again, Escape puts back the value Enter committed', () => {
     function Node() {
       const [value, setValue] = useState<unknown>(3);
       return <div className="bio-node-widgets">
@@ -113,8 +113,8 @@ describe('a number field', () => {
     const field = screen.getByLabelText('Value');
     type(field, '12');
     fireEvent.keyDown(field, { key: 'Enter' });
-    expect(field).toHaveFocus();
-    fireEvent.change(field, { target: { value: '13' } });
+    expect(field).not.toHaveFocus();
+    type(field, '13');
     fireEvent.keyDown(field, { key: 'Escape' });
     expect(field).toHaveValue('12');
   });

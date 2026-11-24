@@ -11,7 +11,8 @@
 // changes layer, so a value set back to its default does not take its row
 // away from under the user; the layers settle when the focus leaves the node.
 // Tab and Shift+Tab go round the fields of the node in the order they are
-// drawn.
+// drawn; a field they reach out of sight is brought into sight
+// (hooks/useFieldFocusGuard).
 //
 // Every parameter that a link can set has a connection point at the start of
 // its row, shown while the node is hovered, while a link is being drawn or
