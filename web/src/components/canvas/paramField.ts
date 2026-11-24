@@ -4,10 +4,18 @@
 // control; the node body (NodeWidgets) uses moveFieldFocus for Tab.
 //
 // Only a real edit commits: focusing and leaving a field must not write a
-// default the node does not store. On the node, Escape puts back what the
-// field held when it was focused and leaves it. In the dialog, Escape in a
-// field with an edit puts the stored value back and leaves the dialog open.
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+// default the node does not store. On the node, Enter in a one-line field
+// commits and gives the keyboard back to the canvas (leaveFieldForNode), so
+// a key pressed next is a canvas shortcut, never a character in a field the
+// user did not choose; Escape puts back what the field held when it was
+// focused and leaves it. In the dialog, Escape in a field with an edit puts
+// the stored value back and leaves the dialog open. A field that leaves the
+// page while it has the focus (its node collapsed or deleted by someone
+// else, its parameter linked) drops what was typed and not yet committed, as
+// Escape does: whatever holds the node by then may not be the node it was
+// typed for. Everything else that ends an edit on the canvas (a press
+// elsewhere, the field going out of sight) is in hooks/useFieldFocusGuard.
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import type { NumberError } from '../../utils/paramValidation';
@@ -28,9 +36,23 @@ export function moveFieldFocus(from: Element, direction: 1 | -1): boolean {
   const index = fields.indexOf(from as Field);
   if (index < 0 || fields.length === 0) return false;
   const next = fields[(index + direction + fields.length) % fields.length];
-  next.focus();
+  // The page must not scroll the canvas to show it: the canvas brings a
+  // field it cannot show into sight by moving the view (useFieldFocusGuard).
+  next.focus({ preventScroll: true });
   if (next instanceof HTMLInputElement && next.type === 'text') next.select();
   return true;
+}
+
+/**
+ * Ends the edit of a field on a node and gives the keyboard back to the
+ * canvas: the node takes the focus (it stays selected, arrow keys move it,
+ * the canvas shortcuts apply), or, where the node cannot hold the focus,
+ * the page does.
+ */
+export function leaveFieldForNode(field: HTMLElement): void {
+  const node = field.closest<HTMLElement>('.react-flow__node');
+  if (node && node.tabIndex >= 0) node.focus({ preventScroll: true });
+  else field.blur();
 }
 
 export type FieldError = NumberError | 'invalid-json';
@@ -72,10 +94,17 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
     setError(null);
     checkedField.current?.setCustomValidity('');
     edited.current = false;
-    // A field that keeps the focus through a commit (Enter in a node's only
-    // field) holds the committed value from then on.
+    // A field that has the focus while its value changes from outside (a
+    // collaborator, a commit that keeps the dialog's field focused) holds
+    // the new value from then on.
     if (onFocusState.current) onFocusState.current = { local: next, edited: false, error: null };
   }, [external, value, isNumberField]);
+  // Removed while focused: the browser blurs the field as it goes, and that
+  // blur commits nothing.
+  useLayoutEffect(() => {
+    leavingWithoutCommit.current = false;
+    return () => { leavingWithoutCommit.current = true; };
+  }, []);
   const change = (next: unknown) => { setLocal(next); edited.current = true; };
   const commit = (next: unknown) => {
     if (!edited.current) return;
@@ -122,11 +151,14 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
     setLocal(isNumberField ? numberText(external) : external);
     showError(event.currentTarget, null);
   };
-  /** Enter in a one-line field: commit (through the blur) and go on to the next field. */
+  /**
+   * Enter in a one-line field: commit and, on the node, end the edit. Text
+   * that is not a valid number keeps the field, with its reason.
+   */
   const onEnter = (event: KeyboardEvent<HTMLInputElement>, commitHere: () => boolean) => {
     event.preventDefault();
     if (!commitHere()) return;
-    if (onNode) moveFieldFocus(event.currentTarget, 1);
+    if (onNode) leaveFieldForNode(event.currentTarget);
   };
   const skipBlur = () => {
     if (!leavingWithoutCommit.current) return false;
