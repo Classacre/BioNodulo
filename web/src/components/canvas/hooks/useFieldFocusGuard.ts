@@ -131,9 +131,20 @@ export function useFieldFocusGuard({ hostRef, locked }: { hostRef: RefObject<HTM
     const onMouseDown = (event: MouseEvent) => {
       if (outOfSight(event.target)) event.preventDefault();
     };
+    // The click still goes on to the node, which it selects. A label's click
+    // is cancelled, so it does not pass to its field; so is a colour swatch's,
+    // which would open its chooser. A check box is turned over by the browser
+    // before the click is dispatched, and React commits it from the click: it
+    // is turned back here, before React looks, so there is no change to
+    // commit. Cancelling the click instead would turn it over once more after
+    // the dispatch in some engines (jsdom) and not in others.
     const onClick = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target && !target.closest(CONTROL) && target.closest('label') && outOfSight(target)) event.preventDefault();
+      if (!target || !outOfSight(target)) return;
+      const control = target.closest(CONTROL);
+      if (!control && target.closest('label')) event.preventDefault();
+      else if (control instanceof HTMLInputElement && control.type === 'color') event.preventDefault();
+      else if (control instanceof HTMLInputElement && control.type === 'checkbox') control.checked = !control.checked;
     };
 
     // Tab (moveFieldFocus, or the page's own order) moves the focus while its

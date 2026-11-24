@@ -530,6 +530,30 @@ test.describe('the keyboard goes only to a field in sight', () => {
     await finish(page);
     judge('11b press on a field cut by the canvas edge, keys', before, middle, await seen(page, ids), []);
   });
+
+  test('11c. a press on a check box cut by the edge of the canvas does not turn it over', async ({ editorHost, page }) => {
+    const ids = await open(editorHost, page);
+    await frame(page, ids, 'show');
+    const flag = fieldOf(page, ids, 'show', 'show_type');
+    await expect(flag).toHaveAttribute('type', 'checkbox');
+    const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+    const box = (await flag.boundingBox())!;
+    // Half of the check box beyond the right edge of the canvas.
+    await pan(page, pane.x + pane.width - box.x - box.width / 2, 0);
+    const cut = (await flag.boundingBox())!;
+    expect(cut.x + cut.width).toBeGreaterThan(pane.x + pane.width);
+    await finish(page);
+    await expect(nodeOf(page, ids, 'show')).not.toHaveClass(/selected/);
+    const before = await seen(page, ids);
+    await page.mouse.click(cut.x + 3, cut.y + cut.height / 2);
+    await expect.soft(nodeOf(page, ids, 'show')).toHaveClass(/selected/);
+    const middle = await seen(page, ids);
+    expectCanvasKeyboard(middle);
+    expect.soft(changes(before, middle), 'the press changed a parameter').toEqual([]);
+    await pressCanvasKeys(page);
+    await finish(page);
+    judge('11c press on a check box cut by the canvas edge, keys', before, middle, await seen(page, ids), []);
+  });
 });
 
 test.describe('while the user edits a field', () => {

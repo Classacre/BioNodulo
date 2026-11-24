@@ -37,6 +37,7 @@ const form: NodeMetadata = {
     notes: { type: 'STRING', default: '', multiline: true },
     count: { type: 'INT', default: 3 },
     flag: { type: 'BOOLEAN', default: false },
+    tint: { type: 'STRING', default: '#336699', display: 'color' },
   } },
   return_names: ['out'], return_types: ['STRING'],
 };
@@ -248,6 +249,42 @@ describe('a field out of sight', () => {
     }
     expect(flag.checked).toBe(false);
     expect(harness.historySteps()).toBe(0);
+  });
+
+  it('does not change a check box from a press on its visible part, and the press selects the node', async () => {
+    const harness = await canvas();
+    const flag = fieldIn('a', 'flag') as HTMLInputElement;
+    // Cut by the right edge of the canvas.
+    place(flag, { x: 495, y: 100, width: 14, height: 14 });
+    expect(fireEvent.mouseDown(flag)).toBe(false);
+    fireEvent.click(flag);
+    expect(flag).not.toHaveFocus();
+    expect(flag.checked).toBe(false);
+    expect(paramOf(harness, 'a', 'flag')).toBeUndefined();
+    expect(harness.historySteps()).toBe(0);
+    await waitFor(() => expect(nodeElement('a')).toHaveClass('selected'));
+  });
+
+  it('does not open the chooser of a colour swatch from a press on its visible part', async () => {
+    const harness = await canvas();
+    const tint = fieldIn('a', 'tint') as HTMLInputElement;
+    expect(tint.type).toBe('color');
+    place(tint, { x: 480, y: 160, width: 40, height: 20 });
+    expect(fireEvent.mouseDown(tint)).toBe(false);
+    expect(fireEvent.click(tint)).toBe(false);
+    expect(tint).not.toHaveFocus();
+    expect(paramOf(harness, 'a', 'tint')).toBeUndefined();
+    expect(harness.historySteps()).toBe(0);
+  });
+
+  it('still takes a press on a check box in sight', async () => {
+    const harness = await canvas();
+    const flag = fieldIn('a', 'flag') as HTMLInputElement;
+    place(flag, { x: 100, y: 100, width: 14, height: 14 });
+    expect(fireEvent.click(flag)).toBe(true);
+    expect(flag.checked).toBe(true);
+    expect(paramOf(harness, 'a', 'flag')).toBe(true);
+    expect(harness.historySteps()).toBe(1);
   });
 
   it('does not take the focus from a press on its visible part', async () => {
