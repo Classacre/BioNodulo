@@ -15,12 +15,14 @@ import tempfile
 import uuid
 import time
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, BinaryIO
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 
+from bionodulo import __version__
 from bionodulo.api.app_state import app_state, setting_literal
 from bionodulo.api.gates import is_tunnel_request
 from bionodulo.api.system_stats import router as system_stats_router
@@ -37,6 +39,7 @@ from bionodulo.api.schemas import (
     WorkflowExportRequest,
     WorkflowTriggerEvaluateRequest,
 )
+from bionodulo.contract.release import CONTRACT_VERSION, HealthInfo
 from bionodulo.core.config import Settings
 from bionodulo.core.credentials import redact_tree
 from bionodulo.core.events import EventHub
@@ -156,10 +159,29 @@ router.include_router(system_stats_router)
 router.include_router(previews_router)
 
 
-@router.get("/health")
-async def health_check() -> dict[str, str]:
-    """Liveness probe for container orchestration."""
-    return {"status": "ok"}
+_CATALOG_LOCK = Path(__file__).resolve().parents[1] / "nodes" / "generated" / "catalog.lock.json"
+
+
+@lru_cache(maxsize=1)
+def _catalog_digest() -> str | None:
+    """The digest the shipped catalogue lock records, read once; null when the lock is missing or unreadable."""
+    try:
+        digest = json.loads(_CATALOG_LOCK.read_text(encoding="utf-8")).get("catalog_digest")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return digest if isinstance(digest, str) else None
+
+
+@router.get("/health", response_model=HealthInfo)
+async def health_check() -> HealthInfo:
+    """Liveness probe, and which release this backend is: the website compares the commit with its pin."""
+    return HealthInfo(
+        status="ok",
+        version=__version__,
+        commit=os.environ.get("BIONODULO_APP_COMMIT", "").strip() or None,
+        catalog_digest=_catalog_digest(),
+        contract_version=CONTRACT_VERSION,
+    )
 
 
 # ---------------------------------------------------------------------------
