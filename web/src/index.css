@@ -3906,9 +3906,10 @@ kbd {
   padding: 8px 0;
 }
 
+/* The sort menu is as wide as its longest option in the language shown. */
 .template-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 116px;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   margin-bottom: 8px;
 }

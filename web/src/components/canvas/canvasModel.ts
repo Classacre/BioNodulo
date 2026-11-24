@@ -166,6 +166,10 @@ export interface WorkflowCanvasRef {
   setViewport: (viewport: { x: number; y: number; scale: number }) => void;
   getViewport: () => { x: number; y: number; scale: number };
   getSelectedNodeIds: () => string[];
+  /** The links selected on the canvas (Delete removes them with the nodes). */
+  getSelectedLinkIds: () => string[];
+  /** The frames among the selected nodes (what Ungroup dissolves). */
+  getSelectedFrameIds: () => string[];
   executeSelected: () => void;
   /**
    * Project a screen (client) point to flow coordinates, with React Flow's

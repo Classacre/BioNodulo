@@ -1080,7 +1080,7 @@ export default function App() {
   const canvasRef = useRef<WorkflowCanvasRef>(null);
   const getHistoryViewport = useCallback(() => canvasRef.current?.getViewport(), []);
   const {
-    queuePatch: queueHistoryPatch, pushHistory, commitPatch: commitHistoryPatch, isCurrent: isCurrentHistory, undo, redo,
+    queuePatch: queueHistoryPatch, pushHistory, commitPatch: commitHistoryPatch, isCurrent: isCurrentHistory, undo, redo, canUndo, canRedo,
     begin: beginHistory, end: endHistory,
   } = useOwnedWorkflowHistory({
     owner: browserStorageOwnership,
@@ -1571,6 +1571,8 @@ export default function App() {
     toggleFocusMode,
     undo,
     redo,
+    canUndo,
+    canRedo,
     toggleSetting: key => setSetting(key, !getSetting(key)),
     addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch })(),
     nodeCatalog: () => objectInfo,
@@ -1735,7 +1737,7 @@ export default function App() {
         if (last) canvasRef.current?.focusNode(last);
         else setRunsDrawerOpen(true);
       },
-      showConsole: runId => (runId ? showRunLog(runId) : showConsole()),
+      showConsole: (runId, nodeId) => (runId ? showRunLog(runId, nodeId) : showConsole()),
     });
     return () => runFeedback.setHost(null);
   }, [objectInfo]);

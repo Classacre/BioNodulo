@@ -71,7 +71,7 @@ describe('commands that submit a run', () => {
 
   it('gives Run selected and the batch sheet the same guards as Run', async () => {
     const executeSelected = vi.fn();
-    const { services } = install({ submittingRun: true, canvas: { executeSelected } as never });
+    const { services } = install({ submittingRun: true, hasSelection: true, canvas: { executeSelected } as never });
 
     await expect(executeCommand('workflow.runSelected')).resolves.toBe(false);
     await expect(executeCommand('workflow.batchSheet')).resolves.toBe(false);
@@ -83,6 +83,22 @@ describe('commands that submit a run', () => {
     await expect(executeCommand('workflow.batchSheet')).resolves.toBe(true);
     expect(executeSelected).toHaveBeenCalledOnce();
     expect(services.openDialog).toHaveBeenCalledExactlyOnceWith('batchSheet');
+  });
+});
+
+describe('Run selected', () => {
+  it('has nothing to run on an empty selection, from the menu, the palette or a key', async () => {
+    const executeSelected = vi.fn();
+    const commands = installTestCommands({ hasSelection: false, canvas: { executeSelected } as never });
+    try {
+      await expect(executeCommand('workflow.runSelected')).resolves.toBe(false);
+      expect(executeSelected).not.toHaveBeenCalled();
+      act(() => commands.setContext({ hasSelection: true }));
+      await expect(executeCommand('workflow.runSelected')).resolves.toBe(true);
+      expect(executeSelected).toHaveBeenCalledOnce();
+    } finally {
+      commands.dispose();
+    }
   });
 });
 

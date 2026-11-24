@@ -139,7 +139,7 @@ describe('TopBar', () => {
     act(() => commands.setContext({ readOnlyViewer: true }));
     expect(run).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
-    expect(screen.getByRole('menuitem', { name: /Run on Cloud/ })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: /Run on cloud/ })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: /Run selected nodes/ })).toBeDisabled();
     fireEvent.click(screen.getByRole('menuitem', { name: /More/ }));
     expect(screen.getByRole('menuitem', { name: /Batch from sheet/ })).toBeDisabled();
@@ -148,12 +148,12 @@ describe('TopBar', () => {
     act(() => commands.setContext({ readOnlyViewer: false, submittingRun: true }));
     expect(run).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
-    expect(screen.getByRole('menuitem', { name: /Run on Cloud/ })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: /Run on cloud/ })).toBeDisabled();
     fireEvent.keyDown(document, { key: 'Escape' });
 
     act(() => commands.setContext({ submittingRun: false }));
     fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /Run on Cloud/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Run on cloud/ }));
     expect(commands.services.runOnCloud).toHaveBeenCalledOnce();
   });
 
@@ -258,11 +258,14 @@ describe('TopBar', () => {
     toggle.focus();
     fireEvent.keyDown(toggle, { key: 'ArrowDown' });
 
+    // Nothing is selected: Run selected nodes has nothing to run, so focus starts on the next row.
     expect(screen.getByRole('menu')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /Run selected nodes/ })).toHaveFocus();
+    expect(screen.getByRole('menuitem', { name: /Run selected nodes/ })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: /Run on cloud/ })).toHaveFocus();
   });
 
   it('moves focus through open run options with arrow and home/end keys', async () => {
+    act(() => commands.setContext({ hasSelection: true }));
     await renderTopBar({ queueMode: 'manual', onQueueModeChange: () => undefined, onDryRunPreviewChange: () => undefined });
 
     const toggle = screen.getByRole('button', { name: 'Run options' });
@@ -273,7 +276,7 @@ describe('TopBar', () => {
     const increase = screen.getByRole('button', { name: 'Increase batch count' });
     const lastControl = screen.getByRole('menuitem', { name: /More/ });
 
-    const cloud = screen.getByRole('menuitem', { name: /Run on Cloud/ });
+    const cloud = screen.getByRole('menuitem', { name: /Run on cloud/ });
 
     expect(firstControl).toHaveFocus();
     fireEvent.keyDown(firstControl, { key: 'ArrowDown' });

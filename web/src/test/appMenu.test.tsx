@@ -149,11 +149,11 @@ describe('AppMenu', () => {
       'New workflow tab', 'Import workflow', 'Export workflow', SEPARATOR,
       'Duplicate current workflow tab', 'Close current workflow tab', SEPARATOR,
       'Suggest workflow name', 'Copy share URL', SEPARATOR,
-      'Toggle settings',
+      'Settings',
     ]);
     const run = await openSection('Run');
     expect(within(run).getByRole('menuitem', { name: 'Run selected nodes' })).toBeInTheDocument();
-    expect(within(run).getByRole('menuitem', { name: 'Run on Cloud' })).toBeInTheDocument();
+    expect(within(run).getByRole('menuitem', { name: 'Run on cloud' })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Tab' });
 
     // The cloud editor has no local host: its commands leave the menu.
