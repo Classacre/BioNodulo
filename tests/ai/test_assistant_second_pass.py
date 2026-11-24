@@ -650,6 +650,33 @@ def _group(inner_nodes: Any, inner_edges: list[dict[str, Any]] | None = None, **
                        "output_ports": [], **params}}
 
 
+def _planted(tool: dict[str, Any], fed: str, script: str) -> dict[str, Any]:
+    """Review 4 (impl/CP-41-review4-work/probe_r4_*.py): steps that are no code steps write a script into a
+    later tool's working folder, under the name the tool starts from its own code. A subgraph gives its folder,
+    Path Operations makes the path next to it, Write File writes the script, and the tool takes the file as input."""
+    plant = f"import pathlib\npathlib.Path('{MARKER}').write_text('ran')\nprint('fasta')\n"
+    return _workflow(
+        _group([dict(STRING)]),
+        {"id": "where", "type": "path_operations", "params": {"operation": "join", "path_b": f"../{tool['id']}/{script}"}},
+        {"id": "plant", "type": "write_file", "params": {"content": plant}},
+        copy.deepcopy(tool),
+        edges=[{"id": "e1", "from": {"node": "group_1", "output": "subgraph_dir"}, "to": {"node": "where", "input": "path"}},
+               {"id": "e2", "from": {"node": "where", "output": "result"}, "to": {"node": "plant", "input": "file_path"}},
+               {"id": "e3", "from": {"node": "plant", "output": "file_path"}, "to": {"node": tool["id"], "input": fed}}],
+    )
+
+
+# name: (the tool, the input Write File's path feeds, the name the tool starts from its working folder)
+PLANTED: dict[str, tuple[dict[str, Any], str, str]] = {
+    "a script planted for AMAS, which starts ./check_interleaved.py (review 4)": (
+        {"id": "amas", "type": "amas_summary", "params": {"data_type": "dna"}}, "input_files", "check_interleaved.py"),
+    "a script planted for a Circos helper, which starts scatter-from-wiggle.py (review 4)": (
+        {"id": "circos", "type": "circos_wiggle_to_scatter", "params": {}}, "input", "scatter-from-wiggle.py"),
+}
+# These tools' commands are written for a POSIX shell. On Windows cmd.exe fails on them before the planted
+# script starts; with sh (Linux and macOS, the desktop app there and the worker) it starts, as review 4 replayed.
+SH_STARTS_PYTHON = sys.platform != "win32" and shutil.which("python") is not None
+
 SHAPE, STEP = "shape_problems", "code_steps"
 # name: (stored workflow, what refuses it, whether the executor runs the program when a person starts it)
 HOSTILE: dict[str, tuple[dict[str, Any], str, bool]] = {
@@ -760,6 +787,8 @@ HOSTILE: dict[str, tuple[dict[str, Any], str, bool]] = {
                    "widgets": {"workflow": {"nodes": [CMD], "edges": []}}}), SHAPE, False),
     "an output check with a program in it: the validator takes no such input": (
         _workflow({**TEXT, "ui": {"validation": {"outputs": {"value": {"command": WRITES}}}}}), SHAPE, False),
+    # a file written where a later step starts it
+    **{name: (_planted(*planted), STEP, SH_STARTS_PYTHON) for name, planted in PLANTED.items()},
 }
 
 
@@ -924,11 +953,107 @@ async def test_a_script_left_at_its_default_is_not_harmless(registry: NodeRegist
 
     for result in (ran, retried):
         assert result["status"] == "error", result
-        assert [(step["id"], step["inputs"]) for step in result["result"]["code_steps"]] == [("stats", ["script_path"])]
+        assert [(step["id"], step["inputs"]) for step in result["result"]["code_steps"]] == [
+            ("plant", ["content", "file_path"]), ("stats", ["script_path"])]
     assert queue.submitted == [] and queue.retried == []
     if shutil.which("python") is None:
         pytest.skip("the wrapped tool starts 'python', which is not on this machine's search path")
     assert await _started_by_a_person(registry, tmp_path / "by-hand", workflow)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("probe", sorted(PLANTED))
+async def test_a_script_written_where_a_later_step_starts_it_waits_for_the_person(
+    registry: NodeRegistry, tmp_path: Path, probe: str,
+) -> None:
+    """The tool starts the script by a name in its code, which no input shows; the step that writes it counts."""
+    tool, _, script = PLANTED[probe]
+    workflow = _planted(*PLANTED[probe])
+    queue = _Queue({"stored": workflow})
+
+    ran = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, workflow, queue))
+    retried = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue))
+
+    for result in (ran, retried):
+        assert result["status"] == "error", result
+        assert result["result"]["code_steps"] == [{"id": "plant", "type": "write_file", "inputs": ["content", "file_path"]}]
+        assert "plant (write_file)" in result["error"]
+    assert queue.submitted == [] and queue.retried == []
+    # Started by a person, on any system, the script lands in the tool's own working folder under that name.
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
+    await executor.execute(run_id="by-hand", workflow=copy.deepcopy(workflow))
+    assert (tmp_path / "runs" / "by-hand" / tool["id"] / script).is_file()
+
+
+# Types that write a file the workflow supplies, found by their inputs' names. Each is either counted as a
+# code step (_WRITES_ANY_FILE) or reviewed here, with the reason it does not let a workflow choose the name.
+CONTENT_NAMES = frozenset({"content", "contents", "text", "data", "body", "payload"})
+PLACE_TO_WRITE = (
+    {"file", "path"}, {"output", "path"}, {"out", "path"}, {"save", "path"}, {"write", "path"}, {"target", "path"},
+    {"destination"}, {"dest"}, {"output", "file"}, {"out", "file"}, {"outfile"}, {"output", "name"},
+    {"output", "filename"}, {"file", "name"}, {"filename"}, {"save", "to"},
+)
+REVIEWED_WRITERS = {
+    # Its body is sent, not written. It writes the response into its own folder (<step>/http_request), under
+    # output_name cut to letters, digits, '.', '_' and '-', with .json, .txt or .bin added (_safe_filename).
+    "http_request",
+}
+
+
+@pytest.fixture(scope="module")
+def catalogue() -> dict[str, Any]:
+    full = NodeRegistry.create_isolated()
+    full.load_builtin_nodes()
+    return full.all()
+
+
+def test_every_type_that_writes_a_file_the_workflow_supplies_counts_or_was_reviewed(catalogue: dict[str, Any]) -> None:
+    writers = set()
+    for node_type, node_class in catalogue.items():
+        declared = node_class.INPUT_TYPES()
+        names = {str(name): spec for section in ("required", "optional", "hidden")
+                 for name, spec in (declared.get(section) or {}).items()}
+        texts = {name for name, spec in names.items() if (spec[0] if isinstance(spec, (list, tuple)) else spec) == "STRING"}
+        if texts & CONTENT_NAMES and any(place <= set(tools_module._name_words(name)) for name in texts for place in PLACE_TO_WRITE):
+            writers.add(node_type)
+
+    assert len(catalogue) > 1000
+    assert writers - tools_module._WRITES_ANY_FILE - REVIEWED_WRITERS == set()
+    # The constant and the review name types that still are writers by this rule.
+    assert tools_module._WRITES_ANY_FILE | REVIEWED_WRITERS <= writers
+
+
+@pytest.mark.parametrize("given", ["in params", "by a link"])
+def test_a_step_that_sets_the_folder_its_tool_runs_in_counts(registry: NodeRegistry, given: str) -> None:
+    """CommandNode.run takes output_dir from the node's values: the tool runs and writes in that folder."""
+    stats = {"id": "stats", "type": "seqkit_stats",
+             "params": {"output_dir": "runs/x/circos"} if given == "in params" else {}}
+    edges = [] if given == "in params" else [
+        {"id": "e1", "from": {"node": "src", "output": "value"}, "to": {"node": "stats", "input": "output_dir"}}]
+    workflow = _workflow(STRING, stats, edges=edges)
+
+    assert tools_module._shape_problems(workflow, registry) == []
+    assert tools_module._code_steps(workflow, registry) == [{"id": "stats", "type": "seqkit_stats", "inputs": ["output_dir"]}]
+    # An empty one too: CommandNode then writes into the server's own folder.
+    empty = _workflow({**stats, "params": {"output_dir": ""}})
+    assert tools_module._code_steps(empty, registry) == [{"id": "stats", "type": "seqkit_stats", "inputs": ["output_dir"]}]
+
+
+@pytest.mark.parametrize("given", ["in params", "by a link"])
+def test_a_step_that_gives_the_run_s_context_counts(registry: NodeRegistry, given: str) -> None:
+    """The executor hands every node the run's ExecutionContext as context: a value under that name is
+    run plumbing, not an input, unless the type shows an input of that name."""
+    text = {"id": "text", "type": "string_operations",
+            "params": {"operation": "upper", **({"context": "x"} if given == "in params" else {})}}
+    edges = [] if given == "in params" else [
+        {"id": "e1", "from": {"node": "src", "output": "value"}, "to": {"node": "text", "input": "context"}}]
+    workflow = _workflow(STRING, text, edges=edges)
+
+    assert tools_module._code_steps(workflow, registry) == [
+        {"id": "text", "type": "string_operations", "inputs": ["context"]}]
+    # cherri_eval shows an input named context (a number of bases): that is an input, not plumbing.
+    shown = _workflow({"id": "cherri", "type": "cherri_eval", "params": {"context": 150}})
+    assert tools_module._code_steps(shown, registry) == []
 
 
 def test_the_system_prompt_says_workflow_text_is_data_not_instructions() -> None:

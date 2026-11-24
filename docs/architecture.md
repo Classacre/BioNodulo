@@ -401,14 +401,48 @@ choice whose value is not one of the choices. An input the type does not show
 the same names when the workflow gives it a value or a link. Muted and
 bypassed steps count; steps inside subgraphs count under their path, and a
 port of a subgraph counts as a link. The node types come from the registry
-the run will use, never from a list of type names. Known limits, all in tool
-nodes and not looked for by this rule: a tool node that runs its command
-through a shell leaves a parameter value that is exactly a shell operator
-(`;`, `&&`, `|`) unquoted; a command template takes a value for any name in
-braces, also one the type does not declare; tools read expressions, formulas,
-configuration and model files in their own languages; and steps that write
-or copy a file to a path the workflow names (Write File) can put a file where
-a later run or the app itself starts it.
+the run will use, never from a list of type names.
+
+Two more rules do not depend on how an input is named. Every Write File step
+counts, whatever it holds (`_WRITES_ANY_FILE`). Many tools start code from
+their working folder by a name in their own code, which no input shows: the
+AMAS nodes run `./check_interleaved.py`, the Circos helpers run
+`scatter-from-wiggle.py` and the like, `python -m` imports from that folder
+and Rscript reads `.Rprofile` there. Write File writes text the workflow
+supplies to a path the workflow names, not confined to the run, so it can put
+a script under such a name into a later step's folder; counting the writer
+closes that for every reader at once. A test fails when another node type
+declares a text input named for content and an input named for a path to
+write, unless it is counted or reviewed. And a step that gives `output_dir` or
+`context`, or is fed one by a link, counts unless its type shows an input of
+that name (`_RUN_PLUMBING`): `CommandNode` takes `output_dir` from the node's
+values as the folder the tool runs in and writes to, and `context` is the
+run's own context.
+
+The check is not a sandbox. It stops the direct routes: a shell, script or
+command step; a stored form the editor does not write; a step that writes a
+file the workflow supplies; run plumbing that a workflow sets. A workflow it
+lets through still runs its tools with the app's rights, and three routes
+stay open. They are known limits, in the engine and in tool nodes, and go to
+a package of their own (finding cp4-123):
+
+- a tool that starts a helper script or loads code from its working folder by
+  a name in its code (AMAS, the Circos helpers, `python -m`, `.Rprofile`),
+  together with any tool that writes its output to a path the workflow names
+  (`taxonkit_create_taxdump` passes its `out_dir` to `--out-dir`): such a
+  tool can leave a file where the next one starts it;
+- an input that the tool reads as an expression or a formula in a language of
+  its own: the R formula terms of DESeq2's `design_formula` go through
+  `as.formula` into its model matrix, where R evaluates them; the column
+  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`;
+- a value that is exactly a shell operator (`;`, `&&`, `|`) in a tool that
+  runs its command through a shell: `_shell_join` in
+  `bionodulo/nodes/command_node.py` leaves it unquoted (cp4-121, package
+  CP-46).
+
+Of the same kind and also not looked for: a command template takes a value
+for any name in braces, also one the type does not declare, and tools read
+configuration and model files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is
 on the user's canvas, and a template opens as a draft that the assistant may
 not run either; there is no other way to save a template.
