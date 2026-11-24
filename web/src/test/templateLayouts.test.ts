@@ -1,8 +1,10 @@
-// The shipped templates open with no node lying on another. Node boxes come
-// from the estimate the thumbnails use (utils/workflowThumbnail), which errs
-// towards a taller node than the canvas draws, at the default parameter
-// density; widths are the canvas's. A frame contains nodes, so a node inside
-// a frame is not an overlap, but a node on a frame's title is.
+// The shipped templates open with no node lying on another, at the top level
+// and at every level inside their subgraph nodes. Node boxes come from the
+// estimate the thumbnails use (utils/workflowThumbnail), which errs towards a
+// taller node than the canvas draws, at the default parameter density; widths
+// are the canvas's. A frame contains nodes, so a node inside a frame is not an
+// overlap, but a node on a frame's title is. The boundary panels of a level
+// are placed outside its nodes (utils/subgraphView), so they are not checked.
 import { describe, expect, it } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
@@ -59,6 +61,16 @@ function layoutCollisions(workflow: Workflow, objectInfo: ObjectInfo = catalogue
   return found;
 }
 
+/** The workflow of every level a user can open: the top level and, depth first, the inside of each subgraph node. */
+function levelsOf(workflow: Workflow, path: string[] = []): [string, Workflow][] {
+  const levels: [string, Workflow][] = [[path.join('/'), workflow]];
+  for (const inner of workflow.nodes) {
+    const embedded = inner.type === 'subgraph' ? inner.params?.workflow as Workflow | undefined : undefined;
+    if (embedded?.nodes) levels.push(...levelsOf(embedded, [...path, inner.id]));
+  }
+  return levels;
+}
+
 function node(id: string, type: string, position: [number, number], params: Record<string, unknown> = {}): WorkflowNode {
   return { id, type, position, params };
 }
@@ -76,11 +88,21 @@ describe('shipped template layouts', () => {
   });
 
   it.each(Object.entries(templates).map(([path, workflow]) => [path.split('/').pop()!, workflow] as const))(
-    '%s opens with no node on another',
+    '%s opens with no node on another at any level',
     (_name, workflow) => {
-      expect(layoutCollisions(workflow)).toEqual([]);
+      const found = levelsOf(workflow).flatMap(([level, inner]) =>
+        layoutCollisions(inner).map(collision => (level ? `${level}: ${collision}` : collision)));
+      expect(found).toEqual([]);
     },
   );
+
+  it('opens every level of ROBUST Designer', () => {
+    const robust = Object.entries(templates).find(([path]) => path.endsWith('/robust_designer.json'))![1];
+    expect(levelsOf(robust).map(([level]) => level)).toEqual([
+      '', 'e1', 'e1/d1_ev', 'e1_aug', 'e1_aug/da_ev', 'e2', 'e2/b1_ev', 'e2/b2_ev', 'e2/b3_ev', 'e2/dv_ev',
+      'e3', 'e3/ev_e3', 'e3/ev_ov', 'e4',
+    ]);
+  });
 });
 
 describe('layout collisions', () => {
@@ -100,6 +122,15 @@ describe('layout collisions', () => {
       node('beside', 'string_primitive', [NODE_WIDTH + 20, 0], { value: 'x' }),
     ]);
     expect(layoutCollisions(notes)).toEqual(['note x beside']);
+  });
+
+  it('finds nodes on each other inside a subgraph node', () => {
+    const inner = workflowOf([
+      node('a', 'string_primitive', [0, 0], { value: 'x' }),
+      node('b', 'string_primitive', [0, 40], { value: 'x' }),
+    ]);
+    const outer = workflowOf([{ ...node('sub', 'subgraph', [0, 0]), params: { workflow: inner } }]);
+    expect(levelsOf(outer).map(([level, wf]) => [level, layoutCollisions(wf)])).toEqual([['', []], ['sub', ['a x b']]]);
   });
 
   it('lets a frame hold nodes but not under its title', () => {

@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
-import { expectInside, expectNoOverlap, VIEWPORTS } from './look';
+import { expectInside, expectNoOverlap, resizeTo, VIEWPORTS } from './look';
 
 const PKG = 'UX-09b';
 const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
@@ -20,11 +20,6 @@ async function shoot(page: Page, state: string) {
 /** Two frames: one for the resize observers, one for what they re-render. */
 async function settle(page: Page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-}
-
-async function resize(page: Page, size: { width: number; height: number }) {
-  await page.setViewportSize(size);
-  await settle(page);
 }
 
 const smallCatalog = Object.fromEntries(['string_primitive', 'string_operations', 'debug'].map(id => [id, catalog[id]]));
@@ -130,7 +125,7 @@ test.describe('application menu', () => {
   test('the logo opens File, Edit, View, Run and Help inside the window, with shortcuts in a column', async ({ editorHost, page }) => {
     await openWorkflow(editorHost, page);
     for (const size of VIEWPORTS) {
-      await resize(page, size);
+      await resizeTo(page, size);
       await menuButton(page).click();
       await expect(appMenu(page).getByRole('menuitem')).toHaveText(['File', 'Edit', 'View', 'Run', 'Help']);
       for (const name of ['File', 'Edit', 'View', 'Run', 'Help']) {
@@ -241,7 +236,7 @@ test.describe('application menu', () => {
 
 test.describe('docking', () => {
   test('in a wide window panels and the console take space from the canvas; the island and the minimap stay in it', async ({ editorHost, page }) => {
-    await page.setViewportSize(WIDE);
+    await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
     const whole = await boxOf(canvas(page));
     // The view keeps its centre: a node stays where it was relative to the middle of the canvas.
@@ -302,7 +297,7 @@ test.describe('docking', () => {
   });
 
   test('in a narrow window a panel lies over the canvas, and the zoom buttons and the island move clear of it', async ({ editorHost, page }) => {
-    await page.setViewportSize(NARROW);
+    await resizeTo(page, NARROW);
     await openWorkflow(editorHost, page);
     const whole = await boxOf(canvas(page));
 
@@ -338,7 +333,7 @@ test.describe('docking', () => {
   });
 
   test('the right side holds one thing: Runs closes the assistant and the reverse, and the AI button is a toggle', async ({ editorHost, page }) => {
-    await page.setViewportSize(WIDE);
+    await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
     await expect(aiButton(page)).toHaveAttribute('aria-pressed', 'false');
 
@@ -368,7 +363,7 @@ test.describe('docking', () => {
   });
 
   test('the assistant keeps an unsent message and finishes a slow reply while Runs holds the right side, and the AI button says so', async ({ editorHost, page }) => {
-    await page.setViewportSize(WIDE);
+    await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
     let release!: () => void;
     const replyMayArrive = new Promise<void>(resolve => { release = resolve; });
@@ -412,7 +407,7 @@ test.describe('docking', () => {
     await expect(mark).toHaveAttribute('data-mark', 'replied');
     await expect(aiButton(page)).toHaveAttribute('aria-label', 'AI Assistant, new reply (Ctrl+Shift+A)');
     for (const size of VIEWPORTS) {
-      await resize(page, size);
+      await resizeTo(page, size);
       const button = await boxOf(aiButton(page));
       const dot = await boxOf(mark);
       // The mark sits on the button's corner, inside the top bar.
@@ -429,7 +424,7 @@ test.describe('docking', () => {
   });
 
   test('Escape closes the panel that holds the focus and gives the focus back to its button', async ({ editorHost, page }) => {
-    await page.setViewportSize(WIDE);
+    await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
 
     await railButton(page, /^Files/).click();
@@ -453,7 +448,7 @@ test.describe('docking', () => {
   });
 
   test('Escape leaves the assistant open while its message box holds an unsent message, and closes it once the box is empty', async ({ editorHost, page }) => {
-    await page.setViewportSize(WIDE);
+    await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
     await aiButton(page).click();
     const box = page.locator('.ai-drawer .ai-input-row input[type="text"]');
@@ -471,7 +466,7 @@ test.describe('docking', () => {
   });
 
   test('a menu that drops from the top bar is drawn over the right dock', async ({ editorHost, page }) => {
-    await page.setViewportSize(WIDE);
+    await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
     await runsButton(page).click();
     await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
@@ -494,7 +489,7 @@ test.describe('rail', () => {
     expect(labels).toEqual(['Nodes', 'Templates', 'Files', 'More panels', 'Help', 'Console', 'Account', 'Settings']);
     await expect(rail(page).locator('.rail-btn-label')).toHaveText(['Nodes', 'Templates', 'Files']);
     for (const size of VIEWPORTS) {
-      await resize(page, size);
+      await resizeTo(page, size);
       // The names fit their buttons, and the bottom group ends at the bottom of the window.
       for (const label of await rail(page).locator('.rail-btn-label').all()) {
         expect(await label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -526,7 +521,7 @@ test.describe('rail', () => {
     const labels = await rail(page).locator('.rail-btn').evaluateAll(els => els.map(el => (el.getAttribute('aria-label') ?? '').replace(/ \(.*\)$/, '')));
     expect(labels).toEqual(['Nodes', 'Templates', 'Files', 'Cloud compute', 'Help', 'Console', 'Account', 'Settings']);
     for (const size of VIEWPORTS) {
-      await resize(page, size);
+      await resizeTo(page, size);
       await expectInside(railButton(page, /^Cloud compute/), rail(page));
       await shoot(page, '3-rail-single-more-entry');
     }
@@ -576,7 +571,7 @@ test.describe('focus mode, tabs and small windows', () => {
     await page.locator('.react-flow__pane').click({ position: { x: 40, y: 40 } });
 
     for (const size of VIEWPORTS) {
-      await resize(page, size);
+      await resizeTo(page, size);
       await page.keyboard.press('Control+.');
       await expect(page.locator('.focus-mode-exit')).toBeVisible();
       for (const hidden of [page.locator('.topbar'), page.locator('.workflow-tabs'), rail(page), leftPanel(page), rightDock(page), consolePanel(page)]) {
@@ -591,7 +586,7 @@ test.describe('focus mode, tabs and small windows', () => {
   });
 
   test('with many tabs the + button stays on screen and the scroll buttons sit beside the tabs, not on them', async ({ editorHost, page }) => {
-    await page.setViewportSize(NARROW);
+    await resizeTo(page, NARROW);
     await openWorkflow(editorHost, page);
     const add = page.locator('.workflow-tabs .wf-tab-add');
     // The template link filled the blank tab the editor started with: ten more make eleven tabs.
@@ -618,7 +613,7 @@ test.describe('focus mode, tabs and small windows', () => {
   });
 
   test('at 800 x 600 the top bar, a side panel and the import dialog are all inside the window', async ({ editorHost, page }) => {
-    await page.setViewportSize(SMALLEST);
+    await resizeTo(page, SMALLEST);
     await openWorkflow(editorHost, page);
     for (const part of [menuButton(page), runsButton(page), page.locator('button.run-split-main'), aiButton(page)]) {
       const box = await boxOf(part);
@@ -658,7 +653,7 @@ test.describe('focus mode, tabs and small windows', () => {
 
   test('the Spanish top bar is one row at 1024 x 700', async ({ editorHost, page, context }) => {
     await context.addInitScript(() => localStorage.setItem('bionodulo.language', 'es'));
-    await page.setViewportSize(NARROW);
+    await resizeTo(page, NARROW);
     await openWorkflow(editorHost, page);
     const bar = await boxOf(page.locator('.topbar'));
     expect(bar.height).toBeLessThanOrEqual(45);

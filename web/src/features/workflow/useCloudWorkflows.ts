@@ -216,6 +216,26 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       const seen = new Set(prev.map(wf => wf.id));
       return [...prev, ...savedDrafts.filter(wf => !seen.has(wf.id))];
     });
+    // The tabs that hold work once the restore has answered, besides the rows
+    // it opened. A tab that is open is taken as it is now, never as it was
+    // stored when the restore began: what was typed meanwhile stays, and a tab
+    // closed meanwhile stays closed. It keeps the creation key of its stored
+    // copy, so its row is not created twice.
+    const draftTabs = (prev: OpenWorkflow[], restoredIds: ReadonlySet<string>) => {
+      const added = prev.filter(wf => !idsAtRestoreStart.has(wf.id) && !restoredIds.has(wf.id));
+      const taken = new Set([...restoredIds, ...added.map(wf => wf.id)]);
+      const open = new Map(prev.map(wf => [wf.id, wf]));
+      const drafts = savedDrafts.filter(wf => !taken.has(wf.id) && !queue.wasClosed(wf.id)).map(stored => {
+        const live = open.get(stored.id);
+        if (!live) return stored;
+        return live.cloudRequestId || !stored.cloudRequestId ? live : { ...live, cloudRequestId: stored.cloudRequestId };
+      });
+      for (const wf of drafts) taken.add(wf.id);
+      // Work made in a tab that was open and blank, or could not be stored,
+      // when the restore began. Unchanged local history stays out of the account.
+      const unstored = prev.filter(wf => !taken.has(wf.id) && isSubstantiveDraft(wf) && !isLocalHistory(wf));
+      return { added, drafts: [...drafts, ...unstored] };
+    };
     (async () => {
       try {
         const requested = getMcpRuntime()?.initialContext?.workflow_id ||
@@ -250,9 +270,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         // would add another unwanted blank workflow on every visit.
         if (ids.length === 0) {
           setWorkflows(prev => {
-            const addedDuringRestore = prev.filter(wf => !idsAtRestoreStart.has(wf.id));
-            const seen = new Set(addedDuringRestore.map(wf => wf.id));
-            const next = [...addedDuringRestore, ...savedDrafts.filter(wf => !seen.has(wf.id))];
+            const { added, drafts } = draftTabs(prev, new Set());
+            const next = [...added, ...drafts];
             setActiveIndexState(Math.max(0, next.length - 1));
             return next.length ? next : [emptyWorkflow()];
           });
@@ -291,10 +310,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         setWorkflows(prev => {
           // A new tab may have been created while the async restore fetched
           // rows. Preserve it rather than replacing it with the old snapshot.
-          const restoredIds = new Set(opened.map(wf => wf.id));
-          const addedDuringRestore = prev.filter(wf => !idsAtRestoreStart.has(wf.id) && !restoredIds.has(wf.id));
-          const seen = new Set([...opened, ...addedDuringRestore].map(wf => wf.id));
-          const drafts = savedDrafts.filter(wf => !seen.has(wf.id));
+          const { added: addedDuringRestore, drafts } = draftTabs(prev, new Set(opened.map(wf => wf.id)));
           const next = [...opened, ...addedDuringRestore, ...drafts];
           const newerSelection = selectionEpoch.current !== selectionAtRestoreStart
             ? next.findIndex(wf => wf.id === activeId.current) : -1;
@@ -321,7 +337,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         setRestored(true);
       }
     })();
-  }, [editorMode, workflows, cloudScope, scopeChanging, queue, selectionEpoch, activeId, setWorkflows, setActiveIndexState]);
+  }, [editorMode, workflows, cloudScope, scopeChanging, queue, selectionEpoch, activeId, isLocalHistory, setWorkflows,
+    setActiveIndexState]);
 
   // Remember which tabs are open, so the next visit restores this set and not
   // whatever happens to be recent. Every edit replaces `workflows`, but the
@@ -338,11 +355,13 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   }, [workflows, activeIndex, editorMode, restored, scopeChanging, cloudScope, queue]);
 
   // Keep unresolved cloud drafts and their idempotency keys across reloads.
-  // Server-backed tabs are recorded separately in openWorkflows.
+  // Server-backed tabs are recorded separately in openWorkflows. A tab whose
+  // row turned out to be deleted is a draft from that moment, which only its
+  // save state tells.
   useEffect(() => {
     if (!editorMode || scopeChanging || !restored) return;
     writeCloudDrafts(queue.draftKey, workflows.filter(wf => !queue.isServerBacked(wf.id) && isSubstantiveDraft(wf)));
-  }, [workflows, editorMode, restored, scopeChanging, queue]);
+  }, [workflows, editorMode, restored, scopeChanging, saveStates, queue]);
 
   // Without a known account nothing can be saved to the cloud. What is made
   // then is kept in this browser under a scope of its own, opened again after
@@ -439,10 +458,10 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
 
   /** The row's content replaces the tab's, whatever the tab held. */
   const adopt = useCallback((remote: OpenWorkflow, revision?: string) => {
-    workflowDocuments.contentReplaced(remote.id);
+    workflowDocuments.contentReplaced(remote.id, current.current.find(wf => wf.id === remote.id));
     queue.adopt(remote, revision);
     setWorkflows(previous => previous.map(wf => wf.id === remote.id ? remote : wf));
-  }, [queue, setWorkflows]);
+  }, [queue, current, setWorkflows]);
 
   /**
    * Replaces what the tab holds with the newer revision someone else saved.
@@ -478,13 +497,18 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   /**
    * The way out of a conflict that keeps this tab's content: it becomes a new
    * cloud workflow, opened in a tab of its own as saved, and the tab it came
-   * from then takes the newer revision of its row.
+   * from then takes the newer revision of its row. A tab whose row was deleted
+   * has no newer revision to take: the tab itself goes on as the new workflow.
    */
   const saveAsCopy = useCallback(async (id: string) => {
     const context = queue.writeContext;
     const wf = current.current.find(item => item.id === id);
     // A second press while the copy is being made must not open it twice.
     if (!queue.alive() || !context || !wf || copying.current.has(id)) return;
+    if (queue.isGone(id)) {
+      queue.retry(wf);
+      return;
+    }
     const key = workflowSaveKey(wf);
     const pending = copyRequests.current.get(id);
     const requestId = pending?.key === key ? pending.requestId : createRequestId();
@@ -525,7 +549,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     return { id, revision: queue.revision(id) };
   }, [queue]);
 
-  /** A run was refused for its revision: the row's revision now, if it still holds this definition. */
+  /** A run was refused for its revision: a revision at which the row holds this definition, if there is one to run against. */
   const revisionForRun = useCallback((wf: Workflow, id: string) => queue.revisionForRun({ ...wf, id }), [queue]);
 
   /** Names the tab that is in a live room with someone else in it, or none. */

@@ -1,6 +1,6 @@
 import type { Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
-import { expectInside, expectNoOverlap, look, VIEWPORTS } from './look';
+import { expectInside, expectNoOverlap, look, resizeTo, VIEWPORTS } from './look';
 
 const PKG = 'UX-11';
 
@@ -145,15 +145,10 @@ const runsPanel = (page: Page) => page.getByRole('complementary', { name: 'Runs'
 const consolePanel = (page: Page) => page.locator('.bottom-console');
 const liveRow = (page: Page) => runsPanel(page).locator('.run-row').filter({ hasText: 'Run controls' });
 
-async function settle(page: Page) {
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-}
-
 /** Checks `check` at both window sizes, then shoots them. */
 async function atEachSize(page: Page, state: string, check: () => Promise<void>) {
   for (const size of VIEWPORTS) {
-    await page.setViewportSize(size);
-    await settle(page);
+    await resizeTo(page, size);
     await check();
   }
   await look(page, PKG, state);

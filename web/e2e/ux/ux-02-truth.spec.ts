@@ -5,7 +5,7 @@ import * as encoding from 'lib0/encoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { catalog, expect, test } from '../fixtures';
-import { expectInside, expectNoOverlap, expectTextNotClipped, look } from './look';
+import { expectInside, expectNoOverlap, expectTextNotClipped, look, resizeTo } from './look';
 
 const PKG = 'UX-02';
 // Later fixes to the same behaviour, shot into their own folder.
@@ -279,7 +279,7 @@ test.describe('the editor does not lie or jump', () => {
     await expect(dialog.locator('.template-rank-badge')).toHaveCount(0);
     await expect(dialog.locator('.template-card-meta')).not.toContainText(/#\d/);
     for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 700 }]) {
-      await page.setViewportSize(size);
+      await resizeTo(page, size);
       await expectNoOverlap(dialog, page.locator('.workflow-tabs'));
     }
     await look(page, PKG, 'templates-gallery');
@@ -306,7 +306,7 @@ test.describe('the editor does not lie or jump', () => {
     await page.keyboard.press('Control+2');
     await expect(page.locator('.rail-panel-header').first()).toBeVisible();
     for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 700 }]) {
-      await page.setViewportSize(size);
+      await resizeTo(page, size);
       await page.waitForTimeout(200);
       await expectNoOverlap(banners.nth(0), banners.nth(1));
       for (let i = 0; i < 2; i++) {
@@ -314,7 +314,7 @@ test.describe('the editor does not lie or jump', () => {
         await expectNoOverlap(banners.nth(i), page.locator('.rail-panel-header').first());
       }
     }
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await resizeTo(page, { width: 1440, height: 900 });
     await look(page, PKG, 'banners-with-nodes-panel');
 
     await searchNodes(page).press('Escape');
@@ -322,10 +322,10 @@ test.describe('the editor does not lie or jump', () => {
     await page.getByRole('button', { name: /^Runs/ }).click();
     const runsHeader = page.locator('.runs-drawer-header');
     await expect(runsHeader).toBeVisible();
-    await page.setViewportSize({ width: 1024, height: 700 });
+    await resizeTo(page, { width: 1024, height: 700 });
     await page.waitForTimeout(200);
     for (let i = 0; i < 2; i++) await expectNoOverlap(banners.nth(i), runsHeader);
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await resizeTo(page, { width: 1440, height: 900 });
     await look(page, PKG, 'banners-with-runs-drawer');
 
     await banners.nth(0).getByRole('button', { name: 'Dismiss' }).click();
@@ -395,7 +395,7 @@ test.describe('the editor does not lie or jump', () => {
     const replace = confirm.getByRole('button', { name: 'Replace workflow' });
     await expect(cancel).toBeFocused();
     for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 700 }]) {
-      await page.setViewportSize(size);
+      await resizeTo(page, size);
       await expectInside(cancel, confirm);
       await expectInside(replace, confirm);
       await expectNoOverlap(cancel, replace);

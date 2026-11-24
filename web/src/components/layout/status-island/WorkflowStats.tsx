@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { Workflow } from '../../../types';
+import type { Workflow, WorkflowNode } from '../../../types';
 import { nodeCategoryDisplayLabel } from '../../../utils/nodeCategories';
 
 interface CategoryBucket { label: string; count: number }
@@ -14,13 +14,21 @@ export interface WorkflowSummary {
   categories: CategoryBucket[];
 }
 
+// Notes, reroutes and frames are visual-only — exclude them from the headline
+// count so adding a sticky note or a frame doesn't bump the "node" number the user reads.
+function isCountedNode(node: WorkflowNode): boolean {
+  return node.type !== 'note' && node.type !== 'reroute' && node.type !== 'group';
+}
+
 function summarise(workflow: Workflow, t: TFunction, categoryFallback: string): WorkflowSummary {
   const nodes = workflow.nodes || [];
   const edges = workflow.edges || [];
-  const groups = workflow.groups || [];
+  // Frames are nodes of type group; a workflow of an older build may still list groups of its own.
+  const frames = nodes.filter(n => n.type === 'group').length;
+  const groups = (workflow.groups || []).length + frames;
   const byCategory = new Map<string, number>();
   for (const node of nodes) {
-    if (node.type === 'reroute' || node.type === 'note') continue;
+    if (!isCountedNode(node)) continue;
     const label = nodeCategoryDisplayLabel(node.node_info?.category, t, categoryFallback);
     byCategory.set(label, (byCategory.get(label) ?? 0) + 1);
   }
@@ -28,10 +36,8 @@ function summarise(workflow: Workflow, t: TFunction, categoryFallback: string): 
     .map(([label, count]) => ({ label, count }))
     .sort((a, b) => b.count - a.count)
     .slice(0, 4);
-  // Notes/reroutes are visual-only — exclude them from the headline count so
-  // adding a sticky note doesn't bump the "node" number the user reads.
-  const realNodeCount = nodes.filter(n => n.type !== 'note' && n.type !== 'reroute').length;
-  return { nodes: realNodeCount, edges: edges.length, groups: groups.length, categories };
+  const realNodeCount = nodes.filter(isCountedNode).length;
+  return { nodes: realNodeCount, edges: edges.length, groups, categories };
 }
 
 /** The open workflow's shape: node, edge and group counts and its biggest categories. */
