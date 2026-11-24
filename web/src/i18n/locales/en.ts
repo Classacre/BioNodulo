@@ -2077,6 +2077,8 @@ const en = {
     copyFailedTitle: 'Could not save your copy',
     copyFailedMessage: 'Try again. Your changes are still in this tab.',
     runStaleMessage: 'This workflow was changed elsewhere after this tab loaded it. Load the latest version, then run again.',
+    deletedTitle: 'This workflow was deleted',
+    deletedMessage: 'Someone deleted this workflow while you had it open, so this tab is no longer being saved. Save yours as a copy to keep it.',
   },
   localSave: {
     failedTitle: 'Your workflows could not be saved in this browser',
