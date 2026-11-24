@@ -317,18 +317,28 @@ test.describe('docking', () => {
     await runsButton(page).click();
     await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
     await settle(page);
-    // 240 px of canvas between the two: no room for a minimap, and the island keeps to the gap.
-    await expect(minimap(page)).toBeHidden();
-    await expectNoOverlap(island(page), leftPanel(page));
+    // Beside Nodes, Runs would leave the canvas 240 px: Nodes waits out of sight, and the
+    // canvas keeps 480 px or more, with its minimap and the island clear of Runs.
+    await expect(leftPanel(page)).toBeHidden();
+    await expect(page.locator('.rail-panel-wrap.is-collapsed')).toHaveCount(1);
+    expect((await boxOf(rightDock(page))).x - covered.x).toBeGreaterThanOrEqual(480);
+    await expect(minimap(page)).toBeVisible();
     await expectNoOverlap(island(page), rightDock(page));
+    await expectNoOverlap(island(page), minimap(page));
+    await expectNoOverlap(minimap(page), rightDock(page));
     await shoot(page, '2-left-and-right-panels');
+
+    // Nodes' rail button brings it back, and Runs waits out of sight in its turn.
+    await railButton(page, /^Nodes/).click();
+    await expect(leftPanel(page).getByRole('combobox', { name: 'Search nodes' })).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeHidden();
 
     await railButton(page, /^Console/).click();
     await expect(consolePanel(page)).toBeVisible();
     await settle(page);
     await expectNoOverlap(consolePanel(page), leftPanel(page));
-    await expectNoOverlap(consolePanel(page), rightDock(page));
     await expectInside(island(page), canvas(page));
+    await expectNoOverlap(island(page), leftPanel(page));
     await shoot(page, '2-left-right-console');
   });
 
@@ -421,6 +431,54 @@ test.describe('docking', () => {
     await expect(page.locator('.ai-drawer')).toContainText('The slow reply arrived.');
     await expect(mark).toHaveCount(0);
     await expect(aiButton(page)).toHaveAttribute('aria-label', 'AI Assistant (Ctrl+Shift+A)');
+  });
+
+  test('a proposal is applied only on the workflow it was made for, and one Ctrl+Z takes it back', async ({ editorHost, page }) => {
+    await resizeTo(page, WIDE);
+    await openWorkflow(editorHost, page);
+    let release!: () => void;
+    const replyMayArrive = new Promise<void>(resolve => { release = resolve; });
+    const proposal = { ...workflow, nodes: [...workflow.nodes, { id: 'd3', type: 'debug', position: [1260, 0], params: {} }] };
+    await page.route(url => url.pathname === '/api/ai/chat/stream', async route => {
+      await replyMayArrive;
+      const step = { type: 'propose_changes', content: '', description: 'Adds a Debug step after the first row.', workflow: proposal };
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+        body: `data: ${JSON.stringify(step)}\n\ndata: {"type":"reply","content":"Here is the change."}\n\ndata: [DONE]\n\n`,
+      });
+    });
+    const box = page.locator('.ai-drawer .ai-input-row input[type="text"]');
+    const card = page.locator('.ai-drawer .ai-step-propose');
+
+    await aiButton(page).click();
+    await box.fill('add a debug step');
+    const asked = page.waitForRequest(request => new URL(request.url()).pathname === '/api/ai/chat/stream');
+    await box.press('Enter');
+    await asked;
+    // A new tab is on screen when the answer arrives.
+    await page.getByRole('button', { name: 'New workflow tab' }).click();
+    await expect(nodes(page)).toHaveCount(0);
+    release();
+    await expect(card.getByRole('note')).toHaveText('Made for "Shell". Apply it in that workflow’s tab.');
+    await expect(card.getByRole('button', { name: 'Apply Changes' })).toHaveCount(0);
+    for (const size of VIEWPORTS) {
+      await resizeTo(page, size);
+      await expectInside(card.getByRole('note'), card);
+      await expectInside(card.getByRole('button', { name: 'Go to Shell' }), card);
+      await shoot(page, '2-proposal-for-another-tab');
+    }
+    await expect(nodes(page)).toHaveCount(0);
+
+    await card.getByRole('button', { name: 'Go to Shell' }).click();
+    await expect(nodes(page)).toHaveCount(workflow.nodes.length);
+    await expect(card.getByRole('note')).toHaveCount(0);
+    await card.getByRole('button', { name: 'Apply Changes' }).click();
+    await expect(nodes(page)).toHaveCount(workflow.nodes.length + 1);
+
+    await page.locator('.react-flow__pane').click({ position: { x: 8, y: 120 } });
+    await page.keyboard.press('Control+z');
+    await expect(nodes(page)).toHaveCount(workflow.nodes.length);
   });
 
   test('Escape closes the panel that holds the focus and gives the focus back to its button', async ({ editorHost, page }) => {

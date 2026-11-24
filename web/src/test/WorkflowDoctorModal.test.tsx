@@ -51,7 +51,7 @@ describe('WorkflowDoctorModal i18n', () => {
     expect(screen.getByText('1 info')).toBeInTheDocument();
     expect(screen.getByText('El flujo de trabajo está vacío')).toBeInTheDocument();
     expect(screen.queryByText('El workflow esta vacio')).not.toBeInTheDocument();
-    expect(screen.getByText('Suelta una plantilla, arrastra un archivo desde el espacio de trabajo o abre la biblioteca de nodos para empezar.')).toBeInTheDocument();
+    expect(screen.getByText('Suelta una plantilla, arrastra un archivo desde Archivos o abre Nodos para empezar.')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Cerrar' }).length).toBeGreaterThan(0);
   });
 

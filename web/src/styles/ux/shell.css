@@ -73,6 +73,13 @@
   box-shadow: -4px 0 20px rgba(0, 0, 0, 0.08);
 }
 .right-dock > .comments-drawer { height: 100%; }
+/* Docked, the assistant's column leaves the canvas its minimum (480 px,
+   MIN_CANVAS_WIDTH in features/layout/dockLayout.ts) also in the frame
+   between a narrower window and the layout that follows it, so the canvas
+   never measures 0 px. */
+.app-shell.docks-docked .right-dock .ai-drawer {
+  max-width: max(320px, calc(100vw - 64px - 480px));
+}
 /* Out of sight for want of room, still mounted: it takes no column and no input. */
 .rail-panel-wrap.is-collapsed,
 .right-dock.is-collapsed {

@@ -13,7 +13,7 @@ import ErrorBoundary from '../../components/layout/ErrorBoundary';
 import { Dialog } from '../../components/ui/Dialog';
 import Icon from '../../components/ui/Icon';
 import { Spinner } from '../../components/ui/Spinner';
-import { floatingPanelsAtom, openPanelsAtom, panelWidthsAtom, type FloatingPosition } from '../../state/layoutAtoms';
+import { floatingPanelsAtom, openPanelsAtom, type FloatingPosition } from '../../state/layoutAtoms';
 import { PANEL_MIN_WIDTH } from '../layout/dockLayout';
 import {
   closePanel,
@@ -24,11 +24,9 @@ import {
   toggleFloatingPanel,
   togglePanelSide,
 } from '../layout/layoutActions';
-import { DEFAULT_PANEL_WIDTH, shellLayoutAtom, type PanelPlacement } from '../layout/shellLayout';
+import { shellLayoutAtom, type PanelPlacement } from '../layout/shellLayout';
 import { getPanel, type PanelFrame, type PanelHostContext, type PanelId } from './panelRegistry';
 
-/** The keyboard resize handle's End key; dragging may go wider. */
-const PANEL_KEYBOARD_MAX_WIDTH = 560;
 /** Width of the hot zones along each window edge that dock a dragged panel. */
 const DOCK_ZONE_WIDTH = 80;
 
@@ -82,16 +80,16 @@ function startPanelResize(id: PanelId, startClientX: number, startWidth: number,
   window.addEventListener('touchcancel', onUp);
 }
 
-// The resize handle can be focused; arrow keys nudge the width the user set
-// by one snap grid step (four with Shift), Home and End jump to the narrowest
-// and widest.
-function handlePanelResizeKey(id: PanelId, width: number, isRight: boolean, event: ReactKeyboardEvent) {
+// The resize handle can be focused; arrow keys nudge the width on screen by
+// one snap grid step (four with Shift), so every press shows, and Home and
+// End jump to the narrowest and to the widest the layout allows now.
+function handlePanelResizeKey({ id, width, max }: PanelPlacement, isRight: boolean, event: ReactKeyboardEvent) {
   const step = event.shiftKey ? 64 : 16;
   let next: number;
   if (event.key === 'ArrowLeft') next = width + (isRight ? step : -step);
   else if (event.key === 'ArrowRight') next = width + (isRight ? -step : step);
   else if (event.key === 'Home') next = PANEL_MIN_WIDTH;
-  else if (event.key === 'End') next = PANEL_KEYBOARD_MAX_WIDTH;
+  else if (event.key === 'End') next = max;
   else return;
   event.preventDefault();
   setPanelWidth(id, next);
@@ -118,8 +116,6 @@ function handlePanelEscape(id: PanelId, event: ReactKeyboardEvent<HTMLElement>, 
 interface DockFrameProps {
   panel: PanelPlacement;
   host: PanelHostContext;
-  /** The width the user set, which the resize keys step from. */
-  storedWidth: number;
   /** Where a floating panel sits; undefined while it is docked. */
   floating: FloatingPosition | undefined;
   /** The canvas area a floating panel stays inside. */
@@ -129,9 +125,9 @@ interface DockFrameProps {
   isOpen(id: PanelId): boolean;
 }
 
-function DockFrame({ panel, host, storedWidth, floating, area, dragging, onDragStart, isOpen }: DockFrameProps) {
+function DockFrame({ panel, host, floating, area, dragging, onDragStart, isOpen }: DockFrameProps) {
   const { t } = useTranslation();
-  const { id, width, collapsed } = panel;
+  const { id, width, max, collapsed } = panel;
   const isRight = panel.placement === 'right';
   const label = t(getPanel(id).titleKey);
   const style: CSSProperties = floating
@@ -194,16 +190,16 @@ function DockFrame({ panel, host, storedWidth, floating, area, dragging, onDragS
         role="separator"
         aria-label={t('panels.resizePanel', { name: label })}
         aria-orientation="vertical"
-        aria-valuenow={width}
-        aria-valuemin={PANEL_MIN_WIDTH}
-        aria-valuemax={PANEL_KEYBOARD_MAX_WIDTH}
+        aria-valuenow={Math.min(width, max)}
+        aria-valuemin={Math.min(PANEL_MIN_WIDTH, max)}
+        aria-valuemax={max}
         tabIndex={0}
         onMouseDown={event => startPanelResize(id, event.clientX, width, isRight)}
         onTouchStart={event => {
           const touch = event.touches[0];
           if (touch) startPanelResize(id, touch.clientX, width, isRight);
         }}
-        onKeyDown={event => handlePanelResizeKey(id, storedWidth, isRight, event)}
+        onKeyDown={event => handlePanelResizeKey(panel, isRight, event)}
       />
     </div>
   );
@@ -232,7 +228,6 @@ function DialogPanel({ id, host }: { id: PanelId; host: PanelHostContext }) {
 export default function PanelDock({ host }: { host: PanelHostContext }) {
   const { t } = useTranslation();
   const layout = useAtomValue(shellLayoutAtom);
-  const widths = useAtomValue(panelWidthsAtom);
   const floats = useAtomValue(floatingPanelsAtom);
   const store = useStore();
   const [drag, setDrag] = useState<{ id: PanelId; zone: DockZone } | null>(null);
@@ -285,7 +280,6 @@ export default function PanelDock({ host }: { host: PanelHostContext }) {
           key={panel.id}
           panel={panel}
           host={host}
-          storedWidth={widths[panel.id] ?? DEFAULT_PANEL_WIDTH}
           floating={panel.placement === 'float' ? floats[panel.id] : undefined}
           area={layout.bounds}
           dragging={drag?.id === panel.id}

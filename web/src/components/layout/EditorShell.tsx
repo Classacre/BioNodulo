@@ -25,7 +25,7 @@ import { CollabModals, type CollabModalContext } from '../modals/Modals';
 import { CommandPaletteHost, ConfirmDialogHost } from '../ui';
 import { useCommand } from '../../commands/useCommand';
 import type { RightDock as RightDockId } from '../../features/layout/dockLayout';
-import { closeRightDock, hideConsole, showConsole } from '../../features/layout/layoutActions';
+import { closeRightDock, hideConsole, rightDockOpener, showConsole } from '../../features/layout/layoutActions';
 import type { ShellLayout } from '../../features/layout/shellLayout';
 import { useShellLayout } from '../../features/layout/useShellLayout';
 import { useWindowTitle } from '../../features/layout/useWindowTitle';
@@ -74,20 +74,29 @@ function FocusModeExit() {
   );
 }
 
-/** The control each right-side panel is opened from: where focus returns when Escape closes it. */
+/**
+ * The control each right-side panel is usually opened from: where focus
+ * returns when Escape closes it and the element it was opened from is gone
+ * (the collaboration menu that holds Comments closes as it opens them).
+ */
 const RIGHT_DOCK_OPENER: Partial<Record<RightDockId, string>> = {
   runs: '.topbar .runs-button',
   ai: '.topbar .btn-ai',
+  comments: '.topbar .collab-badge',
 };
 
 export interface RightDockProps {
   dock: ShellLayout['rightDock'];
   /** The assistant is open behind what the right side shows (or behind nothing): kept mounted, out of sight. */
   assistantKept?: boolean;
+  /** The widest the assistant's drawer may be: the layout's assistantMaxWidth. */
+  assistantMaxWidth?: number;
   runs: EditorShellProps['runs'];
   comments: CollabModalContext;
   workflow: ModalShell['workflow'];
   applyWorkflow: ModalShell['applyWorkflow'];
+  /** The open workflow tabs, and how one is brought on screen: the assistant offers the tab a proposal was made for. */
+  tabs?: Pick<EditorShellProps['tabs'], 'tabs' | 'onChange'>;
   aiDrawerRef: (element: HTMLElement | null) => void;
 }
 
@@ -101,7 +110,9 @@ export interface RightDockProps {
  * its unsent message waits; it is always the first child, so showing it again
  * keeps the same element and the same chat.
  */
-export function RightDock({ dock, assistantKept = false, runs, comments, workflow, applyWorkflow, aiDrawerRef }: RightDockProps) {
+export function RightDock({
+  dock, assistantKept = false, assistantMaxWidth, runs, comments, workflow, applyWorkflow, tabs, aiDrawerRef,
+}: RightDockProps) {
   const { t } = useTranslation();
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
   if (!dock && !assistantKept) return null;
@@ -109,15 +120,21 @@ export function RightDock({ dock, assistantKept = false, runs, comments, workflo
   const assistantHidden = !assistantShown || dock.collapsed;
 
   // Escape closes the panel that holds the focus, unless something inside
-  // used the key for itself, and gives the focus back to the panel's button.
+  // used the key for itself, and gives the focus back to where the panel was
+  // opened from, else to the panel's button.
   const escapeCloses = (id: RightDockId) => (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     event.stopPropagation();
+    const opener = rightDockOpener(id);
     closeRightDock(id);
-    const opener = RIGHT_DOCK_OPENER[id];
-    if (opener) document.querySelector<HTMLElement>(opener)?.focus();
+    const fallback = RIGHT_DOCK_OPENER[id];
+    (opener ?? (fallback ? document.querySelector<HTMLElement>(fallback) : null))?.focus();
   };
+  const showWorkflow = tabs && ((id: string) => {
+    const index = tabs.tabs.findIndex(tab => tab.id === id);
+    if (index >= 0) tabs.onChange(index);
+  });
   const frame = (id: RightDockId, collapsed: boolean) => ({
     className: `right-dock ${collapsed ? 'is-collapsed' : ''}`,
     'data-dock': id,
@@ -139,7 +156,10 @@ export function RightDock({ dock, assistantKept = false, runs, comments, workflo
             <AIWorkflowModal
               presentationHidden={assistantHidden}
               drawerRef={aiDrawerRef}
+              maxDrawerWidth={assistantMaxWidth}
               workflow={workflow}
+              workflowTabs={tabs?.tabs}
+              onShowWorkflow={showWorkflow}
               onClose={closeAssistant}
               onApplyWorkflow={applyWorkflow}
             />
@@ -204,10 +224,12 @@ export default function EditorShell({
       <RightDock
         dock={layout.rightDock}
         assistantKept={layout.assistantKept}
+        assistantMaxWidth={layout.assistantMaxWidth}
         runs={runs}
         comments={collabModals}
         workflow={modalShell.workflow}
         applyWorkflow={modalShell.applyWorkflow}
+        tabs={tabs}
         aiDrawerRef={aiDrawerRef}
       />
 
