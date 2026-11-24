@@ -3138,6 +3138,82 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A run the assistant proposed: what to look at, and the person's Run. */
+.ai-run-proposal {
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.ai-run-proposal-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.ai-run-proposal-header > svg,
+.ai-run-proposal-note > svg,
+.ai-run-proposal.is-settled > svg { flex: 0 0 auto; }
+.ai-run-proposal-meta { margin: 0 0 6px; color: var(--text-2); }
+.ai-run-proposal-heading { margin: 6px 0 4px; font-weight: 600; }
+.ai-run-proposal-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 6px;
+}
+.ai-run-proposal-problem { padding-left: 8px; border-left: 2px solid var(--warning); }
+.ai-run-proposal-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.ai-run-proposal-step { cursor: pointer; }
+button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--border); }
+.ai-run-proposal-step-name { font-weight: 600; }
+.ai-run-proposal-step-kind { color: var(--text-2); }
+.ai-run-proposal-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+.ai-run-proposal-note > svg { margin-top: 2px; }
+.ai-run-proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.ai-run-proposal-go {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-run-proposal button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-run-proposal.is-settled {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ai-run-proposal-line { flex: 1 1 12em; min-width: 0; }
 .ai-model-badge {
   font-size: 10px;
   opacity: 0.5;

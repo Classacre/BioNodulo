@@ -34,6 +34,7 @@ service and retains BioNodulo's tested domain tools and deployment boundaries.
 | `bionodulo/api/ai_routes.py` | Authentication, SSE delivery, heartbeats, disconnect cleanup, safe errors |
 | `web/src/api/aiChat.ts` | Authenticated streaming transport, incremental framing, idle/total deadlines |
 | `web/src/components/modals/AIWorkflowModal.tsx` | Visible activity, tool inputs/results, answer text, errors, retry and Stop |
+| `web/src/components/modals/AssistantRunProposal.tsx` | The card of a run the assistant proposed: what to look at, Run and Not now |
 
 ## Turn lifecycle
 
@@ -59,17 +60,28 @@ comments indicate an open connection, not completed model or tool work.
   thread, so a slow tool cannot stall other requests. At the 45-second limit
   the turn stops waiting; a thread already running finishes its work on its
   own copy of the draft, which is then discarded.
-- `run_workflow` puts the workflow as the user applied it in the run queue
-  and returns the run id at once. The run appears in the run list and keeps
-  going after the turn ends. While the turn holds drafted changes the user has
-  not applied, it refuses and nothing is queued; `save_as_template` likewise.
+- With the code tools off (the default) the assistant starts no run: a person
+  starts every run. `run_workflow` and `retry_run` queue and retry nothing, for
+  any workflow, and answer `{"status": "awaiting_user", "proposal": ...,
+  "message": ...}`. The chat shows the proposal as a card with Run and Not now;
+  Run is the person's own Run (the Run command, with its checks and messages,
+  or the Runs panel's re-run), starts at most one press, and the run is listed
+  as theirs. A card works only in the page it arrived in, and only on the
+  workflow it was proposed for (it says so when that workflow changed since).
+  The next message to the model carries one line per proposal the person
+  started or put off, with the run id. What the assistant's check finds in the
+  workflow is what the card asks the person to look at; it is not a boundary
+  (see "AI assistant" in [architecture](architecture.md)).
+- With the code tools on, `run_workflow` puts the workflow as the user applied
+  it in the run queue and returns the run id at once; the run appears in the
+  run list and keeps going after the turn ends. Either way, while the turn
+  holds drafted changes the user has not applied, it refuses and nothing is
+  queued or proposed; `save_as_template` likewise.
 - Tools that write code or run programs the user installed (`write_custom_node`,
   `import_skills`, `run_feynman`) are neither offered to the model nor executed
   unless the setting `bionodulo.ai.allowCodeTools` is true. It is off by default.
-  While it is off, `run_workflow` and `retry_run` also refuse a workflow with a
-  step that runs a command, a script or code the workflow carries, and
-  `download_dataset` fetches only from a fixed list of data hosts (see "AI
-  assistant" in [architecture](architecture.md)).
+  While it is off, `download_dataset` also fetches only from a fixed list of
+  data hosts (see "AI assistant" in [architecture](architecture.md)).
 - Three identical failing calls stop the turn rather than loop indefinitely.
 - Malformed arguments, unavailable tools, nested domain errors, empty replies,
   incomplete streams and truncated model output cannot become silent success.

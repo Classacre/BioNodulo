@@ -505,9 +505,11 @@ class _Registry:
 
 
 async def _failed_run(queue: RunQueue, workflow_id: str) -> str:
+    # The assistant queues the run itself only with the code tools on.
+    manager = SimpleNamespace(get=lambda key, default=None: True if key == ALLOW_CODE_TOOLS_SETTING else default)
     ctx = ToolContext(workflow={"id": workflow_id, "name": f"Workflow {workflow_id}", "edges": [],
                                 "nodes": [{"id": "n1", "type": "fails", "params": {}}]},
-                      registry=_Registry(), run_queue=queue)
+                      registry=_Registry(), run_queue=queue, settings_manager=manager)
     run_id = (await aexecute_tool("run_workflow", {}, ctx))["result"]["run_id"]
     for _ in range(500):
         record = queue.get_run(run_id)

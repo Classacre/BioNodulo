@@ -4,10 +4,10 @@ Graph tools draft: what they build is proposed to the user, who reviews and
 applies it. Retrieved text the model reads (a paper excerpt, an abstract, a
 workspace file) can tell it to add a Shell Command node and run it, so a
 drafted graph is never queued or saved. A sync tool whose time limit passed
-cannot change the draft afterwards either. (With the code tools off, an
-applied workflow that runs a shell command waits for the user to press Run as
-well: tests/ai/test_assistant_second_pass.py. The tests here that queue an
-applied shell command turn the code tools on.)
+cannot change the draft afterwards either. (With the code tools off, the
+assistant queues no applied workflow at all: it proposes the run and the user
+presses Run, tests/ai/test_assistant_run_proposal.py. The tests here that
+queue an applied workflow turn the code tools on.)
 """
 from __future__ import annotations
 
@@ -212,8 +212,8 @@ async def test_a_chat_turn_that_drafts_a_shell_command_and_runs_it_queues_nothin
     assert response.proposed_workflow is not None
     assert [node["type"] for node in response.proposed_workflow["nodes"]] == ["generic_command"]
 
-    # Once the user applied it, the next request brings it. A shell command
-    # still waits for the user to press Run while the code tools are off ...
+    # Once the user applied it, the next request brings it. The run is only
+    # proposed for the user to start while the code tools are off ...
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
         ("run_workflow", {}), "Press Run to start it.",
     )))
@@ -222,7 +222,7 @@ async def test_a_chat_turn_that_drafts_a_shell_command_and_runs_it_queues_nothin
         registry=registry, settings_manager=_CodeToolsOff(), run_queue=queue, api_key="sk-test",
     )
     run = next(step for step in waiting.steps if step.type == "tool_result" and step.name == "run_workflow")
-    assert run.status == "error" and "press Run" in run.result["error"]
+    assert run.status == "completed" and run.result["result"]["status"] == "awaiting_user"
     assert queue.submitted == []
 
     # ... and is queued once they are on.
@@ -275,14 +275,14 @@ def test_the_chat_route_refuses_to_run_a_draft_and_queues_the_applied_workflow(
     proposal = next(step for step in steps if step["type"] == "propose_changes")
     assert queue.submitted == []
 
-    # The applied shell command waits for the user to press Run while the code
-    # tools are off, and is queued once they are on.
+    # The applied shell command is only proposed for the user to start while
+    # the code tools are off, and is queued once they are on.
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
         ("run_workflow", {}), "Press Run.",
     )))
     steps = _stream_steps(client.post("/api/ai/chat/stream", json={**body, "workflow": proposal["workflow"]}))
     run = next(step for step in steps if step["type"] == "tool_result" and step["name"] == "run_workflow")
-    assert run["status"] == "error" and "press Run" in run["result"]["error"]
+    assert run["status"] == "completed" and run["result"]["result"]["status"] == "awaiting_user"
     assert queue.submitted == []
 
     client.app.state.settings_manager.set(ALLOW_CODE_TOOLS_SETTING, True)
