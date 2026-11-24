@@ -12,12 +12,13 @@ import { findFreePosition, linkedInputs, newNodeSize } from '../../../features/c
 import { getCanvasPlacementReader } from '../../../state/canvasViewport';
 import { toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowNode } from '../../../types';
-import { isIOPanelNode, viewPrefix } from '../../../utils/subgraphView';
+import { isIOPanelNode, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
 import { typesCompatible } from '../../../utils/typeCompat';
 import { alignRects, distributeRects, type AlignEdge, type AlignRect, type DistributeAxis, type Moves } from '../alignment';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
 import { defaultNodeSize, instantiate, serializeSelection, type CanLink, type ClipboardPayload } from '../clipboard';
 import { startTitleEdit } from '../InlineTitle';
+import { boundaryOfCut, restoreBoundary } from '../model/cutBoundary';
 import { applyDeletion, cutPlan, deletionPlan, settleFrames } from '../model/groups';
 import { isFlagOn, withFlag } from '../model/nodeFlags';
 import { nodeMeta } from '../model/toGraphNode';
@@ -63,7 +64,7 @@ export function useSelectionEdits({
 }: SelectionEditsInput): SelectionEdits {
   const rf = useReactFlow();
   const { t } = useTranslation();
-  const { refs, emitView, emitNodes } = view;
+  const { refs, emitView, emitNodes, emitRoot } = view;
   const lastPasteRef = useRef<{ x: number; y: number; count: number } | null>(null);
 
   const sizeOf = useCallback((node: WorkflowNode) => {
@@ -109,7 +110,8 @@ export function useSelectionEdits({
 
     // Puts the copy where asked or, when something is there, at the nearest
     // free spot, in the frame it lands in; the new nodes become the selection.
-    // A copy too large for the view (a big snippet) is framed, so it is not
+    // With the links from outside, a cut's subgraph ports come back too. A
+    // copy too large for the view (a big snippet) is framed, so it is not
     // added out of sight.
     const place = (payload: ClipboardPayload, desired: FlowPoint, withIncoming: boolean): WorkflowNode[] => {
       const reader = getCanvasPlacementReader();
@@ -120,11 +122,21 @@ export function useSelectionEdits({
       const ids = made.nodes.map(node => node.id);
       const added = new Set(ids);
       const next = settleFrames([...nodes(), ...made.nodes], added, node => newSizeOf(node, linkedInputs(made.edges, node.id)));
+      const nextEdges = [...edges(), ...made.edges];
+      let unlinked = made.unlinked;
       onBeginHistory();
-      emitView(next, [...edges(), ...made.edges]);
+      if (withIncoming && payload.boundary) {
+        const root = refs.root.current;
+        const path = refs.path.current;
+        const restored = restoreBoundary(writeViewBack(root.nodes, root.edges, path, next, nextEdges), path, payload.boundary, made.idMap);
+        unlinked += restored.missing;
+        emitRoot(restored);
+      } else {
+        emitView(next, nextEdges);
+      }
       onEndHistory();
       requestNodeSelection(ids);
-      if (made.unlinked) toast.info(t('canvas.pasteLinksLeftOut', { count: made.unlinked }));
+      if (unlinked) toast.info(t('canvas.pasteLinksLeftOut', { count: unlinked }));
       const inView = !visible || (at.x >= visible.x && at.y >= visible.y
         && at.x + size.width <= visible.x + visible.width && at.y + size.height <= visible.y + visible.height);
       if (!inView) fitView({ nodes: ids.map(id => ({ id })) });
@@ -178,8 +190,9 @@ export function useSelectionEdits({
         const payload = plan.gone.size
           ? serializeSelection(nodes(), edges(), plan.gone, { prefix: prefix(), sizeOf, exact: true })
           : null;
+        const boundary = payload ? boundaryOfCut(refs.root.current, refs.path.current, plan.gone) : undefined;
         remove([...plan.asked]);
-        return payload;
+        return payload && boundary ? { ...payload, boundary } : payload;
       },
       paste: (payload, { at, withIncoming = false } = {}) => {
         let desired = at;
@@ -236,7 +249,7 @@ export function useSelectionEdits({
       },
     };
   }, [
-    rf, t, objectInfo, refs, emitView, emitNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, sizeOf, newSizeOf,
+    rf, t, objectInfo, refs, emitView, emitNodes, emitRoot, onPushHistory, onBeginHistory, onEndHistory, pastePoint, sizeOf, newSizeOf,
     setRfNodes, deleteRequestRef, fitView,
   ]);
 }

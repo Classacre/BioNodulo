@@ -1,15 +1,17 @@
 // The canvas clipboard. A copy is a self-contained payload: the nodes, the
 // links between them and the links that came into them from outside, with the
 // ids of the level they were copied on stripped, so it pastes into any level,
-// tab or window. It goes on the system clipboard as text, so it survives across
-// browser tabs, and is mirrored in this tab for when the browser refuses to
-// hand the system clipboard over.
+// tab or window; a cut inside a subgraph also keeps the subgraph's ports it
+// took away (model/cutBoundary.ts). It goes on the system clipboard as text,
+// so it survives across browser tabs, and is mirrored in this tab for when the
+// browser refuses to hand the system clipboard over.
 import { newNodeId } from '../../features/canvasInput/createNode';
 import { newNodeSize } from '../../features/canvasInput/placement';
 import type { WorkflowEdge, WorkflowNode } from '../../types';
 import { placementBounds, type PlacementRect, type PlacementSize } from '../../utils/snippetPlacement';
 import { isBoundaryEdgeId, isIOPanelNode } from '../../utils/subgraphView';
 import type { FlowPoint } from './canvasModel';
+import { parseCutBoundary, type CutBoundary } from './model/cutBoundary';
 
 export const CLIPBOARD_KIND = 'bionodulo/nodes';
 export const CLIPBOARD_STORAGE_KEY = 'bionodulo.clipboard';
@@ -29,6 +31,8 @@ export interface ClipboardPayload {
   incoming: IncomingLink[];
   /** Where the copied nodes were, in flow coordinates. */
   bbox: PlacementRect;
+  /** A cut inside a subgraph: the subgraph node's ports it took away; Paste with links on that level puts them back. */
+  boundary?: CutBoundary;
 }
 
 export type SizeOf = (node: WorkflowNode) => PlacementSize;
@@ -191,8 +195,12 @@ export function parseClipboardText(text: string | null | undefined): ClipboardPa
     if (!payload || payload.v !== 1 || payload.kind !== CLIPBOARD_KIND) return null;
     if (!Array.isArray(payload.nodes) || !payload.nodes.length || !Array.isArray(payload.edges)) return null;
     if (!isRect(payload.bbox)) return null;
-    // A link from outside that is not one is left out rather than failing the paste.
-    return { ...payload, incoming: Array.isArray(payload.incoming) ? payload.incoming.filter(isIncomingLink) : [] } as ClipboardPayload;
+    // A link from outside, or a cut's ports, that is not one is left out rather than failing the paste.
+    const { boundary: _boundary, ...rest } = payload;
+    const boundary = parseCutBoundary(payload.boundary);
+    return {
+      ...rest, incoming: Array.isArray(payload.incoming) ? payload.incoming.filter(isIncomingLink) : [], ...(boundary ? { boundary } : {}),
+    } as ClipboardPayload;
   } catch {
     return null;
   }
