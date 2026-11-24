@@ -70,8 +70,9 @@ def _lua_names(code: str) -> list[str] | None:
                     return None
                 position = end + len(long_open.group(1)) + 2
             else:
-                line_end = code.find("\n", position)
-                position = len(code) if line_end < 0 else line_end + 1
+                # Lua 5.1 and gopher-lua end a short comment at a carriage return as well as a line feed.
+                line_ends = [end for end in (code.find("\n", position), code.find("\r", position)) if end >= 0]
+                position = min(line_ends) + 1 if line_ends else len(code)
             continue
         long_open = _LUA_LONG_OPEN_RE.match(code, position)
         if long_open:
@@ -83,7 +84,7 @@ def _lua_names(code: str) -> list[str] | None:
         if character in "'\"":
             position += 1
             while position < len(code) and code[position] != character:
-                if code[position] == "\n":
+                if code[position] in "\n\r":
                     return None
                 position += 2 if code[position] == "\\" else 1
             if position >= len(code):
@@ -102,7 +103,7 @@ def _lua_names(code: str) -> list[str] | None:
 def _lua_op_problem(op: str, where: str) -> str | None:
     """Why the vcfanno op ``op`` (at ``where`` in the configuration) may not run, or None."""
     text = op.strip()
-    if not text[:4].lower() == "lua:":
+    if text[:4].casefold() != "lua:":
         return None
     names = _lua_names(text[4:])
     if names is None:
@@ -117,19 +118,55 @@ def _lua_op_problem(op: str, where: str) -> str | None:
     return None
 
 
+def _config_strings(value: Any, path: tuple[str | int, ...]) -> Iterable[tuple[tuple[str | int, ...], str]]:
+    """Every string in the parsed TOML ``value``, with the keys and list positions that lead to it."""
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _config_strings(item, (*path, key))
+    elif isinstance(value, list):
+        for number, item in enumerate(value):
+            yield from _config_strings(item, (*path, number))
+
+
+def _config_where(path: tuple[str | int, ...]) -> str:
+    """``path`` as the configuration shows it, e.g. '[[annotation]] 2 ops' for the ops of the second block."""
+    head, rest = str(path[0]), path[1:]
+    if rest and isinstance(rest[0], int):
+        head, rest = f"[[{head}]] {rest[0] + 1}", rest[1:]
+    keys = ".".join(part for part in rest if isinstance(part, str))
+    return f"{head} {keys}" if keys else head
+
+
 def _lua_problem(payload: Mapping[str, Any]) -> str | None:
-    """Why a 'lua:' op anywhere in the vcfanno configuration ``payload`` may not run, or None."""
-    for section in ("annotation", "postannotation"):
-        blocks = payload.get(section, [])
-        for number, block in enumerate(blocks if isinstance(blocks, list) else [blocks], start=1):
-            if not isinstance(block, Mapping):
-                continue
-            for key, value in block.items():
-                for op in value if isinstance(value, list) else [value]:
-                    if isinstance(op, str):
-                        problem = _lua_op_problem(op, f"[[{section}]] {number} {key}")
-                        if problem is not None:
-                            return problem
+    """Why a 'lua:' op anywhere in the vcfanno configuration ``payload`` may not run, or None.
+
+    Every string at any depth is checked, whatever key holds it: vcfanno matches
+    keys to its settings without regard to case, so the key does not tell
+    whether vcfanno reads the string as an op.
+    """
+    for path, text in _config_strings(payload, ()):
+        problem = _lua_op_problem(text, _config_where(path))
+        if problem is not None:
+            return problem
+    return None
+
+
+def _uncased_key(value: Any, path: tuple[str, ...] = ()) -> str | None:
+    """The first key at any depth of the parsed TOML ``value`` not written in lowercase, as a dotted path, or None."""
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if key != key.casefold():
+                return ".".join((*path, key))
+            found = _uncased_key(item, (*path, key))
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = _uncased_key(item, path)
+            if found is not None:
+                return found
     return None
 
 
@@ -285,6 +322,15 @@ class AnnotateVCFNode(CommandNode):
         except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
             return f"vcfanno_config is not valid TOML: {exc}"
 
+        # vcfanno's TOML reader (BurntSushi/toml) matches keys to its settings without regard
+        # to case, so an [[ANNOTATION]] block, a File key or a Base key would be read like the
+        # lowercase ones checked here: every key must be written in lowercase.
+        uncased = _uncased_key(payload)
+        if uncased is not None:
+            return (
+                f"vcfanno_config key '{uncased}' must be written in lowercase; vcfanno reads keys "
+                "without regard to case"
+            )
         annotations = payload.get("annotation", [])
         if not isinstance(annotations, list) or not annotations:
             return "vcfanno_config must contain at least one [[annotation]] block"

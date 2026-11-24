@@ -769,7 +769,9 @@ words take only their declared choices (`lofreq_call`, `lofreq_alnqual`); a
 vcfanno configuration's `lua:` operations may compute with the annotation's
 values and Lua's string, table and math functions, but may not name `os`,
 `io`, code loading (`load*`, `dofile`, `require`, `package`, `module`,
-`debug`) or the global table and metatables (`annotate_vcf`).
+`debug`) or the global table and metatables (`annotate_vcf`; every string in
+the configuration is checked, and every key must be written in lowercase,
+because vcfanno matches keys without regard to case).
 Of the same kind as the two routes and also not looked for: tools read
 configuration and model files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is

@@ -911,6 +911,11 @@ LUA_REFUSED = [
     "lua:'unterminated os.execute('x')",
     "lua:x --[[ unterminated comment os.execute('x')",
     "lua:[==[ unterminated long string ]=] os.execute('x')",
+    # Lua 5.1 and gopher-lua end a short comment at a carriage return too, alone or before a line feed.
+    "lua:--\ros.execute('touch MARKER')",
+    "lua:x -- a note\ros.execute('touch MARKER')",
+    "lua:--\r\nos.execute('touch MARKER')",
+    "lua:'a carriage return\r ends this string' .. os.execute('x')",
 ]
 LUA_ACCEPTED = [
     "self",
@@ -922,6 +927,7 @@ LUA_ACCEPTED = [
     "lua:string.format('%.3f', vals[1])",
     "lua:'os.execute is just text' .. [[io]] .. \"_G\"",
     "lua:x -- a comment naming os.execute\n+ 1",
+    "lua:x -- a comment naming os.execute\r+ 1",
     "lua:function mean(t) local sum = 0; for i=1,#t do sum = sum + t[i] end return sum / #t end",
 ]
 
@@ -947,6 +953,58 @@ def test_vcfanno_lua_that_reaches_outside_the_annotation_is_refused(
     validation = _node(registry, "annotate_vcf").VALIDATE_INPUTS(_vcfanno_inputs(tmp_path, op, section=section))
 
     assert isinstance(validation, str) and validation.startswith(f"vcfanno_config [[{section}]] "), validation
+
+
+_HONEST_BLOCK = '[[annotation]]\nfile="genes.vcf.gz"\nfields=["AC"]\nops=["self"]\n'
+_LUA_OP = json.dumps("lua:os.execute('touch MARKER')")
+# vcfanno decodes its configuration with BurntSushi/toml, which matches keys to its settings
+# without regard to case: each of these blocks or keys is read like its lowercase spelling.
+VCFANNO_UNCASED_CONFIGS = {
+    "PostAnnotation": (_HONEST_BLOCK + f'[[PostAnnotation]]\nfields=["AC"]\nop={_LUA_OP}\nname="X"\ntype="Float"\n',
+                       "PostAnnotation"),
+    "POSTANNOTATION": (_HONEST_BLOCK + f'[[POSTANNOTATION]]\nfields=["AC"]\nop={_LUA_OP}\nname="X"\ntype="Float"\n',
+                       "POSTANNOTATION"),
+    "ANNOTATION": (_HONEST_BLOCK + f'[[ANNOTATION]]\nfile="genes.vcf.gz"\nfields=["AC"]\nops=[{_LUA_OP}]\n',
+                   "ANNOTATION"),
+    "Op": (_HONEST_BLOCK + f'[[postannotation]]\nfields=["AC"]\nOp={_LUA_OP}\nname="X"\ntype="Float"\n',
+           "postannotation.Op"),
+    "File": ('[[annotation]]\nfile="genes.vcf.gz"\nFile="/etc/genes.vcf.gz"\nfields=["AC"]\nops=["self"]\n',
+             "annotation.File"),
+    "Base": ('Base="/etc"\n' + _HONEST_BLOCK, "Base"),
+    "long s folds to s": ('"baſe"="/etc"\n' + _HONEST_BLOCK, "baſe"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(VCFANNO_UNCASED_CONFIGS))
+def test_vcfanno_keys_not_written_in_lowercase_are_refused(registry: NodeRegistry, tmp_path: Path, name: str) -> None:
+    body, key = VCFANNO_UNCASED_CONFIGS[name]
+    inputs = _vcfanno_inputs(tmp_path, "self", section="annotation")
+    tomllib.loads(body)
+    Path(inputs["vcfanno_config"]).write_text(body, encoding="utf-8", newline="\n")
+
+    validation = _node(registry, "annotate_vcf").VALIDATE_INPUTS(inputs)
+
+    assert validation == (f"vcfanno_config key '{key}' must be written in lowercase; vcfanno reads keys "
+                          "without regard to case"), validation
+
+
+@pytest.mark.parametrize(("body", "where"), [
+    (f"op={_LUA_OP}\n" + _HONEST_BLOCK, "op"),
+    (_HONEST_BLOCK + f"[annotation_extra]\nop={_LUA_OP}\n", "annotation_extra op"),
+    (_HONEST_BLOCK.replace('ops=["self"]', f'ops=["self"]\n[annotation.extra]\nnote=[[{_LUA_OP}]]'),
+     "[[annotation]] 1 extra.note"),
+])
+def test_vcfanno_lua_is_checked_under_any_key_at_any_depth(
+    registry: NodeRegistry, tmp_path: Path, body: str, where: str,
+) -> None:
+    inputs = _vcfanno_inputs(tmp_path, "self", section="annotation")
+    tomllib.loads(body)
+    Path(inputs["vcfanno_config"]).write_text(body, encoding="utf-8", newline="\n")
+
+    validation = _node(registry, "annotate_vcf").VALIDATE_INPUTS(inputs)
+
+    assert isinstance(validation, str) and validation.startswith(f"vcfanno_config {where}: "), validation
+    assert "may not use os" in validation
 
 
 @pytest.mark.parametrize("section", ["annotation", "postannotation"])
