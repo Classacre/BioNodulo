@@ -316,6 +316,81 @@ next to its entry script needs (SPAdes and QUAST are candidates). It waits
 for a check of every tool environment on Linux. A tool that starts a helper
 script by a relative name from its working folder is a matter of its node.
 
+### What a step writes and fetches
+
+A tool node writes inside its own step folder, also where a workflow names
+part of what it writes. The rules are in `bionodulo/core/paths.py`; a value
+check is a `VALIDATE_INPUTS` message that names the input, a refusal while a
+command is rendered a `NodeConfigError`, and either stops the step before a
+command runs:
+
+- An input that names an output file or folder (`step_path_problem`,
+  `step_path`) is a relative name inside the step's folder: not empty, no
+  absolute path, drive, UNC name, `~`, `..` part, colon or control character,
+  and not the folder itself where a tool may clear it. S3 Download's
+  `local_path`, the `--out-dir`, `--out-bam`, `--stats-json` and `--report`
+  inputs of the generic seqkit, taxonkit and seqfu nodes, and a relative job
+  store of Minigraph-Cactus.
+- An input that becomes part of a file name (`file_name_problem`) is one plain
+  file name: letters, digits, `.`, `-`, `_`, not starting with `.` or `-`, at
+  most 128 bytes. Sample names and prefixes (artic_minion, pbsv, MELT, smoove,
+  compleasm's lineage, ampliCan's FASTQ names, the split prefixes of seqkit,
+  csvtk and unikmer) and a named cache. Galaxy element identifiers and folder
+  names that honestly hold spaces (mlst labels, cat_prepare's folders) take
+  the node-id rule instead (`label_refusal`). Two inputs staged under one name
+  are refused.
+- A scratch folder (`scratch_place_refusal`) is a relative name inside the step
+  folder, or the absolute path of an existing folder, outside the workspace
+  and its run folders, the install, `~/.bionodulo` and the cache folder, with
+  no hidden folder in its path. unikmer's `--force` is refused with a scratch
+  folder outside the step (it would delete a `stdout.tmp` it may not have
+  made); seqkit shuffle refuses a scratch folder that already holds the
+  `<input>.fastx` it writes and removes; Toil's job store must be a new
+  folder.
+- S3 Download and Upload refuse extra aws arguments that send the transfer
+  elsewhere (`--endpoint-url`, `--profile`, `--ca-bundle`, `--no-verify-ssl`,
+  `--cli-input-json/yaml`), also abbreviated (the AWS CLI reads `--endpoint`
+  or `--prof` as the full option), and any second source or target; a bucket
+  holds only what S3 allows, so the anonymous download's host is always the
+  bucket's.
+- Memoize and Cache Control keep their stores in BioNodulo's own cache folder
+  (the folder of the executor's result cache, `settings.cache_dir`);
+  `cache_dir` is a plain name of a store there. A store is diskcache, which
+  unpickles what it reads: a store in a folder someone else filled would run
+  their code.
+- A Checkpoint snapshot is written in the step's own folder; the manifest in
+  `<workspace>/checkpoints` names it, and a resume reads JSON from it.
+- A Workflow Trigger writes its record only as
+  `<workspace>/workflow_triggers/<type>_<node id>.json`, refuses a
+  `payload.workflow` that is not stored the way the editor writes a workflow
+  (the assistant's check, `_shape_problems` in `bionodulo/ai/tools.py`), and
+  says in the run's log, live and in the step's `stdout.log`, that the run
+  installed or replaced it. A trigger starts its workflow only when due
+  triggers are submitted (Runtime artifacts, Submit due triggers, or
+  `POST /api/workflow_triggers/evaluate` with `submit_runs`).
+
+The input nodes fetch an address with the guard of the HTTP Request node
+(`bionodulo/core/netguard.py`): loopback, link-local (the cloud metadata
+address), multicast, reserved and, unless `BIONODULO_ALLOW_PRIVATE_EGRESS` is
+set for the app, private addresses are refused before the request and before
+every redirect is followed. ftp is checked the same way: Python's ftplib makes
+the data connection of a passive transfer to the address of the control
+connection. Nothing sets the variable; the cloud worker does not. A file or
+folder in the download cache (`<workspace>/.bionodulo/url_cache`) is used only
+with the record the downloader wrote next to it when it put it there, and only
+while its content has the recorded digest (a hit reads the file once more);
+anything else is fetched again. A folder handed to a tool holds only what the
+downloader put there.
+
+Known limits: the guard resolves a name before the request and the request
+resolves it again, so a name server that answers differently the second time
+is not caught (as for the HTTP Request node). A record is not signed: a writer
+that can put two chosen files into the workspace's cache folder can forge one;
+the tool steps the survey found no longer can, and a code step runs code
+anyway. The generic family nodes are written
+by `scripts/generate_subcommand_nodes.py`; generating them again would drop
+their checks.
+
 ### Secrets in what a run shows and stores
 
 Command text and error text are masked where they leave the engine, with
@@ -647,9 +722,9 @@ tool nodes for any run a person starts, a workflow from someone else included
 
 - a tool that starts a helper script or loads code from its working folder by
   a name in its code (`python -m`, `.Rprofile`), together with any tool that
-  writes its output to a path the workflow names (`taxonkit_create_taxdump`
-  passes its `out_dir` to `--out-dir`): such a tool can leave a file where
-  the next one starts it;
+  writes its output to a path the workflow names: such a tool can leave a
+  file where the next one starts it (the writers the survey found keep to
+  their step folder now, see "What a step writes and fetches");
 - an input that the tool reads as an expression or a formula in a language of
   its own (R model formulas, whose terms R evaluates when it builds the model
   frame; awk, Python or R text a node writes around a value).

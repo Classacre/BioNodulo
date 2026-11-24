@@ -45,15 +45,25 @@ def _ip_is_blocked(ip: str, allow_private: bool) -> bool:
     return False
 
 
-def _target(url: str) -> tuple[str, int]:
-    """The host and port *url* connects to; ``ValueError`` if it is not http(s)."""
+#: Schemes a caller may let through besides http and https. FTP is checked by
+#: the same address rule: Python's ftplib opens the data connection of a
+#: passive transfer to the address of the control connection, never to the
+#: address the server names.
+HTTP_SCHEMES = frozenset({"http", "https"})
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ftp": 21}
+
+
+def _target(url: str, schemes: frozenset[str] = HTTP_SCHEMES) -> tuple[str, int]:
+    """The host and port *url* connects to; ``ValueError`` if its scheme is not one of *schemes*."""
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"Refusing non-http(s) URL: {url!r}")
+    if parsed.scheme not in schemes or parsed.scheme not in _DEFAULT_PORTS:
+        if schemes == HTTP_SCHEMES:
+            raise ValueError(f"Refusing non-http(s) URL: {url!r}")
+        raise ValueError(f"Refusing a URL whose scheme is not one of {', '.join(sorted(schemes))}: {url!r}")
     host = parsed.hostname
     if not host:
         raise ValueError(f"URL has no host: {url!r}")
-    return host, parsed.port or (443 if parsed.scheme == "https" else 80)
+    return host, parsed.port or _DEFAULT_PORTS[parsed.scheme]
 
 
 def _check_addresses(host: str, infos: list[Any], allow_private: bool | None) -> None:
@@ -68,15 +78,18 @@ def _check_addresses(host: str, infos: list[Any], allow_private: bool | None) ->
             )
 
 
-def assert_safe_url(url: str, *, allow_private: bool | None = None) -> None:
+def assert_safe_url(
+    url: str, *, allow_private: bool | None = None, schemes: frozenset[str] = HTTP_SCHEMES,
+) -> None:
     """Raise ``ValueError`` if *url* resolves to a non-public address.
 
     Validates the URL's immediate host. (httpx-followed redirects are not
     re-validated here; callers that follow untrusted redirects should disable
     auto-redirects or re-check each hop.) Resolving blocks, so code on an event
-    loop uses :func:`assert_safe_url_async`.
+    loop uses :func:`assert_safe_url_async`. *schemes* names the schemes the
+    caller fetches (http and https unless it also fetches ftp).
     """
-    host, port = _target(url)
+    host, port = _target(url, schemes)
     try:
         infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror:

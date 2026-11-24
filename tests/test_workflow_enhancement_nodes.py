@@ -672,20 +672,22 @@ async def test_memoize_hashes_inputs_and_records_cache_miss(tmp_path: Path) -> N
 
 @pytest.mark.asyncio
 async def test_memoize_returns_cached_data_on_repeated_hash(tmp_path: Path) -> None:
-    cache_dir = tmp_path / "memo-cache"
+    context = SimpleNamespace(workspace_dir=tmp_path)
     node = _node_class("memoize")()
 
     first_output, first_hash, first_info_json = await node.run(
         input={"sample": "S1", "value": 42},
         salt="v1",
         hash_algorithm="blake2b",
-        cache_dir=str(cache_dir),
+        cache_dir="memo-cache",
+        context=context,
     )
     second_output, second_hash, second_info_json = await node.run(
         input={"value": 42, "sample": "S1"},
         salt="v1",
         hash_algorithm="blake2b",
-        cache_dir=str(cache_dir),
+        cache_dir="memo-cache",
+        context=context,
     )
 
     first_info = json.loads(first_info_json)
@@ -697,6 +699,7 @@ async def test_memoize_returns_cached_data_on_repeated_hash(tmp_path: Path) -> N
     assert second_info["status"] == "hit"
     assert second_info["cached_at"] is None
     assert second_info["cache_marker_found"] is True
+    assert second_info["cache_dir"] == str(tmp_path / "cache" / "named" / "memo-cache")
 
 
 @pytest.mark.asyncio
@@ -781,7 +784,7 @@ async def test_cache_control_run_scope_is_isolated_by_run_id(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_cache_control_force_refresh_and_invalidation_fingerprint(tmp_path: Path) -> None:
-    cache_dir = tmp_path / "custom-cache"
+    context = SimpleNamespace(workspace_dir=tmp_path, run_id="run-1")
     node = _node_class("cache_control")()
 
     _, hit1, info1_json = _cache_control_values(await node.run(
@@ -789,14 +792,16 @@ async def test_cache_control_force_refresh_and_invalidation_fingerprint(tmp_path
         cache_key="align",
         invalidate_on_change="ref=hg38",
         cache_scope="global",
-        cache_dir=str(cache_dir),
+        cache_dir="custom-cache",
+        context=context,
     ))
     _, hit2, info2_json = _cache_control_values(await node.run(
         input="result-a",
         cache_key="align",
         invalidate_on_change="ref=hg19",
         cache_scope="global",
-        cache_dir=str(cache_dir),
+        cache_dir="custom-cache",
+        context=context,
     ))
     _, hit3, info3_json = _cache_control_values(await node.run(
         input="result-a",
@@ -804,7 +809,8 @@ async def test_cache_control_force_refresh_and_invalidation_fingerprint(tmp_path
         invalidate_on_change="ref=hg19",
         force_refresh=True,
         cache_scope="global",
-        cache_dir=str(cache_dir),
+        cache_dir="custom-cache",
+        context=context,
     ))
 
     info1 = json.loads(info1_json)
@@ -820,7 +826,7 @@ async def test_cache_control_force_refresh_and_invalidation_fingerprint(tmp_path
 
 @pytest.mark.asyncio
 async def test_cache_control_ttl_expiry_and_auto_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cache_dir = tmp_path / "ttl-cache"
+    context = SimpleNamespace(workspace_dir=tmp_path, run_id="run-1")
     node = _node_class("cache_control")()
     now = 1_000.0
     monkeypatch.setattr("bionodulo.nodes.builtin.workflow_enhancement.time.time", lambda: now)
@@ -829,7 +835,8 @@ async def test_cache_control_ttl_expiry_and_auto_key(tmp_path: Path, monkeypatch
         input={"sample": "S1"},
         cache_key="",
         ttl_seconds=10,
-        cache_dir=str(cache_dir),
+        cache_dir="ttl-cache",
+        context=context,
     ))
     first_info = json.loads(first_info_json)
     now = 1_020.0
@@ -837,7 +844,8 @@ async def test_cache_control_ttl_expiry_and_auto_key(tmp_path: Path, monkeypatch
         input={"sample": "S1"},
         cache_key="",
         ttl_seconds=10,
-        cache_dir=str(cache_dir),
+        cache_dir="ttl-cache",
+        context=context,
     ))
     second_info = json.loads(second_info_json)
 
@@ -880,7 +888,7 @@ async def test_cache_control_hit_skips_downstream_output_branch(tmp_path: Path) 
                     "input": {"value": {"sample": "S1"}},
                     "cache_key": {"value": "sample-s1"},
                     "cache_scope": {"value": "global"},
-                    "cache_dir": {"value": str(tmp_path / "control-cache")},
+                    "cache_dir": {"value": "control-cache"},
                 },
                 "outputs": {"output": {}, "cache_hit": {}, "cache_info": {}},
             },

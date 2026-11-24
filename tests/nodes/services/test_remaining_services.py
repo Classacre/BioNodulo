@@ -90,7 +90,7 @@ async def test_s3_download_fails_if_aws_exits_zero_without_an_artifact(tmp_path:
         await node.run(
             bucket="analysis-bucket",
             key="runs/result.vcf.gz",
-            local_path=str(tmp_path / "result.vcf.gz"),
+            local_path="result.vcf.gz",
             context=SimpleNamespace(node_dir=tmp_path, run_command=fake_run_command),
         )
 

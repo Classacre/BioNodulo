@@ -9,8 +9,11 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
+
+from bionodulo.core.paths import is_absolute_name, scratch_place_refusal
 
 from .adapter import SeqkitBase
 
@@ -47,6 +50,32 @@ class SeqkitShuffleNode(SeqkitBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        tmp_dir = inputs.get("tmp_dir")
+        if tmp_dir in (None, ""):
+            return True
+        tmp_dir = str(tmp_dir)
+        refusal = scratch_place_refusal("tmp_dir", tmp_dir, output=inputs.get("output"))
+        if refusal is not None:
+            return refusal
+        if is_absolute_name(tmp_dir):
+            # In two-pass mode seqkit 2.13 writes <tmp_dir>/<input name>.fastx
+            # and its .seqkit.fai without looking first, and removes both when
+            # it is done: in a folder outside the step, files of those names
+            # would be someone else's.
+            name = Path(str(inputs.get("sequence") or "")).name
+            for leftover in (f"{name}.fastx", f"{name}.fastx.seqkit.fai"):
+                if os.path.lexists(Path(tmp_dir) / leftover):
+                    return (
+                        f"Input 'tmp_dir': {tmp_dir!r} already holds {leftover}, which seqkit would overwrite "
+                        "and then delete; choose another scratch folder"
+                    )
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

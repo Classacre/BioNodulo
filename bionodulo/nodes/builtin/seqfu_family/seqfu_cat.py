@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.core.paths import step_path_refusal
+
 from .adapter import SeqfuBase
 
 
@@ -79,6 +81,17 @@ class SeqfuCatNode(SeqfuBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # seqfu writes its renaming report to this file: a name inside the step's own folder.
+        value = inputs.get("report")
+        if value in (None, ""):
+            return True
+        return step_path_refusal("report", str(value)) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
