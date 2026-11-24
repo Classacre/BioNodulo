@@ -281,10 +281,11 @@ whatever it holds (a quote, a blank, a line break):
   the program is the command: its first word that is not `NAME=value`, known
   by its base name (behind a path too, without `.exe`), or the command that
   a launcher runs: `env`, `sudo`, `doas`, `time`, `nice`, `nohup`, `setsid`,
-  `timeout`, `stdbuf`, `xargs`, `ssh HOST`, `docker` or `podman` `run
-  IMAGE`, `exec CONTAINER` and `compose run` or `exec SERVICE`, `kubectl exec
-  ... --`, `wsl` (after `--` or `-e`), `apptainer exec IMAGE`, and `conda`,
-  `mamba`, `micromamba` or `pixi` `run`; a container started with
+  `timeout`, `stdbuf`, `xargs`, `ssh HOST`, `sshpass`, `docker` or `podman`
+  `run IMAGE`, `exec CONTAINER` and `compose run` or `exec SERVICE`,
+  `kubectl exec ... --`, `wsl` (after `--` or `-e`), `apptainer` or
+  `singularity` `exec IMAGE` and `run IMAGE`, and `conda`, `mamba`,
+  `micromamba` or `pixi` `run`; a container started with
   `--entrypoint` runs that program with the words after its image. A path or
   an argument that only holds a program's name switches nothing on
   (`find /data/mysql -print`, `docker run img tool login -p 4` keep their

@@ -726,7 +726,8 @@ _CONTAINER_FLAGS = _options(
     "--rm --init --privileged --read-only --interactive --tty --detach --publish-all --no-healthcheck"
     " --oom-kill-disable --disable-content-trust --quiet --help --sig-proxy --replace --rmi --no-hosts"
     " --read-only-tmpfs --use-api-socket --latest --no-deps --service-ports --use-aliases --build"
-    " --remove-orphans --quiet-pull --no-TTY --dry-run"
+    " --remove-orphans --quiet-pull --no-TTY --dry-run --env-host --passwd --rootfs --tls-verify --http-proxy"
+    " --unsetenv-all --no-hostname"
 )
 _CONTAINER_RUN = _Launcher(_options("-a -c -e -h -l -m -p -u -v -w"), True, _CONTAINER_FLAGS, words=1)
 _CONTAINER_EXEC = _Launcher(_options("-e -u -w"), True, _CONTAINER_FLAGS, words=1)
@@ -783,6 +784,7 @@ _LAUNCHERS: dict[str, _Launcher] = {
         )
     ),
     "ssh": _Launcher(_options("-B -b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w"), words=1),
+    "sshpass": _Launcher(_options("-p -f -d -P")),
     "wsl": _Launcher(
         _options("-d -u --distribution --user --cd --shell-type --distribution-id"),
         command_options=_options("-e --exec"),
@@ -792,8 +794,8 @@ _LAUNCHERS: dict[str, _Launcher] = {
     "nerdctl": _Launcher(_CONTAINER_GLOBAL_VALUES, subcommands=_CONTAINER_TOOL),
     "kubectl": _KUBERNETES,
     "oc": _KUBERNETES,
-    "apptainer": _Launcher(subcommands={"exec": _IMAGE_EXEC}),
-    "singularity": _Launcher(subcommands={"exec": _IMAGE_EXEC}),
+    "apptainer": _Launcher(subcommands={"exec": _IMAGE_EXEC, "run": _IMAGE_EXEC}),
+    "singularity": _Launcher(subcommands={"exec": _IMAGE_EXEC, "run": _IMAGE_EXEC}),
     "conda": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
     "mamba": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
     "micromamba": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
@@ -812,9 +814,9 @@ class _CommandReader:
     """Follows an argument list to tell which program each argument is given to.
 
     The program is the first word that is not NAME=value. Behind a launcher
-    (env, sudo, time, nice, timeout, xargs, ssh HOST, docker or podman run
-    IMAGE and exec CONTAINER, kubectl exec ... --, wsl, apptainer exec IMAGE,
-    conda, mamba, micromamba or pixi run) it is the command the launcher
+    (env, sudo, time, nice, timeout, xargs, ssh HOST, sshpass, docker or
+    podman run IMAGE and exec CONTAINER, kubectl exec ... --, wsl, apptainer
+    or singularity exec or run IMAGE, conda, mamba, micromamba or pixi run) it is the command the launcher
     runs; a container started with --entrypoint runs that program with the
     words after its image. An argument that only contains a program's name
     (a path such as /data/mysql, a word after another program) is not that
