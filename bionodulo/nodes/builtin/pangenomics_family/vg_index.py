@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import scratch_place_refusal
+
 from .common import _path_value, _positive_int, _safe_output_stem
 from .evidence import PangenomicsCommandContract
 
@@ -51,6 +53,12 @@ class VGIndexNode(PangenomicsCommandContract):
         target_mem = str(inputs.get("target_mem", "") or "")
         if target_mem and not re.fullmatch(r"[1-9][0-9]*[kMG]?", target_mem):
             return "target_mem must use vg's INT[kMG] format"
+        # vg makes a temporary folder of its own inside this one and removes
+        # it at the end: a place inside the step folder, or a scratch folder a
+        # person set up.
+        tmp_dir = inputs.get("tmp_dir")
+        if tmp_dir:
+            return scratch_place_refusal("tmp_dir", str(tmp_dir), output=inputs.get("output")) or True
         return True
 
     @classmethod

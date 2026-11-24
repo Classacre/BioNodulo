@@ -11,10 +11,10 @@ import os
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from bionodulo.core.workspace import resolve_workspace_root
+from bionodulo.core.workspace import project_root, resolve_workspace_root
 
 # One path segment chosen by a request: a package, environment or template
 # name. No separators, no leading dot (so never "." or ".."), bounded length.
@@ -301,8 +301,11 @@ def _folders_a_run_writes(output: object) -> list[Path]:
     runs this step may differ from the default one (a configured project
     root), so every folder that holds a ``runs`` folder above the step counts
     as well, and the step folder itself for a step run outside a workspace.
+    Every folder is compared after following links, as the paths checked
+    against it are, so a workspace reached through a link or a junction is
+    still the workspace.
     """
-    folders = [resolve_workspace_root()]
+    folders = [_resolved(resolve_workspace_root())]
     text = str(output or "").strip()
     if text:
         step_output = _resolved(Path(text))
@@ -414,3 +417,199 @@ def helper_script(
             "A helper is taken only from an absolute path outside the BioNodulo workspace and its run folders."
         )
     return _resolved(location)
+
+
+# Where a tool step writes.
+#
+# A step writes inside its own step folder. A workflow names some of what it
+# writes there (an output folder, a report file, a prefix, a sample name the
+# tool builds file names from), and a name that leaves the folder would let
+# one workflow overwrite a person's files, or put a file where another step
+# starts it. So an input that names a place to write is a relative name inside
+# the step's folder, an input that becomes part of a file name is one plain
+# file name, and a folder for a tool's scratch files is either inside the step
+# folder or a folder a person set up outside everything BioNodulo owns.
+
+_FILE_NAME_PUNCTUATION = frozenset("._-")
+_PATH_SEPARATORS = ("/", "\\")
+
+
+def _holds_control_character(text: str) -> bool:
+    return any(unicodedata.category(character) in _CONTROL_CATEGORIES for character in text)
+
+
+def file_name_problem(name: object) -> str | None:
+    """Why *name* cannot be one file name a tool makes from it, or None when it can.
+
+    A file name here holds letters, digits, ``.``, ``-`` and ``_`` only (so no
+    path separator, space, quote or shell syntax), does not start with ``.``
+    (a hidden file, ``.`` or ``..``) or ``-`` (an option to the tool), is at
+    most 128 bytes in UTF-8 and is no Windows device name. The text completes
+    a sentence that shows the value: "'a/b' holds '/'".
+    """
+    if not isinstance(name, str) or not name:
+        return "is empty"
+    if len(name.encode("utf-8", "surrogatepass")) > PLAIN_NAME_MAX_LENGTH:
+        return f"is longer than {PLAIN_NAME_MAX_LENGTH} bytes"
+    for character in name:
+        if character.isalnum() or character in _FILE_NAME_PUNCTUATION:
+            continue
+        if unicodedata.category(character) in _CONTROL_CATEGORIES:
+            return "holds a control character"
+        return f"holds {character!r}"
+    if name[0] in ".-":
+        return "starts with '.' or '-'"
+    if name.split(".", 1)[0].upper() in _WINDOWS_DEVICE_NAMES:
+        return "is a device name on Windows"
+    return None
+
+
+def file_name_refusal(input_name: str, name: object) -> str | None:
+    """The refusal naming input *input_name* when *name* is not one plain file name, else None."""
+    problem = file_name_problem(name)
+    if problem is None:
+        return None
+    return (
+        f"Input '{input_name}' must be a plain file name (letters, digits, '.', '-' and '_', "
+        f"not starting with '.' or '-'): {printable_name(str(name))!r} {problem}"
+    )
+
+
+def label_refusal(input_name: str, name: object) -> str | None:
+    """The refusal naming *input_name* when *name* cannot name a file or folder as written, else None.
+
+    For names Galaxy wrappers take from element identifiers and folder names,
+    which honestly hold spaces ('MRSA 0252.fna', 'CAT db'): a plain name as
+    :func:`plain_name_problem` defines it, which also does not start with
+    ``-`` (a tool would read an option). The node passes it as one quoted word.
+    """
+    text = name if isinstance(name, str) else ""
+    problem = plain_name_problem(text) or ("it starts with '-'" if text.startswith("-") else None)
+    if problem is None:
+        return None
+    return f"Input '{input_name}' must be one plain name, not a path: {printable_name(text)!r} cannot, {problem}"
+
+
+def step_path_problem(value: object, *, itself: bool = False) -> str | None:
+    """Why *value* cannot name a place inside a step's own folder, or None when it can.
+
+    The value is taken relative to the step's folder; sub-folders are allowed.
+    Refused: an empty value, an absolute path (also a Windows drive, ``C:x``,
+    a UNC name or a leading ``~``), a ``..`` part, a colon (a drive or, on
+    Windows, a hidden stream of a file), a control character, and, unless
+    *itself*, a value that names the step's folder itself (``.``). The text
+    completes a sentence that shows the value.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return "is empty"
+    if _holds_control_character(value):
+        return "holds a control character"
+    if value.startswith((*_PATH_SEPARATORS, "~")) or PureWindowsPath(value).drive:
+        return "is an absolute path"
+    if ":" in value:
+        return "holds ':'"
+    parts = re.split(r"[\\/]", value)
+    if ".." in parts:
+        return "leaves the folder through '..'"
+    if not itself and all(part in ("", ".") for part in parts):
+        return "names the step's folder itself"
+    return None
+
+
+def step_path_refusal(input_name: str, value: object, *, itself: bool = False) -> str | None:
+    """The refusal naming input *input_name* when *value* is not a place inside the step's folder, else None."""
+    problem = step_path_problem(value, itself=itself)
+    if problem is None:
+        return None
+    return (
+        f"Input '{input_name}' must be a relative name inside the step's own folder: "
+        f"{printable_name(str(value))!r} {problem}"
+    )
+
+
+def step_path(folder: str | Path, value: str, *, itself: bool = False) -> Path:
+    """``folder / value``, resolved, for a *value* that :func:`step_path_problem` accepts.
+
+    Links are followed: a value that leads out of *folder* through a link (or
+    onto the folder itself, unless *itself*) raises ``ValueError``, as does a
+    value the rule refuses. The message completes a sentence that shows the value.
+    """
+    problem = step_path_problem(value, itself=itself)
+    if problem is not None:
+        raise ValueError(problem)
+    base = _resolved(Path(folder))
+    target = _resolved(base / value)
+    if not target.is_relative_to(base) or (target == base and not itself):
+        raise ValueError("leads out of the step's folder through a link")
+    return target
+
+
+def _folders_the_app_owns(output: object) -> list[Path]:
+    """The workspaces a step with output folder ``output`` can belong to, BioNodulo's own folders and caches."""
+    from bionodulo.core.config import Settings
+
+    folders = _folders_a_run_writes(output)
+    folders.append(_resolved(project_root()))
+    folders.append(_resolved(Path.home() / ".bionodulo"))
+    text = str(output or "").strip()
+    workspaces = {folders[0]}
+    if text:
+        workspaces.update(parent.parent for parent in _resolved(Path(text)).parents if parent.name == "runs")
+    for workspace in workspaces:
+        try:
+            folders.append(_resolved(Settings.from_env(workspace).cache_dir))
+        except Exception:  # noqa: BLE001 - an unreadable config names no cache; the workspace is refused anyway
+            continue
+    return folders
+
+
+def scratch_folder_problem(value: object, *, output: object = None) -> str | None:
+    """Why the absolute folder *value* cannot hold a tool's scratch files, or None when it can.
+
+    A person may point a tool at a large scratch disk. Such a folder must be
+    an absolute path to a folder that exists, without a hidden folder in its
+    path (``.ssh``, ``.config``), and outside the workspace and its run
+    folders, BioNodulo's own install, ``~/.bionodulo`` and the cache folder,
+    links followed; ``output`` is the step's output folder. The text completes
+    a sentence that shows the value.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return "is empty"
+    if _holds_control_character(value):
+        return "holds a control character"
+    location = Path(value)
+    if not location.is_absolute():
+        return "is not a complete absolute path (on Windows, one with its drive)"
+    if not location.is_dir():
+        return "is not an existing folder"
+    resolved = _resolved(location)
+    if any(part.startswith(".") for part in (*location.parts[1:], *resolved.parts[1:])):
+        return "lies in a hidden folder"
+    if _written_by_runs(resolved, _folders_the_app_owns(output)):
+        return "lies inside the BioNodulo workspace, a run folder, or a folder BioNodulo itself owns"
+    return None
+
+
+def is_absolute_name(value: object) -> bool:
+    """Whether *value* is written as an absolute path on any system (``/x``, ``C:\\x``, ``\\\\server``)."""
+    return isinstance(value, str) and (
+        value.startswith(_PATH_SEPARATORS) or bool(PureWindowsPath(value).drive) or Path(value).is_absolute()
+    )
+
+
+def scratch_place_refusal(input_name: str, value: object, *, output: object = None) -> str | None:
+    """The refusal naming *input_name* when *value* is no place for a tool's scratch files, else None.
+
+    A scratch place is a relative name inside the step's own folder (the folder
+    itself included) or an absolute scratch folder (:func:`scratch_folder_problem`).
+    """
+    if not is_absolute_name(value):
+        return step_path_refusal(input_name, value, itself=True)
+    problem = scratch_folder_problem(value, output=output)
+    if problem is None:
+        return None
+    return (
+        f"Input '{input_name}' must be a relative name inside the step's own folder, or the absolute path of an "
+        f"existing scratch folder outside the BioNodulo workspace and the folders BioNodulo owns: "
+        f"{printable_name(str(value))!r} {problem}"
+    )

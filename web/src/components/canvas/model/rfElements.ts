@@ -5,12 +5,11 @@ import { MarkerType, type Edge as RFEdge, type Node as RFNode } from '@xyflow/re
 import type { CSSProperties } from 'react';
 import type { TFunction } from 'i18next';
 import type { WorkflowEdge, WorkflowNode } from '../../../types';
+import { GROUP_DEFAULT_COLOR } from '../../../utils/nodeColor';
 import { typeColor } from '../../../utils/typeColors';
 import { nodeCategoryDisplayLabel } from '../../../utils/nodeCategories';
 import { IO_INPUTS_TYPE, isIOPanelNode } from '../../../utils/subgraphView';
 import type { GraphNode } from '../canvasModel';
-
-export const GROUP_DEFAULT_COLOR = '#6366f1';
 
 export interface RfNodeContext {
   /** Absolute position of the node's group, or null for a top-level node. */

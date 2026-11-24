@@ -131,7 +131,7 @@ import { remapTemplateWorkflow } from './features/templates/templateIds';
 import { useTemplateDeepLink } from './features/templates/templateDeepLink';
 import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
-import { record } from './mcp/host';
+import { record } from './mcp/hostUtils';
 import type { Workflow, WorkflowNode, TemplateInfo, HostStatus } from './types';
 import type { Comment, LivePresenceUser } from './collab';
 
@@ -173,7 +173,10 @@ async function fetchTemplateWorkflow(template: TemplateInfo): Promise<Workflow |
     const data = await apiGet<Workflow>(`/api/workflow_templates/${template.filename}`);
     return data ? remapTemplateWorkflow(data) : null;
   } catch {
-    const data = getLocalTemplateWorkflow(template.filename);
+    const data = await getLocalTemplateWorkflow(template.filename).catch(error => {
+      logError('templates.local', error);
+      return null;
+    });
     return data ? remapTemplateWorkflow(data) : null;
   }
 }

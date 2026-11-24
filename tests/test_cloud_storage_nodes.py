@@ -187,7 +187,7 @@ async def test_s3_download_executes_aws_cli_and_writes_metadata(
     tmp_path: Path,
 ) -> None:
     node_class = _node_class("s3_download")
-    destination = tmp_path / "downloads" / "summary.tsv"
+    destination = (tmp_path / "s3_download" / "downloads" / "summary.tsv").resolve()
     commands: list[dict[str, Any]] = []
 
     # Transport selection is deliberately host-sensitive in production:
@@ -208,7 +208,7 @@ async def test_s3_download_executes_aws_cli_and_writes_metadata(
     result = await node_class().run(
         bucket="analysis-bucket",
         key="reports/summary.tsv",
-        local_path=str(destination),
+        local_path="downloads/summary.tsv",
         profile="",
         region="",
         extra_args="",
@@ -297,7 +297,7 @@ def test_s3_nodes_reject_non_transfer_extra_args(node_id: str, tmp_path: Path) -
     inputs = {
         "bucket": "bucket",
         "key": "key",
-        "local_path": str(local_path),
+        "local_path": str(local_path) if node_id == "s3_upload" else "input.txt",
         "extra_args": "--dryrun",
     }
 
@@ -311,7 +311,8 @@ async def test_s3_download_never_accepts_a_stale_destination(
 ) -> None:
     _select_mocked_aws_cli(monkeypatch)
     node = _node_class("s3_download")()
-    destination = tmp_path / "result.txt"
+    destination = tmp_path / "s3_download" / "result.txt"
+    destination.parent.mkdir(parents=True)
     destination.write_text("stale", encoding="utf-8")
 
     async def fake_run_command(_cmd: list[str], cwd: str) -> dict[str, Any]:
@@ -322,7 +323,7 @@ async def test_s3_download_never_accepts_a_stale_destination(
         await node.run(
             bucket="bucket",
             key="result.txt",
-            local_path=str(destination),
+            local_path="result.txt",
             context=SimpleNamespace(node_dir=tmp_path, run_command=fake_run_command),
         )
 
@@ -453,13 +454,13 @@ async def test_s3_download_anonymous_https_fallback_without_aws_cli(
     monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
 
     node_class = _node_class("s3_download")
-    destination = tmp_path / "out" / "sample.pod5"
+    destination = tmp_path / "s3_download" / "out" / "sample.pod5"
     context = SimpleNamespace(node_dir=tmp_path, run_command=None)
 
     result = await node_class().run(
         bucket="sg-nex-data",
         key="data/sequencing_1/sample.pod5",
-        local_path=str(destination),
+        local_path="out/sample.pod5",
         profile="",
         region="",
         extra_args="",
@@ -518,12 +519,12 @@ async def test_s3_download_anonymous_large_object_uses_parallel_ranges(
 
     monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
 
-    destination = tmp_path / "big.pod5"
+    destination = tmp_path / "s3_download" / "big.pod5"
     context = SimpleNamespace(node_dir=tmp_path, run_command=None)
     result = await _node_class("s3_download")().run(
         bucket="sg-nex-data",
         key="data/run1.pod5",
-        local_path=str(destination),
+        local_path="big.pod5",
         profile="",
         region="",
         extra_args="",
@@ -571,14 +572,14 @@ def test_s3_download_offloads_blocking_fetch_from_event_loop(monkeypatch, tmp_pa
             context=ctx,
             bucket="example-bucket",
             key="some/object.pod5",
-            local_path=str(tmp_path / "out.pod5"),
+            local_path="out.pod5",
         )
         await hb
         return result
 
     out = asyncio.run(scenario())
     assert str(out["outputs"]["local_path"]).endswith("out.pod5")
-    assert (tmp_path / "out.pod5").read_bytes() == b"data"
+    assert (tmp_path / "s3_download" / "out.pod5").read_bytes() == b"data"
     # The heartbeat progressed DURING the blocking fetch rather than bunching
     # up after it completed.
     assert len(ticks) >= 4

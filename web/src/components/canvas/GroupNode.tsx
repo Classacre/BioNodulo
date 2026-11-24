@@ -10,7 +10,7 @@ import { NodeResizer, type NodeProps } from '@xyflow/react';
 import { frameTitleVars, parseColor } from '../../utils/typeColors';
 import { BioNodeActionsContext } from './bioNodeActions';
 import InlineTitle from './InlineTitle';
-import { GROUP_DEFAULT_COLOR } from './model/rfElements';
+import { GROUP_DEFAULT_COLOR } from '../../utils/nodeColor';
 
 interface GroupNodeData extends Record<string, unknown> {
   title: string;

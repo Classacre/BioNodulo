@@ -173,6 +173,22 @@ test('each start works; the card leaves with the first node and returns with the
   await expect(card(page)).toBeVisible();
 });
 
+// Label and how-to of each row of the "Mouse and touchpad" section (the default
+// scroll setting pans on scroll).
+const EXPECTED_GESTURES: ReadonlyArray<readonly [string, string]> = [
+  ['Pan the canvas', 'Scroll, middle-drag or Space+drag'],
+  ['Zoom', 'Ctrl+scroll or pinch'],
+  ['Select several nodes', 'Drag on empty canvas'],
+  ['Add to the selection', 'Shift+click, Ctrl+click or Cmd+click'],
+  ['Add a node', 'Double-click empty canvas'],
+  ['Add a node and connect it', 'Drag a link from a port into empty space'],
+  ['Move the selected nodes', 'Arrow keys'],
+  ['Duplicate the selection', 'Alt+drag a selected node'],
+  ['Rename a node or group', 'Double-click its title'],
+  ['Go to the next field of a node', 'Tab (Shift+Tab goes back)'],
+  ['Finish editing a field', 'Enter (Escape puts it back)'],
+];
+
 test('Help opens a menu; ? opens the shortcut sheet with the mouse and touchpad gestures', async ({ editorHost, page }) => {
   await editorHost.open();
   for (const size of VIEWPORTS) {
@@ -199,7 +215,15 @@ test('Help opens a menu; ? opens the shortcut sheet with the mouse and touchpad 
   const gestures = sheet.locator('.bn-ui-gesture-section');
   await gestures.scrollIntoViewIfNeeded();
   await expect(gestures.locator('.bn-ui-shortcut-section-title')).toHaveText('Mouse and touchpad');
-  await expect(gestures.locator('.bn-ui-gesture-row')).toHaveCount(10);
+  // Rows are checked by name so that a new gesture does not fail the spec,
+  // while a missing or emptied row still does.
+  const gestureRows = gestures.locator('.bn-ui-gesture-row');
+  for (const [label, how] of EXPECTED_GESTURES) {
+    const row = gestureRows.filter({ has: page.locator('.bn-ui-shortcut-label', { hasText: new RegExp(`^${label}$`) }) });
+    await expect(row, label).toHaveCount(1);
+    await expect(row.locator('.bn-ui-gesture-how'), label).toHaveText(how);
+  }
+  expect(await gestureRows.count()).toBeGreaterThanOrEqual(EXPECTED_GESTURES.length);
   await look(page, PKG, '2-shortcut-sheet-gestures');
   await page.keyboard.press('Escape');
 

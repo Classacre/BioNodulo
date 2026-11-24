@@ -40,7 +40,7 @@ describe('TemplatesPanel i18n', () => {
     };
     loggingMock.logError.mockReset();
     localTemplateMocks.listLocalTemplates.mockReset();
-    localTemplateMocks.listLocalTemplates.mockReturnValue([
+    localTemplateMocks.listLocalTemplates.mockResolvedValue([
       {
         id: 'local-fallback',
         name: 'Local fallback',
@@ -252,7 +252,7 @@ describe('TemplatesPanel i18n', () => {
     const loadError = new Error('template index unavailable');
 
     await setLanguage('es');
-    localTemplateMocks.listLocalTemplates.mockReturnValueOnce([]);
+    localTemplateMocks.listLocalTemplates.mockResolvedValueOnce([]);
     fetchSpy.mockRejectedValueOnce(loadError);
 
     render(

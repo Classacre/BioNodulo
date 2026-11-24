@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import i18n from '../i18n';
+import i18n, { setLanguage } from '../i18n';
 import {
   createRunFeedback,
   dryRunSummary,
@@ -441,7 +441,7 @@ describe('a run stopped by a restart of the engine', () => {
   });
 
   it('is worded as a restart in Spanish too', async () => {
-    await i18n.changeLanguage('es');
+    await setLanguage('es');
     feedback.onSubmitted('r1', 'Calc');
     event('queue_finish', { run_id: 'r1', status: 'interrupted' });
     expect(box.shown.get('run:r1')?.title).toBe('Ejecución detenida por un reinicio');
@@ -486,7 +486,7 @@ describe('a dry run', () => {
   });
 
   it('counts nodes in Spanish too', async () => {
-    await i18n.changeLanguage('es');
+    await setLanguage('es');
     feedback.onDryRun({ wouldRun: 3, fromCache: 2 });
     expect([...box.shown.values()][0].title).toBe('Vista previa: se ejecutarían 3 nodos, 2 desde la caché');
   });

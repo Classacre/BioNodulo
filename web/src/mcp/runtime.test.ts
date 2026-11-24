@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { McpCloudRuntime, installMcpRuntime, type ConfirmPaidRun } from './runtime';
-import type { WorkbenchHost, RecordValue } from './host';
+import type { WorkbenchHost, RecordValue } from './hostUtils';
 import { apiGet } from '../api/client';
 import { getCloudWorkflow } from '../api/website';
 

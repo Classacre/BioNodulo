@@ -24,7 +24,7 @@ import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetMod
 import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidation';
 import i18n from '../../i18n';
 import { isCuratedTemplateInputArtifact } from '../../localTemplates';
-import { record } from '../../mcp/host';
+import { record } from '../../mcp/hostUtils';
 import { getSetting } from '../../settings/store';
 import { computeSpecAtom } from '../../state/appAtoms';
 import { confirmDialog, promptDialog } from '../../state/dialogs';

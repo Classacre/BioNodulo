@@ -2,9 +2,11 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import file_name_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
+from bionodulo.nodes.command_node import NodeConfigError
 
 class AmpliCanNode(CommandNode):
     """Analyze genome editing amplicon sequencing data with ampliCan."""
@@ -144,7 +146,28 @@ class AmpliCanNode(CommandNode):
         )
 
     @classmethod
+    def _identifier_refusal(cls, inputs: dict[str, Any]) -> str | None:
+        """Why the FASTQ files cannot be linked into fastq_folder under their names, or None.
+
+        Each file is linked as <output>/fastq_folder/<name>; '..' would put the
+        link one folder up, next to the script this node writes, and two
+        files under one name would be one file to ampliCan.
+        """
+        seen: set[str] = set()
+        for identifier in cls._fastq_identifiers(inputs, cls._fastq_files(inputs)):
+            refusal = file_name_refusal("fastq_identifiers", identifier)
+            if refusal is not None:
+                return refusal
+            if identifier.casefold() in seen:
+                return f"Input 'fastq_identifiers': two FASTQ files would be linked under the one name {identifier!r}"
+            seen.add(identifier.casefold())
+        return None
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        refusal = cls._identifier_refusal(inputs)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
         out = _out(inputs)
         fastq_files = cls._fastq_files(inputs)
         identifiers = cls._fastq_identifiers(inputs, fastq_files)
@@ -185,6 +208,9 @@ class AmpliCanNode(CommandNode):
         identifiers = cls._fastq_identifiers(inputs, fastq_files)
         if any(not re.fullmatch(r"[\w\-.]+", identifier) for identifier in identifiers):
             return "fastq_identifiers may contain only letters, numbers, underscores, hyphens, and dots"
+        refusal = cls._identifier_refusal(inputs)
+        if refusal is not None:
+            return refusal
         for name in ("average_quality", "min_quality"):
             value = int(inputs.get(name, {"average_quality": 0, "min_quality": 20}[name]))
             if value < 0 or value > 93:

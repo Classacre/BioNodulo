@@ -1,4 +1,5 @@
-// Fetches the backend `/api/config` once on boot and exposes the cloud-launch
+// Reads the backend `/api/config` once on boot (taking over the request the
+// start-up sent, see boot.ts) and exposes the cloud-launch
 // runtime config. When the app was launched by the cloud orchestrator
 // (`cloudMode`), the injected user identity is treated as logged-in: the
 // authUser atom is populated directly and the guest AuthDialog is skipped (see
@@ -9,7 +10,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useAtom, useSetAtom } from 'jotai';
-import { apiGet } from '../../api/client';
+import { takeCloudConfigRequest } from '../../boot';
 import { getUserColor } from '../../collab';
 import { setAuthUser } from '../../collab/authStorage';
 import { configureWebsiteApi, getCurrentUser } from '../../api/website';
@@ -110,7 +111,7 @@ export function useCloudConfig(): UseCloudConfigResult {
   useEffect(() => {
     mounted.current = true;
     let cancelled = false;
-    apiGet<CloudConfig>('/api/config', { anonymous: true })
+    takeCloudConfigRequest()
       .then(cfg => {
         if (cancelled || !cfg) return;
         configRef.current = cfg;

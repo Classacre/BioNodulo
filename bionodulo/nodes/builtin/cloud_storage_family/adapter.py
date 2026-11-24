@@ -1,6 +1,7 @@
 """Shared AWS CLI 2.36.2 contracts for S3 operations."""
 from __future__ import annotations
 
+import re
 import shlex
 from pathlib import Path
 from typing import Any, ClassVar
@@ -21,6 +22,46 @@ DISALLOWED_S3_CP_OPTIONS = {
     "--dryrun",
     "--recursive",
 }
+# Options that send the transfer somewhere other than the bucket and the
+# account the node names: another server, other credentials, or a connection
+# whose certificate is not checked.
+REDIRECTING_AWS_OPTIONS = {
+    "--endpoint-url",
+    "--profile",
+    "--ca-bundle",
+    "--no-verify-ssl",
+    "--cli-input-json",
+    "--cli-input-yaml",
+}
+# Options of aws s3 cp and of the aws command that take no value. Any other
+# option is read as taking the word after it, so a bare word anywhere else is
+# a second source or target.
+FLAG_ONLY_AWS_OPTIONS = {
+    "--quiet",
+    "--only-show-errors",
+    "--no-progress",
+    "--follow-symlinks",
+    "--no-follow-symlinks",
+    "--no-guess-mime-type",
+    "--force-glacier-transfer",
+    "--ignore-glacier-warnings",
+    "--no-sign-request",
+    "--no-verify-ssl",
+    "--no-paginate",
+    "--no-cli-pager",
+    "--cli-auto-prompt",
+    "--no-cli-auto-prompt",
+    "--debug",
+    "--dryrun",
+    "--recursive",
+}
+# The bucket becomes the host name <bucket>.s3.amazonaws.com of the anonymous
+# download: a bucket name holds only what S3 allows (legacy names included),
+# so it can never name another host.
+# Real aws s3 cp options that are also the start of a longer sensitive option:
+# argparse takes an exact name as itself, not as an abbreviation.
+EXACT_OPTIONS_SHADOWING_SENSITIVE = {"--sse", "--sse-c"}
+_BUCKET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,254}")
 S3_STORAGE_CLASSES = (
     "STANDARD",
     "REDUCED_REDUNDANCY",
@@ -50,7 +91,51 @@ def validate_bucket(value: Any) -> bool | str:
     bucket = str(value or "").strip()
     if bucket.startswith("s3://") or "/" in bucket or any(char.isspace() for char in bucket):
         return "S3 bucket must be a bare bucket name without s3://, slashes, or whitespace"
+    if not _BUCKET_RE.fullmatch(bucket):
+        return "S3 bucket names hold only letters, digits, '.', '-' and '_'"
     return True
+
+
+def may_name(option: str, names: set[str]) -> bool:
+    """Whether the AWS CLI could read ``option`` as one of ``names``.
+
+    The AWS CLI's argparse accepts any unambiguous start of a long option
+    (``--endpoint`` is ``--endpoint-url``, ``--prof`` is ``--profile``), so an
+    option names every option it is the start of. An ambiguous start is an
+    error in the CLI; counting it here only refuses it earlier.
+    """
+    return option in names or (
+        option.startswith("--") and len(option) > 2 and any(name.startswith(option) for name in names)
+    )
+
+
+def extra_args_refusal(display_name: str, arguments: list[str]) -> str | None:
+    """Why ``aws s3 cp`` arguments would send the transfer elsewhere, or None.
+
+    Refused: an option of ``REDIRECTING_AWS_OPTIONS`` or any abbreviation of
+    one (also written ``--option=value``), an ``s3://`` location, ``-`` and
+    ``--``, and a bare word that is not the value of the option before it (a
+    second source or target). An abbreviation of a flag-only option takes no
+    value either.
+    """
+    value_expected = False
+    for argument in arguments:
+        option = argument.split("=", 1)[0].lower()
+        if argument.startswith("-") and argument not in ("-", "--"):
+            if may_name(option, REDIRECTING_AWS_OPTIONS):
+                return (
+                    f"{display_name} extra_args may not use {option}: it sends the transfer to another server, "
+                    "with other credentials or without checking the server's certificate"
+                )
+            value_expected = "=" not in argument and not may_name(option, FLAG_ONLY_AWS_OPTIONS)
+            continue
+        if argument in ("-", "--") or argument.lower().startswith("s3://") or not value_expected:
+            return (
+                f"{display_name} extra_args may not name a second source or target ({argument!r}); "
+                "the node names the object and the file itself"
+            )
+        value_expected = False
+    return None
 
 
 def s3_uri(bucket: Any, key: Any) -> str:
@@ -88,7 +173,7 @@ def redacted_command(command: list[str]) -> list[str]:
             redact_next = False
             continue
         option = token.split("=", 1)[0]
-        if option in SENSITIVE_AWS_OPTIONS:
+        if option not in EXACT_OPTIONS_SHADOWING_SENSITIVE and may_name(option, SENSITIVE_AWS_OPTIONS):
             if "=" in token:
                 redacted[index] = f"{option}=[REDACTED]"
             else:
@@ -171,7 +256,7 @@ class S3BaseNode(BaseNode):
             {
                 token.split("=", 1)[0].lower()
                 for token in parsed_extra_args
-                if token.split("=", 1)[0].lower() in DISALLOWED_S3_CP_OPTIONS
+                if may_name(token.split("=", 1)[0].lower(), DISALLOWED_S3_CP_OPTIONS)
             }
         )
         if disallowed:
@@ -179,4 +264,4 @@ class S3BaseNode(BaseNode):
                 f"{cls.DISPLAY_NAME} extra_args may not use {', '.join(disallowed)}; "
                 "the node contract requires one real object transfer"
             )
-        return True
+        return extra_args_refusal(cls.DISPLAY_NAME, parsed_extra_args) or True

@@ -1,0 +1,89 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  BUDGET_BYTES, checkBundle, chunkName, externalRequestProblems, staticImports,
+} from '../../scripts/check-bundle-size.mjs';
+
+const dirs: string[] = [];
+
+function dist(files: Record<string, string>, head = ''): string {
+  const dir = mkdtempSync(join(tmpdir(), 'bundle-check-'));
+  dirs.push(dir);
+  mkdirSync(join(dir, 'assets'));
+  for (const [name, code] of Object.entries(files)) writeFileSync(join(dir, 'assets', name), code);
+  writeFileSync(join(dir, 'index.html'), `<!doctype html><html><head>${head}
+    <script type="module" crossorigin src="./assets/index-AAAAAAAA.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CCCCCCCC.css">
+  </head><body></body></html>`);
+  return dir;
+}
+
+const fonts = '<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />';
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('check-bundle-size', () => {
+  it('reads static imports only, not dynamic ones', () => {
+    const code = 'import{a as b}from"./react-AAAAAAAA.js";import"./side-BBBBBBBB.js";'
+      + 'export{c}from"./re-CCCCCCCC.js";const d=()=>import("./App-DDDDDDDD.js");x(()=>import("./zod-EEEEEEEE.js"),[]);';
+    expect(staticImports(code).sort()).toEqual(['re-CCCCCCCC.js', 'react-AAAAAAAA.js', 'side-BBBBBBBB.js']);
+    expect(chunkName('xyflow-CebN-EtV.js')).toBe('xyflow');
+    expect(chunkName('zod-B46s62SX.js')).toBe('zod');
+  });
+
+  it('passes a start-up graph that loads zod and clerk on demand only', () => {
+    const dir = dist({
+      'index-AAAAAAAA.js': 'import{r}from"./react-BBBBBBBB.js";m(()=>import("./App-DDDDDDDD.js"));m(()=>import("./mcp-EEEEEEEE.js"));',
+      'react-BBBBBBBB.js': 'export const r=1;',
+      'App-DDDDDDDD.js': 'import{r}from"./react-BBBBBBBB.js";m(()=>import("./clerk-FFFFFFFF.js"));',
+      'mcp-EEEEEEEE.js': 'import"./zod-GGGGGGGG.js";',
+      'zod-GGGGGGGG.js': 'export const z=1;',
+      'clerk-FFFFFFFF.js': 'export const c=1;',
+      'index-CCCCCCCC.css': 'body{margin:0}',
+    }, fonts);
+    const result = checkBundle(dir);
+    expect(result.problems).toEqual([]);
+    expect(result.graph.map(item => item.file)).toEqual(['App-DDDDDDDD.js', 'index-AAAAAAAA.js', 'react-BBBBBBBB.js']);
+  });
+
+  it('fails when zod or clerk is imported statically from the App graph', () => {
+    const dir = dist({
+      'index-AAAAAAAA.js': 'm(()=>import("./App-DDDDDDDD.js"));',
+      'App-DDDDDDDD.js': 'import{h}from"./atoms-HHHHHHHH.js";import"./clerk-FFFFFFFF.js";',
+      'atoms-HHHHHHHH.js': 'import{z}from"./zod-GGGGGGGG.js";export const h=1;',
+      'zod-GGGGGGGG.js': 'export const z=1;',
+      'clerk-FFFFFFFF.js': 'export const c=1;',
+    });
+    const { problems } = checkBundle(dir);
+    expect(problems).toHaveLength(2);
+    expect(problems.join('\n')).toContain('zod-GGGGGGGG.js is loaded at start-up');
+    expect(problems.join('\n')).toContain('clerk-FFFFFFFF.js is loaded at start-up');
+  });
+
+  it('fails over the budget', () => {
+    const dir = dist({
+      'index-AAAAAAAA.js': 'm(()=>import("./App-DDDDDDDD.js"));',
+      'App-DDDDDDDD.js': `export const big="${'x'.repeat(BUDGET_BYTES)}";`,
+    });
+    expect(checkBundle(dir).problems.join('\n')).toContain('over the budget');
+  });
+
+  it('fails without an App chunk', () => {
+    const dir = dist({ 'index-AAAAAAAA.js': 'export const a=1;' });
+    expect(checkBundle(dir).problems).toEqual(['no App chunk in dist/assets']);
+  });
+
+  it('allows connection hints to the font origins and nothing else from another origin', () => {
+    expect(externalRequestProblems(`<head>${fonts}</head>`, [])).toEqual([]);
+    expect(externalRequestProblems('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">', [])).toHaveLength(1);
+    expect(externalRequestProblems('<link rel="preconnect" href="https://cdn.example.com">', [])).toHaveLength(1);
+    expect(externalRequestProblems('<script src="//cdn.example.com/x.js"></script>', [])).toHaveLength(1);
+    expect(externalRequestProblems('<script type="module" src="./assets/index-AAAAAAAA.js"></script>', [])).toEqual([]);
+    expect(externalRequestProblems('', [['index.css', "@import url('https://fonts.googleapis.com/css2?family=Inter');body{}"]]))
+      .toEqual(['index.css imports https://fonts.googleapis.com/css2?family=Inter']);
+  });
+});

@@ -1,7 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import './i18n';
+import { initialLanguageReady } from './i18n';
 import './index.css';
+import { boot } from './boot';
+import { isMcpApp } from './mcp/hostUtils';
 import { bootFailed, bootProgress } from './state/bootLoader';
 import ErrorBoundary from './components/layout/ErrorBoundary';
 import { logError } from './state/logging';
@@ -25,8 +27,7 @@ function loadWebFonts(): void {
 }
 
 // Resources use an opaque host URL, so accept the server-injected marker too.
-const mcpApp = document.documentElement.dataset.mcpApp === 'true'
-  || new URLSearchParams(window.location.search).get('mcp_app') === '1';
+const mcpApp = isMcpApp(document, window.location.search);
 // A deploy replaces the hashed chunks; while the app starts, one reload
 // fetches the current ones (see installPreloadErrorReload).
 const preloadErrorReload = installPreloadErrorReload();
@@ -39,14 +40,21 @@ function failBoot(error: unknown): void {
   bootFailed();
 }
 
+// The language the editor starts in is there before anything renders; if its
+// strings did not arrive, the editor starts in English (see i18n).
+const languageReady = initialLanguageReady.catch(error => logError('boot.locale', error));
+
 if (mcpApp) {
   document.documentElement.dataset.mcpApp = 'true';
-  void import('./mcp').then(() => {
+  void languageReady.then(() => import('./mcp')).then(() => {
     preloadErrorReload.started();
     loadWebFonts();
   }).catch(failBoot);
 } else {
-  void import('./App').then(({ default: App }) => {
+  // The catalogue and the configuration are requested while the App chunk
+  // downloads, not after it has run.
+  boot();
+  void Promise.all([import('./App'), languageReady]).then(([{ default: App }]) => {
     createRoot(document.getElementById('root')!).render(
       <StrictMode>
         <ErrorBoundary name="app" variant="page"><App /></ErrorBoundary>
