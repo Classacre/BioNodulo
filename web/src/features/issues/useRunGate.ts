@@ -5,7 +5,10 @@
 // stop only a local run of the whole workflow, with one question: install them
 // and run, run anyway (asked again only when the tools change or the page is
 // reloaded), or not run. A cloud run, a dry run and a run of a selection or a
-// sample sheet are not asked about tools.
+// sample sheet are not asked about tools. A run no one pressed (a queue mode
+// running after an edit or a finished run) is refused without a word: nothing
+// opens, nothing pulses and nothing is asked, since the person is busy editing;
+// the top bar and the Issues count already say the workflow cannot run.
 
 import { getDefaultStore } from 'jotai';
 import { installWorkflowEnvironment } from '../../hooks/workflow/useDependencyInstall';
@@ -31,6 +34,8 @@ export interface GatedRun {
   targetNodes?: string[];
   /** A sample sheet: each row's workflow is checked as it will run. */
   samples?: { workflow: Workflow }[];
+  /** 'auto' when a queue mode started the run rather than a press. */
+  trigger?: 'auto';
 }
 
 /** The node ids the run executes: the targets and every node upstream of them. */
@@ -78,7 +83,8 @@ function pulseIssuePorts(): void {
 
 /**
  * True when nothing stops the press. Otherwise Issues opens, a message says
- * how many problems there are, and the ports that need a link pulse.
+ * how many problems there are, and the ports that need a link pulse; a run no
+ * one pressed is only refused.
  */
 export function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): boolean {
   const blockers = runBlockers(run, objectInfo);
@@ -86,6 +92,7 @@ export function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): boolean 
     toast.dismiss(RUN_GATE_TOAST_ID);
     return true;
   }
+  if (run.trigger === 'auto') return false;
   openPanel('issues');
   toast.warning(i18n.t('issues.gate.fixToRun', { count: blockers.length }), { id: RUN_GATE_TOAST_ID });
   pulseIssuePorts();
@@ -94,6 +101,8 @@ export function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): boolean 
 
 /** Workflows the person chose to run without their missing tools, until the page closes; by workflow and environment. */
 const runAnyway = new Set<string>();
+/** Workflows whose install on Run failed, by workflow and environment: a run no one pressed does not try it again. */
+const installFailed = new Set<string>();
 
 function choiceKey(workflow: Workflow, report: ResolveReport): string {
   return `${workflow.id ?? ''}\u0000${report.env_id ?? ''}`;
@@ -129,8 +138,11 @@ export interface ToolsGateHost {
 /**
  * True when a local run of `workflow` may be sent as far as its tools go: they
  * are installed, the person installed them now, or chose to run without them.
+ * A run no one pressed (`trigger` 'auto') asks nothing: it runs only when the
+ * person already chose Run anyway, or installs first when the setting says so.
  */
-export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHost): Promise<boolean> {
+export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHost, trigger?: 'auto'): Promise<boolean> {
+  const auto = trigger === 'auto';
   const report = await host.resolve(workflow);
   if (!report) {
     toast.error(i18n.t('resolveReport.checkFailed'));
@@ -141,9 +153,9 @@ export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHos
   if (runAnyway.has(key)) return true;
   const issues = toolIssues(report, workflow, host.objectInfo);
   const tools = [...new Set(issues.map(issue => issue.title).filter(Boolean))];
-  const choice = getSetting('bionodulo.dependencies.installOnRun') && report.installable
-    ? 'install'
-    : await askMissingTools(tools, report.installable);
+  const installOnRun = getSetting('bionodulo.dependencies.installOnRun') && report.installable;
+  if (auto && (!installOnRun || installFailed.has(key))) return false;
+  const choice = installOnRun ? 'install' : await askMissingTools(tools, report.installable);
   if (choice === 'cancel') return false;
   if (choice === 'runAnyway') {
     runAnyway.add(key);
@@ -151,7 +163,11 @@ export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHos
   }
   const installed = await installWorkflowEnvironment(workflow);
   const after = installed ? await host.resolve(workflow) : null;
-  if (after && reportReady(after)) return true;
-  openPanel('issues');
+  if (after && reportReady(after)) {
+    installFailed.delete(key);
+    return true;
+  }
+  installFailed.add(key);
+  if (!auto) openPanel('issues');
   return false;
 }

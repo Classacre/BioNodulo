@@ -72,6 +72,12 @@ export interface RunRequest {
   resumeCheckpoint?: Record<string, unknown>;
   /** A sample sheet: one run per row, each with its own workflow, name and parameters. */
   samples?: SampleSheetRun[];
+  /**
+   * 'auto' when no one pressed anything: a queue mode started the run after an
+   * edit or a finished run. Such a run is refused quietly by the issue and tools
+   * gates instead of opening Issues or asking a question.
+   */
+  trigger?: 'auto';
 }
 
 /** What starting a run needs from the editor it was started in. */
@@ -500,7 +506,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     // The hosted editor's backend never runs workflows: the cloud runner
     // checks and prepares the environment when the run is submitted. A dry
     // run installs nothing.
-    if (kind === 'run' && request.mode === 'local' && !request.dryRun && !await confirmMissingTools(workflow, host)) return;
+    if (kind === 'run' && request.mode === 'local' && !request.dryRun && !await confirmMissingTools(workflow, host, request.trigger)) return;
     if (press.halted) return;
     const inputs = (kind === 'run' || kind === 'runOnCloud') && request.mode === 'cloud' && !request.dryRun
       ? await stageCloudRunInputs(workflow, parameters, host)

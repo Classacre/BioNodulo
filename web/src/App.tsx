@@ -1305,10 +1305,13 @@ export default function App() {
     runOnCloud: editorMode ? undefined : () => { void handleRunOnCloud(); },
   };
   const runMode = editorMode ? 'cloud' : 'local';
-  const handleRun = () => submitWorkflowRun({
+  const runWholeWorkflow = (trigger?: 'auto') => submitWorkflowRun({
     workflow: activeWorkflow, mode: runMode, batch: getDefaultStore().get(batchCountAtom),
-    dryRun: dryRunPreview, resumeCheckpoint: resumeCheckpoint?.checkpoint,
+    dryRun: dryRunPreview, resumeCheckpoint: resumeCheckpoint?.checkpoint, trigger,
   }, runHost);
+  const handleRun = () => runWholeWorkflow();
+  // The queue modes run on their own: such a run is refused quietly, never with a panel or a question.
+  const handleAutoRun = () => runWholeWorkflow('auto');
   const handleRunSelected = (nodeIds: string[]) => submitWorkflowRun({ workflow: activeWorkflow, mode: runMode, targetNodes: nodeIds }, runHost);
   const handleBatchSheetSubmit = (samples: SampleSheetRun[]) => submitWorkflowRun({ workflow: activeWorkflow, mode: runMode, samples }, runHost);
 
@@ -1664,7 +1667,7 @@ export default function App() {
     activeNodes: activeWorkflow.nodes,
     latestRun,
     activeWorkflowId: activeWorkflow.id,
-    triggerRun: handleRun,
+    triggerRun: handleAutoRun,
   });
 
   useEffect(() => {

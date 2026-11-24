@@ -224,6 +224,87 @@ describe('the run gate', () => {
     expect(store.get(activeModalAtom)).toBeNull();
   });
 
+  it('refuses a run no one pressed at a blocker without opening, pulsing or saying anything', async () => {
+    const h = host();
+    const workflow = flow({ linked: false });
+    const animate = vi.fn();
+    const port = document.createElement('div');
+    port.className = 'bio-handle';
+    port.dataset.issue = 'true';
+    port.animate = animate as unknown as HTMLElement['animate'];
+    document.body.append(port);
+    store.set(openPanelsAtom, ['nodes']);
+    try {
+      await press({ workflow, trigger: 'auto' }, h);
+      await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(h.validate).not.toHaveBeenCalled();
+      expect(store.get(openPanelsAtom)).toEqual(['nodes']);
+      expect(getNotificationsSnapshot()).toEqual([]);
+      expect(animate).not.toHaveBeenCalled();
+      // The Issues count still knows why it did not run.
+      expect(store.get(graphIssuesAtom)).toMatchObject({ workflowId: workflow.id, issues: [{ nodeId: 'trim', input: 'reads' }] });
+
+      // A press of Run on the same workflow does open Issues and point at the port.
+      await press({ workflow }, h);
+      await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+      expect(store.get(openPanelsAtom)).toContain('issues');
+      expect(animate).toHaveBeenCalled();
+    } finally {
+      port.remove();
+    }
+  });
+
+  it('asks nothing about missing tools for a run no one pressed, and skips it', async () => {
+    const h = host();
+    const workflow = flow();
+    store.set(openPanelsAtom, ['nodes']);
+
+    await press({ workflow, trigger: 'auto' }, h);
+
+    expect(h.resolve).toHaveBeenCalledOnce();
+    expect(store.get(activeModalAtom)).toBeNull();
+    expect(install.environment).not.toHaveBeenCalled();
+    expect(h.submit).not.toHaveBeenCalled();
+    expect(store.get(openPanelsAtom)).toEqual(['nodes']);
+
+    // Once Run anyway was chosen for this workflow and environment, it runs.
+    const pressed = press({ workflow }, h);
+    await answer('runAnyway');
+    await pressed;
+    await press({ workflow, trigger: 'auto' }, h);
+    expect(h.submit).toHaveBeenCalledTimes(2);
+    expect(store.get(activeModalAtom)).toBeNull();
+  });
+
+  it('installs for a run no one pressed only when the setting says so, and does not retry a failed install', async () => {
+    setSetting('bionodulo.dependencies.installOnRun', true);
+    const h = host();
+    h.resolve.mockResolvedValueOnce(MISSING).mockResolvedValueOnce(READY);
+    await press({ workflow: flow(), trigger: 'auto' }, h);
+    expect(install.environment).toHaveBeenCalledOnce();
+    expect(h.submit).toHaveBeenCalledOnce();
+
+    const failing = host();
+    const workflow = flow();
+    store.set(openPanelsAtom, ['nodes']);
+    install.environment.mockResolvedValueOnce(false);
+    await press({ workflow, trigger: 'auto' }, failing);
+    expect(install.environment).toHaveBeenCalledTimes(2);
+    expect(failing.submit).not.toHaveBeenCalled();
+    expect(store.get(openPanelsAtom)).toEqual(['nodes']);
+
+    // The next edit does not start the failed install again; a press of Run does.
+    await press({ workflow, trigger: 'auto' }, failing);
+    expect(install.environment).toHaveBeenCalledTimes(2);
+    expect(store.get(activeModalAtom)).toBeNull();
+    failing.resolve.mockResolvedValueOnce(MISSING).mockResolvedValueOnce(READY);
+    await press({ workflow }, failing);
+    expect(install.environment).toHaveBeenCalledTimes(3);
+    expect(failing.submit).toHaveBeenCalledOnce();
+  });
+
   it('sends nothing when the tools could not be checked', async () => {
     const h = host({ resolve: vi.fn(async () => null) });
     await press({ workflow: flow() }, h);
