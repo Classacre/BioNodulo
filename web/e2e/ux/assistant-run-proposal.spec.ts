@@ -87,6 +87,25 @@ async function shoot(page: Page, state: string) {
   await page.screenshot({ path: `${OUT}${state}-${size.width}x${size.height}.png` });
 }
 
+/** The state the run tool's row shows, beside the card that says the same. */
+const rowState = (page: Page) => page.locator('.ai-step-tool-call .ai-step-state');
+
+/** The chat in each size the editor is looked at in. */
+async function shootEach(page: Page, state: string) {
+  for (const size of VIEWPORTS) {
+    await resizeTo(page, size);
+    await shoot(page, state);
+  }
+}
+
+async function askForTheRun(page: Page) {
+  await page.locator('.topbar .btn-ai').click();
+  const box = page.locator('.ai-drawer .ai-input-row input[type="text"]');
+  await box.fill('Run it');
+  await box.press('Enter');
+  await expect(card(page)).toBeVisible();
+}
+
 for (const palette of ['light', 'dark'] as const) {
   test(`the assistant proposes a run and the person starts it from the card (${palette})`, async ({ editorHost, page }) => {
     editorHost.beforeLoad(p => p.addInitScript(id => localStorage.setItem('bionodulo.palette', id), palette));
@@ -94,12 +113,9 @@ for (const palette of ['light', 'dark'] as const) {
     await resizeTo(page, VIEWPORTS[0]);
     await openWorkflow(editorHost, page, posted);
 
-    await page.locator('.topbar .btn-ai').click();
-    const box = page.locator('.ai-drawer .ai-input-row input[type="text"]');
-    await box.fill('Run it');
-    await box.press('Enter');
-    await expect(card(page)).toBeVisible();
+    await askForTheRun(page);
     expect(posted).toEqual([]);
+    await expect(rowState(page)).toHaveText('Waiting for you');
 
     const proposal = card(page);
     const run = proposal.getByRole('button', { name: 'Run', exact: true });
@@ -135,10 +151,44 @@ for (const palette of ['light', 'dark'] as const) {
     expect(posted).toHaveLength(1);
     // The run is the person's own: the Run button stops it, and the Runs panel lists it.
     await expect(page.locator('button.run-split-main')).toHaveClass(/is-stop/);
-    await shoot(page, `started-${palette}`);
+    await expect(rowState(page)).toHaveText('Started by you');
+    await shootEach(page, `started-${palette}`);
     await settledCard.getByRole('button', { name: 'Show in Runs' }).click();
     const runs = page.getByRole('complementary', { name: 'Runs' });
     await expect(runs.locator('.run-row').filter({ hasText: 'Proposal' })).toHaveCount(1);
     expect(posted).toHaveLength(1);
+  });
+}
+
+for (const palette of ['light', 'dark'] as const) {
+  test(`the row of a run the person put off, and of one left undecided in an earlier session, says so (${palette})`, async ({ editorHost, page }) => {
+    editorHost.beforeLoad(p => p.addInitScript(id => localStorage.setItem('bionodulo.palette', id), palette));
+    const posted: string[] = [];
+    await resizeTo(page, VIEWPORTS[0]);
+    await openWorkflow(editorHost, page, posted);
+    await askForTheRun(page);
+
+    await card(page).getByRole('button', { name: 'Not now' }).click();
+    const settledCard = page.getByRole('group', { name: 'Proposed run: Proposal' });
+    await expect(settledCard).toContainText('Not started: you chose Not now.');
+    await expect(rowState(page)).toHaveText('Not now');
+    await expect(page.getByText('Waiting for you')).toHaveCount(0);
+    await shootEach(page, `notnow-${palette}`);
+
+    // The same chat, asked again and left undecided, is a past proposal after a reload.
+    const box = page.locator('.ai-drawer .ai-input-row input[type="text"]');
+    await box.fill('Run it again');
+    await box.press('Enter');
+    await expect(card(page)).toBeVisible();
+    await expect(rowState(page).last()).toHaveText('Waiting for you');
+    await page.reload();
+    await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
+    if (!(await page.locator('.ai-drawer').isVisible())) await page.locator('.topbar .btn-ai').click();
+    const past = page.getByRole('group', { name: 'Proposed run: Proposal' });
+    await expect(past.last()).toContainText('From an earlier session: it can no longer start a run.');
+    await expect(rowState(page)).toHaveText(['Not now', 'From an earlier session']);
+    await expect(page.getByText('Waiting for you')).toHaveCount(0);
+    await shootEach(page, `past-${palette}`);
+    expect(posted).toEqual([]);
   });
 }

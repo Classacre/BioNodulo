@@ -34,6 +34,14 @@ interface LiveProposal {
 
 const liveProposals = new Map<string, LiveProposal>();
 
+/** Where a proposal stands: undecided in this page, decided by the person, or from an earlier page. */
+export type RunProposalState = 'waiting' | 'started' | 'notNow' | 'past';
+
+export function runProposalState(key: string | undefined, outcome: RunProposalOutcome | undefined): RunProposalState {
+  if (outcome) return outcome.choice === 'run' ? 'started' : 'notNow';
+  return key !== undefined && liveProposals.has(key) ? 'waiting' : 'past';
+}
+
 /** A proposal arrived in this page, made for `workflow` as it was sent: its card may start a run. */
 export function markRunProposalLive(key: string, workflow: Pick<Workflow, 'nodes' | 'edges' | 'parameters'>): void {
   liveProposals.set(key, { signature: workflowRunSignature(workflow), starting: false });

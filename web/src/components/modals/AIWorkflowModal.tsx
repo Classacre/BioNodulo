@@ -30,7 +30,7 @@ import {
   type RunProposalOutcome,
   type SkillSummary,
 } from '../../utils/aiAssistant';
-import { markRunProposalLive, RunProposalCard } from './AssistantRunProposal';
+import { markRunProposalLive, RunProposalCard, runProposalState, type RunProposalState } from './AssistantRunProposal';
 
 /** An open workflow tab, as the assistant names it. */
 interface WorkflowTabRef {
@@ -1195,8 +1195,10 @@ function AIWorkflowSession({
                           ? (() => {
                               const result = turn.steps?.find(later => later.type === 'tool_result' && later.id && later.id === step.id);
                               if (!result) return undefined;
-                              // A run the assistant only proposed has not run: it waits for the person's Run.
-                              return runProposalOf(result) ? 'proposed' : toolResultState(result);
+                              // A run the assistant only proposed has not run: the row says where the person's decision stands.
+                              return runProposalOf(result)
+                                ? { proposal: runProposalState(result.runProposalKey, result.runProposalOutcome) }
+                                : toolResultState(result);
                             })()
                           : undefined}
                       />;
@@ -1397,10 +1399,18 @@ function AIWorkflowSession({
   );
 }
 
+/** What the row of a run tool says about a run the assistant proposed, by where the person's decision stands. */
+const PROPOSAL_ROW_TEXT: Record<RunProposalState, string> = {
+  waiting: 'aiWorkflow.steps.proposed',
+  started: 'aiWorkflow.steps.proposedStarted',
+  notNow: 'aiWorkflow.steps.proposedNotNow',
+  past: 'aiWorkflow.steps.proposedPast',
+};
+
 function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome, elsewhere = null, onShowWorkflow }: {
   step: ChatStep;
   onApply: (step: ChatStep) => void;
-  toolOutcome?: ReturnType<typeof toolResultState> | 'proposed';
+  toolOutcome?: ReturnType<typeof toolResultState> | { proposal: RunProposalState };
   applyDisabled?: boolean;
   statusOutcome?: 'received' | 'error' | 'ended';
   /** A proposal made for another workflow than the one on screen: that one, and whether a tab holds it. */
@@ -1448,7 +1458,7 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
           <button className="ai-step-header ai-step-expand" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
             <Icon name="settings" size={12} />
             <span className="ai-step-name" title={step.name}>{displayToolName(step.name, t('aiWorkflow.steps.tool'))}</span>
-            <span className="ai-step-state">{t(toolOutcome === 'proposed' ? 'aiWorkflow.steps.proposed' : toolOutcome === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolOutcome === 'error' ? 'aiWorkflow.steps.failed' : toolOutcome ? 'aiWorkflow.steps.completed' : 'aiWorkflow.steps.running')}</span>
+            <span className="ai-step-state">{t(typeof toolOutcome === 'object' ? PROPOSAL_ROW_TEXT[toolOutcome.proposal] : toolOutcome === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolOutcome === 'error' ? 'aiWorkflow.steps.failed' : toolOutcome ? 'aiWorkflow.steps.completed' : 'aiWorkflow.steps.running')}</span>
           </button>
           {expanded && <pre className="ai-step-pre">{JSON.stringify(step.arguments, null, 2)}</pre>}
         </div>

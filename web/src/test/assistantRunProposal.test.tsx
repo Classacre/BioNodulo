@@ -138,8 +138,9 @@ describe('a run the assistant proposed', () => {
     expect(screen.queryByText('Run workflow result')).toBeNull();
   });
 
-  it('marks the run tool as waiting for the person, never as completed', async () => {
-    const commands = installTestCommands();
+  it('marks the run tool by where the decision stands, never as completed', async () => {
+    const started = runCommandThatStarts('r-row');
+    const commands = installTestCommands({ services: { runWorkflow: started.runWorkflow } });
     onTestFinished(commands.dispose);
     // The engine streams the tool call before its result; a proposal answers it without starting anything.
     const call = (name: string) => ({ type: 'tool_call', content: '', name, id: `call_${name}`, arguments: { workflow_id: 'wf-open' } }) as AIChatStep;
@@ -154,8 +155,22 @@ describe('a run the assistant proposed', () => {
 
     const runRow = screen.getByText('Run workflow').closest('.ai-step-tool-call') as HTMLElement;
     const retryRow = screen.getByText('Retry run').closest('.ai-step-tool-call') as HTMLElement;
+    const stateOf = (row: HTMLElement) => row.querySelector('.ai-step-state')?.textContent;
+    // Undecided: the row waits for the person.
     for (const row of [runRow, retryRow]) {
-      expect(within(row).getByText('Waiting for you')).toBeInTheDocument();
+      expect(stateOf(row)).toBe('Waiting for you');
+      expect(within(row).queryByText('Completed')).toBeNull();
+    }
+    // After Run the row says who started the run, not that it waits; the other card is still undecided.
+    fireEvent.click(within(screen.getByRole('region', { name: 'Proposed run: Shared analysis' })).getByRole('button', { name: 'Run' }));
+    await act(async () => { started.release(); await Promise.resolve(); });
+    expect(stateOf(runRow)).toBe('Started by you');
+    expect(stateOf(retryRow)).toBe('Waiting for you');
+    // After Not now the row says so: nothing was started.
+    fireEvent.click(within(screen.getByRole('region', { name: 'Proposed re-run: Shared analysis' })).getByRole('button', { name: 'Not now' }));
+    expect(stateOf(retryRow)).toBe('Not now');
+    for (const row of [runRow, retryRow]) {
+      expect(within(row).queryByText('Waiting for you')).toBeNull();
       expect(within(row).queryByText('Completed')).toBeNull();
     }
     // A tool that did its work still says so.
@@ -332,9 +347,10 @@ describe('a run the assistant proposed', () => {
     onTestFinished(commands.dispose);
     const saved = [{ id: 's1', name: 'Earlier', createdAt: 1, turns: [
       { id: 't1', role: 'user', content: 'Run it' },
-      { id: 't2', role: 'assistant', steps: [{ ...proposalStep(), runProposalKey: 'from-an-earlier-page' }] },
-      { id: 't3', role: 'assistant', steps: [{ ...proposalStep(), runProposalKey: 'decided-earlier',
-        runProposalOutcome: { choice: 'run', runIds: ['r-earlier'] } }] },
+      { id: 't2', role: 'assistant', steps: [{ type: 'tool_call', content: '', name: 'run_workflow', id: 'call_run_workflow', arguments: {} },
+        { ...proposalStep(), runProposalKey: 'from-an-earlier-page' }] },
+      { id: 't3', role: 'assistant', steps: [{ type: 'tool_call', content: '', name: 'run_workflow', id: 'call_run_workflow', arguments: {} },
+        { ...proposalStep(), runProposalKey: 'decided-earlier', runProposalOutcome: { choice: 'run', runIds: ['r-earlier'] } }] },
     ] }];
     localStorage.setItem('bionodulo-ai-sessions', JSON.stringify(saved));
 
@@ -347,6 +363,12 @@ describe('a run the assistant proposed', () => {
     expect(within(decided).queryByRole('button', { name: 'Run' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Run' })).toBeNull();
     expect(commands.services.runWorkflow).not.toHaveBeenCalled();
+    // The run rows say the same as their cards: a past proposal, or started by the person; never waiting.
+    const rows = screen.getAllByText('Run workflow').map(name => name.closest('.ai-step-tool-call') as HTMLElement);
+    expect(rows.map(row => row.querySelector('.ai-step-state')?.textContent)).toEqual([
+      'From an earlier session', 'Started by you',
+    ]);
+    expect(screen.queryByText('Waiting for you')).toBeNull();
   });
 
   it('is reached by Tab, Run first', async () => {
@@ -383,6 +405,28 @@ describe('a run the assistant proposed', () => {
     within(proposal).getByRole('button', { name: 'Ejecutar' });
     within(proposal).getByRole('button', { name: 'Ahora no' });
     expect(proposal).toHaveTextContent('Revisa estos pasos antes de ejecutarlo:');
+  });
+
+  it('names the run row in Spanish for each state', async () => {
+    const started = runCommandThatStarts('r-es');
+    const commands = installTestCommands({ services: { runWorkflow: started.runWorkflow } });
+    onTestFinished(commands.dispose);
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('es');
+    onTestFinished(() => setLanguage('en'));
+    const call = (id: string) => ({ type: 'tool_call', content: '', name: 'run_workflow', id, arguments: {} }) as AIChatStep;
+    replyWith(call('a'), { ...proposalStep(), id: 'a' }, call('b'), { ...proposalStep(), id: 'b' });
+    await openChat();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ejecútalo' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enviar' })); });
+
+    const states = () => Array.from(document.querySelectorAll('.ai-step-tool-call .ai-step-state')).map(row => row.textContent);
+    expect(states()).toEqual(['Esperando tu decisión', 'Esperando tu decisión']);
+    const [first, second] = screen.getAllByRole('region', { name: 'Ejecución propuesta: Shared analysis' });
+    fireEvent.click(within(first).getByRole('button', { name: 'Ejecutar' }));
+    await act(async () => { started.release(); await Promise.resolve(); });
+    fireEvent.click(within(second).getByRole('button', { name: 'Ahora no' }));
+    expect(states()).toEqual(['Iniciada por ti', 'Ahora no']);
   });
 });
 
