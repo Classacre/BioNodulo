@@ -3,17 +3,18 @@ import { useTranslation } from 'react-i18next';
 import { getNotificationsSnapshot, toast } from '../../state/notifications';
 import type { CloudSaveStates } from './cloudSaveQueue';
 
-type Notice = 'failed' | 'conflict';
+type Notice = 'failed' | 'conflict' | 'deleted';
 
 /**
  * One message per tab whose cloud save needs the user: a failed save offers a
- * retry, and a tab whose row holds someone else's newer revision offers to
- * load that revision or to save the tab's content as a copy. The message goes
- * when the tab is saved again or closed.
+ * retry, a tab whose row holds someone else's newer revision offers to load
+ * that revision or to save the tab's content as a copy, and a tab whose row
+ * was deleted offers to save its content as a copy. The message goes when the
+ * tab is saved again or closed.
  *
- * A conflict cannot be left behind by closing its message: the message comes
- * back with the next edit of that tab and when the tab is opened again, since
- * its two actions are the only way to get the tab saved.
+ * A conflict or a deleted row cannot be left behind by closing its message:
+ * the message comes back with the next edit of that tab and when the tab is
+ * opened again, since its actions are the only way to get the tab saved.
  */
 export function useCloudSaveNotices(states: CloudSaveStates, activeId: string | undefined, actions: {
   retry: (id: string) => void;
@@ -31,7 +32,8 @@ export function useCloudSaveNotices(states: CloudSaveStates, activeId: string | 
     lastActive.current = activeId;
     const wanted = new Map<string, { notice: Notice; key: string }>();
     for (const [id, state] of Object.entries(states)) {
-      if (state.phase === 'error') wanted.set(id, { notice: state.conflict ? 'conflict' : 'failed', key: state.key });
+      if (state.phase !== 'error') continue;
+      wanted.set(id, { notice: state.gone ? 'deleted' : state.conflict ? 'conflict' : 'failed', key: state.key });
     }
     for (const id of [...shown.current.keys()]) {
       if (wanted.has(id)) continue;
@@ -42,8 +44,8 @@ export function useCloudSaveNotices(states: CloudSaveStates, activeId: string | 
     for (const [id, want] of wanted) {
       const last = shown.current.get(id);
       const toastId = `cloud-save-${id}`;
-      if (want.notice === 'conflict') {
-        if (last?.notice === 'conflict') {
+      if (want.notice !== 'failed') {
+        if (last?.notice === want.notice) {
           if (visible.has(toastId)) {
             shown.current.set(id, want);
             continue;
@@ -52,14 +54,17 @@ export function useCloudSaveNotices(states: CloudSaveStates, activeId: string | 
           if (last.key === want.key && opened !== id) continue;
         }
         shown.current.set(id, want);
-        toast.show({
+        const saveAsCopy = { label: t('cloudSave.saveAsCopy'), onClick: () => latest.current.saveAsCopy(id) };
+        toast.show(want.notice === 'deleted' ? {
+          id: toastId, tone: 'warning', duration: 0, dismissible: true,
+          title: t('cloudSave.deletedTitle'),
+          message: t('cloudSave.deletedMessage'),
+          actions: [saveAsCopy],
+        } : {
           id: toastId, tone: 'warning', duration: 0, dismissible: true,
           title: t('cloudSave.conflictTitle'),
           message: t('cloudSave.conflictMessage'),
-          actions: [
-            { label: t('cloudSave.loadLatest'), onClick: () => latest.current.loadLatest(id) },
-            { label: t('cloudSave.saveAsCopy'), onClick: () => latest.current.saveAsCopy(id) },
-          ],
+          actions: [{ label: t('cloudSave.loadLatest'), onClick: () => latest.current.loadLatest(id) }, saveAsCopy],
         });
       } else {
         if (last?.notice === 'failed') continue;

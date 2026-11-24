@@ -41,9 +41,10 @@ export interface CloudRunHost {
   persist(wf: Workflow): Promise<CloudRunTarget>;
   /**
    * The run was refused because the row is no longer at the revision named.
-   * Resolves to the row's revision if it still holds this definition, to null
-   * if the editor itself has saved another one since, and throws if the row
-   * holds someone else's.
+   * Resolves to a revision at which the row holds this definition (the row's
+   * own if it only moved, or that of a write of this definition where the
+   * editor may replace what the row holds), to null if the editor itself has
+   * saved another one since, and throws if the row holds someone else's.
    */
   currentRevision?(wf: Workflow, id: string): Promise<string | null>;
 }
@@ -114,8 +115,8 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
   try {
     res = await request(target.revision);
   } catch (err) {
-    // A row that only moved to a new revision, with the same definition, is
-    // what was asked to run: the run is submitted once more against it.
+    // The run is submitted once more, against a revision at which the row
+    // holds the definition that was asked to run, and never against another.
     if (!(target.revision && host.currentRevision && err instanceof CloudRunSubmissionError && err.status === 409)) throw err;
     host.ensureOwner();
     const revision = await host.currentRevision(wf, target.id);
