@@ -8,7 +8,7 @@
 // Downloads: hand the presigned GET URL to the backend -> it saves under
 // workspace/cloud-downloads/. Both feed the transfers store / minimizable window.
 import { call, presignCloudUpload, type CloudFile } from './website';
-import { assertUploadOrigin } from '../mcp/host';
+import { assertUploadOrigin } from '../mcp/hostUtils';
 import { getMcpRuntime } from '../mcp/runtime';
 import { ApiError, apiGet, apiPost, apiRequest } from './client';
 import i18n from '../i18n';

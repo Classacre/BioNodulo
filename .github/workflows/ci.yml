@@ -142,6 +142,9 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
+      - name: Check the start-up bundle
+        run: node scripts/check-bundle-size.mjs
+
       - name: Check desktop backend packaging
         run: node --test ../desktop/scripts/backend-files.test.mjs
       - name: Check signed updater publication

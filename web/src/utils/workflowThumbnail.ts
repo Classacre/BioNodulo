@@ -11,10 +11,9 @@
 // one-shot canvas purely for image encoding.
 
 import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
-import { GROUP_DEFAULT_COLOR } from '../components/canvas/model/rfElements';
 import i18n from '../i18n';
 import { getSetting } from '../settings/store';
-import { nodeColor } from './nodeColor';
+import { GROUP_DEFAULT_COLOR, nodeColor } from './nodeColor';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 import {
   NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_LINKED_ROW_H, NODE_NOTE_PAD, NODE_NOTE_TEXT_W,
@@ -23,7 +22,7 @@ import {
 } from './nodeLayout';
 import { resolveNodeOutputs } from './nodeOutputs';
 import { drawnParams, partitionParams } from './paramVisibility';
-import { textColorOn } from './typeColors';
+import { frameTitleColor, parseColor, textColorOn } from './typeColors';
 
 const WIDGET_BLOCK_PAD = 8;
 
@@ -197,7 +196,8 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   // Frames, behind everything they hold.
   for (const node of nodes) {
     if (!isFrame(node)) continue;
-    const color = node.ui?.color || GROUP_DEFAULT_COLOR;
+    // As on the canvas: a colour that cannot be read is the default frame colour.
+    const color = node.ui?.color && parseColor(node.ui.color) ? node.ui.color : GROUP_DEFAULT_COLOR;
     const [x0, y0] = toScreen(node.position[0], node.position[1]);
     body.push(
       `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${(drawnWidth(node) * scale).toFixed(1)}" ` +
@@ -210,7 +210,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
       const text = title.length > maxChars ? title.slice(0, maxChars - 1) + '…' : title;
       body.push(
         `<text x="${(x0 + 6).toFixed(1)}" y="${(y0 + Math.max(10, 18 * scale)).toFixed(1)}" font-family="Inter, sans-serif" ` +
-        `font-weight="600" font-size="${Math.max(9, 12 * scale).toFixed(1)}" fill="${esc(color)}">${esc(text)}</text>`,
+        `font-weight="600" font-size="${Math.max(9, 12 * scale).toFixed(1)}" fill="${frameTitleColor(color, 'dark')}">${esc(text)}</text>`,
       );
     }
   }
@@ -238,7 +238,8 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   for (const node of nodes) {
     if (isFrame(node)) continue;
     const ui = node.ui || {};
-    const color = ui.color || nodeColor(metaOf(node) ?? { id: node.type });
+    // As on the canvas: a colour that cannot be read falls back to the category's.
+    const color = ui.color && parseColor(ui.color) ? ui.color : nodeColor(metaOf(node) ?? { id: node.type });
     if (isReroute(node)) {
       const [cx, cy] = toScreen(node.position[0] + 20, node.position[1] + 10);
       const r = Math.max(3, 6 * scale);

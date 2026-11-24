@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
-import { nodeColor } from '../utils/nodeColor';
+import { GROUP_DEFAULT_COLOR, nodeColor } from '../utils/nodeColor';
 import { findNodeCategory } from '../utils/nodeCategories';
 import { NODE_FIELD_ROW_H, NODE_NOTE_WIDTH, NODE_WIDTH } from '../utils/nodeLayout';
-import { DARK_TEXT_ON_COLOR } from '../utils/typeColors';
+import { DARK_TEXT_ON_COLOR, frameTitleColor, textColorOn } from '../utils/typeColors';
 import { renderWorkflowThumbnail } from '../utils/workflowThumbnail';
 
 function svgOf(nodes: WorkflowNode[], objectInfo?: ObjectInfo): string {
@@ -53,6 +53,13 @@ describe('workflow thumbnail colours', () => {
       .exec(svgOf([{ id: 't', type: 'fastp', position: [0, 0], params: {}, ui: { color, title: 'fastp' } }]))?.[1];
     expect(titleFill('#f59e0b')).toBe(DARK_TEXT_ON_COLOR);
     expect(titleFill('#475569')).toBe('#ffffff');
+  });
+
+  it('draws a node whose stored colour cannot be read in its category colour, as the canvas does', () => {
+    const svg = svgOf([{ id: 'qc', type: 'fastqc', position: [0, 0], params: {}, ui: { color: 'var(--nope)', title: 'QC' } }]);
+    expect(svg).toContain('stroke="#ec4899"');
+    expect(svg).not.toContain('var(--nope)');
+    expect(svg).toContain(`fill="${textColorOn('#ec4899')}">QC</text>`);
   });
 
   it('guesses a node without catalogue entry from its stored values, a row each', () => {
@@ -104,7 +111,17 @@ describe('workflow thumbnails of notes and frames', () => {
     expect(frame.w / frame.h).toBeCloseTo(2, 2);
     expect(frame.w / tool.w).toBeCloseTo(600 / NODE_WIDTH, 2);
     expect(svg.indexOf(frame.tag)).toBeLessThan(svg.indexOf(tool.tag));
-    expect(svg).toContain('fill="#10b981">Phase one</text>');
+    // The title is the frame's colour made readable on its tinted body, as on the canvas.
+    expect(svg).toContain(`fill="${frameTitleColor('#10b981', 'dark')}">Phase one</text>`);
     expect(svg).not.toContain('>group</text>');
+  });
+
+  it('draws a frame whose stored colour cannot be read in the default frame colour', () => {
+    const svg = svgOf([
+      { id: 'f', type: 'group', position: [0, 0], params: {}, ui: { title: 'Odd', color: 'not a colour', width: 400, height: 200 } },
+    ]);
+    expect(svg).toContain(`fill="${GROUP_DEFAULT_COLOR}" fill-opacity="0.08"`);
+    expect(svg).toContain(`fill="${frameTitleColor(GROUP_DEFAULT_COLOR, 'dark')}">Odd</text>`);
+    expect(svg).not.toContain('not a colour');
   });
 });

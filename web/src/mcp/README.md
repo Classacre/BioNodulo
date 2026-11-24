@@ -7,7 +7,9 @@ panel and run history. There is no separate workbench UI, reducer or stylesheet.
 ## Bootstrap and transport
 
 The resource sets `<html data-mcp-app="true">` (development also accepts
-`?mcp_app=1`). `index.tsx` connects the MCP Apps SDK 1.7.5 host, verifies the
+`?mcp_app=1`). Only this page loads the MCP Apps SDK: `host.ts` is imported by
+`index.tsx` alone, and the editor imports the plain helpers from `hostUtils.ts`.
+`index.tsx` connects the MCP Apps SDK 1.7.5 host, verifies the
 account and team, seeds cloud/editor mode, then imports the full App. This skips
 local backend sockets, Clerk browser authentication and local room bootstrap.
 
@@ -27,8 +29,11 @@ must verify the bytes before a key becomes ready. Dragging a verified upload to
 the canvas creates the usual input-file node. Cloud runs bind uploaded keys from
 the selected team's file listing; local filesystem staging is desktop-only.
 
-The existing workflow hook owns tabs, autosave, undo/redo and creation retries.
-Writes carry the saved revision. Eight-second polling adopts host changes in a
+Tabs live in the workflow hook (`hooks/workflow/useWorkflow.ts`); undo, unsaved
+state and save status in `features/workflow/documents.ts`; cloud saves and
+creation retries in `features/workflow/cloudSaveQueue.ts`; the revision polling
+in `features/workflow/useMcpRevisionPoller.ts`. There is no autosave. Writes
+carry the saved revision. Eight-second polling adopts host changes in a
 clean tab; a changed remote revision preserves a dirty draft and offers explicit
 recovery: Load latest, or Save mine as a copy. A stale read cannot advance a
 dirty draft's baseline. Run does not write a workflow that has no unsaved
