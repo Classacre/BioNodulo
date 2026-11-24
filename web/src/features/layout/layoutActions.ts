@@ -110,6 +110,29 @@ export function openNodeSearch(): void {
   store.set(nodeSearchFocusAtom, request => request + 1);
 }
 
+// Where the focus was when each right-side occupant was last opened: a button
+// in the top bar, a menu item, a field on the canvas. The page body is no
+// place to come back to, and neither is the right side being replaced.
+const rightDockOpeners = new Map<RightDock, HTMLElement>();
+
+function rememberRightDockOpener(dock: RightDock): void {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement) || focused === document.body || focused.closest('.right-dock, .right-dock-kept')) {
+    rightDockOpeners.delete(dock);
+  } else {
+    rightDockOpeners.set(dock, focused);
+  }
+}
+
+/**
+ * The element a right-side occupant was opened from, while it can take the
+ * focus back: still on the page and not inside something out of sight.
+ */
+export function rightDockOpener(dock: RightDock): HTMLElement | null {
+  const element = rightDockOpeners.get(dock);
+  return element?.isConnected && !element.closest('[inert]') ? element : null;
+}
+
 /**
  * Puts the Runs panel, the AI assistant, the comments or the inspector on the
  * right side, in place of what was there: one of them at a time, and not
@@ -117,6 +140,7 @@ export function openNodeSearch(): void {
  * is kept out of sight, and showing it brings back the one that was kept.
  */
 export function openRightDock(dock: RightDock): void {
+  rememberRightDockOpener(dock);
   store.set(openPanelsAtom, open => {
     const kept = open.filter(id => dockSideOf(id) !== 'right');
     return kept.length === open.length ? open : kept;
@@ -149,11 +173,6 @@ export function toggleRunsDrawer(): void {
   toggleRightDock('runs');
 }
 
-export function setCommentsOpen(open: boolean): void {
-  if (open) openRightDock('comments');
-  else closeRightDock('comments');
-}
-
 export function toggleComments(): void {
   toggleRightDock('comments');
 }
@@ -166,12 +185,15 @@ export function toggleFocusMode(): void {
   store.set(focusModeAtom, on => !on);
 }
 
-function clampPanelWidth(width: number): number {
-  return Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, Math.round(width)));
-}
-
+/**
+ * Sets the width a panel asks for, within the panel limits. A panel on
+ * screen is not made wider than the layout can show it (the canvas keeps its
+ * minimum beside it): resizing stops there, and what is stored is what shows.
+ */
 export function setPanelWidth(id: PanelId, width: number): void {
-  store.set(panelWidthsAtom, widths => ({ ...widths, [id]: clampPanelWidth(width) }));
+  const shown = store.get(shellLayoutAtom).panels.find(panel => panel.id === id && !panel.collapsed);
+  const max = Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, shown?.max ?? PANEL_MAX_WIDTH));
+  store.set(panelWidthsAtom, widths => ({ ...widths, [id]: Math.max(PANEL_MIN_WIDTH, Math.min(max, Math.round(width))) }));
 }
 
 /** Moves a floating panel, kept inside the window; null docks it again. */

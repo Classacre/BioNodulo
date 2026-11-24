@@ -41,12 +41,13 @@ export const AI_DRAWER_DEFAULT_WIDTH = 380;
 const AI_DRAWER_MAX_VW_RATIO = 0.8;
 
 /**
- * Clamp a drawer width (px) into [AI_DRAWER_MIN_WIDTH, 80% of the viewport].
- * Non-finite input falls back to the default width. When the viewport is so
- * narrow that 80% of it is below the minimum, the minimum wins.
+ * Clamp a drawer width (px) into [AI_DRAWER_MIN_WIDTH, 80% of the viewport],
+ * and to `roomPx`, what the editor's layout leaves the drawer beside the
+ * canvas. Non-finite input falls back to the default width. When the
+ * viewport or the room is below the minimum, the minimum wins.
  */
-export function clampDrawerWidth(widthPx: number, viewportWidthPx: number): number {
+export function clampDrawerWidth(widthPx: number, viewportWidthPx: number, roomPx = Number.POSITIVE_INFINITY): number {
   if (!Number.isFinite(widthPx)) return AI_DRAWER_DEFAULT_WIDTH;
-  const max = Math.max(AI_DRAWER_MIN_WIDTH, Math.floor(viewportWidthPx * AI_DRAWER_MAX_VW_RATIO));
+  const max = Math.max(AI_DRAWER_MIN_WIDTH, Math.floor(Math.min(viewportWidthPx * AI_DRAWER_MAX_VW_RATIO, roomPx)));
   return Math.min(Math.max(Math.round(widthPx), AI_DRAWER_MIN_WIDTH), max);
 }
