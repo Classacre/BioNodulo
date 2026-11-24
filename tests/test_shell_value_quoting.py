@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from bionodulo.ai.tools import _unasked_program_refusal
+from bionodulo.ai.tools import _check_findings
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.nodes.command_node import (
     CommandNode,
@@ -533,15 +533,15 @@ def test_a_preview_renders_the_command_as_the_run_does(tmp_path: Path) -> None:
 # --- the assistant ---------------------------------------------------------------
 
 
-def test_the_assistant_starts_a_tool_step_whose_options_are_operators_and_the_tool_runs_alone() -> None:
-    # The options of a plain tool step are not a code step: the check lets the
-    # workflow through, and the engine passes each option to the tool as one
-    # argument, so the step runs the tool and nothing else.
+def test_a_tool_step_whose_options_are_operators_is_no_code_step_and_the_tool_runs_alone() -> None:
+    # The options of a plain tool step are not a code step: the assistant's
+    # check names nothing, and the engine passes each option to the tool as one
+    # argument, so the step runs the tool and nothing else, whoever starts it.
     registry = _registry()
     params = {"reads": "r.fq", "delimiter": ";", "extra": ["id", "&&", "touch", MARKER], "label": "|"}
     workflow = _workflow({"params": params})
     workflow["nodes"][0]["id"] = "tool_1"
 
-    assert _unasked_program_refusal(workflow, registry, "run it") is None
+    assert _check_findings(workflow, registry) == {"code_steps": [], "typed_steps": []}
     command, _ = render_command_for_run(CodeBuiltTool, {**params, "output": "."})
     assert command == "printf '%s\\n' '--label=|' r.fq --delimiter ';' id '&&' touch MARKER > ./args.txt"

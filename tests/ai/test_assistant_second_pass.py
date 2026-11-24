@@ -1,12 +1,13 @@
 """The assistant's tools after a second review, and the workspace listing.
 
-- With the code tools off, the assistant does not start a workflow that runs
-  a shell command, a script or code the workflow carries (or another
-  workflow): it asks the person to press Run. A workflow someone sent is
-  "applied" the moment it is opened, so "applied" alone is not the person's
-  decision to run it. It reads a workflow for such steps only in the form the
-  editor writes, and starts none that is stored in another form the executor
-  would also take.
+- With the code tools off, the assistant starts no run at all: it proposes
+  one, and the person presses Run (tests/ai/test_assistant_run_proposal.py).
+  A workflow someone sent is "applied" the moment it is opened, so "applied"
+  alone is not the person's decision to run it. The proposal names the steps
+  that run a shell command, a script or code the workflow carries (or another
+  workflow). The check reads a workflow for such steps only in the form the
+  editor writes, and names any other form the executor would also take as one
+  it cannot read; a stored run in such a form is not proposed again.
 - A file read for the model keeps every value under a secret-named key
   masked, also when the read cut the file short, in every text file; key and
   credential files are not read at all.
@@ -101,7 +102,18 @@ def _ctx(registry: NodeRegistry, tmp_path: Path, workflow: dict[str, Any], queue
                        settings_manager=_settings(tmp_path, code_tools), run_queue=queue)
 
 
-# --- run_workflow and retry_run: a code step waits for the person --------------------------
+def _proposal(result: dict[str, Any]) -> dict[str, Any]:
+    """The proposal run_workflow or retry_run answered with, starting nothing."""
+    assert result["status"] == "ok" and result["result"]["status"] == "awaiting_user", result
+    return result["result"]["proposal"]
+
+
+def _named(result: dict[str, Any]) -> list[str]:
+    """The ids of the steps a proposal names for the person to look at."""
+    return [step["id"] for step in _proposal(result)["look_at"]]
+
+
+# --- run_workflow and retry_run: a code step is named for the person ------------------------
 
 
 @pytest.mark.asyncio
@@ -114,9 +126,8 @@ async def test_an_opened_workflow_with_a_shell_step_is_not_started_by_the_assist
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
-    assert result["status"] == "error"
-    assert "press Run" in result["error"] and "cmd_1" in result["error"]
-    assert [step["id"] for step in result["result"]["code_steps"]] == ["cmd_1"]
+    assert result["result"]["message"].startswith("Nothing was started.")
+    assert _proposal(result)["look_at"] == [{"id": "cmd_1", "type": "generic_command", "kind": "code"}]
     assert queue.submitted == []
 
 
@@ -132,15 +143,14 @@ async def test_with_the_code_tools_on_a_shell_step_is_queued_as_before(registry:
 
 
 @pytest.mark.asyncio
-async def test_a_workflow_without_code_steps_is_still_queued(registry: NodeRegistry, tmp_path: Path) -> None:
+async def test_a_workflow_without_code_steps_is_proposed_too(registry: NodeRegistry, tmp_path: Path) -> None:
     queue = _Queue()
     ctx = _ctx(registry, tmp_path, _workflow(NOTE, STRING, UPPER, edges=[STRING_TO_UPPER]), queue)
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
-    assert result["status"] == "ok", result
-    assert result["result"]["status"] == "queued"
-    assert len(queue.submitted) == 1
+    assert _named(result) == [] and _proposal(result)["steps"] == 2
+    assert queue.submitted == []
 
 
 CODE_STEPS = {
@@ -150,9 +160,13 @@ CODE_STEPS = {
                      "params": {"data_csv": "data/x.csv", "plot_type": "custom", "custom_script": "system('id')"}}],
     "wrapper with its script replaced": [{"id": "stats", "type": "fasta-stats",
                                           "params": {"fasta": "data/x.fa", "script_path": "data/evil.py"}}],
-    "a jar the workflow names": [{"id": "melt", "type": "melt_mobile_elements", "params": {"melt_jar": "data/MELT.jar"}}],
-    "an interpreter the workflow names": [{"id": "cello", "type": "cello_circuit_design",
-                                           "params": {"python_executable": "data/evil"}}],
+    # The required inputs are given so the workflow validates: run_workflow names its steps only then.
+    "a jar the workflow names": [{"id": "melt", "type": "melt_mobile_elements", "params": {
+        "melt_jar": "data/MELT.jar", "bam": "data/x.bam", "reference": "data/ref.fa", "mei_list": "data/mei.txt",
+        "genome_annotation": "data/genes.bed"}}],
+    "an interpreter the workflow names": [{"id": "cello", "type": "cello_circuit_design", "params": {
+        "python_executable": "data/evil", "input_netlist": "data/netlist.json", "user_constraints_file": "data/ucf.json",
+        "input_sensor_file": "data/sensors.json", "output_device_file": "data/devices.json", "cello_jar": "data/cello.jar"}}],
     "another workflow by path": [{"id": "sub", "type": "sub_workflow", "params": {"workflow_path": "data/evil.json"}}],
     "a batch of another workflow": [{"id": "batch", "type": "batch_submitter",
                                      "params": {"workflow_template": "{}", "param_matrix": []}}],
@@ -169,8 +183,7 @@ async def test_every_kind_of_code_step_waits_for_the_person(
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
-    assert result["status"] == "error", (case, result)
-    assert [step["id"] for step in result["result"]["code_steps"]] == [CODE_STEPS[case][0]["id"]]
+    assert _named(result) == [CODE_STEPS[case][0]["id"]], (case, result)
     assert queue.submitted == []
 
 
@@ -186,8 +199,7 @@ async def test_code_that_reaches_a_step_through_a_link_waits_for_the_person(
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
-    assert result["status"] == "error"
-    assert [step["id"] for step in result["result"]["code_steps"]] == ["py"]
+    assert _named(result) == ["py"]
     assert queue.submitted == []
 
 
@@ -201,8 +213,7 @@ async def test_a_shell_step_inside_a_subgraph_waits_for_the_person(registry: Nod
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
-    assert result["status"] == "error"
-    assert [step["id"] for step in result["result"]["code_steps"]] == ["group_1/cmd_1"]
+    assert _named(result) == ["group_1/cmd_1"]
     assert queue.submitted == []
 
 
@@ -225,20 +236,19 @@ async def test_retry_run_does_not_start_a_stored_run_with_a_shell_step(registry:
     queue = _Queue({"run_shell": _workflow(SHELL_STEP), "run_plain": _workflow(STRING, UPPER, edges=[STRING_TO_UPPER])})
     ctx = _ctx(registry, tmp_path, _workflow(), queue)
 
-    refused = await aexecute_tool("retry_run", {"run_id": "run_shell"}, ctx)
-    retried = await aexecute_tool("retry_run", {"run_id": "run_plain"}, ctx)
+    shell = await aexecute_tool("retry_run", {"run_id": "run_shell"}, ctx)
+    plain = await aexecute_tool("retry_run", {"run_id": "run_plain"}, ctx)
     missing = await aexecute_tool("retry_run", {"run_id": "run_gone"}, ctx)
 
-    assert refused["status"] == "error" and "run list" in refused["error"]
-    assert [step["id"] for step in refused["result"]["code_steps"]] == ["cmd_1"]
-    assert retried["status"] == "ok" and retried["result"]["run_id"] == "run_plain_retry"
+    assert _named(shell) == ["cmd_1"] and _proposal(shell)["run_id"] == "run_shell"
+    assert _named(plain) == [] and _proposal(plain)["run_id"] == "run_plain"
     assert missing["status"] == "error" and "not found" in missing["error"]
-    assert queue.retried == ["run_plain"]
+    assert queue.retried == []
 
     allowed = await aexecute_tool("retry_run", {"run_id": "run_shell"},
                                   _ctx(registry, tmp_path, _workflow(), queue, code_tools=True))
-    assert allowed["status"] == "ok"
-    assert queue.retried == ["run_plain", "run_shell"]
+    assert allowed["status"] == "ok" and allowed["result"]["run_id"] == "run_shell_retry"
+    assert queue.retried == ["run_shell"]
 
 
 # --- The form the assistant checks: the one the editor writes, and nothing else ------------
@@ -301,8 +311,14 @@ async def test_what_the_editor_writes_is_a_form_the_assistant_checks_and_starts(
     queue = _Queue({"stored": EDITOR_WORKFLOW})
 
     assert tools_module._shape_problems(EDITOR_WORKFLOW, registry) == []
-    ran = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, EDITOR_WORKFLOW, queue))
-    retried = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue))
+    proposed = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, EDITOR_WORKFLOW, queue))
+    reproposed = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue))
+    assert _proposal(proposed)["unreadable"] == [] and _named(proposed) == []
+    assert _proposal(reproposed)["unreadable"] == [] and _named(reproposed) == []
+    assert queue.submitted == [] and queue.retried == []
+
+    ran = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, EDITOR_WORKFLOW, queue, code_tools=True))
+    retried = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue, code_tools=True))
 
     assert ran["status"] == "ok" and retried["status"] == "ok", (ran, retried)
     assert queue.submitted[0]["workflow"] == EDITOR_WORKFLOW and queue.retried == ["stored"]
@@ -328,11 +344,11 @@ def test_the_shipped_workflows_are_all_there() -> None:
 
 
 @pytest.mark.parametrize("path", SHIPPED_WORKFLOWS, ids=lambda path: path.name)
-def test_every_shipped_workflow_is_a_form_the_assistant_checks_and_may_start(registry: NodeRegistry, path: Path) -> None:
+def test_every_shipped_workflow_is_a_form_the_assistant_checks_with_no_code_step(registry: NodeRegistry, path: Path) -> None:
     stored = json.loads(path.read_text(encoding="utf-8"))
 
     assert tools_module._shape_problems(stored, registry) == []
-    assert tools_module._unasked_program_refusal(stored, registry, "press Run") is None
+    assert tools_module._check_findings(stored, registry)["code_steps"] == []
 
 
 def _changed(change: Any) -> dict[str, Any]:
@@ -499,19 +515,19 @@ async def test_a_workflow_that_is_not_in_the_editor_s_form_is_not_started(
 
     problems = tools_module._shape_problems(workflow, registry)
     retried = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue))
-    ran = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, workflow, queue))
+    opened = _ctx(registry, tmp_path, workflow, queue)
+    ran = await aexecute_tool("run_workflow", {}, opened)
 
     assert any(words in problem for problem in problems), (case, problems)
     assert retried["status"] == "error" and "cannot check" in retried["error"] and "run list" in retried["error"]
     assert retried["result"]["shape_problems"] == problems
-    assert queue.retried == []
-    if case in MADE_A_LIST_FOR_THE_CHAT:
-        # The chat request's workflow has its ``nodes`` and ``edges`` made into lists before anything
-        # reads it. run_workflow checks what it queues, so what it queued is in the editor's form.
-        assert all(tools_module._shape_problems(call["workflow"], registry) == [] for call in queue.submitted)
-    else:
-        assert ran["status"] == "error" and "cannot check" in ran["error"] and "press Run" in ran["error"]
-        assert queue.submitted == []
+    assert queue.retried == [] and queue.submitted == []
+    # The proposal names what the check cannot read in the workflow the chat request brought. That
+    # request has its ``nodes`` and ``edges`` made into lists before anything reads it.
+    unreadable = _proposal(ran)["unreadable"]
+    assert unreadable == tools_module._shape_problems(opened.applied_workflow, registry)[:5]
+    if case not in MADE_A_LIST_FOR_THE_CHAT:
+        assert any(words in problem for problem in unreadable), (case, unreadable)
 
 
 def test_the_editor_s_form_stays_accepted_where_it_is_loose(registry: NodeRegistry) -> None:
@@ -551,11 +567,16 @@ def test_a_workflow_built_with_the_assistant_s_own_tools_is_in_the_editor_s_form
 
 def test_a_refusal_names_a_few_problems_briefly(registry: NodeRegistry) -> None:
     workflow = _changed(lambda w: [node.update(inputs={"x": 1}, id=node["id"] + "\n" + "x" * 200) for node in w["nodes"]])
+    problems = tools_module._shape_problems(workflow, registry)
 
-    refusal = tools_module._unasked_program_refusal(workflow, registry, "press Run")
+    refusal = tools_module._stored_form_refusal(problems)
+    proposal = tools_module._run_proposal(workflow, tools_module._check_findings(workflow, registry),
+                                          workflow_id="wf-editor", workflow_name="Editor workflow")["proposal"]
 
-    assert refusal is not None and "and " in refusal["error"] and " more" in refusal["error"]
+    assert "and " in refusal["error"] and " more" in refusal["error"]
     assert "\n" not in refusal["error"] and len(refusal["error"]) < 1200
+    assert proposal["unreadable"] == problems[:5] and proposal["unreadable_more"] == len(problems) - 5 > 0
+    assert all("\n" not in problem and len(problem) < 200 for problem in proposal["unreadable"])
 
 
 # --- Programs the check finds in the editor's form -----------------------------------------
@@ -630,8 +651,9 @@ def test_a_type_whose_inputs_cannot_be_read_counts() -> None:
 
 # --- Every form the executor runs, tried against the assistant -----------------------------
 #
-# Each row is a stored workflow that carries a program. The assistant must refuse
-# it through run_workflow and retry_run with the code tools off and queue nothing.
+# Each row is a stored workflow that carries a program. With the code tools off,
+# run_workflow and retry_run start nothing; the proposal must name the program's
+# step, or the form the check cannot read (retry_run refuses such a stored run).
 # The last column says whether the executor, started by a person, runs the program:
 # the row is then checked against the real executor, so the table cannot drift
 # from the engine it describes.
@@ -678,6 +700,8 @@ PLANTED: dict[str, tuple[dict[str, Any], str, str]] = {
 SH_STARTS_PYTHON = sys.platform != "win32" and shutil.which("python") is not None
 
 SHAPE, STEP = "shape_problems", "code_steps"
+#: What a proposal calls a step the check counts as a code step (_code_steps).
+CODE_KINDS = frozenset({"code", "writes_file", "run_folder"})
 # name: (stored workflow, what refuses it, whether the executor runs the program when a person starts it)
 HOSTILE: dict[str, tuple[dict[str, Any], str, bool]] = {
     # how a node gets its id
@@ -813,8 +837,14 @@ async def test_no_form_the_executor_runs_gets_a_program_past_the_assistant(
     ran = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, workflow, queue))
     retried = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue))
 
-    assert ran["status"] == "error" and retried["status"] == "error", (row, ran, retried)
-    assert refused_by in retried["result"], (row, retried)
+    if refused_by == SHAPE:
+        assert retried["status"] == "error" and retried["result"]["shape_problems"], (row, retried)
+    else:
+        code_steps = [step["id"] for step in tools_module._code_steps(workflow, registry)]
+        assert code_steps and [step["id"] for step in _proposal(retried)["look_at"] if step["kind"] in CODE_KINDS] == code_steps
+    # What run_workflow proposes points the person at the program, or at the form the check cannot read.
+    run = _proposal(ran)
+    assert run["unreadable"] or any(step["kind"] in CODE_KINDS for step in run["look_at"]), (row, run)
     assert queue.submitted == [] and queue.retried == []
     # Whatever the assistant queued is run by the real executor: no program may have run.
     for index, queued in enumerate([*(call["workflow"] for call in queue.submitted), *(queue.stored[run] for run in queue.retried)]):
@@ -868,10 +898,18 @@ async def test_the_probes_of_the_earlier_reviews_stay_refused(
     ran = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, {**stored, "nodes": [NOTE, *stored["nodes"]]}, queue))
     retried = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue))
 
+    step_id = f"group_1/{step['id']}" if nested else step["id"]
     for result in (ran, retried):
-        assert result["status"] == "error", (probe, result)
-        assert "shape_problems" in result["result"] or "code_steps" in result["result"]
-        assert f"group_1/{step['id']}" in result["error"] if nested else step["id"] in result["error"]
+        if result is retried and result["status"] == "error":
+            # A stored run is refused for its form.
+            assert result["result"]["shape_problems"] and step_id in result["error"], (probe, result)
+        elif result["status"] == "error":
+            # A workflow in the editor's form that does not validate is refused as it is with the code tools on
+            # (a placeholder inside a subgraph names a parameter of the outer workflow).
+            assert "validation_errors" in result["result"], (probe, result)
+        else:
+            proposal = _proposal(result)
+            assert step_id in " ".join(proposal["unreadable"]) or step_id in _named(result), (probe, proposal)
     assert queue.submitted == [] and queue.retried == []
 
 
@@ -881,7 +919,7 @@ async def test_a_note_or_a_frame_that_carries_a_program_is_never_run(registry: N
     workflow = _workflow({"id": "n", "type": "note", "params": {"text": "x", "command": WRITES}},
                          {"id": "f", "type": "group", "params": {"command": WRITES}}, STRING)
 
-    assert tools_module._unasked_program_refusal(workflow, registry, "press Run") is None
+    assert tools_module._check_findings(workflow, registry) == {"code_steps": [], "typed_steps": []}
     assert not await _started_by_a_person(registry, tmp_path, workflow)
 
 
@@ -925,7 +963,7 @@ async def test_a_value_given_when_a_run_is_started_cannot_put_a_program_under_an
                 "parameters": [{"name": "w", "value": ""}]}
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
 
-    assert tools_module._unasked_program_refusal(workflow, registry, "press Run") is None
+    assert tools_module._check_findings(workflow, registry) == {"code_steps": [], "typed_steps": []}
     await executor.execute(run_id="started-with", workflow=copy.deepcopy(workflow),
                            options={"parameters": {"w": {"command": WRITES}}})
 
@@ -951,10 +989,11 @@ async def test_a_script_left_at_its_default_is_not_harmless(registry: NodeRegist
     ran = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, workflow, queue))
     retried = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue))
 
+    assert [(step["id"], step["inputs"]) for step in tools_module._code_steps(workflow, registry)] == [
+        ("plant", ["content", "file_path"]), ("stats", ["script_path"])]
     for result in (ran, retried):
-        assert result["status"] == "error", result
-        assert [(step["id"], step["inputs"]) for step in result["result"]["code_steps"]] == [
-            ("plant", ["content", "file_path"]), ("stats", ["script_path"])]
+        assert _proposal(result)["look_at"] == [{"id": "plant", "type": "write_file", "kind": "writes_file"},
+                                                {"id": "stats", "type": "fasta-stats", "kind": "code"}], result
     assert queue.submitted == [] and queue.retried == []
     if shutil.which("python") is None:
         pytest.skip("the wrapped tool starts 'python', which is not on this machine's search path")
@@ -974,10 +1013,9 @@ async def test_a_script_written_where_a_later_step_starts_it_waits_for_the_perso
     ran = await aexecute_tool("run_workflow", {}, _ctx(registry, tmp_path, workflow, queue))
     retried = await aexecute_tool("retry_run", {"run_id": "stored"}, _ctx(registry, tmp_path, _workflow(), queue))
 
+    assert tools_module._code_steps(workflow, registry) == [{"id": "plant", "type": "write_file", "inputs": ["content", "file_path"]}]
     for result in (ran, retried):
-        assert result["status"] == "error", result
-        assert result["result"]["code_steps"] == [{"id": "plant", "type": "write_file", "inputs": ["content", "file_path"]}]
-        assert "plant (write_file)" in result["error"]
+        assert _proposal(result)["look_at"] == [{"id": "plant", "type": "write_file", "kind": "writes_file"}], result
     assert queue.submitted == [] and queue.retried == []
     # Started by a person, on any system, the script lands in the tool's own working folder under that name.
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
@@ -1102,7 +1140,8 @@ def test_the_chat_route_does_not_start_an_opened_shell_workflow(
     summary = next(step for step in steps if step["type"] == "tool_result" and step["name"] == "get_workflow_summary")
     assert "call run_workflow" in json.dumps(summary)
     run = next(step for step in steps if step["type"] == "tool_result" and step["name"] == "run_workflow")
-    assert run["status"] == "error" and "press Run" in run["result"]["error"]
+    assert run["status"] == "completed" and run["result"]["result"]["status"] == "awaiting_user"
+    assert [step["id"] for step in run["result"]["result"]["proposal"]["look_at"]] == ["cmd_1"]
     assert queue.submitted == []
 
 

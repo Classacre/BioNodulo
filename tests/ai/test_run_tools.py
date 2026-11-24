@@ -1,8 +1,10 @@
 """Assistant tools that start, follow and explain runs, and keep the event loop free.
 
-A run the assistant starts goes through the run queue like the Run button, so
-it shows in the queue and outlives the chat turn. Tools that block run in a
-worker thread, so one slow tool cannot stall the server.
+A run the assistant starts (with the code tools on; with them off it proposes
+the run, tests/ai/test_assistant_run_proposal.py) goes through the run queue
+like the Run button, so it shows in the queue and outlives the chat turn.
+Tools that block run in a worker thread, so one slow tool cannot stall the
+server.
 """
 from __future__ import annotations
 
@@ -52,6 +54,10 @@ def _workflow(fixed: bool = False) -> dict[str, Any]:
             "nodes": [{"id": "n1", "type": "flaky", "params": {"fixed": fixed}}]}
 
 
+#: The setting that lets the assistant start runs itself (bionodulo.ai.allowCodeTools), switched on.
+CODE_TOOLS_ON = SimpleNamespace(get=lambda key, default=None: True if key == tools.ALLOW_CODE_TOOLS_SETTING else default)
+
+
 async def _settled(queue: RunQueue, run_id: str) -> dict[str, Any]:
     for _ in range(500):
         record = queue.get_run(run_id)
@@ -68,7 +74,7 @@ async def _settled(queue: RunQueue, run_id: str) -> dict[str, Any]:
 async def test_run_workflow_queues_the_run_and_returns_at_once(tmp_path: Path) -> None:
     registry = _Registry()
     queue = RunQueue(executor=WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry))
-    ctx = ToolContext(workflow=_workflow(fixed=True), registry=registry, run_queue=queue)
+    ctx = ToolContext(workflow=_workflow(fixed=True), registry=registry, run_queue=queue, settings_manager=CODE_TOOLS_ON)
     try:
         started = time.monotonic()
         result = await aexecute_tool("run_workflow", {}, ctx)
@@ -102,8 +108,7 @@ async def test_run_workflow_refuses_an_invalid_graph_without_queueing(tmp_path: 
     workflow = {"id": "wf", "nodes": [{"id": "n1", "type": "does_not_exist"}], "edges": []}
     queue = SimpleNamespace(submit=submit)
     # With the code tools on, validation answers, as it does for a run from the editor.
-    code_tools_on = SimpleNamespace(get=lambda key, default=None: True)
-    ctx = ToolContext(workflow=workflow, registry=_Registry(), run_queue=queue, settings_manager=code_tools_on)
+    ctx = ToolContext(workflow=workflow, registry=_Registry(), run_queue=queue, settings_manager=CODE_TOOLS_ON)
 
     result = await aexecute_tool("run_workflow", {}, ctx)
 
@@ -111,12 +116,12 @@ async def test_run_workflow_refuses_an_invalid_graph_without_queueing(tmp_path: 
     assert "validation_errors" in result["result"]
     assert submitted == []
 
-    # With them off (the default), a type the app does not have is refused before that: its
-    # steps cannot be read for programs.
+    # With them off (the default), nothing is queued either way: a type the app does not have is
+    # named on the proposal as what the check cannot read, and the person's own Run validates.
     result = await aexecute_tool("run_workflow", {}, ToolContext(workflow=workflow, registry=_Registry(), run_queue=queue))
 
-    assert result["status"] == "error"
-    assert result["result"]["shape_problems"] == ["node 'n1': 'does_not_exist' is not a node type this app has"]
+    assert result["status"] == "ok" and result["result"]["status"] == "awaiting_user"
+    assert result["result"]["proposal"]["unreadable"] == ["node 'n1': 'does_not_exist' is not a node type this app has"]
     assert submitted == []
 
 
@@ -131,8 +136,8 @@ async def test_run_workflow_without_a_queue_reports_it() -> None:
 async def test_assistant_queues_reads_the_failure_drafts_the_fix_and_queues_it_once_applied(
     tmp_path: Path, monkeypatch,
 ) -> None:
-    """The debug loop with a scripted model: queue, explain the failure, draft the fix,
-    and queue again only after the user applied the fix."""
+    """The debug loop with a scripted model and the code tools on: queue, explain the failure,
+    draft the fix, and queue again only after the user applied the fix."""
     registry = _Registry()
     queue = RunQueue(executor=WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry))
     run_ids: list[str] = []
@@ -162,6 +167,7 @@ async def test_assistant_queues_reads_the_failure_drafts_the_fix_and_queues_it_o
         return await chat_with_tools(
             "Make this workflow run successfully.", workflow=workflow, history=[], workflow_id="wf-assistant",
             registry=registry, run_queue=queue, settings=SimpleNamespace(project_root=tmp_path), api_key="sk-test",
+            settings_manager=CODE_TOOLS_ON,
         )
 
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_acompletion))
