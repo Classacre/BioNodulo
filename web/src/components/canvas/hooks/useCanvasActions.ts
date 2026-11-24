@@ -9,7 +9,7 @@ import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { newNodeId, requestNodeSelection } from '../../../features/canvasInput/createNode';
 import { nodeForLink } from '../../../features/canvasInput/connectNewNode';
-import { newNodeSize } from '../../../features/canvasInput/placement';
+import { linkedInputs, newNodeSize } from '../../../features/canvasInput/placement';
 import type { QuickAddRequest } from '../../../features/canvasInput/quickAdd';
 import { nodeLogsTargetAtom } from '../../../features/runFeedback/runResults';
 import { toast } from '../../../state/notifications';
@@ -78,14 +78,19 @@ export function useCanvasActions({
 
   // Lays out with the sizes React Flow measured, into the block that is
   // largest in the frame a fit leaves of the canvas, then frames the result.
+  // The nodes it moved end in the frame they lie in, as after any move.
   const autoLayout = useCallback(() => {
-    emitNodes(arrangeNodes(refs.nodes.current, refs.edges.current, n => {
+    const sizeOf = (n: WorkflowNode) => {
       const rfn = rf.getNode(n.id);
       return {
         width: rfn?.measured?.width ?? n.ui?.width ?? NODE_WIDTH,
         height: rfn?.measured?.height ?? n.ui?.height ?? 80,
       };
-    }, frameAspect()));
+    };
+    const before = refs.nodes.current;
+    const arranged = arrangeNodes(before, refs.edges.current, sizeOf, frameAspect());
+    const moved = new Set(arranged.filter((n, i) => n !== before[i]).map(n => n.id));
+    emitNodes(moved.size ? settleFrames(arranged, moved, sizeOf) : arranged);
     onPushHistory();
     requestAnimationFrame(() => fitView());
   }, [rf, refs, frameAspect, emitNodes, onPushHistory, fitView]);
@@ -184,7 +189,7 @@ export function useCanvasActions({
       prefix: viewPrefix(refs.path.current), edges: refs.edges.current,
     });
     onBeginHistory();
-    emitView(settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info)), edges);
+    emitView(settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info, linkedInputs(edges, n.id))), edges);
     onEndHistory();
     requestNodeSelection([node.id]);
     if (request.pending && !port) {

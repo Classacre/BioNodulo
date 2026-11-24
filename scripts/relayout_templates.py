@@ -14,8 +14,9 @@ editor's thumbnails use (``estimateNodeHeight`` in
 web/src/utils/workflowThumbnail.ts): the geometry constants are those of
 web/src/utils/nodeLayout.ts, under the same names, and the parameters a node
 shows by default follow ``partitionParams`` in web/src/utils/paramVisibility.ts
-(required, changed and linked ones; all of them on a node with
-``ALWAYS_SHOWN_PARAMS`` or fewer). tests/test_template_thumbnails.py fails when
+(required, changed and linked ones, and those a changed one switches on; all
+of them on a node with ``ALWAYS_SHOWN_PARAMS`` or fewer).
+tests/test_template_thumbnails.py fails when
 a constant here and there differ.
 
 Usage:
@@ -169,6 +170,19 @@ def _is_changed(params: dict[str, Any], key: str, default: Any) -> bool:
     return default is None or not _same_value(stored, default)
 
 
+def _is_switched_on(spec: Any, specs: dict[str, Any], params: dict[str, Any]) -> bool:
+    """Mirror switchedOn in web/src/utils/paramVisibility.ts: a changed parameter brought this one up."""
+    show = (_spec_parts(spec)[1].get("displayOptions") or {}).get("show") or {}
+    changed = [
+        controller for controller in show
+        if controller in specs and _is_changed(params, controller, _spec_parts(specs[controller])[1].get("default"))
+    ]
+    if not changed:
+        return False
+    at_defaults = {key: value for key, value in params.items() if key not in changed}
+    return not _is_visible(spec, specs, at_defaults)
+
+
 def wrapped_line_count(text: str, width: float) -> int:
     """Mirror wrappedLineCount in web/src/utils/nodeLayout.ts: lines of ``text`` wrapped in ``width`` px."""
     per_line = max(1, int(width // TEXT_CHAR_W))
@@ -256,7 +270,10 @@ def estimate_node_height(node: dict[str, Any], linked: frozenset[str] = frozense
         shown = []
         for key, spec in entries:
             config = _spec_parts(spec)[1]
-            if key in required or key in linked or key in kept or _is_changed(params, key, config.get("default")):
+            if (
+                key in required or key in linked or key in kept or _is_changed(params, key, config.get("default"))
+                or _is_switched_on(spec, all_specs, params)
+            ):
                 shown.append((key, spec))
             elif config.get("advanced"):
                 advanced.append((key, spec))

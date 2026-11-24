@@ -121,6 +121,18 @@ def test_relayout_estimate_is_never_shorter_than_the_editor_draws(filename: str)
         assert estimated[node_id]["height"] >= measured["height"], node_id
 
 
+def test_relayout_estimate_counts_a_parameter_a_changed_one_switches_on() -> None:
+    """Choosing bearer brings the token field onto the node, typed or not (as the editor draws it)."""
+    from scripts.relayout_templates import estimate_node_height
+
+    def node(**params: str) -> dict:
+        return {"id": "h", "type": "http_request", "position": [0, 0], "params": {"url": "https://example.org", **params}}
+
+    with_token = estimate_node_height(node(auth_mode="bearer", bearer_token="abc"))
+    assert estimate_node_height(node(auth_mode="bearer")) == with_token
+    assert estimate_node_height(node()) < with_token
+
+
 def test_relayout_script_draws_frames_and_never_lays_them_out() -> None:
     """A frame is drawn at its stored size behind its nodes; a column layout would leave it behind."""
     pytest.importorskip("PIL")

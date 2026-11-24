@@ -375,24 +375,56 @@ export const SECRET_KEY_WORDS = [
   "client_secret",
   "credential",
   "key",
+  "passphrase",
+  "passwd",
   "password",
   "secret",
   "token",
 ] as const;
 
 /**
- * Endings of names whose words run together (`accesstoken`), also in the plural. Bare "key" and "auth" are left
- * out: "monkey", "oauth", "sort_keys".
+ * Endings of names whose words run together (`accesstoken`), also in the plural (`encryption_keys`). Bare "key"
+ * and "auth" are left out: "monkey", "oauth", "sort_keys".
  */
 export const SECRET_KEY_ENDINGS = [
   "accesskey",
+  "accountkey",
   "apikey",
+  "authkey",
+  "bearerkey",
+  "clientkey",
   "credential",
+  "encryptionkey",
+  "idkey",
+  "masterkey",
+  "passphrase",
   "password",
   "privatekey",
+  "refreshkey",
   "secret",
+  "secretkey",
+  "sessionkey",
+  "signingkey",
   "sshkey",
   "token",
+] as const;
+
+/**
+ * Last words that make a name of two or more words a number: how many keys or tokens there are
+ * (`key_count`, `secret_count`, `token_counts`), not one of them.
+ */
+export const COUNT_NAME_ENDINGS = [
+  "count",
+  "counts",
+] as const;
+
+/**
+ * Names that alone hold everyday data: the column names of a table, the words of a text. With a word in front
+ * that says whose they are, a plural ending still marks a secret (`api_keys`, `GITHUB_TOKENS`).
+ */
+export const ORDINARY_PLURALS = [
+  "keys",
+  "tokens",
 ] as const;
 
 /**
@@ -432,7 +464,7 @@ export const TOKENS_COUNT_WORDS = [
 
 /**
  * Words that keep a token a credential whatever count word the name also has (`refresh_token_used`), together
- * with every word of `SECRET_KEY_WORDS` other than `token`.
+ * with every word of `SECRET_KEY_WORDS` other than `token` and its plural.
  */
 export const TOKEN_CREDENTIAL_WORDS = [
   "access",
@@ -444,17 +476,45 @@ export const TOKEN_CREDENTIAL_WORDS = [
 ] as const;
 
 /**
- * First words of a switch about secrets (`inherit_secrets`, `include_credentials`): they keep a name that is a
- * secret only through a plural ending visible. A singular match stays a secret (`use_api_key`).
+ * Words that count, order or name the passes before a last word `pass`: `two_pass` (a mode that reads a file
+ * twice), `n_pass`, `first_pass`, `tag_pass` (the name of a tag), `qc_pass`, `high_pass`. After any other word
+ * `pass` is a password (`db_pass`).
  */
-export const SECRET_SWITCH_WORDS = [
-  "allow",
-  "enable",
-  "has",
-  "include",
-  "inherit",
-  "is",
-  "use",
+export const PASS_COUNT_WORDS = [
+  "all",
+  "any",
+  "band",
+  "by",
+  "count",
+  "double",
+  "dual",
+  "each",
+  "filter",
+  "first",
+  "hard",
+  "high",
+  "last",
+  "low",
+  "max",
+  "min",
+  "multi",
+  "n",
+  "next",
+  "notch",
+  "num",
+  "number",
+  "one",
+  "per",
+  "prev",
+  "qc",
+  "second",
+  "single",
+  "soft",
+  "tag",
+  "third",
+  "three",
+  "total",
+  "two",
 ] as const;
 
 /** Names both implementations must classify as listed. */
@@ -502,7 +562,6 @@ export const SECRET_KEY_EXAMPLES = {
     "Authorization",
     "bearer",
     "token",
-    "tokens",
     "accesstoken",
     "input_access_token",
     "github_token_input",
@@ -510,11 +569,21 @@ export const SECRET_KEY_EXAMPLES = {
     "per_user_token",
     "output_token",
     "cached_token",
-    "session_token_count",
     "api_token_limit",
     "inputtoken",
     "use_api_key",
     "is_secret",
+    "inherit_secrets",
+    "include_credentials",
+    "passphrase",
+    "passwd",
+    "sshPassphrase",
+    "encryption_keys",
+    "pass",
+    "db_pass",
+    "smtpPass",
+    "keys_token_max",
+    "count_secrets_token",
   ],
   "not_secret": [
     "max_tokens",
@@ -558,8 +627,17 @@ export const SECRET_KEY_EXAMPLES = {
     "outputTokens",
     "cached_tokens",
     "prompttokens",
-    "inherit_secrets",
-    "include_credentials",
+    "tokens",
+    "session_token_count",
+    "key_count",
+    "secret_count",
+    "token_counts",
+    "two_pass",
+    "tag_pass",
+    "nPass",
+    "passage",
+    "bypass",
+    "dbpass",
   ],
 } as const;
 

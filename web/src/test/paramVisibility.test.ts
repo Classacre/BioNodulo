@@ -81,7 +81,8 @@ describe('partitionParams', () => {
       } },
     };
     expect(keys(partitionParams(meta, {}, [], 'all')).shown).not.toContain('variants');
-    expect(keys(partitionParams(meta, { format: 'hgvs' }, [], 'compact')).shown).toEqual(['format']);
+    // Switched on by the changed format, it comes up beside it.
+    expect(keys(partitionParams(meta, { format: 'hgvs' }, [], 'compact')).shown).toEqual(['format', 'variants']);
   });
 });
 

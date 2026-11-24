@@ -13,6 +13,7 @@ import {
 import { resolveNodeOutputs } from '../../../utils/nodeOutputs';
 import { partitionParams, type ParamDensity, type ParamsExpanded } from '../../../utils/paramVisibility';
 import { IO_INPUTS_TYPE, getSubgraphPorts } from '../../../utils/subgraphView';
+import { parseColor } from '../../../utils/typeColors';
 import { isFlagOn } from './nodeFlags';
 
 /** The `${nodeId}:${port}` keys of every input and output that has an edge. */
@@ -163,7 +164,8 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
     paramsExpanded: expansionOf(wn),
     paramDensity: options.paramDensity,
     meta,
-    color: wn.ui?.color || nodeColor(meta),
+    // A colour that cannot be read is drawn as the category's, so the header has a background its title is chosen for.
+    color: wn.ui?.color && parseColor(wn.ui.color) ? wn.ui.color : nodeColor(meta),
     muted: isFlagOn(wn, 'muted'),
     bypassed: isFlagOn(wn, 'bypassed'),
     collapsed,

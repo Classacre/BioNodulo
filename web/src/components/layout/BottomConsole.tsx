@@ -131,20 +131,34 @@ export default function BottomConsole({
     if (body && tab === 'logs') body.scrollTop = followPosition(body);
   }, [tab]);
 
-  // New lines keep the view on the newest run's latest output unless the user
-  // scrolled away from it. Keyed on the write counter, not the line count:
-  // the buffer is capped, so once full its length stops changing while lines
-  // keep arriving.
-  useLayoutEffect(() => {
-    if (followingRef.current) follow();
-  }, [logSeq, follow]);
+  // A run that starts while the user reads elsewhere in the log takes nothing
+  // from them: the group that was open as the newest stays open (it is
+  // decided here, before anything is drawn without it) and the view stays
+  // where they scrolled to. Only a console that follows moves on to the new run.
+  const [seenNewestRunId, setSeenNewestRunId] = useState(newestRunId);
+  if (seenNewestRunId !== newestRunId) {
+    setSeenNewestRunId(newestRunId);
+    if (!followingRef.current && seenNewestRunId !== undefined && !tree.runChoices.has(seenNewestRunId)) {
+      setRunOpen(seenNewestRunId, true);
+    }
+  }
 
-  // Opening the logs, and a new run starting while they are open, bring the
-  // newest run into view and follow it again.
+  // New lines and a new run keep the view on the newest run's latest output
+  // unless the user scrolled away from it. Keyed on the write counter, not the
+  // line count: the buffer is capped, so once full its length stops changing
+  // while lines keep arriving.
+  useLayoutEffect(() => {
+    // An empty log (cleared, or before the first run) has nothing to read: the next run is followed.
+    if (newestRunId === undefined) followingRef.current = true;
+    if (followingRef.current) follow();
+  }, [logSeq, newestRunId, follow]);
+
+  // Following is switched on by the user: by opening the logs, or by
+  // scrolling back to the newest output (handleScroll).
   useLayoutEffect(() => {
     followingRef.current = true;
     follow();
-  }, [tab, newestRunId, follow]);
+  }, [tab, follow]);
 
   // View log from a run's detail: open that run and node and show its lines.
   useEffect(() => {

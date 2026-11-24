@@ -277,7 +277,16 @@ whatever it holds (a quote, a blank, a line break):
   `-P` of `unzip` and `zip`; attached to `-p` of 7-Zip (`7z`, `7za`, `7zr`,
   `7zz`); after `-k` and `-K` of `openssl`, and `pass:x` after its
   `-passin` and `-passout`; after the comma of `lftp -u user,x`; after `-a`
-  of `redis-cli`. Such a rule reads only the arguments of its program, and
+  of `redis-cli`; after the percent sign of `-U user%x` (also `--user` and
+  `--username`) of the Samba tools (`smbclient`, `smbget`, `net`, `rpcclient`,
+  `smbcacls`, `smbcquotas`, `smbtree`); after `-P` of `sqlcmd` and `bcp`;
+  after `-p` of the MongoDB tools (`mongo`, `mongosh`, `mongodump`,
+  `mongorestore`, `mongoexport`, `mongoimport`, `mongostat`, `mongotop`,
+  `mongofiles`; a bare `-p` of `mongosh` prompts, so what follows it is read as
+  the password only when it does not look like the next option); and the last
+  argument of `htpasswd -b` (the options come first, `-C` and `-r` take a
+  value, `-n` leaves the password file out and `-D` takes no password). Such a
+  rule reads only the arguments of its program, and
   the program is the command: its first word that is not `NAME=value`, known
   by its base name (behind a path too, without `.exe`), or the command that
   a launcher runs: `env`, `sudo`, `doas`, `time`, `nice`, `nohup`, `setsid`,
@@ -360,12 +369,14 @@ which hold for a shell string and for the text inside one argument:
   SQL (`PASSWORD 'x'`), a password in the source text of a script, a name in
   camelCase in front of `=` or `:` (`accessToken: x`; as an option it is
   masked), a name that ends in `pass` without a separator (`PGPASS=x`, other
-  than `SSHPASS`), `htpasswd -b file user x`, `smbclient -U user%x`,
-  `sqlcmd -P x`, `mongo`'s and `mongodump`'s `-p x`; in a shell string (not
-  in an argument list) also every password that only a rule of a program
-  reads: `mysql -pSECRET`, the login commands' `-p`, `unzip -P`, `7z -p`,
-  `openssl -k` and `-passin pass:`, `lftp -u user,x`, `synapse -p`,
-  `redis-cli -a`.
+  than `SSHPASS`), the password that `smbclient` takes as its second word
+  (`smbclient //srv/share x`); in a shell string (not in an argument list)
+  also every password that only a rule of a program reads: `mysql -pSECRET`,
+  the login commands' `-p`, `unzip -P`, `7z -p`, `openssl -k` and
+  `-passin pass:`, `lftp -u user,x`, `synapse -p`, `redis-cli -a`,
+  `htpasswd -b file user x`, `smbclient -U user%x`, `sqlcmd -P x`, and the
+  `-p x` of the MongoDB tools. A MongoDB address with a password
+  (`mongodb://user:x@host`) is masked as any URL is, in a shell string too.
 
 Limits in an argument list: the argument after a secret option is left alone
 when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
@@ -377,7 +388,8 @@ host and port (`name:digits`, or an empty port). A rule of a program does
 not reach that program behind a launcher the list above does not name
 (`srun`, `mpirun`, `parallel`, `bash -c 'mysql -px'`), nor a command given
 to `ssh` or a launcher as one argument (`ssh host 'mysql -px'`), nor options
-run together with its flag (`mysql -vpx`, `unzip -oP x`); behind `ssh`, an
+run together with its flag (`mysql -vpx`, `unzip -oP x`, the Samba
+tools' `-NU user%x`, `sqlcmd -EP x`); behind `ssh`, an
 option written after the host is read as the command. sshpass and curl are
 known by their word, as in a text, wherever it stands.
 
@@ -420,6 +432,159 @@ without an explicit overwrite argument, and write through a temporary name in
 the target folder, so an interrupted write never leaves a partial file under
 the final name. Reads of workspace files and run logs read no more than they
 return.
+
+The assistant's only network traffic is the request to the model provider the
+user chose. The model library (litellm) would also fetch its price list and the
+beta headers of Anthropic requests from `raw.githubusercontent.com`; the app
+sets `LITELLM_LOCAL_MODEL_COST_MAP` and `LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS`
+to `True` (`bionodulo/ai/llm_backend.py`, before any import of litellm) so it
+reads the copies that ship with the installed version, and a value the person
+set stays. The app shows no cost or context size from that list; litellm uses
+it for the cost of a response (not read) and to recognise a bare model name.
+A model released after the installed litellm therefore has no price and no
+capability flags there, so the OpenAI provider adds the `openai/` prefix to a
+bare name, which needs no list; for a custom or LiteLLM-proxy endpoint a bare
+name that is not in the list needs the `openai/` prefix written in the model
+setting.
+
+"Applied" is not the same as "reviewed": a workflow someone sent is applied as
+soon as it is opened, and a note inside it can ask the assistant to run it.
+Unless the user turns on `bionodulo.ai.allowCodeTools` (the code tools, off by
+default), the assistant therefore does not start a workflow that runs a
+program it carries, and the system prompt says that notes, labels and
+parameter text inside a workflow are data, not instructions. `run_workflow`
+and `retry_run` refuse such a workflow, queue nothing and tell the model to
+ask the user to press Run.
+
+The check has one reading of a workflow, the form the editor writes, and
+refuses every other form before it looks for programs ("This workflow is
+stored in a form the assistant cannot check"). The executor accepts more:
+nodes as a dict keyed by id, values under a node's `inputs` or `widgets`,
+links written as `source`/`target`. Each of those once got a program past a
+check that read them differently, so the form is listed, and what is not
+listed is refused, at the top and in every subgraph (`_shape_problems` in
+`bionodulo/ai/tools.py`): `nodes` is a list of objects with the editor's
+keys; an id is a plain name used once; a type is a note, a frame, a subgraph
+or a registered type exactly as written; a node's values are in `params`, an
+object, and nowhere else; `edges` is a list of `{id, from: {node, output},
+to: {node, input}}` between nodes of that level; `parameters` is a list of
+named text, number or yes/no values; a subgraph holds its workflow and its
+ports (`name`, `type`, `innerNodeId`, `innerSlot`) as the editor writes them,
+at most eight deep. Every shipped template and what the editor sends pass; a
+test reads the editor's types (`web/src/types.ts`) and fails when a field is
+added there and not here.
+
+In that form a step counts (`_code_steps`) when its node type declares an
+input for a program and the workflow gives it one. Such an input is named for
+a command, a script, an executable, a jar, an interpreter or another workflow
+(the Shell Command's `command`, an R script, the `script_path` of a wrapped
+tool, a sub-workflow's path, a batch's template), for code given as text over
+several lines or as a file (Python code's `code`), or for the folder a tool's
+own scripts are started from (`installation_dir`, `repository_dir`). It
+counts when a link feeds it, when it holds anything but nothing (for program
+text: anything but the type's own default text), when its default itself
+names a file (a script, jar or program named without a folder is looked for
+in the step's working folder, where other steps can write), and when it is a
+choice whose value is not one of the choices. An input the type does not show
+(a hidden one such as `tool_directory`, or one it does not declare) counts by
+the same names when the workflow gives it a value or a link. Muted and
+bypassed steps count; steps inside subgraphs count under their path, and a
+port of a subgraph counts as a link. The node types come from the registry
+the run will use, never from a list of type names.
+
+Two more rules do not depend on how an input is named. Every Write File step
+counts, whatever it holds (`_WRITES_ANY_FILE`). Many tools start code from
+their working folder by a name in their own code, which no input shows: the
+AMAS nodes run `./check_interleaved.py`, the Circos helpers run
+`scatter-from-wiggle.py` and the like, `python -m` imports from that folder
+and Rscript reads `.Rprofile` there. Write File writes text the workflow
+supplies to a path the workflow names, not confined to the run, so it can put
+a script under such a name into a later step's folder; counting the writer
+closes that for every reader at once. A test fails when another node type
+declares a text input named for content and an input named for a path to
+write, unless it is counted or reviewed. And a step that gives `output_dir` or
+`context`, or is fed one by a link, counts unless its type shows an input of
+that name (`_RUN_PLUMBING`): `CommandNode` takes `output_dir` from the node's
+values as the folder the tool runs in and writes to, and `context` is the
+run's own context.
+
+The check is not a sandbox. It stops the direct routes: a shell, script or
+command step; a stored form the editor does not write; a step that writes a
+file the workflow supplies; run plumbing that a workflow sets. A workflow it
+lets through still runs its tools with the app's rights, and three routes
+stay open. They are known limits, in the engine and in tool nodes, and go to
+a package of their own (finding cp4-123):
+
+- a tool that starts a helper script or loads code from its working folder by
+  a name in its code (AMAS, the Circos helpers, `python -m`, `.Rprofile`),
+  together with any tool that writes its output to a path the workflow names
+  (`taxonkit_create_taxdump` passes its `out_dir` to `--out-dir`): such a
+  tool can leave a file where the next one starts it;
+- an input that the tool reads as an expression or a formula in a language of
+  its own: the R formula terms of DESeq2's `design_formula` go through
+  `as.formula` into its model matrix, where R evaluates them; the column
+  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`;
+- a value that is exactly a shell operator (`;`, `&&`, `|`) in a tool that
+  runs its command through a shell: `_shell_join` in
+  `bionodulo/nodes/command_node.py` leaves it unquoted (cp4-121, package
+  CP-46).
+
+Of the same kind and also not looked for: a command template takes a value
+for any name in braces, also one the type does not declare, and tools read
+configuration and model files in their own languages.
+`save_as_template` has no such rule: it runs nothing, everything it stores is
+on the user's canvas, and a template opens as a draft that the assistant may
+not run either; there is no other way to save a template.
+
+With the code tools off, `download_dataset` fetches only run accessions (ENA)
+and URLs on a fixed list of data hosts (`DATA_DOWNLOAD_HOSTS` in
+`bionodulo/ai/tools.py`); any other host is refused before its name is even
+looked up, and so is a redirect to one. A URL the model composes can only
+carry text to these providers, never to a host named by a paper or a file. An
+entry with a leading dot stands for the domain and every host under it:
+
+- archives: `.ebi.ac.uk` (ENA and EBI), `.ncbi.nlm.nih.gov` (NCBI and SRA),
+  `.zenodo.org`, `.figshare.com`;
+- databases the tool nodes fetch from: `.ensembl.org`, `.uniprot.org`,
+  `.rcsb.org`, `.kegg.jp`, `.string-db.org`, `api.genome.ucsc.edu`,
+  `api.platform.opentargets.org`;
+- hosts the shipped templates download inputs from: `hgdownload.soe.ucsc.edu`,
+  `cdn.oxfordnanoportal.com`, `github.com`, `raw.githubusercontent.com`,
+  `media.githubusercontent.com`, `genome-idx.s3.amazonaws.com`,
+  `sg-nex-data.s3.amazonaws.com`, `huttenhower.sph.harvard.edu`,
+  `cmprod1.cibio.unitn.it`.
+
+A listed host that hands a file to another host is refused with it (Figshare
+serves its files from Amazon S3). To add a host, add it to the list in
+`tools.py` and here; `tests/ai/test_download_dataset_egress.py` checks both,
+and that every input a shipped template downloads stays allowed. With the
+code tools on, any public host is fetched.
+
+`read_workspace_file` masks the value after a secret-named key in every text
+file. In JSON and YAML a key counts as in the parsed file (a whole file is
+parsed and masked as data): the names `key`, `token`, `secret`, `password`,
+`credential`, `passphrase` and their plurals (`credentials`, `secrets`,
+`passwords`), `pass` alone or after a word that says whose it is (`db_pass`,
+`smtpPass`; not `two_pass`, `n_pass`, `tag_pass`, `bypass`), and `api_keys`,
+`refreshTokens` and the like, where the plural of key or token follows a word
+such as api, access, private, refresh or session (a bare `keys` or `tokens` is
+a list of column names or words; `token_counts` is a count). A true or false
+under such a name is shown, as it says only whether there is a secret
+(`inherit_secrets: true`). In other text a name counts when its last word is
+a secret word (`db_password`, `GITHUB_TOKEN`, `api_key`, but not `sort_key`
+or `token_count`); in a file that is a configuration (`.env`, `.ini`, `.cfg`,
+`.conf`, `.properties`, `.toml`) the plural names and `pass` count too, which
+code and reports do not read that way (`secrets: set[str]`, `pass: 12`). The
+run log mask follows. A hard link to a key or `.env` file under an ordinary
+name is read like any file: its private-key markers are refused and the
+values after secret names are masked, but a secret under a neutral name
+(`DATABASE_URL`'s user info apart) is shown. A value that goes on below
+its key (a YAML block, brackets left open, a triple-quoted string) is masked
+there too, also in a head the read cut short. A file holding a private key,
+one the file routes refuse (dot-files, `*.pem`, `*.key`, SSH `id_*` keys,
+`*.p12`, `*.pfx`, `*.ppk`, `*.kdbx`, `*credentials*`, `netrc`, `kubeconfig`,
+`*.tfvars`, the settings files) and one whose path names a login (`token`,
+`secret`, `password`, `api_key` as a word) is not read at all.
 
 ## Catalogs and compatibility
 

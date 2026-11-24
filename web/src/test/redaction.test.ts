@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import * as contract from '../../../contract/index';
 import {
+  COUNT_NAME_ENDINGS,
+  ORDINARY_PLURALS,
+  PASS_COUNT_WORDS,
   redactSecrets,
   SECRET_KEY_ENDINGS,
   SECRET_KEY_WORDS,
-  SECRET_SWITCH_WORDS,
   TOKEN_COUNT_WORDS,
   TOKEN_CREDENTIAL_WORDS,
   TOKENS_COUNT_WORDS,
@@ -85,9 +87,12 @@ describe('frontend redaction helpers', () => {
   it('masks plural secret names too, still keeping words that merely end like one', () => {
     const plurals = [
       'credentials', 'aws_credentials', 'api_keys', 'apiKeys', 'access_tokens', 'refreshTokens',
-      'GITHUB_TOKENS', 'tokens', 'passwords', 'secrets', 'ssh_keys', 'openaiApiKeys', 'clientSecrets',
+      'GITHUB_TOKENS', 'passwords', 'secrets', 'ssh_keys', 'openaiApiKeys', 'clientSecrets',
     ];
-    const visible = { keyword: 'BRCA1', keywords: ['tumour'], monkey: 'macaque', monkeys: 3, oauth_flow: 'device' };
+    // "tokens" alone is the words of a text (CP-49's readable table), as "keys" alone is column names.
+    const visible = {
+      keyword: 'BRCA1', keywords: ['tumour'], monkey: 'macaque', monkeys: 3, oauth_flow: 'device', tokens: ['the', 'cat'],
+    };
     const redacted = redactSecrets({
       ...Object.fromEntries(plurals.map(name => [name, `hidden-${name}`])),
       ...visible,
@@ -112,7 +117,9 @@ describe('the contract secret-key rule', () => {
     expect(TOKEN_COUNT_WORDS).toEqual(contract.TOKEN_COUNT_WORDS);
     expect(TOKENS_COUNT_WORDS).toEqual(contract.TOKENS_COUNT_WORDS);
     expect(TOKEN_CREDENTIAL_WORDS).toEqual(contract.TOKEN_CREDENTIAL_WORDS);
-    expect(SECRET_SWITCH_WORDS).toEqual(contract.SECRET_SWITCH_WORDS);
+    expect(COUNT_NAME_ENDINGS).toEqual(contract.COUNT_NAME_ENDINGS);
+    expect(ORDINARY_PLURALS).toEqual(contract.ORDINARY_PLURALS);
+    expect(PASS_COUNT_WORDS).toEqual(contract.PASS_COUNT_WORDS);
   });
 
   it.each(contract.SECRET_KEY_EXAMPLES.secret)('masks %s', key => {
@@ -139,12 +146,41 @@ describe('the contract secret-key rule', () => {
   });
 
   it('keeps a token a credential when a credential word is in the name', () => {
-    const credentials = [...SECRET_KEY_WORDS.filter(word => word !== 'token' && !word.includes('_')), ...TOKEN_CREDENTIAL_WORDS];
+    const singular = SECRET_KEY_WORDS.filter(word => word !== 'token' && !word.includes('_'));
+    const credentials = [...singular, ...singular.map(word => `${word}s`), ...TOKEN_CREDENTIAL_WORDS];
     for (const credential of credentials) {
       for (const count of [...TOKEN_COUNT_WORDS, ...TOKENS_COUNT_WORDS]) {
         expect(masked(`${credential}_${count}_tokens`), `${credential}_${count}_tokens`).toBe(true);
+        expect(masked(`${count}_${credential}_token`), `${count}_${credential}_token`).toBe(true);
       }
     }
+  });
+
+  it('reads a name that ends in count as a number and an everyday plural alone as data', () => {
+    for (const ending of COUNT_NAME_ENDINGS) {
+      for (const key of [`key_${ending}`, `secret_${ending}`, `session_token_${ending}`, `api_key_${ending}`]) {
+        expect(masked(key), key).toBe(false);
+      }
+      expect(masked(`${ending}_api_key`)).toBe(true);
+    }
+    for (const word of ORDINARY_PLURALS) {
+      expect(masked(word)).toBe(false);
+      expect(masked(`api_${word}`)).toBe(true);
+    }
+  });
+
+  it.each(contract.PASS_COUNT_WORDS)('keeps %s_pass visible and masks other pass names', word => {
+    expect(masked(`${word}_pass`)).toBe(false);
+    for (const key of ['pass', 'db_pass', 'smtpPass', 'user.pass']) expect(masked(key), key).toBe(true);
+  });
+
+  it('shows a true or false under a secret name and masks anything else there', () => {
+    expect(redactSecrets({ inherit_secrets: true, pass: false, include_secrets: ['x'], allow_tokens: 'x' })).toEqual({
+      inherit_secrets: true,
+      pass: false,
+      include_secrets: '***',
+      allow_tokens: '***',
+    });
   });
 
   it('treats a token count as a count, not a credential', () => {

@@ -2,9 +2,10 @@
 // one holds the Runs panel, the AI assistant, the comments, the inspector or a
 // rail panel the user moved there: one thing per side. In a wide window a dock
 // takes a column and the canvas is narrower; in a narrow one it lies over the
-// canvas. When both do not fit, the side opened last stays and the other steps
-// out of sight, still mounted, until there is room again. An assistant that
-// another occupant replaced is kept the same way (assistantKeptAtom).
+// canvas. Together they leave the canvas MIN_CANVAS_WIDTH: when both do not
+// fit beside it, the side opened last stays and the other steps out of sight,
+// still mounted, until there is room again. An assistant that another
+// occupant replaced is kept the same way (assistantKeptAtom).
 
 import { atom } from 'jotai';
 
@@ -44,8 +45,14 @@ export const assistantReplyAtom = atom<AssistantReply>(IDLE_ASSISTANT_REPLY);
 
 /** From this window width on, an open panel takes a column instead of covering the canvas. */
 export const DOCK_MIN_WINDOW_WIDTH = 1100;
-/** What the docks leave of the canvas when they can. */
-export const MIN_CANVAS_WIDTH = 240;
+/**
+ * What the docks leave of the canvas, whichever of them are open: room for two
+ * nodes side by side with the link between them (2 x 220 px and 40 px) at
+ * 100 % zoom, which also holds the empty canvas's start card with its margins.
+ * Only a single dock that cannot be narrower (Runs, the comments) or a window
+ * too small for its least width leaves less.
+ */
+export const MIN_CANVAS_WIDTH = 480;
 export const PANEL_MIN_WIDTH = 280;
 export const PANEL_MAX_WIDTH = 620;
 /** The width of the Runs panel and of the comments. */
@@ -57,12 +64,19 @@ export type DockSideName = 'left' | 'right';
 export interface DockRequest {
   /** The width it asks for. */
   width: number;
-  /** A rail panel can be given less than it asks for, down to PANEL_MIN_WIDTH; a drawer sizes itself. */
-  resizable: boolean;
+  /**
+   * How narrow and how wide the layout may make it: a rail panel from
+   * PANEL_MIN_WIDTH to PANEL_MAX_WIDTH, the assistant from its least width
+   * on; Runs and the comments have one width (both are that width).
+   */
+  min: number;
+  max: number;
 }
 
 export interface DockSide {
   width: number;
+  /** The widest it can be made while the other side stays as it is: where resizing it stops. */
+  max: number;
   /** Out of sight for want of room; whatever it holds stays mounted. */
   collapsed: boolean;
 }
@@ -74,14 +88,19 @@ export interface DockLayout {
   right: DockSide | null;
 }
 
-function fitted(request: DockRequest, room: number, available: number): number {
-  if (!request.resizable) return request.width;
-  const wanted = Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, request.width));
-  return Math.max(0, Math.min(available, Math.max(PANEL_MIN_WIDTH, Math.min(wanted, room))));
+/**
+ * The widest `request` may be in `room`: never under its least width, as
+ * long as the window has that much, and never more than the window has.
+ */
+function widest(request: DockRequest, room: number, available: number): number {
+  return Math.max(0, Math.min(available, Math.max(request.min, Math.min(request.max, room))));
 }
 
-function least(request: DockRequest): number {
-  return request.resizable ? PANEL_MIN_WIDTH : request.width;
+/** A dock side in `room`: the width it asks for as far as that room allows. */
+function placed(request: DockRequest, room: number, available: number): DockSide {
+  const max = widest(request, room, available);
+  const wanted = Math.max(request.min, Math.min(request.max, request.width));
+  return { width: Math.min(wanted, max), max, collapsed: false };
 }
 
 /**
@@ -99,21 +118,19 @@ export function dockLayout(input: {
   const { windowWidth, mainWidth, left, right, lastOpened } = input;
   const mode = windowWidth >= DOCK_MIN_WINDOW_WIDTH ? 'docked' : 'overlay';
   const room = mainWidth - MIN_CANVAS_WIDTH;
-  const alone = (request: DockRequest | null): DockSide | null =>
-    request && { width: fitted(request, room, mainWidth), collapsed: false };
+  const alone = (request: DockRequest | null): DockSide | null => request && placed(request, room, mainWidth);
   if (!left || !right) return { mode, left: alone(left), right: alone(right) };
 
   // The side opened last gets the width it asks for, as far as the other
-  // side's least width allows; the other takes what is left.
+  // side's least width allows; the other takes what is left. When the other
+  // side does not fit even at its least, it steps out of sight.
   const [first, second] = lastOpened === 'left' ? [left, right] : [right, left];
-  const firstWidth = fitted(first, room - least(second), mainWidth);
-  const fits = firstWidth + least(second) <= room;
-  const firstSide: DockSide = fits
-    ? { width: firstWidth, collapsed: false }
-    : { width: fitted(first, room, mainWidth), collapsed: false };
+  const beside = placed(first, room - second.min, mainWidth);
+  const fits = beside.width + second.min <= room;
+  const firstSide = fits ? beside : placed(first, room, mainWidth);
   const secondSide: DockSide = fits
-    ? { width: fitted(second, room - firstWidth, mainWidth), collapsed: false }
-    : { width: fitted(second, room, mainWidth), collapsed: true };
+    ? placed(second, room - beside.width, mainWidth)
+    : { ...placed(second, room, mainWidth), collapsed: true };
   return lastOpened === 'left'
     ? { mode, left: firstSide, right: secondSide }
     : { mode, left: secondSide, right: firstSide };

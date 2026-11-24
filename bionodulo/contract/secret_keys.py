@@ -6,24 +6,32 @@ The backend (``bionodulo.core.credentials.is_secret_key``) and the editor
 1. Split the name into lower-case words: at an acronym or camelCase boundary
    and at every character that is not a letter or a digit
    (``bionodulo.llm.maxTokens`` -> ``bionodulo llm max tokens``).
-2. A token count is never a secret: a name with the word ``token`` or
+2. A name of two or more words whose last word is in ``COUNT_NAME_ENDINGS``
+   holds a number, never a secret (``key_count``, ``token_counts``).
+3. A name that is only a word of ``ORDINARY_PLURALS`` holds data, not a secret
+   (``keys``, ``tokens``).
+4. A token count is never a secret: a name with the word ``token`` or
    ``tokens`` and a word of ``TOKEN_COUNT_WORDS`` (``max_tokens``,
-   ``token_count``), or with the word ``tokens`` and a word of
+   ``token_used``), or with the word ``tokens`` and a word of
    ``TOKENS_COUNT_WORDS`` (``prompt_tokens``, ``tokens_per_second``), or run
    together from such a pair (``maxtokens``, ``prompttokens``). This does not
    apply when another word of the name is a credential word: a word of
-   ``SECRET_KEY_WORDS`` other than ``token``, or of
-   ``TOKEN_CREDENTIAL_WORDS`` (``refresh_token_used``, ``input_access_token``).
-3. Otherwise the name is a secret when the words joined with ``_`` or with
+   ``SECRET_KEY_WORDS`` other than ``token``, the plural of one
+   (``keys_token_max``), or a word of ``TOKEN_CREDENTIAL_WORDS``
+   (``refresh_token_used``, ``input_access_token``).
+5. Otherwise the name is a secret when the words joined with ``_`` or with
    nothing, or one of the words, are in ``SECRET_KEY_WORDS``, or when the
-   words run together end with an entry of ``SECRET_KEY_ENDINGS``
-   (``accesstoken``).
-4. It is also a secret when the words run together end with an entry of
-   ``SECRET_KEY_ENDINGS`` plus ``s`` (``refreshTokens``, ``aws_credentials``),
-   unless the first word is one of ``SECRET_SWITCH_WORDS``: such a name is a
-   switch about secrets (``inherit_secrets``), not a secret. Plurals of the
-   bare words do not count: ``sort_keys`` and ``response_keys`` name keys, not
-   secrets.
+   words run together end with an entry of ``SECRET_KEY_ENDINGS``, also with
+   an ``s`` (``accesstoken``, ``refreshTokens``, ``inherit_secrets``).
+   Plurals of the bare words do not count: ``sort_keys`` and
+   ``response_keys`` name keys, not secrets.
+6. It is also a secret when its last word is ``pass`` and that is the only
+   word or the word before is not in ``PASS_COUNT_WORDS`` (``pass``,
+   ``db_pass``, ``smtpPass``; not ``two_pass``, ``qc_pass``).
+
+A true or false under a secret name is shown by both sides: it says whether
+there is a secret (``inherit_secrets``, a tool's ``pass`` switch) and is none
+itself.
 
 ``SECRET_KEY_EXAMPLES`` is the shared test list: both sides must classify it
 the same way.
@@ -40,6 +48,8 @@ SECRET_KEY_WORDS: tuple[str, ...] = (
     "client_secret",
     "credential",
     "key",
+    "passphrase",
+    "passwd",
     "password",
     "secret",
     "token",
@@ -48,16 +58,42 @@ SECRET_KEY_WORDS: tuple[str, ...] = (
 
 SECRET_KEY_ENDINGS: tuple[str, ...] = (
     "accesskey",
+    "accountkey",
     "apikey",
+    "authkey",
+    "bearerkey",
+    "clientkey",
     "credential",
+    "encryptionkey",
+    "idkey",
+    "masterkey",
+    "passphrase",
     "password",
     "privatekey",
+    "refreshkey",
     "secret",
+    "secretkey",
+    "sessionkey",
+    "signingkey",
     "sshkey",
     "token",
 )
-"""Endings of names whose words run together (``accesstoken``), also in the plural. Bare "key" and "auth" are left
-out: "monkey", "oauth", "sort_keys"."""
+"""Endings of names whose words run together (``accesstoken``), also in the plural (``encryption_keys``). Bare "key"
+and "auth" are left out: "monkey", "oauth", "sort_keys"."""
+
+COUNT_NAME_ENDINGS: tuple[str, ...] = (
+    "count",
+    "counts",
+)
+"""Last words that make a name of two or more words a number: how many keys or tokens there are
+(``key_count``, ``secret_count``, ``token_counts``), not one of them."""
+
+ORDINARY_PLURALS: tuple[str, ...] = (
+    "keys",
+    "tokens",
+)
+"""Names that alone hold everyday data: the column names of a table, the words of a text. With a word in front
+that says whose they are, a plural ending still marks a secret (``api_keys``, ``GITHUB_TOKENS``)."""
 
 TOKEN_COUNT_WORDS: tuple[str, ...] = (
     "budget",
@@ -99,19 +135,47 @@ TOKEN_CREDENTIAL_WORDS: tuple[str, ...] = (
     "session",
 )
 """Words that keep a token a credential whatever count word the name also has (``refresh_token_used``), together
-with every word of ``SECRET_KEY_WORDS`` other than ``token``."""
+with every word of ``SECRET_KEY_WORDS`` other than ``token`` and its plural."""
 
-SECRET_SWITCH_WORDS: tuple[str, ...] = (
-    "allow",
-    "enable",
-    "has",
-    "include",
-    "inherit",
-    "is",
-    "use",
+PASS_COUNT_WORDS: tuple[str, ...] = (
+    "all",
+    "any",
+    "band",
+    "by",
+    "count",
+    "double",
+    "dual",
+    "each",
+    "filter",
+    "first",
+    "hard",
+    "high",
+    "last",
+    "low",
+    "max",
+    "min",
+    "multi",
+    "n",
+    "next",
+    "notch",
+    "num",
+    "number",
+    "one",
+    "per",
+    "prev",
+    "qc",
+    "second",
+    "single",
+    "soft",
+    "tag",
+    "third",
+    "three",
+    "total",
+    "two",
 )
-"""First words of a switch about secrets (``inherit_secrets``, ``include_credentials``): they keep a name that is a
-secret only through a plural ending visible. A singular match stays a secret (``use_api_key``)."""
+"""Words that count, order or name the passes before a last word ``pass``: ``two_pass`` (a mode that reads a file
+twice), ``n_pass``, ``first_pass``, ``tag_pass`` (the name of a tag), ``qc_pass``, ``high_pass``. After any other word
+``pass`` is a password (``db_pass``)."""
 
 SECRET_KEY_EXAMPLES: dict[str, tuple[str, ...]] = {
     "secret": (
@@ -120,9 +184,11 @@ SECRET_KEY_EXAMPLES: dict[str, tuple[str, ...]] = {
         "apiKeys", "openaiApiKeys", "openaiapikey", "X-Api-Key", "API Key", "x-api-key", "clientSecret",
         "clientSecrets", "api_secrets", "privateKey", "ssh_private_key", "ssh_key", "ssh_keys", "aws_access_keys",
         "sort_key", "password", "passwords", "nested.password", "dbpassword", "credentials", "aws_credentials",
-        "awscredential", "secrets", "auth", "Authorization", "bearer", "token", "tokens", "accesstoken",
+        "awscredential", "secrets", "auth", "Authorization", "bearer", "token", "accesstoken",
         "input_access_token", "github_token_input", "refresh_token_used", "per_user_token", "output_token",
-        "cached_token", "session_token_count", "api_token_limit", "inputtoken", "use_api_key", "is_secret",
+        "cached_token", "api_token_limit", "inputtoken", "use_api_key", "is_secret", "inherit_secrets",
+        "include_credentials", "passphrase", "passwd", "sshPassphrase", "encryption_keys", "pass", "db_pass",
+        "smtpPass", "keys_token_max", "count_secrets_token",
     ),
     "not_secret": (
         "max_tokens", "maxTokens", "bionodulo.llm.maxTokens", "max_token", "maxtokens", "token_count",
@@ -131,7 +197,8 @@ SECRET_KEY_EXAMPLES: dict[str, tuple[str, ...]] = {
         "join_keys", "keys", "monkey", "monkeys", "keyboard", "keyword", "keywords", "turnkey", "author",
         "authorName", "oauth", "oauth_flow", "secretary", "tokenizer", "bionodulo.execution.maxWorkers", "name",
         "value", "threads", "continuation_tokens", "input_tokens", "outputTokens", "cached_tokens",
-        "prompttokens", "inherit_secrets", "include_credentials",
+        "prompttokens", "tokens", "session_token_count", "key_count", "secret_count", "token_counts", "two_pass",
+        "tag_pass", "nPass", "passage", "bypass", "dbpass",
     ),
 }
 """Names both implementations must classify as listed."""

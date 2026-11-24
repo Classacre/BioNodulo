@@ -13,7 +13,7 @@ function control(spec: InputSpec, { value, optional = false, variant = 'node', p
   value?: unknown; optional?: boolean; variant?: ParamControlVariant; pKey?: string;
 } = {}) {
   const onCommit = vi.fn();
-  // A node body, so Enter has a next field to go to.
+  // A node body with a second field, which Enter must not go into.
   render(
     <div className="bio-node-widgets">
       <ParamControl variant={variant} pKey={pKey} spec={spec} value={value} optional={optional} onCommit={onCommit} />
@@ -33,7 +33,7 @@ const length: InputSpec = { type: 'INT', default: 15, min: 0, max: 40 };
 describe('a number field', () => {
   it('keeps text that is not a number, says why and commits nothing', () => {
     const { onCommit, field } = control(length);
-    for (const [text, message] of [['abc', 'Enter a number'], ['1e999', 'Number is too large'], ['7.5', 'Enter a whole number'],
+    for (const [text, message] of [['abc', 'Enter a number, like 1500 or 0.5'], ['1e999', 'Number is too large'], ['7.5', 'Enter a whole number'],
       ['-1', 'Must be at least 0'], ['41', 'Must be at most 40']]) {
       type(field, text);
       fireEvent.blur(field);
@@ -49,10 +49,10 @@ describe('a number field', () => {
     const { onCommit, field } = control(length);
     type(field, 'abc');
     fireEvent.blur(field);
-    expect(screen.getByText('Enter a number')).toBeInTheDocument();
+    expect(screen.getByText('Enter a number, like 1500 or 0.5')).toBeInTheDocument();
     act(() => field.focus());
     fireEvent.change(field, { target: { value: '20' } });
-    expect(screen.queryByText('Enter a number')).toBeNull();
+    expect(screen.queryByText('Enter a number, like 1500 or 0.5')).toBeNull();
     expect(field).not.toHaveAttribute('aria-invalid');
     fireEvent.blur(field);
     expect(onCommit).toHaveBeenCalledExactlyOnceWith(20);
@@ -68,14 +68,15 @@ describe('a number field', () => {
 
   it('stays in the field on Enter while its text is not a number', () => {
     const { onCommit, field } = control(length);
-    type(field, '1,5');
+    type(field, '1,000');
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(field).toHaveFocus();
-    expect(screen.getByText('Enter a number')).toBeInTheDocument();
+    expect(screen.getByText('Enter a number, like 1500 or 0.5')).toBeInTheDocument();
     fireEvent.change(field, { target: { value: '12' } });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(onCommit).toHaveBeenCalledExactlyOnceWith(12);
-    expect(screen.getByLabelText('Next field')).toHaveFocus();
+    expect(field).not.toHaveFocus();
+    expect(screen.getByLabelText('Next field')).not.toHaveFocus();
   });
 
   it('steps with the arrow keys by its step, within its bounds', () => {
@@ -101,8 +102,7 @@ describe('a number field', () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it('keeps a value committed with Enter when Escape follows in the same field', () => {
-    // The only field of a node: Enter commits and the focus stays where it is.
+  it('leaves the field on Enter; focused again, Escape puts back the value Enter committed', () => {
     function Node() {
       const [value, setValue] = useState<unknown>(3);
       return <div className="bio-node-widgets">
@@ -113,8 +113,8 @@ describe('a number field', () => {
     const field = screen.getByLabelText('Value');
     type(field, '12');
     fireEvent.keyDown(field, { key: 'Enter' });
-    expect(field).toHaveFocus();
-    fireEvent.change(field, { target: { value: '13' } });
+    expect(field).not.toHaveFocus();
+    type(field, '13');
     fireEvent.keyDown(field, { key: 'Escape' });
     expect(field).toHaveValue('12');
   });

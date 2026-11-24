@@ -1439,10 +1439,13 @@ body.is-dragging-panel {
   position: absolute;
   top: 6px; left: 10px;
   font-size: 12px; font-weight: 600; line-height: 16px;
-  color: var(--bio-group-color, #6366f1);
+  /* The frame's colour, as dark (light palettes) or light (dark ones) as 4.5:1
+     on its tint needs: frameTitleVars in utils/typeColors.ts sets both. */
+  color: var(--bio-group-title-light, var(--bio-group-color, #6366f1));
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   max-width: calc(100% - 20px);
 }
+:root.dark .bio-group-node-label { color: var(--bio-group-title-dark, var(--bio-group-color, #6366f1)); }
 
 /* Native React Flow <NodeToolbar> — the selection toolbar (SelectionToolbar.tsx). */
 .bio-node-toolbar {
@@ -1699,9 +1702,10 @@ body.is-dragging-panel {
 /* Minimap */
 /* Native React Flow <MiniMap> / <Controls> position themselves (bottom-right /
    bottom-left). Where a panel lies over the canvas (a narrow window) they move
-   clear of it; a canvas with too little width left shows no minimap. */
-.workflow-canvas-host .react-flow__minimap {
-  right: calc(15px + var(--right-panel-inset, 0px));
+   clear of it; a canvas with too little width left shows no minimap. As
+   specific as React Flow's own placement of a panel, or that wins. */
+.workflow-canvas-host .react-flow__panel.react-flow__minimap {
+  right: var(--right-panel-inset, 0px);
 }
 .workflow-canvas-host .react-flow__panel.react-flow__controls { left: var(--left-panel-inset, 0px); }
 .app-shell.canvas-crowded .react-flow__minimap { display: none; }
@@ -3100,8 +3104,24 @@ kbd {
 }
 .ai-step-propose-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 6px;
+}
+/* A proposal made for another workflow says which, in place of Apply. */
+.ai-step-propose-elsewhere {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.ai-step-propose-elsewhere > svg { flex: 0 0 auto; margin-top: 2px; }
+.ai-step-propose-go {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ai-model-badge {
   font-size: 10px;

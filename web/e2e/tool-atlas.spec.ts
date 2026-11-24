@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { catalog as objectInfo, expect, test } from './fixtures';
+import { resizeTo } from './ux/look';
 
 // Exercise the shipped catalog, not a curated demo list. Only surrounding host
 // services are stubbed; this suite does not claim external-tool execution.
@@ -89,7 +90,7 @@ test('uses the selected dark palette for the graph and its controls', async ({ p
 });
 
 test('paginates, filters, and keeps the graph usable on a narrow screen', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeTo(page, { width: 390, height: 844 });
   const atlas = page.getByRole('dialog', { name: 'Tool Atlas' });
   await atlas.locator('.atlas-library').getByRole('button', { name: 'Next', exact: true }).click();
   await expect(atlas.locator('.atlas-library .atlas-pagination')).toContainText('2 /');

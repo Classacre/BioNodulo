@@ -22,8 +22,13 @@ _SAFE_SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 # File names that conventionally hold credentials, wherever they sit, plus the
 # default settings/config names as a second layer behind the resolved-path check.
+# The key files: SSH keys (no extension), PKCS#12 bundles, PuTTY keys and
+# KeePass databases; the login files: netrc (also _netrc on Windows),
+# kubeconfig and Terraform variable files.
 _SECRET_NAME_PATTERNS = (
-    ".env*", "credentials*", "*.pem", "*.key",
+    ".env*", "*credentials*", "*.pem", "*.key",
+    "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*.p12", "*.pfx", "*.ppk", "*.kdbx",
+    "*netrc*", "kubeconfig*", "*.tfvars*",
     "bionodulo.settings.json", "bionodulo.yaml", "bionodulo.yml",
 )
 _CONFIG_FILE_NAMES = ("bionodulo.yaml", "bionodulo.yml", "bionodulo.json")
@@ -180,9 +185,10 @@ def is_sensitive_workspace_path(path: Path, settings: Any, *, root: Path | None 
     Sensitive means: any component below the workspace root starts with a dot
     (``.git``, ``.env``, legacy secret files), the path is this install's
     settings or config file (whatever the letter case, or a hard link to it),
-    or its name matches a credential convention (``.env*``, ``credentials*``,
-    ``*.pem``, ``*.key``) or a default settings/config name
-    (``bionodulo.settings.json``, ``bionodulo.yaml``/``.yml``).
+    or its name matches a credential convention (``.env*``, ``*credentials*``,
+    ``*.pem``, ``*.key``, SSH ``id_*`` keys, ``*.p12``, ``*.pfx``, ``*.ppk``,
+    ``*.kdbx``, ``netrc``, ``kubeconfig``, ``*.tfvars``) or a default
+    settings/config name (``bionodulo.settings.json``, ``bionodulo.yaml``/``.yml``).
     """
     return sensitive_path_check(settings, root=root)(path)
 
