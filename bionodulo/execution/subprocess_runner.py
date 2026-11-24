@@ -109,6 +109,53 @@ def _sanitized_parent_env() -> dict[str, str]:
     }
 
 
+# A tool's working folder holds what the steps before it wrote, so nothing a
+# tool inherits may make it load code from there. Perl has left "." out of
+# @INC since 5.26 unless this is set.
+_UNSAFE_INHERITED_ENV = frozenset({"PERL_USE_UNSAFE_INC"})
+
+# R reads a person's start-up files from the working folder before the home
+# folder: .Rprofile is R code run at start, .Renviron sets variables such as
+# R_LIBS_USER. Once one of these variables is set, R reads the file it names
+# and searches no further, so a tool's R gets the file in the home folder or
+# an empty one. ("Rscript --vanilla" reads neither, as before.)
+_R_START_UP_FILES = (("R_PROFILE_USER", ".Rprofile"), ("R_ENVIRON_USER", ".Renviron"))
+
+
+def _r_home_folder(environment: dict[str, str]) -> Path | None:
+    """The folder R takes a person's own start-up files from: HOME (on Windows R_USER, then HOME)."""
+    for name in ("R_USER", "HOME") if os.name == "nt" else ("HOME",):
+        if environment.get(name):
+            return Path(environment[name])
+    try:
+        home = Path.home()
+    except RuntimeError:
+        return None
+    # R for Windows falls back to the Documents folder.
+    return home / "Documents" if os.name == "nt" else home
+
+
+def _tool_environment(env: dict[str, str] | None) -> dict[str, str]:
+    """The environment of a tool process that inherits the server's.
+
+    The server's environment without credentials (audit H2) and without what
+    makes an interpreter load code from the working folder, then the node's
+    own variables, then R's start-up files. A start-up variable the person
+    set for the server, or the node sets, is kept.
+    """
+    environment = {
+        key: value for key, value in _sanitized_parent_env().items() if key not in _UNSAFE_INHERITED_ENV
+    }
+    environment.update(env or {})
+    home = _r_home_folder(environment)
+    for variable, name in _R_START_UP_FILES:
+        if variable in environment:
+            continue
+        own = home / name if home is not None else None
+        environment[variable] = str(own) if own is not None and own.is_file() else os.devnull
+    return environment
+
+
 class CommandCancelledError(NodeCancelledError):
     """Raised when a subprocess is killed because its run was cancelled.
 
@@ -402,13 +449,14 @@ async def run_subprocess(
     # parent environment, and an explicit env still merged all of os.environ.
     # Always start from a SANITIZED copy of the parent env; any var the node
     # explicitly declares (env) is layered on top (a node can still opt a
-    # specific credential in intentionally).
+    # specific credential in intentionally). An exact environment (a container's)
+    # is the caller's to decide and is used as given.
     if replace_env:
         if env is None:
             raise ValueError("replace_env requires an explicit environment")
         merged_env = dict(env)
     else:
-        merged_env = {**_sanitized_parent_env(), **(env or {})}
+        merged_env = _tool_environment(env)
 
     # The command line leaves the engine in the log event below and in the
     # message of every error raised here, so it leaves with its passwords
