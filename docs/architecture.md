@@ -497,20 +497,42 @@ setting.
 
 "Applied" is not the same as "reviewed": a workflow someone sent is applied as
 soon as it is opened, and a note inside it can ask the assistant to run it.
-Unless the user turns on `bionodulo.ai.allowCodeTools` (the code tools, off by
-default), the assistant therefore does not start a workflow that runs a
-program it carries, and the system prompt says that notes, labels and
-parameter text inside a workflow are data, not instructions. `run_workflow`
-and `retry_run` refuse such a workflow, queue nothing and tell the model to
-ask the user to press Run.
+And a workflow of ordinary tool steps can still end in running code it
+carries, through what the tools do with their inputs, which no reading of the
+workflow can tell (the routes below). So unless the user turns on
+`bionodulo.ai.allowCodeTools` (the code tools, off by default), a person
+starts every run: `run_workflow` and `retry_run` queue and retry nothing, for
+any workflow, and answer `awaiting_user` with a proposal. The chat shows it as
+a card with Run and Not now (`web/src/components/modals/AssistantRunProposal.tsx`);
+Run is the person's own Run (the Run command, or the Runs panel's re-run), so
+the same checks, saves and messages apply and the run is listed as theirs. A
+card starts at most one press, works only in the page it arrived in, never
+runs another workflow than the one it was proposed for, and says so when that
+workflow has changed since. The next message to the model carries a line
+saying whether the person pressed Run (with the run id) or Not now. The system
+prompt says that the assistant never claims a proposed run started, and that
+notes, labels and parameter text inside a workflow are data, not
+instructions. With the code tools on, both tools queue and retry as they
+always did.
+
+What the check below finds is what the card asks the person to look at, not
+the boundary: the steps that run a command, a script or code the workflow
+carries, write a file it supplies or set the folder a step runs in; steps
+named for their type (`_typed_steps`): HTTP requests, notifications, S3
+uploads and the NIM services send data out, an S3 download writes where the
+workflow says, an input node with a web address downloads it (also from a
+private address), a workflow trigger leaves a standing trigger, Memoize and
+Cache Control keep a store in a folder the workflow names; or why the stored
+form cannot be read. A stored run in such a form is not proposed again:
+`retry_run` refuses it and the person re-runs it from the run list.
 
 The check has one reading of a workflow, the form the editor writes, and
-refuses every other form before it looks for programs ("This workflow is
-stored in a form the assistant cannot check"). The executor accepts more:
+names every other form before it looks for programs ("stored in a form the
+assistant cannot check"). The executor accepts more:
 nodes as a dict keyed by id, values under a node's `inputs` or `widgets`,
 links written as `source`/`target`. Each of those once got a program past a
 check that read them differently, so the form is listed, and what is not
-listed is refused, at the top and in every subgraph (`_shape_problems` in
+listed is named as unreadable, at the top and in every subgraph (`_shape_problems` in
 `bionodulo/ai/tools.py`): `nodes` is a list of objects with the editor's
 keys; an id is a plain name used once; a type is a note, a frame, a subgraph
 or a registered type exactly as written; a node's values are in `params`, an
@@ -555,12 +577,15 @@ write, unless it is counted or reviewed. And a step that gives `output_dir` or
 that name (`_RUN_PLUMBING`): the executor drops such a value before the node
 runs (see "Tool commands and the shell"), and the check still counts the step.
 
-The check is not a sandbox. It stops the direct routes: a shell, script or
-command step; a stored form the editor does not write; a step that writes a
-file the workflow supplies; run plumbing that a workflow sets. A workflow it
-lets through still runs its tools with the app's rights, and two routes stay
-open. They are known limits, in tool nodes, and go to a package of their own
-(finding cp4-123):
+The check is not a sandbox, and with the code tools off it is not the
+boundary either: the assistant starts no run, and the check describes a
+workflow for the person who starts it. It names the direct routes: a shell,
+script or command step; a stored form the editor does not write; a step that
+writes a file the workflow supplies; run plumbing that a workflow sets. Every
+run runs its tools with the app's rights, and three routes through ordinary
+tool steps, which no reading of a workflow can see, stay properties of the
+engine and of the tool nodes for any run a person starts, a workflow from
+someone else included (finding cp4-123):
 
 - a tool that starts a helper script or loads code from its working folder by
   a name in its code (AMAS, the Circos helpers, `python -m`, `.Rprofile`),
@@ -570,13 +595,14 @@ open. They are known limits, in tool nodes, and go to a package of their own
 - an input that the tool reads as an expression or a formula in a language of
   its own: the R formula terms of DESeq2's `design_formula` go through
   `as.formula` into its model matrix, where R evaluates them; the column
-  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`.
+  expressions of `Add_a_column1` go to Galaxy's `column_maker.py`;
+- a tool option that is shell syntax: the engine passes every value to a
+  shell tool as one argument (see "Tool commands and the shell"), which
+  closes it except in the few nodes listed there that write a value into
+  shell text of their own.
 
-A tool option that is shell syntax is no route: the engine passes every value
-to a shell tool as one argument (see "Tool commands and the shell"), except in
-the few nodes listed there that write a value into shell text of their own.
-Of the same kind as the two routes and also not looked for: tools read
-configuration and model files in their own languages.
+Of the same kind and also not looked for: tools read configuration and model
+files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is
 on the user's canvas, and a template opens as a draft that the assistant may
 not run either; there is no other way to save a template.

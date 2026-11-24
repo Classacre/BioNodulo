@@ -1,7 +1,11 @@
 // Pure (JSX-free, i18n-free) helpers for the AI assistant drawer:
 //   - filterSkills: slash-command autocomplete matching for /skill commands
 //   - clampDrawerWidth: keeps the resizable drawer inside sane bounds
+//   - runProposalOf, runProposalNotes, workflowRunSignature: the run the
+//     assistant proposes (with the code tools off it starts none itself)
 // Kept separate from AIWorkflowModal so they are unit-testable in isolation.
+
+import type { Workflow } from '../types';
 
 export interface SkillSummary {
   name: string;
@@ -50,4 +54,118 @@ export function clampDrawerWidth(widthPx: number, viewportWidthPx: number, roomP
   if (!Number.isFinite(widthPx)) return AI_DRAWER_DEFAULT_WIDTH;
   const max = Math.max(AI_DRAWER_MIN_WIDTH, Math.floor(Math.min(viewportWidthPx * AI_DRAWER_MAX_VW_RATIO, roomPx)));
   return Math.min(Math.max(Math.round(widthPx), AI_DRAWER_MIN_WIDTH), max);
+}
+
+/** A step the check names for the person to look at before the run: its node (a path inside subgraphs), type and what it does. */
+export interface RunProposalStep {
+  id: string;
+  type: string;
+  kind: string;
+}
+
+/**
+ * A run the assistant proposed instead of starting it (the engine's
+ * run_workflow or retry_run answered status "awaiting_user"): the open
+ * workflow's run, or a re-run of a stored run.
+ */
+export interface RunProposal {
+  action: 'run' | 'rerun';
+  workflowId: string | null;
+  workflowName: string;
+  /** The stored run a re-run starts again. */
+  runId?: string;
+  steps: number;
+  lookAt: RunProposalStep[];
+  lookAtMore: number;
+  /** Why the check could not read how the workflow is stored. */
+  unreadable: string[];
+  unreadableMore: number;
+  /** Nodes the assistant asked to run up to; the person's Run runs the whole workflow. */
+  targetNodes: string[];
+}
+
+/** What the person did with a proposal. */
+export type RunProposalOutcome = { choice: 'run'; runIds: string[] } | { choice: 'notNow' };
+
+const RUN_PROPOSAL_TOOLS = new Set(['run_workflow', 'retry_run']);
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function texts(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/** The proposal a chat step carries: a tool result of run_workflow or retry_run that started nothing. */
+export function runProposalOf(step: { type?: string; name?: string; result?: Record<string, unknown> }): RunProposal | null {
+  if (step.type !== 'tool_result' || !step.name || !RUN_PROPOSAL_TOOLS.has(step.name)) return null;
+  const answer = record(step.result?.result);
+  if (answer?.status !== 'awaiting_user') return null;
+  // A saved step whose payload was too large to keep has the status only.
+  const proposal = record(answer.proposal) ?? {};
+  const runId = typeof proposal.run_id === 'string' && proposal.run_id ? proposal.run_id : undefined;
+  return {
+    action: step.name === 'retry_run' || runId ? 'rerun' : 'run',
+    workflowId: typeof proposal.workflow_id === 'string' && proposal.workflow_id ? proposal.workflow_id : null,
+    workflowName: typeof proposal.workflow_name === 'string' ? proposal.workflow_name : '',
+    ...(runId ? { runId } : {}),
+    steps: count(proposal.steps),
+    lookAt: (Array.isArray(proposal.look_at) ? proposal.look_at : []).flatMap(item => {
+      const entry = record(item);
+      return entry && typeof entry.id === 'string' && entry.id
+        ? [{ id: entry.id, type: typeof entry.type === 'string' ? entry.type : '', kind: typeof entry.kind === 'string' ? entry.kind : '' }]
+        : [];
+    }),
+    lookAtMore: count(proposal.look_at_more),
+    unreadable: texts(proposal.unreadable),
+    unreadableMore: count(proposal.unreadable_more),
+    targetNodes: texts(proposal.target_nodes),
+  };
+}
+
+/**
+ * The line the next message to the model carries about a proposal the person
+ * decided on, added to the assistant's turn that made it, so the model follows
+ * the run it started instead of proposing it again. Written for the model, in
+ * English whatever the editor's language.
+ */
+export function runProposalNote(proposal: RunProposal, outcome: RunProposalOutcome): string {
+  const what = proposal.action === 'rerun'
+    ? `Proposed re-run of run ${proposal.runId ?? ''} ("${proposal.workflowName}")`
+    : `Proposed run of "${proposal.workflowName}"`;
+  if (outcome.choice === 'notNow') return `[${what}: the user chose Not now; nothing was started.]`;
+  const runs = outcome.runIds.length === 1 ? `run ${outcome.runIds[0]}` : `runs ${outcome.runIds.join(', ')}`;
+  return `[${what}: the user pressed Run; ${runs} started.]`;
+}
+
+/** The lines for the decided proposals among a turn's steps, in their order. */
+export function runProposalNotes(steps: ReadonlyArray<{
+  type?: string; name?: string; result?: Record<string, unknown>; runProposalOutcome?: RunProposalOutcome;
+}>): string[] {
+  return steps.flatMap(step => {
+    const proposal = step.runProposalOutcome ? runProposalOf(step) : null;
+    return proposal && step.runProposalOutcome ? [runProposalNote(proposal, step.runProposalOutcome)] : [];
+  });
+}
+
+/**
+ * What a run of `workflow` executes, as one comparable text: each node's id,
+ * type, values and the switches that change what runs (mute, bypass, output
+ * checks), the links and the run parameters. Where a node sits and how it is
+ * drawn are left out, so moving or opening a node is no change to the run.
+ */
+export function workflowRunSignature(workflow: Pick<Workflow, 'nodes' | 'edges' | 'parameters'>): string {
+  return JSON.stringify([
+    workflow.nodes.map(node => [
+      node.id, node.type, node.params ?? {}, Boolean(node.ui?.muted), Boolean(node.ui?.bypassed),
+      node.ui?.validation ?? null,
+    ]),
+    workflow.edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]),
+    workflow.parameters ?? [],
+  ]);
 }
