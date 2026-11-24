@@ -7,14 +7,12 @@
 // so everything placed in it stays a direct child of the shell element.
 
 import '../../styles/ux/shell.css';
-import { lazy, type ComponentProps, type DragEventHandler, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, type ComponentProps, type DragEventHandler, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import BannerStack from './BannerStack';
-import BottomConsole from './BottomConsole';
 import ErrorBoundary, { LazySurface } from './ErrorBoundary';
 import LeftRail from './LeftRail';
-import RunsDrawer from './RunsDrawer';
 import TopBar, { type TopBarProps } from './TopBar';
 import WorkflowTabs from './WorkflowTabs';
 import DynamicIsland from './status-island/DynamicIsland';
@@ -36,6 +34,10 @@ import { focusModeAtom } from '../../state/layoutAtoms';
 import { selectedNodeIdAtom } from '../../state/uiAtoms';
 
 const AIWorkflowModal = lazy(() => import('../modals/AIWorkflowModal'));
+// The Runs panel and the console are mounted only while open, so their code
+// loads the first time someone opens them.
+const RunsDrawer = lazy(() => import('./RunsDrawer'));
+const BottomConsole = lazy(() => import('./BottomConsole'));
 
 export interface EditorShellProps {
   topBar: TopBarProps;
@@ -169,7 +171,11 @@ export function RightDock({
       )}
       {dock && dock.id !== 'ai' && (
         <div {...frame(dock.id, dock.collapsed)}>
-          {dock.id === 'runs' && <RunsDrawer open onClose={() => closeRightDock('runs')} {...runs} />}
+          {dock.id === 'runs' && (
+            <LazySurface name={t('runsDrawer.title')} onClose={() => closeRightDock('runs')}>
+              <RunsDrawer open onClose={() => closeRightDock('runs')} {...runs} />
+            </LazySurface>
+          )}
           {dock.id === 'comments' && (
             <CommentsPanel
               workflowId={comments.activeWorkflowId}
@@ -236,7 +242,9 @@ export default function EditorShell({
 
       {layout.consoleOpen && (
         <ErrorBoundary name="console" variant="inline">
-          <BottomConsole {...consoleProps} onClose={hideConsole} />
+          <Suspense fallback={null}>
+            <BottomConsole {...consoleProps} onClose={hideConsole} />
+          </Suspense>
         </ErrorBoundary>
       )}
 

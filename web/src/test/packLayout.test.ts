@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrangeNodes } from '../components/canvas/model/layout';
+import { arrangeNodes } from '../components/canvas/model/arrange';
 import type { WorkflowEdge, WorkflowNode } from '../types';
 import { packLayout } from '../utils/packLayout';
 

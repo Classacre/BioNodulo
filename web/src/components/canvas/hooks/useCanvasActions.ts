@@ -15,14 +15,13 @@ import { nodeLogsTargetAtom } from '../../../features/runFeedback/runResults';
 import { toast } from '../../../state/notifications';
 import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
 import type { Box } from '../../../utils/cameraPolicy';
-import { captureCanvasThumbnail } from '../../../utils/canvasThumbnail';
+import { GROUP_DEFAULT_COLOR } from '../../../utils/nodeColor';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
 import { startTitleEdit } from '../InlineTitle';
 import { applyDeletion, deletionPlan, settleFrames } from '../model/groups';
-import { arrangeNodes, groupAround } from '../model/layout';
-import { GROUP_DEFAULT_COLOR } from '../model/rfElements';
+import { groupAround } from '../model/layout';
 import { useSelectionEdits, type DeleteRequest } from './useSelectionEdits';
 import { handUpGraph, type SubgraphView } from './useSubgraphView';
 
@@ -80,21 +79,26 @@ export function useCanvasActions({
 
   // Lays out with the sizes React Flow measured, into the block that is
   // largest in the frame a fit leaves of the canvas, then frames the result.
-  // The nodes it moved end in the frame they lie in, as after any move.
+  // The nodes it moved end in the frame they lie in, as after any move. The
+  // layout code loads on the first arrange; the graph is read once it is there.
   const autoLayout = useCallback(() => {
-    const sizeOf = (n: WorkflowNode) => {
-      const rfn = rf.getNode(n.id);
-      return {
-        width: rfn?.measured?.width ?? n.ui?.width ?? NODE_WIDTH,
-        height: rfn?.measured?.height ?? n.ui?.height ?? 80,
+    void import('../model/arrange').then(({ arrangeNodes }) => {
+      const sizeOf = (n: WorkflowNode) => {
+        const rfn = rf.getNode(n.id);
+        return {
+          width: rfn?.measured?.width ?? n.ui?.width ?? NODE_WIDTH,
+          height: rfn?.measured?.height ?? n.ui?.height ?? 80,
+        };
       };
-    };
-    const before = refs.nodes.current;
-    const arranged = arrangeNodes(before, refs.edges.current, sizeOf, frameAspect());
-    const moved = new Set(arranged.filter((n, i) => n !== before[i]).map(n => n.id));
-    emitNodes(moved.size ? settleFrames(arranged, moved, sizeOf) : arranged);
-    onPushHistory();
-    requestAnimationFrame(() => fitView());
+      const before = refs.nodes.current;
+      const arranged = arrangeNodes(before, refs.edges.current, sizeOf, frameAspect());
+      const moved = new Set(arranged.filter((n, i) => n !== before[i]).map(n => n.id));
+      emitNodes(moved.size ? settleFrames(arranged, moved, sizeOf) : arranged);
+      onPushHistory();
+      requestAnimationFrame(() => fitView());
+    }, () => {
+      toast.error(tRef.current('errorBoundary.loadFailedTitle'), { message: tRef.current('errorBoundary.loadFailedHint') });
+    });
   }, [rf, refs, frameAspect, emitNodes, onPushHistory, fitView]);
 
   // A new group asks for its name at once.
@@ -280,7 +284,9 @@ export function useCanvasActions({
       exportThumbnail: () => {
         const host = hostRef.current;
         if (!host) return;
-        void captureCanvasThumbnail(host, { pixelRatio: 2 }).then(url => {
+        void import('../../../utils/canvasThumbnail').then(({ captureCanvasThumbnail }) => (
+          captureCanvasThumbnail(host, { pixelRatio: 2 })
+        )).then(url => {
           const a = document.createElement('a');
           a.href = url;
           a.download = 'workflow.png';

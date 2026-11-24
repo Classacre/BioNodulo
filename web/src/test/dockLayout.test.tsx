@@ -869,7 +869,8 @@ describe('the right dock', () => {
     expect(container.querySelector('.right-dock')).toBeNull();
 
     act(() => openRightDock('runs'));
-    expect(screen.getByRole('complementary', { name: 'Runs' })).toBeInTheDocument();
+    // The Runs panel's code loads the first time it opens.
+    expect(await screen.findByRole('complementary', { name: 'Runs' })).toBeInTheDocument();
     expect(container.querySelector('.right-dock')).toHaveAttribute('data-dock', 'runs');
 
     act(() => openRightDock('ai'));
@@ -911,7 +912,7 @@ describe('the right dock', () => {
     expect([...container.querySelectorAll('.right-dock:not(.is-collapsed)')].map(dock => dock.getAttribute('data-dock'))).toEqual(['runs']);
 
     // Escape from the Runs panel closes Runs, not the assistant.
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Filter runs' }), { key: 'Escape' });
+    fireEvent.keyDown(await screen.findByRole('textbox', { name: 'Filter runs' }), { key: 'Escape' });
     expect(store.get(rightDockAtom)).toBeNull();
     expect(screen.getByLabelText('AI stand-in')).toBe(drawer);
 
@@ -947,10 +948,10 @@ describe('the right dock', () => {
     expect(screen.getByRole('textbox', { name: 'AI draft' })).toHaveValue('half a question');
   });
 
-  it('closes on Escape from inside it and gives the focus back to the button that opened it', () => {
+  it('closes on Escape from inside it and gives the focus back to the button that opened it', async () => {
     render(<><header className="topbar"><button type="button" className="runs-button">Runs</button></header><Dock /></>);
     act(() => openRightDock('runs'));
-    const filter = screen.getByRole('textbox', { name: 'Filter runs' });
+    const filter = await screen.findByRole('textbox', { name: 'Filter runs' });
     filter.focus();
 
     fireEvent.keyDown(filter, { key: 'Escape' });
