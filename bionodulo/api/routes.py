@@ -2382,7 +2382,7 @@ async def api_host_status(refresh: bool = False) -> dict[str, Any]:
     Checks for python3, pixi, node/npm, and Rscript.
     Pixi can be auto-installed; everything else must be
     present on the host PATH. The result is cached for a minute;
-    ``refresh=true`` recomputes it (the banner rechecks after an install).
+    ``refresh=true`` recomputes it (the Issues panel rechecks after an install).
     """
     return await asyncio.to_thread(host_diagnostics, refresh=refresh)
 

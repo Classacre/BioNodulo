@@ -64,7 +64,7 @@ for (const scenario of scenarios) {
       await expect.poll(() => submissions).toBe(1);
     } else {
       if (scenario.resolveFails) {
-        await expect(page.getByText('Could not check workflow dependencies. Try again before running.', { exact: true }).first()).toBeVisible();
+        await expect(page.locator('.island-peek-title')).toContainText('Could not check workflow dependencies. Try again before running.');
       }
       // A moment for a run that should not start to show itself.
       await page.waitForTimeout(300);

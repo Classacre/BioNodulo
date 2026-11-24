@@ -288,9 +288,10 @@ test('a cloud run that fails before its first node ends with one failure toast t
   await expect(page.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
   await expect(page.locator('button.run-split-main')).toHaveText('Run');
   await page.locator('.island-notification-actions').getByRole('button', { name: 'Show log', exact: true }).click();
-  // The console opens under the canvas; the message stays in the canvas, above it, and the run's log has the reason.
+  // The console opens under the canvas with the run's log; the message has done its part and closes,
+  // rather than lie over the canvas the console just made shorter.
   await expect(page.locator('.bottom-console')).toBeVisible();
-  await expect(page.locator('.main-canvas .island')).toContainText('Worker refused the release attestation');
+  await expect(page.locator('.island-peek-title')).toHaveCount(0);
   await expect(page.locator('.bottom-console .island')).toHaveCount(0);
   // The console opens on that run's lines: nothing has to be expanded first.
   await expect(page.locator('.bottom-console')).toContainText('Worker refused the release attestation');

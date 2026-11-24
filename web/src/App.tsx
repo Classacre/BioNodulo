@@ -1726,7 +1726,7 @@ export default function App() {
           .map(node => node.node_id));
         // The last step of the run is where its result is.
         const last = [...(run?.execution_plan ?? [])].reverse().find(nodeId => done.has(nodeId) && onCanvas.has(nodeId));
-        if (last) canvasRef.current?.focusNode(last);
+        if (last) void locateNode({ nodeId: last });
         else setRunsDrawerOpen(true);
       },
       showConsole: (runId, nodeId) => (runId ? showRunLog(runId, nodeId) : showConsole()),
