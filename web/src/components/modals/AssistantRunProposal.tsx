@@ -12,6 +12,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import { getCommandContext } from '../../commands/context';
 import { executeCommand } from '../../commands/registry';
 import { setRunsDrawerOpen } from '../../features/layout/layoutActions';
 import { pendingRunRecord, runsStartedBy } from '../../features/runs/runSubmission';
@@ -129,6 +130,8 @@ export function RunProposalCard({
     onDecide(key, { choice: 'notNow' });
   };
 
+  const catalog = getCommandContext()?.services.nodeCatalog();
+  const typeName = (type: string) => catalog?.[type]?.display_name || type;
   const nodeOf = (id: string) => (nodesOnScreen ? workflow.nodes.find(node => node.id === id) : undefined);
   const nodeTitle = (id: string) => {
     const node = nodeOf(id);
@@ -136,8 +139,10 @@ export function RunProposalCard({
   };
   const stepLabel = (step: RunProposalStep) => {
     const [top, ...inner] = step.id.split('/');
-    if (inner.length === 0) return nodeTitle(top) || step.type || step.id;
-    return t('aiWorkflow.runProposal.inSubgraph', { step: step.type || inner[inner.length - 1], group: nodeTitle(top) || top });
+    if (inner.length === 0) return nodeTitle(top) || (step.type ? typeName(step.type) : step.id);
+    return t('aiWorkflow.runProposal.inSubgraph', {
+      step: step.type ? typeName(step.type) : inner[inner.length - 1], group: nodeTitle(top) || top,
+    });
   };
   const kindText = (kind: string) => t(`aiWorkflow.runProposal.kind.${KNOWN_KINDS.has(kind) ? kind : 'other'}`);
   const nothingFound = proposal.lookAt.length === 0 && proposal.unreadable.length === 0;

@@ -3171,7 +3171,7 @@ kbd {
 button.ai-run-proposal-step { cursor: pointer; }
 button.ai-run-proposal-step:hover { background: var(--surface-2); border-color: var(--border); }
 .ai-run-proposal-step-name { font-weight: 600; }
-.ai-run-proposal-step-kind { color: var(--muted); }
+.ai-run-proposal-step-kind { color: var(--text-2); }
 .ai-run-proposal-note {
   display: flex;
   align-items: flex-start;

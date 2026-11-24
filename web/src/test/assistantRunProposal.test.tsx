@@ -6,7 +6,7 @@ import { streamAIChat, type AIChatStep } from '../api/aiChat';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudInviteSessionAtom } from '../collab/cloudInvite';
-import type { RunRecord, Workflow } from '../types';
+import type { ObjectInfo, RunRecord, Workflow } from '../types';
 import {
   runProposalNote,
   runProposalNotes,
@@ -111,7 +111,10 @@ describe('a run the assistant proposed', () => {
 
   it('is drawn from the tool step as a card that names the workflow, its steps and what to look at', async () => {
     const focusNode = vi.fn();
-    const commands = installTestCommands({ canvas: { focusNode } as unknown as WorkflowCanvasRef });
+    const commands = installTestCommands({
+      canvas: { focusNode } as unknown as WorkflowCanvasRef,
+      services: { nodeCatalog: () => ({ string_operations: { display_name: 'String Operations' } }) as unknown as ObjectInfo },
+    });
     onTestFinished(commands.dispose);
     replyWith(proposalStep({ look_at: [{ id: 'cmd_1', type: 'generic_command', kind: 'code' }, { id: 'up', type: 'string_operations', kind: 'sends_data' }], look_at_more: 2 }));
     await openChat();
@@ -127,7 +130,8 @@ describe('a run the assistant proposed', () => {
     });
     fireEvent.click(entry);
     expect(focusNode).toHaveBeenCalledWith('cmd_1');
-    within(proposal).getByRole('button', { name: 'Show string_operations on the canvas: sends data to a web address' });
+    // A node without a title of its own is named as the catalogue names its type.
+    within(proposal).getByRole('button', { name: 'Show String Operations on the canvas: sends data to a web address' });
     expect(within(proposal).getByRole('button', { name: 'Run' })).toHaveClass('btn-primary');
     within(proposal).getByRole('button', { name: 'Not now' });
     // The tool row itself is the card: no generic "Run workflow result" line.

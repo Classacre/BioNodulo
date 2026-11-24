@@ -225,10 +225,11 @@ def test_the_system_prompt_never_lets_the_assistant_claim_a_proposed_run() -> No
     assert "only the user starts the run" in prompt
 
 
-@pytest.mark.asyncio
-async def test_the_tool_descriptions_say_what_happens_with_the_code_tools_off() -> None:
+def test_the_tool_descriptions_say_what_happens_with_the_code_tools_off() -> None:
     for name in ("run_workflow", "retry_run"):
-        description = tools_module.get_tool(name).description
+        tool = tools_module.get_tool(name)
+        assert tool is not None
+        description = tool.description
         assert "With the code tools off (the default)" in description and "awaiting_user" in description
         assert "never say it started" in description
 
