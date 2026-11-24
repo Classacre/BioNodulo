@@ -19,12 +19,18 @@ import { claimAssistantRun } from '../../features/runs/runSubmission';
 import { IDLE_ASSISTANT_REPLY, MIN_CANVAS_WIDTH, assistantReplyAtom } from '../../features/layout/dockLayout';
 import { RAIL_WIDTH } from '../../features/layout/shellLayout';
 import { workflowDocuments } from '../../features/workflow/documents';
+import type { RunRecord } from '../../types';
 import {
   AI_DRAWER_DEFAULT_WIDTH,
   clampDrawerWidth,
   filterSkills,
+  runProposalNotes,
+  runProposalOf,
+  type RunProposal,
+  type RunProposalOutcome,
   type SkillSummary,
 } from '../../utils/aiAssistant';
+import { markRunProposalLive, RunProposalCard, runProposalState, type RunProposalState } from './AssistantRunProposal';
 
 /** An open workflow tab, as the assistant names it. */
 interface WorkflowTabRef {
@@ -44,16 +50,23 @@ interface AIWorkflowModalProps {
   onShowWorkflow?: (id: string) => void;
   onClose: () => void;
   onApplyWorkflow: (wf: Workflow) => void;
+  /** The Runs panel's re-run: a re-run the assistant proposed is started through it. */
+  onRetryRun?: (run: RunRecord) => void | Promise<void>;
 }
 
 interface ChatStep extends Omit<AIChatStep, 'workflow'> {
   workflow?: Workflow;
   /**
    * The workflow on screen when the message was sent, the one a proposal is
-   * made for and may be applied to. Saved with the step; steps saved before
-   * it was recorded belong to whichever workflow they are shown on.
+   * made for and may be applied to (or, for a proposed run, run). Saved with
+   * the step; steps saved before it was recorded belong to whichever workflow
+   * they are shown on.
    */
   proposedFor?: WorkflowTabRef;
+  /** A run the assistant proposed: the key its card is known by in the page it arrived in. */
+  runProposalKey?: string;
+  /** What the person did with that proposal; the next message to the model says so. */
+  runProposalOutcome?: RunProposalOutcome;
 }
 
 interface ChatTurn {
@@ -258,6 +271,19 @@ function appendChatStep(steps: ChatStep[], step: ChatStep): ChatStep[] {
   return [...steps, step];
 }
 
+/**
+ * What the model is sent of an earlier turn: its text, then one line for each
+ * run it proposed that the person started or put off, so the model follows
+ * that run instead of proposing it again.
+ */
+function historyContent(turn: ChatTurn): string {
+  const text = turn.content || turn.steps?.filter(step => step.type === 'reply').map(step => step.content).join('\n') || '';
+  const notes = runProposalNotes(turn.steps ?? []).join('\n');
+  if (!notes) return text.slice(0, MAX_MESSAGE_CHARS);
+  return [text.slice(0, Math.max(0, MAX_MESSAGE_CHARS - notes.length - 2)), notes]
+    .filter(Boolean).join('\n\n').slice(0, MAX_MESSAGE_CHARS);
+}
+
 function toolResultState(step: ChatStep): 'completed' | 'error' | 'cancelled' {
   const inner = step.result?.result;
   if (step.result?.status === 'cancelled' ||
@@ -351,7 +377,8 @@ export default function AIWorkflowModal(props: AIWorkflowModalProps) {
 }
 
 function AIWorkflowSession({
-  workflow, workflowTabs, onShowWorkflow, onClose, onApplyWorkflow, storageKey, mcpRuntime, presentationHidden = false, drawerRef, maxDrawerWidth,
+  workflow, workflowTabs, onShowWorkflow, onClose, onApplyWorkflow, onRetryRun, storageKey, mcpRuntime, presentationHidden = false,
+  drawerRef, maxDrawerWidth,
 }: AIWorkflowModalProps & {
   storageKey: string | null;
   mcpRuntime: ReturnType<typeof getMcpRuntime>;
@@ -707,11 +734,7 @@ function AIWorkflowSession({
       }));
     };
 
-    const history = historyTurns.map(turn => ({
-      role: turn.role,
-      content: (turn.content || turn.steps?.filter(step => step.type === 'reply').map(step => step.content).join('\n') || '')
-        .slice(0, MAX_MESSAGE_CHARS),
-    }));
+    const history = historyTurns.map(turn => ({ role: turn.role, content: historyContent(turn) }));
     try {
       if (mcpRuntime) {
         updateTurn(turn => ({
@@ -736,12 +759,18 @@ function AIWorkflowSession({
       }, event => {
         if (event.type === 'error') terminalError = true;
         claimAssistantRun(event, workflow.name);
+        const proposedRun = runProposalOf(event);
+        const runProposalKey = proposedRun ? makeId() : undefined;
+        // A proposed run is made for the workflow this message was sent with, as it was sent.
+        if (runProposalKey) markRunProposalLive(runProposalKey, workflow);
+        const madeForThisWorkflow = Boolean(event.workflow) || proposedRun?.action === 'run';
         const step: ChatStep = {
           ...event,
           workflow: event.workflow
             ? sanitizeWorkflow(event.workflow, workflow, t('common.untitled'))
             : undefined,
-          ...(event.workflow && workflow.id ? { proposedFor: { id: workflow.id, name: workflow.name || t('common.untitled') } } : {}),
+          ...(madeForThisWorkflow && workflow.id ? { proposedFor: { id: workflow.id, name: workflow.name || t('common.untitled') } } : {}),
+          ...(runProposalKey ? { runProposalKey } : {}),
         };
         updateTurn(turn => ({
           ...turn,
@@ -861,6 +890,41 @@ function AIWorkflowSession({
     },
     [onApplyWorkflow, activeSessionId, sending, t, workflow.id]
   );
+
+  // Kept with the step, so the card stays decided after a reload and the
+  // next message tells the model what the person did.
+  const decideRunProposal = useCallback((key: string, outcome: RunProposalOutcome) => {
+    const holds = (turn: ChatTurn) => Boolean(turn.steps?.some(step => step.runProposalKey === key));
+    setSessions(prev => prev.map(session => !session.turns.some(holds) ? session : {
+      ...session,
+      turns: session.turns.map(turn => !holds(turn) ? turn : {
+        ...turn,
+        steps: turn.steps?.map(step => (step.runProposalKey === key ? { ...step, runProposalOutcome: outcome } : step)),
+      }),
+    }));
+  }, []);
+
+  /** The card of a run the assistant proposed, for the workflow on screen now. */
+  const renderRunProposal = (step: ChatStep, proposal: RunProposal, key: number) => {
+    const elsewhere = proposal.action === 'run' ? proposalElsewhere(step, workflow.id, workflowTabs) : null;
+    const nodesOnScreen = proposal.action === 'run'
+      ? !elsewhere
+      : Boolean(proposal.workflowId && workflow.id && workflowDocuments.currentId(proposal.workflowId) === workflow.id);
+    return (
+      <RunProposalCard
+        key={key}
+        proposal={proposal}
+        proposalKey={step.runProposalKey}
+        outcome={step.runProposalOutcome}
+        workflow={workflow}
+        elsewhere={elsewhere}
+        nodesOnScreen={nodesOnScreen}
+        onShowWorkflow={onShowWorkflow}
+        onRetryRun={onRetryRun}
+        onDecide={decideRunProposal}
+      />
+    );
+  };
 
   // --- Slash-command skill autocomplete -----------------------------------
 
@@ -1109,8 +1173,10 @@ function AIWorkflowSession({
                         </button>}
                       </div>
                     )}
-                    {turn.steps.map((step, si) => (
-                      <StepRenderer
+                    {turn.steps.map((step, si) => {
+                      const proposedRun = runProposalOf(step);
+                      if (proposedRun) return renderRunProposal(step, proposedRun, si);
+                      return <StepRenderer
                         key={si}
                         step={step}
                         onApply={handleApply}
@@ -1128,11 +1194,15 @@ function AIWorkflowSession({
                         toolOutcome={step.type === 'tool_call'
                           ? (() => {
                               const result = turn.steps?.find(later => later.type === 'tool_result' && later.id && later.id === step.id);
-                              return result ? toolResultState(result) : undefined;
+                              if (!result) return undefined;
+                              // A run the assistant only proposed has not run: the row says where the person's decision stands.
+                              return runProposalOf(result)
+                                ? { proposal: runProposalState(result.runProposalKey, result.runProposalOutcome) }
+                                : toolResultState(result);
                             })()
                           : undefined}
-                      />
-                    ))}
+                      />;
+                    })}
                     {!turn.streaming && !turn.isError && turn.model && <div className="ai-model-badge">{turn.model}</div>}
                   </div>
                 ) : (
@@ -1329,10 +1399,18 @@ function AIWorkflowSession({
   );
 }
 
+/** What the row of a run tool says about a run the assistant proposed, by where the person's decision stands. */
+const PROPOSAL_ROW_TEXT: Record<RunProposalState, string> = {
+  waiting: 'aiWorkflow.steps.proposed',
+  started: 'aiWorkflow.steps.proposedStarted',
+  notNow: 'aiWorkflow.steps.proposedNotNow',
+  past: 'aiWorkflow.steps.proposedPast',
+};
+
 function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome, elsewhere = null, onShowWorkflow }: {
   step: ChatStep;
   onApply: (step: ChatStep) => void;
-  toolOutcome?: string;
+  toolOutcome?: ReturnType<typeof toolResultState> | { proposal: RunProposalState };
   applyDisabled?: boolean;
   statusOutcome?: 'received' | 'error' | 'ended';
   /** A proposal made for another workflow than the one on screen: that one, and whether a tab holds it. */
@@ -1380,7 +1458,7 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
           <button className="ai-step-header ai-step-expand" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
             <Icon name="settings" size={12} />
             <span className="ai-step-name" title={step.name}>{displayToolName(step.name, t('aiWorkflow.steps.tool'))}</span>
-            <span className="ai-step-state">{t(toolOutcome === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolOutcome === 'error' ? 'aiWorkflow.steps.failed' : toolOutcome ? 'aiWorkflow.steps.completed' : 'aiWorkflow.steps.running')}</span>
+            <span className="ai-step-state">{t(typeof toolOutcome === 'object' ? PROPOSAL_ROW_TEXT[toolOutcome.proposal] : toolOutcome === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolOutcome === 'error' ? 'aiWorkflow.steps.failed' : toolOutcome ? 'aiWorkflow.steps.completed' : 'aiWorkflow.steps.running')}</span>
           </button>
           {expanded && <pre className="ai-step-pre">{JSON.stringify(step.arguments, null, 2)}</pre>}
         </div>

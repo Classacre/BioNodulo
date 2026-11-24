@@ -193,10 +193,31 @@ export function claimAssistantRun(step: Pick<AIChatStep, 'type' | 'status' | 'na
   if (typeof runId === 'string' && runId) void claimEngineRun(runId, step.name === 'run_workflow' ? workflowName : '');
 }
 
+const registrationWatchers = new Set<(runId: string) => void>();
+
 /** The one place a run this person just started enters the run list. */
 export function registerRun(run: RunRecord): void {
   claimRun(run.run_id, run.workflow_name);
   addRun(run);
+  for (const watch of registrationWatchers) watch(run.run_id);
+}
+
+/**
+ * The ids of the runs this person started while `press` was pending: what a
+ * control that hands its press to the person's own Run (or a re-run of the
+ * Runs panel) learns about what that press started. None when the press
+ * started nothing (a check failed, the parameters were cancelled, a dry run).
+ */
+export async function runsStartedBy(press: () => Promise<unknown>): Promise<string[]> {
+  const started: string[] = [];
+  const watch = (runId: string) => { started.push(runId); };
+  registrationWatchers.add(watch);
+  try {
+    await press();
+  } finally {
+    registrationWatchers.delete(watch);
+  }
+  return started;
 }
 
 /** False, with a message that can show the node it names, when the workflow cannot run. */
