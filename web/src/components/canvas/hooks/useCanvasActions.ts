@@ -4,6 +4,7 @@
 // adds. Each edit is one history step. The selection edits themselves are in
 // useSelectionEdits.
 import { useCallback, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { flushSync } from 'react-dom';
 import { useReactFlow, type Edge as RFEdge, type FitViewOptions, type Node as RFNode } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -93,8 +94,14 @@ export function useCanvasActions({
       const before = refs.nodes.current;
       const arranged = arrangeNodes(before, refs.edges.current, sizeOf, frameAspect());
       const moved = new Set(arranged.filter((n, i) => n !== before[i]).map(n => n.id));
-      emitNodes(moved.size ? settleFrames(arranged, moved, sizeOf) : arranged);
-      onPushHistory();
+      // This runs after an import, not inside the click or key that asked for it,
+      // so React would commit the new positions whenever its scheduler gets to
+      // them, possibly after the fit below has framed the old ones. Commit them
+      // now, as inside the event.
+      flushSync(() => {
+        emitNodes(moved.size ? settleFrames(arranged, moved, sizeOf) : arranged);
+        onPushHistory();
+      });
       requestAnimationFrame(() => fitView());
     }, () => {
       toast.error(tRef.current('errorBoundary.loadFailedTitle'), { message: tRef.current('errorBoundary.loadFailedHint') });
