@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { authUserAtom, cloudConfigAtom } from '../state/appAtoms';
 import UserPanel from '../components/panels/UserPanel';
+import '../i18n';
 import type { UseClerkAuthResult } from '../hooks/cloud/useClerkAuth';
 
 vi.mock('../hooks/cloud/useDesktopAuth', () => ({

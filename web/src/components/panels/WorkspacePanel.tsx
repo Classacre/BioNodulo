@@ -10,7 +10,7 @@ import { apiGet, apiGetText, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
 import { useSetting } from '../../settings/store';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
-import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { call, listCloudFiles, type CloudFile } from '../../api/website';
 import { startCloudDownload, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud } from '../../api/cloudFiles';
 import { getMcpRuntime } from '../../mcp/runtime';

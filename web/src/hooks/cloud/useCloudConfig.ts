@@ -11,8 +11,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useAtom, useSetAtom } from 'jotai';
 import { takeCloudConfigRequest } from '../../boot';
-import { getUserColor } from '../../collab';
-import { setAuthUser } from '../../collab/authStorage';
+import { getUserColor } from '../../auth/userColor';
+import { setAuthUser } from '../../auth/authStorage';
 import { configureWebsiteApi, getCurrentUser } from '../../api/website';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
 import { setSettingsEditorMode } from '../../settings/store';

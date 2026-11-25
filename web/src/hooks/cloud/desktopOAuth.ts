@@ -7,8 +7,8 @@
 // without re-opening the browser. This is the correct native-app pattern, and it
 // replaces the earlier short-lived-JWT hand-off.
 import { apiPost } from '../../api/client';
-import { getUserColor } from '../../collab';
-import { setToken, setAuthUser, clearToken } from '../../collab/authStorage';
+import { getUserColor } from '../../auth/userColor';
+import { setToken, setAuthUser, clearToken } from '../../auth/authStorage';
 import { getDefaultStore } from 'jotai';
 import { authUserAtom } from '../../state/appAtoms';
 

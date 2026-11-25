@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Provider, createStore } from 'jotai';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { selectedNodeIdAtom } from '../state/uiAtoms';
-import { cloudInviteSessionAtom, type CloudInviteSession } from '../collab/cloudInvite';
+import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Comment } from '../collab/types';
 

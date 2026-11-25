@@ -44,8 +44,8 @@ const authMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@clerk/clerk-js', () => ({ Clerk: clerkMocks.Clerk }));
-vi.mock('../collab', () => ({ getUserColor: () => '#123456' }));
-vi.mock('../collab/authStorage', () => authMocks);
+vi.mock('../auth/userColor', () => ({ getUserColor: () => '#123456' }));
+vi.mock('../auth/authStorage', () => authMocks);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 describe('useClerkAuth token refresh', () => {

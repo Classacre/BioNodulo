@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiGet, apiPost } from '../api/client';
-import { clearToken, fetchToken, generateGuestName, getAuthUser, initAuth, isAuthTokenError, setAuthSession } from '../collab/auth';
+import { clearToken, getAuthUser, setAuthSession } from '../auth/authStorage';
+import { fetchToken, generateGuestName, initAuth, isAuthTokenError } from '../auth/guestAuth';
 
 const apiMocks = vi.hoisted(() => {
   class MockApiError extends Error {
@@ -31,7 +32,7 @@ function jwtWithExp(expSeconds: number): string {
   return `header.${payload}.signature`;
 }
 
-describe('collab/auth', () => {
+describe('guest sign-in', () => {
   beforeEach(() => {
     clearToken();
     vi.mocked(apiGet).mockReset();

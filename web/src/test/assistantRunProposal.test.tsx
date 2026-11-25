@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { streamAIChat, type AIChatStep } from '../api/aiChat';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
-import { cloudInviteSessionAtom } from '../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import type { ObjectInfo, RunRecord, Workflow } from '../types';
 import {
   runProposalNote,

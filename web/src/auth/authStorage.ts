@@ -1,5 +1,11 @@
-import type { AuthUser } from './types';
-import { getUserColor } from './utils';
+import { getUserColor } from './userColor';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  color: string;
+  kind?: 'guest' | 'account';
+}
 
 const TOKEN_KEY = 'bionodulo_auth_token';
 const USER_KEY = 'bionodulo_auth_user';

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import { createWorkflowDoc, docToWorkflow, workflowToDoc } from '../collab/yjsDoc';
 import type { Workflow } from '../types';
 
@@ -25,7 +26,7 @@ describe('collaboration workflow document serialization', () => {
       ],
     };
 
-    const doc = workflowToDoc(workflow);
+    const doc = workflowToDoc(workflow, createWorkflowDoc(Y.Doc));
     const roundTripped = docToWorkflow(doc);
 
     expect(roundTripped.parameters).toEqual(workflow.parameters);
@@ -54,7 +55,7 @@ describe('collaboration workflow document serialization', () => {
       parameters: [],
     };
 
-    const roundTripped = docToWorkflow(workflowToDoc(workflow));
+    const roundTripped = docToWorkflow(workflowToDoc(workflow, createWorkflowDoc(Y.Doc)));
 
     expect(roundTripped.edges).toHaveLength(1);
     expect(roundTripped.edges[0].id).toBe('blast_001:blast_xml->view_001:file');
@@ -65,7 +66,7 @@ describe('collaboration workflow document serialization', () => {
     const { setLanguage } = await import('../i18n');
     await setLanguage('es');
 
-    const emptyDoc = createWorkflowDoc('wf-localized');
+    const emptyDoc = createWorkflowDoc(Y.Doc);
     expect(docToWorkflow(emptyDoc).name).toBe('Sin título');
 
     const unnamedWorkflow: Workflow = {
@@ -81,6 +82,6 @@ describe('collaboration workflow document serialization', () => {
       parameters: [],
     };
 
-    expect(docToWorkflow(workflowToDoc(unnamedWorkflow)).name).toBe('Sin título');
+    expect(docToWorkflow(workflowToDoc(unnamedWorkflow, createWorkflowDoc(Y.Doc))).name).toBe('Sin título');
   });
 });

@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultStore } from 'jotai';
 import { apiPost } from '../api/client';
 import { authUserAtom } from '../state/appAtoms';
-import { getToken } from '../collab/authStorage';
+import { getToken } from '../auth/authStorage';
 import { applyTokens, signOutOAuth, type OAuthConfig } from '../hooks/cloud/desktopOAuth';
 
 vi.mock('../api/client', () => ({ apiPost: vi.fn() }));
-vi.mock('../collab', () => ({ getUserColor: () => '#123456' }));
+vi.mock('../auth/userColor', () => ({ getUserColor: () => '#123456' }));
 
 const oauth: OAuthConfig = {
   clientId: 'test-client',

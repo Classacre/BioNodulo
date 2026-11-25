@@ -3,7 +3,7 @@ import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { call, getCloudOutputPreview } from '../../api/website';
 import { cloudConfigAtom } from '../../state/appAtoms';
-import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
 import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { CLOUD_PREVIEW_MAX_BYTES, cloudHtmlPreviewFallback, cloudPreviewKind, sandboxedCloudHtml } from '../../utils/cloudPreview';

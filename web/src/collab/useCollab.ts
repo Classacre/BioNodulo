@@ -1,38 +1,51 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { getDefaultStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import * as Y from 'yjs';
-import { WebsocketProvider } from 'y-websocket';
-import { Awareness } from 'y-protocols/awareness';
-import { createWorkflowDoc, workflowToDoc, docToWorkflow } from './yjsDoc';
-import { useAwareness } from './useAwareness';
-import { getToken } from './auth';
-import { getCollabClientToken } from '../api/website';
-import { useAtomValue } from 'jotai';
-import { cloudInviteSessionAtom } from './cloudInvite';
+import type * as Y from 'yjs';
+import type { WebsocketProvider } from 'y-websocket';
+import { createWorkflowDoc } from './yjsDoc';
+import { attachAwareness, setLocalUser } from './awarenessStore';
+import { getToken } from '../auth/authStorage';
+import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
+import { getCollabClientToken, WebsiteApiError } from '../api/website';
+import { getCollabRemoteBase } from '../api/remoteBase';
 import { logError } from '../state/logging';
 import { appWebSocketUrl } from '../utils/appBase';
-import { getCollabRemoteBase } from './remoteBase';
-import type { CollabUser, AwarenessState } from './types';
+import { renewGuestRoom, roomExpiryMs } from './cloudInvite';
+import { CLOUD_COLLAB_HOST, COLLAB_TRANSPORT } from './config';
+import type { CollabUser } from './types';
 
+/** The app's own collaboration socket closes with these when it refuses a participant. */
 const AUTH_CLOSE_CODES = new Set([4401, 4403]);
 
-// Cloud editor collaboration: a Yjs WebSocket served by the Cloudflare
-// Durable-Objects Worker (y-websocket protocol). Enabled at build time via
-// VITE_COLLAB_PROVIDER=durable-objects; unset → local /ws/collab unchanged.
-const CLOUD_COLLAB = (import.meta.env.VITE_COLLAB_PROVIDER || '').trim() === 'durable-objects';
-const CLOUD_COLLAB_HOST = (import.meta.env.VITE_COLLAB_HOST || '').trim();
+/** A room token is renewed this long before it expires. */
+export const TOKEN_RENEW_BEFORE_MS = 5 * 60_000;
+/** A token minted less than this ago is not why a connection failed. */
+const TOKEN_FRESH_MS = 60_000;
+/** How soon a renewal that could not reach the website is tried again. */
+const RENEW_RETRY_MS = 30_000;
+/** Refused renewals in a row, with the room unreachable, before the session is called over. */
+export const MAX_REFUSED_RENEWALS = 3;
 
-interface UseCollabReturn {
-  doc: Y.Doc | null;
+export interface CollabRoomState {
+  /** The room's document and the workflow it belongs to, or null while no room is open. */
+  room: { doc: Y.Doc; workflowId: string } | null;
   localSessionId: string;
   connected: boolean;
   connecting: boolean;
+  /** The room's content has arrived at least once for this document. */
+  synced: boolean;
   offline: boolean;
-  activeUsers: AwarenessState[];
-  setCursor: (cursor: AwarenessState['cursor']) => void;
-  setSelection: (selection: AwarenessState['selection']) => void;
   error: string | null;
   reconnectAttempt: number;
+}
+
+interface RoomAccess {
+  wsUrl: string;
+  room: string;
+  params: Record<string, string>;
+  /** When the token stops opening connections (ms), where the transport says. */
+  expiresAt: number | null;
 }
 
 function wsServerUrl(): string {
@@ -52,35 +65,115 @@ function newSessionId(): string {
   return `session-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function useCollab(workflowId: string | null, currentUser: CollabUser): UseCollabReturn {
+/** The share-link guest session that gives access to this workflow's room, if there is one. */
+function guestSessionFor(workflowId: string): CloudInviteSession | null {
+  const session = getDefaultStore().get(cloudInviteSessionAtom);
+  return session && !session.member && session.workflowId === workflowId && session.room ? session : null;
+}
+
+/** The website refused: this identity may not have the token. Anything else is the network or the server. */
+function isRefusal(err: unknown): boolean {
+  return err instanceof WebsiteApiError && (err.status === 401 || err.status === 403 || err.status === 404);
+}
+
+type Renewal = { token: string; expiresAt: number | null };
+
+/**
+ * A fresh room token for the cloud transport. A guest renews with the session
+ * its invitation gave and keeps the credential the answer carries for the
+ * renewal after this one; a team member asks the website for a new token.
+ */
+async function renewRoomToken(workflowId: string): Promise<Renewal> {
+  const guest = guestSessionFor(workflowId);
+  if (guest) {
+    if (!guest.runToken) throw new WebsiteApiError('This invitation cannot be renewed', 401);
+    const renewed = await renewGuestRoom(guest);
+    const expiresAt = roomExpiryMs(renewed.expiresAt);
+    const store = getDefaultStore();
+    // Only while that session is still the one in use: the person may have left meanwhile.
+    if (store.get(cloudInviteSessionAtom) === guest) {
+      store.set(cloudInviteSessionAtom, {
+        ...guest,
+        room: renewed.room,
+        roomToken: renewed.token,
+        roomHost: renewed.host,
+        roomExpiresAt: expiresAt,
+        runToken: renewed.runToken ?? guest.runToken,
+      });
+    }
+    return { token: renewed.token, expiresAt };
+  }
+  const minted = await getCollabClientToken(workflowId);
+  return { token: minted.token, expiresAt: roomExpiryMs(minted.expiresAt) };
+}
+
+async function cloudRoomAccess(workflowId: string, sessionId: string): Promise<RoomAccess> {
+  const guest = guestSessionFor(workflowId);
+  if (guest?.roomToken && guest.room && guest.roomExpiresAt && guest.roomExpiresAt > Date.now() + 30_000) {
+    return {
+      wsUrl: `wss://${guest.roomHost || CLOUD_COLLAB_HOST}/editor`,
+      room: guest.room,
+      params: { token: guest.roomToken, session_id: sessionId },
+      expiresAt: guest.roomExpiresAt,
+    };
+  }
+  if (guest) {
+    const renewed = await renewRoomToken(workflowId);
+    const current = guestSessionFor(workflowId) ?? guest;
+    return {
+      wsUrl: `wss://${current.roomHost || CLOUD_COLLAB_HOST}/editor`,
+      room: current.room!,
+      params: { token: renewed.token, session_id: sessionId },
+      expiresAt: renewed.expiresAt,
+    };
+  }
+  const minted = await getCollabClientToken(workflowId);
+  return {
+    wsUrl: `wss://${minted.host || CLOUD_COLLAB_HOST}/editor`,
+    room: minted.room,
+    params: { token: minted.token, session_id: sessionId },
+    expiresAt: roomExpiryMs(minted.expiresAt),
+  };
+}
+
+/**
+ * Opens the room of `workflowId` (null: no room) for `user`.
+ *
+ * Yjs, its socket provider and the awareness protocol are imported when the
+ * first room opens. The document, its awareness and the provider are created
+ * together once the connection target is known, and live until the workflow
+ * or the person changes; reconnects reuse them.
+ */
+export function useCollab(workflowId: string | null, user: CollabUser): CollabRoomState {
   const { t } = useTranslation();
   const tRef = useRef(t);
-  const [doc, setDoc] = useState<Y.Doc | null>(null);
-  const [awareness, setAwareness] = useState<Awareness | null>(null);
+  const [room, setRoom] = useState<CollabRoomState['room']>(null);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [synced, setSynced] = useState(false);
   const [offline, setOffline] = useState(() => !navigator.onLine);
   const [error, setError] = useState<string | null>(null);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const localSessionIdRef = useRef<string>(newSessionId());
-  // A share-link guest session (see collab/cloudInvite.ts) carries a
-  // pre-minted room token; when present for THIS workflow it replaces the
-  // team mint entirely (guests are not team members).
-  const inviteSession = useAtomValue(cloudInviteSessionAtom);
-  const guestRoom = inviteSession && inviteSession.workflowId === workflowId ? inviteSession : null;
-  const providerRef = useRef<WebsocketProvider | null>(null);
 
-  const awarenessUser = useMemo(() => ({
-    ...currentUser,
+  const awarenessUser = useMemo<CollabUser>(() => ({
+    id: user.id,
+    name: user.name,
+    color: user.color,
+    role: user.role,
     sessionId: localSessionIdRef.current,
     workflowId: workflowId || undefined,
-  }), [currentUser.id, currentUser.name, currentUser.color, currentUser.role, workflowId]);
-
-  const awarenessResult = useAwareness(doc, awarenessUser, awareness, connected);
+  }), [user.id, user.name, user.color, user.role, workflowId]);
+  const awarenessUserRef = useRef(awarenessUser);
+  awarenessUserRef.current = awarenessUser;
 
   useEffect(() => {
     tRef.current = t;
   }, [t]);
+
+  useEffect(() => {
+    setLocalUser(awarenessUser);
+  }, [awarenessUser]);
 
   useEffect(() => {
     const handleOnline = () => setOffline(false);
@@ -94,169 +187,186 @@ export function useCollab(workflowId: string | null, currentUser: CollabUser): U
     };
   }, []);
 
+  const hasIdentity = COLLAB_TRANSPORT === 'cloud' || Boolean(workflowId && getToken());
+
   useEffect(() => {
-    if (!workflowId) {
-      providerRef.current?.disconnect();
-      (providerRef.current as (WebsocketProvider & { destroy?: () => void }) | null)?.destroy?.();
-      providerRef.current = null;
-      setDoc(null);
-      setAwareness(null);
-      setConnected(false);
-      setConnecting(false);
-      setError(null);
-      setReconnectAttempt(0);
-      return;
-    }
-
-    // In the cloud editor the WS auth is a per-room token fetched from the
-    // website; locally it's the stored auth token. Bail early only in local mode
-    // (cloud fetches its token below).
-    if (!CLOUD_COLLAB && !getToken()) {
-      setDoc(null);
-      setAwareness(null);
-      setConnected(false);
-      setConnecting(false);
-      setError(null);
-      setReconnectAttempt(0);
-      return;
-    }
-
-    // Show "connecting" immediately; the doc/awareness/provider are all created
-    // TOGETHER once we have a connection target (after the async token fetch in
-    // cloud mode). Creating them up-front and then awaiting created a window
-    // where the effect cleanup ran and destroyed a half-built awareness that the
-    // pending provider then bound to — breaking sync. Now nothing exists until
-    // start() builds it, so cleanup during the await window is a clean no-op.
+    setRoom(null);
     setConnected(false);
-    setConnecting(true);
+    setSynced(false);
     setError(null);
     setReconnectAttempt(0);
+    // Locally the socket is opened with the stored sign-in token; without one
+    // there is nothing to connect with. The cloud transport fetches its own.
+    if (!workflowId || !hasIdentity) {
+      setConnecting(false);
+      return;
+    }
+    setConnecting(true);
 
+    const sessionId = localSessionIdRef.current;
     let cancelled = false;
-    let ydoc: Y.Doc | null = null;
-    let aw: Awareness | null = null;
     let provider: WebsocketProvider | null = null;
-    let heartbeat: number | undefined;
+    let detachAwareness: (() => void) | null = null;
+    let destroyAwareness: (() => void) | null = null;
+    let renewTimer: ReturnType<typeof setTimeout> | undefined;
+    let renewing = false;
+    let renewedAt = 0;
+    let expiresAt: number | null = null;
+    let refusedRenewals = 0;
+
+    const endSession = (message: string) => {
+      if (!provider) return;
+      provider.shouldConnect = false;
+      provider.disconnect();
+      setConnected(false);
+      setConnecting(false);
+      setError(message);
+    };
+
+    const scheduleRenewal = (delay?: number) => {
+      if (renewTimer !== undefined) clearTimeout(renewTimer);
+      renewTimer = undefined;
+      if (cancelled || expiresAt === null) return;
+      renewTimer = setTimeout(() => { void renew(); }, delay ?? Math.max(1000, expiresAt - TOKEN_RENEW_BEFORE_MS - Date.now()));
+    };
+
+    // Every connection attempt reads provider.params, so a renewed token is
+    // used by the next one; an open connection is not touched.
+    const renew = async (): Promise<void> => {
+      if (cancelled || renewing || !provider) return;
+      renewing = true;
+      try {
+        const renewed = await renewRoomToken(workflowId);
+        if (cancelled || !provider) return;
+        provider.params = { ...provider.params, token: renewed.token };
+        expiresAt = renewed.expiresAt;
+        renewedAt = Date.now();
+        refusedRenewals = 0;
+        scheduleRenewal();
+      } catch (err) {
+        if (cancelled || !provider) return;
+        logError('collab.token.renew', err);
+        if (!isRefusal(err)) {
+          scheduleRenewal(RENEW_RETRY_MS);
+          return;
+        }
+        refusedRenewals += 1;
+        // A refusal ends the session only once the room cannot be reached with
+        // the token in hand either; until then that token is still good.
+        if (refusedRenewals >= MAX_REFUSED_RENEWALS && !provider.wsconnected) {
+          endSession(tRef.current(guestSessionFor(workflowId) ? 'collab.connectionSessionEnded' : 'collab.connectionUnauthorized'));
+        }
+      } finally {
+        renewing = false;
+      }
+    };
 
     const start = async () => {
-      let wsUrl: string;
-      let room: string;
-      let params: Record<string, string>;
-      if (CLOUD_COLLAB) {
-        if (guestRoom?.roomToken && guestRoom.room && guestRoom.roomExpiresAt && guestRoom.roomExpiresAt > Date.now() + 30_000) {
-          wsUrl = `wss://${guestRoom.roomHost || CLOUD_COLLAB_HOST}/editor`;
-          room = guestRoom.room;
-          params = { token: guestRoom.roomToken, session_id: localSessionIdRef.current };
-        } else {
-          const ct = await getCollabClientToken(workflowId).catch(err => {
-            logError('collab.token', err);
-            return null;
-          });
+      let access: RoomAccess;
+      if (COLLAB_TRANSPORT === 'cloud') {
+        try {
+          access = await cloudRoomAccess(workflowId, sessionId);
+        } catch (err) {
+          logError('collab.token', err);
           if (cancelled) return;
-          if (!ct) {
-            setConnecting(false);
-            setError(tRef.current('collab.connectionUnauthorized'));
-            return;
-          }
-          wsUrl = `wss://${ct.host || CLOUD_COLLAB_HOST}/editor`;
-          room = ct.room;
-          params = { token: ct.token, session_id: localSessionIdRef.current };
+          setConnecting(false);
+          setError(tRef.current(guestSessionFor(workflowId) ? 'collab.connectionSessionEnded' : 'collab.connectionUnauthorized'));
+          return;
         }
       } else {
         const token = getToken();
-        if (cancelled || !token) { setConnecting(false); return; }
-        wsUrl = wsServerUrl();
-        room = workflowId;
-        params = { client: 'y-websocket', token, session_id: localSessionIdRef.current };
+        if (!token) { setConnecting(false); return; }
+        access = {
+          wsUrl: wsServerUrl(),
+          room: workflowId,
+          params: { client: 'y-websocket', token, session_id: sessionId },
+          expiresAt: null,
+        };
       }
+      const [{ Doc }, { WebsocketProvider: Provider }, { Awareness }] = await Promise.all([
+        import('yjs'), import('y-websocket'), import('y-protocols/awareness'),
+      ]);
       if (cancelled) return;
 
-      ydoc = createWorkflowDoc(workflowId);
-      aw = new Awareness(ydoc);
-      const localAw = aw;
-      setDoc(ydoc);
-      setAwareness(aw);
+      const ydoc = createWorkflowDoc(Doc);
+      const awareness = new Awareness(ydoc);
+      detachAwareness = attachAwareness(awareness, awarenessUserRef.current);
+      destroyAwareness = () => awareness.destroy();
 
-      const p = new WebsocketProvider(wsUrl, room, ydoc, {
-        awareness: aw,
+      const p = new Provider(access.wsUrl, access.room, ydoc, {
+        awareness,
         disableBc: true,
         maxBackoffTime: 30000,
         resyncInterval: 10000,
-        params,
+        params: access.params,
       });
       provider = p;
-      providerRef.current = p;
+      expiresAt = access.expiresAt;
+      renewedAt = Date.now();
+      setRoom({ doc: ydoc, workflowId });
+      scheduleRenewal();
 
       p.on('status', ({ status }: { status: 'connected' | 'disconnected' | 'connecting' }) => {
-        if (providerRef.current !== p) return;
+        if (provider !== p) return;
         setConnected(status === 'connected');
         setConnecting(status === 'connecting');
         setReconnectAttempt(p.wsUnsuccessfulReconnects);
         if (status === 'connected') {
+          refusedRenewals = 0;
           setError(null);
           setReconnectAttempt(0);
         }
       });
+      p.on('sync', (isSynced: boolean) => {
+        if (provider === p && isSynced) setSynced(true);
+      });
       p.on('connection-close', (event: CloseEvent | null) => {
-        if (providerRef.current !== p) return;
+        if (provider !== p) return;
         setConnected(false);
         setConnecting(p.shouldConnect);
         setReconnectAttempt(p.wsUnsuccessfulReconnects);
-        if (event && AUTH_CLOSE_CODES.has(event.code)) {
-          p.shouldConnect = false;
-          p.disconnect();
-          setConnecting(false);
-          setError(event.reason || (event.code === 4403 ? tRef.current('collab.connectionForbidden') : tRef.current('collab.connectionUnauthorized')));
+        if (COLLAB_TRANSPORT === 'local' && event && AUTH_CLOSE_CODES.has(event.code)) {
+          endSession(event.reason || tRef.current(event.code === 4403 ? 'collab.connectionForbidden' : 'collab.connectionUnauthorized'));
         }
       });
       p.on('connection-error', () => {
-        if (providerRef.current !== p) return;
+        if (provider !== p) return;
         setError(tRef.current('collab.connectionError'));
         setReconnectAttempt(p.wsUnsuccessfulReconnects);
+        // The cloud room refuses an expired token before the socket opens, which
+        // the browser reports only as a failed connection: get a new token
+        // unless the one in hand was minted a moment ago.
+        if (COLLAB_TRANSPORT !== 'cloud') return;
+        const nearExpiry = expiresAt !== null && expiresAt - Date.now() < TOKEN_RENEW_BEFORE_MS;
+        if (nearExpiry || Date.now() - renewedAt > TOKEN_FRESH_MS) void renew();
       });
-
-      heartbeat = window.setInterval(() => {
-        if (providerRef.current !== p) return;
-        const state = localAw.getLocalState() as AwarenessState | null;
-        if (state) {
-          localAw.setLocalState({ ...state, timestamp: Date.now() });
-        }
-      }, 15000);
     };
 
     void start();
 
     return () => {
       cancelled = true;
-      if (heartbeat !== undefined) window.clearInterval(heartbeat);
-      if (provider) {
-        provider.shouldConnect = false;
-        provider.disconnect();
-        (provider as WebsocketProvider & { destroy?: () => void }).destroy?.();
-        if (providerRef.current === provider) providerRef.current = null;
+      if (renewTimer !== undefined) clearTimeout(renewTimer);
+      const closing = provider;
+      provider = null;
+      if (closing) {
+        closing.shouldConnect = false;
+        closing.disconnect();
+        closing.destroy();
       }
-      if (aw) aw.destroy();
-      const localDoc = ydoc;
-      const localAwareness = aw;
-      setDoc(current => (localDoc && current === localDoc ? null : current));
-      setAwareness(current => (localAwareness && current === localAwareness ? null : current));
-      setConnected(false);
-      setConnecting(false);
+      detachAwareness?.();
+      destroyAwareness?.();
     };
-  }, [workflowId, currentUser.id, guestRoom?.roomToken, guestRoom?.room]);
+  }, [workflowId, user.id, hasIdentity]);
 
   return {
-    doc,
+    room: room && room.workflowId === workflowId ? room : null,
     localSessionId: localSessionIdRef.current,
     connected,
     connecting,
+    synced,
     offline,
-    activeUsers: awarenessResult.others,
-    setCursor: awarenessResult.setCursor,
-    setSelection: awarenessResult.setSelection,
     error,
     reconnectAttempt,
   };
 }
-
-export { useAwareness, docToWorkflow, workflowToDoc };

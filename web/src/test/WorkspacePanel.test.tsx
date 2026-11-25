@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultStore } from 'jotai';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
-import { cloudInviteSessionAtom } from '../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../auth/inviteSession';
 
 const runtimeMock = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => runtimeMock.current }));

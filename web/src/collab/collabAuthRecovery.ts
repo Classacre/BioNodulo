@@ -1,19 +1,15 @@
 import { ApiError } from '../api/client';
-import type { CollabLinkTarget } from './shareLinks';
+import type { CollabAuthAction } from '../state/collabSession';
 
-export type CollabAuthAction = { type: 'create' } | { type: 'join'; target: CollabLinkTarget };
-
-export function isAuthRejection(err: unknown): boolean {
-  return err instanceof ApiError && (err.status === 401 || err.status === 403);
-}
-
-// A refused join (403) is the host's answer for this identity: removed from the
-// room, or an invite that no longer works. Signing in again would only mint a
-// new identity and sidestep the removal, so a join asks again only when the
-// token itself is rejected (401).
-function asksForNewIdentity(err: unknown, action: CollabAuthAction): boolean {
-  if (action.type === 'join') return err instanceof ApiError && err.status === 401;
-  return isAuthRejection(err);
+/**
+ * The host rejected the sign-in token itself (401): the person signs in again
+ * and the action is retried. A refusal for this identity (403: not the owner,
+ * removed from the room, an invite that no longer works) is the host's answer.
+ * A new identity would only sidestep it, so the token is kept and the reason
+ * is shown instead.
+ */
+export function asksForNewIdentity(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
 }
 
 export function recoverAndReprompt(
@@ -25,7 +21,7 @@ export function recoverAndReprompt(
     action: CollabAuthAction;
   },
 ): boolean {
-  if (!asksForNewIdentity(err, deps.action)) return false;
+  if (!asksForNewIdentity(err)) return false;
   deps.clearToken();
   deps.setAuthUser(null);
   deps.requestCollabAuth(deps.action);

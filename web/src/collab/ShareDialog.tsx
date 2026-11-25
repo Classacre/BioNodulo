@@ -1,18 +1,17 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { apiGet, apiPost, apiDelete } from '../api/client';
 import { toast } from '../components/ui';
 import Dialog from '../components/ui/Dialog';
 import { logError } from '../state/logging';
+import { collabSessionAtom, requestCollab, useCollabShare } from '../state/collabSession';
+import { COLLAB_TRANSPORT } from './config';
 
 interface ShareDialogProps {
   workflowId: string | null;
   isOpen: boolean;
   onClose: () => void;
-  collabEnabled?: boolean;
-  inviteToken?: string | null;
-  shareLink?: string;
-  onCreateRoom?: () => Promise<void>;
 }
 
 interface ShareEntry {
@@ -36,17 +35,17 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   workflowId,
   isOpen,
   onClose,
-  collabEnabled = false,
-  inviteToken = null,
-  shareLink = '',
-  onCreateRoom,
 }) => {
   const { t } = useTranslation();
+  const { enabled: collabEnabled, shareLink, linkCreated } = useCollabShare(workflowId ?? '');
+  const creatingLink = useAtomValue(collabSessionAtom).status === 'joining';
+  // Sharing with a named user is kept by the app's own backend; the cloud
+  // room is shared with the team, and with anyone else through its link.
+  const userShares = COLLAB_TRANSPORT === 'local';
   const [userId, setUserId] = useState('');
   const [role, setRole] = useState<'editor' | 'viewer'>('editor');
   const [shares, setShares] = useState<ShareEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [creatingLink, setCreatingLink] = useState(false);
 
   const refreshShares = useCallback(async (id: string) => {
     try {
@@ -59,10 +58,10 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isOpen || !workflowId) return;
+    if (!isOpen || !workflowId || !userShares) return;
     setLoading(true);
     refreshShares(workflowId).finally(() => setLoading(false));
-  }, [isOpen, workflowId, refreshShares]);
+  }, [isOpen, workflowId, refreshShares, userShares]);
 
   const handleShare = useCallback(async () => {
     if (!workflowId || !userId.trim()) return;
@@ -90,15 +89,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
     : '');
   const localShareLink = isLocalShareLink(roomLink);
 
-  const handleCreateLink = useCallback(async () => {
-    if (!onCreateRoom) return;
-    setCreatingLink(true);
-    try {
-      await onCreateRoom();
-    } finally {
-      setCreatingLink(false);
-    }
-  }, [onCreateRoom]);
+  const handleCreateLink = useCallback(() => requestCollab({ type: 'create' }), []);
 
   const handleCopyLink = useCallback(async () => {
     if (!roomLink) return;
@@ -136,7 +127,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+        {userShares && <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
           <input
             type="text"
             placeholder={t('collab.userIdOrEmailPlaceholder')}
@@ -172,17 +163,17 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
           <button className="btn btn-primary btn-sm" onClick={handleShare} disabled={!collabEnabled || !userId.trim()}>
             {t('collab.invite')}
           </button>
-        </div>
+        </div>}
 
         <div style={{ marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>
               {t('collab.roomLink')}
             </div>
-            {inviteToken ? (
+            {linkCreated ? (
               <button className="btn btn-sm" type="button" onClick={handleCopyLink}>{t('common.copy')}</button>
             ) : (
-              <button className="btn btn-primary btn-sm" type="button" onClick={handleCreateLink} disabled={!onCreateRoom || creatingLink}>
+              <button className="btn btn-primary btn-sm" type="button" onClick={handleCreateLink} disabled={creatingLink}>
                 {creatingLink ? t('collab.creatingLink') : t('collab.createLink')}
               </button>
             )}
@@ -196,7 +187,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
             color: 'var(--muted)',
             wordBreak: 'break-all',
           }}>
-            {inviteToken ? roomLink : t('collab.createShareLinkHint')}
+            {linkCreated ? roomLink : t('collab.createShareLinkHint')}
           </div>
           <div style={{ marginTop: 5, fontSize: 11, color: 'var(--muted)' }}>
             {localShareLink
@@ -205,10 +196,10 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
           </div>
         </div>
 
-        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: 'var(--muted)' }}>
+        {userShares && <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: 'var(--muted)' }}>
           {t('collab.sharedWith')}
-        </div>
-        {loading ? (
+        </div>}
+        {!userShares ? null : loading ? (
           <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 0' }}>{t('common.loading')}</div>
         ) : shares.length === 0 ? (
           <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 0' }}>{t('collab.noSharesYet')}</div>

@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { accountUrlFrom } from '../../utils/accountUrl';
 import Icon from '../ui/Icon';
 import { authUserAtom, cloudAccountAtom, cloudConfigAtom, showAuthDialogAtom } from '../../state/appAtoms';
-import { showInviteDialogAtom } from '../../state/uiAtoms';
+import { openModal } from '../../features/modals/modalRegistry';
 import { getCurrentUser, type CloudUser } from '../../api/website';
 import type { UseClerkAuthResult } from '../../hooks/cloud/useClerkAuth';
 import { useDesktopAuth } from '../../hooks/cloud/useDesktopAuth';
 import { signOutOAuth } from '../../hooks/cloud/desktopOAuth';
-import { isGuestUser } from '../../collab/authStorage';
+import { isGuestUser } from '../../auth/authStorage';
 
 interface UserPanelProps {
   onClose: () => void;
@@ -30,7 +30,6 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
   const { t } = useTranslation();
   const cloudConfig = useAtomValue(cloudConfigAtom);
   const authUser = useAtomValue(authUserAtom);
-  const openInvite = useSetAtom(showInviteDialogAtom);
   // App owns the auth lifecycle. Mounting another hook here created a second
   // Clerk client and closing the panel removed the app's token refresher.
   const { clerkEnabled, clerkSignedIn, openSignIn, signOut } = clerkAuth;
@@ -210,7 +209,7 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
               <Icon name="users" size={13} /> {t('account.manageTeam')} <Icon name="link" size={11} />
             </a>
           )}
-          <button className="btn btn-sm account-action" onClick={() => openInvite(true)}>
+          <button className="btn btn-sm account-action" onClick={() => openModal('invite')}>
             <Icon name="users" size={13} /> {t('account.invite')}
           </button>
         </section>

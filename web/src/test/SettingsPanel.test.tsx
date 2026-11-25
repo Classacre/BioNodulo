@@ -19,6 +19,8 @@ describe('SettingsPanel shell i18n', () => {
   });
 
   afterEach(async () => {
+    const { collabSessionAtom, IDLE_COLLAB_SESSION } = await import('../state/collabSession');
+    (await import('jotai')).getDefaultStore().set(collabSessionAtom, IDLE_COLLAB_SESSION);
     const { setLanguage } = await import('../i18n');
     const { dismissAllNotifications } = await import('../state/notifications');
     await setLanguage('en');
@@ -92,14 +94,12 @@ describe('SettingsPanel shell i18n', () => {
     const { setLanguage } = await import('../i18n');
 
     await setLanguage('es');
+    // A session is on.
+    const { collabSessionAtom, IDLE_COLLAB_SESSION } = await import('../state/collabSession');
+    const { getDefaultStore } = await import('jotai');
+    getDefaultStore().set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active' });
 
-    render(
-      <SettingsPanel
-        collabEnabled
-        collabShareLink="http://localhost:5173/?room=demo"
-        onClose={() => undefined}
-      />,
-    );
+    render(<SettingsPanel workflowId="demo" onClose={() => undefined} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Colaboración' }));
 
@@ -250,7 +250,7 @@ describe('SettingsPanel shell i18n', () => {
   it('offers no Feature flags section and no settings rows that nothing reads', async () => {
     const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
 
-    render(<SettingsPanel collabEnabled onClose={() => undefined} />);
+    render(<SettingsPanel onClose={() => undefined} />);
 
     expect(screen.queryByRole('button', { name: 'Feature Flags' })).not.toBeInTheDocument();
 

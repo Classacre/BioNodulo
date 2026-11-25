@@ -1,5 +1,5 @@
 // web/src/test/collabAuthRecovery.test.ts
-import { collabErrorMessage, isAuthRejection, recoverAndReprompt } from '../collab/collabAuthRecovery';
+import { asksForNewIdentity, collabErrorMessage, recoverAndReprompt } from '../collab/collabAuthRecovery';
 import { ApiError } from '../api/client';
 
 function recorder() {
@@ -16,11 +16,20 @@ function recorder() {
 
 const joinTarget = { workflowId: 'wf-room', inviteToken: 'invite' };
 
-it('detects 401/403 as auth rejections', () => {
-  expect(isAuthRejection(new ApiError('x', 401, 'Unauthorized', null))).toBe(true);
-  expect(isAuthRejection(new ApiError('x', 403, 'Forbidden', null))).toBe(true);
-  expect(isAuthRejection(new ApiError('x', 500, 'Server', null))).toBe(false);
-  expect(isAuthRejection(new Error('net'))).toBe(false);
+it('asks for a new identity only when the token itself is rejected', () => {
+  expect(asksForNewIdentity(new ApiError('x', 401, 'Unauthorized', null))).toBe(true);
+  expect(asksForNewIdentity(new ApiError('x', 403, 'Forbidden', null))).toBe(false);
+  expect(asksForNewIdentity(new ApiError('x', 500, 'Server', null))).toBe(false);
+  expect(asksForNewIdentity(new Error('net'))).toBe(false);
+});
+
+it('keeps the identity when the host refuses to create a link', () => {
+  // Only the owner may share: signing in again as someone new would not make this person the owner.
+  const { calls, deps } = recorder();
+  const refused = new ApiError('x', 403, 'Forbidden', { detail: 'Only the owner can create share links' });
+  expect(recoverAndReprompt(refused, { ...deps, action: { type: 'create' } })).toBe(false);
+  expect(calls).toEqual([]);
+  expect(collabErrorMessage(refused)).toBe('Only the owner can create share links');
 });
 
 it('clears token and reprompts on auth rejection', () => {

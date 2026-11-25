@@ -1,20 +1,15 @@
 import { runDoiFlow, type DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
 import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
-import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import { lazy, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import EditorShell from './components/layout/EditorShell';
-import ErrorBoundary from './components/layout/ErrorBoundary';
+import ErrorBoundary, { LazySurface } from './components/layout/ErrorBoundary';
 import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/WorkflowCanvas';
 
 import { templateLinkFillsOpenTab, useConfirmTemplateReplace } from './components/panels/templateReplace';
 import { cloudLogStorageKey } from './hooks/cloud/useCloudLogStorage';
-
-// Cloud editor live collaboration (Yjs over the Cloudflare Durable-Objects
-// Worker). When set, collab "rooms" are implicit (team + workflow) — there is no
-// local FastAPI room/share backend to call.
-const CLOUD_COLLAB = !getMcpRuntime() && (import.meta.env.VITE_COLLAB_PROVIDER || '').trim() === 'durable-objects';
 
 import type { SampleSheetRun } from './components/modals/BatchSampleSheetModal';
 import { confirmDialog, promptDialog, toast } from './components/ui';
@@ -29,9 +24,7 @@ import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifa
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
 import { saveWorkflowSnippet } from './state/workflowSnippets';
-import { useAuth, useCollabPolling, useDeepLinkJoin } from './hooks/collab';
-import { useCollabRoomTarget } from './hooks/collab/useCollabRoomTarget';
-import { useCollabDocSync } from './hooks/collab/useCollabDocSync';
+import { useDeepLinkJoin } from './hooks/collab/useDeepLinkJoin';
 import { useCloudConfig, useClerkAuth } from './hooks/cloud';
 import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { logError } from './state/logging';
@@ -76,14 +69,12 @@ import {
   openPanel,
   setRunsDrawerOpen,
   showConsole,
-  toggleComments,
   toggleConsole,
   toggleFocusMode,
   togglePanel,
   toggleRunsDrawer,
 } from './features/layout/layoutActions';
 import type { PanelHostContext } from './features/panels/panelRegistry';
-import { makeAppCollabCopy } from './collab/appCollabCopy';
 import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { setLogs } from './state/logs';
@@ -91,38 +82,18 @@ import { nodeNamingKey, nodeNamingsOf } from './utils/runDisplay';
 import { addRun, canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
 import { logTelemetry } from './state/telemetry';
-import {
-  buildCollabRoomUrl,
-  buildCloudLandingUrl,
-  CLOUD_HOST,
-  clearCollabLinkParams,
-  parseCollabLinkTarget,
-  readCollabLinkTarget,
-  type CollabLinkTarget,
-} from './collab/shareLinks';
-import {
-  cloudInviteSessionAtom,
-  createCloudInvite,
-  joinCloudInvite,
-  storedGuestName,
-} from './collab/cloudInvite';
-import {
-  WorkflowYjsBridge, useCollab, workflowToDoc,
-  CollabBadge,
-  getUserColor, getToken, clearToken, AuthDialog,
-} from './collab';
-import { collabErrorMessage, recoverAndReprompt } from './collab/collabAuthRecovery';
-import { setCollabRemoteBase } from './collab/remoteBase';
-import { resolveTunnelBase } from './collab/tunnelBase';
-import { valuesFromUnknownRecord } from './utils';
+import { getToken } from './auth/authStorage';
+import { useEditorIdentity } from './auth/identity';
+import { cloudInviteSessionAtom } from './auth/inviteSession';
 import { apiGet, apiPost, ApiError } from './api/client';
 import { createCloudWorkflow, getCloudRun } from './api/website';
 import { mapCloudRunStatus, deriveCloudNodeStatuses, buildCloudNodeStatuses } from './utils/cloudRunStatus';
-import InviteDialog from './collab/InviteDialog';
 import { safeValidateHostStatus } from './api/validators';
 import { getLocalTemplateWorkflow } from './localTemplates';
-import { authUserAtom, cloudConfigAtom, cloudAccountAtom } from './state/appAtoms';
-import { showShareDialogAtom, showInviteDialogAtom } from './state/uiAtoms';
+import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from './state/appAtoms';
+import {
+  collabRoom, collabRoomIdAtom, collabSessionAtom, dismissCollab, useCollabBackendSwitch, useCollabWanted,
+} from './state/collabSession';
 import { focusModeAtom } from './state/layoutAtoms';
 import { batchCountAtom, hostStatusAtom, runSubmittingAtom } from './state/runAtoms';
 import { openModal } from './features/modals/modalRegistry';
@@ -133,39 +104,14 @@ import { getMcpRuntime } from './mcp/runtime';
 import { contextDraft } from './mcp/context';
 import { record } from './mcp/hostUtils';
 import type { Workflow, WorkflowNode, TemplateInfo, HostStatus } from './types';
-import type { Comment, LivePresenceUser } from './collab';
+
+// Collaboration is loaded the first time a session is asked for.
+const CollabLayer = lazy(() => import('./collab/CollabLayer'));
+
+type Comment = NonNullable<Workflow['comments']>[number];
 
 function workflowNameSignature(workflows: Workflow[]): string {
   return JSON.stringify(workflows.map(workflow => [workflow.id ?? '', workflow.name || 'Untitled']));
-}
-
-function emptySharedWorkflow(id: string, name: string): Workflow {
-  return {
-    id,
-    version: '2.0',
-    app: 'bionodulo',
-    name,
-    description: '',
-    nodes: [],
-    edges: [],
-    groups: [],
-    outputs: {},
-  };
-}
-
-function workflowFromCollabSnapshot(workflowId: string, snapshot: Record<string, unknown>, fallbackName: string): Workflow {
-  const meta = (snapshot.meta && typeof snapshot.meta === 'object' ? snapshot.meta : {}) as Record<string, unknown>;
-  return {
-    id: workflowId,
-    version: String(meta.version || '2.0'),
-    app: 'bionodulo',
-    name: String(meta.name || fallbackName),
-    description: '',
-    nodes: valuesFromUnknownRecord<WorkflowNode>(snapshot.nodes),
-    edges: valuesFromUnknownRecord<Workflow['edges'][number]>(snapshot.edges),
-    groups: valuesFromUnknownRecord<Workflow['groups'][number]>(snapshot.groups),
-    outputs: {},
-  };
 }
 
 async function fetchTemplateWorkflow(template: TemplateInfo): Promise<Workflow | null> {
@@ -268,11 +214,6 @@ export default function App() {
 
   const consoleActionCopy = useMemo(() => makeConsoleActionCopy(t), [t]);
   const appFileActionCopy = useMemo(() => makeAppFileActionCopy(t), [t]);
-  const appCollabCopy = useMemo(() => makeAppCollabCopy(t), [t]);
-
-  // Authentication state — extracted to useAuth.
-  const [collabSetting] = useSetting('bionodulo.collab.enabled');
-  const collabEnabled = !getMcpRuntime() && collabSetting;
 
   // Offer a new desktop version once per launch. No-op in the browser.
   //
@@ -306,13 +247,6 @@ export default function App() {
     // Deliberately once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const initialCollabTarget = useMemo(() => readCollabLinkTarget(), []);
-  const [collabInvite, setCollabInvite] = useState<CollabLinkTarget | null>(initialCollabTarget);
-  const [collabPublicBaseUrl, setCollabPublicBaseUrl] = useState<string | null>(null);
-  const [collabRoomActive, setCollabRoomActive] = useState(false);
-  const [pendingCollabAction, setPendingCollabAction] = useState<
-    { type: 'create' } | { type: 'join'; target: CollabLinkTarget } | null
-  >(null);
   // Cloud-launch config (auto-login + account snapshot). No-op in local mode.
   const { cloudConfig, cloudMode, editorMode, syncClerkIdentity } = useCloudConfig();
   const setCloudRuntimeConfig = useSetAtom(cloudConfigAtom);
@@ -339,29 +273,9 @@ export default function App() {
   // Optional Clerk sign-in for self-host when a publishable key is configured
   // and we are not in cloud auto-login mode. No-op otherwise.
   const clerk = useClerkAuth(syncClerkIdentity);
-  const {
-    authUser,
-    authReady,
-    showAuthDialog,
-    setShowAuthDialog,
-    handleAuthLogin,
-    handleAuthClose,
-    // Editor mode is also an auto-login context: identity comes from the website
-    // session (seeded into authUser via /api/me), so treat it like cloudMode for
-    // auth — mark ready, never show the guest dialog, never null authUser.
-  } = useAuth({ collabEnabled, settingsReady, cloudMode: cloudMode || editorMode });
-  const setAuthUser = useSetAtom(authUserAtom);
-  const setShowShareDialog = useSetAtom(showShareDialogAtom);
-  const setShowInviteDialog = useSetAtom(showInviteDialogAtom);
-  const resetCollabOnStartupRef = useRef(false);
-
-  useEffect(() => {
-    if (!settingsReady || resetCollabOnStartupRef.current) return;
-    resetCollabOnStartupRef.current = true;
-    if (getSetting('bionodulo.collab.enabled')) {
-      setSetting('bionodulo.collab.enabled', false);
-    }
-  }, [settingsReady]);
+  const authUser = useAtomValue(authUserAtom);
+  // The backend's collaboration switch follows the session, off at every start.
+  useCollabBackendSwitch();
 
   // Stash the hash payload at app mount so we can replay it once
   // handleImport is wired up. We strip the hash immediately so a refresh
@@ -540,7 +454,7 @@ export default function App() {
 
   // Startup URLs are navigated by useWorkflow. Only an explicit room join
   // gates collaboration; neither a URL nor room intent can rename other tabs.
-  const { requestedWorkflowId, setRequestedWorkflowId, requestedWorkflowPending } = useCollabRoomTarget(activeWorkflowId);
+  const setRequestedWorkflowId = useSetAtom(requestedWorkflowIdAtom);
 
   const cloudInviteSession = useAtomValue(cloudInviteSessionAtom);
   const browserStorageScope = useMemo(() => resolveBrowserStorageScope(
@@ -551,7 +465,6 @@ export default function App() {
   const browserStorageScopeRef = useRef(browserStorageOwnership);
   browserStorageScopeRef.current = browserStorageOwnership;
   useOwnRunStorage(browserStorageScope.storageSuffix);
-  const setCloudInviteSessionAtom = useSetAtom(cloudInviteSessionAtom);
   const guestSessionForWorkflow = (
     cloudInviteSession
     && cloudInviteSession.workflowId === activeWorkflowId
@@ -560,93 +473,51 @@ export default function App() {
     guestSessionForWorkflow && !guestSessionForWorkflow.member && guestSessionForWorkflow.role === 'viewer'
   );
 
-  // Collaboration setup
-    const currentUser = useMemo(() => {
-    if (guestSessionForWorkflow) {
-      return {
-        id: `guest:${guestSessionForWorkflow.name}`,
-        name: guestSessionForWorkflow.name,
-        color: getUserColor(`guest:${guestSessionForWorkflow.name}`),
-      };
-    }
-    if (authUser) {
-      return { id: authUser.id, name: authUser.name, color: getUserColor('anonymous') };
-    }
-    return { id: 'anonymous', name: appCollabCopy.anonymousUserName, color: getUserColor('anonymous') };
-  }, [appCollabCopy.anonymousUserName, authUser?.color, authUser?.id, authUser?.name, guestSessionForWorkflow?.name]);
+  // Who this person is to collaborators, and whether the open tab is in a room.
+  // The session itself runs in the collaboration unit, loaded on first use; the
+  // open tab's edits are handed to its room through collabRoom.
+  const currentUser = useEditorIdentity(activeWorkflowId);
+  const collabWanted = useCollabWanted();
+  const collabSessionOpen = useAtomValue(collabSessionAtom).status !== 'idle';
+  const collabSessionActive = useAtomValue(collabRoomIdAtom) === activeWorkflowId;
+  useDeepLinkJoin();
 
-  // Share-link guest session (cloud): carries identity + room access, so it
-  // stands in for authUser in the collab gate below.
-  const collabWorkflowId = (
-    collabEnabled
-    && collabRoomActive
-    && settingsReady
-    && authReady
-    && (Boolean(authUser) || Boolean(guestSessionForWorkflow))
-    && !requestedWorkflowPending
-  ) ? activeWorkflowId : null;
-  const collabSessionActive = Boolean(collabWorkflowId);
-
-  const {
-    doc: collabDoc,
-    localSessionId: collabSessionId,
-    connected: collabConnected,
-    connecting: collabConnecting,
-    activeUsers: collabActiveUsers,
-    setCursor: setCollabCursor,
-    setSelection: setCollabSelection,
-    error: collabError,
-    reconnectAttempt: collabReconnectAttempt,
-    offline: collabOffline,
-  } = useCollab(collabWorkflowId, currentUser);
-
-  // Everyone in a live cloud session saves the same merged workflow to one
-  // row, so a save of theirs is not a conflict for the others. That holds only
-  // while the room is connected and someone else is in it: a tab alone in its
-  // room is checked like any other.
-  const liveRoomWorkflowId = editorMode && collabConnected && collabActiveUsers.length > 0 ? collabWorkflowId : null;
-  useEffect(() => {
-    setSharedWorkflow(liveRoomWorkflowId);
-  }, [setSharedWorkflow, liveRoomWorkflowId]);
-
-  const bridgeRef = useRef<WorkflowYjsBridge | null>(null);
-  const suppressLocalSeedForWorkflowRef = useRef<string | null>(null);
   const activeWorkflowRef = useRef(activeWorkflow);
-  const updateWorkflowRef = useRef(updateWorkflowFromRoom);
   const dirtyIdsRef = useRef(dirtyIds);
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+  const updateWorkflowFromRoomRef = useRef(updateWorkflowFromRoom);
+  updateWorkflowFromRoomRef.current = updateWorkflowFromRoom;
 
   useEffect(() => { activeWorkflowRef.current = activeWorkflow; }, [activeWorkflow]);
   useEffect(() => { dirtyIdsRef.current = dirtyIds; }, [dirtyIds]);
-  useEffect(() => { updateWorkflowRef.current = updateWorkflowFromRoom; }, [updateWorkflowFromRoom]);
 
+  // What the collaboration unit may read and change: a room is tied to its
+  // workflow, so both go by workflow id, never by the tab on screen.
+  const getOpenWorkflow = useCallback((workflowId: string) => (
+    workflowsStateRef.current.find(workflow => workflow.id === workflowId) ?? null
+  ), []);
+  const applyRoomWorkflow = useCallback((workflowId: string, partial: Partial<Workflow>) => {
+    const index = workflowsStateRef.current.findIndex(workflow => workflow.id === workflowId);
+    if (index >= 0) updateWorkflowFromRoomRef.current(index, partial);
+  }, []);
+  const updateOpenWorkflow = useCallback((partial: Partial<Workflow>) => {
+    updateWorkflow(activeIndexRef.current, partial);
+  }, [updateWorkflow]);
   // A shared workflow that fills an empty tab is framed once its nodes are
   // measured; the canvas leaves an empty tab at 100 % and never fits on a
   // local first node.
-  const frameRemoteFill = useCallback(() => {
-    canvasRef.current?.frameWorkflow(activeWorkflowRef.current.id);
+  const frameRoomWorkflow = useCallback((workflowId: string) => {
+    canvasRef.current?.frameWorkflow(workflowId);
   }, []);
-  useCollabDocSync({
-    doc: collabDoc,
-    connecting: collabConnecting,
-    workflowId: activeWorkflowId,
-    tabIndex: activeIndex,
-    workflowRef: activeWorkflowRef,
-    updateWorkflowRef,
-    suppressLocalSeedForWorkflowRef,
-    bridgeRef,
-    onRemoteFill: frameRemoteFill,
-  });
-
-  const [followingUserId, setFollowingUserId] = useState<string | null>(null);
-  const [livePresenceUsers, setLivePresenceUsers] = useState<LivePresenceUser[]>([]);
 
   // Comments are part of the workflow (persisted with it) and sync in real time
-  // through the collab Yjs doc when a session is active (bridge wiring below).
+  // through the room's document when a session is active.
   const workflowComments = useMemo<Comment[]>(() => activeWorkflow.comments ?? [], [activeWorkflow.comments]);
 
   const applyComments = useCallback((next: Comment[]) => {
     updateWorkflow(activeIndex, { comments: next });
-    bridgeRef.current?.onCommentsChanged(next);
+    collabRoom.current?.onCommentsChanged(next);
   }, [activeIndex, updateWorkflow]);
 
   const handleAddComment = useCallback((content: string, nodeId: string | null, parentId: string | null) => {
@@ -676,372 +547,10 @@ export default function App() {
     applyComments((activeWorkflow.comments ?? []).filter(c => c.id !== id && c.parent_id !== id));
   }, [activeWorkflow.comments, applyComments]);
 
-  useCollabPolling({ collabEnabled: collabSessionActive, setLivePresenceUsers });
-
-  useEffect(() => {
-    if (!followingUserId) return;
-    const user = collabActiveUsers.find(candidate => (
-      candidate.user.sessionId === followingUserId || candidate.user.id === followingUserId
-    ));
-    if (user?.viewport) {
-      canvasRef.current?.setViewport(user.viewport);
-    }
-  }, [collabActiveUsers, followingUserId]);
-
-  const publishCollabWorkflowSnapshot = useCallback(async (workflow: Workflow) => {
-    if (!collabSessionActive || !workflow.id) return;
-    const token = getToken();
-    if (!token) return;
-    try {
-      await apiPost(`/api/collab/workflows/${encodeURIComponent(workflow.id)}/snapshot`, { workflow });
-    } catch (err) {
-      logError('collab.snapshot.publish', err);
-      // The socket bridge still handles normal collaboration when REST is unavailable.
-    }
-  }, [collabSessionActive]);
-
-  const fetchCollabSnapshot = useCallback(async (workflowId: string, fallbackName: string): Promise<Workflow | null> => {
-    const token = getToken();
-    if (!token) return null;
-    let data: { snapshot?: Record<string, unknown> };
-    try {
-      data = await apiGet<{ snapshot?: Record<string, unknown> }>(
-        `/api/collab/workflows/${encodeURIComponent(workflowId)}/snapshot`,
-      );
-    } catch {
-      return null;
-    }
-    if (!data.snapshot) return null;
-    return workflowFromCollabSnapshot(workflowId, data.snapshot, fallbackName);
-  }, []);
-
-  const activeInviteToken = collabInvite?.workflowId === activeWorkflowId
-    ? collabInvite.inviteToken ?? null
-    : null;
-  const activeCollabJoinTarget = collabInvite?.workflowId === activeWorkflowId ? collabInvite : undefined;
-  const collabShareLink = useMemo(
-    () => buildCollabRoomUrl(activeWorkflowId, activeInviteToken, collabPublicBaseUrl),
-    [activeWorkflowId, activeInviteToken, collabPublicBaseUrl],
+  const publishCollabSnapshot = useCallback(
+    (workflow: Workflow) => collabRoom.current?.publishSnapshot(workflow) ?? Promise.resolve(),
+    [],
   );
-  const hasPendingJoinLink = Boolean(
-    requestedWorkflowId
-    && !collabEnabled
-    && activeWorkflowId === requestedWorkflowId,
-  );
-
-  const requestCollabAuth = useCallback((action: { type: 'create' } | { type: 'join'; target: CollabLinkTarget }) => {
-    setSetting('bionodulo.collab.enabled', true);
-    setPendingCollabAction(action);
-    setShowAuthDialog(true);
-  }, [setShowAuthDialog]);
-
-  const handleCreateCollabSession = useCallback(async () => {
-    if (!authUser) {
-      requestCollabAuth({ type: 'create' });
-      return;
-    }
-    // Cloud editor: the "room" is the team's workflow. Collaboration on
-    // connects to the shared doc; teammates open the same workflow, and a
-    // SHARE LINK (workflow_invites on the website) lets ANYONE with the link
-    // join as guest — auto-joined, name-or-login, edit/run per the invite role.
-    if (CLOUD_COLLAB) {
-      setSetting('bionodulo.collab.enabled', true);
-      setCollabRoomActive(true);
-      try {
-        const { link } = await createCloudInvite(activeWorkflowId, 'editor');
-        setCloudShareLink(link);
-        navigator.clipboard?.writeText(link).catch(() => undefined);
-        toast.success(appCollabCopy.toast.linkReady, {
-          message: appCollabCopy.cloudShareLinkCopied(),
-        });
-      } catch (err) {
-        // Link creation is a bonus, not a gate — collab still works for the team.
-        logError('collab.invite.create', err);
-        toast.info(appCollabCopy.toast.linkReady, {
-          message: appCollabCopy.cloudCollabOn(),
-        });
-      }
-      setShowInviteDialog(true);
-      return;
-    }
-    setSetting('bionodulo.collab.enabled', true);
-    try {
-      const room = await apiPost<{
-        workflow_id: string;
-        invite_token: string;
-        role: string;
-        public_url?: string | null;
-      }>('/api/collab/rooms', { workflow_id: activeWorkflowId, role: 'editor' });
-      const tunnelBase = await resolveTunnelBase(room.public_url);
-      setCollabPublicBaseUrl(tunnelBase);
-      setCollabInvite({ workflowId: room.workflow_id, inviteToken: room.invite_token });
-      await apiPost(`/api/collab/workflows/${encodeURIComponent(room.workflow_id)}/snapshot`, {
-        workflow: activeWorkflow,
-      });
-      setCollabRoomActive(true);
-      const url = tunnelBase
-        ? buildCloudLandingUrl({ cloudHost: CLOUD_HOST, tunnelBase, workflowId: room.workflow_id, inviteToken: room.invite_token })
-        : buildCollabRoomUrl(room.workflow_id, room.invite_token);
-      try {
-        if (!navigator.clipboard) throw new Error('Clipboard unavailable');
-        await navigator.clipboard.writeText(url);
-        toast.success(appCollabCopy.toast.linkCopied, {
-          message: appCollabCopy.createLinkCopiedMessage(Boolean(tunnelBase)),
-        });
-      } catch {
-        toast.success(appCollabCopy.toast.linkReady, {
-          message: appCollabCopy.createLinkReadyMessage(Boolean(tunnelBase)),
-        });
-      }
-      setShowShareDialog(true);
-    } catch (err) {
-      if (recoverAndReprompt(err, { clearToken, setAuthUser: (u) => setAuthUser(u), requestCollabAuth, action: { type: 'create' } })) {
-        setSetting('bionodulo.collab.enabled', false);
-        return;
-      }
-      setSetting('bionodulo.collab.enabled', false);
-      setCollabRoomActive(false);
-      toast.error(appCollabCopy.error.createLinkFailed, { message: err instanceof Error ? err.message : String(err) });
-      logError('collab.room.create', err);
-    }
-  }, [
-    activeWorkflow,
-    activeWorkflow.id,
-    activeWorkflowId,
-    appCollabCopy,
-    authUser,
-    collabSessionActive,
-    setCollabRoomActive,
-    requestCollabAuth,
-    setAuthUser,
-    setShowShareDialog,
-    setShowInviteDialog,
-    t,
-  ]);
-
-  const handleJoinCollabSession = useCallback(async (target?: CollabLinkTarget) => {
-    let joinTarget = target;
-    if (!joinTarget) {
-      const value = await promptDialog(appCollabCopy.joinPrompt());
-      if (!value) return;
-      joinTarget = parseCollabLinkTarget(value) ?? undefined;
-    }
-    if (!joinTarget) {
-      toast.error(appCollabCopy.error.invalidLinkTitle, { message: appCollabCopy.error.invalidLinkMessage });
-      return;
-    }
-    setRequestedWorkflowId(joinTarget.workflowId);
-    if (!CLOUD_COLLAB && activeWorkflow.id !== joinTarget.workflowId) {
-      updateWorkflow(activeIndex, { id: joinTarget.workflowId });
-    }
-    if (!authUser) {
-      requestCollabAuth({ type: 'join', target: joinTarget });
-      return;
-    }
-    // Cloud editor: joining == opening the team's workflow; the room token is
-    // fetched on connect. No local FastAPI join call.
-    if (CLOUD_COLLAB) {
-      if (!await openCloudWorkflow(joinTarget.workflowId)) {
-        toast.error(appCollabCopy.error.joinFailed);
-        return;
-      }
-      setSetting('bionodulo.collab.enabled', true);
-      setCollabRoomActive(true);
-      toast.success(appCollabCopy.toast.joined, { message: appCollabCopy.cloudCollabOn() });
-      return;
-    }
-    setSetting('bionodulo.collab.enabled', true);
-    try {
-      const joined = await apiPost<{ workflow_id: string; role: string }>('/api/collab/rooms/join', {
-        workflow_id: joinTarget.workflowId,
-        invite_token: joinTarget.inviteToken || null,
-      });
-      setCollabInvite(joinTarget.inviteToken ? joinTarget : null);
-      setCollabRoomActive(true);
-      toast.success(appCollabCopy.toast.joined, { message: appCollabCopy.connectedAsRole(joined.role) });
-    } catch (err) {
-      if (recoverAndReprompt(err, { clearToken, setAuthUser: (u) => setAuthUser(u), requestCollabAuth, action: { type: 'join', target: joinTarget! } })) {
-        setSetting('bionodulo.collab.enabled', false);
-        return;
-      }
-      setSetting('bionodulo.collab.enabled', false);
-      setCollabRoomActive(false);
-      toast.error(appCollabCopy.error.joinFailed, { message: collabErrorMessage(err) });
-      logError('collab.room.join', err);
-    }
-  }, [
-    activeIndex,
-    activeWorkflow.id,
-    appCollabCopy,
-    authUser,
-    openCloudWorkflow,
-    requestCollabAuth,
-    setAuthUser,
-    setCollabRoomActive,
-    setRequestedWorkflowId,
-    updateWorkflow,
-  ]);
-
-  useEffect(() => {
-    if (!pendingCollabAction || !authReady || !authUser) return;
-    const action = pendingCollabAction;
-    setPendingCollabAction(null);
-    if (action.type === 'create') {
-      void handleCreateCollabSession();
-    } else {
-      void handleJoinCollabSession(action.target);
-    }
-  }, [authReady, authUser, handleCreateCollabSession, handleJoinCollabSession, pendingCollabAction]);
-
-  useDeepLinkJoin({ onJoin: handleJoinCollabSession });
-
-  // ---------------------------------------------------------------------------
-  // AUTO-JOIN. A collaboration link (?workflow=<id>&invite=<token>) connects
-  // without requiring the user to click "Join". Local mode reuses the normal
-  // join handler once settings/auth/config are ready (StrictMode-safe via the
-  // once-ref). The cloud editor redeems share-link invites instead: a stored
-  // guest name goes straight in; otherwise the AuthDialog offers name-or-login
-  // (login keeps the user in this same workflow — the Clerk modal is in-page,
-  // so the join simply resumes with the session established).
-  // ---------------------------------------------------------------------------
-  const autoJoinDoneRef = useRef(false);
-  useEffect(() => {
-    if (autoJoinDoneRef.current || !initialCollabTarget) return;
-    if (!settingsReady || !authReady || !configResolved) return;
-    autoJoinDoneRef.current = true;
-    if (editorMode) return; // cloud invites redeem below
-    void handleJoinCollabSession(initialCollabTarget);
-  }, [initialCollabTarget, settingsReady, authReady, configResolved, editorMode, handleJoinCollabSession]);
-
-  const [cloudInvitePromptOpen, setCloudInvitePromptOpen] = useState(false);
-  const completeCloudInvite = useCallback(async (name: string | null) => {
-    const target = initialCollabTarget;
-    if (!target?.inviteToken) return;
-    try {
-      const { session, workflow } = await joinCloudInvite(target.inviteToken, name);
-      setRequestedWorkflowId(target.workflowId);
-      if (session.member) {
-        // Logged-in member of the owning team: standard team path.
-        if (!await openCloudWorkflow(target.workflowId)) {
-          toast.error(appCollabCopy.error.joinFailed);
-          return;
-        }
-        setSetting('bionodulo.collab.enabled', true);
-        setCollabRoomActive(true);
-        toast.success(appCollabCopy.toast.joined, { message: appCollabCopy.cloudCollabOn() });
-        return;
-      }
-      // Guest: adopt the shared definition + the pre-minted room session.
-      const definition = workflow.definition as Workflow | undefined;
-      if (definition && Array.isArray(definition.nodes)) {
-        updateWorkflow(activeIndex, { ...definition, id: target.workflowId, name: workflow.name || definition.name });
-      } else {
-        updateWorkflow(activeIndex, { id: target.workflowId, name: workflow.name });
-      }
-      setCloudInviteSessionAtom(session);
-      setSetting('bionodulo.collab.enabled', true);
-      setCollabRoomActive(true);
-      toast.success(appCollabCopy.toast.joined, {
-        message: session.role === 'viewer'
-          ? appCollabCopy.joinedAsViewer()
-          : appCollabCopy.joinedAsEditor(),
-      });
-    } catch (err) {
-      toast.error(appCollabCopy.error.joinFailed, { message: err instanceof Error ? err.message : String(err) });
-      logError('collab.invite.join', err);
-    }
-  }, [initialCollabTarget, activeIndex, appCollabCopy, openCloudWorkflow, setCloudInviteSessionAtom, setCollabRoomActive, setRequestedWorkflowId, updateWorkflow]);
-
-  const cloudInviteLoginPendingRef = useRef(false);
-  const cloudInviteUser = useAtomValue(authUserAtom);
-  useEffect(() => {
-    if (!cloudInviteLoginPendingRef.current) return;
-    if (!cloudInviteUser) return;
-    cloudInviteLoginPendingRef.current = false;
-    void completeCloudInvite(null);
-  }, [cloudInviteUser, completeCloudInvite]);
-
-  const cloudInviteAutoRef = useRef(false);
-  const [cloudShareLink, setCloudShareLink] = useState<string | null>(null);
-  useEffect(() => {
-    if (cloudInviteAutoRef.current || !editorMode) return;
-    if (!initialCollabTarget?.inviteToken || !configResolved) return;
-    cloudInviteAutoRef.current = true;
-    const stored = storedGuestName();
-    if (stored) {
-      void completeCloudInvite(stored);
-    } else {
-      setCloudInvitePromptOpen(true);
-    }
-  }, [editorMode, initialCollabTarget?.inviteToken, configResolved, completeCloudInvite]);
-
-  const handleLeaveCollabSession = useCallback(() => {
-    setSetting('bionodulo.collab.enabled', false);
-    setCollabRoomActive(false);
-    setRequestedWorkflowId(null);
-    setPendingCollabAction(null);
-    clearCollabLinkParams();
-    // Drop any cross-machine tunnel base so a subsequent LOCAL room routes its
-    // collab REST/WS to loopback again (a joined tunnel is dead once we leave).
-    setCollabRemoteBase(null);
-    toast.info(appCollabCopy.toast.stopped, { message: appCollabCopy.toast.offlineModeRestored });
-  }, [appCollabCopy, setCollabRoomActive, setRequestedWorkflowId]);
-
-  const handleCollabAuthClose = useCallback(() => {
-    if (pendingCollabAction && !authUser) {
-      setPendingCollabAction(null);
-      setCollabRoomActive(false);
-      setSetting('bionodulo.collab.enabled', false);
-    }
-    handleAuthClose();
-  }, [authUser, handleAuthClose, pendingCollabAction, setCollabRoomActive]);
-
-  const followPresenceUser = useCallback(async (sessionId: string | null) => {
-    if (!sessionId) {
-      setFollowingUserId(null);
-      return;
-    }
-    const presence = livePresenceUsers.find(user => user.session_id === sessionId)
-      ?? livePresenceUsers.find(user => user.user_id === sessionId);
-    if (presence?.workflow_id) {
-      const workflowName = appCollabCopy.workflowFallback(presence.workflow_id);
-      let snapshotWorkflow: Workflow | null = null;
-      try {
-        snapshotWorkflow = await fetchCollabSnapshot(presence.workflow_id, workflowName);
-      } catch (err) {
-        logError('collab.snapshot.fetch', err);
-        // Realtime sync remains the source of truth if the snapshot endpoint is unavailable.
-      }
-      if (presence.workflow_id !== activeWorkflowId) {
-        const targetWorkflow = snapshotWorkflow ?? emptySharedWorkflow(presence.workflow_id, workflowName);
-        const existingIndex = workflows.findIndex(workflow => workflow.id === presence.workflow_id);
-        suppressLocalSeedForWorkflowRef.current = presence.workflow_id;
-        if (existingIndex >= 0) {
-          if (snapshotWorkflow) {
-            setWorkflow(existingIndex, () => snapshotWorkflow);
-          }
-          setActiveIndex(existingIndex);
-        } else {
-          addWorkflow(targetWorkflow);
-        }
-        const url = new URL(window.location.href);
-        url.searchParams.set('workflow', presence.workflow_id);
-        window.history.replaceState({}, '', url);
-      } else if (snapshotWorkflow) {
-        setWorkflow(activeIndex, () => snapshotWorkflow);
-      }
-      if (snapshotWorkflow) {
-        canvasRef.current?.frameWorkflow(presence.workflow_id);
-      }
-      const targetAwareness = collabActiveUsers.find(candidate => (
-        candidate.user.sessionId === presence.session_id || candidate.user.id === presence.user_id
-      ));
-      if (targetAwareness?.viewport) {
-        canvasRef.current?.setViewport(targetAwareness.viewport);
-      }
-    }
-    setFollowingUserId(presence?.session_id ?? sessionId);
-  }, [activeIndex, activeWorkflowId, addWorkflow, appCollabCopy, collabActiveUsers, fetchCollabSnapshot, livePresenceUsers, setActiveIndex, setWorkflow, workflows]);
 
   // Host prerequisite status: listed in Issues, never announced at start.
   const setHostStatus = useSetAtom(hostStatusAtom);
@@ -1069,7 +578,6 @@ export default function App() {
     if (cloudLogsKey) { try { localStorage.removeItem(cloudLogsKey); } catch { /* ignore */ } }
   }, [cloudLogsKey]);
 
-  const cloudAccount = useAtomValue(cloudAccountAtom);
   useCloudCredits({
     eligible: editorMode || (Boolean(authUser) && Boolean(cloudConfig?.accountUrl)),
     teamId: cloudConfig?.team?.id ?? null,
@@ -1089,11 +597,9 @@ export default function App() {
     workflow: activeWorkflow,
     getViewport: getHistoryViewport,
     apply: (state) => {
-      if (bridgeRef.current) {
-        bridgeRef.current.onNodesChanged(state.nodes);
-        bridgeRef.current.onEdgesChanged(state.edges);
-        bridgeRef.current.onGroupsChanged(state.groups);
-      }
+      collabRoom.current?.onNodesChanged(state.nodes);
+      collabRoom.current?.onEdgesChanged(state.edges);
+      collabRoom.current?.onGroupsChanged(state.groups);
       updateWorkflow(activeIndex, {
         nodes: state.nodes, edges: state.edges, groups: state.groups, parameters: state.parameters,
       });
@@ -1143,17 +649,13 @@ export default function App() {
 
   const handleNodesChange = useCallback((nodes: WorkflowNode[]) => {
     if (!queueHistoryPatch({ nodes })) return;
-    if (bridgeRef.current) {
-      bridgeRef.current.onNodesChanged(nodes);
-    }
+    collabRoom.current?.onNodesChanged(nodes);
     updateActive({ nodes });
   }, [updateActive, queueHistoryPatch]);
 
   const handleEdgesChange = useCallback((edges: Workflow['edges']) => {
     if (!queueHistoryPatch({ edges })) return;
-    if (bridgeRef.current) {
-      bridgeRef.current.onEdgesChanged(edges);
-    }
+    collabRoom.current?.onEdgesChanged(edges);
     updateActive({ edges });
   }, [updateActive, queueHistoryPatch]);
 
@@ -1403,10 +905,7 @@ export default function App() {
       // workflow that was open before it.
       setWorkflow(activeIndex, () => sharedWorkflow);
       if (collabSessionActive) {
-        if (collabDoc) {
-          workflowToDoc(sharedWorkflow, collabDoc);
-        }
-        void publishCollabWorkflowSnapshot(sharedWorkflow);
+        collabRoom.current?.replaceWorkflow(sharedWorkflow);
       } else {
         // As a template opened in a tab of its own: nothing to save yet (no-op in the hosted editor).
         markSaved(normalizeWorkflow(sharedWorkflow));
@@ -1426,7 +925,7 @@ export default function App() {
     canvasRef.current?.frameWorkflow(openedId, landingViewport);
     // Resolve is auto-triggered by the activeWorkflow useEffect
     return true;
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, confirmTemplateReplace, editorMode, markSaved, publishCollabWorkflowSnapshot, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
+  }, [activeIndex, activeWorkflowId, addWorkflow, collabSessionActive, confirmTemplateReplace, editorMode, markSaved, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
 
   // ?template=<id> opens that template the way the gallery would, once the
   // open tabs are restored.
@@ -1445,10 +944,10 @@ export default function App() {
         node_count: entry.nodeCount ?? 0,
       } as TemplateInfo;
       await handleLoadTemplate(template);
-    } else if (collabEnabled) {
+    } else if (collabSessionOpen) {
       setRequestedWorkflowId(entry.id);
     }
-  }, [collabEnabled, handleLoadTemplate, setRequestedWorkflowId]);
+  }, [collabSessionOpen, handleLoadTemplate, setRequestedWorkflowId]);
 
   const handleImport = useCallback((wf: Workflow) => {
     if (browserStorageScopeRef.current !== browserStorageOwnership) return;
@@ -1459,10 +958,7 @@ export default function App() {
     if (collabSessionActive) {
       const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
       updateWorkflow(activeIndex, sharedWorkflow);
-      if (collabDoc) {
-        workflowToDoc(sharedWorkflow, collabDoc);
-      }
-      void publishCollabWorkflowSnapshot(sharedWorkflow);
+      collabRoom.current?.replaceWorkflow(sharedWorkflow);
     } else {
       openedId = addWorkflow(wf);
     }
@@ -1475,7 +971,7 @@ export default function App() {
     }, browserStorageScope);
     canvasRef.current?.frameWorkflow(openedId);
     // Resolve is auto-triggered by the activeWorkflow useEffect
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabDoc, collabSessionActive, publishCollabWorkflowSnapshot, t, updateWorkflow, browserStorageScope, browserStorageOwnership]);
+  }, [activeIndex, activeWorkflowId, addWorkflow, collabSessionActive, t, updateWorkflow, browserStorageScope, browserStorageOwnership]);
 
   // Replay any URL-hash workflow that mount stashed before handleImport
   // existed. Runs once handleImport stabilises.
@@ -1493,13 +989,8 @@ export default function App() {
     // the tab showed, and in a room or a cloud tab that goes out like any edit.
     workflowDocuments.contentReplaced(activeWorkflowId);
     setWorkflow(activeIndex, () => sharedWorkflow);
-    if (collabSessionActive) {
-      if (collabDoc) {
-        workflowToDoc(sharedWorkflow, collabDoc);
-      }
-      void publishCollabWorkflowSnapshot(sharedWorkflow);
-    }
-  }, [activeIndex, activeWorkflowId, collabDoc, collabSessionActive, publishCollabWorkflowSnapshot, setWorkflow]);
+    if (collabSessionActive) collabRoom.current?.replaceWorkflow(sharedWorkflow);
+  }, [activeIndex, activeWorkflowId, collabSessionActive, setWorkflow]);
 
   const handleRenameTab = useCallback((index: number, name: string) => {
     updateWorkflow(index, { name });
@@ -1621,7 +1112,7 @@ export default function App() {
   useWorkflowSnapshot({
     workflow: activeWorkflow,
     collabActive: collabSessionActive,
-    publishCollabSnapshot: publishCollabWorkflowSnapshot,
+    publishCollabSnapshot,
     storageScope: browserStorageScope,
   });
 
@@ -1765,16 +1256,6 @@ export default function App() {
     importWorkflow: handleImport,
     selectResumeCheckpoint: setResumeCheckpoint,
     clerkAuth: clerk,
-    collab: {
-      collabEnabled,
-      collabConnected,
-      collabConnecting,
-      collabShareLink,
-      hasJoinLink: hasPendingJoinLink,
-      onCreateCollabSession: handleCreateCollabSession,
-      onJoinCollabSession: () => void handleJoinCollabSession(activeCollabJoinTarget),
-      onLeaveCollabSession: handleLeaveCollabSession,
-    },
   };
 
   return (
@@ -1783,28 +1264,21 @@ export default function App() {
         <>
           {editorMode && <CloudLogPersistence storageKey={cloudLogsKey} />}
           {doiUploadRequest && <DoiUploadOverlay request={doiUploadRequest} />}
-          <AuthDialog
-            isOpen={showAuthDialog || cloudInvitePromptOpen}
-            cloud={cloudInvitePromptOpen || editorMode}
-            onLogin={cloudInvitePromptOpen
-              ? (name) => { setCloudInvitePromptOpen(false); void completeCloudInvite(name); }
-              : handleAuthLogin}
-            onLoginWithAccount={clerk.clerkEnabled
-              ? () => {
-                  // In-page Clerk modal: after sign-in the session cookie is set and
-                  // redeeming the invite will classify the user as a team member.
-                  setCloudInvitePromptOpen(false);
-                  clerk.openSignIn();
-                  // The join retries once the Clerk session lands (see effect below).
-                  cloudInviteLoginPendingRef.current = true;
-                }
-              : undefined}
-            onClose={() => {
-              if (cloudInvitePromptOpen) setCloudInvitePromptOpen(false);
-              else handleCollabAuthClose();
-            }}
-          />
-          <InviteDialog />
+          {collabWanted && (
+            <LazySurface name={t('settings.section.collaboration')} onClose={dismissCollab}>
+              <CollabLayer
+                workflowId={activeWorkflowId}
+                workflowName={activeWorkflow.name}
+                getWorkflow={getOpenWorkflow}
+                applyRemoteWorkflow={applyRoomWorkflow}
+                updateWorkflow={updateOpenWorkflow}
+                openCloudWorkflow={openCloudWorkflow}
+                setSharedWorkflow={setSharedWorkflow}
+                frameWorkflow={frameRoomWorkflow}
+                accountSignIn={clerk.clerkEnabled ? clerk.openSignIn : undefined}
+              />
+            </LazySurface>
+          )}
         </>
       )}
       topBar={{
@@ -1815,34 +1289,7 @@ export default function App() {
         onHostFullscreen: mcp?.host.canFullscreen?.() ? () => { void mcp.host.fullscreen?.().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); } : undefined,
         resumeCheckpointLabel: resumeCheckpoint?.label ?? null,
         onResumeCheckpointClear: () => setResumeCheckpoint(null),
-        collabControls: (
-          <CollabBadge
-            onToggleComments={toggleComments}
-            enabled={collabEnabled}
-            connected={collabConnected}
-            connecting={collabConnecting}
-            activeUsers={collabActiveUsers}
-            liveUsers={livePresenceUsers}
-            currentUserId={currentUser.id}
-            currentSessionId={collabSessionId}
-            currentWorkflowId={activeWorkflowId}
-            workflowNames={knownWorkflowNames}
-            followingUserId={followingUserId}
-            onFollow={followPresenceUser}
-            onOpenSettings={() => openPanel('settings')}
-            onCreateSession={handleCreateCollabSession}
-            onJoinSession={() => void handleJoinCollabSession(activeCollabJoinTarget)}
-            onLeaveSession={handleLeaveCollabSession}
-            hasJoinLink={hasPendingJoinLink}
-            shareLink={cloudShareLink || collabShareLink}
-            reconnectAttempt={collabReconnectAttempt}
-            error={collabError}
-            offline={collabOffline}
-            editorMode={editorMode}
-            credits={cloudAccount?.credits.remaining ?? null}
-            canInvite={Boolean(authUser) && (editorMode || Boolean(cloudConfig?.accountUrl))}
-          />
-        ),
+        collab: { workflowId: activeWorkflowId, workflowNames: knownWorkflowNames },
       }}
       tabs={{
         tabs: workflowTabs,
@@ -1904,12 +1351,9 @@ export default function App() {
             missingDependencyNodeIds={missingDependencyNodeIds}
             onExecuteSelected={handleRunSelected}
             collabSessionActive={collabSessionActive}
-            collabUsers={collabActiveUsers}
             currentUserId={currentUser.id}
             currentUserName={currentUser.name}
             currentUserColor={currentUser.color}
-            onCollabCursor={collabSessionActive ? setCollabCursor : undefined}
-            onCollabSelection={collabSessionActive ? setCollabSelection : undefined}
             nodeComments={workflowComments}
             onAddComment={handleAddComment}
             onResolveComment={handleResolveComment}
@@ -1922,19 +1366,11 @@ export default function App() {
       statusIsland={{ workflow: activeWorkflow, systemStats: hostFeaturesEnabled, doi: doiTelemetry }}
       console={{ onClearLogs: clearLogs, nodeNames, objectInfo, editorMode }}
       panelHost={panelHost}
-      collabModals={{
-        activeWorkflowId,
-        activeWorkflowRef,
-        updateWorkflow: next => updateWorkflow(activeIndex, next),
-        bridgeRef,
-        focusNode: nodeId => { void locateNode({ nodeId }); },
-        currentUser,
-        collabEnabled,
-        collabInviteToken: activeInviteToken,
-        collabShareLink,
-        onCreateCollabSession: handleCreateCollabSession,
-        publishCollabWorkflowSnapshot,
+      comments={{
+        workflowId: activeWorkflowId,
         comments: workflowComments,
+        currentUser,
+        focusNode: nodeId => { void locateNode({ nodeId }); },
         onAddComment: handleAddComment,
         onResolveComment: handleResolveComment,
         onDeleteComment: handleDeleteComment,

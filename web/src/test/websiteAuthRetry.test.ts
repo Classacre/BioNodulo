@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureWebsiteApi, getCloudCredits, listCloudWorkflows, WebsiteApiError } from '../api/website';
 import { sendWithAuthRetry } from '../api/client';
-import { registerTokenRefresher, setToken } from '../collab/authStorage';
+import { registerTokenRefresher, setToken } from '../auth/authStorage';
 
 const TOKEN_KEY = 'bionodulo_auth_token';
 

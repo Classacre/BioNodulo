@@ -19,13 +19,6 @@ export interface LivePresenceUser {
   workflow_id: string;
 }
 
-export interface AuthUser {
-  id: string;
-  name: string;
-  color: string;
-  kind?: 'guest' | 'account';
-}
-
 export interface AwarenessState {
   user: CollabUser;
   cursor: { x: number; y: number; visible: boolean; worldX?: number; worldY?: number } | null;
@@ -33,8 +26,6 @@ export interface AwarenessState {
     nodeIds: string[];
     box?: { x: number; y: number; w: number; h: number } | null;
   };
-  viewport?: { x: number; y: number; scale: number };
-  timestamp: number;
 }
 
 export interface Comment {

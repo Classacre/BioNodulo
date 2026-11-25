@@ -16,6 +16,7 @@ import type { RecentWorkflow } from '../../state/recentWorkflows';
 import type { ObjectInfo, Workflow } from '../../types';
 import { closeModal, MODALS, useActiveModal, type ModalArgs, type ModalId, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
+import { useRestoreVersion } from './useRestoreVersion';
 
 const ImageLightbox = lazy(() => import('../../components/modals/ImageLightbox'));
 const HtmlPreviewModal = lazy(() => import('../../components/modals/HtmlPreviewModal'));
@@ -62,6 +63,13 @@ function BulkParams({ shell, args, onClose }: { shell: ModalShell; args: ModalAr
   const { nodes, apply } = useBulkParamApply(shell.workflow, args.nodeIds, shell.updateWorkflow);
   const Modal = MODALS.bulkParams.component;
   return <Modal nodes={nodes} onApply={apply} onClose={onClose} />;
+}
+
+/** The saved versions of the shared workflow; restoring one replaces the open workflow for everyone in the room. */
+function Versions({ shell, onClose }: { shell: ModalShell; onClose: () => void }) {
+  const restore = useRestoreVersion(shell.workflow, shell.updateWorkflow);
+  const Modal = MODALS.versions.component;
+  return <Modal workflowId={shell.workflow.id ?? ''} isOpen onClose={onClose} onRestore={restore} />;
 }
 
 function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell }) {
@@ -115,6 +123,20 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
       const Modal = MODALS.missingTools.component;
       const args = open.args as ModalArgs['missingTools'];
       return <Modal tools={args.tools} installable={args.installable} onChoice={args.onChoice} onClose={close} />;
+    }
+    case 'share': {
+      const Modal = MODALS.share.component;
+      return <Modal workflowId={shell.workflow.id ?? null} isOpen onClose={close} />;
+    }
+    case 'invite': {
+      const Modal = MODALS.invite.component;
+      return <Modal onClose={close} />;
+    }
+    case 'versions':
+      return <Versions shell={shell} onClose={close} />;
+    case 'audit': {
+      const Modal = MODALS.audit.component;
+      return <Modal workflowId={shell.workflow.id ?? ''} isOpen onClose={close} />;
     }
   }
 }

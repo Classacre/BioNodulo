@@ -1,43 +1,27 @@
-import { useCallback, type RefObject } from 'react';
-import type { WorkflowYjsBridge } from '../../collab';
+import { useCallback, useRef } from 'react';
+import { collabRoom } from '../../state/collabSession';
 import type { Workflow, WorkflowNode } from '../../types';
 import { valuesFromUnknownRecord } from '../../utils';
 
 /**
  * Restoring a saved version of the shared workflow: its nodes, edges and
- * groups replace the open workflow's, go to the other participants through
- * the collaboration bridge, and the result is published as the new snapshot.
+ * groups replace the open workflow's and go to the other participants through
+ * the open room, which also stores the result as what a later participant
+ * starts from.
  */
-export function useRestoreVersion({
-  workflowRef,
-  workflowId,
-  bridgeRef,
-  updateWorkflow,
-  publishSnapshot,
-}: {
-  workflowRef: RefObject<Workflow>;
-  workflowId: string;
-  bridgeRef: RefObject<WorkflowYjsBridge | null>;
-  updateWorkflow: (next: Workflow) => void;
-  publishSnapshot: (workflow: Workflow) => Promise<void>;
-}): (versionJson: unknown) => void {
+export function useRestoreVersion(workflow: Workflow, updateWorkflow: (next: Workflow) => void): (versionJson: unknown) => void {
+  const latest = useRef({ workflow, updateWorkflow });
+  latest.current = { workflow, updateWorkflow };
   return useCallback((versionJson: unknown) => {
     if (!versionJson || typeof versionJson !== 'object') return;
     const version = versionJson as Record<string, unknown>;
     const next: Workflow = {
-      ...workflowRef.current,
-      id: workflowId,
+      ...latest.current.workflow,
       nodes: valuesFromUnknownRecord<WorkflowNode>(version.nodes),
       edges: valuesFromUnknownRecord<Workflow['edges'][number]>(version.edges),
       groups: valuesFromUnknownRecord<Workflow['groups'][number]>(version.groups),
     };
-    const bridge = bridgeRef.current;
-    if (bridge) {
-      bridge.onNodesChanged(next.nodes);
-      bridge.onEdgesChanged(next.edges);
-      bridge.onGroupsChanged(next.groups);
-    }
-    updateWorkflow(next);
-    void publishSnapshot(next);
-  }, [bridgeRef, publishSnapshot, updateWorkflow, workflowId, workflowRef]);
+    collabRoom.current?.replaceWorkflow(next);
+    latest.current.updateWorkflow(next);
+  }, []);
 }

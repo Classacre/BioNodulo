@@ -10,7 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useSetAtom } from 'jotai';
 import type { TFunction } from 'i18next';
 import { listCloudRunSummaries, type CloudRunSummary } from '../../api/website';
-import type { CloudInviteSession } from '../../collab/cloudInvite';
+import type { CloudInviteSession } from '../../auth/inviteSession';
 import { useCloudScopeReset } from '../../hooks/cloud/useCloudLogStorage';
 import { getMcpRuntime } from '../../mcp/runtime';
 import type { CloudConfig } from '../../state/appAtoms';

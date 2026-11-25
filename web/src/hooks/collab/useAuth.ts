@@ -8,7 +8,8 @@
 
 import { useCallback, useEffect } from 'react';
 import { useAtom } from 'jotai';
-import { initAuth, getAuthUser } from '../../collab/auth';
+import { getAuthUser } from '../../auth/authStorage';
+import { initAuth } from '../../auth/guestAuth';
 import { authReadyAtom, authUserAtom, showAuthDialogAtom } from '../../state/appAtoms';
 
 export interface UseAuthArgs {

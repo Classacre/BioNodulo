@@ -1852,10 +1852,6 @@ const en = {
     badgeAuditLog: 'Audit log',
     badgeStopCollaboration: 'Stop collaboration',
     badgeSettings: 'Collaboration settings',
-    badgeFollowViewport: 'Follow viewport',
-    badgeStopFollowing: 'Stop following {{name}}',
-    badgeNoOtherUsersActive: 'No other users are active.',
-    badgeWorkflowFallback: 'Workflow {{id}}',
     anonymousUserName: 'You',
     role: {
       owner: 'Admin',
@@ -1913,6 +1909,7 @@ const en = {
     connectionForbidden: 'Forbidden',
     connectionUnauthorized: 'Unauthorized',
     connectionError: 'WebSocket connection error',
+    connectionSessionEnded: 'Your access to this shared workflow has ended. Ask for a new link.',
     auditLogTitle: 'Audit log',
     auditExportCsv: 'Export CSV',
     auditLoadError: 'Failed to load audit log',

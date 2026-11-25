@@ -1,0 +1,139 @@
+// The two places a collaboration room can live, behind one interface. The
+// session (useCollabSession) picks one from COLLAB_TRANSPORT and never asks
+// which it got.
+
+import type { TFunction } from 'i18next';
+import { getDefaultStore } from 'jotai';
+import { apiPost } from '../../api/client';
+import { setCollabRemoteBase } from '../../api/remoteBase';
+import { toast } from '../../components/ui';
+import { activeModalAtom, openModal } from '../../features/modals/modalRegistry';
+import type { CollabSessionState } from '../../state/collabSession';
+import { logError } from '../../state/logging';
+import type { Workflow } from '../../types';
+import { createCloudInvite } from '../cloudInvite';
+import { COLLAB_TRANSPORT } from '../config';
+import { buildCloudLandingUrl, buildCollabRoomUrl, CLOUD_HOST, type CollabLinkTarget } from '../shareLinks';
+import { resolveTunnelBase } from '../tunnelBase';
+
+/** What the session needs from the editor around it. */
+export interface SessionShell {
+  /** The workflow on screen. */
+  getWorkflow: () => Workflow;
+  /** Changes the workflow on screen. */
+  updateWorkflow: (partial: Partial<Workflow>) => void;
+  /** Opens a team workflow in a tab and shows it; false when it cannot be opened. */
+  openCloudWorkflow: (id: string) => Promise<boolean>;
+}
+
+/** What an opened room adds to the session. */
+export type OpenedRoom = Partial<Pick<CollabSessionState, 'invite' | 'publicBaseUrl' | 'cloudLink'>>;
+
+export interface SessionTransport {
+  /** Opens a room for the workflow on screen, makes its share link and tells the person. */
+  create: (shell: SessionShell, t: TFunction) => Promise<OpenedRoom>;
+  /** Joins the room a link names and tells the person. Resolves null when the room cannot be opened. */
+  join: (target: CollabLinkTarget, shell: SessionShell, t: TFunction) => Promise<OpenedRoom | null>;
+  leave: () => void;
+}
+
+function roleLabel(t: TFunction, role: string): string {
+  const key = `collab.role.${role}`;
+  const translated = t(key);
+  return translated === key ? role : translated;
+}
+
+/**
+ * A room on the app's own backend. The host creates it and hands out a link
+ * through a public tunnel when one can be had; a guest joins with the
+ * invitation the link carries.
+ */
+export const localRoomTransport: SessionTransport = {
+  async create(shell, t) {
+    const workflow = shell.getWorkflow();
+    const room = await apiPost<{
+      workflow_id: string;
+      invite_token: string;
+      role: string;
+      public_url?: string | null;
+    }>('/api/collab/rooms', { workflow_id: workflow.id, role: 'editor' });
+    const tunnelBase = await resolveTunnelBase(room.public_url);
+    // What a guest starts from before the room's document reaches them.
+    await apiPost(`/api/collab/workflows/${encodeURIComponent(room.workflow_id)}/snapshot`, { workflow });
+    const url = tunnelBase
+      ? buildCloudLandingUrl({ cloudHost: CLOUD_HOST, tunnelBase, workflowId: room.workflow_id, inviteToken: room.invite_token })
+      : buildCollabRoomUrl(room.workflow_id, room.invite_token);
+    try {
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(url);
+      toast.success(t('collab.linkCopied'), {
+        message: tunnelBase ? t('collab.appCreateLinkCopiedPublic') : t('collab.appCreateLinkCopiedLocal'),
+      });
+    } catch {
+      toast.success(t('collab.badgeLinkReady'), {
+        message: tunnelBase ? t('collab.appCreateLinkReadyPublic') : t('collab.appCreateLinkReadyLocal'),
+      });
+    }
+    openModal('share');
+    return {
+      invite: { workflowId: room.workflow_id, inviteToken: room.invite_token },
+      publicBaseUrl: tunnelBase,
+    };
+  },
+
+  async join(target, shell, t) {
+    // The room is named by its workflow id: the tab on screen becomes that workflow.
+    if (shell.getWorkflow().id !== target.workflowId) shell.updateWorkflow({ id: target.workflowId });
+    const joined = await apiPost<{ workflow_id: string; role: string }>('/api/collab/rooms/join', {
+      workflow_id: target.workflowId,
+      invite_token: target.inviteToken || null,
+    });
+    toast.success(t('collab.appJoinedCollaboration'), {
+      message: t('collab.appConnectedAsRole', { role: roleLabel(t, joined.role) }),
+    });
+    return { invite: target.inviteToken ? target : null };
+  },
+
+  leave() {
+    // A tunnel address adopted from a link is dead once the room is left: the
+    // next room on this machine talks to its own backend again.
+    setCollabRemoteBase(null);
+  },
+};
+
+/**
+ * A room in the hosted editor. It is the team's workflow: teammates who open
+ * the workflow are in it, and a share link lets anyone else in as a guest.
+ */
+export const cloudInviteTransport: SessionTransport = {
+  async create(shell, t) {
+    const workflowId = shell.getWorkflow().id ?? '';
+    let opened: OpenedRoom = {};
+    try {
+      const { link } = await createCloudInvite(workflowId, 'editor');
+      opened = { cloudLink: { workflowId, link } };
+      navigator.clipboard?.writeText(link).catch(() => undefined);
+      toast.success(t('collab.badgeLinkReady'), { message: t('collab.cloudShareLinkReady') });
+    } catch (err) {
+      // The link is an extra: the room still works for the team without one.
+      logError('collab.invite.create', err);
+      toast.info(t('collab.badgeLinkReady'), { message: t('collab.cloudCollabOn') });
+    }
+    // Asked for from the Share dialog, the link is shown there.
+    if (getDefaultStore().get(activeModalAtom)?.id !== 'share') openModal('invite');
+    return opened;
+  },
+
+  async join(target, shell, t) {
+    if (!await shell.openCloudWorkflow(target.workflowId)) {
+      toast.error(t('collab.appJoinError'));
+      return null;
+    }
+    toast.success(t('collab.appJoinedCollaboration'), { message: t('collab.cloudCollabOn') });
+    return {};
+  },
+
+  leave() {},
+};
+
+export const sessionTransport: SessionTransport = COLLAB_TRANSPORT === 'cloud' ? cloudInviteTransport : localRoomTransport;

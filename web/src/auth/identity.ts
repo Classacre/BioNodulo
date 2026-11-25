@@ -1,0 +1,34 @@
+import { useMemo } from 'react';
+import { useAtomValue } from 'jotai';
+import { useTranslation } from 'react-i18next';
+import { authUserAtom } from '../state/appAtoms';
+import { cloudInviteSessionAtom } from './inviteSession';
+import { getUserColor } from './userColor';
+
+/** Who the person is to the others in a workflow: on cursors, comments and the people list. */
+export interface EditorIdentity {
+  id: string;
+  name: string;
+  color: string;
+}
+
+/**
+ * The identity shown for this person in `workflowId`: the guest name a share
+ * link gave for that workflow, else the signed-in user, else an unnamed "You".
+ * Every person has a colour of their own, derived from their id.
+ */
+export function useEditorIdentity(workflowId: string | null | undefined): EditorIdentity {
+  const { t } = useTranslation();
+  const authUser = useAtomValue(authUserAtom);
+  const invite = useAtomValue(cloudInviteSessionAtom);
+  const guestName = invite && invite.workflowId === workflowId ? invite.name : null;
+  const anonymousName = t('collab.anonymousUserName');
+  return useMemo(() => {
+    if (guestName) {
+      const id = `guest:${guestName}`;
+      return { id, name: guestName, color: getUserColor(id) };
+    }
+    if (authUser) return { id: authUser.id, name: authUser.name, color: authUser.color || getUserColor(authUser.id) };
+    return { id: 'anonymous', name: anonymousName, color: getUserColor('anonymous') };
+  }, [anonymousName, authUser, guestName]);
+}

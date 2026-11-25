@@ -10,7 +10,6 @@ import { useIssuesBadge } from '../issues/issuesStore';
 import { captureNodeSearchTyping } from '../nodeSearch/typeahead';
 import type { UseClerkAuthResult } from '../../hooks/cloud';
 import type { CheckpointRecord } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
-import type { CollabRowProps } from '../../settings/customRows';
 import type { NodeMetadata, ObjectInfo, TemplateInfo, Workflow } from '../../types';
 
 const WorkspacePanel = lazy(() => import('../../components/panels/WorkspacePanel'));
@@ -59,7 +58,6 @@ export interface PanelHostContext {
   importWorkflow(workflow: Workflow): void;
   selectResumeCheckpoint(selection: { label: string; checkpoint: CheckpointRecord }): void;
   clerkAuth: UseClerkAuthResult;
-  collab: CollabRowProps;
 }
 
 /** A rail badge: a count or a short mark, or one drawn in the colour of a problem that stops a run. */
@@ -267,7 +265,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     commandId: 'settings.toggle',
     defaultBinding: 'Mod+,',
     frame: 'dialog',
-    render: (host, frame) => <SettingsPanel onClose={frame.close} {...host.collab} />,
+    render: (host, frame) => <SettingsPanel onClose={frame.close} workflowId={host.workflow.id ?? ''} />,
   },
 ];
 

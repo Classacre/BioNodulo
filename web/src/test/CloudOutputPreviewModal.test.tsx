@@ -6,7 +6,7 @@ import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudPreviewSelectionAtom } from '../state/cloudPreview';
 import { cloudLogStorageKey } from '../hooks/cloud/useCloudLogStorage';
 import { call, getCloudOutputPreview } from '../api/website';
-import { cloudInviteSessionAtom, type CloudInviteSession } from '../collab/cloudInvite';
+import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 
 vi.mock('../api/website', () => ({ getCloudOutputPreview: vi.fn(), call: vi.fn() }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => null }));

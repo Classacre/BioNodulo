@@ -1,7 +1,10 @@
-import * as Y from 'yjs';
+import type * as Y from 'yjs';
 import type { WorkflowNode, WorkflowEdge, WorkflowGroup } from '../types';
 import type { Comment } from './types';
-import { serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup, serializeComment, deserializeComment } from './yjsDoc';
+import {
+  serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup,
+  serializeComment, deserializeComment, edgeKey, validId,
+} from './yjsDoc';
 
 function serializedValuesEqual(a: unknown, b: unknown): boolean {
   try {
@@ -16,15 +19,23 @@ interface BridgeCallbacks {
   onEdgesChange: (edges: WorkflowEdge[]) => void;
   onGroupsChange: (groups: WorkflowGroup[]) => void;
   onCommentsChange: (comments: Comment[]) => void;
+  /** Another participant renamed the workflow. */
+  onNameChange?: (name: string) => void;
   getNodes: () => WorkflowNode[];
   getEdges: () => WorkflowEdge[];
   getGroups: () => WorkflowGroup[];
   getComments: () => Comment[];
 }
 
+type Kind = 'nodes' | 'edges' | 'groups' | 'comments';
+
 export class WorkflowYjsBridge {
   private _isApplyingRemote = false;
   private _unsubscribers: (() => void)[] = [];
+  // The keys of the list this participant last handed over, per map.
+  private _lastLocalKeys: Record<Kind, Set<string>> = {
+    nodes: new Set(), edges: new Set(), groups: new Set(), comments: new Set(),
+  };
 
   constructor(
     private ydoc: Y.Doc,
@@ -35,26 +46,28 @@ export class WorkflowYjsBridge {
     const yNodes = this.ydoc.getMap('nodes');
     const yEdges = this.ydoc.getMap('edges');
     const yGroups = this.ydoc.getMap('groups');
-
     const yComments = this.ydoc.getMap('comments');
+    const yMeta = this.ydoc.getMap('meta');
 
     const nodesHandler = (event: Y.YMapEvent<unknown>) => this._onYjsNodesChange(event, yNodes);
     const edgesHandler = (event: Y.YMapEvent<unknown>) => this._onYjsEdgesChange(event, yEdges);
     const groupsHandler = (event: Y.YMapEvent<unknown>) => this._onYjsGroupsChange(event, yGroups);
     const commentsHandler = (event: Y.YMapEvent<unknown>) => this._onYjsCommentsChange(event, yComments);
+    const metaHandler = (event: Y.YMapEvent<unknown>) => this._onYjsMetaChange(event, yMeta);
 
     yNodes.observe(nodesHandler);
     yEdges.observe(edgesHandler);
     yGroups.observe(groupsHandler);
     yComments.observe(commentsHandler);
+    yMeta.observe(metaHandler);
 
     this._unsubscribers.push(
       () => yNodes.unobserve(nodesHandler),
       () => yEdges.unobserve(edgesHandler),
       () => yGroups.unobserve(groupsHandler),
       () => yComments.unobserve(commentsHandler),
+      () => yMeta.unobserve(metaHandler),
     );
-
   }
 
   unbind() {
@@ -62,178 +75,127 @@ export class WorkflowYjsBridge {
     this._unsubscribers = [];
   }
 
-  // Local changes from canvas → Yjs
-  onNodesChanged(nodes: WorkflowNode[]) {
+  /**
+   * Writes a whole local list into its map: changed entries are set, and an
+   * entry the list no longer has is deleted only when this participant held
+   * it (on screen, or in the list handed over before). An entry another
+   * participant added that has not been drawn here yet is therefore never
+   * deleted by a list that was built without it.
+   */
+  private _writeList<T>(kind: Kind, items: T[], held: T[], keyOf: (item: T) => string, serialize: (item: T, key: string) => unknown) {
     if (this._isApplyingRemote) return;
-    const yNodes = this.ydoc.getMap('nodes');
-    const currentIds = new Set(nodes.map(n => n.id));
+    const map = this.ydoc.getMap(kind);
+    const current = new Map<string, T>();
+    for (const item of items) {
+      const key = keyOf(item);
+      // An undefined or empty key throws deep inside the Yjs encoder.
+      if (validId(key)) current.set(key, item);
+    }
+    const heldKeys = new Set(this._lastLocalKeys[kind]);
+    for (const item of held) heldKeys.add(keyOf(item));
     this.ydoc.transact(() => {
-      nodes.forEach(node => {
-        const serialized = serializeNode(node);
-        if (!serializedValuesEqual(yNodes.get(node.id), serialized)) {
-          yNodes.set(node.id, serialized);
-        }
+      current.forEach((item, key) => {
+        const serialized = serialize(item, key);
+        if (!serializedValuesEqual(map.get(key), serialized)) map.set(key, serialized);
       });
-      yNodes.forEach((_, key) => {
-        if (!currentIds.has(key)) yNodes.delete(key);
+      map.forEach((_, key) => {
+        if (!current.has(key) && heldKeys.has(key)) map.delete(key);
       });
     }, 'local');
+    this._lastLocalKeys[kind] = new Set(current.keys());
+  }
+
+  // Local changes from canvas → Yjs
+  onNodesChanged(nodes: WorkflowNode[]) {
+    this._writeList('nodes', nodes, this.callbacks.getNodes(), node => node?.id, node => serializeNode(node));
   }
 
   onEdgesChanged(edges: WorkflowEdge[]) {
-    if (this._isApplyingRemote) return;
-    const yEdges = this.ydoc.getMap('edges');
-    const currentIds = new Set(edges.map(e => e.id));
-    this.ydoc.transact(() => {
-      edges.forEach(edge => {
-        const serialized = serializeEdge(edge);
-        if (!serializedValuesEqual(yEdges.get(edge.id), serialized)) {
-          yEdges.set(edge.id, serialized);
-        }
-      });
-      yEdges.forEach((_, key) => {
-        if (!currentIds.has(key)) yEdges.delete(key);
-      });
-    }, 'local');
+    // An edge without an id is stored under its endpoints, with that key as its id.
+    this._writeList('edges', edges, this.callbacks.getEdges(), edgeKey,
+      (edge, key) => serializeEdge(validId(edge.id) ? edge : { ...edge, id: key }));
   }
 
   onGroupsChanged(groups: WorkflowGroup[]) {
-    if (this._isApplyingRemote) return;
-    const yGroups = this.ydoc.getMap('groups');
-    const currentIds = new Set(groups.map(g => g.id));
-    this.ydoc.transact(() => {
-      groups.forEach(group => {
-        const serialized = serializeGroup(group);
-        if (!serializedValuesEqual(yGroups.get(group.id), serialized)) {
-          yGroups.set(group.id, serialized);
-        }
-      });
-      yGroups.forEach((_, key) => {
-        if (!currentIds.has(key)) yGroups.delete(key);
-      });
-    }, 'local');
+    this._writeList('groups', groups, this.callbacks.getGroups(), group => group?.id, group => serializeGroup(group));
   }
 
   onCommentsChanged(comments: Comment[]) {
-    if (this._isApplyingRemote) return;
-    const yComments = this.ydoc.getMap('comments');
-    const currentIds = new Set(comments.map(c => c.id));
-    this.ydoc.transact(() => {
-      comments.forEach(comment => {
-        if (!comment.id) return;
-        const serialized = serializeComment(comment);
-        if (!serializedValuesEqual(yComments.get(comment.id), serialized)) {
-          yComments.set(comment.id, serialized);
-        }
-      });
-      yComments.forEach((_, key) => {
-        if (!currentIds.has(key)) yComments.delete(key);
-      });
-    }, 'local');
+    this._writeList('comments', comments, this.callbacks.getComments(), comment => comment?.id, comment => serializeComment(comment));
+  }
+
+  /** The workflow was renamed here. */
+  onNameChanged(name: string) {
+    if (this._isApplyingRemote || !name) return;
+    const meta = this.ydoc.getMap('meta');
+    if (meta.get('name') === name) return;
+    this.ydoc.transact(() => { meta.set('name', name); }, 'local');
   }
 
   // Yjs → React state (remote changes)
-  private _onYjsNodesChange(event: Y.YMapEvent<unknown>, yNodes: Y.Map<unknown>) {
+  private _applyRemote<T>(
+    event: Y.YMapEvent<unknown>,
+    map: Y.Map<unknown>,
+    current: T[],
+    keyOf: (item: T) => string,
+    read: (raw: unknown, key: string, existing: T | undefined) => T,
+    apply: (items: T[]) => void,
+  ) {
     // Canvas handlers already applied our own Yjs writes to React state.
     if (this._isApplyingRemote || event.transaction.origin === 'local') return;
     this._isApplyingRemote = true;
     try {
-      const currentNodes = this.callbacks.getNodes();
-      const nodeMap = new Map(currentNodes.map(n => [n.id, n]));
-
+      const items = new Map(current.map(item => [keyOf(item), item]));
       event.changes.keys.forEach((change, key) => {
-        if (change.action === 'add' || change.action === 'update') {
-          const raw = yNodes.get(key);
-          if (raw === undefined) return;
-          try {
-            const nodeData = deserializeNode(raw);
-            const existing = nodeMap.get(key);
-            if (existing) {
-              nodeMap.set(key, { ...existing, ...nodeData, id: key });
-            } else {
-              nodeMap.set(key, nodeData);
-            }
-          } catch { /* skip invalid */ }
-        } else if (change.action === 'delete') {
-          nodeMap.delete(key);
+        if (change.action === 'delete') {
+          items.delete(key);
+          return;
         }
+        const raw = map.get(key);
+        if (raw === undefined) return;
+        try {
+          items.set(key, read(raw, key, items.get(key)));
+        } catch { /* skip invalid */ }
       });
-
-      this.callbacks.onNodesChange(Array.from(nodeMap.values()));
+      apply(Array.from(items.values()));
     } finally {
       this._isApplyingRemote = false;
     }
+  }
+
+  private _onYjsNodesChange(event: Y.YMapEvent<unknown>, yNodes: Y.Map<unknown>) {
+    this._applyRemote(event, yNodes, this.callbacks.getNodes(), node => node.id, (raw, key, existing) => {
+      // The stored node replaces the local one, so a field another participant
+      // removed (the parent frame, on ungroup) goes here too. Only the node's
+      // catalogue entry, which is never stored, is kept.
+      const node = { ...deserializeNode(raw), id: key };
+      if (existing?.node_info) node.node_info = existing.node_info;
+      return node;
+    }, this.callbacks.onNodesChange);
   }
 
   private _onYjsEdgesChange(event: Y.YMapEvent<unknown>, yEdges: Y.Map<unknown>) {
-    if (this._isApplyingRemote || event.transaction.origin === 'local') return;
-    this._isApplyingRemote = true;
-    try {
-      const currentEdges = this.callbacks.getEdges();
-      const edgeMap = new Map(currentEdges.map(e => [e.id, e]));
-
-      event.changes.keys.forEach((change, key) => {
-        if (change.action === 'add' || change.action === 'update') {
-          const raw = yEdges.get(key);
-          if (raw === undefined) return;
-          try {
-            edgeMap.set(key, deserializeEdge(raw));
-          } catch { /* skip invalid */ }
-        } else if (change.action === 'delete') {
-          edgeMap.delete(key);
-        }
-      });
-
-      this.callbacks.onEdgesChange(Array.from(edgeMap.values()));
-    } finally {
-      this._isApplyingRemote = false;
-    }
+    this._applyRemote(event, yEdges, this.callbacks.getEdges(), edgeKey, raw => deserializeEdge(raw), this.callbacks.onEdgesChange);
   }
 
   private _onYjsGroupsChange(event: Y.YMapEvent<unknown>, yGroups: Y.Map<unknown>) {
-    if (this._isApplyingRemote || event.transaction.origin === 'local') return;
-    this._isApplyingRemote = true;
-    try {
-      const currentGroups = this.callbacks.getGroups();
-      const groupMap = new Map(currentGroups.map(g => [g.id, g]));
-
-      event.changes.keys.forEach((change, key) => {
-        if (change.action === 'add' || change.action === 'update') {
-          const raw = yGroups.get(key);
-          if (raw === undefined) return;
-          try {
-            groupMap.set(key, deserializeGroup(raw));
-          } catch { /* skip invalid */ }
-        } else if (change.action === 'delete') {
-          groupMap.delete(key);
-        }
-      });
-
-      this.callbacks.onGroupsChange(Array.from(groupMap.values()));
-    } finally {
-      this._isApplyingRemote = false;
-    }
+    this._applyRemote(event, yGroups, this.callbacks.getGroups(), group => group.id, (raw, _key, existing) => {
+      const group = deserializeGroup(raw);
+      return existing?.selected ? { ...group, selected: true } : group;
+    }, this.callbacks.onGroupsChange);
   }
 
   private _onYjsCommentsChange(event: Y.YMapEvent<unknown>, yComments: Y.Map<unknown>) {
-    if (this._isApplyingRemote || event.transaction.origin === 'local') return;
+    this._applyRemote(event, yComments, this.callbacks.getComments(), comment => comment.id, raw => deserializeComment(raw), this.callbacks.onCommentsChange);
+  }
+
+  private _onYjsMetaChange(event: Y.YMapEvent<unknown>, yMeta: Y.Map<unknown>) {
+    if (this._isApplyingRemote || event.transaction.origin === 'local' || !event.changes.keys.has('name')) return;
+    const name = yMeta.get('name');
+    if (typeof name !== 'string' || !name) return;
     this._isApplyingRemote = true;
     try {
-      const commentMap = new Map(this.callbacks.getComments().map(c => [c.id, c]));
-
-      event.changes.keys.forEach((change, key) => {
-        if (change.action === 'add' || change.action === 'update') {
-          const raw = yComments.get(key);
-          if (raw === undefined) return;
-          try {
-            commentMap.set(key, deserializeComment(raw));
-          } catch { /* skip invalid */ }
-        } else if (change.action === 'delete') {
-          commentMap.delete(key);
-        }
-      });
-
-      this.callbacks.onCommentsChange(Array.from(commentMap.values()));
+      this.callbacks.onNameChange?.(name);
     } finally {
       this._isApplyingRemote = false;
     }

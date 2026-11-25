@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { setCollabRemoteBase } from '../../collab/remoteBase';
+import { setCollabRemoteBase } from '../../api/remoteBase';
 import type { CollabLinkTarget } from '../../collab/shareLinks';
+import { requestCollab } from '../../state/collabSession';
 
 interface DeepLinkPayload {
   host: string;
@@ -28,8 +29,8 @@ export function isValidRemoteBase(base: string | null): boolean {
   }
 }
 
-export function useDeepLinkJoin(opts: { onJoin: (target: CollabLinkTarget) => void }): void {
-  const { onJoin } = opts;
+/** Joins the room of a bionodulo://open link the desktop app was opened with. */
+export function useDeepLinkJoin(): void {
   useEffect(() => {
     const tauri = (window as unknown as {
       __TAURI__?: {
@@ -56,12 +57,12 @@ export function useDeepLinkJoin(opts: { onJoin: (target: CollabLinkTarget) => vo
       // same-origin instead. Note this proves the base IS a trycloudflare quick
       // tunnel, not that it's the *legitimate* host — trycloudflare tunnels are
       // open to anyone, so opening an untrusted bionodulo://open link is a trust
-      // decision (matching trycloudflare's ephemeral-tunnel model). onJoin fires
-      // regardless; the workflow id is re-validated server-side against the invite.
+      // decision (matching trycloudflare's ephemeral-tunnel model). The join is asked
+      // for regardless; the workflow id is re-validated server-side against the invite.
       if (isValidRemoteBase(remoteBase)) {
         setCollabRemoteBase(remoteBase);
       }
-      onJoin(target);
+      requestCollab({ type: 'join', target });
     }).then((fn) => {
       if (cancelled) {
         fn();
@@ -74,5 +75,5 @@ export function useDeepLinkJoin(opts: { onJoin: (target: CollabLinkTarget) => vo
       cancelled = true;
       unlisten?.();
     };
-  }, [onJoin]);
+  }, []);
 }

@@ -1,9 +1,10 @@
 // The node selection, and what collaborators see of this user: the selection
-// and the pointer, published to the collaboration awareness.
+// and the pointer, written into the open room's presence (nothing happens
+// when no room is open).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useReactFlow, type OnSelectionChangeParams } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
-import type { AwarenessState } from '../../../collab/types';
+import { setLocalCursor, setLocalSelection } from '../../../collab/awarenessStore';
 import { editableTarget } from '../../../commands/keybindingService';
 import { publishSelection } from '../../../features/inspector/inspectorState';
 import { selectedNodeIdAtom } from '../../../state/uiAtoms';
@@ -24,15 +25,13 @@ export function endOutsideTextSelection(event: React.PointerEvent<HTMLElement>):
   selection.removeAllRanges();
 }
 
-export function useCanvasSelection(onCollabSelection?: (selection: AwarenessState['selection']) => void) {
+export function useCanvasSelection() {
   const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
   // Reactive selection (for the multi-select toolbar); the ref mirror is for
   // callbacks that need the latest value without re-binding.
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedIdsRef = useRef<Set<string>>(new Set());
   const selectedLinkIdsRef = useRef<Set<string>>(new Set());
-  const onCollabSelectionRef = useRef(onCollabSelection);
-  onCollabSelectionRef.current = onCollabSelection;
   const onSelectionChange = useCallback((params: OnSelectionChangeParams) => {
     const idList = params.nodes.map(n => n.id);
     const ids = new Set(idList);
@@ -41,21 +40,18 @@ export function useCanvasSelection(onCollabSelection?: (selection: AwarenessStat
     setSelectedIds(idList);
     setSelectedNodeId(ids.size === 1 ? idList[0] : null);
     publishSelection(idList);
-    onCollabSelectionRef.current?.({ nodeIds: idList, box: null });
+    setLocalSelection({ nodeIds: idList, box: null });
   }, [setSelectedNodeId]);
   return { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange };
 }
 
 // The pointer is published in flow (world) coordinates, throttled to one update
 // per animation frame so pointer moves do not flood the network.
-export function useCursorBroadcast(onCollabCursor?: (cursor: AwarenessState['cursor']) => void) {
+export function useCursorBroadcast() {
   const rf = useReactFlow();
-  const onCollabCursorRef = useRef(onCollabCursor);
-  onCollabCursorRef.current = onCollabCursor;
   const cursorRafRef = useRef<number | null>(null);
   const pendingCursorRef = useRef<{ x: number; y: number } | null>(null);
   const onMouseMove = useCallback((e: React.MouseEvent) => {
-    if (!onCollabCursorRef.current) return;
     pendingCursorRef.current = { x: e.clientX, y: e.clientY };
     if (cursorRafRef.current != null) return;
     cursorRafRef.current = requestAnimationFrame(() => {
@@ -63,12 +59,12 @@ export function useCursorBroadcast(onCollabCursor?: (cursor: AwarenessState['cur
       const p = pendingCursorRef.current;
       if (!p) return;
       const world = rf.screenToFlowPosition({ x: p.x, y: p.y });
-      onCollabCursorRef.current?.({ x: p.x, y: p.y, visible: true, worldX: world.x, worldY: world.y });
+      setLocalCursor({ x: p.x, y: p.y, visible: true, worldX: world.x, worldY: world.y });
     });
   }, [rf]);
   const onMouseLeave = useCallback(() => {
     if (cursorRafRef.current != null) { cancelAnimationFrame(cursorRafRef.current); cursorRafRef.current = null; }
-    onCollabCursorRef.current?.({ x: 0, y: 0, visible: false });
+    setLocalCursor({ x: 0, y: 0, visible: false });
   }, []);
   useEffect(() => () => {
     if (cursorRafRef.current != null) cancelAnimationFrame(cursorRafRef.current);

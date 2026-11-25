@@ -1,0 +1,315 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAuthSession, getToken } from '../auth/authStorage';
+import { collabSessionReducer, useCollabSession, type CollabSessionEvent } from '../collab/session/useCollabSession';
+import { cloudInviteTransport, localRoomTransport, type SessionShell } from '../collab/session/transports';
+import { activeModalAtom } from '../features/modals/modalRegistry';
+import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
+import {
+  collabRequestsAtom, collabSessionAtom, IDLE_COLLAB_SESSION, requestCollab, useCollabBackendSwitch, useCollabShare,
+  type CollabSessionState,
+} from '../state/collabSession';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import type { Workflow } from '../types';
+import '../i18n';
+
+const api = vi.hoisted(() => {
+  class ApiError extends Error {
+    constructor(message: string, readonly status: number, readonly statusText: string, readonly body: unknown) { super(message); }
+  }
+  return { ApiError, apiPost: vi.fn(), apiGet: vi.fn(), apiDelete: vi.fn() };
+});
+const website = vi.hoisted(() => ({ call: vi.fn() }));
+const settings = vi.hoisted(() => ({ values: {} as Record<string, unknown>, setSetting: vi.fn() }));
+
+vi.mock('../api/client', () => api);
+vi.mock('../api/website', () => website);
+vi.mock('../state/logging', () => ({ logError: vi.fn() }));
+vi.mock('../settings/store', () => ({
+  useSettingsReady: () => true,
+  getSetting: (key: string) => settings.values[key] ?? false,
+  setSetting: (key: string, value: unknown) => { settings.values[key] = value; settings.setSetting(key, value); },
+}));
+
+const store = getDefaultStore();
+const session = () => store.get(collabSessionAtom);
+const toasts = () => getNotificationsSnapshot().map(toast => ({ tone: toast.tone, title: toast.title, message: toast.message }));
+
+function workflow(id = 'wf-open'): Workflow {
+  return { id, version: '2.0', app: 'bionodulo', name: 'Open', description: '', nodes: [], edges: [], groups: [], outputs: {} };
+}
+
+/** The editor around the session: one tab on screen. */
+function editor(openCloudWorkflow = vi.fn(async () => true)) {
+  const state = { tab: workflow() };
+  const shell: SessionShell = {
+    getWorkflow: () => state.tab,
+    updateWorkflow: partial => { state.tab = { ...state.tab, ...partial }; },
+    openCloudWorkflow,
+  };
+  return { shell, state, openCloudWorkflow };
+}
+
+const signedIn = { id: 'user-1', name: 'Ada', color: '#123456' };
+const cloudEditor = { editorMode: true, cloudMode: false, user: { id: 'user-1' } } as unknown as CloudConfig;
+const localHost = { editorMode: false, cloudMode: false, user: null } as unknown as CloudConfig;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  dismissAllNotifications();
+  settings.values = {};
+  store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
+  store.set(collabRequestsAtom, []);
+  store.set(authUserAtom, null);
+  store.set(showAuthDialogAtom, false);
+  store.set(requestedWorkflowIdAtom, null);
+  store.set(activeModalAtom, null);
+  store.set(cloudConfigAtom, localHost);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
+});
+
+describe('the session reducer', () => {
+  const run = (events: CollabSessionEvent[], from: CollabSessionState = IDLE_COLLAB_SESSION) => events.reduce(collabSessionReducer, from);
+  const target = { workflowId: 'wf-room', inviteToken: 'inv' };
+
+  it('goes from idle through sign-in and joining to active, and back to idle on leave', () => {
+    const pending = run([{ type: 'authRequired', action: { type: 'join', target } }]);
+    expect(pending).toMatchObject({ status: 'authPending', pending: { type: 'join', target } });
+    const joining = run([{ type: 'started' }], pending);
+    expect(joining).toMatchObject({ status: 'joining', pending: null });
+    const active = run([{ type: 'opened', invite: target, publicBaseUrl: 'https://a.trycloudflare.com' }], joining);
+    expect(active).toEqual({ status: 'active', pending: null, invite: target, publicBaseUrl: 'https://a.trycloudflare.com', cloudLink: null });
+    expect(run([{ type: 'left' }], active)).toEqual(IDLE_COLLAB_SESSION);
+  });
+
+  it('returns to idle when sign-in is cancelled or the room cannot be opened', () => {
+    expect(run([{ type: 'authRequired', action: { type: 'create' } }, { type: 'authCancelled' }])).toEqual(IDLE_COLLAB_SESSION);
+    expect(run([{ type: 'started' }, { type: 'failed' }])).toEqual(IDLE_COLLAB_SESSION);
+    expect(run([{ type: 'started' }, { type: 'cancelled' }])).toEqual(IDLE_COLLAB_SESSION);
+  });
+
+  it('keeps an open session through a second link request, a join that is given up and a stray cancel', () => {
+    const active = run([{ type: 'started' }, { type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/1' } }]);
+    expect(run([{ type: 'started' }], active)).toEqual(active);
+    expect(run([{ type: 'started' }, { type: 'cancelled' }], active)).toEqual(active);
+    expect(run([{ type: 'authCancelled' }], active)).toEqual(active);
+    // A new link replaces the old one and keeps the rest.
+    expect(run([{ type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/2' } }], active).cloudLink?.link).toBe('https://x/2');
+  });
+
+  it('closes the room while a rejected token waits for a new sign-in', () => {
+    const active = run([{ type: 'started' }, { type: 'opened' }]);
+    expect(run([{ type: 'authRequired', action: { type: 'create' } }], active).status).toBe('authPending');
+  });
+});
+
+describe('the local transport', () => {
+  it('creates a room, stores a starting point for guests, and hands out a link through the tunnel', async () => {
+    const { shell } = editor();
+    api.apiPost.mockImplementation(async (path: string) => {
+      if (path === '/api/collab/rooms') return { workflow_id: 'wf-open', invite_token: 'inv-1', role: 'owner', public_url: null };
+      if (path === '/api/collab/tunnel') return { public_url: 'https://calm-river.trycloudflare.com' };
+      return {};
+    });
+    const { t } = (await import('../i18n')).default;
+
+    const opened = await localRoomTransport.create(shell, t);
+    expect(opened).toEqual({ invite: { workflowId: 'wf-open', inviteToken: 'inv-1' }, publicBaseUrl: 'https://calm-river.trycloudflare.com' });
+    expect(api.apiPost.mock.calls.map(call => call[0])).toEqual(['/api/collab/rooms', '/api/collab/tunnel', '/api/collab/workflows/wf-open/snapshot']);
+    const copied = vi.mocked(navigator.clipboard.writeText).mock.calls[0][0];
+    expect(copied).toContain('/j#h=https%3A%2F%2Fcalm-river.trycloudflare.com&w=wf-open&i=inv-1');
+    expect(store.get(activeModalAtom)?.id).toBe('share');
+    expect(toasts()).toEqual([{ tone: 'success', title: 'Collaboration link copied', message: 'Share it with collaborators while this app is running.' }]);
+  });
+
+  it('joins a room by making the tab on screen that workflow', async () => {
+    const { shell, state } = editor();
+    api.apiPost.mockResolvedValue({ workflow_id: 'wf-room', role: 'viewer' });
+    const { t } = (await import('../i18n')).default;
+    const opened = await localRoomTransport.join({ workflowId: 'wf-room', inviteToken: 'inv' }, shell, t);
+    expect(state.tab.id).toBe('wf-room');
+    expect(api.apiPost).toHaveBeenCalledWith('/api/collab/rooms/join', { workflow_id: 'wf-room', invite_token: 'inv' });
+    expect(opened).toEqual({ invite: { workflowId: 'wf-room', inviteToken: 'inv' } });
+    expect(toasts()).toContainEqual(expect.objectContaining({ title: 'Joined collaboration', message: 'Connected as Viewer.' }));
+  });
+});
+
+describe('the cloud transport', () => {
+  it('makes a share link for the workflow on screen and offers to invite teammates', async () => {
+    const { shell } = editor();
+    website.call.mockResolvedValue({ link: 'https://cloud.example/build?workflow=wf-open&invite=bni_1', token: 'bni_1' });
+    const { t } = (await import('../i18n')).default;
+    const opened = await cloudInviteTransport.create(shell, t);
+    expect(website.call).toHaveBeenCalledWith('/collab/invites', expect.objectContaining({ body: JSON.stringify({ workflowId: 'wf-open', role: 'editor' }) }));
+    expect(opened).toEqual({ cloudLink: { workflowId: 'wf-open', link: 'https://cloud.example/build?workflow=wf-open&invite=bni_1' } });
+    expect(api.apiPost).not.toHaveBeenCalled();
+    expect(store.get(activeModalAtom)?.id).toBe('invite');
+  });
+
+  it('still opens the room for the team when the link cannot be made, and stays in the Share dialog that asked', async () => {
+    const { shell } = editor();
+    store.set(activeModalAtom, { id: 'share', args: undefined });
+    website.call.mockRejectedValue(new Error('Only the owner can create share links'));
+    const { t } = (await import('../i18n')).default;
+    expect(await cloudInviteTransport.create(shell, t)).toEqual({});
+    expect(store.get(activeModalAtom)?.id).toBe('share');
+    expect(toasts()).toContainEqual(expect.objectContaining({ tone: 'info', message: 'Live collaboration is on. Invite teammates to edit together.' }));
+  });
+
+  it('joins by opening the team workflow, and gives up when it cannot be opened', async () => {
+    const { t } = (await import('../i18n')).default;
+    const opens = editor();
+    expect(await cloudInviteTransport.join({ workflowId: 'wf-team' }, opens.shell, t)).toEqual({});
+    expect(opens.openCloudWorkflow).toHaveBeenCalledWith('wf-team');
+    const refused = editor(vi.fn(async () => false));
+    expect(await cloudInviteTransport.join({ workflowId: 'wf-gone' }, refused.shell, t)).toBeNull();
+    expect(toasts()).toContainEqual(expect.objectContaining({ tone: 'error', title: 'Could not join collaboration' }));
+  });
+});
+
+describe('a session in the editor', () => {
+  const mount = (transport = localRoomTransport, host = editor()) => ({
+    host,
+    ...renderHook(() => useCollabSession({ shell: host.shell, transport })),
+  });
+  const rooms = (answer: () => Promise<unknown>) => api.apiPost.mockImplementation(async (path: string) => {
+    if (path === '/api/collab/rooms') return answer();
+    if (path === '/api/collab/tunnel') return { public_url: null };
+    return {};
+  });
+  const room = { workflow_id: 'wf-open', invite_token: 'inv-1', role: 'owner', public_url: null };
+
+  it('asks a person who is not signed in to sign in, and creates the room once they have', async () => {
+    rooms(async () => room);
+    api.apiGet.mockRejectedValue(new api.ApiError('no token', 401, 'Unauthorized', null));
+    const { result } = mount();
+    act(() => requestCollab({ type: 'create' }));
+    await waitFor(() => expect(session().status).toBe('authPending'));
+    expect(result.current.authDialog.open).toBe(true);
+    expect(api.apiPost).not.toHaveBeenCalled();
+
+    // The dialog signed them in.
+    act(() => {
+      setAuthSession({ token: 'e30.e30.sig', user: signedIn });
+      result.current.authDialog.onLogin('Ada');
+    });
+    await waitFor(() => expect(session().status).toBe('active'));
+    expect(result.current.authDialog.open).toBe(false);
+    expect(session().invite).toEqual({ workflowId: 'wf-open', inviteToken: 'inv-1' });
+  });
+
+  it('returns to idle when the sign-in dialog is closed without signing in', async () => {
+    const { result } = mount();
+    act(() => requestCollab({ type: 'create' }));
+    await waitFor(() => expect(result.current.authDialog.open).toBe(true));
+    act(() => result.current.authDialog.onClose());
+    expect(session()).toEqual(IDLE_COLLAB_SESSION);
+    expect(result.current.authDialog.open).toBe(false);
+  });
+
+  it('keeps the sign-in dialog open when the host rejects the token while creating a link', async () => {
+    store.set(authUserAtom, signedIn);
+    setAuthSession({ token: 'e30.e30.sig', user: signedIn });
+    api.apiGet.mockResolvedValue({ user_id: 'user-1', name: 'Ada' });
+    rooms(async () => { throw new api.ApiError('expired', 401, 'Unauthorized', null); });
+    const { result } = mount();
+
+    act(() => requestCollab({ type: 'create' }));
+    await waitFor(() => expect(result.current.authDialog.open).toBe(true));
+    // The session stays wanted, so nothing closes the dialog again, and the action waits for the new sign-in.
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.authDialog.open).toBe(true);
+    expect(session()).toMatchObject({ status: 'authPending', pending: { type: 'create' } });
+    expect(getToken()).toBeNull();
+    expect(store.get(authUserAtom)).toBeNull();
+    expect(toasts()).toEqual([]);
+
+    // Signing in again runs the create that waited, once.
+    rooms(async () => room);
+    act(() => {
+      setAuthSession({ token: 'e30.e30.sig2', user: signedIn });
+      result.current.authDialog.onLogin('Ada');
+    });
+    await waitFor(() => expect(session().status).toBe('active'));
+    expect(api.apiPost.mock.calls.filter(call => call[0] === '/api/collab/rooms')).toHaveLength(2);
+  });
+
+  it("shows the host's reason and keeps the identity when the host refuses this person", async () => {
+    store.set(authUserAtom, signedIn);
+    setAuthSession({ token: 'e30.e30.sig', user: signedIn });
+    api.apiGet.mockResolvedValue({ user_id: 'user-1', name: 'Ada' });
+    rooms(async () => { throw new api.ApiError('HTTP 403', 403, 'Forbidden', { detail: 'Only the owner can create share links' }); });
+    const { result } = mount();
+    act(() => requestCollab({ type: 'create' }));
+    await waitFor(() => expect(toasts()).toHaveLength(1));
+    expect(toasts()[0]).toEqual({ tone: 'error', title: 'Could not create collaboration link', message: 'Only the owner can create share links' });
+    expect(session()).toEqual(IDLE_COLLAB_SESSION);
+    expect(getToken()).toBe('e30.e30.sig');
+    expect(result.current.authDialog.open).toBe(false);
+  });
+
+  it('joins a team workflow from a link, and leaves the session on request', async () => {
+    store.set(authUserAtom, signedIn);
+    store.set(cloudConfigAtom, cloudEditor);
+    const host = editor();
+    mount(cloudInviteTransport, host);
+    act(() => requestCollab({ type: 'join', target: { workflowId: 'wf-team' } }));
+    await waitFor(() => expect(session().status).toBe('active'));
+    expect(store.get(requestedWorkflowIdAtom)).toBe('wf-team');
+    expect(host.openCloudWorkflow).toHaveBeenCalledWith('wf-team');
+
+    act(() => requestCollab({ type: 'leave' }));
+    expect(session()).toEqual(IDLE_COLLAB_SESSION);
+    expect(store.get(requestedWorkflowIdAtom)).toBeNull();
+    expect(toasts()).toContainEqual(expect.objectContaining({ tone: 'info', title: 'Collaboration stopped' }));
+  });
+
+  it('keeps an open cloud session when another workflow cannot be joined', async () => {
+    store.set(authUserAtom, signedIn);
+    store.set(cloudConfigAtom, cloudEditor);
+    const host = editor(vi.fn(async (id: string) => id !== 'wf-gone'));
+    mount(cloudInviteTransport, host);
+    act(() => requestCollab({ type: 'join', target: { workflowId: 'wf-team' } }));
+    await waitFor(() => expect(session().status).toBe('active'));
+    act(() => requestCollab({ type: 'join', target: { workflowId: 'wf-gone' } }));
+    await waitFor(() => expect(host.openCloudWorkflow).toHaveBeenCalledWith('wf-gone'));
+    await act(async () => { await Promise.resolve(); });
+    expect(session().status).toBe('active');
+  });
+});
+
+describe('what the controls show of a session', () => {
+  it('shows the link made for the workflow on screen, not one made for another tab', () => {
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'wf-a', link: 'https://cloud.example/a' } });
+    const onA = renderHook(() => useCollabShare('wf-a')).result.current;
+    expect(onA).toMatchObject({ enabled: true, shareLink: 'https://cloud.example/a', linkCreated: true });
+    const onB = renderHook(() => useCollabShare('wf-b')).result.current;
+    expect(onB.linkCreated).toBe(false);
+    expect(onB.shareLink).toContain('workflow=wf-b');
+    expect(onB.shareLink).not.toContain('cloud.example/a');
+  });
+
+  it('offers to join the room a followed link asked for, while no session is on', () => {
+    store.set(requestedWorkflowIdAtom, 'wf-a');
+    expect(renderHook(() => useCollabShare('wf-a')).result.current).toMatchObject({ enabled: false, hasJoinLink: true });
+    expect(renderHook(() => useCollabShare('wf-b')).result.current.hasJoinLink).toBe(false);
+  });
+});
+
+describe('the backend switch', () => {
+  it('is turned off when the editor starts, on while a session is wanted and off again when it ends', () => {
+    // A window closed in the middle of a session left it on.
+    settings.values['bionodulo.collab.enabled'] = true;
+    renderHook(() => useCollabBackendSwitch());
+    expect(settings.setSetting.mock.calls).toEqual([['bionodulo.collab.enabled', false]]);
+
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'authPending', pending: { type: 'create' } }));
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active' }));
+    expect(settings.setSetting.mock.calls).toEqual([['bionodulo.collab.enabled', false], ['bionodulo.collab.enabled', true]]);
+
+    act(() => store.set(collabSessionAtom, IDLE_COLLAB_SESSION));
+    expect(settings.setSetting).toHaveBeenLastCalledWith('bionodulo.collab.enabled', false);
+  });
+});

@@ -28,8 +28,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import type { Clerk } from '@clerk/clerk-js';
-import { getUserColor } from '../../collab';
-import { clearToken, registerTokenRefresher, setAuthUser, setToken } from '../../collab/authStorage';
+import { getUserColor } from '../../auth/userColor';
+import { clearToken, registerTokenRefresher, setAuthUser, setToken } from '../../auth/authStorage';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { logError } from '../../state/logging';
 

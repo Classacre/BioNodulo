@@ -13,7 +13,7 @@ import {
   type CloudWriteContext, type WorkflowRow,
 } from '../../api/website';
 import type { CloudRunTarget } from '../../api/runs';
-import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';

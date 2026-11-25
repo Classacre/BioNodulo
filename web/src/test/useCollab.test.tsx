@@ -1,75 +1,297 @@
-import { renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCollab } from '../collab/useCollab';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as Y from 'yjs';
+import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
+import { getRoster } from '../collab/awarenessStore';
 import type { CollabUser } from '../collab/types';
+import { MAX_REFUSED_RENEWALS, TOKEN_RENEW_BEFORE_MS, useCollab } from '../collab/useCollab';
 
-const authMocks = vi.hoisted(() => ({
-  getToken: vi.fn(),
-}));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+const auth = vi.hoisted(() => ({ getToken: vi.fn<() => string | null>() }));
+const website = vi.hoisted(() => {
+  class WebsiteApiError extends Error {
+    constructor(message: string, readonly status: number) { super(message); }
+  }
+  return { getCollabClientToken: vi.fn(), call: vi.fn(), WebsiteApiError };
+});
 
-const websocketMocks = vi.hoisted(() => ({
-  WebsocketProvider: vi.fn(function WebsocketProvider() {
-    return {
-      shouldConnect: true,
-      wsUnsuccessfulReconnects: 0,
-      on: vi.fn(),
-      off: vi.fn(),
-      disconnect: vi.fn(),
-      destroy: vi.fn(),
-    };
-  }),
-}));
+/** The socket provider as far as useCollab drives it: what it was opened with, and the events it reports. */
+const sockets = vi.hoisted(() => {
+  type Handler = (...args: never[]) => void;
+  class FakeProvider {
+    static opened: FakeProvider[] = [];
+    params: Record<string, string>;
+    shouldConnect = true;
+    wsconnected = false;
+    wsUnsuccessfulReconnects = 0;
+    private handlers = new Map<string, Set<Handler>>();
+    disconnect = vi.fn(() => { this.shouldConnect = false; this.wsconnected = false; });
+    destroy = vi.fn();
+    constructor(readonly url: string, readonly room: string, readonly doc: Y.Doc, options: { params: Record<string, string> }) {
+      this.params = options.params;
+      FakeProvider.opened.push(this);
+    }
+    on(event: string, handler: Handler) {
+      if (!this.handlers.has(event)) this.handlers.set(event, new Set());
+      this.handlers.get(event)!.add(handler);
+    }
+    emit(event: string, ...args: unknown[]) {
+      this.handlers.get(event)?.forEach(handler => (handler as (...a: unknown[]) => void)(...args));
+    }
+    /** The socket opened and the room sent its content. */
+    connect() {
+      this.wsconnected = true;
+      this.wsUnsuccessfulReconnects = 0;
+      this.emit('status', { status: 'connected' });
+      this.emit('sync', true);
+    }
+    /** A connection attempt the server refused or that never got through. */
+    fail() {
+      this.wsconnected = false;
+      this.emit('connection-error', new Event('error'));
+      this.wsUnsuccessfulReconnects += 1;
+      this.emit('connection-close', null);
+      this.emit('status', { status: 'connecting' });
+    }
+  }
+  return { FakeProvider };
+});
 
+vi.mock('../collab/config', () => transport);
+vi.mock('../auth/authStorage', () => auth);
+vi.mock('../api/website', () => website);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
-vi.mock('../collab/auth', () => authMocks);
-vi.mock('y-websocket', () => websocketMocks);
+vi.mock('y-websocket', () => ({ WebsocketProvider: sockets.FakeProvider }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
-  // i18n/index.ts (pulled in transitively) calls i18n.use(initReactI18next),
-  // so the mock must provide it or module init throws.
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 
-const currentUser: CollabUser = {
-  id: 'user-1',
-  name: 'Ada',
-  color: '#cc3366',
-  role: 'owner',
-};
+const user: CollabUser = { id: 'user-1', name: 'Ada', color: '#cc3366', role: 'owner' };
+const store = getDefaultStore();
+const opened = () => sockets.FakeProvider.opened;
+const seconds = (ms: number) => Math.floor(ms / 1000);
 
-describe('useCollab', () => {
-  beforeEach(() => {
-    websocketMocks.WebsocketProvider.mockClear();
-    authMocks.getToken.mockReset();
-  });
+async function openRoom(workflowId = 'workflow-1') {
+  const hook = renderHook(({ id }: { id: string | null }) => useCollab(id, user), { initialProps: { id: workflowId as string | null } });
+  await waitFor(() => expect(hook.result.current.room).not.toBeNull());
+  return { ...hook, provider: opened()[opened().length - 1] };
+}
 
-  it('stays disconnected without a local auth token', () => {
-    authMocks.getToken.mockReturnValue('');
+beforeEach(() => {
+  sockets.FakeProvider.opened = [];
+  transport.COLLAB_TRANSPORT = 'local';
+  auth.getToken.mockReset().mockReturnValue('token');
+  website.getCollabClientToken.mockReset();
+  website.call.mockReset();
+  store.set(cloudInviteSessionAtom, null);
+});
+afterEach(() => vi.useRealTimers());
 
-    const { result } = renderHook(() => useCollab('workflow-1', currentUser));
-
-    expect(websocketMocks.WebsocketProvider).not.toHaveBeenCalled();
-    expect(result.current.doc).toBeNull();
+describe('a room on the local transport', () => {
+  it('stays closed without a sign-in token', () => {
+    auth.getToken.mockReturnValue(null);
+    const { result } = renderHook(() => useCollab('workflow-1', user));
+    expect(opened()).toHaveLength(0);
+    expect(result.current.room).toBeNull();
     expect(result.current.connecting).toBe(false);
-    expect(result.current.activeUsers).toEqual([]);
   });
 
-  it('joins the workflow room on the local collab socket with the session id', async () => {
-    authMocks.getToken.mockReturnValue('token');
+  it('opens the workflow room on the collaboration socket with the session id, and announces the person', async () => {
+    const { result, provider } = await openRoom();
+    expect(provider.url).toMatch(/\/ws\/collab$/);
+    expect(provider.room).toBe('workflow-1');
+    expect(provider.params).toEqual({ client: 'y-websocket', token: 'token', session_id: result.current.localSessionId });
+    expect(result.current.room).toEqual({ doc: provider.doc, workflowId: 'workflow-1' });
+    expect(result.current.connecting).toBe(true);
+    expect(result.current.synced).toBe(false);
+    expect(getRoster()).toEqual([]);
+  });
 
-    const { result } = renderHook(() => useCollab('workflow-1', currentUser));
+  it('keeps the same document through a reconnect and remembers that the room has answered', async () => {
+    const { result, provider } = await openRoom();
+    act(() => provider.connect());
+    expect(result.current).toMatchObject({ connected: true, connecting: false, synced: true, error: null });
+    const room = result.current.room;
 
-    await waitFor(() => expect(websocketMocks.WebsocketProvider).toHaveBeenCalledTimes(1));
-    const [url, room, , options] = websocketMocks.WebsocketProvider.mock.calls[0] as unknown as [
-      string, string, unknown, { params: Record<string, string> },
-    ];
-    expect(url).toMatch(/\/ws\/collab$/);
-    expect(room).toBe('workflow-1');
-    expect(options.params).toEqual({
-      client: 'y-websocket',
-      token: 'token',
-      session_id: result.current.localSessionId,
+    act(() => provider.fail());
+    expect(result.current).toMatchObject({ connected: false, connecting: true, synced: true, reconnectAttempt: 1 });
+    expect(result.current.error).toBe('collab.connectionError');
+    // Every retry reports "connecting": the room on screen is still the one that was open.
+    expect(result.current.room).toBe(room);
+    expect(opened()).toHaveLength(1);
+
+    act(() => provider.connect());
+    expect(result.current).toMatchObject({ connected: true, error: null, reconnectAttempt: 0 });
+    expect(result.current.room).toBe(room);
+  });
+
+  it('ends the session when the host closes the socket for this identity', async () => {
+    const { result, provider } = await openRoom();
+    act(() => provider.emit('connection-close', { code: 4403, reason: '' }));
+    expect(result.current).toMatchObject({ connected: false, connecting: false, error: 'collab.connectionForbidden' });
+    expect(provider.disconnect).toHaveBeenCalled();
+  });
+
+  it('never hands out the document of the workflow that was on screen before', async () => {
+    const { result, rerender, provider } = await openRoom('workflow-1');
+    rerender({ id: 'workflow-2' });
+    // In the very render the tab changes, the old room is gone.
+    expect(result.current.room).toBeNull();
+    await waitFor(() => expect(result.current.room?.workflowId).toBe('workflow-2'));
+    expect(provider.destroy).toHaveBeenCalled();
+    expect(result.current.room?.doc).not.toBe(provider.doc);
+  });
+});
+
+describe('a room on the cloud transport', () => {
+  beforeEach(() => { transport.COLLAB_TRANSPORT = 'cloud'; });
+  const minted = (token: string, expiresInMs: number) => ({ room: 'team:workflow-1', token, host: '', expiresAt: seconds(Date.now() + expiresInMs) });
+
+  it('opens with a token the website minted for the team member', async () => {
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { result, provider } = await openRoom();
+    expect(provider.url).toBe('wss://rooms.example/editor');
+    expect(provider.room).toBe('team:workflow-1');
+    expect(provider.params).toEqual({ token: 'first', session_id: result.current.localSessionId });
+  });
+
+  it('gets a new token before the old one expires, without touching the open connection', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { provider } = await openRoom();
+    act(() => provider.connect());
+
+    website.getCollabClientToken.mockResolvedValueOnce(minted('second', 2 * 3_600_000));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_600_000 - TOKEN_RENEW_BEFORE_MS + 1000); });
+    expect(provider.params.token).toBe('second');
+    expect(provider.disconnect).not.toHaveBeenCalled();
+    expect(opened()).toHaveLength(1);
+  });
+
+  it('reconnects a session older than its token with a fresh one', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { result, provider } = await openRoom();
+    act(() => provider.connect());
+    const room = result.current.room;
+
+    // The computer slept past the token's life: no timer ran, the socket is gone
+    // and the room refuses the old token before the socket opens.
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    website.getCollabClientToken.mockResolvedValueOnce(minted('fresh', 3_600_000));
+    await act(async () => { provider.fail(); await Promise.resolve(); });
+    await waitFor(() => expect(provider.params.token).toBe('fresh'));
+
+    act(() => provider.connect());
+    expect(result.current).toMatchObject({ connected: true, error: null });
+    expect(result.current.room).toBe(room);
+  });
+
+  it('does not ask for a token again when the one in hand is new and the network is merely down', async () => {
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { provider } = await openRoom();
+    await act(async () => { provider.fail(); provider.fail(); await Promise.resolve(); });
+    expect(website.getCollabClientToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls the session over once the website keeps refusing a new token and the room cannot be reached', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { result, provider } = await openRoom();
+    act(() => provider.connect());
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    website.getCollabClientToken.mockRejectedValue(new website.WebsiteApiError('Workflow not found', 404));
+
+    for (let attempt = 1; attempt < MAX_REFUSED_RENEWALS; attempt += 1) {
+      await act(async () => { provider.fail(); await Promise.resolve(); await Promise.resolve(); });
+      expect(result.current.connecting).toBe(true);
+    }
+    await act(async () => { provider.fail(); await Promise.resolve(); await Promise.resolve(); });
+    await waitFor(() => expect(result.current.error).toBe('collab.connectionUnauthorized'));
+    expect(result.current).toMatchObject({ connected: false, connecting: false });
+    expect(provider.shouldConnect).toBe(false);
+  });
+
+  it('keeps trying when a new token could not be fetched because the website is unreachable', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { result, provider } = await openRoom();
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    website.getCollabClientToken.mockRejectedValue(new TypeError('Failed to fetch'));
+    for (let attempt = 0; attempt < MAX_REFUSED_RENEWALS + 2; attempt += 1) {
+      await act(async () => { provider.fail(); await Promise.resolve(); await Promise.resolve(); });
+    }
+    expect(result.current.connecting).toBe(true);
+    expect(provider.shouldConnect).toBe(true);
+  });
+
+  describe('for a guest of a share link', () => {
+    const guest = (overrides: Partial<CloudInviteSession> = {}): CloudInviteSession => ({
+      workflowId: 'workflow-1', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
+      room: 'team:workflow-1', roomToken: 'guest-token', roomHost: 'guests.example', roomExpiresAt: Date.now() + 3_600_000,
+      runToken: 'bns_first', name: 'Guest', ...overrides,
     });
-    await waitFor(() => expect(result.current.doc).not.toBeNull());
+    const renewed = (token: string, runToken: string) => ({
+      success: true, room: 'team:workflow-1', token, host: 'guests.example', expiresAt: seconds(Date.now() + 3_600_000), runToken,
+    });
+
+    it('opens with the room access the invitation gave', async () => {
+      store.set(cloudInviteSessionAtom, guest());
+      const { provider } = await openRoom();
+      expect(provider.url).toBe('wss://guests.example/editor');
+      expect(provider.params.token).toBe('guest-token');
+      expect(website.getCollabClientToken).not.toHaveBeenCalled();
+    });
+
+    it('renews with the invitation session and keeps the credential for the renewal after it', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      store.set(cloudInviteSessionAtom, guest());
+      const { result, provider } = await openRoom();
+      act(() => provider.connect());
+      const room = result.current.room;
+
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      website.call.mockResolvedValueOnce(renewed('guest-token-2', 'bns_second'));
+      await act(async () => { provider.fail(); await Promise.resolve(); });
+      await waitFor(() => expect(provider.params.token).toBe('guest-token-2'));
+      expect(website.call).toHaveBeenCalledWith('/collab/token', expect.objectContaining({
+        method: 'POST', headers: { Authorization: 'Bearer bns_first' },
+      }));
+      expect(store.get(cloudInviteSessionAtom)).toMatchObject({ roomToken: 'guest-token-2', runToken: 'bns_second' });
+      // The renewed session does not open another room.
+      expect(result.current.room).toBe(room);
+      expect(opened()).toHaveLength(1);
+
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      website.call.mockResolvedValueOnce(renewed('guest-token-3', 'bns_third'));
+      await act(async () => { provider.fail(); await Promise.resolve(); });
+      await waitFor(() => expect(provider.params.token).toBe('guest-token-3'));
+      expect(website.call).toHaveBeenLastCalledWith('/collab/token', expect.objectContaining({
+        headers: { Authorization: 'Bearer bns_second' },
+      }));
+    });
+
+    it('shows the session as ended when the invitation was revoked or the website cannot renew it', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      store.set(cloudInviteSessionAtom, guest());
+      const { result, provider } = await openRoom();
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      website.call.mockRejectedValue(new website.WebsiteApiError('Invite not found', 404));
+      for (let attempt = 0; attempt < MAX_REFUSED_RENEWALS; attempt += 1) {
+        await act(async () => { provider.fail(); await Promise.resolve(); await Promise.resolve(); });
+      }
+      await waitFor(() => expect(result.current.error).toBe('collab.connectionSessionEnded'));
+      expect(result.current.connecting).toBe(false);
+      expect(store.get(cloudInviteSessionAtom)?.runToken).toBe('bns_first');
+    });
+
+    it("renews at once when the invitation's room token has already run out", async () => {
+      store.set(cloudInviteSessionAtom, guest({ roomExpiresAt: Date.now() - 1000 }));
+      website.call.mockResolvedValueOnce(renewed('guest-token-2', 'bns_second'));
+      const { provider } = await openRoom();
+      expect(provider.params.token).toBe('guest-token-2');
+    });
   });
 });

@@ -1,11 +1,10 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { Provider, createStore } from 'jotai';
+import { Provider, createStore, useAtom } from 'jotai';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
-import { cloudConfigAtom } from '../state/appAtoms';
+import { cloudConfigAtom, requestedWorkflowIdAtom } from '../state/appAtoms';
 import { readOpenWorkflowRecord, writeOpenWorkflows } from '../state/openWorkflows';
-import { useCollabRoomTarget } from '../hooks/collab/useCollabRoomTarget';
 
 const website = vi.hoisted(() => ({
   listCloudWorkflows: vi.fn(), getCloudWorkflow: vi.fn(),
@@ -48,7 +47,10 @@ beforeEach(() => {
 
 function useEditorIdentity() {
   const editor = useWorkflow();
-  return { ...editor, ...useCollabRoomTarget(editor.activeWorkflow.id) };
+  // A room opens for the workflow on screen only once the workflow that was asked for is the one on screen.
+  const [requestedWorkflowId, setRequestedWorkflowId] = useAtom(requestedWorkflowIdAtom);
+  const requestedWorkflowPending = Boolean(requestedWorkflowId && editor.activeWorkflow.id !== requestedWorkflowId);
+  return { ...editor, requestedWorkflowId, setRequestedWorkflowId, requestedWorkflowPending };
 }
 
 describe('App navigation and explicit collaboration identity', () => {

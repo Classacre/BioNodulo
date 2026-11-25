@@ -112,8 +112,8 @@ vi.mock('../components/modals/AIWorkflowModal', async () => {
       }, createElement('textarea', { 'aria-label': 'AI draft' })),
   };
 });
-vi.mock('../collab', () => ({
-  CommentsPanel: ({ onClose }: { onClose: () => void }) => (
+vi.mock('../collab/CommentsPanel', () => ({
+  default: ({ onClose }: { onClose: () => void }) => (
     <div className="comments-drawer" aria-label="Comments"><button type="button" onClick={onClose}>Close comments</button></div>
   ),
 }));
@@ -648,7 +648,7 @@ describe('what the docks take from the canvas', () => {
 });
 
 describe('the panel dock', () => {
-  const host = {} as PanelHostContext;
+  const host = { workflow: { id: 'wf' } } as PanelHostContext;
   beforeEach(async () => {
     resetLayout();
     environmentMounts.count = 0;
@@ -878,7 +878,7 @@ describe('the right dock', () => {
     expect(screen.queryByRole('complementary', { name: 'Runs' })).not.toBeInTheDocument();
 
     act(() => openRightDock('comments'));
-    expect(screen.getByLabelText('Comments')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Comments')).toBeInTheDocument();
     // The assistant it replaced is kept out of sight, not shown beside it.
     expect(screen.getByLabelText('AI stand-in')).toHaveAttribute('data-hidden', 'true');
     expect(container.querySelectorAll('.right-dock')).toHaveLength(1);

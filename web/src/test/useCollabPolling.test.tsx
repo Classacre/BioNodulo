@@ -13,7 +13,7 @@ const authMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../api/client', () => apiMocks);
-vi.mock('../collab', () => authMocks);
+vi.mock('../auth/authStorage', () => authMocks);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 describe('useCollabPolling', () => {

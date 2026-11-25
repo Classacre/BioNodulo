@@ -5,7 +5,7 @@ import { connectionStatusAtom } from '../state/runs';
 import { FakeWebSocket, installFakeWebSocket } from './helpers/fakeWebSocket';
 
 const auth = vi.hoisted(() => ({ refreshToken: vi.fn() }));
-vi.mock('../collab/authStorage', () => ({ refreshToken: auth.refreshToken }));
+vi.mock('../auth/authStorage', () => ({ refreshToken: auth.refreshToken }));
 
 const status = () => getDefaultStore().get(connectionStatusAtom);
 

@@ -1,23 +1,22 @@
 // Live multiplayer cursors, rendered the React Flow way: inside a <ViewportPortal>
 // using FLOW (world) coordinates, so each remote cursor pans and zooms with the
-// graph instead of being pinned to a screen pixel. Positions come from the collab
-// awareness state (cursor.worldX / worldY), published by the local client on
-// pointer move (see useCursorBroadcast in hooks/useCanvasPresence).
+// graph instead of being pinned to a screen pixel. Positions come from the room's
+// presence (cursor.worldX / worldY), published by each client on pointer move
+// (see useCursorBroadcast in hooks/useCanvasPresence). This is the one component
+// that follows every pointer move of the other participants.
 import { ViewportPortal, useReactFlow } from '@xyflow/react';
-import type { AwarenessState } from '../../collab/types';
+import { usePeers } from '../../collab/awarenessStore';
 
 interface CollabCursorsProps {
-  users: AwarenessState[];
   currentUserId: string;
 }
 
 // Not memoized: reads live node positions via rf.getNode() (for selection rings),
 // so it must re-render with the canvas as nodes move.
-export default function CollabCursors({ users, currentUserId }: CollabCursorsProps) {
+export default function CollabCursors({ currentUserId }: CollabCursorsProps) {
   const rf = useReactFlow();
-  // Guard against partial awareness states: a peer can broadcast a cursor before
-  // its `user` identity has propagated, so `u.user` may be undefined.
-  const others = users.filter(u => u.user && u.user.id !== currentUserId);
+  // The same person in another window is not drawn.
+  const others = usePeers().filter(u => u.user.id !== currentUserId);
   const cursors = others.filter(u =>
     u.cursor?.visible && Number.isFinite(u.cursor.worldX) && Number.isFinite(u.cursor.worldY),
   );

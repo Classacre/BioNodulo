@@ -64,7 +64,7 @@ const workflow: Workflow = { id: 'wf-kept', version: '2.0', app: 'bionodulo', na
 // Drafts are kept per workflow for the whole page's life: each test gets a workflow of its own.
 let commentsWorkflowId = 'wf-kept';
 const comments = {
-  get activeWorkflowId() { return commentsWorkflowId; },
+  get workflowId() { return commentsWorkflowId; },
   comments: [{
     id: 'c1', workflow_id: 'wf-kept', node_id: null, user_id: 'u2', user_name: 'Ada', user_color: '#7c3aed',
     content: 'Check the trimming step', parent_id: null, resolved: false,

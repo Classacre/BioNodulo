@@ -1866,6 +1866,35 @@ body.is-dragging-panel {
 .setting-secret-status.set {
   color: var(--success);
 }
+/* The collaboration button of the top bar and its menu. */
+.collab-badge { display: flex; align-items: center; gap: 6px; color: var(--text); }
+.collab-badge-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+.collab-badge-dot.is-pulsing { animation: pulse 1.5s infinite; }
+.collab-badge-label { font-size: 11px; font-weight: 600; }
+.collab-badge-credits { padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 700; }
+.collab-menu { width: 270px; }
+.collab-menu-status { padding: 4px 9px 2px; }
+.collab-menu-status-line { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
+.collab-menu-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; }
+.collab-menu-note { padding: 4px 9px 6px; color: var(--muted); font-size: 11px; line-height: 1.4; white-space: normal; }
+.collab-menu-status .collab-menu-note { padding: 4px 0 2px; }
+.collab-menu-link { padding: 4px 9px; color: var(--muted); font-size: 10px; word-break: break-all; user-select: text; }
+
+/* The sign-in dialog of a collaboration session. */
+.auth-dialog-form { display: flex; flex-direction: column; gap: 14px; padding: 8px 4px 4px; }
+.auth-dialog-title { margin: 0; color: var(--text); font-size: 18px; font-weight: 700; }
+.auth-dialog-text { margin: -8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.auth-dialog-field { display: grid; gap: 6px; color: var(--text); font-size: 12px; font-weight: 600; }
+.auth-dialog-field .text-input { width: 100%; box-sizing: border-box; padding: 9px 12px; font-size: 14px; }
+.auth-dialog-error {
+  padding: 8px 12px; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px;
+  background: rgba(239, 68, 68, 0.1); color: var(--danger, #ef4444); font-size: 12px;
+}
+.auth-dialog-actions { display: flex; flex-direction: column; gap: 8px; }
+.auth-dialog-actions .btn { justify-content: center; width: 100%; padding: 9px 16px; }
+.auth-dialog-account { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.auth-dialog-hint { color: var(--muted); font-size: 11px; text-align: center; }
+
 .collab-mode-pill {
   display: inline-flex;
   align-items: center;

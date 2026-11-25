@@ -17,8 +17,6 @@ import WorkflowTabs from './WorkflowTabs';
 import DynamicIsland from './status-island/DynamicIsland';
 import EmptyCanvasCard from '../canvas/EmptyCanvasCard';
 import TransferWindow from '../cloud/TransferWindow';
-import { CommentsPanel } from '../../collab';
-import { CollabModals, type CollabModalContext } from '../modals/Modals';
 import { CommandPaletteHost, ConfirmDialogHost } from '../ui';
 import { useCommand } from '../../commands/useCommand';
 import type { InspectorHost } from '../../features/inspector/InspectorPanel';
@@ -30,6 +28,7 @@ import { useWindowTitle } from '../../features/layout/useWindowTitle';
 import { ModalHost, type ModalShell } from '../../features/modals/ModalHost';
 import PanelDock from '../../features/panels/PanelDock';
 import type { PanelHostContext } from '../../features/panels/panelRegistry';
+import type { Workflow } from '../../types';
 import { focusModeAtom } from '../../state/layoutAtoms';
 import { selectedNodeIdAtom } from '../../state/uiAtoms';
 
@@ -39,6 +38,18 @@ const AIWorkflowModal = lazy(() => import('../modals/AIWorkflowModal'));
 const RunsDrawer = lazy(() => import('./RunsDrawer'));
 const InspectorPanel = lazy(() => import('../../features/inspector/InspectorPanel'));
 const BottomConsole = lazy(() => import('./BottomConsole'));
+const CommentsPanel = lazy(() => import('../../collab/CommentsPanel'));
+
+/** What the comments panel shows and does: the open workflow's comments, as this person. */
+export interface CommentsHost {
+  workflowId: string;
+  comments: NonNullable<Workflow['comments']>;
+  currentUser: { id: string; name: string; color: string };
+  focusNode: (nodeId: string) => void;
+  onAddComment: (content: string, nodeId: string | null, parentId: string | null) => void;
+  onResolveComment: (id: string) => void;
+  onDeleteComment: (id: string) => void;
+}
 
 export interface EditorShellProps {
   topBar: TopBarProps;
@@ -56,7 +67,7 @@ export interface EditorShellProps {
   /** What the rail panels show and act on. */
   panelHost: PanelHostContext;
   modalShell: ModalShell;
-  collabModals: CollabModalContext;
+  comments: CommentsHost;
   /** Dialogs and overlays of features that live outside the chrome (sign-in, invites, DOI upload). */
   overlays?: ReactNode;
 }
@@ -107,7 +118,7 @@ export interface RightDockProps {
   /** The widest the assistant's drawer may be: the layout's assistantMaxWidth. */
   assistantMaxWidth?: number;
   runs: EditorShellProps['runs'];
-  comments: CollabModalContext;
+  comments: CommentsHost;
   workflow: ModalShell['workflow'];
   applyWorkflow: ModalShell['applyWorkflow'];
   /** The open workflow tabs, and how one is brought on screen: the assistant offers the tab a proposal was made for. */
@@ -198,20 +209,22 @@ export function RightDock({
             </LazySurface>
           )}
           {dock.id === 'comments' && (
-            <CommentsPanel
-              workflowId={comments.activeWorkflowId}
-              comments={comments.comments}
-              currentUser={comments.currentUser}
-              isOpen
-              onClose={() => closeRightDock('comments')}
-              onFocusNode={nodeId => {
-                setSelectedNodeId(nodeId);
-                comments.focusNode(nodeId);
-              }}
-              onAddComment={comments.onAddComment}
-              onResolveComment={comments.onResolveComment}
-              onDeleteComment={comments.onDeleteComment}
-            />
+            <LazySurface name={t('collab.commentsTitle')} onClose={() => closeRightDock('comments')}>
+              <CommentsPanel
+                workflowId={comments.workflowId}
+                comments={comments.comments}
+                currentUser={comments.currentUser}
+                isOpen
+                onClose={() => closeRightDock('comments')}
+                onFocusNode={nodeId => {
+                  setSelectedNodeId(nodeId);
+                  comments.focusNode(nodeId);
+                }}
+                onAddComment={comments.onAddComment}
+                onResolveComment={comments.onResolveComment}
+                onDeleteComment={comments.onDeleteComment}
+              />
+            </LazySurface>
           )}
         </div>
       )}
@@ -221,7 +234,7 @@ export function RightDock({
 
 export default function EditorShell({
   topBar, tabs, runs, canvas, canvasEmpty, onCanvasDragOver, onCanvasDrop, console: consoleProps,
-  statusIsland, panelHost, modalShell, collabModals, overlays,
+  statusIsland, panelHost, modalShell, comments, overlays,
 }: EditorShellProps) {
   const { t } = useTranslation();
   const { layout, className, style, canvasRef, aiDrawerRef } = useShellLayout({ canvasEmpty });
@@ -253,7 +266,7 @@ export default function EditorShell({
         assistantKept={layout.assistantKept}
         assistantMaxWidth={layout.assistantMaxWidth}
         runs={runs}
-        comments={collabModals}
+        comments={comments}
         workflow={modalShell.workflow}
         applyWorkflow={modalShell.applyWorkflow}
         tabs={tabs}
@@ -272,9 +285,6 @@ export default function EditorShell({
         </ErrorBoundary>
       )}
 
-      <ErrorBoundary name={t('errorBoundary.dialogName')} variant="overlay">
-        <CollabModals ctx={collabModals} />
-      </ErrorBoundary>
       <ModalHost shell={modalShell} />
     </div>
   );

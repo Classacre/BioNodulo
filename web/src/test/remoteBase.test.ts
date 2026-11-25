@@ -1,4 +1,4 @@
-import { getCollabRemoteBase, setCollabRemoteBase, resolveCollabUrl } from '../collab/remoteBase';
+import { getCollabRemoteBase, setCollabRemoteBase, resolveCollabUrl } from '../api/remoteBase';
 
 afterEach(() => {
   setCollabRemoteBase(null);

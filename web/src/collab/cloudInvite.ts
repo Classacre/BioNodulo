@@ -4,51 +4,22 @@
  * A link like /build?workflow=<id>&invite=bni_<token> redeems through the
  * website's PUBLIC /api/collab/join. Guests receive the workflow definition,
  * a pre-minted collab room token (injected into useCollab instead of the
- * team mint), a display-name identity, and — for editor-role invites — an
- * opaque redeemed-session runToken. Guests cannot submit runs; the website
- * accepts runToken only as the credential that refreshes the guest's room token.
+ * team mint), a display-name identity and an opaque redeemed-session
+ * runToken. Guests cannot submit runs; the website accepts runToken only as
+ * the credential that renews the guest's room token (renewGuestRoom).
  *
  * Logged-in members of the owning team get member:true and the SPA uses its
  * normal team path instead.
  */
-import { atom } from 'jotai';
 import { call } from '../api/website';
+import { storeGuestName, type CloudInviteSession } from '../auth/inviteSession';
 
-export interface CloudInviteSession {
-  workflowId: string;
-  member: boolean;
-  role: 'viewer' | 'editor';
-  identity: { name: string; kind: 'guest' | 'member' };
-  /** Pre-minted room access (guests). Null for members. */
-  room: string | null;
-  roomToken: string | null;
-  roomHost: string | null;
-  roomExpiresAt: number | null;
-  /** Opaque redeemed-session token; editor-role guests send it as the run bearer. */
-  runToken: string | null;
-  name: string;
-}
-
-/** The active guest/member session redeemed from a share link (null = none). */
-export const cloudInviteSessionAtom = atom<CloudInviteSession | null>(null);
-
-/** Last guest display name used, so a returning guest keeps their identity. */
-const GUEST_NAME_KEY = 'bionodulo.collab.guestName';
-
-export function storedGuestName(): string | null {
-  try {
-    return localStorage.getItem(GUEST_NAME_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function storeGuestName(name: string): void {
-  try {
-    localStorage.setItem(GUEST_NAME_KEY, name);
-  } catch {
-    /* ignore */
-  }
+/**
+ * When a room token stops opening connections, in milliseconds. The website
+ * states it in Unix seconds.
+ */
+export function roomExpiryMs(expiresAt: number): number {
+  return expiresAt < 1e11 ? expiresAt * 1000 : expiresAt;
 }
 
 interface JoinResponse {
@@ -83,7 +54,7 @@ export async function joinCloudInvite(
       room: data.member ? null : data.room,
       roomToken: data.member ? null : data.token,
       roomHost: data.member ? null : data.host,
-      roomExpiresAt: data.member ? null : data.expiresAt,
+      roomExpiresAt: data.member ? null : roomExpiryMs(data.expiresAt),
       runToken: data.runToken ?? null,
       name: guestName,
     },
@@ -99,5 +70,28 @@ export async function createCloudInvite(
   return call<{ link: string; token: string }>('/collab/invites', {
     method: 'POST',
     body: JSON.stringify({ workflowId, role }),
+  });
+}
+
+/** A guest's renewed room access, with the credential for the renewal after it. */
+export interface GuestRoomRenewal {
+  room: string;
+  token: string;
+  host: string;
+  expiresAt: number;
+  /** Replaces the session's runToken: each one is good for one room-token lifetime. */
+  runToken?: string | null;
+}
+
+/**
+ * Renews a guest's room token with the session the invitation gave. The
+ * website checks the invitation again, so a revoked one is refused (404); a
+ * website without the route answers 401.
+ */
+export function renewGuestRoom(session: CloudInviteSession): Promise<GuestRoomRenewal> {
+  return call<GuestRoomRenewal>('/collab/token', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${session.runToken}` },
+    body: JSON.stringify({ workflowId: session.workflowId }),
   });
 }

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { StrictMode, useRef, useState, type ReactNode } from 'react';
+import { StrictMode, useEffect, useRef, useState, type ReactNode } from 'react';
+import { getDefaultStore, useAtomValue } from 'jotai';
 import { createPortal } from 'react-dom';
 import { Dialog } from '../components/ui/Dialog';
 import { useFocusTrap } from '../hooks/ui/useFocusTrap';
@@ -10,6 +11,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import ContextMenu from '../components/ui/ContextMenu';
 import AuthDialog from '../collab/AuthDialog';
 import ShareDialog from '../collab/ShareDialog';
+import { collabRequestsAtom } from '../state/collabSession';
 import { confirmDialog, promptDialog } from '../state/dialogs';
 import { hasOpenOverlay } from '../state/overlays';
 import '../i18n';
@@ -428,16 +430,21 @@ describe('a modal dialog owns Escape and keyboard focus', () => {
     function ShareWhileSignedOut({ onLogin = () => undefined, blurOpener = false }: { onLogin?: (name: string) => void; blurOpener?: boolean }) {
       const [share, setShare] = useState(true);
       const [signIn, setSignIn] = useState(false);
-      const createRoom = async () => {
+      // The Share dialog asks the session for a link; a session that finds
+      // nobody signed in opens the sign-in dialog.
+      const requests = useAtomValue(collabRequestsAtom);
+      useEffect(() => {
+        if (!requests.some(request => request.type === 'create')) return;
+        getDefaultStore().set(collabRequestsAtom, []);
         // A browser drops focus from a button that becomes disabled, as
         // "Create link" does while it works.
         if (blurOpener) (document.activeElement as HTMLElement | null)?.blur();
         setSignIn(true);
-      };
+      }, [requests, blurOpener]);
       return (
         <>
           <button type="button">Page button</button>
-          <ShareDialog workflowId={null} isOpen={share} onClose={() => setShare(false)} onCreateRoom={createRoom} />
+          <ShareDialog workflowId={null} isOpen={share} onClose={() => setShare(false)} />
           <AuthDialog isOpen={signIn} cloud onLogin={onLogin} onClose={() => setSignIn(false)} />
         </>
       );

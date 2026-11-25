@@ -7,7 +7,7 @@ import Icon from '../components/ui/Icon';
 import { confirmDialog } from '../components/ui';
 import { selectedNodeIdAtom } from '../state/uiAtoms';
 import { cloudConfigAtom } from '../state/appAtoms';
-import { cloudInviteSessionAtom } from './cloudInvite';
+import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import { resolveBrowserStorageScope } from '../utils/browserStorageScope';
 import { getMcpRuntime } from '../mcp/runtime';
 

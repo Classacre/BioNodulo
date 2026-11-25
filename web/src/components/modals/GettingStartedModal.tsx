@@ -3,7 +3,7 @@ import { useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { cloudConfigAtom } from '../../state/appAtoms';
-import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import type { RecentWorkflow } from '../../state/recentWorkflows';
 import { DOCS_GETTING_STARTED_PATH, openDocs, openExternal, RELEASE_NOTES_URL, REPORT_ISSUE_URL } from '../../utils/links';

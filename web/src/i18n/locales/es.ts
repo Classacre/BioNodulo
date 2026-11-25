@@ -1850,10 +1850,6 @@ const es = {
     badgeAuditLog: 'Registro de auditoría',
     badgeStopCollaboration: 'Detener colaboración',
     badgeSettings: 'Ajustes de colaboración',
-    badgeFollowViewport: 'Seguir vista',
-    badgeStopFollowing: 'Dejar de seguir a {{name}}',
-    badgeNoOtherUsersActive: 'No hay otros usuarios activos.',
-    badgeWorkflowFallback: 'Flujo de trabajo {{id}}',
     anonymousUserName: 'Tu',
     role: {
       owner: 'Administrador',
@@ -1911,6 +1907,7 @@ const es = {
     connectionForbidden: 'Acceso denegado',
     connectionUnauthorized: 'No autorizado',
     connectionError: 'Error de conexión WebSocket',
+    connectionSessionEnded: 'Tu acceso a este flujo de trabajo compartido ha terminado. Pide un enlace nuevo.',
     auditLogTitle: 'Registro de auditoría',
     auditExportCsv: 'Exportar CSV',
     auditLoadError: 'No se pudo cargar el registro de auditoría',

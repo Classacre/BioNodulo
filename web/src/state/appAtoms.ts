@@ -1,9 +1,9 @@
 import { atom } from 'jotai';
-import type { getAuthUser } from '../collab';
+import type { AuthUser } from '../auth/authStorage';
 import type { ComputeSpec } from '../utils/computeSpec';
 
 export const authReadyAtom = atom(false);
-export const authUserAtom = atom<ReturnType<typeof getAuthUser>>(null);
+export const authUserAtom = atom<AuthUser | null>(null);
 export const requestedWorkflowIdAtom = atom<string | null>(null);
 export const showAuthDialogAtom = atom(false);
 
