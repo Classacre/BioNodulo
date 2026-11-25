@@ -53,7 +53,6 @@ function slowHost(cloud = false) {
     resolve: vi.fn(async () => ({ execution_ready: true } as never)),
     submit,
     cloudRuns: { poll: vi.fn(), rememberSource: vi.fn(), reconcileSubmission: vi.fn() },
-    showNode: vi.fn(),
   };
   /** Lets submission `n` (1-based) answer, once the loop has sent it. */
   const answer = async (n: number) => {

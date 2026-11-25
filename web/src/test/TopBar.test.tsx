@@ -20,7 +20,7 @@ async function renderTopBar(props: Partial<import('../components/layout/TopBar')
   const { default: TopBar } = await import('../components/layout/TopBar');
   const { setLanguage } = await import('../i18n');
   await setLanguage(language);
-  return render(<TopBar validationValid validationErrors={[]} {...props} />);
+  return render(<TopBar {...props} />);
 }
 
 /** Opens the run menu and its More submenu. */
@@ -48,11 +48,10 @@ describe('TopBar', () => {
     store.set(cloudAccountAtom, null);
   });
 
-  it('renders run controls and validation labels from the active locale', async () => {
+  it('renders run controls from the active locale', async () => {
     setRuns(queued(3));
-    await renderTopBar({ validationValid: false, validationErrors: ['missing input', 'missing output'], queueMode: 'change', onQueueModeChange: () => undefined }, 'es');
+    await renderTopBar({ queueMode: 'change', onQueueModeChange: () => undefined }, 'es');
 
-    expect(screen.getByText('2 incidencias')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ejecuciones, 3 activas' })).toHaveAttribute('title', 'Mostrar ejecuciones (Ctrl+Shift+`)');
     expect(screen.getByRole('button', { name: /Ejecutar flujo de trabajo/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Ejecutar workflow/ })).not.toBeInTheDocument();
@@ -236,7 +235,7 @@ describe('TopBar', () => {
     const { default: TopBar } = await import('../components/layout/TopBar');
     expect(document.querySelector('.run-mode-chip')).toBeNull();
 
-    rerender(<TopBar validationValid validationErrors={[]} queueMode="change" onQueueModeChange={() => undefined} dryRunPreview />);
+    rerender(<TopBar queueMode="change" onQueueModeChange={() => undefined} dryRunPreview />);
     const chip = screen.getByTitle('Dry run · On change is on. Click to change it.');
     expect(chip).toHaveTextContent('Dry run · On change');
     fireEvent.mouseDown(chip);
@@ -247,7 +246,7 @@ describe('TopBar', () => {
     fireEvent.click(chip);
     expect(screen.queryByRole('menu', { name: 'Run options' })).not.toBeInTheDocument();
 
-    rerender(<TopBar validationValid validationErrors={[]} queueMode="instant" onQueueModeChange={() => undefined} />);
+    rerender(<TopBar queueMode="instant" onQueueModeChange={() => undefined} />);
     expect(screen.getByTitle('Instant is on. Click to change it.')).toHaveTextContent('Instant');
   });
 

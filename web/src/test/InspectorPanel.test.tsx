@@ -44,7 +44,7 @@ const actions = {
 };
 let commands: TestCommands;
 let selected: string[] = [];
-const host: InspectorHost = { objectInfo, resolveReport: null, localEngine: false, focusNode: vi.fn() };
+const host: InspectorHost = { objectInfo, focusNode: vi.fn() };
 
 function show(ids: string[], level: { nodes: WorkflowNode[]; edges: WorkflowEdge[] } = { nodes, edges }) {
   selected = ids;

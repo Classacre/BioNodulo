@@ -20,13 +20,14 @@ import InlineTitle, { startTitleEdit } from '../../components/canvas/InlineTitle
 import { keptParams, nodeMeta } from '../../components/canvas/model/toGraphNode';
 import Icon from '../../components/ui/Icon';
 import Menu from '../../components/ui/Menu';
-import type { ObjectInfo, ResolveReport, WorkflowEdge, WorkflowNode } from '../../types';
+import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
 import { nodeColor } from '../../utils/nodeColor';
 import { paramLabel } from '../../utils/paramLabels';
 import { isIOPanelNode } from '../../utils/subgraphView';
 import { parseColor } from '../../utils/typeColors';
 import { requestNodeSelection } from '../canvasInput/createNode';
+import { issueSourcesAtom } from '../issues/issuesStore';
 import { INSPECTOR_MIN_WIDTH, INSPECTOR_WIDTH } from '../layout/dockLayout';
 import { setInspectorWidth } from '../layout/layoutActions';
 import { shellLayoutAtom } from '../layout/shellLayout';
@@ -42,10 +43,6 @@ import {
 /** What the inspector reads and does beyond the canvas. */
 export interface InspectorHost {
   objectInfo: ObjectInfo;
-  /** What the workflow's dependency check found missing; null when there is none. */
-  resolveReport: ResolveReport | null;
-  /** The editor runs workflows on this computer, so a run's log can be read from the engine. */
-  localEngine: boolean;
   /** Select a node or frame and bring it into view. */
   focusNode(nodeId: string): void;
 }
@@ -65,6 +62,14 @@ const TAB_TITLES: Record<InspectorTab, string> = {
 };
 
 const sizeAtom = selectAtom(shellLayoutAtom, layout => layout.inspector, (a, b) => a?.width === b?.width && a?.max === b?.max);
+
+// Whether this computer's engine runs the open workflow, and what its
+// dependency check found missing there (the issue list reads the same).
+const engineAtom = selectAtom(
+  issueSourcesAtom,
+  sources => ({ local: sources.localHost, report: sources.localHost ? sources.resolveReport : null }),
+  (a, b) => a.local === b.local && a.report === b.report,
+);
 
 // The newest focus request the panel acted on; kept across mounts, so a panel
 // opened later by a selection does not take the caret for an old request.
@@ -163,6 +168,7 @@ function NodeView({ node, nodes, edges, host, onClose }: {
   const { t } = useTranslation();
   const id = useId();
   const [tab, setTab] = useAtom(inspectorTabAtom);
+  const engine = useAtomValue(engineAtom);
   const tabRefs = useRef<Partial<Record<InspectorTab, HTMLButtonElement | null>>>({});
   const meta = nodeMeta(node, host.objectInfo);
   const title = nodeTitle(node, host.objectInfo);
@@ -241,8 +247,8 @@ function NodeView({ node, nodes, edges, host, onClose }: {
             onShowOnNode={(key, shown) => canvasActions()?.setShownParam(node.id, key, shown)}
           />
         )}
-        {tab === 'info' && <InspectorInfo node={node} meta={meta} resolveReport={host.resolveReport} />}
-        {tab === 'run' && <InspectorRun key={node.id} nodeId={node.id} localEngine={host.localEngine} />}
+        {tab === 'info' && <InspectorInfo node={node} meta={meta} resolveReport={engine.report} />}
+        {tab === 'run' && <InspectorRun key={node.id} nodeId={node.id} localEngine={engine.local} />}
       </div>
     </>
   );

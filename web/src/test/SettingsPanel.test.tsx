@@ -431,7 +431,9 @@ describe('SettingsPanel generated rows', () => {
     expect(screen.queryByRole('button', { name: 'AI Assistant' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cache' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Execution' }));
-    expect(screen.getByRole('switch', { name: 'Prompt before installing dependencies' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Open the Runs panel when a run starts' })).toBeInTheDocument();
+    // The cloud runner installs what a cloud run needs: nothing to install here.
+    expect(screen.queryByRole('switch', { name: 'Install missing tools when you press Run' })).not.toBeInTheDocument();
     expect(screen.queryByText('Parallel nodes')).not.toBeInTheDocument();
     expect(screen.queryByText('Queue history size')).not.toBeInTheDocument();
   });

@@ -138,7 +138,7 @@ export interface NodeBox {
   height: number;
 }
 
-/** The part of the canvas no docked panel, banner or toast covers, in pixels from its top-left corner. */
+/** The part of the canvas no docked panel or toast covers, in pixels from its top-left corner. */
 export interface CanvasArea {
   left: number;
   top: number;

@@ -61,7 +61,6 @@ function host(prefix: string, { cloud = false, editorMode = false } = {}): RunSu
       return { run_id: `${prefix}-${count}`, status: 'pending', workflow_name: options.name, ...(cloud ? { cloud: true } : {}) } as RunRecord;
     },
     cloudRuns: { poll: vi.fn(), rememberSource: vi.fn(), reconcileSubmission: vi.fn() },
-    showNode: vi.fn(),
   };
 }
 

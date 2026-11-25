@@ -94,12 +94,13 @@ describe('settings schema', () => {
   it('offers no local-host rows in the cloud editor', () => {
     const local = settingRows(desktop).map(row => row.key);
     const cloud = settingRows(cloudEditor).map(row => row.key);
-    for (const key of ['bionodulo.llm.apiKey', 'bionodulo.llm.provider', 'bionodulo.execution.maxWorkers', 'bionodulo.queueHistorySize', 'bionodulo.cacheEnabled', 'cache.clear']) {
+    for (const key of [
+      'bionodulo.llm.apiKey', 'bionodulo.llm.provider', 'bionodulo.execution.maxWorkers', 'bionodulo.queueHistorySize',
+      'bionodulo.cacheEnabled', 'cache.clear', 'bionodulo.dependencies.installOnRun',
+    ]) {
       expect(local, key).toContain(key);
       expect(cloud, key).not.toContain(key);
     }
-    // Still read there: it decides whether the cloud editor shows the missing-dependencies banner.
-    expect(cloud).toContain('bionodulo.dependencies.promptBeforeInstall');
   });
 
   it('offers the room rows only while a room is active', () => {

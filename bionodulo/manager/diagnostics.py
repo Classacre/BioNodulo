@@ -40,7 +40,7 @@ def host_diagnostics(*, refresh: bool = False) -> dict[str, Any]:
     Args:
         refresh: Recompute even when the cached result is still fresh.
 
-    Returns data shaped for the frontend HostStatus / HostPrerequisitesBanner.
+    Returns data shaped for the frontend HostStatus, which the Issues panel lists.
     """
     global _HOST_DIAGNOSTICS_CACHE, _HOST_DIAGNOSTICS_TIMESTAMP
 

@@ -117,10 +117,10 @@ describe('the console run group', () => {
 });
 
 describe('the top bar while a run starts', () => {
-  it('keeps the Runs button\'s room for its count when there is none', () => {
-    const idle = rule(runButtonCss, '.runs-button-badge[data-idle]');
-    expect(idle).toMatch(/visibility:\s*hidden/);
-    expect(idle).not.toMatch(/display:\s*none/);
+  it('draws the Runs count on the button\'s corner, out of its layout, so no count moves the top bar', () => {
+    expect(rule(runButtonCss, '.topbar .runs-button')).toMatch(/position:\s*relative/);
+    expect(rule(runButtonCss, '.runs-button-badge')).toMatch(/position:\s*absolute/);
+    expect(rule(runButtonCss, '.runs-button-badge[data-idle]')).toMatch(/visibility:\s*hidden/);
   });
 
   it('gives Run and Stop one width: each carries the other word to size itself', async () => {
