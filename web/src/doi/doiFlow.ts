@@ -4,7 +4,6 @@
 // supplies the workflow/UI primitives via DoiFlowDeps, which also makes the
 // flow unit-testable with mocked fetches.
 import type { ObjectInfo, Workflow, WorkflowNode } from '../types';
-import { dagreLayout } from '../utils/dagreLayout';
 import { matchToolToNodeType, slugify, wireSuggestion, type PlacedNode, type SuggestedConnection, type SuggestedNode } from './nodeMatching';
 
 export interface DoiAnalysisPaper {
@@ -421,6 +420,8 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
     .filter(p => !allEdges.some(edge => edge.to.node === p.node.id || edge.from.node === p.node.id))
     .map(p => p.label);
 
+  // dagre is loaded with the first DOI import, not with the editor.
+  const { dagreLayout } = await import('../utils/dagreLayout');
   const positions = dagreLayout(
     planned.map((p) => ({ id: p.node.id, ...NODE_SIZE })),
     allEdges.map((e) => ({ from: e.from.node, to: e.to.node })),

@@ -5,7 +5,7 @@
 // the smaller window) and the status island along the bottom edge.
 import { getViewportForBounds } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
-import { arrangeNodes } from '../components/canvas/model/layout';
+import { arrangeNodes } from '../components/canvas/model/arrange';
 import type { WorkflowEdge, WorkflowNode } from '../types';
 import { FIT_ALL, fitPadding, type Box, type FrameCover, type Sides } from '../utils/cameraPolicy';
 

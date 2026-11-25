@@ -1,7 +1,7 @@
 import type { CloudConfig } from '../state/appAtoms';
 import type { Workflow } from '../types';
 import { contextDraft } from './context';
-import { record, type OpenContext, type WorkbenchHost } from './host';
+import { record, type OpenContext, type WorkbenchHost } from './hostUtils';
 
 export type CloudSurface = 'editor' | 'website';
 export interface CloudReply { status: number; body: unknown; content_type: string }

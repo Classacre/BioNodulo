@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
-import i18n from '../i18n';
+import i18n, { loadLanguage } from '../i18n';
 import { nodeColor } from '../utils/nodeColor';
 import type { NodeMetadata } from '../types';
 import {
@@ -19,7 +19,8 @@ describe('node category table', () => {
     expect(emitted.filter(category => !findNodeCategory(category))).toEqual([]);
   });
 
-  it('gives every category a translated label, an order and a colour in each language', () => {
+  it('gives every category a translated label, an order and a colour in each language', async () => {
+    await loadLanguage('es');
     for (const language of ['en', 'es']) {
       const t = i18n.getFixedT(language);
       for (const category of emitted) {

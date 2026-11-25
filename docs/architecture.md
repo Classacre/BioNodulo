@@ -808,9 +808,14 @@ parsed and masked as data): the names `key`, `token`, `secret`, `password`,
 `credential`, `passphrase` and their plurals (`credentials`, `secrets`,
 `passwords`), `pass` alone or after a word that says whose it is (`db_pass`,
 `smtpPass`; not `two_pass`, `n_pass`, `tag_pass`, `bypass`), and `api_keys`,
-`refreshTokens` and the like, where the plural of key or token follows a word
-such as api, access, private, refresh or session (a bare `keys` or `tokens` is
-a list of column names or words; `token_counts` is a count). A true or false
+`refreshTokens`, `aws_keys` and the like, where the plural of key or token
+follows a word such as api, access, private, refresh, session or a provider
+(aws, github, openai) (a bare `keys` or `tokens` is a list of column names or
+words; `token_counts` is a count). A `key` next to a word that makes it a
+column, a field or a name (`sort_key`, `batch_key`, `key_col`, `key_name`) is
+not a secret, unless a provider or credential word is in the name too
+(`aws_sort_key`). The word lists are in `bionodulo/contract/secret_keys.py`,
+shared with the editor. A true or false
 under such a name is shown, as it says only whether there is a secret
 (`inherit_secrets: true`). In other text a name counts when its last word is
 a secret word (`db_password`, `GITHUB_TOKEN`, `api_key`, but not `sort_key`
