@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initialLanguageReady } from './i18n';
 import './index.css';
+import './styles/ui.css';
 import { boot } from './boot';
 import { isMcpApp } from './mcp/hostUtils';
 import { bootFailed, bootProgress } from './state/bootLoader';

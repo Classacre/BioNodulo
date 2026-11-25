@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import { resolveDialog, useDialogQueue, type DialogRequest } from '../../state/dialogs';
 import { Dialog } from './Dialog';
-import { useFoundationStyles } from './FoundationStyles';
 
 /**
  * Shows the alert, confirm, prompt and choice requests of state/dialogs, one
@@ -12,7 +11,6 @@ import { useFoundationStyles } from './FoundationStyles';
  * focus back.
  */
 export function ConfirmDialogHost() {
-  useFoundationStyles();
   const queue = useDialogQueue();
   const dialog = queue[0];
   if (!dialog) return null;

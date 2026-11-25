@@ -1,8 +1,6 @@
-import { useEffect } from 'react';
+/* The shared controls of components/ui: buttons, tooltip, command palette,
+   keyboard shortcuts sheet, skeleton placeholders and the spinner. */
 
-const STYLE_ID = 'bionodulo-ui-foundation-styles';
-
-const FOUNDATION_CSS = `
 .bn-ui-button {
   display: inline-flex;
   align-items: center;
@@ -235,23 +233,74 @@ const FOUNDATION_CSS = `
     gap: 6px;
   }
 }
-`;
 
-export function ensureFoundationStyles() {
-  if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = FOUNDATION_CSS;
-  document.head.appendChild(style);
+/* Skeleton: a placeholder with a shimmer while content loads. */
+.bn-ui-skeleton {
+  position: relative;
+  display: inline-block;
+  background: var(--surface-2, rgba(148, 163, 184, 0.18));
+  border-radius: 4px;
+  overflow: hidden;
+  vertical-align: middle;
+}
+.bn-ui-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.18) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: bnUiSkeletonShimmer 1.4s ease-in-out infinite;
+}
+.dark .bn-ui-skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(148, 163, 184, 0.18) 50%,
+    transparent 100%
+  );
+}
+@keyframes bnUiSkeletonShimmer {
+  100% { transform: translateX(100%); }
+}
+.bn-ui-skeleton[data-variant="text"] {
+  border-radius: 3px;
+  height: 0.9em;
+}
+.bn-ui-skeleton[data-variant="circle"] {
+  border-radius: 50%;
+}
+.bn-ui-skeleton[data-variant="rect"] {
+  border-radius: 6px;
+}
+.bn-ui-skeleton-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bn-ui-skeleton::after { animation: none; }
 }
 
-export function useFoundationStyles() {
-  useEffect(() => {
-    ensureFoundationStyles();
-  }, []);
+/* Spinner: a ring with a gap that turns. */
+.bn-ui-spinner {
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 50%;
+  border-style: solid;
+  border-color: currentColor;
+  border-top-color: transparent;
+  animation: bnUiSpinnerSpin 0.7s linear infinite;
+  flex-shrink: 0;
 }
-
-export function FoundationStyles() {
-  useFoundationStyles();
-  return null;
+@keyframes bnUiSpinnerSpin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bn-ui-spinner { animation-duration: 1.4s; }
 }
