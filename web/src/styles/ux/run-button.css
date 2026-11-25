@@ -1,7 +1,7 @@
 /* How a run shows in the chrome: the Run / Stop split button with its progress
-   bar and mode chip, the Runs button and the live-updates chip in the top bar,
-   and the notification count beside the status pill. The base split-button
-   rules (.run-split-main, .run-split-toggle) and the island stay in index.css. */
+   bar and mode chip, the Runs button and the live-updates chip in the top bar.
+   The base split-button rules (.run-split-main, .run-split-toggle) and the
+   status island are in styles/shell.css. */
 
 .run-split-main {
   position: relative;
@@ -192,15 +192,4 @@
 }
 .connection-chip[data-status="closed"]::before {
   background: var(--danger);
-}
-
-/* The status pill and, beside it, the count that opens the notifications. */
-.island-pill-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.island-pill-row > .island-pill {
-  flex: 1 1 auto;
-  justify-content: center;
 }

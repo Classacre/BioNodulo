@@ -216,7 +216,7 @@ export function portRingColor(color: string, mode: 'light' | 'dark'): string {
 export const TEXT_CONTRAST = 4.5;
 
 // A frame's body is its colour at 9 % over the canvas (.bio-group-node in
-// index.css). Its title is hardest to read there on the darkest light canvas
+// styles/canvas.css). Its title is hardest to read there on the darkest light canvas
 // and the lightest dark canvas of the built-in palettes (typeColors.test.ts
 // checks every palette).
 const FRAME_TINT = 9;
@@ -240,7 +240,7 @@ export function frameTitleColor(color: string, mode: 'light' | 'dark'): string {
   return title;
 }
 
-/** The style variables of a frame: its title in light and in dark palettes (index.css, .bio-group-node-label). */
+/** The style variables of a frame: its title in light and in dark palettes (styles/canvas.css, .bio-group-node-label). */
 export function frameTitleVars(color: string): Record<string, string> {
   return { '--bio-group-title-light': frameTitleColor(color, 'light'), '--bio-group-title-dark': frameTitleColor(color, 'dark') };
 }

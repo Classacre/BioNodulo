@@ -1,7 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { forwardRef, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useFoundationStyles } from './FoundationStyles';
 import { getSetting } from '../../settings/store';
 
 export type TooltipPlacement = 'top' | 'right' | 'bottom' | 'left';
@@ -38,7 +37,6 @@ export interface TooltipBubbleProps {
 
 /** The floating element every tooltip is drawn in: on top of the page, never taking the pointer. */
 export const TooltipBubble = forwardRef<HTMLDivElement, TooltipBubbleProps>(function TooltipBubble({ id, style, children }, ref) {
-  useFoundationStyles();
   if (typeof document === 'undefined') return null;
   return createPortal(
     <div className="bn-ui-tooltip" id={id} role="tooltip" style={style} ref={ref}>{children}</div>,
@@ -54,7 +52,6 @@ export function Tooltip({
   disabled = false,
   className = '',
 }: TooltipProps) {
-  useFoundationStyles();
   const id = useId();
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const timeoutRef = useRef<number | null>(null);

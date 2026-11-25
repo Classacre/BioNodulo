@@ -1,7 +1,7 @@
 /* Runs read after the fact: the run rows of the Runs panel with their status
    filters and the detail a row opens, and the console header that says where
    the selected run's outputs are. The panel frame (.runs-drawer-*), the
-   progress bar and the console's log tree stay in index.css. */
+   progress bar and the console's log tree are in panels.css and console.css. */
 
 /* --- Status filters: one row of chips with counts ----------------------- */
 .run-filters {

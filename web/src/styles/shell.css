@@ -1,0 +1,836 @@
+/* The editor's chrome: the shell grid, focus mode, the status island and its
+   toasts, the top bar with the Run button, workflow tabs, the rail and the
+   frame of docked and floating panels, the cloud transfer window. The grid's
+   docks and the application menu are in ux/shell.css. */
+
+/* App Shell: a grid. Columns: rail, left dock, canvas, right dock. Rows: top
+   bar, tabs, the canvas with its docks, the console. A dock column is as wide
+   as the panel in it, so an open panel makes the canvas narrower; in a narrow
+   window (.docks-overlay) the dock columns have no width and the panels lie
+   over the canvas instead. The console's row is as high as the console. */
+.app-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: 44px 32px minmax(0, 1fr) auto;
+  grid-template-columns: 64px auto minmax(0, 1fr) auto;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--canvas);
+}
+.app-shell.docks-overlay {
+  grid-template-columns: 64px 0 minmax(0, 1fr) 0;
+}
+
+.app-shell > .topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  z-index: 100;
+}
+
+.app-shell > .workflow-tabs {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.app-shell > .left-rail {
+  grid-row: 3 / 5;
+  grid-column: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 0;
+  gap: 4px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  z-index: 50;
+}
+
+.app-shell > .main-canvas {
+  grid-row: 3;
+  grid-column: 3;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Focus mode: hide all chrome and let the canvas occupy the entire viewport.
+   Toggle with Ctrl+. or via the floating exit pill in the bottom-right. */
+.app-shell.focus-mode {
+  grid-template-rows: 0 0 minmax(0, 1fr) 0;
+  grid-template-columns: 0 0 minmax(0, 1fr) 0;
+}
+.app-shell.focus-mode > .topbar,
+.app-shell.focus-mode > .workflow-tabs,
+.app-shell.focus-mode > .left-rail {
+  display: none;
+}
+.app-shell.focus-mode .rail-panel-wrap,
+.app-shell.focus-mode .right-dock,
+.app-shell.focus-mode .bottom-console {
+  display: none !important;
+}
+.focus-mode-exit {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+.focus-mode-exit:hover {
+  border-color: var(--accent);
+}
+.focus-mode-exit kbd {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(148,163,184,0.18);
+  border: 1px solid rgba(148,163,184,0.35);
+}
+
+/* --- Dynamic island (bottom-centre) ---------------------------------------
+   One absolutely-positioned container in three modes: the minimized pill, the
+   event-driven peek card, and the full click-to-open panel. Above the canvas
+   but below rail-panel menus (z-index 40-48). */
+.island {
+  position: absolute;
+  bottom: 14px;
+  left: var(--canvas-chrome-center, 50%);
+  transform: translateX(-50%);
+  z-index: 35;
+  color: var(--text);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  transform-origin: bottom center;
+  max-width: calc(var(--canvas-chrome-width, 100%) - 24px);
+}
+.island-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(6px);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+  white-space: nowrap;
+}
+.island-pill:hover { border-color: var(--accent, #2dd4bf); }
+/* The status pill and, beside it, the count that opens the notifications. */
+.island-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.island-pill-row > .island-pill {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.island-stats { font-variant-numeric: tabular-nums; }
+.island-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-dark, #0f766e);
+  background: var(--accent, #2dd4bf);
+  color: var(--accent-contrast);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+}
+.island-badge:hover { background: var(--accent-dark, #0f766e); color: var(--surface); }
+.island-spinner {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent, #2dd4bf);
+  animation: island-pulse 1.1s ease-in-out infinite;
+  flex: none;
+}
+@keyframes island-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+/* Peek: a compact card riding directly above the pill. */
+.island.island-peek { width: min(360px, calc(var(--canvas-chrome-width, 100vw) - 24px)); }
+.island > .island-peek {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  text-align: left;
+  color: var(--text);
+  animation: island-rise 0.22s cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+.island-peek-title { font-weight: 700; font-size: 11px; }
+.island-peek-line {
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.island-peek-progress {
+  align-self: stretch;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-3, rgba(127, 127, 127, 0.18));
+  overflow: hidden;
+  margin-top: 2px;
+}
+.island-peek-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent, #2dd4bf);
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+.island-chip {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* Full panel. */
+.island-full {
+  width: min(440px, calc(100vw - 48px));
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(10px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: island-rise 0.24s cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+@keyframes island-rise {
+  /* The container is centered via left:50% + translateX(-50%); every animated
+     transform must preserve that -50% X shift or the island visibly slides
+     right before snapping back to center. */
+  from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+.island-section-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+/* AI build telemetry inside the full panel. */
+.workflow-stats-doi { display: flex; flex-direction: column; gap: 4px; }
+.workflow-stats-doi-header { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.workflow-stats-doi-title { font-weight: 700; }
+.workflow-stats-doi-lines { display: flex; flex-direction: column; gap: 2px; }
+.workflow-stats-doi-row { display: flex; gap: 6px; align-items: baseline; }
+.workflow-stats-doi-mark { color: var(--accent, #2dd4bf); flex: none; font-size: 9px; }
+.workflow-stats-thinking {
+  margin-top: 4px;
+  max-height: 96px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+/* Notifications inside the full panel — the island is the toast surface. */
+.island-notifications { display: flex; flex-direction: column; gap: 2px; }
+.island-notification {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--border);
+  align-items: start;
+}
+.island-notification:last-child { border-bottom: none; }
+.island-notification-mark { font-size: 11px; line-height: 1.4; }
+.island-notification-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.island-notification-title { font-weight: 600; }
+.island-notification-message { color: var(--muted); font-size: 10.5px; }
+.island-notification-progress { margin-top: 3px; }
+.island-notification-actions { display: flex; gap: 6px; margin-top: 3px; }
+.island-notification-actions button {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.island-notification-actions button:hover { border-color: var(--accent, #2dd4bf); }
+.island-notification-dismiss {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.island-notification-dismiss:hover { color: var(--text); }
+.workflow-stats-collapse {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.workflow-stats-collapse:hover { color: var(--text); }
+.workflow-stats-row { display: flex; gap: 4px; align-items: baseline; padding-right: 16px; flex-wrap: wrap; }
+.workflow-stats-count { font-weight: 700; color: var(--accent, #2dd4bf); }
+.workflow-stats-label { color: var(--muted); margin-right: 4px; }
+.workflow-stats-categories { display: flex; gap: 4px; flex-wrap: wrap; }
+.workflow-stats-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 10px;
+}
+.workflow-stats-cat-label { color: var(--text); }
+.workflow-stats-cat-count { color: var(--muted); font-weight: 600; }
+.island-full.is-stale { opacity: 0.85; }
+.workflow-stats-doi-row { opacity: 0.55; }
+.workflow-stats-doi-row.is-current { opacity: 1; }
+.island-peek-title.is-failed,
+.workflow-stats-doi-title.is-failed,
+.workflow-stats-doi-mark.is-failed { color: var(--danger); }
+.island-peek-title[data-tone],
+.island-notification-mark { color: var(--muted); }
+.island-peek-title[data-tone="success"],
+.island-notification-mark[data-tone="success"] { color: var(--success); }
+.island-notification-mark[data-tone="warning"] { color: var(--warning); }
+/* Amber text on the card needs the text colour mixed in to be read: at 45 %
+   amber it keeps 4.5:1 even on the canvas the translucent card lets through. */
+.island-peek-title[data-tone="warning"] { color: color-mix(in srgb, var(--warning) 45%, var(--text)); }
+.island-peek-title[data-tone="error"],
+.island-notification-mark[data-tone="error"] { color: var(--danger); }
+.island-peek-title[data-tone="loading"],
+.island-notification-mark[data-tone="loading"] { color: var(--accent, #2dd4bf); }
+
+/* Host load in the full island panel (SystemStats). */
+.system-stats { display: flex; flex-direction: column; gap: 4px; }
+.system-stats.is-separated { padding-top: 6px; border-top: 1px solid var(--border); }
+.system-stats-line { display: flex; align-items: center; gap: 6px; font-size: 10px; }
+.system-stats-label { width: 30px; text-align: right; color: var(--muted); }
+.system-stats-track { flex: 1; height: 4px; background: var(--surface-3, rgba(127,127,127,0.18)); border-radius: 2px; overflow: hidden; }
+.system-stats-fill { height: 100%; border-radius: 2px; transition: width 0.5s ease; }
+.system-stats-fill[data-meter="cpu"] { background: #3b82f6; }
+.system-stats-fill[data-meter="ram"] { background: #8b5cf6; }
+.system-stats-fill[data-meter="gpu"] { background: #10b981; }
+.system-stats-fill[data-meter="vram"] { background: #f59e0b; }
+.system-stats-value { width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+.system-stats-temp[data-level="ok"] { color: var(--success); }
+.system-stats-temp[data-level="warn"] { color: var(--warning); }
+.system-stats-temp[data-level="danger"] { color: var(--danger); }
+.system-stats-bytes { font-size: 9px; color: var(--muted); text-align: right; }
+.system-stats-device { margin-top: 4px; font-size: 10px; font-weight: 500; color: var(--muted); }
+
+/* Top Bar */
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand .mark {
+  width: 28px; height: 28px;
+  flex: 0 0 28px;
+  border-radius: 8px;
+  box-shadow: 0 0 18px rgba(45, 212, 191, 0.25);
+}
+.brand strong { font-size: 14px; font-weight: 700; }
+.brand small { font-size: 11px; color: var(--muted); }
+
+.topbar-spacer { flex: 1; }
+
+.run-cluster { display: flex; align-items: center; gap: 8px; }
+
+/* Run + dropdown split-button (batch / queue mode / sheet menu).
+   Goal: the two halves read as one primary button with a single `|`
+   separator, not as two adjacent buttons. We do this by stripping every
+   border off the inner buttons, painting a single rounded border on the
+   wrapper, and drawing the divider with a 1px box-shadow on the toggle
+   (cheaper than a sibling pseudo-element). The wrapper's :focus-within ring
+   highlights the whole control on keyboard focus. */
+.run-split-button {
+  display: inline-flex;
+  align-items: stretch;
+}
+.run-split-button:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+/* The two halves share a single primary-coloured surface: each half rounds
+   only its outer corners (left half: left corners; right half: right
+   corners) and the inner edge of the toggle paints a 1px `|` divider via
+   inset box-shadow. */
+.run-split-main {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  border-right: none !important;
+  margin-right: 0 !important;
+  box-shadow: none !important;
+}
+.run-split-toggle {
+  padding: 4px 6px !important;
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+  border-left: none !important;
+  margin-left: 0 !important;
+  box-shadow: inset 1px 0 0 0 color-mix(in srgb, var(--accent-dark, #000) 60%, transparent) !important;
+}
+.run-split-toggle.is-open {
+  background: var(--accent-dark);
+}
+
+/* Batch stepper inside the run-split menu — `-` value `+` row. Same look
+   and feel as other in-menu controls, just laid out horizontally. */
+.run-split-menu-batch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 6px;
+}
+.run-split-menu-batch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.run-split-menu-batch-btn:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+.run-split-menu-batch-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.run-split-menu-batch-value {
+  min-width: 28px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.run-split-menu-batch-suffix {
+  font-size: 11px;
+  color: var(--muted);
+}
+.run-split-menu-checkpoint {
+  display: grid;
+  gap: 2px;
+  padding: 5px 8px 6px;
+}
+.run-split-menu-checkpoint-label {
+  font-size: 10px;
+  color: var(--muted);
+}
+.run-split-menu-checkpoint-value {
+  max-width: 204px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cloud-account {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 2px 6px 2px 10px; border-radius: 6px;
+  font-size: 11px; font-weight: 600;
+}
+.cloud-account-user {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-muted, #6b7280);
+  max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cloud-account-credits {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 999px;
+  background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe;
+  text-decoration: none; cursor: pointer;
+}
+.cloud-account-credits:hover { background: #e0e7ff; }
+
+/* Tabs */
+.wf-tab {
+  padding: 6px 14px; border-radius: 6px 6px 0 0;
+  border: none; background: transparent;
+  color: var(--muted); font-size: 12px; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  transition: all 0.15s;
+}
+.wf-tab:hover { color: var(--text); background: var(--surface-2); }
+.wf-tab.active { color: var(--accent-dark); border-bottom-color: var(--accent); background: var(--surface-2); }
+.wf-tab.drag-over { border-left: 2px solid var(--accent); }
+.wf-tab-close { opacity: 0.5; padding: 0 2px; }
+.wf-tab-close:hover { opacity: 1; color: var(--danger); }
+.wf-tab-dirty {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning, #f59e0b);
+}
+
+/* Left Rail */
+.rail-btn {
+  width: 40px; height: 40px; border-radius: 8px;
+  border: none; background: transparent; color: var(--muted);
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: all 0.15s; position: relative;
+}
+.rail-btn:hover { background: var(--surface-2); color: var(--text); }
+.rail-btn.active { background: var(--accent-light); color: var(--accent-dark); }
+.rail-sep { width: 28px; height: 1px; background: var(--border); margin: 4px 0; }
+.rail-badge {
+  position: absolute; top: 2px; right: 2px;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--accent); color: var(--surface);
+  font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+  pointer-events: none;
+}
+
+/* Rail Panel */
+.rail-panel {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  width: 340px; background: var(--surface);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  z-index: 40; animation: slideIn 0.15s ease;
+}
+.rail-panel-wrap {
+  grid-row: 3;
+  position: relative;
+  z-index: 42;
+  min-width: 0;
+  min-height: 0;
+  max-width: min(620px, calc(100vw - 64px));
+  container-type: inline-size;
+  /* What shows while the panel's code is on its way. */
+  background: var(--surface);
+}
+.rail-panel-wrap.docked-left { grid-column: 2; justify-self: start; }
+.rail-panel-wrap.docked-right { grid-column: 4; justify-self: end; }
+/* A floating panel is placed against the canvas's cell of the grid. */
+.rail-panel-wrap.floating {
+  grid-column: 3;
+  position: absolute;
+  height: min(72vh, 680px);
+  max-height: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.rail-panel-wrap.floating > .rail-panel {
+  border-right: 0;
+}
+.rail-panel-wrap.is-dragging {
+  opacity: 0.85;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  transform: scale(1.02);
+  transition: transform 80ms ease;
+}
+body.is-dragging-panel {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.panel-dropzone {
+  position: fixed;
+  top: 12vh;
+  bottom: 12vh;
+  width: 80px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 12px;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--accent-dark, var(--accent));
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+  opacity: 0.7;
+  transition: background 120ms, opacity 120ms;
+}
+.panel-dropzone-left { left: 8px; }
+.panel-dropzone-right { right: 8px; }
+.panel-dropzone.is-active {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-style: solid;
+  opacity: 1;
+}
+.rail-panel-wrap > .rail-panel {
+  position: static;
+  width: 100%;
+  height: 100%;
+}
+.panel-suspense-fallback {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  min-height: 160px;
+}
+.rail-panel-drag-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 7px;
+  z-index: 46;
+  cursor: move;
+}
+.rail-panel-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 44;
+}
+.rail-panel-resizer.on-left {
+  right: auto;
+  left: -3px;
+}
+.rail-panel-resizer:hover {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* A panel docked on the right has its border and its resize handle on the left. */
+.rail-panel-wrap.docked-right > .rail-panel {
+  border-right: 0;
+  border-left: 1px solid var(--border);
+}
+/* Move-to-the-other-side and float: in the panel's header row, before its close button. */
+.rail-panel-toolbar {
+  position: absolute;
+  top: 13px;
+  right: 54px;
+  display: flex;
+  gap: 2px;
+  z-index: 47;
+}
+.rail-panel-float,
+.rail-panel-dock-side {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.rail-panel-float:hover,
+.rail-panel-dock-side:hover {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+.rail-panel-header {
+  padding: 12px 16px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between;
+  font-weight: 600; font-size: 13px;
+}
+.rail-panel-body { flex: 1; overflow-y: auto; padding: 12px; }
+
+@keyframes slideIn { from { transform: translateX(-20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+/* Responsive */
+@media (max-width: 768px) {
+  .app-shell { grid-template-rows: auto 32px minmax(0, 1fr); }
+  .app-shell > .topbar {
+    min-width: 0;
+    min-height: 44px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 6px 8px;
+  }
+  .app-shell > .topbar .run-cluster {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
+    max-width: 100%;
+  }
+}
+
+/* --- Cloud transfer window (uploads/downloads) --- */
+.bio-xfer-window {
+  position: fixed; right: 16px; bottom: 16px; z-index: var(--z-toast);
+  width: 340px; max-height: 60vh; display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow-lg); overflow: hidden;
+  animation: bioXferIn 140ms ease;
+}
+@keyframes bioXferIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.bio-xfer-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.bio-xfer-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.bio-xfer-count { background: var(--accent); color: #05221c; border-radius: 999px; font-size: 10px; padding: 0 6px; font-weight: 700; }
+.bio-xfer-head-actions { display: inline-flex; gap: 2px; }
+.bio-xfer-head-actions button { background: none; border: none; color: var(--muted); cursor: pointer; padding: 3px; border-radius: 5px; display: inline-flex; }
+.bio-xfer-head-actions button:hover { background: var(--surface-2, var(--border)); color: var(--text); }
+.bio-xfer-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.bio-xfer-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px; border-radius: 7px; }
+.bio-xfer-row:hover { background: var(--surface-2, var(--border)); }
+.bio-xfer-dir { flex: 0 0 auto; color: var(--muted); display: inline-flex; }
+.bio-xfer-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.bio-xfer-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bio-xfer-bar { height: 4px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.bio-xfer-fill { height: 100%; background: var(--accent); transition: width 140ms ease; }
+.bio-xfer-done .bio-xfer-fill { background: #22c55e; }
+.bio-xfer-error .bio-xfer-fill { background: #ef4444; }
+.bio-xfer-meta { font-size: 10px; color: var(--muted); }
+.bio-xfer-err { color: #ef4444; }
+.bio-xfer-x { flex: 0 0 auto; background: none; border: none; color: var(--muted); cursor: pointer; padding: 3px; border-radius: 5px; display: inline-flex; }
+.bio-xfer-x:hover { background: var(--border); color: var(--text); }
+.bio-xfer-pill {
+  position: fixed; right: 16px; bottom: 16px; z-index: var(--z-toast);
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--text); cursor: pointer;
+  box-shadow: var(--shadow-lg); font-size: 12px;
+}
+.bio-xfer-pill:hover { background: var(--surface-2, var(--border)); }
+.bio-xfer-pill-bar { width: 60px; height: 4px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.bio-xfer-pill-fill { display: block; height: 100%; background: var(--accent); }
+
+/* Toast peek: the card holds an open button, the toast's actions and, for a
+   toast that stays until dismissed, a close button. Long titles wrap to three
+   lines instead of running out of the card. */
+.island > .island-peek { position: relative; cursor: default; }
+.island-peek-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.island-peek[data-tone] .island-peek-open { padding-right: 14px; }
+.island-peek-open .island-peek-title,
+.island-peek-open .island-peek-line.is-message {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.island-peek-dismiss { position: absolute; top: 6px; right: 8px; }
+
+/* The card rises on its own; it is not centred by a transform like the
+   island around it, so its entrance must not shift it sideways. */
+.island > .island-peek { animation-name: island-card-rise; }
+@keyframes island-card-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}

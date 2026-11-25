@@ -161,6 +161,8 @@
 .welcome-steps {
   margin: 0;
   padding-left: 20px;
+  /* The steps are in order: bring back the numbers the reset takes off lists. */
+  list-style: decimal;
   color: var(--text-2);
   font-size: 12px;
   line-height: 1.7;

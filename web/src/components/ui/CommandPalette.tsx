@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import Icon from './Icon';
 import { Dialog } from './Dialog';
-import { useFoundationStyles } from './FoundationStyles';
 import { useCommandContext, type CommandContext } from '../../commands/context';
 import { MATCH_STAGE, nameMatchStage } from '../../features/nodeSearch/searchNodes';
 import {
@@ -182,7 +181,6 @@ function Shortcut({ binding }: { binding: string }) {
 }
 
 function CommandPaletteBody() {
-  useFoundationStyles();
   const { t } = useTranslation();
   const commands = useCommands();
   const ctx = useCommandContext();

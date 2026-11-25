@@ -11,6 +11,7 @@ import {
   paletteThemeMode,
 } from '../state/palettes';
 import type { ThemePalette } from '../state/palettes';
+import { contrastRatio } from '../utils/typeColors';
 
 describe('palettes.completePalette', () => {
   it('fills missing tokens from the base palette in both modes', () => {
@@ -126,5 +127,23 @@ describe('the id of a theme made in Settings', () => {
     expect(customPaletteId('   ')).toBe('custom-custom-theme');
     // A name with no latin letter or digit still gets an id of its own.
     expect(customPaletteId('Тема', 1234)).toBe('custom-1234');
+  });
+});
+
+describe('text on the accent fill', () => {
+  it('reaches 4.5:1 in every built-in palette, and the hover fill moves away from the text', () => {
+    for (const palette of BUILT_IN_PALETTES) {
+      const mode = palette.mode ?? 'light';
+      const tokens = completePalette(palette)[mode];
+      const ratio = contrastRatio(tokens['accent-contrast'], tokens.accent);
+      expect(ratio, `${palette.id}: ${tokens['accent-contrast']} on ${tokens.accent}`).toBeGreaterThanOrEqual(4.5);
+      const away = tokens['accent-contrast'] === '#ffffff' ? 'black' : 'white';
+      expect(tokens['accent-hover']).toBe(`color-mix(in srgb, ${tokens.accent} 88%, ${away})`);
+    }
+  });
+
+  it('keeps a palette author\'s own accent text', () => {
+    const own = completePalette({ id: 'own', name: 'Own', description: '', preview: [], light: { accent: '#0d9488', 'accent-contrast': '#ffffff' }, dark: {} });
+    expect(own.light['accent-contrast']).toBe('#ffffff');
   });
 });

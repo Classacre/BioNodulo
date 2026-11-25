@@ -42,11 +42,11 @@ override any derived token explicitly when a theme needs tighter control.
 | `--accent` | Primary brand/action color | Core palette anchor |
 | `--accent-light` | Light accent tint | Core palette anchor or mixed from `--accent` |
 | `--accent-dark` | Dark accent shade | Core palette anchor or mixed from `--accent` |
-| `--accent-hover` | Hover color for accent actions | Mixed from `--accent` |
+| `--accent-hover` | Hover color for accent actions | Mixed from `--accent`, away from `--accent-contrast` so the text stays readable |
 | `--accent-active` | Pressed/active color for accent actions | Mixed from `--accent` |
 | `--accent-soft` | Soft accent background | Alpha blend from `--accent` |
 | `--accent-soft-2` | Very soft accent background | Lighter alpha blend from `--accent` |
-| `--accent-contrast` | Text/icon color on accent backgrounds | Defaults to white |
+| `--accent-contrast` | Text/icon color on accent backgrounds | White or near-black, whichever has the higher contrast on `--accent` |
 | `--danger` | Destructive action and error color | Core status anchor |
 | `--warning` | Cautionary status color | Core status anchor |
 | `--success` | Success/ready status color | Core status anchor |
@@ -190,20 +190,37 @@ Palette as JSON matching this shape.
 
 ---
 
+## Stylesheet Tokens
+
+`web/src/styles/tokens.css` defines the light values of the palette anchors on
+`:root` and the dark ones on `.dark` (what the editor shows before a palette
+is applied), plus tokens that no palette sets:
+
+| Token | Purpose |
+|---|---|
+| `--muted` | Secondary text, captions and icons |
+| `--radius` | Default corner radius |
+| `--shadow`, `--shadow-lg` | Card and floating-surface shadows |
+| `--font-mono` | Monospace text: logs, values, code |
+| `--bypass`, `--bypass-contrast` | The bypassed-node colour and the text on it |
+| `--z-toast`, `--z-modal`, `--z-popover`, `--z-tooltip` | The z-index ladder below |
+
+`npm run lint:css` fails on a `var(--x)` whose property is defined neither in
+a stylesheet nor in `ALL_PALETTE_TOKENS`, nor set from script.
+
 ## Z-Index Ladder
 
-BioNodulo does not have z-index tokens yet. Reuse these bands for predictable
-stacking:
+Surfaces that float over the editor take their z-index from these tokens:
 
-| z-index | Layer |
-|---|---|
-| 50 | Workflow stats overlay, hardware monitor, canvas chrome |
-| 90 | Inline node-rename input |
-| 100 | Context menus |
-| 150 | Floating panels and in-canvas info panels |
-| 200 | Focus-mode exit pill |
-| 300+ | Modal overlay base; `Dialog` increments from here |
-| 400 | Image lightbox |
+| Token | Value | Layer |
+|---|---|---|
+| `--z-toast` | 900 | Status windows (transfers, toasts); below a dialog's backdrop |
+| `--z-modal` | 1000 | Dialogs; `Dialog` adds one per dialog opened above another |
+| `--z-popover` | 1500 | Menus and popovers, above every dialog |
+| `--z-tooltip` | 1600 | Tooltips |
+
+Chrome inside the editor (canvas overlays, docks, the top bar) stacks below 900
+with local values.
 
 ---
 

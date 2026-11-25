@@ -1,11 +1,11 @@
 /* Ports, parameter connection points and links you can read.
    Every handle carries --port-color, the colour of its data type, which is
    also the colour of the links leaving it (utils/typeColors.ts). The free and
-   filled states and the 14 px gutters of the rows are in index.css with the
+   filled states and the 14 px gutters of the rows are in canvas.css with the
    rest of the node body. */
 
 /* A 10 px dot: a ring in the type colour while free, hollow on the node's own
-   background in either theme; filled once linked (index.css). The free ring
+   background in either theme; filled once linked (canvas.css). The free ring
    is the type colour taken just far enough towards dark (light palettes) or
    light (dark ones) to keep 3:1 against the node and the canvas
    (portColorVars in utils/typeColors.ts sets both). */

@@ -53,7 +53,7 @@ export interface GraphNode {
   status?: NodeStatus['status'];
   visualOnly: boolean;
   /** Engine subgraph node (wn.type === 'subgraph'): gets a distinct stacked
-   *  card look + a SUBGRAPH chip in the header (see BioNode / index.css). */
+   *  card look + a SUBGRAPH chip in the header (see BioNode / styles/canvas.css). */
   isSubgraph: boolean;
 }
 

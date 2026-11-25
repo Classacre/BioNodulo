@@ -16,7 +16,6 @@ import {
   type KeybindingRecord,
 } from '../../state/keybindings';
 import { Dialog } from './Dialog';
-import { useFoundationStyles } from './FoundationStyles';
 
 export interface KeyboardShortcutsModalProps {
   onClose: () => void;
@@ -56,7 +55,6 @@ function ShortcutBindings({ bindings, unassignedLabel }: { bindings: string[]; u
  * are left out, and so do not count as conflicts either.
  */
 export function KeyboardShortcutsModal({ onClose, title }: KeyboardShortcutsModalProps) {
-  useFoundationStyles();
   const { t } = useTranslation();
   const commands = useCommands();
   const ctx = useCommandContext();

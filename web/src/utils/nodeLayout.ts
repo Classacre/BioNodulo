@@ -8,7 +8,7 @@ export const NODE_WIDTH = 220;
 export const NODE_NOTE_WIDTH = 260;
 export const NODE_HEADER_H = 32;
 export const NODE_PIN_H = 22;
-// The node body (.bio-widget in index.css, styles/ux/node-body.css), as
+// The node body (.bio-widget in styles/canvas.css, styles/ux/node-body.css), as
 // measured at 100 %: a parameter row with its label and a 22 px control; a
 // text box under its label, one line tall and a line more for each further
 // line of its text, up to eight; a file path with Browse under its label; and
