@@ -25,7 +25,7 @@ function buildStylesheets(dir) {
   const rank = name => (name.startsWith('index-') ? 0 : name.startsWith('App-') ? 1 : 2);
   return readdirSync(assets)
     .filter(name => name.endsWith('.css'))
-    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+    .sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0))
     .map(name => join(assets, name));
 }
 
@@ -152,13 +152,15 @@ export function diff(beforeCss, afterCss) {
     if (!pool.has(key)) pool.set(key, []);
     pool.get(key).push(index);
   });
+  // Copies are matched from the last one back: of two equal rules the later one
+  // decides, so a removed copy is an earlier one.
   const removed = [];
   const matched = [];
-  before.forEach(entry => {
-    const slots = pool.get(keyOf(entry));
-    if (slots?.length) matched.push({ entry, at: slots.shift() });
-    else removed.push(entry);
-  });
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    const slots = pool.get(keyOf(before[i]));
+    if (slots?.length) matched.unshift({ entry: before[i], at: slots.pop() });
+    else removed.unshift(before[i]);
+  }
   const taken = new Set(matched.map(match => match.at));
   const added = after.filter((_, index) => !taken.has(index));
 
