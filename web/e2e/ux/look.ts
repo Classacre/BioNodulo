@@ -132,7 +132,15 @@ export async function expectTextNotClipped(locator: Locator): Promise<void> {
  */
 export async function expectContrast(locator: Locator, minimum: number): Promise<void> {
   const ratio = await locator.evaluate(el => {
+    // rgb()/rgba() give 0-255 channels; color(srgb r g b / a), which is what a
+    // color-mix() computes to, gives 0-1 channels.
     const parse = (value: string): [number, number, number, number] => {
+      const srgb = value.match(/^color\(srgb\s+([^)]*)\)$/);
+      if (srgb) {
+        const [channels, alpha] = srgb[1].split('/');
+        const [r, g, b] = channels.trim().split(/\s+/).map(channel => Number(channel) * 255);
+        return [r, g, b, alpha === undefined ? 1 : Number(alpha)];
+      }
       const parts = value.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 1];
       return [parts[0], parts[1], parts[2], parts[3] ?? 1];
     };
