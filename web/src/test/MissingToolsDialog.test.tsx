@@ -47,6 +47,15 @@ describe('the missing tools question', () => {
     expect(screen.getByText(/cannot be installed from here/)).toBeInTheDocument();
   });
 
+  it('speaks of one tool as one, and of several or of the environment as several', () => {
+    show({ tools: ['fastp'] });
+    expect(screen.getByText('Install it now and the run starts when it is ready, or run anyway: the steps that need it will fail.')).toBeInTheDocument();
+    show({ tools: ['fastp'], installable: false });
+    expect(screen.getByText('It cannot be installed from here. Run anyway and the steps that need it will fail.')).toBeInTheDocument();
+    show({ tools: [], installable: true });
+    expect(screen.getByText(/^Install them now/)).toBeInTheDocument();
+  });
+
   it('says an environment that is there is not ready, rather than not installed', () => {
     show({ tools: [], installable: true, environmentPresent: true });
     expect(screen.getByRole('alertdialog', { name: "This workflow's environment is not ready to run in" })).toBeInTheDocument();

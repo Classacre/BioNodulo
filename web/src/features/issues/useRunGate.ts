@@ -18,12 +18,13 @@ import { environmentInstallAtom, installWorkflowEnvironment } from '../../hooks/
 import i18n from '../../i18n';
 import { getSetting } from '../../settings/store';
 import { toast } from '../../state/notifications';
+import { runQuestionOpenAtom } from '../../state/runAtoms';
 import type { ObjectInfo, ResolveReport, Workflow } from '../../types';
 import { openPanel } from '../layout/layoutActions';
 import { shellLayoutAtom } from '../layout/shellLayout';
 import { activeModalAtom, openModal } from '../modals/modalRegistry';
 import { checkGraph } from './graphChecks';
-import { GATED_KINDS, issueViewId, recheckGraph, reportReady, toolIssues, type Issue } from './issuesStore';
+import { GATED_KINDS, issueSubgraphTitles, issueViewId, recheckGraph, reportReady, toolIssues, type Issue } from './issuesStore';
 import { locateNode } from './locateNode';
 import type { MissingToolsChoice } from './MissingToolsDialog';
 
@@ -206,10 +207,28 @@ export function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): boolean 
     blockers.splice(0, blockers.length, ...sheet.workflow);
   }
   openPanel('issues');
-  toast.warning(i18n.t('issues.gate.fixToRun', { count: blockers.length }), { id: RUN_GATE_TOAST_ID });
+  // The message says what the first problem is and offers to show it.
+  const first = blockers[0];
+  const firstNode = first.nodeId;
+  const lines = [blockerText(first, run.workflow, objectInfo)];
+  if (blockers.length > 1) lines.push(i18n.t('issues.gate.more', { count: blockers.length - 1 }));
+  toast.warning(i18n.t('issues.gate.fixToRun', { count: blockers.length }), {
+    id: RUN_GATE_TOAST_ID,
+    message: lines.join('\n'),
+    actions: firstNode ? [{
+      label: i18n.t('issues.locate'), dismiss: true,
+      onClick: () => { void locateNode({ nodeId: firstNode, path: first.path }); },
+    }] : undefined,
+  });
   pulseIssuePorts();
-  revealFirstBlocker(blockers[0]);
+  revealFirstBlocker(first);
   return false;
+}
+
+/** What the gate's message says of a blocker: where it is (a subgraph names itself), the node and the problem. */
+function blockerText(issue: Issue, workflow: Workflow, objectInfo: ObjectInfo): string {
+  const node = [...issueSubgraphTitles(issue, workflow, objectInfo), issue.title].join(' › ');
+  return `${node}: ${i18n.t(issue.message.key, issue.message.values)}`;
 }
 
 /** The rows' problems, a line each, as many as a message has room for. */
@@ -217,7 +236,7 @@ export const SHEET_PROBLEMS_SHOWN = 3;
 
 export function sheetSummary(rows: readonly SheetRowProblem[]): string {
   const lines = rows.slice(0, SHEET_PROBLEMS_SHOWN).map(sheetProblemText);
-  if (rows.length > SHEET_PROBLEMS_SHOWN) lines.push(i18n.t('issues.gate.sheetMore', { count: rows.length - SHEET_PROBLEMS_SHOWN }));
+  if (rows.length > SHEET_PROBLEMS_SHOWN) lines.push(i18n.t('issues.gate.more', { count: rows.length - SHEET_PROBLEMS_SHOWN }));
   return lines.join('\n');
 }
 
@@ -235,10 +254,12 @@ function askMissingTools(tools: readonly string[], installable: boolean, environ
   return new Promise(resolve => {
     let settled = false;
     let opened = false;
+    store.set(runQuestionOpenAtom, true);
     const settle = (choice: MissingToolsChoice) => {
       if (settled) return;
       settled = true;
       stop();
+      store.set(runQuestionOpenAtom, false);
       resolve(choice);
     };
     const stop = store.sub(activeModalAtom, () => {

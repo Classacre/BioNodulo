@@ -8,7 +8,7 @@ import { runFeedback } from '../features/runFeedback/runFeedback';
 import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import { setLanguage } from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
-import { runSubmittingAtom } from '../state/runAtoms';
+import { runQuestionOpenAtom, runSubmittingAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, setRuns } from '../state/runs';
 import type { NodeStatus, RunRecord, Workflow } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -63,6 +63,7 @@ describe('RunButton', () => {
     commands.dispose();
     setRuns([]);
     store.set(runSubmittingAtom, false);
+    store.set(runQuestionOpenAtom, false);
     store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
     store.set(ownRunIdsAtom, new Set<string>());
   });
@@ -88,6 +89,13 @@ describe('RunButton', () => {
     expect(main()).toHaveTextContent(/^Run$/);
     expect(main().querySelector('svg.spin')).not.toBeNull();
     expect(main().closest('.run-split-button')).toHaveAttribute('data-state', 'submitting');
+
+    // A question of the press is open (which tools to install): nothing is being sent, nothing spins.
+    act(() => store.set(runQuestionOpenAtom, true));
+    expect(main()).toBeDisabled();
+    expect(main().querySelector('svg.spin')).toBeNull();
+    act(() => store.set(runQuestionOpenAtom, false));
+    expect(main().querySelector('svg.spin')).not.toBeNull();
   });
 
   it('is Stop with the progress while the open workflow has a run, and Run again when it ends', () => {

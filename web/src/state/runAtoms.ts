@@ -6,6 +6,11 @@ import type { HostStatus } from '../types';
  * path writes it; whether a run is pending or running is in the runs store.
  */
 export const runSubmittingAtom = atom(false);
+/**
+ * The submission waits for the person to answer a question (which tools to
+ * install, the run's parameters): nothing is being sent meanwhile.
+ */
+export const runQuestionOpenAtom = atom(false);
 export const batchCountAtom = atom(1);
 export const hostStatusAtom = atom<HostStatus | null>(null);
 

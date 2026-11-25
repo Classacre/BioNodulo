@@ -10,7 +10,7 @@ import { useCommand } from '../../commands/useCommand';
 import {
   activeRunProgressAtom, otherActiveRunsAtom, progressPercent, type OtherActiveRuns, type RunProgress,
 } from '../../features/runs/runProgress';
-import { runSubmittingAtom } from '../../state/runAtoms';
+import { runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
 
 function withShortcut(label: string, binding?: string | null): string {
   return binding ? `${label} (${binding})` : label;
@@ -56,6 +56,8 @@ export interface RunButtonProps {
 export default function RunButton({ menuItems, menuTitle, modes = [], modesNote = null, blockedCount = 0 }: RunButtonProps) {
   const { t } = useTranslation();
   const submitting = useAtomValue(runSubmittingAtom);
+  // A question of the press is open: nothing is being sent, so no spinner.
+  const answering = useAtomValue(runQuestionOpenAtom);
   const progress = useAtomValue(activeRunProgressAtom);
   const others = useAtomValue(otherActiveRunsAtom);
   const readOnly = Boolean(useCommandContext()?.readOnlyViewer);
@@ -100,7 +102,7 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
       >
         {progress
           ? <Icon name="stop" size={14} />
-          : submitting ? <Icon name="spinner" size={14} /> : <Icon name="play" size={14} />}
+          : submitting && !answering ? <Icon name="spinner" size={14} /> : <Icon name="play" size={14} />}
         <span className="run-split-label" data-sizer={progress ? t('topbar.run') : t('topbar.stop')}>
           {progress ? t('topbar.stop') : t('topbar.run')}
         </span>

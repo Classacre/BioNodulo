@@ -30,7 +30,7 @@ import { computeSpecAtom } from '../../state/appAtoms';
 import { confirmDialog, promptDialog } from '../../state/dialogs';
 import { appendLog } from '../../state/logs';
 import { toast } from '../../state/notifications';
-import { runSubmittingAtom } from '../../state/runAtoms';
+import { runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
 import { logError } from '../../state/logging';
 import { addRun, getRuns, updateRun } from '../../state/runs';
 import { logTelemetry } from '../../state/telemetry';
@@ -231,15 +231,21 @@ async function validateOrToast(
 }
 
 /** The values of the workflow's run parameters; null when the person cancelled. */
-function promptParameters(workflow: Workflow): Promise<Record<string, unknown> | null> {
-  return promptWorkflowRunParameters(workflow.parameters, promptDialog, {
-    title: i18n.t('parameters.runPromptTitle'),
-    message: parameter => (parameter.description
-      ? `${parameter.name} (${parameter.type}) — ${parameter.description}`
-      : `${parameter.name} (${parameter.type})`),
-    confirmLabel: i18n.t('parameters.runPromptConfirm'),
-    cancelLabel: i18n.t('parameters.runPromptCancel'),
-  });
+async function promptParameters(workflow: Workflow): Promise<Record<string, unknown> | null> {
+  if (!workflow.parameters?.length) return {};
+  store.set(runQuestionOpenAtom, true);
+  try {
+    return await promptWorkflowRunParameters(workflow.parameters, promptDialog, {
+      title: i18n.t('parameters.runPromptTitle'),
+      message: parameter => (parameter.description
+        ? `${parameter.name} (${parameter.type}) — ${parameter.description}`
+        : `${parameter.name} (${parameter.type})`),
+      confirmLabel: i18n.t('parameters.runPromptConfirm'),
+      cancelLabel: i18n.t('parameters.runPromptCancel'),
+    });
+  } finally {
+    store.set(runQuestionOpenAtom, false);
+  }
 }
 
 /**

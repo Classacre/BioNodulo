@@ -13,7 +13,7 @@ import { useEnvironmentInstall } from '../../hooks/workflow/useDependencyInstall
 import { hostStatusAtom } from '../../state/runAtoms';
 import { copyText } from '../runs/runDetail';
 import {
-  ISSUE_KINDS, issueSourcesAtom, issueViewId, issuesAtom, optionalHostTools, type Issue, type IssueKind,
+  ISSUE_KINDS, issueSourcesAtom, issueSubgraphTitles, issueViewId, issuesAtom, optionalHostTools, type Issue, type IssueKind,
 } from './issuesStore';
 
 const SECTION_KEYS: Record<IssueKind, string> = {
@@ -24,7 +24,7 @@ const SECTION_KEYS: Record<IssueKind, string> = {
   run: 'issues.sections.run',
 };
 
-function IssueRow({ issue, installing }: { issue: Issue; installing: boolean }) {
+function IssueRow({ issue, installing, place }: { issue: Issue; installing: boolean; place: readonly string[] }) {
   const { t } = useTranslation();
   const located = issueViewId(issue) !== null;
   const nodes = issue.neededBy?.join(', ');
@@ -41,6 +41,7 @@ function IssueRow({ issue, installing }: { issue: Issue; installing: boolean }) 
           <span className="issue-message">{t(issue.message.key, issue.message.values)}</span>
         </span>
       </p>
+      {place.length > 0 && <p className="issue-meta">{t('issues.inSubgraph', { path: place.join(' › ') })}</p>}
       {nodes && <p className="issue-meta">{t('issues.neededBy', { nodes })}</p>}
       {issue.detail && <p className="issue-detail">{issue.detail}</p>}
       {issue.stale && <p className="issue-meta">{t('issues.run.stale')}</p>}
@@ -85,7 +86,7 @@ function IssueRow({ issue, installing }: { issue: Issue; installing: boolean }) 
 export default function IssuesPanel({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const issues = useAtomValue(issuesAtom);
-  const { workflow, hostChecks } = useAtomValue(issueSourcesAtom);
+  const { workflow, objectInfo, hostChecks } = useAtomValue(issueSourcesAtom);
   const hostStatus = useAtomValue(hostStatusAtom);
   const installing = useEnvironmentInstall(workflow?.id) !== null;
   const optional = hostChecks ? optionalHostTools(hostStatus) : [];
@@ -112,7 +113,9 @@ export default function IssuesPanel({ onClose }: { onClose: () => void }) {
               <span className="issues-count">{items.length}</span>
             </h3>
             <ul className="issues-list">
-              {items.map(issue => <IssueRow key={issue.id} issue={issue} installing={installing} />)}
+              {items.map(issue => (
+                <IssueRow key={issue.id} issue={issue} installing={installing} place={issueSubgraphTitles(issue, workflow, objectInfo)} />
+              ))}
             </ul>
             {kind === 'host' && optional.length > 0 && (
               <p className="issues-optional">{t('issues.host.optional', { tools: optional.join(', ') })}</p>

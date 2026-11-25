@@ -9,6 +9,7 @@ import { setLanguage } from '../i18n';
 import { consoleFocusAtom } from '../features/runs/runDetail';
 import { hostStatusAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
+import { openPanelsAtom } from '../state/layoutAtoms';
 import { subgraphNavAtom } from '../state/subgraphNav';
 import type { ObjectInfo, ResolveReport, RunRecord, Workflow } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -115,6 +116,9 @@ describe('the Issues panel', () => {
   it('locates a node at its level, entering the subgraph that holds it', async () => {
     publish();
     render(<IssuesPanel onClose={vi.fn()} />);
+    // A row of a node inside a subgraph says which subgraph holds it.
+    const rows = within(screen.getByRole('region', { name: /Connections/ })).getAllByRole('listitem');
+    expect(rows.map(row => row.querySelector('.issue-meta')?.textContent ?? null)).toEqual([null, 'In Nested']);
 
     fireEvent.click(within(screen.getByRole('region', { name: /Connections/ })).getAllByRole('button', { name: /Locate/ })[0]);
     await waitFor(() => expect(canvas.focusNode).toHaveBeenCalledWith('trim'));
@@ -196,5 +200,45 @@ describe('the Issues rail button', () => {
     expect(labels.slice(issues + 1).map(label => label.split(' (')[0])).toEqual(['Help', 'Console', 'Account', 'Settings']);
     fireEvent.click(button);
     expect(commands.services.togglePanel).toHaveBeenCalledWith('issues');
+  });
+
+  it('counts what stops a run while anything does, the number on the Run button, and says what it counts', () => {
+    render(<LeftRail />);
+    act(() => {
+      publish({ report });
+      commands.setContext({ hasIssues: true });
+    });
+    // Three inputs nothing fills, and the tool this computer lacks.
+    const button = screen.getByRole('button', { name: /^Issues/ });
+    expect(button.querySelector('.rail-badge')).toHaveTextContent('3');
+    expect(button.querySelector('.rail-badge')).toHaveAttribute('data-tone', 'danger');
+    expect(button).toHaveAccessibleName('Issues. 3 issues stop a run, 1 more to look at');
+
+    // Only the tool is left: the badge counts what there is to look at, in the plain colour.
+    const linked: Workflow = {
+      ...workflow,
+      nodes: workflow.nodes.filter(item => item.id === 'src'),
+    };
+    act(() => {
+      store.set(issueSourcesAtom, { workflow: linked, objectInfo, resolveReport: report, localHost: true, hostChecks: true });
+      recheckGraph(linked, objectInfo);
+    });
+    expect(button.querySelector('.rail-badge')).toHaveTextContent('1');
+    expect(button.querySelector('.rail-badge')).not.toHaveAttribute('data-tone');
+    expect(button).toHaveAccessibleName('Issues. 1 issue to look at');
+  });
+
+  it('stays while the panel is open after the last issue is fixed', () => {
+    render(<LeftRail />);
+    act(() => {
+      publish();
+      commands.setContext({ hasIssues: true });
+      store.set(openPanelsAtom, ['issues']);
+    });
+    expect(screen.getByRole('button', { name: /^Issues/ })).toBeInTheDocument();
+    act(() => commands.setContext({ hasIssues: false }));
+    expect(screen.getByRole('button', { name: /^Issues/ })).toHaveAttribute('aria-pressed', 'true');
+    act(() => store.set(openPanelsAtom, []));
+    expect(screen.queryByRole('button', { name: /^Issues/ })).toBeNull();
   });
 });

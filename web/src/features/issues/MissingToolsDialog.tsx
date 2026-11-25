@@ -68,7 +68,8 @@ export default function MissingToolsDialog({ tools, installable, environmentPres
           </ul>
         )}
         <p className="missing-tools-note">
-          {t(installable ? 'issues.missingTools.body' : 'issues.missingTools.bodyNotInstallable')}
+          {/* With no tool named, the tools of the environment are meant: the plural. */}
+          {t(installable ? 'issues.missingTools.body' : 'issues.missingTools.bodyNotInstallable', { count: tools.length || 2 })}
         </p>
       </div>
     </Dialog>

@@ -296,7 +296,10 @@ test.describe('Issues', () => {
       edges: chain.edges,
     };
     const ids = await openTemplate(editorHost, page, graph, 'Everything');
-    await expect(issuesRail(page).locator('.rail-badge')).toHaveText('6', { timeout: 10_000 });
+    // Six rows: the badge counts the two that stop a run, the number on the Run button, and says so.
+    await expect(issuesRail(page)).toHaveAccessibleName('Issues. 2 issues stop a run, 4 more to look at', { timeout: 10_000 });
+    await expect(issuesRail(page).locator('.rail-badge')).toHaveText('2');
+    await expect(runButton(page).locator('.run-blocked-mark')).toHaveText('2');
 
     // A run of the selection gets past the gate (its nodes have what they need) and fails.
     await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
