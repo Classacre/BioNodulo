@@ -115,7 +115,12 @@ class ModifyLoomNode(CommandNode):
                 )
             )
         elif cls._file_type(inputs) == "ad":
-            commands.append(f"cat > modify_loom_import.py <<'PY'\n{cls._import_script_body(inputs)}\nPY\npython modify_loom_import.py")
+            # The written script lies in the step folder, which Python puts first on the
+            # module path; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+            commands.append(
+                f"cat > modify_loom_import.py <<'PY'\n{cls._import_script_body(inputs)}\nPY\n"
+                "PYTHONSAFEPATH=1 python modify_loom_import.py"
+            )
         else:
             cmd = [
                 "python",

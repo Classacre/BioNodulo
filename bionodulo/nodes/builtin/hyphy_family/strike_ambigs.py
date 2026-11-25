@@ -2,10 +2,12 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
 
 class HyPhyStrikeAmbigsNode(ToolsIUCCommandContract):
     """Replace ambiguous codons in a FASTA alignment with gap codons."""
@@ -40,14 +42,29 @@ class HyPhyStrikeAmbigsNode(ToolsIUCCommandContract):
 
     @classmethod
     def _batch_file(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("batch_file", "${HYPHY_STRIKE_AMBIGS_BF:-strike-ambigs.bf}") or "strike-ambigs.bf")
+        """The absolute strike-ambigs.bf, from the value batch_file or HYPHY_STRIKE_AMBIGS_BF.
+
+        HyPhy opens a batch file named by a relative path in its current
+        folder, the step folder, so a bare name would run whatever file of
+        that name another step left there.
+        """
+        return str(
+            helper_script(
+                cls.NODE_ID,
+                "strike-ambigs.bf",
+                given=inputs.get("batch_file"),
+                input_name="batch_file",
+                environment="HYPHY_STRIKE_AMBIGS_BF",
+                output=inputs.get("output"),
+                error=NodeConfigError,
+            )
+        )
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        batch_file = cls._batch_file(inputs)
-        batch_file_arg = batch_file if batch_file.startswith("${") else shlex.quote(batch_file)
         cmd = [
+            cls._batch_file(inputs),
             "--alignment",
             str(inputs.get("alignment", "")),
             "--code",
@@ -57,7 +74,7 @@ class HyPhyStrikeAmbigsNode(ToolsIUCCommandContract):
             ">",
             f"{out}/strike_ambigs_stdout.md",
         ]
-        return f"hyphy {batch_file_arg} {_shell_join(cmd)}"
+        return f"{HYPHY_LIBRARY} && {HYPHY} {_shell_join(cmd)}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:

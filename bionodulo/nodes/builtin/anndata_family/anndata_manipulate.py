@@ -332,7 +332,9 @@ class AnnDataManipulateNode(CommandNode):
             [
                 _shell_join(["mkdir", "-p", out]),
                 _shell_join(["cd", out]),
-                _shell_join(["python", cls.SCRIPT_NAME, cls.PARAMS_NAME]),
+                # The written script lies in the step folder, which Python puts first on the
+                # module path; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+                _shell_join(["PYTHONSAFEPATH=1", "python", cls.SCRIPT_NAME, cls.PARAMS_NAME]),
             ]
         )
 

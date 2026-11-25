@@ -125,12 +125,14 @@ class AMASSummaryNode(CommandNode):
                     "no control characters); AMAS stages each input under its label"
                 )
             staged = _safe_identifier(label)
-            if staged in staged_names:
+            # Windows and macOS file systems ignore case: "Gene.fas" and
+            # "gene.fas" are one file there.
+            if staged.casefold() in staged_names:
                 return (
                     f"Input '{name}': {label!r} is staged as {staged!r} like an earlier input; "
                     "AMAS needs a distinct name per input"
                 )
-            staged_names.add(staged)
+            staged_names.add(staged.casefold())
         return True
 
     @classmethod
@@ -139,7 +141,7 @@ class AMASSummaryNode(CommandNode):
         staged = [f"{AMAS_INPUT_DIR}/{safe_name}" for safe_name in safe_names]
         commands = [_shell_join(["mkdir", "-p", AMAS_INPUT_DIR])]
         commands.extend(
-            _shell_join(["ln", "-sf", path, target]) for path, target in zip(files, staged, strict=False)
+            _shell_join(["ln", "-sfn", path, target]) for path, target in zip(files, staged, strict=False)
         )
         return commands
 

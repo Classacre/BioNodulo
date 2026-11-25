@@ -330,8 +330,28 @@ def _helper_place_problem(path: Path, *, folder: bool, folders: Sequence[Path]) 
     return None
 
 
+def installed_place_problem(path: Path, *, folder: bool, output: object = None) -> str | None:
+    """Why ``path`` is not a place a person set up for a tool, or None when it is.
+
+    The same rule as a helper's: an absolute, existing folder (``folder``) or
+    file outside the workspace and the run folders of the step whose output
+    folder is ``output``, links followed. The text completes a sentence about
+    the path ("... cannot be used: it is not an absolute path").
+    """
+    return _helper_place_problem(path, folder=folder, folders=_folders_a_run_writes(output))
+
+
 def _helper_names(names: Sequence[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _helper_places(input_name: str | None, environment: str | None) -> str:
+    return " or ".join(
+        part for part in (
+            f"in the input {input_name}" if input_name else "",
+            f"in the environment variable {environment}" if environment else "",
+        ) if part
+    )
 
 
 def helper_folder(
@@ -353,12 +373,7 @@ def helper_folder(
     and so must every needed file in it, links followed. Returns the resolved
     folder; raises ``error(message)`` naming the helper and how to provide it.
     """
-    places = " or ".join(
-        part for part in (
-            f"in the input {input_name}" if input_name else "",
-            f"in the environment variable {environment}" if environment else "",
-        ) if part
-    )
+    places = _helper_places(input_name, environment)
     what = _helper_names(needs)
     value = str(given or "").strip()
     source = f"the input {input_name}"
@@ -392,28 +407,34 @@ def helper_script(
     *,
     given: object = None,
     input_name: str,
+    environment: str | None = None,
     output: object = None,
     error: Callable[[str], Exception] = ValueError,
 ) -> Path:
     """The helper script ``script`` of tool ``node``, named by the input ``input_name`` (value ``given``).
 
     An empty value, or the bare name ``script`` that the input declares as
-    its default, means that nobody provided the helper. Any other value must
-    be an absolute file outside the workspace and the run folders. Returns the
-    resolved file; raises ``error(message)`` naming the helper and how to
-    provide it.
+    its default, means that nobody provided the helper; the environment
+    variable ``environment``, read here and never left to the shell, is the
+    second place a person can name it. Any value must be an absolute file
+    outside the workspace and the run folders. Returns the resolved file;
+    raises ``error(message)`` naming the helper and how to provide it.
     """
     value = str(given or "").strip()
+    source = f"the input {input_name}"
+    if (not value or value == script) and environment:
+        value = os.environ.get(environment, "").strip()
+        source = f"the environment variable {environment}"
     if not value or value == script:
         raise error(
             f"{node} needs the helper script {script}, {_not_shipped(1)}. Put it in a folder "
-            f"outside the BioNodulo workspace and give its absolute path in the input {input_name}."
+            f"outside the BioNodulo workspace and give its absolute path {_helper_places(input_name, environment)}."
         )
     location = Path(value)
     problem = _helper_place_problem(location, folder=False, folders=_folders_a_run_writes(output))
     if problem is not None:
         raise error(
-            f"{node} cannot use {value!r} from the input {input_name} as the helper script {script}: {problem}. "
+            f"{node} cannot use {value!r} from {source} as the helper script {script}: {problem}. "
             "A helper is taken only from an absolute path outside the BioNodulo workspace and its run folders."
         )
     return _resolved(location)
@@ -497,6 +518,23 @@ def file_name_refusal(input_name: str, name: object) -> str | None:
     return (
         f"Input '{input_name}' must be a plain file name (letters, digits, '.', '-' and '_', "
         f"not starting with '.' or '-'): {printable_name(str(name))!r} {problem}"
+    )
+
+
+def extension_refusal(input_name: str, extension: object) -> str | None:
+    """The refusal naming *input_name* when *extension* is not a plain file extension, else None.
+
+    A node that pastes an extension after a fixed stem ("reads." + extension)
+    names a file in its own folder with it, so the extension holds letters,
+    digits and dots only: no separator, no space, no shell syntax and no
+    leading "-". An empty value is no extension (the node derives one).
+    """
+    text = extension if isinstance(extension, str) else str(extension or "")
+    if not text or all(character.isascii() and (character.isalnum() or character == ".") for character in text):
+        return None
+    return (
+        f"Input '{input_name}' must be a file extension of letters, digits and dots, "
+        f"such as 'fastq.gz': {printable_name(text)!r} is not"
     )
 
 

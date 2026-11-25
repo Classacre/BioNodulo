@@ -1,11 +1,11 @@
-"""Contract tests for the lineardesign_optimize wrapper (no network, mocked subprocess)."""
+"""Contract tests for the lineardesign_optimize wrapper (no network, stand-in git and command runner)."""
 
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -37,22 +37,37 @@ MULTI_STDOUT = (
 )
 
 
-def context_at(base: Path) -> SimpleNamespace:
-    return SimpleNamespace(node_dir=base)
+class FakeContext:
+    """A context whose command runner records the command and plays LinearDesign's stdout."""
 
-
-class FakeCompleted:
-    def __init__(self, stdout: str, returncode: int = 0, stderr: str = "") -> None:
+    def __init__(self, node_dir: Path, stdout: str = "", returncode: int = 0) -> None:
+        self.node_dir = node_dir
         self.stdout = stdout
         self.returncode = returncode
-        self.stderr = stderr
+        self.commands: list[dict[str, Any]] = []
+
+    async def run_command(self, cmd: str | list[str], **kwargs: Any) -> dict[str, Any]:
+        self.commands.append({"cmd": cmd, **kwargs})
+        Path(kwargs["stdout_path"]).write_text(self.stdout, encoding="utf-8")
+        Path(kwargs["stderr_path"]).write_text("", encoding="utf-8")
+        return {"returncode": self.returncode}
+
+
+def context_at(base: Path, stdout: str = README_STDOUT) -> FakeContext:
+    base.mkdir(parents=True, exist_ok=True)
+    return FakeContext(base, stdout)
 
 
 def fake_checkout(tmp_path: Path) -> Path:
-    checkout = tmp_path / "ld"
-    checkout.mkdir()
+    """A LinearDesign folder set up outside the run, as BIONODULO_LINEARDESIGN_DIR names one."""
+    checkout = tmp_path / "install" / "ld"
+    checkout.mkdir(parents=True)
     (checkout / "lineardesign").write_text("#!/bin/sh\n", encoding="utf-8")
     return checkout
+
+
+def step_dir(tmp_path: Path, name: str = "run") -> Path:
+    return tmp_path / "runs-area" / name
 
 
 def test_build_command_mirrors_readme_usage() -> None:
@@ -105,20 +120,15 @@ async def test_run_executes_binary_with_protein_stdin_and_parses_stdout(
 ) -> None:
     checkout = fake_checkout(tmp_path)
     monkeypatch.setenv("BIONODULO_LINEARDESIGN_DIR", str(checkout))
-    calls: list[dict[str, Any]] = []
-
-    def fake_run(command: list[str], **kwargs: Any) -> FakeCompleted:
-        calls.append({"command": command, "kwargs": kwargs})
-        return FakeCompleted(README_STDOUT)
-
-    monkeypatch.setattr("bionodulo.nodes.builtin.codon_design_family.lineardesign_optimize.subprocess.run", fake_run)
-    result = await LinearDesignOptimizeNode().run(
-        context=context_at(tmp_path / "run"), cds=CDS_WITH_STOP, lambda_param=0.5
+    context = context_at(step_dir(tmp_path))
+    result = await LinearDesignOptimizeNode().run(context=context, cds=CDS_WITH_STOP, lambda_param=0.5)
+    assert len(context.commands) == 1
+    protein = (step_dir(tmp_path) / "protein.fasta").resolve()
+    binary = checkout.resolve() / "lineardesign"
+    assert context.commands[0]["cmd"] == (
+        f"{shlex.join([str(binary), '--lambda', '0.5'])} < {shlex.quote(str(protein))}"
     )
-    assert len(calls) == 1
-    assert calls[0]["command"] == [str(checkout / "lineardesign"), "--lambda", "0.5"]
-    assert calls[0]["kwargs"]["input"] == f">protein\n{PROTEIN}\n"
-    assert calls[0]["kwargs"]["cwd"] == str(checkout)
+    assert context.commands[0]["cwd"] == checkout.resolve()
     fasta = Path(result[0]).read_text(encoding="utf-8").splitlines()
     assert fasta == [">seq1", "ATGAACGATACGGAGGCGATC"]
     report = json.loads(Path(result[1]).read_text(encoding="utf-8"))
@@ -130,7 +140,7 @@ async def test_run_executes_binary_with_protein_stdin_and_parses_stdout(
     assert report["commit"] == DEFAULT_COMMIT
     assert README_STDOUT in report["raw_stdout"]
     assert "redistribution" in report["license_constraint"]
-    staged = (tmp_path / "run" / "protein.fasta").read_text(encoding="utf-8")
+    staged = (step_dir(tmp_path) / "protein.fasta").read_text(encoding="utf-8")
     assert staged == f">protein\n{PROTEIN}\n"
 
 
@@ -139,27 +149,27 @@ async def test_run_rejects_internal_stop_and_non_cds(tmp_path: Path, monkeypatch
     monkeypatch.setenv("BIONODULO_LINEARDESIGN_DIR", str(fake_checkout(tmp_path)))
     with pytest.raises(ValueError, match="internal stop codon at protein position 2"):
         await LinearDesignOptimizeNode().run(
-            context=context_at(tmp_path), cds="ATGTAAAATCTC" + "TAA"
+            context=context_at(step_dir(tmp_path)), cds="ATGTAAAATCTC" + "TAA"
         )
     with pytest.raises(ValueError, match="divisible by 3"):
-        await LinearDesignOptimizeNode().run(context=context_at(tmp_path), cds="ATGGGCA")
+        await LinearDesignOptimizeNode().run(context=context_at(step_dir(tmp_path)), cds="ATGGGCA")
     with pytest.raises(ValueError, match="invalid characters"):
-        await LinearDesignOptimizeNode().run(context=context_at(tmp_path), cds="ATGX" * 4)
+        await LinearDesignOptimizeNode().run(context=context_at(step_dir(tmp_path)), cds="ATGX" * 4)
 
 
 @pytest.mark.asyncio
 async def test_run_requires_linux_worker_when_binary_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    empty = tmp_path / "empty"
-    empty.mkdir()
+    empty = tmp_path / "install" / "empty"
+    empty.mkdir(parents=True)
     monkeypatch.setenv("BIONODULO_LINEARDESIGN_DIR", str(empty))
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(RuntimeError, match="Linux worker required"):
-        await LinearDesignOptimizeNode().run(context=context_at(tmp_path), cds=CDS_WITH_STOP)
+        await LinearDesignOptimizeNode().run(context=context_at(step_dir(tmp_path)), cds=CDS_WITH_STOP)
     monkeypatch.setattr(sys, "platform", "linux")
     with pytest.raises(RuntimeError, match="build it with 'make'"):
-        await LinearDesignOptimizeNode().run(context=context_at(tmp_path), cds=CDS_WITH_STOP)
+        await LinearDesignOptimizeNode().run(context=context_at(step_dir(tmp_path)), cds=CDS_WITH_STOP)
 
 
 @pytest.mark.asyncio
@@ -167,28 +177,31 @@ async def test_run_clones_and_pins_commit_when_no_env_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     commands: list[list[str]] = []
+    pinned = "abc1234"
 
-    def fake_run(command: list[str], **_kwargs: Any) -> FakeCompleted:
-        commands.append(list(command))
-        if "clone" in command:
-            target = Path(command[-1])
-            target.mkdir(parents=True, exist_ok=True)
-            (target / "lineardesign").write_text("#!/bin/sh\n", encoding="utf-8")
-        return FakeCompleted(README_STDOUT)
+    async def fake_git(_context: Any, *arguments: str) -> str:
+        commands.append(list(arguments))
+        if arguments[0] == "clone":
+            (Path(arguments[-1]) / "lineardesign").write_text("#!/bin/sh\n", encoding="utf-8")
+        if arguments[-2:] == ("rev-parse", "HEAD"):
+            return pinned + "0" * 33 + "\n"
+        return ""
 
     monkeypatch.delenv("BIONODULO_LINEARDESIGN_DIR", raising=False)
-    monkeypatch.setattr("bionodulo.nodes.builtin.codon_design_family.lineardesign_optimize.subprocess.run", fake_run)
-    node_dir = tmp_path / "run"
-    result = await LinearDesignOptimizeNode().run(context=context_at(node_dir), cds=CDS_NO_STOP, commit="abc1234")
-    checkout = node_dir / "lineardesign_optimize" / "LinearDesign"
-    assert commands[0] == ["git", "clone", "--depth", "1",
-                           "https://github.com/LinearDesignSoftware/LinearDesign", str(checkout)]
-    assert commands[1] == ["git", "-C", str(checkout), "fetch", "--depth", "1", "origin", "abc1234"]
-    assert commands[2] == ["git", "-C", str(checkout), "checkout", "--detach", "abc1234"]
-    assert commands[3] == [str(checkout / "lineardesign"), "--lambda", "1.0"]
+    monkeypatch.setattr(LinearDesignOptimizeNode, "_git", staticmethod(fake_git))
+    node_dir = step_dir(tmp_path)
+    context = context_at(node_dir)
+    result = await LinearDesignOptimizeNode().run(context=context, cds=CDS_NO_STOP, commit=pinned)
+    checkout = Path(commands[0][-1])
+    assert checkout.parent == node_dir and checkout.name.startswith("LinearDesign-")
+    assert commands[0] == ["clone", "--depth", "1", "https://github.com/LinearDesignSoftware/LinearDesign", str(checkout)]
+    assert commands[1] == ["-C", str(checkout), "fetch", "--depth", "1", "origin", pinned]
+    assert commands[2] == ["-C", str(checkout), "checkout", "--detach", pinned]
+    assert commands[3] == ["-C", str(checkout), "rev-parse", "HEAD"]
+    assert context.commands[0]["cmd"].startswith(shlex.join([str(checkout / "lineardesign"), "--lambda", "1.0"]))
     assert Path(result[0]).is_file()
 
     commands.clear()
-    monkeypatch.setenv("BIONODULO_LINEARDESIGN_DIR", str(checkout))
-    await LinearDesignOptimizeNode().run(context=context_at(tmp_path / "run2"), cds=CDS_NO_STOP, commit="main")
-    assert len(commands) == 1 and "git" not in commands[0]
+    monkeypatch.setenv("BIONODULO_LINEARDESIGN_DIR", str(fake_checkout(tmp_path)))
+    await LinearDesignOptimizeNode().run(context=context_at(step_dir(tmp_path, "run2")), cds=CDS_NO_STOP, commit="main")
+    assert commands == []

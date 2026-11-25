@@ -317,13 +317,21 @@ environment, as a container gets, is used as given):
   its submission folder, which would otherwise come first on the module path
   of `python -m`.
 
-Not done for Python tools: `PYTHONSAFEPATH` would keep the working folder off
-the module path of `python -m` and `python -c` (the AMAS nodes set it for themselves;
-`ivar_removereads`, `pangenome_gene`, `pangenome_stats`, `sv_stats`), but it
-also drops a script's own folder, which a tool that imports a module lying
-next to its entry script needs (SPAdes and QUAST are candidates). It waits
-for a check of every tool environment on Linux. A tool that starts a helper
-script by a relative name from its working folder is a matter of its node.
+Not done for every Python tool: `PYTHONSAFEPATH` keeps the working folder off
+the module path of `python -m` and `python -c`, but it also drops a script's
+own folder, which a tool that imports a module lying next to its entry script
+needs (SPAdes and QUAST are candidates). So the nodes that start Python in
+their working folder set it for their own command only: AMAS, `python -c` and
+here-documents (`nanoplot`, `sbol_design_import`, `sv_stats`,
+`vcf_comparison`, AMRFinderPlus' version columns) and the scripts a node
+writes into its folder (the AnnData nodes, CellTypist, Loom import, the
+spatial and ESMFold script nodes; `ENV_VARS` for a node with one command, a
+`PYTHONSAFEPATH=1` word before `python` in a shell command). Python 3.10 and
+older ignore it. The app's own scripts (`ivar_removereads`, `pangenome_gene`,
+`pangenome_stats`) are started by their absolute path in
+`bionodulo/nodes/scripts`, never with `python -m`, which also holds on an
+older Python. A tool that starts a helper script by a relative name from its
+working folder is a matter of its node.
 
 ### What a step writes and fetches
 
@@ -768,8 +776,23 @@ the run folders. The eleven bctools and CAT types start a program of their
 tool's environment from the search path (`convert_bc_to_binary_RY.py`,
 `tabpad.py`): the declared name stays that program (`helper_command` in the
 same module), and any other value, a different bare name too, is a helper that
-follows the same rule. The node types that still have one of the routes are
-listed for the owner (finding cp4-126).
+follows the same rule. `bellavista_prepare` takes `bellavista.bash` by the
+same rule and copies its inputs into `input/data` under names it chooses
+(`image_1.tif`, `transcripts.parquet`, ...), so no input lands where the
+helper runs. `hyphy_strike_ambigs` takes `strike-ambigs.bf` from its value
+`batch_file` or `HYPHY_STRIKE_AMBIGS_BF`. HyPhy reads its library of analyses
+from a folder `res` in its current folder when there is one, ahead of its
+installed library; `hyphy_absrel` and `hyphy_strike_ambigs` name the installed
+library (`HYPHY_PATH`, else `share/hyphy` next to the program) with `LIBPATH=`
+and stop when it is missing. HyPhy also runs a file `.hyphyinit` of its current
+folder as batch language before any analysis, whatever `LIBPATH=` says, so these
+two types stop before HyPhy starts when the step folder holds one.
+`lineardesign_optimize` runs LinearDesign from
+the folder `BIONODULO_LINEARDESIGN_DIR` names (outside the workspace and the
+run folders) or from a clone it makes in a new folder of its own step, checked
+against the pinned commit before anything in it runs, with git hooks off; the
+program starts through the engine's command runner. The node types that still
+have one of the routes are listed for the owner (finding cp4-126).
 
 A tool option that is shell syntax is no route: the engine passes every value
 to a shell tool as one argument (see "Tool commands and the shell"). A tool

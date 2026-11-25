@@ -222,6 +222,9 @@ class _SVStatsContract(VariantEvidenceContract):
     RETURN_NAMES = ("stats_json", "stats_plot")
     REQUIRED_EXECUTABLES = ["python"]
     REQUIRED_CONDA_PACKAGES = ["pysam", "matplotlib"]
+    # "python -c" puts the working folder first on the module path, where another
+    # step can leave a module; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+    ENV_VARS = {"PYTHONSAFEPATH": "1"}
     DOCUMENTATION_URL = "https://pysam.readthedocs.io/en/latest/api.html#pysam.VariantFile"
     VERSION = "1.0"
 
@@ -401,7 +404,7 @@ if [ ! -d {out_dir}/reference.sdf ]; then
   rtg format -o {out_dir}/reference.sdf {reference}
 fi
 rtg vcfeval --baseline {vcf_a} --calls {vcf_b} --template {out_dir}/reference.sdf --output {out_dir}/vcfeval{sample_arg}{squash_arg}
-python - "$@" <<'PY'
+PYTHONSAFEPATH=1 python - {out_dir}/vcfeval/summary.txt {comparison_json} {venn_plot} <<'PY'
 import csv
 import json
 import sys
@@ -453,7 +456,6 @@ fig.tight_layout()
 fig.savefig(venn_plot)
 plt.close(fig)
 PY
-{out_dir}/vcfeval/summary.txt {comparison_json} {venn_plot}
 """.strip()
         return ["bash", "-c", script]
 

@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import extension_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_amplicon_trimming_family.evidence import pin_contract
@@ -306,6 +307,11 @@ class AdapterRemovalNode(CommandNode):
             return "reads_collection must provide forward and reverse reads"
         if input_type in {"pair", "paired"} and read1.endswith(".gz") != read2.endswith(".gz"):
             return "paired reads must use the same compression/file type"
+        # The extension follows the stem in the name a read is linked under (read1<ext>).
+        for name in ("read1_ext", "read2_ext"):
+            refusal = extension_refusal(name, inputs.get(name))
+            if refusal is not None:
+                return refusal
         interleaved_output = inputs.get("interleaved_output", "no")
         if not isinstance(interleaved_output, bool) and str(interleaved_output) not in {"no", "yes"}:
             return "interleaved_output must be one of: no, yes"

@@ -6,6 +6,10 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
+# The script imports celltypist, so it must not be called celltypist.py: Python
+# would import the script itself from its folder instead of the package.
+SCRIPT_NAME = "celltypist_annotate.py"
+
 class CellTypistNode(CommandNode):
     """Annotate single-cell RNA-seq AnnData objects with CellTypist."""
 
@@ -131,10 +135,10 @@ class CellTypistNode(CommandNode):
         out = _out(inputs)
         return (
             f"mkdir -p {shlex.quote(out)} && cd {shlex.quote(out)} && "
-            f"cat > celltypist.py <<'PY'\n"
+            f"cat > {SCRIPT_NAME} <<'PY'\n"
             f"{cls._script_body(inputs)}\n"
             f"PY\n"
-            "python celltypist.py"
+            f"PYTHONSAFEPATH=1 python {SCRIPT_NAME}"
         )
 
     @classmethod

@@ -20,6 +20,9 @@ class SBOLDesignImportNode(SyntheticBiologyCommandNode):
     RETURN_TYPES = ("SBOL", "JSON")
     RETURN_NAMES = ("normalized_sbol", "summary")
     REQUIRED_EXECUTABLES = ["python"]
+    # "python -c" puts the working folder first on the module path, where another
+    # step can leave a module; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+    ENV_VARS = {"PYTHONSAFEPATH": "1"}
     # setuptools is held below 81 because pysbol3 1.1 hard-requires
     # `pyshacl ~=0.18.1`, and that pyshacl does `import pkg_resources` in
     # extras/__init__.py. setuptools 81 removed pkg_resources, so the import

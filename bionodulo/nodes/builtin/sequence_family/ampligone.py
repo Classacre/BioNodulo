@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import extension_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
@@ -34,6 +35,18 @@ class AmpliGoneNode(CommandNode):
     CITATION_TEXT = "AmpliGone: find and remove primers from NGS amplicon reads."
     VERSION = "2.0.1"
     SHELL = True
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # Each extension follows a fixed stem in a name inside the step folder (reads.<ext>).
+        for name in ("input_ext", "reference_ext", "primers_ext"):
+            refusal = extension_refusal(name, inputs.get(name))
+            if refusal is not None:
+                return refusal
+        return True
 
     @classmethod
     def _staged_ext(cls, datatype: Any, default: str) -> str:
