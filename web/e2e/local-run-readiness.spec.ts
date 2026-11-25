@@ -68,7 +68,9 @@ for (const scenario of scenarios) {
     await page.getByTitle('Close nodes').click();
     await page.getByRole('button', { name: /^Run workflow/ }).click();
     if (scenario.answer) {
-      const question = page.getByRole('alertdialog', { name: "This workflow's environment is not installed" });
+      // An environment that is there but not ready to run in is not called "not installed".
+      const title = scenario.envReady ? "This workflow's environment is not ready to run in" : "This workflow's environment is not installed";
+      const question = page.getByRole('alertdialog', { name: title });
       await expect(question).toBeVisible();
       await expect(question.getByRole('button')).toHaveText(['Cancel', 'Run anyway', 'Install and run']);
       await question.getByRole('button', { name: scenario.answer }).click();
