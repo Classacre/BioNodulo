@@ -40,7 +40,7 @@ export type CollabSessionEvent =
   | ({ type: 'opened' } & OpenedRoom)
   /** A join that could not open its workflow was given up; a session that was open stays open. */
   | { type: 'cancelled' }
-  /** The create or join failed. */
+  /** The create or join failed; a session that was open stays open. */
   | { type: 'failed' }
   | { type: 'left' };
 
@@ -57,8 +57,9 @@ export function collabSessionReducer(state: CollabSessionState, event: CollabSes
       return { ...state, ...opened, status: 'active', pending: null };
     }
     case 'cancelled':
-      return state.status === 'joining' ? IDLE_COLLAB_SESSION : state;
     case 'failed':
+      // A session that is open stays open: the room that could not be created or joined is another one.
+      return state.status === 'joining' ? IDLE_COLLAB_SESSION : state;
     case 'left':
       return IDLE_COLLAB_SESSION;
   }

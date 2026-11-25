@@ -89,10 +89,11 @@ describe('the session reducer', () => {
     expect(run([{ type: 'started' }, { type: 'cancelled' }])).toEqual(IDLE_COLLAB_SESSION);
   });
 
-  it('keeps an open session through a second link request, a join that is given up and a stray cancel', () => {
+  it('keeps an open session through a second link request, a join that is given up or refused and a stray cancel', () => {
     const active = run([{ type: 'started' }, { type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/1' } }]);
     expect(run([{ type: 'started' }], active)).toEqual(active);
     expect(run([{ type: 'started' }, { type: 'cancelled' }], active)).toEqual(active);
+    expect(run([{ type: 'started' }, { type: 'failed' }], active)).toEqual(active);
     expect(run([{ type: 'authCancelled' }], active)).toEqual(active);
     // A new link replaces the old one and keeps the rest.
     expect(run([{ type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/2' } }], active).cloudLink?.link).toBe('https://x/2');

@@ -698,7 +698,7 @@ describe('a team member whose saved workflow is newer than its room', () => {
     act(() => report({ synced: true }));
 
     await waitFor(() => expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 1 }], ['z', {}]]));
-    // CP-65: what a room hands a tab is not this person's, so no queue mode runs it.
+    // What a room hands a tab is not this person's, so no queue mode runs it.
     expect(foreignContent.has('saved-a')).toBe(true);
     expect(api.current.history.canUndo()).toBe(true);
     act(() => api.current.history.undo());

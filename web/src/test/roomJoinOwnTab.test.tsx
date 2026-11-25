@@ -287,6 +287,23 @@ describe('joining a room on the app\'s own backend', () => {
     view.unmount();
   });
 
+  it('leaves a session that is open as it is when another room refuses the person', async () => {
+    const { api, view } = editorWith([mine()]);
+    // The person hosts a room of their own workflow.
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', invite: { workflowId: 'mine', inviteToken: 'own' } }));
+    await waitFor(() => expect(connection.asked.at(-1)).toBe('mine'));
+    backend.join = async () => { throw new Error('Invalid or expired collaboration invite'); };
+    act(() => requestCollab({ type: 'join', target: { workflowId: 'room-1', inviteToken: 'bad' } }));
+    await waitFor(() => expect(getNotificationsSnapshot().some(toast => toast.tone === 'error')).toBe(true));
+
+    expect(store.get(collabSessionAtom)).toMatchObject({ status: 'active', invite: { workflowId: 'mine' } });
+    expect(store.get(requestedWorkflowIdAtom)).toBeNull();
+    expect(tabs(api.current)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']]]);
+    // Their own room is still the one that is open.
+    expect(connection.asked.at(-1)).toBe('mine');
+    view.unmount();
+  });
+
   it('keeps an open tab of the room\'s id that holds something else, under a new id: no two tabs share one', async () => {
     const { api, view } = editorWith([workflow('room-1', 'Host workflow (open before)', [node('old')]), mine()], 1);
     act(() => requestCollab({ type: 'join', target: ROOM }));

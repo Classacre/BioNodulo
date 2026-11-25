@@ -199,7 +199,6 @@ function CollabLayer({
           return seen > 0 ? seen : null;
         });
       },
-
       savedBase: () => rowBase(workflowDocuments, id, tabOf(id)),
       matched: () => docs.matchedContent(id),
       noteMatched: content => docs.noteMatched(id, content),
