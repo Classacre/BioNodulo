@@ -204,10 +204,14 @@ class AnnDataInspectNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         commands = [f"mkdir -p {shlex.quote(out)}", f"cd {shlex.quote(out)}", *cls._pre_commands(inputs)]
-        # The written script lies in the step folder, which Python puts first on the
-        # module path; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+        # Python puts the folder of a script first on the module path, and before 3.11
+        # it ignores PYTHONSAFEPATH: the script gets a folder made for it that holds
+        # nothing else, never the step folder, where another step can write.
         commands.append(
-            f"cat > anndata_inspect.py <<'PY'\n{cls._script_body(inputs)}\nPY\nPYTHONSAFEPATH=1 python anndata_inspect.py"
+            'script_folder="$(mktemp -d .anndata_inspect-XXXXXXXX)" && '
+            "cat > \"$script_folder/anndata_inspect.py\" <<'PY' && "
+            'PYTHONSAFEPATH=1 python "$script_folder/anndata_inspect.py"\n'
+            f"{cls._script_body(inputs)}\nPY"
         )
         return " && ".join(commands)
 

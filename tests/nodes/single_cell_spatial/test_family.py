@@ -194,7 +194,8 @@ def test_scanpy_umap_writes_pinned_pipeline_with_explicit_determinism(tmp_path: 
             "output": output,
         }
     )
-    script_path = output / "scanpy_umap.py"
+    script_path = Path(command[1])
+    assert script_path.name == "scanpy_umap.py" and script_path.parent.parent == output
     script = script_path.read_text(encoding="utf-8")
     assert command == ["python", str(script_path)]
     # The loader dispatches on the path: STARsolo writes a Matrix-Market
@@ -225,7 +226,8 @@ def test_squidpy_qc_loads_complete_visium_spatial_data_and_new_grid_api(tmp_path
             "output": output,
         }
     )
-    script_path = output / "squidpy_qc.py"
+    script_path = Path(command[1])
+    assert script_path.name == "squidpy_qc.py" and script_path.parent.parent == output
     script = script_path.read_text(encoding="utf-8")
     assert command == ["python", str(script_path)]
     assert "sq.read.visium('/data/visium/outs', load_images=True)" in script
@@ -264,7 +266,8 @@ def test_scanpy_spatial_consumes_explicit_h5ad_and_returns_only_declared_outputs
             "output": output,
         }
     )
-    script_path = output / "scanpy_spatial.py"
+    script_path = Path(command[1])
+    assert script_path.name == "scanpy_spatial.py" and script_path.parent.parent == output
     script = script_path.read_text(encoding="utf-8")
     assert command == ["python", str(script_path)]
     assert "sc.read_h5ad('/data/squidpy_qc/adata.h5ad')" in script

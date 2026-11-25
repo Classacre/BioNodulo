@@ -72,10 +72,14 @@ def _check_addresses(host: str, infos: list[Any], allow_private: bool | None) ->
     for info in infos:
         ip = info[4][0]
         if _ip_is_blocked(ip, allow_private):
-            raise ValueError(
-                f"Refusing to connect to non-public address {ip} for host {host!r}. "
-                "Set BIONODULO_ALLOW_PRIVATE_EGRESS=1 to allow private/internal hosts."
-            )
+            # Name the setting only where it would help: it allows private
+            # addresses, never loopback, link-local (the cloud metadata address
+            # included), multicast, reserved or unspecified ones.
+            if _ip_is_blocked(ip, True):
+                remedy = "Loopback, link-local, multicast and reserved addresses are never allowed."
+            else:
+                remedy = "Set BIONODULO_ALLOW_PRIVATE_EGRESS=1 to allow private/internal hosts."
+            raise ValueError(f"Refusing to connect to non-public address {ip} for host {host!r}. {remedy}")
 
 
 def assert_safe_url(

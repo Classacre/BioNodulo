@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
 
 class HyPhySLACNode(ToolsIUCCommandContract):
     """Detect pervasive site-level selection with HyPhy SLAC."""
@@ -59,12 +59,11 @@ class HyPhySLACNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands: list[str] = []
+        commands: list[str] = [HYPHY_LIBRARY]
         if str(inputs.get("input_nhx", "")).strip():
             commands.append(_shell_join(["ln", "-s", str(inputs.get("input_nhx", "")), "input.nhx"]))
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
         cmd = [
-            "hyphy",
             f"CPU={inputs.get('threads', 4)}",
             "slac",
             "--alignment",
@@ -90,7 +89,7 @@ class HyPhySLACNode(ToolsIUCCommandContract):
                 f"{out}/slac_stdout.md",
             ]
         )
-        commands.append(_shell_join(cmd))
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

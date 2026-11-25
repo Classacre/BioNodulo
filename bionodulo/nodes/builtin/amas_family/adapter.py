@@ -13,10 +13,10 @@ AMAS_TOOL_DIR = "BIONODULO_AMAS_TOOL_DIR"
 # working folder itself: `python -m` puts the working folder first on the module
 # path, so an input labelled like a module (argparse.py) would be imported as code.
 AMAS_INPUT_DIR = "amas_inputs"
-# Python 3.11 and later leave the working folder off the module path with it;
-# older interpreters ignore it, and the staging sub-folder still keeps the
-# labelled inputs out of the working folder.
-AMAS_MODULE = ["PYTHONSAFEPATH=1", "python", "-m", "amas.AMAS"]
+# Another step can still leave a module in the working folder itself: -I
+# (isolated mode) leaves that folder off the module path on every version,
+# PYTHONSAFEPATH=1 from Python 3.11 on.
+AMAS_MODULE = ["PYTHONSAFEPATH=1", "python", "-I", "-m", "amas.AMAS"]
 
 
 def _plain_file_name(label: str) -> bool:

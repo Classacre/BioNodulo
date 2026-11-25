@@ -38,10 +38,6 @@ class AnnDataExportNode(CommandNode):
     OUTPUT_FILES = ["X.csv", "obs.csv", "obsm.csv", "var.csv", "varm.csv"]
 
     @classmethod
-    def _script_path(cls, inputs: dict[str, Any]) -> str:
-        return f"{_out(inputs)}/anndata_export.py"
-
-    @classmethod
     def _script_body(cls, inputs: dict[str, Any]) -> str:
         input_path = str(inputs.get("input", ""))
         return "\n".join(
@@ -55,15 +51,16 @@ class AnnDataExportNode(CommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        script_path = cls._script_path(inputs)
-        # The written script lies in the step folder, which Python puts first on the
-        # module path; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+        # Python puts the folder of a script first on the module path, and before 3.11
+        # it ignores PYTHONSAFEPATH: the script gets a folder made for it that holds
+        # nothing else, never the step folder, where another step can write.
         return (
-            f"mkdir -p {shlex.quote(out)} && "
-            f"cat > {shlex.quote(script_path)} <<'PY'\n"
+            f"mkdir -p {shlex.quote(out)} && cd {shlex.quote(out)} && "
+            'script_folder="$(mktemp -d .anndata_export-XXXXXXXX)" && '
+            "cat > \"$script_folder/anndata_export.py\" <<'PY' && "
+            'PYTHONSAFEPATH=1 python "$script_folder/anndata_export.py"\n'
             f"{cls._script_body(inputs)}\n"
-            f"PY\n"
-            f"cd {shlex.quote(out)} && PYTHONSAFEPATH=1 python {shlex.quote(Path(script_path).name)}"
+            "PY"
         )
 
     @classmethod
@@ -251,10 +248,12 @@ class AnnDataImportNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         commands = [f"mkdir -p {shlex.quote(out)}", f"cd {shlex.quote(out)}", *cls._stage_commands(inputs)]
-        # The written script lies in the step folder, which Python puts first on the
-        # module path; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+        # The script gets a folder made for it that holds nothing else, as in AnnDataExportNode.
         commands.append(
-            f"cat > anndata_import.py <<'PY'\n{cls._script_body(inputs)}\nPY\nPYTHONSAFEPATH=1 python anndata_import.py"
+            'script_folder="$(mktemp -d .anndata_import-XXXXXXXX)" && '
+            "cat > \"$script_folder/anndata_import.py\" <<'PY' && "
+            'PYTHONSAFEPATH=1 python "$script_folder/anndata_import.py"\n'
+            f"{cls._script_body(inputs)}\nPY"
         )
         return " && ".join(commands)
 

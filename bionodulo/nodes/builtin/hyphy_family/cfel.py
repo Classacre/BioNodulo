@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HyPhyABSRELNode, hyphy_library, hyphy_start
 
 class HyPhyCFELNode(ToolsIUCCommandContract):
     """Compare site-wise selective pressures among branch sets with HyPhy Contrast-FEL."""
@@ -71,7 +71,7 @@ class HyPhyCFELNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands: list[str] = []
+        commands: list[str] = [hyphy_library("HYPHYMPI")]
         if str(inputs.get("input_nhx", "")).strip():
             commands.append(_shell_join(["ln", "-s", str(inputs.get("input_nhx", "")), "input.nhx"]))
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
@@ -111,7 +111,8 @@ class HyPhyCFELNode(ToolsIUCCommandContract):
                 f"{out}/cfel_stdout.md",
             ]
         )
-        commands.append(f"{cls._mpirun_prefix(inputs.get('threads', 4))} HYPHYMPI contrast-fel {_shell_join(cmd)}")
+        launcher = f"{cls._mpirun_prefix(inputs.get('threads', 4))} "
+        commands.append(f"{hyphy_start('HYPHYMPI', launcher=launcher)} contrast-fel {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

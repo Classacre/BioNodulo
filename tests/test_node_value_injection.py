@@ -559,7 +559,8 @@ def test_anndata_manipulate_runs_with_values_as_data(registry: NodeRegistry, tmp
 
         assert ran.returncode == 0, (function, ran.stderr)
         assert not _markers(tmp_path), function
-        script = (run_dir / "anndata_manipulate" / "anndata_manipulate.py").read_text(encoding="utf-8")
+        (script_file,) = (run_dir / "anndata_manipulate").glob(".anndata_manipulate-*/anndata_manipulate.py")
+        script = script_file.read_text(encoding="utf-8")
         assert value not in script
         compile(script, "anndata_manipulate.py", "exec")
         if function != "split_on_obs":
@@ -1103,6 +1104,74 @@ def test_vcfanno_lua_is_checked_under_any_key_at_any_depth(
 
     assert isinstance(validation, str) and validation.startswith(f"vcfanno_config {where}: "), validation
     assert "may not use os" in validation
+
+
+# vcfanno's top-level "base" (Config.Base in its shared/shared.go) is put in front of every annotation file that is
+# not found as written. Every spelling tomllib reads as the key base, at the top level, before or after the blocks.
+VCFANNO_BASE_CONFIGS = {
+    "bare key": 'base="/etc"\n' + _HONEST_BLOCK,
+    "basic string key": '"base"="/etc"\n' + _HONEST_BLOCK,
+    "literal string key": "'base'=\"/etc\"\n" + _HONEST_BLOCK,
+    "escaped letter": '"\\u0062ase"="/etc"\n' + _HONEST_BLOCK,
+    "spaces around": '  base   =   "/etc"  \n' + _HONEST_BLOCK,
+    "empty value": 'base=""\n' + _HONEST_BLOCK,
+    "relative value": 'base="../other"\n' + _HONEST_BLOCK,
+    "a table": _HONEST_BLOCK + '[base]\npath="/etc"\n',
+    "a dotted key": 'base.path="/etc"\n' + _HONEST_BLOCK,
+    "an inline table": 'base={path="/etc"}\n' + _HONEST_BLOCK,
+    "an array of tables": _HONEST_BLOCK + '[[base]]\npath="/etc"\n',
+}
+
+
+@pytest.mark.parametrize("name", sorted(VCFANNO_BASE_CONFIGS))
+def test_vcfanno_base_key_is_refused_by_name(registry: NodeRegistry, tmp_path: Path, name: str) -> None:
+    body = VCFANNO_BASE_CONFIGS[name]
+    assert "base" in tomllib.loads(body)
+    inputs = _vcfanno_inputs(tmp_path, "self", section="annotation")
+    Path(inputs["vcfanno_config"]).write_text(body, encoding="utf-8", newline="\n")
+
+    validation = _node(registry, "annotate_vcf").VALIDATE_INPUTS(inputs)
+
+    assert isinstance(validation, str), validation
+    assert validation.startswith("vcfanno_config key 'base' is not accepted: it puts a folder in front of every "
+                                 "annotation file"), validation
+
+
+VCFANNO_UNKNOWN_TOP_LEVEL = {
+    "a misspelt base": ('bases="/etc"\n' + _HONEST_BLOCK, "bases"),
+    "a number": ('threads=4\n' + _HONEST_BLOCK, "threads"),
+    "a table without lua": (_HONEST_BLOCK + '[annotation_extra]\nnote="x"\n', "annotation_extra"),
+    "a quoted key with a space": ('"post annotation"="x"\n' + _HONEST_BLOCK, "post annotation"),
+    "an empty key": ('""="x"\n' + _HONEST_BLOCK, ""),
+    "a lua flag spelt as a key": ('lua="/etc/functions.lua"\n' + _HONEST_BLOCK, "lua"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(VCFANNO_UNKNOWN_TOP_LEVEL))
+def test_vcfanno_top_level_key_it_does_not_read_is_refused_by_name(
+    registry: NodeRegistry, tmp_path: Path, name: str,
+) -> None:
+    body, key = VCFANNO_UNKNOWN_TOP_LEVEL[name]
+    assert key in tomllib.loads(body)
+    inputs = _vcfanno_inputs(tmp_path, "self", section="annotation")
+    Path(inputs["vcfanno_config"]).write_text(body, encoding="utf-8", newline="\n")
+
+    validation = _node(registry, "annotate_vcf").VALIDATE_INPUTS(inputs)
+
+    assert validation == (f"vcfanno_config top-level key {key!r} is not one vcfanno reads; a configuration holds "
+                          "only [[annotation]] and [[postannotation]] blocks"), validation
+
+
+@pytest.mark.parametrize("body", [
+    _HONEST_BLOCK,
+    _HONEST_BLOCK + '[[postannotation]]\nfields=["AC"]\nop="lua:AC * 2"\nname="X"\ntype="Float"\n',
+    '# base = "/etc" is a comment\n' + _HONEST_BLOCK,
+    _HONEST_BLOCK.replace('ops=["self"]', 'ops=["self"]\nnames=["base"]'),
+])
+def test_vcfanno_configuration_of_blocks_only_is_accepted(registry: NodeRegistry, tmp_path: Path, body: str) -> None:
+    inputs = _vcfanno_inputs(tmp_path, "self", section="annotation")
+    Path(inputs["vcfanno_config"]).write_text(body, encoding="utf-8", newline="\n")
+    assert _node(registry, "annotate_vcf").VALIDATE_INPUTS(inputs) is True
 
 
 @pytest.mark.parametrize("section", ["annotation", "postannotation"])

@@ -327,7 +327,16 @@ here-documents (`nanoplot`, `sbol_design_import`, `sv_stats`,
 writes into its folder (the AnnData nodes, CellTypist, Loom import, the
 spatial and ESMFold script nodes; `ENV_VARS` for a node with one command, a
 `PYTHONSAFEPATH=1` word before `python` in a shell command). Python 3.10 and
-older ignore it. The app's own scripts (`ivar_removereads`, `pangenome_gene`,
+older ignore the variable, and some tool environments allow one (ESMFold
+declares Python 3.9 or older, cell2location 3.10 or later, and a solve without
+a lock may pick 3.10), so these starts do not depend on it: `python -c`,
+`python -m` and `python -` run in isolated mode (`-I`, which leaves the
+working folder off the module path since Python 3.4; none of these tools needs
+a `PYTHON*` variable or the user's site folder), and a script a node writes
+lies in a folder made for it on each run (`mktemp -d` in the shell text,
+`tempfile.mkdtemp` for the prepared scripts) that holds nothing else, so the
+script's own folder, which Python puts first, is not the step folder.
+The app's own scripts (`ivar_removereads`, `pangenome_gene`,
 `pangenome_stats`) are started by their absolute path in
 `bionodulo/nodes/scripts`, never with `python -m`, which also holds on an
 older Python. A tool that starts a helper script by a relative name from its
@@ -427,7 +436,12 @@ request the webhook client sends is checked before it connects, redirects are
 not followed (a reply that points elsewhere is a failed delivery), and a mail
 server the workflow names is checked before the connection. A mail server set
 in `BIONODULO_SMTP_HOST` is the operator's choice and is not checked, so a
-relay on the machine itself stays usable.
+relay on the machine itself stays usable; its port is the operator's too
+(`BIONODULO_SMTP_PORT`, else 587), and a workflow's `smtp_port` other than that
+or the input's default 587 is refused, so a workflow cannot point the
+operator's relay at another service of that machine. The guard's refusal names
+`BIONODULO_ALLOW_PRIVATE_EGRESS` only for a private address, the only kind the
+setting allows.
 
 Known limits: the guard resolves a name before the request and the request
 resolves it again, so a name server that answers differently the second time
@@ -785,8 +799,8 @@ Python (`helper_folder` and `helper_script` in `bionodulo/core/paths.py`).
 BioNodulo ships none of these helpers; without one the node stops before any
 command runs and names the helper and where to give it. AMAS links its inputs
 into a sub-folder of its step folder and starts its module with
-`PYTHONSAFEPATH=1` (Python 3.11 and later leave the working folder off the
-module path with it). DESeq2's `design_formula` and ANCOM-BC's `formula` take
+`PYTHONSAFEPATH=1 python -I -m` (isolated mode leaves the working folder off
+the module path on every Python version). DESeq2's `design_formula` and ANCOM-BC's `formula` take
 column names, whole numbers, `+ - * : / ^ |` and parentheses for grouping only
 (`bionodulo/core/r_formula.py`), and the generated DESeq2 script checks
 `all.names` of the formula again in R; ANCOM-BC's `group` is one column name.
@@ -810,11 +824,16 @@ same rule and copies its inputs into `input/data` under names it chooses
 helper runs. `hyphy_strike_ambigs` takes `strike-ambigs.bf` from its value
 `batch_file` or `HYPHY_STRIKE_AMBIGS_BF`. HyPhy reads its library of analyses
 from a folder `res` in its current folder when there is one, ahead of its
-installed library; `hyphy_absrel` and `hyphy_strike_ambigs` name the installed
-library (`HYPHY_PATH`, else `share/hyphy` next to the program) with `LIBPATH=`
-and stop when it is missing. HyPhy also runs a file `.hyphyinit` of its current
-folder as batch language before any analysis, whatever `LIBPATH=` says, so these
-two types stop before HyPhy starts when the step folder holds one.
+installed library; every HyPhy analysis node (`hyphy_absrel`,
+`hyphy_strike_ambigs` and the sixteen others, `hyphy_fel`, `hyphy_busted`,
+`hyphy_relax` and so on, MPI ones through `HYPHYMPI` included) names the
+installed library (`HYPHY_PATH`, else `share/hyphy` next to the program) with
+`LIBPATH=` and stops when it is missing (`hyphy_library` and `hyphy_start` in
+`hyphy_family/absrel.py`). HyPhy also runs a file `.hyphyinit` of its current
+folder as batch language before any analysis, whatever `LIBPATH=` says, so
+these nodes stop before HyPhy starts when the step folder holds one.
+`hyphy_infer_stasis_clusters` starts its vendored script by its absolute path;
+a replacement in `script_path` follows the helper rule above.
 `lineardesign_optimize` runs LinearDesign from
 the folder `BIONODULO_LINEARDESIGN_DIR` names (outside the workspace and the
 run folders) or from a clone it makes in a new folder of its own step, checked
@@ -833,7 +852,10 @@ values and Lua's string, table and math functions, but may not name `os`,
 `io`, code loading (`load*`, `dofile`, `require`, `package`, `module`,
 `debug`) or the global table and metatables (`annotate_vcf`; every string in
 the configuration is checked, and every key must be written in lowercase,
-because vcfanno matches keys without regard to case).
+because vcfanno matches keys without regard to case; at the top level only the
+`annotation` and `postannotation` blocks are accepted, so `base`, which puts a
+folder in front of every annotation file, is refused by name, as is any key
+vcfanno would ignore).
 Of the same kind as the two routes and also not looked for: tools read
 configuration and model files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is

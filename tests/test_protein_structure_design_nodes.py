@@ -213,7 +213,8 @@ def test_esmfold_wrapper_validates_headers_and_exact_pdb_set(tmp_path: Path) -> 
             "output": str(output_dir),
         }
     )
-    script_path = output_dir / "esmfold_predict.py"
+    script_path = Path(command[1])
+    assert script_path.name == "esmfold_predict.py" and script_path.parent.parent == output_dir
     script = script_path.read_text()
     compile(script, str(script_path), "exec")
     assert command == ["python", str(script_path)]
@@ -236,8 +237,8 @@ def test_esmfold_accepts_zero_recycles_without_an_invented_upper_bound(tmp_path:
     assert node_class.VALIDATE_INPUTS({"fasta": "proteins.fasta", "num_recycles": 0}) is True
     assert node_class.VALIDATE_INPUTS({"fasta": "proteins.fasta", "num_recycles": 100}) is True
     output_dir = tmp_path / "esmfold_predict"
-    node_class.render_command({"fasta": "proteins.fasta", "num_recycles": 0, "output": str(output_dir)})
-    assert "num_recycles=0" in (output_dir / "esmfold_predict.py").read_text()
+    command = node_class.render_command({"fasta": "proteins.fasta", "num_recycles": 0, "output": str(output_dir)})
+    assert "num_recycles=0" in Path(command[1]).read_text()
 
 
 def test_esmfold_planning_does_not_precreate_success_directory(tmp_path: Path) -> None:

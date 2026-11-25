@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -23,6 +24,40 @@ def _node_class(node_id: str) -> type:
     node_class = _registry().get(node_id)
     assert node_class is not None, f"{node_id} is not registered"
     return node_class
+
+
+def _script_in_its_own_folder(command: str) -> str:
+    """``command``, which writes a script with a here-document and starts it, as the node renders it since the
+    script gets a folder made for it (mktemp) that holds nothing else; the script itself is unchanged."""
+    match = re.fullmatch(r"(.*)cat > (\S+) <<'PY'\n(.*)\nPY\nPYTHONSAFEPATH=1 python \2", command, re.S)
+    assert match is not None, command
+    head, name, body = match.groups()
+    return (
+        f'{head}script_folder="$(mktemp -d .{name.removesuffix(".py")}-XXXXXXXX)" && '
+        f"cat > \"$script_folder/{name}\" <<'PY' && PYTHONSAFEPATH=1 python \"$script_folder/{name}\"\n{body}\nPY"
+    )
+
+
+def _hyphy_started(command: str) -> str:
+    """``command`` as a HyPhy node renders it since HyPhy starts with its installed library named.
+
+    The library lookup of hyphy_family/absrel.py comes first, the .hyphyinit check goes right
+    before the start of HyPhy (with whatever the node writes in front of the program: variable
+    assignments, an mpirun prefix) and LIBPATH= right after the program; nothing else changes.
+    """
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_INIT_CHECK, HYPHY_LIBPATH, hyphy_library
+
+    program = "HYPHYMPI" if " HYPHYMPI " in command else "hyphy"
+    starts = ["${GALAXY_MPIRUN:-", "TOLERATE_NUMERICAL_ERRORS=1 hyphy ", "ENV='TOLERATE_NUMERICAL_ERRORS=1;' hyphy ",
+              "&& hyphy ", "hyphy "]
+    start = next(text for text in starts if text in command)
+    assert command.count(start) == 1, command
+    begin = command.index(start) + (3 if start.startswith("&& ") else 0)
+    end = command.index(f"{program} ", begin) + len(program)
+    return (
+        f"{hyphy_library(program)} && {command[:begin]}{HYPHY_INIT_CHECK} && {command[begin:end]} {HYPHY_LIBPATH}"
+        f"{command[end:]}"
+    )
 
 
 def _assert_staged_ucsc_command(command: str, output: str, executable: str) -> None:
@@ -89,12 +124,14 @@ def test_anndata_export_renders_generated_script_command_outputs_and_validation(
         }
     )
     assert command == (
-        "mkdir -p /work/anndata_export && cat > /work/anndata_export/anndata_export.py <<'PY'\n"
+        "mkdir -p /work/anndata_export && cd /work/anndata_export && "
+        'script_folder="$(mktemp -d .anndata_export-XXXXXXXX)" && '
+        "cat > \"$script_folder/anndata_export.py\" <<'PY' && "
+        'PYTHONSAFEPATH=1 python "$script_folder/anndata_export.py"\n'
         "import anndata as ad\n"
         "adata = ad.read_h5ad('single cell matrix.h5ad', backed='r')\n"
         "adata.write_csvs('.', sep=\"\\t\", skip_data=False)\n"
-        "PY\n"
-        "cd /work/anndata_export && PYTHONSAFEPATH=1 python anndata_export.py"
+        "PY"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "anndata_export" / "X.csv",
@@ -149,7 +186,7 @@ def test_anndata_import_renders_tabular_csv_command_outputs_and_validation(tmp_p
             "output": "/work/anndata_import",
         }
     )
-    assert command == (
+    assert command == _script_in_its_own_folder(
         "mkdir -p /work/anndata_import && cd /work/anndata_import && cat > anndata_import.py <<'PY'\n"
         "import anndata as ad\n"
         "from scipy.sparse import csr_matrix\n"
@@ -184,7 +221,7 @@ def test_anndata_import_renders_mtx_legacy_10x_and_umi_tools_commands() -> None:
             "gex_only": True,
             "output": "/work/anndata_import",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/anndata_import && cd /work/anndata_import && mkdir -p mtx && cp matrix.mtx mtx/matrix.mtx && "
         "cp genes.tsv mtx/genes.tsv && cp barcodes.tsv mtx/barcodes.tsv && cat > anndata_import.py <<'PY'\n"
         "import anndata as ad\n"
@@ -201,7 +238,7 @@ def test_anndata_import_renders_mtx_legacy_10x_and_umi_tools_commands() -> None:
             "input": "umi tools.tsv",
             "output": "/work/anndata_import",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/anndata_import && cd /work/anndata_import && gzip -c 'umi tools.tsv' > umi_tools_input.gz && "
         "cat > anndata_import.py <<'PY'\n"
         "import anndata as ad\n"
@@ -232,7 +269,7 @@ def test_anndata_import_renders_custom_annotated_matrix_command_and_validates() 
             "var": "genes.tsv",
             "output": "/work/anndata_import",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/anndata_import && cd /work/anndata_import && cat > anndata_import.py <<'PY'\n"
         "import anndata as ad\n"
         "import pandas as pd\n"
@@ -307,7 +344,7 @@ def test_celltypist_renders_cached_model_png_dotplot_command_and_outputs(tmp_pat
             "output": "/work/celltypist",
         }
     )
-    assert command == (
+    assert command == _script_in_its_own_folder(
         "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist_annotate.py <<'PY'\n"
         "import scanpy as sc\n"
         "import celltypist\n"
@@ -348,7 +385,7 @@ def test_celltypist_renders_history_model_without_dotplot_command(tmp_path: Path
             "min_prop": 0.01,
             "output": "/work/celltypist",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist_annotate.py <<'PY'\n"
         "import scanpy as sc\n"
         "import celltypist\n"
@@ -392,7 +429,7 @@ def test_celltypist_renders_training_model_pdf_dotplot_command_and_validates(tmp
             "dotplot_format": "pdf",
             "output": "/work/celltypist",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist_annotate.py <<'PY'\n"
         "import scanpy as sc\n"
         "import celltypist\n"
@@ -807,7 +844,7 @@ def test_anndata_inspect_renders_general_and_chunk_commands_outputs_and_validati
             "info": "general",
             "output": "/work/anndata_inspect",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/anndata_inspect && cd /work/anndata_inspect && cat > anndata_inspect.py <<'PY'\n"
         "import anndata as ad\n"
         "import pandas as pd\n"
@@ -831,7 +868,7 @@ def test_anndata_inspect_renders_general_and_chunk_commands_outputs_and_validati
             "chunk_list": "3, 5,8",
             "output": "/work/anndata_inspect",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/anndata_inspect && cd /work/anndata_inspect && cat > anndata_inspect.py <<'PY'\n"
         "import anndata as ad\n"
         "import pandas as pd\n"
@@ -869,7 +906,7 @@ def test_anndata_inspect_renders_uns_obsm_and_varm_commands_and_outputs(tmp_path
             "uns_info": "rank_genes_groups",
             "output": "/work/anndata_inspect",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/anndata_inspect && cd /work/anndata_inspect && cat > anndata_inspect.py <<'PY'\n"
         "import anndata as ad\n"
         "import pandas as pd\n"
@@ -903,7 +940,7 @@ def test_anndata_inspect_renders_uns_obsm_and_varm_commands_and_outputs(tmp_path
             "obsm_info": "X_draw_graph",
             "output": "/work/anndata_inspect",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/anndata_inspect && cd /work/anndata_inspect && mkdir -p /work/anndata_inspect/obsm_X_draw_graph && cat > anndata_inspect.py <<'PY'\n"
         "import anndata as ad\n"
         "import pandas as pd\n"
@@ -982,7 +1019,9 @@ def test_anndata_manipulate_renders_concatenate_and_annotation_commands_outputs_
     node_class = _node_class("anndata_manipulate")
     command = (
         "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && "
-        "PYTHONSAFEPATH=1 python anndata_manipulate.py anndata_manipulate.json"
+        'script_folder="$(mktemp -d .anndata_manipulate-XXXXXXXX)" && '
+        'mv anndata_manipulate.py "$script_folder/anndata_manipulate.py" && '
+        'PYTHONSAFEPATH=1 python "$script_folder/anndata_manipulate.py" anndata_manipulate.json'
     )
     header = (
         "import json\n"
@@ -1296,7 +1335,7 @@ def test_modify_loom_renders_import_commands_outputs_and_validation(tmp_path: Pa
             "anndata": "krumsiek11.h5ad",
             "output": "/work/modify_loom",
         }
-    ) == (
+    ) == _script_in_its_own_folder(
         "mkdir -p /work/modify_loom && cd /work/modify_loom && cat > modify_loom_import.py <<'PY'\n"
         "import anndata as ad\n"
         "adata = ad.read_h5ad('krumsiek11.h5ad')\n"
@@ -10271,6 +10310,7 @@ def test_amrfinderplus_renders_combined_mode_with_mutation_and_version_columns(t
         "&&",
         "PYTHONSAFEPATH=1",
         "python",
+        "-I",
         "-c",
         (
             "import sys\n"
@@ -15889,7 +15929,7 @@ def test_amas_summary_renders_checked_multi_alignment_command_and_outputs(tmp_pa
         "mkdir -p amas_inputs && "
         "ln -sfn 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
         "ln -sfn gene2.nex amas_inputs/gene2.nex && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS summary --by-taxon --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS summary --by-taxon --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_summary/taxon_summaries && "
         "find amas_inputs -maxdepth 1 -name '*-seq-summary.txt' -exec mv {} /work/amas_summary/taxon_summaries/ \\;"
@@ -15931,7 +15971,7 @@ def test_amas_summary_renders_minimal_command_and_summary_output(
         "gene1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
         "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS summary --in-files amas_inputs/gene1.fasta "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS summary --in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}"'
     )
 
@@ -15970,7 +16010,7 @@ def test_amas_concat_renders_partitioned_concat_command_and_outputs(tmp_path: Pa
         "mkdir -p amas_inputs && "
         "ln -sfn 'gene A.fasta' amas_inputs/gene_A.fasta && "
         "ln -sfn geneB.fasta amas_inputs/geneB.fasta && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS concat --concat-part partitions.txt --concat-out concatenated.out "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS concat --concat-part partitions.txt --concat-out concatenated.out "
         "--part-format nexus --out-format phylip --in-files amas_inputs/gene_A.fasta amas_inputs/geneB.fasta "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align'
     )
@@ -16020,7 +16060,7 @@ def test_amas_split_renders_checked_split_command_and_directory_output(tmp_path:
         "'concat result.phy' --format phylip) && "
         "mkdir -p amas_inputs && "
         "ln -sfn 'concat result.phy' amas_inputs/concat_result.phy && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS split --split-by partitions.txt --remove-empty "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS split --split-by partitions.txt --remove-empty "
         "--out-format fasta --in-files amas_inputs/concat_result.phy "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_split/split_alignments && "
@@ -16062,7 +16102,7 @@ def test_amas_split_renders_minimal_nexus_command(tmp_path: Path, monkeypatch: p
         "combined.nex --format nexus) && "
         "mkdir -p amas_inputs && "
         "ln -sfn combined.nex amas_inputs/combined.nex && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS split --split-by parts.txt --out-format nexus-int "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS split --split-by parts.txt --out-format nexus-int "
         "--in-files amas_inputs/combined.nex "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_split/split_alignments && "
@@ -16104,7 +16144,7 @@ def test_amas_remove_renders_checked_multi_alignment_command_and_outputs(tmp_pat
         "mkdir -p amas_inputs && "
         "ln -sfn 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
         "ln -sfn gene2.nex amas_inputs/gene2.nex && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS remove --taxa-to-remove OTU9 OTU10 Sample_A "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS remove --taxa-to-remove OTU9 OTU10 Sample_A "
         "--out-format nexus-int --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_remove/reduced_alignments && "
@@ -16146,7 +16186,7 @@ def test_amas_remove_renders_minimal_command(tmp_path: Path, monkeypatch: pytest
         "gene1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
         "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS remove --taxa-to-remove BadTaxon --out-format fasta "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS remove --taxa-to-remove BadTaxon --out-format fasta "
         "--in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_remove/reduced_alignments && "
@@ -16189,7 +16229,7 @@ def test_amas_replicate_renders_checked_multi_alignment_command_and_outputs(tmp_
         "mkdir -p amas_inputs && "
         "ln -sfn 'alignments/locus one.fas' amas_inputs/locus_one.fas && "
         "ln -sfn locus2.nex amas_inputs/locus2.nex && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS replicate --rep-aln 10 2 --out-format nexus "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS replicate --rep-aln 10 2 --out-format nexus "
         "--in-files amas_inputs/locus_one.fas amas_inputs/locus2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_replicate/replicate_alignments && "
@@ -16233,7 +16273,7 @@ def test_amas_replicate_renders_minimal_command(tmp_path: Path, monkeypatch: pyt
         "locus1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
         "ln -sfn locus1.fasta amas_inputs/locus1.fasta && "
-        "PYTHONSAFEPATH=1 python -m amas.AMAS replicate --rep-aln 2 1 --out-format fasta "
+        "PYTHONSAFEPATH=1 python -I -m amas.AMAS replicate --rep-aln 2 1 --out-format fasta "
         "--in-files amas_inputs/locus1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_replicate/replicate_alignments && "
@@ -28977,7 +29017,7 @@ def test_hyphy_annotate_renders_regexp_command_and_outputs(tmp_path: Path) -> No
             "leaf_nodes": "Label",
             "output": "/work/hyphy_annotate",
         }
-    ) == (
+    ) == _hyphy_started(
         "cp annotate-in1.nhx input.nhx && "
         "hyphy label-tree --tree input.nhx --output /work/hyphy_annotate/labeled_tree.nhx "
         "--regexp _USA_ --label Annotated --reroot None --invert No "
@@ -29006,7 +29046,7 @@ def test_hyphy_annotate_renders_list_command_with_inverted_selection() -> None:
             "leaf_nodes": "Skip",
             "output": "/work/hyphy_annotate",
         }
-    ) == (
+    ) == _hyphy_started(
         "cp 'trees/input tree.nhx' input.nhx && "
         "hyphy label-tree --tree input.nhx --output /work/hyphy_annotate/labeled_tree.nhx "
         "--list annotate-list1.txt --label 'Foreground clade' --reroot gb_MW540268 --invert Yes "
@@ -29124,7 +29164,7 @@ def test_hyphy_b_still_renders_default_variational_bayes_command_and_outputs(tmp
             "input_nhx": "fubar-in1.nhx",
             "output": "/work/hyphy_b_still",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s fubar-in1.nhx input.nhx && "
         "ln -s fubar-in1.fa.gz input.fasta.gz && "
         "hyphy b-still --alignment ./input.fasta.gz --tree input.nhx --code Universal "
@@ -29163,7 +29203,7 @@ def test_hyphy_b_still_renders_collapsed_gibbs_command_without_tree() -> None:
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         "hyphy b-still --alignment ./input.nex --code Vertebrate-mtDNA "
         "--method Collapsed-Gibbs --chains 7 --chain-length 3000000 "
@@ -29318,7 +29358,7 @@ def test_hyphy_bgm_renders_default_codon_command_and_outputs(tmp_path: Path) -> 
             "input_nhx": "bgm-in1.nhx",
             "output": "/work/hyphy_bgm",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s bgm-in1.nhx input.nhx && "
         "ln -s bgm-in1.fa input.fasta && "
         "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=4 bgm --alignment ./input.fasta "
@@ -29354,7 +29394,7 @@ def test_hyphy_bgm_renders_amino_acid_command_with_custom_branch_without_tree() 
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'protein alignment.fasta' input.fasta && "
         "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=8 bgm --alignment ./input.fasta "
         "--type amino-acid --baseline_model WAG --branches 'Compensatory clade' "
@@ -29503,7 +29543,7 @@ def test_hyphy_fade_renders_default_variational_bayes_command_and_outputs(tmp_pa
             "input_nhx": "fade-in1.nhx",
             "output": "/work/hyphy_fade",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s fade-in1.nhx input.nhx && "
         "ln -s fade-in1.fa input.fasta && "
         "hyphy fade --alignment input.fasta --tree input.nhx --branches All "
@@ -29538,7 +29578,7 @@ def test_hyphy_fade_renders_mcmc_command_with_custom_branch_without_tree() -> No
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'protein alignment.nex' input.nex && "
         "hyphy fade --alignment input.nex --branches 'Directional clade' "
         "--model WAG --method Metropolis-Hastings --chains 7 --chain-length 3000000 "
@@ -29679,7 +29719,7 @@ def test_hyphy_fel_renders_default_mpi_command_and_outputs(tmp_path: Path) -> No
             "input_nhx": "absrel-in1.nhx",
             "output": "/work/hyphy_fel",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s absrel-in1.nhx input.nhx && "
         "ln -s absrel-in1.fa input.fasta && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
@@ -29722,7 +29762,7 @@ def test_hyphy_fel_renders_advanced_mpi_command_without_tree() -> None:
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI fel --alignment ./input.nex --code Vertebrate-mtDNA --multiple-hits Double+Triple "
@@ -29862,7 +29902,7 @@ def test_hyphy_fubar_renders_default_variational_bayes_command_and_outputs(tmp_p
             "input_nhx": "fubar-in1.nhx",
             "output": "/work/hyphy_fubar",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s fubar-in1.nhx input.nhx && "
         "ln -s fubar-in1.fa.gz input.fasta.gz && "
         "ln -s /work/hyphy_fubar/fubar_output.json input.fasta.gz.FUBAR.json && "
@@ -29898,7 +29938,7 @@ def test_hyphy_fubar_renders_mcmc_command_without_tree() -> None:
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         "ln -s /work/hyphy_fubar/fubar_output.json input.nex.FUBAR.json && "
         "hyphy fubar --alignment ./input.nex --code Vertebrate-mtDNA --method Collapsed-Gibbs "
@@ -30035,7 +30075,7 @@ def test_hyphy_gard_renders_default_nucleotide_mpi_command_and_outputs(tmp_path:
             "input_ext": "fasta",
             "output": "/work/hyphy_gard",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s gard-in1.fa input.fasta && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
         "HYPHYMPI gard --alignment input.fasta --type nucleotide --max-breakpoints 10000 --mode Normal "
@@ -30067,7 +30107,7 @@ def test_hyphy_gard_renders_amino_acid_and_codon_mpi_commands() -> None:
             "output": "/work/hyphy_gard",
         }
     )
-    assert amino_command == (
+    assert amino_command == _hyphy_started(
         "ln -s 'protein alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI gard --alignment input.nex --type amino-acid --model WAG --rv Gamma --rate-classes 4 "
@@ -30088,7 +30128,7 @@ def test_hyphy_gard_renders_amino_acid_and_codon_mpi_commands() -> None:
             "output": "/work/hyphy_gard",
         }
     )
-    assert codon_command == (
+    assert codon_command == _hyphy_started(
         "ln -s 'codon alignment.fa.gz' input.fasta.gz && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
         "HYPHYMPI gard --alignment input.fasta.gz --type codon --code Vertebrate-mtDNA "
@@ -30224,13 +30264,16 @@ def test_hyphy_infer_stasis_clusters_renders_default_command_and_outputs(tmp_pat
     ]
 
 
-def test_hyphy_infer_stasis_clusters_renders_custom_script_and_thresholds() -> None:
+def test_hyphy_infer_stasis_clusters_renders_custom_script_and_thresholds(tmp_path: Path) -> None:
     node_class = _node_class("hyphy_infer_stasis_clusters")
+    script = tmp_path / "galaxy tools" / "infer_stasis_clusters.py"
+    script.parent.mkdir()
+    script.write_text("print('stasis')\n", encoding="utf-8")
 
     assert node_class.render_command(
         {
             "input_json": "B-STILL results.json",
-            "script_path": "/opt/galaxy tools/infer_stasis_clusters.py",
+            "script_path": str(script),
             "ebf": 1.5,
             "permutations": 250,
             "alpha": 0.01,
@@ -30239,7 +30282,7 @@ def test_hyphy_infer_stasis_clusters_renders_custom_script_and_thresholds() -> N
             "output": "/work/hyphy_infer_stasis_clusters",
         }
     ) == (
-        "python3 '/opt/galaxy tools/infer_stasis_clusters.py' 'B-STILL results.json' "
+        f"python3 {shlex.quote(str(script.resolve()))} 'B-STILL results.json' "
         "--ebf 1.5 --permutations 250 --alpha 0.01 --max-cluster 12 --merge 0 "
         "--output /work/hyphy_infer_stasis_clusters/output_json.json "
         "> /work/hyphy_infer_stasis_clusters/output_log.txt"
@@ -30363,7 +30406,7 @@ def test_hyphy_meme_renders_default_mpi_command_and_outputs(tmp_path: Path) -> N
             "input_nhx": "meme-in1.nhx",
             "output": "/work/hyphy_meme",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s meme-in1.nhx input.nhx && "
         "ln -s meme-in1.fa input.fasta && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
@@ -30406,7 +30449,7 @@ def test_hyphy_meme_renders_advanced_mpi_command_without_tree() -> None:
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI meme --alignment ./input.nex --code Vertebrate-mtDNA --branches 'Foreground clade' "
@@ -30563,7 +30606,7 @@ def test_hyphy_prime_renders_default_mpi_command_and_outputs(tmp_path: Path) -> 
             "input_nhx": "prime-in1.nhx",
             "output": "/work/hyphy_prime",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s prime-in1.nhx input.nhx && "
         "ln -s prime-in1.fa input.fasta && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
@@ -30599,7 +30642,7 @@ def test_hyphy_prime_renders_custom_property_command_with_intermediate_fits(tmp_
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI prime --alignment ./input.nex --code Vertebrate-mtDNA --branches 'Foreground clade' "
@@ -30755,7 +30798,7 @@ def test_hyphy_relax_renders_single_alignment_command_and_outputs(tmp_path: Path
             "test": "TEST",
             "output": "/work/hyphy_relax",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s relax-in1.nhx input.nhx && "
         "ln -s relax-in1.fa input.fasta && "
         'export OMP_NUM_THREADS="${GALAXY_SLOTS:-1}" && '
@@ -30799,7 +30842,7 @@ def test_hyphy_relax_renders_multiple_alignment_group_mode_command() -> None:
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'first alignment.fa' input_0.fasta && "
         "ln -s 'first tree.nhx' input_0.nhx && "
         "echo input_0.fasta >> filelist.txt && "
@@ -30970,7 +31013,7 @@ def test_hyphy_slac_renders_default_hyphy_command_and_outputs(tmp_path: Path) ->
             "input_nhx": "slac-in1.nhx",
             "output": "/work/hyphy_slac",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s slac-in1.nhx input.nhx && "
         "ln -s slac-in1.fa input.fasta && "
         "hyphy CPU=4 slac --alignment ./input.fasta --tree input.nhx --code Universal --branches All "
@@ -31002,7 +31045,7 @@ def test_hyphy_slac_renders_advanced_hyphy_command_without_tree() -> None:
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         "hyphy CPU=8 slac --alignment ./input.nex --code Vertebrate-mtDNA --branches 'Foreground clade' "
         "--samples 100 --pvalue 0.05 --output /work/hyphy_slac/slac_output.json "
@@ -31127,7 +31170,7 @@ def test_hyphy_sm19_renders_default_hyphy_command_and_outputs(tmp_path: Path) ->
             "use_bootstrap": True,
             "output": "/work/hyphy_sm19",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s sm19-in1.nhx sm19_input.nhx && "
         "hyphy CPU=4 sm --tree ./sm19_input.nhx --groups 2 --description-1 Blood --regexp-1 'B[0-9]+' "
         "--description-2 Semen --regexp-2 'S[0-9]+' --replicates 1000 --weight 0.2 "
@@ -31157,7 +31200,7 @@ def test_hyphy_sm19_renders_advanced_hyphy_command_without_bootstrap() -> None:
             "threads": 8,
             "output": "/work/hyphy_sm19",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s 'tree with spaces.nexus' sm19_input.nhx && "
         "hyphy CPU=8 sm --tree ./sm19_input.nhx --groups 3 --description-1 'Compartment A' "
         "--regexp-1 '^A(1|2)$' --description-2 'Compartment B' --regexp-2 '^B[0-9]+$' "
@@ -31432,7 +31475,7 @@ def test_hyphy_busted_renders_default_command_and_outputs(tmp_path: Path) -> Non
             "input_nhx": "absrel-in1.nhx",
             "output": "/work/hyphy_busted",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s absrel-in1.nhx input.nhx && "
         "ln -s absrel-in1.fa input.fasta && "
         "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=4 busted --alignment ./input.fasta "
@@ -31479,7 +31522,7 @@ def test_hyphy_busted_renders_advanced_command_with_saved_model_and_mss() -> Non
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=8 busted --alignment ./input.nex "
         "--code Vertebrate-mtDNA --branches 'Foreground clade' "
@@ -31634,7 +31677,7 @@ def test_hyphy_cfel_renders_default_mpi_command_and_outputs(tmp_path: Path) -> N
             "branch_sets": ["Internal branches", "Terminal branches"],
             "output": "/work/hyphy_cfel",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s cfel-in1.nhx input.nhx && "
         "ln -s cfel-in1.fa input.fasta && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
@@ -31672,7 +31715,7 @@ def test_hyphy_cfel_renders_advanced_command_without_tree() -> None:
         }
     )
 
-    assert command == (
+    assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI contrast-fel --alignment input.nex --code Vertebrate-mtDNA "
@@ -31776,7 +31819,7 @@ def test_hyphy_conv_renders_default_command_and_outputs(tmp_path: Path) -> None:
             "input_file": "conv-in1.fa",
             "output": "/work/hyphy_conv",
         }
-    ) == (
+    ) == _hyphy_started(
         "cp conv-in1.fa conv_input.fa && "
         "ENV='TOLERATE_NUMERICAL_ERRORS=1;' hyphy conv Universal 'Skip Deletions' "
         "conv_input.fa /work/hyphy_conv/proteins.nex"
@@ -31797,7 +31840,7 @@ def test_hyphy_conv_renders_keep_deletions_command() -> None:
             "deletions": "Keep Deletions",
             "output": "/work/hyphy_conv",
         }
-    ) == (
+    ) == _hyphy_started(
         "cp 'codon alignment.fa' conv_input.fa && "
         "ENV='TOLERATE_NUMERICAL_ERRORS=1;' hyphy conv Vertebrate-mtDNA 'Keep Deletions' "
         "conv_input.fa /work/hyphy_conv/proteins.nex"
@@ -31890,7 +31933,7 @@ def test_hyphy_cln_renders_default_command_and_outputs(tmp_path: Path) -> None:
             "input_ext": "fasta",
             "output": "/work/hyphy_cln",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s conv-in1.fa input.fasta && "
         "hyphy CPU=4 cln --alignment input.fasta --code Universal --filtering-method No/No "
         "--output /work/hyphy_cln/cleaned_alignment.fasta"
@@ -31913,7 +31956,7 @@ def test_hyphy_cln_renders_advanced_command() -> None:
             "threads": 8,
             "output": "/work/hyphy_cln",
         }
-    ) == (
+    ) == _hyphy_started(
         "ln -s 'codon alignment.phy' input.phylip && "
         "hyphy CPU=8 cln --alignment input.phylip --code Vertebrate-mtDNA "
         "--filtering-method 'Disallow stops' --output /work/hyphy_cln/cleaned_alignment.fasta"

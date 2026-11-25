@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
 from bionodulo.nodes.scripts import script_path
@@ -43,7 +45,24 @@ class HyPhyInferStasisClustersNode(ToolsIUCCommandContract):
 
     @classmethod
     def _script_path(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("script_path") or cls._default_script_path())
+        """The vendored script, or a replacement set up outside the workspace and the run folders.
+
+        A relative name would be opened in the step folder, where another step
+        can write, and Python would run whatever file of that name it found.
+        """
+        given = str(inputs.get("script_path") or "").strip()
+        if given in ("", "infer_stasis_clusters.py"):
+            return cls._default_script_path()
+        return str(
+            helper_script(
+                cls.NODE_ID,
+                "infer_stasis_clusters.py",
+                given=given,
+                input_name="script_path",
+                output=inputs.get("output"),
+                error=NodeConfigError,
+            )
+        )
 
     @staticmethod
     def _validate_float_range(value: Any, message: str, low: float, high: float) -> str | None:

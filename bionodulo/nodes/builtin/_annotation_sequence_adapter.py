@@ -3400,9 +3400,11 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
         cmd.extend([
             "&&",
             # "python -c" puts the working folder first on the module path, where another
-            # step can leave a module; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+            # step can leave a module. -I (isolated mode) leaves it out on every version;
+            # PYTHONSAFEPATH=1 does so from Python 3.11 on.
             "PYTHONSAFEPATH=1",
             "python",
+            "-I",
             "-c",
             cls.VERSION_COLUMNS_SCRIPT,
             cls.VERSION,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
+from .absrel import HYPHY, HYPHY_LIBRARY
 
 class HyPhyAnnotateNode(ToolsIUCCommandContract):
     """Annotate branches in a Newick/NHX tree with HyPhy label-tree."""
@@ -52,9 +53,8 @@ class HyPhyAnnotateNode(ToolsIUCCommandContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        commands = [_shell_join(["cp", str(inputs.get("input_tree", "")), "input.nhx"])]
+        commands = [HYPHY_LIBRARY, _shell_join(["cp", str(inputs.get("input_tree", "")), "input.nhx"])]
         cmd = [
-            "hyphy",
             "label-tree",
             "--tree",
             "input.nhx",
@@ -83,7 +83,7 @@ class HyPhyAnnotateNode(ToolsIUCCommandContract):
                 "2>/dev/null",
             ]
         )
-        commands.append(_shell_join(cmd))
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

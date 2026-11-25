@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
 
 class HyPhyRELAXNode(ToolsIUCCommandContract):
     """Detect relaxed or intensified selection with HyPhy RELAX."""
@@ -93,8 +93,8 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        commands: list[str] = []
-        cmd = ["hyphy", "relax"]
+        commands: list[str] = [HYPHY_LIBRARY]
+        cmd = ["relax"]
         input_type = str(inputs.get("input_type", "single") or "single")
         if input_type == "multiple":
             for index, input_data in enumerate(cls._multiple_inputs(inputs)):
@@ -161,7 +161,7 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
         )
         threads = inputs.get("threads", 1)
         commands.append(f'export OMP_NUM_THREADS="${{GALAXY_SLOTS:-{threads}}}"')
-        commands.append(_shell_join(cmd))
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

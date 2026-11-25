@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HyPhyABSRELNode, hyphy_library, hyphy_start
 
 class HyPhyMEMENode(ToolsIUCCommandContract):
     """Detect pervasive or episodic site-level diversifying selection with HyPhy MEME."""
@@ -80,7 +80,7 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands: list[str] = []
+        commands: list[str] = [hyphy_library("HYPHYMPI")]
         if str(inputs.get("input_nhx", "")).strip():
             commands.append(_shell_join(["ln", "-s", str(inputs.get("input_nhx", "")), "input.nhx"]))
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
@@ -138,7 +138,8 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
                 f"{out}/meme_stdout.md",
             ]
         )
-        commands.append(f"{cls._mpirun_prefix(inputs.get('threads', 4))} HYPHYMPI meme {_shell_join(cmd)}")
+        launcher = f"{cls._mpirun_prefix(inputs.get('threads', 4))} "
+        commands.append(f"{hyphy_start('HYPHYMPI', launcher=launcher)} meme {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

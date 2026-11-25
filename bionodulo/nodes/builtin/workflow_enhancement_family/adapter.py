@@ -122,6 +122,14 @@ def _cache_name_refusal(inputs: dict[str, Any]) -> str | None:
     )
 
 
+_DEFAULT_SMTP_PORT = 587
+
+
+def _operator_smtp_port() -> int:
+    """The port of the mail server the operator set: BIONODULO_SMTP_PORT, else the submission port."""
+    return int(os.environ.get("BIONODULO_SMTP_PORT", "") or _DEFAULT_SMTP_PORT)
+
+
 def _named_cache_folder(context: Any, name: str) -> Path:
     return _app_cache_folder(context) / "named" / name
 
@@ -1793,7 +1801,10 @@ class NotificationNode(WorkflowEnhancementContract):
             try:
                 # A mail server the workflow names gets the address guard; one the
                 # operator set in BIONODULO_SMTP_HOST (a relay on this machine, say)
-                # is the operator's choice.
+                # is the operator's choice, and so is its port.
+                port_refusal = self._smtp_port(kwargs)[1]
+                if port_refusal is not None:
+                    raise ValueError(port_refusal)
                 if str(kwargs.get("smtp_host", "") or "").strip():
                     await assert_safe_host_async(settings["host"], settings["port"])
                 email_result = await self._send_email(settings, payload, timeout)
@@ -1878,9 +1889,28 @@ class NotificationNode(WorkflowEnhancementContract):
         return json.loads(json.dumps(payload, default=str))
 
     @staticmethod
-    def _resolve_email_settings(inputs: dict[str, Any]) -> dict[str, Any]:
+    def _smtp_port(inputs: dict[str, Any]) -> tuple[int, str | None]:
+        """The port of the mail server, and why the workflow's smtp_port may not be used (or None)."""
+        named_port = int(inputs.get("smtp_port", 0) or 0)
+        if str(inputs.get("smtp_host", "") or "").strip() or not os.environ.get("BIONODULO_SMTP_HOST", "").strip():
+            return named_port or _operator_smtp_port(), None
+        # The operator's mail server is not checked by the address guard, so a
+        # workflow may not point it at another port of that machine (and read the
+        # banner of whatever listens there in the error text): its port is the
+        # operator's too. The input's default stands for "not chosen".
+        operator_port = _operator_smtp_port()
+        if named_port in (0, _DEFAULT_SMTP_PORT, operator_port):
+            return operator_port, None
+        return operator_port, (
+            f"smtp_port {named_port} cannot be used with the mail server set in BIONODULO_SMTP_HOST; that server "
+            f"is reached on port {operator_port} (BIONODULO_SMTP_PORT). Leave smtp_port at {_DEFAULT_SMTP_PORT}, "
+            "or name your own server in smtp_host"
+        )
+
+    @classmethod
+    def _resolve_email_settings(cls, inputs: dict[str, Any]) -> dict[str, Any]:
         host = str(inputs.get("smtp_host", "") or os.environ.get("BIONODULO_SMTP_HOST", "")).strip()
-        port = int(inputs.get("smtp_port", 0) or os.environ.get("BIONODULO_SMTP_PORT", "587") or 587)
+        port = cls._smtp_port(inputs)[0]
         username = str(inputs.get("smtp_username", "") or os.environ.get("BIONODULO_SMTP_USERNAME", "")).strip()
         password = str(inputs.get("smtp_password", "") or os.environ.get("BIONODULO_SMTP_PASSWORD", ""))
         from_address = str(inputs.get("smtp_from", "") or os.environ.get("BIONODULO_SMTP_FROM", "")).strip()
