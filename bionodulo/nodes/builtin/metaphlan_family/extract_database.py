@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
 
@@ -44,9 +46,17 @@ class ExtractMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
         database_prefix = cls._database_prefix(inputs)
         inspect_cmd = ["bowtie2-inspect", database_prefix]
         _add_shell_redirect(inspect_cmd, f"{out}/marker_sequences.fasta")
+        script = helper_script(
+            cls.NODE_ID,
+            "customizemetadata.py",
+            given=inputs.get("customizemetadata_script"),
+            input_name="customizemetadata_script",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         metadata_cmd = [
             "python",
-            str(inputs.get("customizemetadata_script", "customizemetadata.py")),
+            str(script),
             "transform_pkl_to_json",
             "--pkl",
             f"{database_prefix}.pkl",

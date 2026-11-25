@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -91,7 +93,15 @@ class CEMiToolNode(CommandNode):
 
     @classmethod
     def _script(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("cemitool_script", "CEMiTool.R") or "CEMiTool.R")
+        script = helper_script(
+            cls.NODE_ID,
+            "CEMiTool.R",
+            given=inputs.get("cemitool_script"),
+            input_name="cemitool_script",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        return str(script)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:

@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
@@ -266,11 +268,19 @@ class BioExtBealignNode(CommandNode):
             )
 
         if cls._reference_type(inputs) == "preset" and inputs.get("save_reference"):
+            copy_reference = helper_script(
+                cls.NODE_ID,
+                "copy_reference.py",
+                given=inputs.get("copy_reference_script"),
+                input_name="copy_reference_script",
+                output=inputs.get("output"),
+                error=NodeConfigError,
+            )
             commands.append(
                 _shell_join(
                     [
                         "python",
-                        str(inputs.get("copy_reference_script", "copy_reference.py")),
+                        str(copy_reference),
                         "--reference",
                         cls._reference(inputs),
                         "--dataset",

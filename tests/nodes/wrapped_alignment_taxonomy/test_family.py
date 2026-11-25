@@ -165,6 +165,7 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
 # Helper scripts of the Galaxy wrappers that BioNodulo does not ship: a run names them by absolute path.
 GALAXY_HELPERS = {
     "Add_a_column1": "column_maker.py",
+    "blastxml_to_gapped_gff3": "blastxml_to_gapped_gff3.py",
     "CoverageReport2": "CoverageReport.pl",
     "Extract genomic DNA 1": "extract_genomic_dna.py",
     "calculate_contrast_threshold": "calculate_contrast_threshold.py",

@@ -419,6 +419,31 @@ def helper_script(
     return _resolved(location)
 
 
+def helper_command(
+    node: str,
+    command: str,
+    *,
+    given: object = None,
+    input_name: str,
+    output: object = None,
+    error: Callable[[str], Exception] = ValueError,
+) -> str:
+    """The program ``command`` of tool ``node`` as an input ``input_name`` (value ``given``) names it.
+
+    For a program that the tool's own environment installs on the search
+    path (a conda package puts ``convert_bc_to_binary_RY.py`` there): an empty
+    value or the bare name ``command`` that the input declares as its default
+    is that program, returned as it is. Any other value, a different bare name
+    too, is a helper somebody supplies and goes through :func:`helper_script`:
+    an absolute file outside the workspace and the run folders, returned as
+    its resolved path.
+    """
+    value = str(given or "").strip()
+    if not value or value == command:
+        return command
+    return str(helper_script(node, command, given=value, input_name=input_name, output=output, error=error))
+
+
 # Where a tool step writes.
 #
 # A step writes inside its own step folder. A workflow names some of what it

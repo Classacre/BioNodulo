@@ -550,18 +550,20 @@ def test_cemitool_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None
 
 def test_cemitool_renders_minimal_report_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("cemitool")
+    inputs = {
+        "expression_matrix": "expression matrix.tab",
+        "outputs": ["report"],
+        "network_type": "signed",
+        "tom_type": "signed",
+        "output": "/work/cemitool",
+    }
 
-    assert node_class.render_command(
-        {
-            "expression_matrix": "expression matrix.tab",
-            "outputs": ["report"],
-            "network_type": "signed",
-            "tom_type": "signed",
-            "output": "/work/cemitool",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs the helper script CEMiTool.R"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "CEMiTool.R") / "CEMiTool.R"
+    assert node_class.render_command({**inputs, "cemitool_script": str(helper)}) == (
         "mkdir -p /work/cemitool && cd /work/cemitool && "
-        "Rscript CEMiTool.R -M 'expression matrix.tab' -f TRUE -i 0.1 -a FALSE -n 1000 -e 0.1 "
+        f"Rscript {shlex.quote(str(helper))} -M 'expression matrix.tab' -f TRUE -i 0.1 -a FALSE -n 1000 -e 0.1 "
         "-c pearson -y cor -x signed -t signed -m FALSE -r mean -g 30 -d 0.8 -h mean -o 0.05 "
         "-l TRUE -w 15 -z 1000 -v SampleName"
     )
@@ -572,6 +574,7 @@ def test_cemitool_renders_minimal_report_command_and_outputs(tmp_path: Path) -> 
 
 def test_cemitool_renders_full_inputs_tables_plots_command_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("cemitool")
+    helper = _galaxy_helper(tmp_path, "CEMiTool.R") / "CEMiTool.R"
 
     assert node_class.render_command(
         {
@@ -581,7 +584,7 @@ def test_cemitool_renders_full_inputs_tables_plots_command_and_validates(tmp_pat
             "interactions": "interactions.tab",
             "beta": 6,
             "outputs": ["report", "tables", "plots"],
-            "cemitool_script": "/tools/cemitool/CEMiTool.R",
+            "cemitool_script": str(helper),
             "filter": False,
             "filter_pval": 0.2,
             "apply_vst": True,
@@ -605,7 +608,7 @@ def test_cemitool_renders_full_inputs_tables_plots_command_and_validates(tmp_pat
         }
     ) == (
         "mkdir -p /work/cemitool && cd /work/cemitool && "
-        "Rscript /tools/cemitool/CEMiTool.R -M expression_matrix.tab -A sample_annotation.tab "
+        f"Rscript {shlex.quote(str(helper))} -M expression_matrix.tab -A sample_annotation.tab "
         "-P pathways.gmt -I interactions.tab -B 6 -f FALSE -i 0.2 -a TRUE -n 2000 -e 0.1 "
         "-c spearman -y bicor -x unsigned -t unsigned -m TRUE -r median -g 35 -d 0.7 "
         "-h median -o 0.07 -l FALSE -w 10 -z 1100 -v Sample-Name:1"
@@ -694,18 +697,20 @@ def test_charts_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
 
 def test_charts_renders_rscript_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("charts")
+    inputs = {
+        "input": "tabular data.tsv",
+        "module": "histogram",
+        "columns": "key1: 2, key2: 3",
+        "settings": "bins: 10",
+        "output": "/work/charts",
+    }
 
-    assert node_class.render_command(
-        {
-            "input": "tabular data.tsv",
-            "module": "histogram",
-            "columns": "key1: 2, key2: 3",
-            "settings": "bins: 10",
-            "output": "/work/charts",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs the helper script charts.r"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "charts.r") / "charts.r"
+    assert node_class.render_command({**inputs, "charts_script": str(helper)}) == (
         "mkdir -p /work/charts && cd /work/charts && "
-        "Rscript charts.r -w ./ -m histogram -i 'tabular data.tsv' -c 'key1: 2, key2: 3' "
+        f"Rscript {shlex.quote(str(helper))} -w ./ -m histogram -i 'tabular data.tsv' -c 'key1: 2, key2: 3' "
         "-s 'bins: 10' -o /work/charts/output.tsv"
     )
     assert node_class.render_command(
@@ -714,13 +719,13 @@ def test_charts_renders_rscript_command_outputs_and_validation(tmp_path: Path) -
             "module": "heatmap",
             "columns": "key1: 1, key2: 2, key3: 3",
             "settings": "",
-            "charts_script": "/tools/charts/charts.r",
+            "charts_script": str(helper),
             "charts_workdir": "/tools/charts/",
             "output": "/work/charts",
         }
     ) == (
         "mkdir -p /work/charts && cd /work/charts && "
-        "Rscript /tools/charts/charts.r -w /tools/charts/ -m heatmap -i matrix.tsv "
+        f"Rscript {shlex.quote(str(helper))} -w /tools/charts/ -m heatmap -i matrix.tsv "
         "-c 'key1: 1, key2: 2, key3: 3' -s '' -o /work/charts/output.tsv"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "charts" / "output.tsv"]
@@ -1220,6 +1225,8 @@ def test_modify_loom_exposes_galaxy_metadata_inputs_outputs_and_citation() -> No
 
 def test_modify_loom_renders_manipulate_and_export_commands_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("modify_loom")
+    tools = _galaxy_helper(tmp_path, "modify_loom.py", "loompy_to_tsv.py", "tsv_to_loompy.py")
+    modify_loom = shlex.quote(str(tools / "modify_loom.py"))
 
     assert node_class.render_command(
         {
@@ -1227,12 +1234,12 @@ def test_modify_loom_renders_manipulate_and_export_commands_outputs_and_validati
             "loom": "add test.loom",
             "add_type": "cols",
             "cols": "cols.tsv",
-            "modify_loom_script": "/tools/anndata/modify_loom.py",
+            "modify_loom_script": str(tools / "modify_loom.py"),
             "output": "/work/modify_loom",
         }
     ) == (
         "mkdir -p /work/modify_loom && cd /work/modify_loom && cp 'add test.loom' converted.loom && "
-        "python /tools/anndata/modify_loom.py -f converted.loom -a cols -c cols.tsv"
+        f"python {modify_loom} -f converted.loom -a cols -c cols.tsv"
     )
     assert node_class.PLAN_OUTPUTS({"operation": "manipulate"}, tmp_path) == [
         tmp_path / "modify_loom" / "converted.loom",
@@ -1244,23 +1251,27 @@ def test_modify_loom_renders_manipulate_and_export_commands_outputs_and_validati
             "loom": "addtest.loom",
             "add_type": "layers",
             "layers": ["addlayer1.tsv", "add layer 2.tsv"],
+            "modify_loom_script": str(tools / "modify_loom.py"),
             "output": "/work/modify_loom",
         }
     ) == (
         "mkdir -p /work/modify_loom && cd /work/modify_loom && cp addtest.loom converted.loom && "
-        "python modify_loom.py -f converted.loom -a layers -l addlayer1.tsv 'add layer 2.tsv'"
+        f"python {modify_loom} -f converted.loom -a layers -l addlayer1.tsv 'add layer 2.tsv'"
     )
+    for operation, name in (("manipulate", "modify_loom.py"), ("export", "loompy_to_tsv.py")):
+        with pytest.raises(ValueError, match=f"needs the helper script {name}"):
+            node_class.render_command({"operation": operation, "loom": "a.loom", "add_type": "layers", "layers": ["l.tsv"], "output": "/work/modify_loom"})
 
     assert node_class.render_command(
         {
             "operation": "export",
             "loom": "loomtest.loom",
-            "loompy_to_tsv_script": "/tools/anndata/loompy_to_tsv.py",
+            "loompy_to_tsv_script": str(tools / "loompy_to_tsv.py"),
             "output": "/work/modify_loom",
         }
     ) == (
         "mkdir -p /work/modify_loom && cd /work/modify_loom && mkdir -p output attributes && "
-        "python /tools/anndata/loompy_to_tsv.py -f loomtest.loom"
+        f"python {shlex.quote(str(tools / 'loompy_to_tsv.py'))} -f loomtest.loom"
     )
     assert node_class.PLAN_OUTPUTS({"operation": "export"}, tmp_path) == [
         tmp_path / "modify_loom" / "output",
@@ -1276,6 +1287,7 @@ def test_modify_loom_renders_manipulate_and_export_commands_outputs_and_validati
 
 def test_modify_loom_renders_import_commands_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("modify_loom")
+    tools = _galaxy_helper(tmp_path, "tsv_to_loompy.py")
 
     assert node_class.render_command(
         {
@@ -1301,12 +1313,12 @@ def test_modify_loom_renders_import_commands_outputs_and_validation(tmp_path: Pa
             "other_files": ["secondlayer.tsv", "third layer.tsv"],
             "coldata": "cols.tsv",
             "rowdata": "rows.tsv",
-            "tsv_to_loompy_script": "/tools/anndata/tsv_to_loompy.py",
+            "tsv_to_loompy_script": str(tools / "tsv_to_loompy.py"),
             "output": "/work/modify_loom",
         }
     ) == (
         "mkdir -p /work/modify_loom && cd /work/modify_loom && "
-        "python /tools/anndata/tsv_to_loompy.py -c cols.tsv -r rows.tsv -f firstlayer.tsv secondlayer.tsv 'third layer.tsv'"
+        f"python {shlex.quote(str(tools / 'tsv_to_loompy.py'))} -c cols.tsv -r rows.tsv -f firstlayer.tsv secondlayer.tsv 'third layer.tsv'"
     )
     assert node_class.PLAN_OUTPUTS({"operation": "import"}, tmp_path) == [
         tmp_path / "modify_loom" / "converted.loom",
@@ -1523,28 +1535,33 @@ def test_anndata2ri_exposes_galaxy_metadata_inputs_outputs_and_citation() -> Non
 
 def test_anndata2ri_renders_default_sce_to_anndata_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("anndata2ri")
+    inputs = {
+        "input_object": "krumsiek11.rds",
+        "output": "/work/anndata2ri",
+    }
 
-    assert node_class.render_command(
-        {
-            "input_object": "krumsiek11.rds",
-            "output": "/work/anndata2ri",
-        }
-    ) == "python anndata2ri.py sce2anndata krumsiek11.rds /work/anndata2ri/outfile.h5ad"
+    with pytest.raises(ValueError, match="needs the helper script anndata2ri.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "anndata2ri.py") / "anndata2ri.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"python {shlex.quote(str(helper))} sce2anndata krumsiek11.rds /work/anndata2ri/outfile.h5ad"
+    )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "anndata2ri" / "outfile.h5ad"]
 
 
 def test_anndata2ri_renders_anndata_to_sce_command_with_quoted_paths(tmp_path: Path) -> None:
     node_class = _node_class("anndata2ri")
+    helper = _galaxy_helper(tmp_path, "convert helper.py") / "convert helper.py"
 
     assert node_class.render_command(
         {
             "direction": "anndata2sce",
             "input_object": "single cell matrix.h5ad",
-            "script_path": "/tools/anndata2ri/convert helper.py",
+            "script_path": str(helper),
             "output": "/work/anndata2ri",
         }
     ) == (
-        "python '/tools/anndata2ri/convert helper.py' anndata2sce "
+        f"python {shlex.quote(str(helper))} anndata2sce "
         "'single cell matrix.h5ad' /work/anndata2ri/outfile.rds"
     )
     assert node_class.PLAN_OUTPUTS({"direction": "anndata2sce"}, tmp_path) == [
@@ -2034,24 +2051,27 @@ def test_bam_to_scidx_exposes_galaxy_metadata_inputs_outputs_and_citation() -> N
 
 def test_bam_to_scidx_renders_default_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("bam_to_scidx")
+    inputs = {
+        "input_bam": "aligned reads.bam",
+        "bam_index": "aligned reads.bam.bai",
+        "output": "/work/bam_to_scidx",
+    }
 
-    assert node_class.render_command(
-        {
-            "input_bam": "aligned reads.bam",
-            "bam_index": "aligned reads.bam.bai",
-            "output": "/work/bam_to_scidx",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs the helper script BAMtoscIDX.jar"):
+        node_class.render_command(inputs)
+    jar = _galaxy_helper(tmp_path, "BAMtoscIDX.jar") / "BAMtoscIDX.jar"
+    assert node_class.render_command({**inputs, "jar_path": str(jar)}) == (
         "ln -s 'aligned reads.bam' localbam.bam && "
         "ln -f -s 'aligned reads.bam.bai' localbam.bam.bai && "
-        "java -jar BAMtoscIDX.jar -b localbam.bam -i localbam.bam.bai -p 1 -r 0 "
+        f"java -jar {shlex.quote(str(jar))} -b localbam.bam -i localbam.bam.bai -p 1 -r 0 "
         "-o /work/bam_to_scidx/output.scidx 1>/dev/null"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "bam_to_scidx" / "output.scidx"]
 
 
-def test_bam_to_scidx_renders_insert_size_filters_and_custom_jar() -> None:
+def test_bam_to_scidx_renders_insert_size_filters_and_custom_jar(tmp_path: Path) -> None:
     node_class = _node_class("bam_to_scidx")
+    jar = _galaxy_helper(tmp_path, "BAMtoscIDX.jar") / "BAMtoscIDX.jar"
 
     assert node_class.render_command(
         {
@@ -2061,12 +2081,12 @@ def test_bam_to_scidx_renders_insert_size_filters_and_custom_jar() -> None:
             "read": "2",
             "min_insert_size": 50,
             "max_insert_size": 500,
-            "jar_path": "/tools/BAMtoscIDX.jar",
+            "jar_path": str(jar),
             "output": "/work/bam_to_scidx",
         }
     ) == (
         "ln -s input.bam localbam.bam && ln -f -s input.bam.bai localbam.bam.bai && "
-        "java -jar /tools/BAMtoscIDX.jar -b localbam.bam -i localbam.bam.bai -p 0 -r 2 "
+        f"java -jar {shlex.quote(str(jar))} -b localbam.bam -i localbam.bam.bai -p 0 -r 2 "
         "-m 50 -M 500 -o /work/bam_to_scidx/output.scidx 1>/dev/null"
     )
 
@@ -2131,15 +2151,17 @@ def test_b2btools_single_sequence_exposes_galaxy_metadata_inputs_outputs_and_doi
 
 def test_b2btools_single_sequence_renders_default_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("b2btools_single_sequence")
+    inputs = {
+        "input": "input.fasta",
+        "output": "/work/b2btools_single_sequence",
+    }
 
-    assert node_class.render_command(
-        {
-            "input": "input.fasta",
-            "output": "/work/b2btools_single_sequence",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs the helper script script.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "script.py") / "script.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
         "mkdir -p /work/b2btools_single_sequence/tabular /work/b2btools_single_sequence/plots && "
-        "python script.py --file input.fasta --output /work/b2btools_single_sequence/tabular "
+        f"python {shlex.quote(str(helper))} --file input.fasta --output /work/b2btools_single_sequence/tabular "
         "--json /work/b2btools_single_sequence/predictions.json --dynamine --disomine --efoldmine --agmata"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -2149,13 +2171,14 @@ def test_b2btools_single_sequence_renders_default_command_and_outputs(tmp_path: 
     ]
 
 
-def test_b2btools_single_sequence_renders_plot_command_with_selected_predictor() -> None:
+def test_b2btools_single_sequence_renders_plot_command_with_selected_predictor(tmp_path: Path) -> None:
     node_class = _node_class("b2btools_single_sequence")
+    helper = _galaxy_helper(tmp_path, "script.py") / "script.py"
 
     assert node_class.render_command(
         {
             "input": "single protein.fasta",
-            "script_path": "/tools/b2btools/script.py",
+            "script_path": str(helper),
             "dynamine": True,
             "disomine": False,
             "efoldmine": False,
@@ -2167,7 +2190,7 @@ def test_b2btools_single_sequence_renders_plot_command_with_selected_predictor()
         }
     ) == (
         "mkdir -p /work/b2btools_single_sequence/tabular /work/b2btools_single_sequence/plots && "
-        "python /tools/b2btools/script.py --file 'single protein.fasta' "
+        f"python {shlex.quote(str(helper))} --file 'single protein.fasta' "
         "--output /work/b2btools_single_sequence/tabular "
         "--json /work/b2btools_single_sequence/predictions.json --dynamine "
         "--plot-output /work/b2btools_single_sequence/plots --plot --plot_all --highlight"
@@ -2399,19 +2422,20 @@ def test_bbgtobigwig_renders_bam_coverage_command_and_output(tmp_path: Path) -> 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "bbgtobigwig" / "output.bigwig"]
 
 
-def test_bbgtobigwig_renders_gff_conversion_command() -> None:
+def test_bbgtobigwig_renders_gff_conversion_command(tmp_path: Path) -> None:
     node_class = _node_class("bbgtobigwig")
+    converter = _galaxy_helper(tmp_path, "gff_to_bed_converter.py") / "gff_to_bed_converter.py"
 
     assert node_class.render_command(
         {
             "input1": "test5.gff3",
             "chromfile": "testing.len",
             "input_format": "gff3",
-            "converter_script": "/tools/bbgbigwig/gff_to_bed_converter.py",
+            "converter_script": str(converter),
             "output": "/work/bbgtobigwig",
         }
     ) == (
-        "ln -s testing.len ./CHROMFILE && python /tools/bbgbigwig/gff_to_bed_converter.py "
+        f"ln -s testing.len ./CHROMFILE && python {shlex.quote(str(converter))} "
         "< test5.gff3 > input2 && bedtools genomecov -bg -i input2 -g ./CHROMFILE | "
         "LC_COLLATE=C sort -k1,1 -k2,2n > temp.bg && "
         "bedGraphToBigWig temp.bg ./CHROMFILE /work/bbgtobigwig/output.bigwig"
@@ -3110,21 +3134,24 @@ def test_fasta_regex_finder_exposes_galaxy_metadata_inputs_outputs_and_citation(
 
 def test_fasta_regex_finder_renders_default_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("fasta_regex_finder")
+    inputs = {
+        "input": "TestSeqGroup-G4.fasta",
+        "output": "/work/fasta_regex_finder",
+    }
 
-    assert node_class.render_command(
-        {
-            "input": "TestSeqGroup-G4.fasta",
-            "output": "/work/fasta_regex_finder",
-        }
-    ) == (
-        "python fastaregexfinder.py --fasta TestSeqGroup-G4.fasta "
+    with pytest.raises(ValueError, match="needs the helper script fastaregexfinder.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "fastaregexfinder.py") / "fastaregexfinder.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"python {shlex.quote(str(helper))} --fasta TestSeqGroup-G4.fasta "
         "--regex '([gG]{3,}\\w{1,7}){3,}[gG]{3,}' --quiet > /work/fasta_regex_finder/output.bed"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "fasta_regex_finder" / "output.bed"]
 
 
-def test_fasta_regex_finder_renders_advanced_command_with_flags() -> None:
+def test_fasta_regex_finder_renders_advanced_command_with_flags(tmp_path: Path) -> None:
     node_class = _node_class("fasta_regex_finder")
+    helper = _galaxy_helper(tmp_path, "fastaregexfinder.py") / "fastaregexfinder.py"
 
     assert node_class.render_command(
         {
@@ -3135,11 +3162,11 @@ def test_fasta_regex_finder_renders_advanced_command_with_flags() -> None:
             "noreverse": True,
             "maxstr": 3,
             "seqnames": "HJ24-Shp2_oncogenicProtein2 HJ24-Shp2_oncogenicProtein",
-            "script_path": "/tools/fastaregexfinder.py",
+            "script_path": str(helper),
             "output": "/work/fasta_regex_finder",
         }
     ) == (
-        "python /tools/fastaregexfinder.py --fasta test.fas --regex ACTG --matchcase --noreverse "
+        f"python {shlex.quote(str(helper))} --fasta test.fas --regex ACTG --matchcase --noreverse "
         "--maxstr 3 --seqnames 'HJ24-Shp2_oncogenicProtein2 HJ24-Shp2_oncogenicProtein' "
         "--quiet > /work/fasta_regex_finder/output.bed"
     )
@@ -3329,15 +3356,17 @@ def test_clustering_from_distmat_exposes_galaxy_metadata_inputs_outputs_and_doi(
 
 def test_clustering_from_distmat_renders_default_dendrogram_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("clustering_from_distmat")
+    inputs = {
+        "distmat": "sample distances.tsv",
+        "output": "/work/clustering_from_distmat",
+    }
 
-    assert node_class.render_command(
-        {
-            "distmat": "sample distances.tsv",
-            "output": "/work/clustering_from_distmat",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs the helper script clustering_from_distmat.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "clustering_from_distmat.py") / "clustering_from_distmat.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
         "mkdir -p /work/clustering_from_distmat && cd /work/clustering_from_distmat && "
-        "python clustering_from_distmat.py 'sample distances.tsv' result --method average --newick && "
+        f"python {shlex.quote(str(helper))} 'sample distances.tsv' result --method average --newick && "
         "mv result.tree clustering_dendrogram.newick"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -3368,6 +3397,7 @@ def test_clustering_from_distmat_renders_default_dendrogram_command_outputs_and_
 
 def test_clustering_from_distmat_renders_assignment_modes_and_optional_dendrogram(tmp_path: Path) -> None:
     node_class = _node_class("clustering_from_distmat")
+    helper = _galaxy_helper(tmp_path, "clustering_from_distmat.py") / "clustering_from_distmat.py"
 
     assert node_class.render_command(
         {
@@ -3378,12 +3408,12 @@ def test_clustering_from_distmat_renders_assignment_modes_and_optional_dendrogra
             "n_cluster": 4,
             "min_cluster_size": 1,
             "generate_dendrogram": True,
-            "script_path": "/tools/clustering_from_distmat.py",
+            "script_path": str(helper),
             "output": "/work/clustering_from_distmat",
         }
     ) == (
         "mkdir -p /work/clustering_from_distmat && cd /work/clustering_from_distmat && "
-        "python /tools/clustering_from_distmat.py matrix_nr.tsv result --method complete --nr --newick "
+        f"python {shlex.quote(str(helper))} matrix_nr.tsv result --method complete --nr --newick "
         "--n-clusters 4 --min-cluster-size 1 && mv result.tree clustering_dendrogram.newick && "
         "mv result.cluster_assignments.tsv clustering_assignment.tsv"
     )
@@ -3393,11 +3423,12 @@ def test_clustering_from_distmat_renders_assignment_modes_and_optional_dendrogra
             "missing_names": "--nc",
             "cluster_assignment": "height",
             "height": 18,
+            "script_path": str(helper),
             "output": "/work/clustering_from_distmat",
         }
     ) == (
         "mkdir -p /work/clustering_from_distmat && cd /work/clustering_from_distmat && "
-        "python clustering_from_distmat.py matrix_nc.tsv result --method average --nc --newick --height 18 && "
+        f"python {shlex.quote(str(helper))} matrix_nc.tsv result --method average --nc --newick --height 18 && "
         "mv result.cluster_assignments.tsv clustering_assignment.tsv"
     )
     assert node_class.PLAN_OUTPUTS({"cluster_assignment": "n-cluster"}, tmp_path) == [
@@ -5469,6 +5500,8 @@ def test_add_input_name_as_column_exposes_galaxy_metadata_without_citation_doi()
 
 def test_add_input_name_as_column_renders_commands_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("add_input_name_as_column")
+    helper = _galaxy_helper(tmp_path, "add_input_name_as_column.py") / "add_input_name_as_column.py"
+    quoted = shlex.quote(str(helper))
 
     assert node_class.render_command(
         {
@@ -5476,24 +5509,25 @@ def test_add_input_name_as_column_renders_commands_outputs_and_validates(tmp_pat
             "label": "signature.tab",
             "contains_header": "yes",
             "colname": "sample",
-            "script_path": "/tools/add_input_name_as_column/add_input_name_as_column.py",
+            "script_path": str(helper),
             "output": "/work/add_input_name_as_column",
         }
     ) == (
-        "python /tools/add_input_name_as_column/add_input_name_as_column.py --input signature.tab "
+        f"python {quoted} --input signature.tab "
         "--label signature.tab --output /work/add_input_name_as_column/output.tsv --header sample"
     )
 
-    assert node_class.render_command(
-        {
-            "input": "signature table.tab",
-            "label": "history sample",
-            "contains_header": "no",
-            "prepend": True,
-            "output": "/work/add_input_name_as_column",
-        }
-    ) == (
-        "python add_input_name_as_column.py --input 'signature table.tab' --label 'history sample' "
+    history_sample = {
+        "input": "signature table.tab",
+        "label": "history sample",
+        "contains_header": "no",
+        "prepend": True,
+        "output": "/work/add_input_name_as_column",
+    }
+    with pytest.raises(ValueError, match="needs the helper script add_input_name_as_column.py"):
+        node_class.render_command(history_sample)
+    assert node_class.render_command({**history_sample, "script_path": str(helper)}) == (
+        f"python {quoted} --input 'signature table.tab' --label 'history sample' "
         "--output /work/add_input_name_as_column/output.tsv --prepend"
     )
 
@@ -5533,17 +5567,19 @@ def test_add_input_name_as_column_galaxy_id_exposes_existing_metadata() -> None:
 
 def test_add_input_name_as_column_galaxy_id_renders_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("addName")
+    inputs = {
+        "input": "signature table.tab",
+        "label": "history sample",
+        "contains_header": "no",
+        "prepend": True,
+        "output": "/work/addName",
+    }
 
-    assert node_class.render_command(
-        {
-            "input": "signature table.tab",
-            "label": "history sample",
-            "contains_header": "no",
-            "prepend": True,
-            "output": "/work/addName",
-        }
-    ) == (
-        "python add_input_name_as_column.py --input 'signature table.tab' --label 'history sample' "
+    with pytest.raises(ValueError, match="addName needs the helper script add_input_name_as_column.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "add_input_name_as_column.py") / "add_input_name_as_column.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"python {shlex.quote(str(helper))} --input 'signature table.tab' --label 'history sample' "
         "--output /work/addName/output.tsv --prepend"
     )
 
@@ -5595,15 +5631,18 @@ def test_column_remove_by_header_exposes_galaxy_metadata_without_citations() -> 
 
 def test_column_remove_by_header_renders_remove_keep_commands_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("column_remove_by_header")
+    helper = _galaxy_helper(tmp_path, "column_remove_by_header.py") / "column_remove_by_header.py"
+    quoted = shlex.quote(str(helper))
+    inputs = {
+        "input_tabular": "input table.tsv",
+        "headers": ["a", "\\xf6"],
+        "output": "/work/column_remove_by_header",
+    }
 
-    assert node_class.render_command(
-        {
-            "input_tabular": "input table.tsv",
-            "headers": ["a", "\\xf6"],
-            "output": "/work/column_remove_by_header",
-        }
-    ) == (
-        "python column_remove_by_header.py -i 'input table.tsv' "
+    with pytest.raises(ValueError, match="needs the helper script column_remove_by_header.py"):
+        node_class.render_command(inputs)
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"python {quoted} -i 'input table.tsv' "
         "-o /work/column_remove_by_header/output_tabular.tsv -d '\\t' -s '#' --unicode-escaped-cols "
         "--columns a '\\xf6'"
     )
@@ -5615,11 +5654,11 @@ def test_column_remove_by_header_renders_remove_keep_commands_outputs_and_valida
             "keep_columns": True,
             "strip_characters": "",
             "delimiter": ",",
-            "script_path": "/tools/column_remove_by_header.py",
+            "script_path": str(helper),
             "output": "/work/column_remove_by_header",
         }
     ) == (
-        "python /tools/column_remove_by_header.py -i input.tsv "
+        f"python {quoted} -i input.tsv "
         "-o /work/column_remove_by_header/output_tabular.tsv -d , --keep -s '' "
         "--unicode-escaped-cols --columns a KEY"
     )
@@ -5669,15 +5708,18 @@ def test_column_order_header_sort_exposes_galaxy_metadata_without_citations() ->
 
 def test_column_order_header_sort_renders_commands_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("column_order_header_sort")
+    helper = _galaxy_helper(tmp_path, "column_order_header_sort.py") / "column_order_header_sort.py"
+    quoted = shlex.quote(str(helper))
+    inputs = {
+        "input_tabular": "input table.tsv",
+        "key_column": 1,
+        "output": "/work/column_order_header_sort",
+    }
 
-    assert node_class.render_command(
-        {
-            "input_tabular": "input table.tsv",
-            "key_column": 1,
-            "output": "/work/column_order_header_sort",
-        }
-    ) == (
-        "python column_order_header_sort.py 'input table.tsv' "
+    with pytest.raises(ValueError, match="needs the helper script column_order_header_sort.py"):
+        node_class.render_command(inputs)
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"python {quoted} 'input table.tsv' "
         "/work/column_order_header_sort/output_tabular.tsv '\\t' 1"
     )
 
@@ -5686,10 +5728,10 @@ def test_column_order_header_sort_renders_commands_outputs_and_validation(tmp_pa
             "input_tabular": "input.csv",
             "key_column": 0,
             "delimiter": ",",
-            "script_path": "/tools/column_order_header_sort.py",
+            "script_path": str(helper),
             "output": "/work/column_order_header_sort",
         }
-    ) == "python /tools/column_order_header_sort.py input.csv /work/column_order_header_sort/output_tabular.tsv , 0"
+    ) == f"python {quoted} input.csv /work/column_order_header_sort/output_tabular.tsv , 0"
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "column_order_header_sort" / "output_tabular.tsv",
@@ -7668,17 +7710,18 @@ def test_bctools_convert_to_binary_barcode_renders_command_and_output(tmp_path: 
     ]
 
 
-def test_bctools_convert_to_binary_barcode_quotes_paths_and_validates_required_input() -> None:
+def test_bctools_convert_to_binary_barcode_quotes_paths_and_validates_required_input(tmp_path: Path) -> None:
     node_class = _node_class("bctools_convert_to_binary_barcode")
+    helper = _galaxy_helper(tmp_path, "convert binary barcodes.py") / "convert binary barcodes.py"
 
     assert node_class.render_command(
         {
             "barcodes": "barcode reads.fastq",
-            "script_path": "/tools/bctools/convert binary barcodes.py",
+            "script_path": str(helper),
             "output": "/work/bctools_convert_to_binary_barcode",
         }
     ) == (
-        "'/tools/bctools/convert binary barcodes.py' 'barcode reads.fastq' "
+        f"{shlex.quote(str(helper))} 'barcode reads.fastq' "
         "> /work/bctools_convert_to_binary_barcode/barcodes_ry.fastq"
     )
     assert node_class.VALIDATE_INPUTS({}) == "barcodes is required"
@@ -7786,16 +7829,17 @@ def test_bctools_remaining_wrappers_expose_galaxy_metadata_and_doi() -> None:
 
 
 def test_bctools_remaining_wrappers_render_commands_and_outputs(tmp_path: Path) -> None:
+    coords2clnt = _galaxy_helper(tmp_path, "coords2clnt.py") / "coords2clnt.py"
     crosslinked = _node_class("bctools_extract_crosslinked_nucleotides")
     assert crosslinked.render_command(
         {
             "alignment_coordinates": "merged pcr dupes.bed",
             "threeprime": True,
-            "script_path": "/tools/bctools/coords2clnt.py",
+            "script_path": str(coords2clnt),
             "output": "/work/bctools_extract_crosslinked_nucleotides",
         }
     ) == (
-        "/tools/bctools/coords2clnt.py --threeprime 'merged pcr dupes.bed' "
+        f"{shlex.quote(str(coords2clnt))} --threeprime 'merged pcr dupes.bed' "
         "> /work/bctools_extract_crosslinked_nucleotides/crosslinking_coordinates.bed"
     )
     assert crosslinked.PLAN_OUTPUTS({}, tmp_path) == [
@@ -8169,6 +8213,7 @@ def test_cat_contigs_renders_default_cached_database_command_outputs_and_validat
 
 
 def test_cat_contigs_renders_history_database_previous_inputs_diamond_names_and_summary(tmp_path: Path) -> None:
+    tabpad = _galaxy_helper(tmp_path, "tab pad.py") / "tab pad.py"
     node_class = _node_class("cat_contigs")
 
     assert node_class.render_command(
@@ -8198,7 +8243,7 @@ def test_cat_contigs_renders_history_database_previous_inputs_diamond_names_and_
                 "orf2lca_names",
                 "classification_summary",
             ],
-            "tabpad_path": "/tools/cat/tab pad.py",
+            "tabpad_path": str(tabpad),
             "output": "/work/cat_contigs",
         }
     ) == (
@@ -8206,16 +8251,16 @@ def test_cat_contigs_renders_history_database_previous_inputs_diamond_names_and_
         "--taxonomy_folder '/history/cat data/taxonomy' --proteins_fasta proteins.faa "
         "--diamond_alignment alignment.diamond --out_prefix cat_output --range 7 --fraction 0.4 --sensitive "
         "--block_size 3.5 --index_chunks 2 --I_know_what_Im_doing --top 25 && "
-        "'/tools/cat/tab pad.py' cat_output.ORF2LCA.txt cat_output.contig2classification.txt && "
+        f"{shlex.quote(str(tabpad))} cat_output.ORF2LCA.txt cat_output.contig2classification.txt && "
         "CAT add_names --only_official --exclude_scores --taxonomy_folder '/history/cat data/taxonomy' "
         "-i cat_output.contig2classification.tsv -o classification_names.txt && "
-        "'/tools/cat/tab pad.py' -i classification_names.txt -o /work/cat_contigs/classification_names.tsv && "
+        f"{shlex.quote(str(tabpad))} -i classification_names.txt -o /work/cat_contigs/classification_names.tsv && "
         "CAT add_names --only_official --exclude_scores --taxonomy_folder '/history/cat data/taxonomy' "
         "-i cat_output.ORF2LCA.tsv -o orf2lca_names.txt && "
-        "'/tools/cat/tab pad.py' -i orf2lca_names.txt -o /work/cat_contigs/ORF2LCA.names.tsv && "
+        f"{shlex.quote(str(tabpad))} -i orf2lca_names.txt -o /work/cat_contigs/ORF2LCA.names.tsv && "
         "CAT summarise -c 'assembly contigs.fa' -i /work/cat_contigs/classification_names.tsv "
         "-o classification_summary.txt && "
-        "'/tools/cat/tab pad.py' -i classification_summary.txt -o /work/cat_contigs/classification_summary.tsv && "
+        f"{shlex.quote(str(tabpad))} -i classification_summary.txt -o /work/cat_contigs/classification_summary.tsv && "
         "cp cat_output.log /work/cat_contigs/log.txt"
     )
     assert node_class.PLAN_OUTPUTS(
@@ -8304,6 +8349,7 @@ def test_cat_bins_renders_single_cached_database_command_outputs_and_validates(t
 
 
 def test_cat_bins_renders_multi_history_database_previous_inputs_names_and_summary(tmp_path: Path) -> None:
+    tabpad = _galaxy_helper(tmp_path, "tab pad.py") / "tab pad.py"
     node_class = _node_class("cat_bins")
 
     assert node_class.render_command(
@@ -8335,7 +8381,7 @@ def test_cat_bins_renders_multi_history_database_previous_inputs_names_and_summa
                 "orf2lca_names",
                 "classification_summary",
             ],
-            "tabpad_path": "/tools/cat/tab pad.py",
+            "tabpad_path": str(tabpad),
             "output": "/work/cat_bins",
         }
     ) == (
@@ -8346,16 +8392,16 @@ def test_cat_bins_renders_multi_history_database_previous_inputs_names_and_summa
         "--taxonomy_folder '/history/cat data/taxonomy' --proteins_fasta proteins.faa "
         "--diamond_alignment alignment.diamond --out_prefix cat_output --range 4 --fraction 0.2 --sensitive "
         "--block_size 1.5 --index_chunks 3 --I_know_what_Im_doing --top 6 && "
-        "'/tools/cat/tab pad.py' *.ORF2LCA.txt *.bin2classification.txt && "
+        f"{shlex.quote(str(tabpad))} *.ORF2LCA.txt *.bin2classification.txt && "
         '(for i in *.concatenated.*; do ln -s "$i" "${i/concatenated./}"; done) && '
         "CAT add_names --only_official --taxonomy_folder '/history/cat data/taxonomy' "
         "-i cat_output.bin2classification.tsv -o classification_names.txt && "
-        "'/tools/cat/tab pad.py' -i classification_names.txt -o /work/cat_bins/classification_names.tsv && "
+        f"{shlex.quote(str(tabpad))} -i classification_names.txt -o /work/cat_bins/classification_names.tsv && "
         "CAT add_names --only_official --taxonomy_folder '/history/cat data/taxonomy' "
         "-i cat_output.ORF2LCA.tsv -o orf2lca_names.txt && "
-        "'/tools/cat/tab pad.py' -i orf2lca_names.txt -o /work/cat_bins/ORF2LCA.names.tsv && "
+        f"{shlex.quote(str(tabpad))} -i orf2lca_names.txt -o /work/cat_bins/ORF2LCA.names.tsv && "
         "CAT summarise -i /work/cat_bins/classification_names.tsv -o classification_summary.txt && "
-        "'/tools/cat/tab pad.py' -i classification_summary.txt -o /work/cat_bins/classification_summary.tsv && "
+        f"{shlex.quote(str(tabpad))} -i classification_summary.txt -o /work/cat_bins/classification_summary.tsv && "
         "cp cat_output.log /work/cat_bins/log.txt && "
         "cp cat_output.bin2classification.tsv /work/cat_bins/bin2classification.tsv"
     )
@@ -8514,6 +8560,7 @@ def test_cawlign_renders_history_reference_custom_matrix_flags_and_validates() -
 
 
 def test_cat_add_names_renders_command_outputs_and_validates(tmp_path: Path) -> None:
+    tabpad = _galaxy_helper(tmp_path, "tab pad.py") / "tab pad.py"
     node_class = _node_class("cat_add_names")
 
     assert node_class.render_command(
@@ -8537,13 +8584,13 @@ def test_cat_add_names_renders_command_outputs_and_validates(tmp_path: Path) -> 
             "taxonomy_folder": "/data/taxonomy",
             "only_official": False,
             "exclude_scores": False,
-            "tabpad_path": "/tools/cat/tab pad.py",
+            "tabpad_path": str(tabpad),
             "output": "/work/cat_add_names",
         }
     ) == (
         "CAT add_names -i 'ORF2LCA names.txt' --taxonomy_folder /data/taxonomy "
         "-o /work/cat_add_names/output_names.txt && "
-        "'/tools/cat/tab pad.py' -i /work/cat_add_names/output_names.txt -o /work/cat_add_names/output.tsv"
+        f"{shlex.quote(str(tabpad))} -i /work/cat_add_names/output_names.txt -o /work/cat_add_names/output.tsv"
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -8555,6 +8602,7 @@ def test_cat_add_names_renders_command_outputs_and_validates(tmp_path: Path) -> 
 
 
 def test_cat_summarise_renders_command_outputs_and_validates(tmp_path: Path) -> None:
+    tabpad = _galaxy_helper(tmp_path, "tab pad.py") / "tab pad.py"
     node_class = _node_class("cat_summarise")
 
     assert node_class.render_command(
@@ -8573,13 +8621,13 @@ def test_cat_summarise_renders_command_outputs_and_validates(tmp_path: Path) -> 
         {
             "input": "bin classification.names.txt",
             "contigs_fasta": "",
-            "tabpad_path": "/tools/cat/tab pad.py",
+            "tabpad_path": str(tabpad),
             "output": "/work/cat_summarise",
         }
     ) == (
         "CAT summarise -i 'bin classification.names.txt' "
         "-o /work/cat_summarise/output_names_summary.txt && "
-        "'/tools/cat/tab pad.py' -i /work/cat_summarise/output_names_summary.txt "
+        f"{shlex.quote(str(tabpad))} -i /work/cat_summarise/output_names_summary.txt "
         "-o /work/cat_summarise/output.tsv"
     )
 
@@ -8617,14 +8665,16 @@ def test_blastxml_to_gapped_gff3_exposes_galaxy_metadata_without_citation_doi() 
 
 def test_blastxml_to_gapped_gff3_renders_default_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("blastxml_to_gapped_gff3")
+    inputs = {
+        "blastxml": "input.xml",
+        "output": "/work/blastxml_to_gapped_gff3",
+    }
 
-    assert node_class.render_command(
-        {
-            "blastxml": "input.xml",
-            "output": "/work/blastxml_to_gapped_gff3",
-        }
-    ) == (
-        "python blastxml_to_gapped_gff3.py input.xml --min_gap 3 --trim_end "
+    with pytest.raises(ValueError, match="needs the helper script blastxml_to_gapped_gff3.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "blastxml_to_gapped_gff3.py") / "blastxml_to_gapped_gff3.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"python {shlex.quote(str(helper))} input.xml --min_gap 3 --trim_end "
         "> /work/blastxml_to_gapped_gff3/output.gff3"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -8632,33 +8682,36 @@ def test_blastxml_to_gapped_gff3_renders_default_command_and_output(tmp_path: Pa
     ]
 
 
-def test_blastxml_to_gapped_gff3_renders_custom_trim_and_quoted_paths() -> None:
+def test_blastxml_to_gapped_gff3_renders_custom_trim_and_quoted_paths(tmp_path: Path) -> None:
     node_class = _node_class("blastxml_to_gapped_gff3")
+    helper = _galaxy_helper(tmp_path, "blastxml_to_gapped_gff3.py") / "blastxml_to_gapped_gff3.py"
 
     assert node_class.render_command(
         {
             "blastxml": "blast results.xml",
             "min_gap": 7,
             "trim": "--trim",
-            "script_path": "/tools/blastxml to gff/blastxml_to_gapped_gff3.py",
+            "script_path": str(helper),
             "output": "/work/blastxml_to_gapped_gff3",
         }
     ) == (
-        "python '/tools/blastxml to gff/blastxml_to_gapped_gff3.py' 'blast results.xml' "
+        f"python {shlex.quote(str(helper))} 'blast results.xml' "
         "--min_gap 7 --trim > /work/blastxml_to_gapped_gff3/output.gff3"
     )
 
 
-def test_blastxml_to_gapped_gff3_omits_trim_when_none_selected() -> None:
+def test_blastxml_to_gapped_gff3_omits_trim_when_none_selected(tmp_path: Path) -> None:
     node_class = _node_class("blastxml_to_gapped_gff3")
+    helper = _galaxy_helper(tmp_path, "blastxml_to_gapped_gff3.py") / "blastxml_to_gapped_gff3.py"
 
     assert node_class.render_command(
         {
             "blastxml": "input.xml",
             "trim": "",
+            "script_path": str(helper),
             "output": "/work/blastxml_to_gapped_gff3",
         }
-    ) == "python blastxml_to_gapped_gff3.py input.xml --min_gap 3 > /work/blastxml_to_gapped_gff3/output.gff3"
+    ) == f"python {shlex.quote(str(helper))} input.xml --min_gap 3 > /work/blastxml_to_gapped_gff3/output.gff3"
 
 
 def test_blastxml_to_gapped_gff3_validates_required_inputs_and_options() -> None:
@@ -9008,25 +9061,28 @@ def test_augustus_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
 
 def test_augustus_renders_builtin_history_commands_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("augustus")
+    helper = _galaxy_helper(tmp_path, "extract_features.py") / "extract_features.py"
+    quoted = shlex.quote(str(helper))
+    with_features = {
+        "input_genome": "human_augustus.fa",
+        "model_mode": "builtin",
+        "organism": "human",
+        "utr": True,
+        "softmasking": False,
+        "strand": "both",
+        "genemodel": "complete",
+        "outputs": ["protein", "codingseq", "introns", "start", "stop", "cds"],
+        "output_format": "gff3",
+        "output": "/work/augustus",
+    }
 
-    assert node_class.render_command(
-        {
-            "input_genome": "human_augustus.fa",
-            "model_mode": "builtin",
-            "organism": "human",
-            "utr": True,
-            "softmasking": False,
-            "strand": "both",
-            "genemodel": "complete",
-            "outputs": ["protein", "codingseq", "introns", "start", "stop", "cds"],
-            "output_format": "gff3",
-            "output": "/work/augustus",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs the helper script extract_features.py"):
+        node_class.render_command(with_features)
+    assert node_class.render_command({**with_features, "extract_features_path": str(helper)}) == (
         "augustus --strand=both --noInFrameStop=false --gff3=on --uniqueGeneId=true "
         "--protein=on --codingseq=on --introns=on --start=on --stop=on --cds=on "
         "--singlestrand=false human_augustus.fa --UTR=on --genemodel=complete --softmasking=0 "
-        "--species=human | tee /work/augustus/augustus.gff3 | python extract_features.py "
+        f"--species=human | tee /work/augustus/augustus.gff3 | python {quoted} "
         "--protein /work/augustus/protein.fasta --codingseq /work/augustus/codingseq.fasta"
     )
     assert node_class.PLAN_OUTPUTS({"output_format": "gff3"}, tmp_path) == [
@@ -9068,6 +9124,7 @@ def test_augustus_renders_builtin_history_commands_outputs_and_validates(tmp_pat
             "model_mode": "history",
             "custom_model": "trained model.tar.gz",
             "outputs": ["codingseq"],
+            "extract_features_path": str(helper),
             "output": "/work/augustus",
         }
     ) == (
@@ -9078,7 +9135,7 @@ def test_augustus_renders_builtin_history_commands_outputs_and_validates(tmp_pat
         "augustus --strand=both --noInFrameStop=false --gff3=off --uniqueGeneId=true "
         "--protein=off --codingseq=on --introns=off --start=off --stop=off --cds=off "
         "--singlestrand=false genome.fa --UTR=off --genemodel=partial --softmasking=1 "
-        "--species=local | tee /work/augustus/augustus.gtf | python extract_features.py "
+        f"--species=local | tee /work/augustus/augustus.gtf | python {quoted} "
         "--codingseq /work/augustus/codingseq.fasta"
     )
     assert node_class.PLAN_OUTPUTS({"outputs": ["codingseq"]}, tmp_path) == [
@@ -15717,26 +15774,31 @@ def test_gfa_to_fa_exposes_galaxy_metadata_inputs_outputs_and_spec_citation() ->
 
 def test_gfa_to_fa_renders_default_conversion_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("gfa_to_fa")
+    inputs = {
+        "in_gfa": "graph.gfa",
+        "output": "/work/gfa_to_fa",
+    }
 
-    assert node_class.render_command(
-        {
-            "in_gfa": "graph.gfa",
-            "output": "/work/gfa_to_fa",
-        }
-    ) == "cat graph.gfa | python gfa_to_fa.py > /work/gfa_to_fa/out.fa"
+    with pytest.raises(ValueError, match="needs the helper script gfa_to_fa.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "gfa_to_fa.py") / "gfa_to_fa.py"
+    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
+        f"cat graph.gfa | python {shlex.quote(str(helper))} > /work/gfa_to_fa/out.fa"
+    )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "gfa_to_fa" / "out.fa"]
 
 
-def test_gfa_to_fa_renders_custom_helper_with_quoted_gfa_input() -> None:
+def test_gfa_to_fa_renders_custom_helper_with_quoted_gfa_input(tmp_path: Path) -> None:
     node_class = _node_class("gfa_to_fa")
+    helper = _galaxy_helper(tmp_path, "gfa_to_fa.py") / "gfa_to_fa.py"
 
     assert node_class.render_command(
         {
             "in_gfa": "assembly graph.gfa",
-            "script_path": "/tools/gfa_to_fa/gfa_to_fa.py",
+            "script_path": str(helper),
             "output": "/work/gfa_to_fa",
         }
-    ) == "cat 'assembly graph.gfa' | python /tools/gfa_to_fa/gfa_to_fa.py > /work/gfa_to_fa/out.fa"
+    ) == f"cat 'assembly graph.gfa' | python {shlex.quote(str(helper))} > /work/gfa_to_fa/out.fa"
 
 
 def test_gfa_to_fa_validates_required_gfa_input() -> None:
@@ -22167,6 +22229,11 @@ def test_alphagenome_interval_predictor_exposes_galaxy_metadata_and_citation() -
 
 def test_alphagenome_interval_predictor_renders_command_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("alphagenome_interval_predictor")
+    helper = _galaxy_helper(tmp_path, "alphagenome_interval_predictor.py") / "alphagenome_interval_predictor.py"
+    quoted = shlex.quote(str(helper))
+
+    with pytest.raises(ValueError, match="needs the helper script alphagenome_interval_predictor.py"):
+        node_class.render_command({"output": "/work/alphagenome_interval_predictor"})
 
     assert node_class.render_command(
         {
@@ -22178,12 +22245,12 @@ def test_alphagenome_interval_predictor_renders_command_outputs_and_validates(tm
             "max_intervals": 3,
             "output_mode": "binned",
             "bin_size": 256,
-            "script_path": "/tools/alphagenome/alphagenome_interval_predictor.py",
+            "script_path": str(helper),
             "test_fixture": "test-data/fixture_interval_predictor.json",
             "output": "/work/alphagenome_interval_predictor",
         }
     ) == (
-        "python /tools/alphagenome/alphagenome_interval_predictor.py --input intervals.bed "
+        f"python {quoted} --input intervals.bed "
         "--output /work/alphagenome_interval_predictor/predictions.tsv --organism human "
         "--output-types RNA_SEQ ATAC --sequence-length 16KB --max-intervals 3 "
         "--output-mode binned --bin-size 256 --ontology-terms UBERON:0002107,CL:0000746 "
@@ -22194,11 +22261,12 @@ def test_alphagenome_interval_predictor_renders_command_outputs_and_validates(tm
         {
             "input_bed": "region with space.bed",
             "output_types": ["RNA_SEQ"],
+            "script_path": str(helper),
             "output": "/work/alphagenome_interval_predictor",
         }
     )
     assert summary_command == (
-        "python alphagenome_interval_predictor.py --input 'region with space.bed' "
+        f"python {quoted} --input 'region with space.bed' "
         "--output /work/alphagenome_interval_predictor/predictions.tsv --organism human "
         "--output-types RNA_SEQ --sequence-length 1MB --max-intervals 50 --output-mode summary"
     )
@@ -22297,6 +22365,11 @@ def test_alphagenome_ism_scanner_exposes_galaxy_metadata_and_citation() -> None:
 
 def test_alphagenome_ism_scanner_renders_command_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("alphagenome_ism_scanner")
+    helper = _galaxy_helper(tmp_path, "alphagenome_ism_scanner.py") / "alphagenome_ism_scanner.py"
+    quoted = shlex.quote(str(helper))
+
+    with pytest.raises(ValueError, match="needs the helper script alphagenome_ism_scanner.py"):
+        node_class.render_command({"output": "/work/alphagenome_ism_scanner"})
 
     assert node_class.render_command(
         {
@@ -22307,13 +22380,13 @@ def test_alphagenome_ism_scanner_renders_command_outputs_and_validates(tmp_path:
             "max_regions": 2,
             "max_region_width": 25,
             "max_workers": 8,
-            "script_path": "/tools/alphagenome/alphagenome_ism_scanner.py",
+            "script_path": str(helper),
             "test_fixture": "test-data/fixture_ism_scanner.json",
             "mock_ism_results": "test-data/mock_ism_multi_region.json",
             "output": "/work/alphagenome_ism_scanner",
         }
     ) == (
-        "python /tools/alphagenome/alphagenome_ism_scanner.py --input regions.bed "
+        f"python {quoted} --input regions.bed "
         "--output /work/alphagenome_ism_scanner/ism_scores.tsv --organism mouse "
         "--scorers RNA_SEQ ATAC_ACTIVE --sequence-length 128KB --max-regions 2 "
         "--max-region-width 25 --max-workers ${GALAXY_SLOTS:-8} "
@@ -22324,11 +22397,12 @@ def test_alphagenome_ism_scanner_renders_command_outputs_and_validates(tmp_path:
     default_command = node_class.render_command(
         {
             "input_bed": "regions with space.bed",
+            "script_path": str(helper),
             "output": "/work/alphagenome_ism_scanner",
         }
     )
     assert default_command == (
-        "python alphagenome_ism_scanner.py --input 'regions with space.bed' "
+        f"python {quoted} --input 'regions with space.bed' "
         "--output /work/alphagenome_ism_scanner/ism_scores.tsv --organism human "
         "--scorers RNA_SEQ ATAC --sequence-length 1MB --max-regions 10 "
         "--max-region-width 200 --max-workers ${GALAXY_SLOTS:-1}"
@@ -22414,6 +22488,11 @@ def test_alphagenome_sequence_predictor_exposes_galaxy_metadata_and_citation() -
 
 def test_alphagenome_sequence_predictor_renders_command_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("alphagenome_sequence_predictor")
+    helper = _galaxy_helper(tmp_path, "alphagenome_sequence_predictor.py") / "alphagenome_sequence_predictor.py"
+    quoted = shlex.quote(str(helper))
+
+    with pytest.raises(ValueError, match="needs the helper script alphagenome_sequence_predictor.py"):
+        node_class.render_command({"output": "/work/alphagenome_sequence_predictor"})
 
     assert node_class.render_command(
         {
@@ -22425,12 +22504,12 @@ def test_alphagenome_sequence_predictor_renders_command_outputs_and_validates(tm
             "max_sequences": 4,
             "output_mode": "binned",
             "bin_size": 512,
-            "script_path": "/tools/alphagenome/alphagenome_sequence_predictor.py",
+            "script_path": str(helper),
             "test_fixture": "test-data/fixture_sequence_predictor.json",
             "output": "/work/alphagenome_sequence_predictor",
         }
     ) == (
-        "python /tools/alphagenome/alphagenome_sequence_predictor.py --input sequences.fa "
+        f"python {quoted} --input sequences.fa "
         "--output /work/alphagenome_sequence_predictor/sequence_predictions.tsv --organism mouse "
         "--output-types RNA_SEQ PROCAP --sequence-length 512KB --max-sequences 4 "
         "--output-mode binned --bin-size 512 --ontology-terms UBERON:0002107,CL:0000746 "
@@ -22440,11 +22519,12 @@ def test_alphagenome_sequence_predictor_renders_command_outputs_and_validates(tm
     summary_command = node_class.render_command(
         {
             "input_fasta": "designed sequence.fa",
+            "script_path": str(helper),
             "output": "/work/alphagenome_sequence_predictor",
         }
     )
     assert summary_command == (
-        "python alphagenome_sequence_predictor.py --input 'designed sequence.fa' "
+        f"python {quoted} --input 'designed sequence.fa' "
         "--output /work/alphagenome_sequence_predictor/sequence_predictions.tsv --organism human "
         "--output-types RNA_SEQ --sequence-length 16KB --max-sequences 20 --output-mode summary"
     )
@@ -22528,6 +22608,11 @@ def test_alphagenome_variant_effect_exposes_galaxy_metadata_and_citation() -> No
 
 def test_alphagenome_variant_effect_renders_command_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("alphagenome_variant_effect")
+    helper = _galaxy_helper(tmp_path, "alphagenome_variant_effect.py") / "alphagenome_variant_effect.py"
+    quoted = shlex.quote(str(helper))
+
+    with pytest.raises(ValueError, match="needs the helper script alphagenome_variant_effect.py"):
+        node_class.render_command({"output": "/work/alphagenome_variant_effect"})
 
     assert node_class.render_command(
         {
@@ -22537,12 +22622,12 @@ def test_alphagenome_variant_effect_renders_command_outputs_and_validates(tmp_pa
             "ontology_terms": "UBERON:0002107,CL:0000746",
             "sequence_length": "128KB",
             "max_variants": 3,
-            "script_path": "/tools/alphagenome/alphagenome_variant_effect.py",
+            "script_path": str(helper),
             "test_fixture": "test-data/fixture_variant_effect.json",
             "output": "/work/alphagenome_variant_effect",
         }
     ) == (
-        "python /tools/alphagenome/alphagenome_variant_effect.py --input variants.vcf "
+        f"python {quoted} --input variants.vcf "
         "--output /work/alphagenome_variant_effect/annotated.vcf --organism mouse "
         "--output-types RNA_SEQ ATAC --sequence-length 128KB --max-variants 3 "
         "--ontology-terms UBERON:0002107,CL:0000746 --test-fixture test-data/fixture_variant_effect.json"
@@ -22551,11 +22636,12 @@ def test_alphagenome_variant_effect_renders_command_outputs_and_validates(tmp_pa
     default_command = node_class.render_command(
         {
             "input_vcf": "variants with space.vcf",
+            "script_path": str(helper),
             "output": "/work/alphagenome_variant_effect",
         }
     )
     assert default_command == (
-        "python alphagenome_variant_effect.py --input 'variants with space.vcf' "
+        f"python {quoted} --input 'variants with space.vcf' "
         "--output /work/alphagenome_variant_effect/annotated.vcf --organism human "
         "--output-types RNA_SEQ --sequence-length 1MB --max-variants 100"
     )
@@ -22642,6 +22728,11 @@ def test_alphagenome_variant_scorer_exposes_galaxy_metadata_and_citation() -> No
 
 def test_alphagenome_variant_scorer_renders_command_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("alphagenome_variant_scorer")
+    helper = _galaxy_helper(tmp_path, "alphagenome_variant_scorer.py") / "alphagenome_variant_scorer.py"
+    quoted = shlex.quote(str(helper))
+
+    with pytest.raises(ValueError, match="needs the helper script alphagenome_variant_scorer.py"):
+        node_class.render_command({"output": "/work/alphagenome_variant_scorer"})
 
     assert node_class.render_command(
         {
@@ -22650,12 +22741,12 @@ def test_alphagenome_variant_scorer_renders_command_outputs_and_validates(tmp_pa
             "scorers": ["RNA_SEQ", "CONTACT_MAPS"],
             "sequence_length": "128KB",
             "max_variants": 3,
-            "script_path": "/tools/alphagenome/alphagenome_variant_scorer.py",
+            "script_path": str(helper),
             "test_fixture": "test-data/fixture_variant_scorer.json",
             "output": "/work/alphagenome_variant_scorer",
         }
     ) == (
-        "python /tools/alphagenome/alphagenome_variant_scorer.py --input variants.vcf "
+        f"python {quoted} --input variants.vcf "
         "--output /work/alphagenome_variant_scorer/variant_scores.tsv --organism mouse "
         "--scorers RNA_SEQ CONTACT_MAPS --sequence-length 128KB --max-variants 3 "
         "--test-fixture test-data/fixture_variant_scorer.json"
@@ -22664,11 +22755,12 @@ def test_alphagenome_variant_scorer_renders_command_outputs_and_validates(tmp_pa
     default_command = node_class.render_command(
         {
             "input_vcf": "variants with space.vcf",
+            "script_path": str(helper),
             "output": "/work/alphagenome_variant_scorer",
         }
     )
     assert default_command == (
-        "python alphagenome_variant_scorer.py --input 'variants with space.vcf' "
+        f"python {quoted} --input 'variants with space.vcf' "
         "--output /work/alphagenome_variant_scorer/variant_scores.tsv --organism human "
         "--scorers RNA_SEQ ATAC SPLICE_SITES --sequence-length 1MB --max-variants 100"
     )
@@ -31886,16 +31978,18 @@ def test_extract_metaphlan_database_renders_database_export_command_and_outputs(
     assert info["input"]["optional"]["customizemetadata_script"][0] == "FILE"
     assert info["input"]["optional"]["customizemetadata_script"][1]["default"] == "customizemetadata.py"
 
-    assert node_class.render_command(
-        {
-            "database_path": "/db/metaphlan",
-            "database_key": "mpa_vJun23_CHOCOPhlAnSGB_202403",
-            "output": "/work/extract_metaphlan_database",
-        }
-    ) == (
+    default_inputs = {
+        "database_path": "/db/metaphlan",
+        "database_key": "mpa_vJun23_CHOCOPhlAnSGB_202403",
+        "output": "/work/extract_metaphlan_database",
+    }
+    with pytest.raises(ValueError, match="needs the helper script customizemetadata.py"):
+        node_class.render_command(default_inputs)
+    helper = _galaxy_helper(tmp_path, "customizemetadata.py") / "customizemetadata.py"
+    assert node_class.render_command({**default_inputs, "customizemetadata_script": str(helper)}) == (
         "bowtie2-inspect /db/metaphlan/mpa_vJun23_CHOCOPhlAnSGB_202403 "
         "> /work/extract_metaphlan_database/marker_sequences.fasta && "
-        "python customizemetadata.py transform_pkl_to_json "
+        f"python {shlex.quote(str(helper))} transform_pkl_to_json "
         "--pkl /db/metaphlan/mpa_vJun23_CHOCOPhlAnSGB_202403.pkl "
         "--json /work/extract_metaphlan_database/marker_metadata.json"
     )
@@ -31904,13 +31998,13 @@ def test_extract_metaphlan_database_renders_database_export_command_and_outputs(
         {
             "database_path": "/db/metaphlan",
             "database_key": "mpa_vJun23_CHOCOPhlAnSGB_202403",
-            "customizemetadata_script": "/opt/galaxy tools/customizemetadata.py",
+            "customizemetadata_script": str(helper),
             "output": "/work/extract_metaphlan_database",
         }
     ) == (
         "bowtie2-inspect /db/metaphlan/mpa_vJun23_CHOCOPhlAnSGB_202403 "
         "> /work/extract_metaphlan_database/marker_sequences.fasta && "
-        "python '/opt/galaxy tools/customizemetadata.py' transform_pkl_to_json "
+        f"python {shlex.quote(str(helper))} transform_pkl_to_json "
         "--pkl /db/metaphlan/mpa_vJun23_CHOCOPhlAnSGB_202403.pkl "
         "--json /work/extract_metaphlan_database/marker_metadata.json"
     )
@@ -31934,6 +32028,18 @@ def test_customize_metaphlan_database_renders_add_remove_keep_commands_and_outpu
     assert info["input"]["optional"]["genome_lengths"][1]["multiple"] is True
     assert info["input"]["optional"]["customizemetadata_script"][1]["default"] == "customizemetadata.py"
 
+    helper = _galaxy_helper(tmp_path, "customizemetadata.py") / "customizemetadata.py"
+    quoted = shlex.quote(str(helper))
+    with pytest.raises(ValueError, match="needs the helper script customizemetadata.py"):
+        node_class.render_command(
+            {
+                "marker_sequences": "test-db.fasta",
+                "marker_metadata": "test-db.json",
+                "operation": "remove_markers",
+                "markers": "marker.txt",
+                "output": "/work/customize_metaphlan_database",
+            }
+        )
     assert node_class.render_command(
         {
             "marker_sequences": "test-db-without-one-marker.fasta",
@@ -31959,10 +32065,11 @@ def test_customize_metaphlan_database_renders_add_remove_keep_commands_and_outpu
             "species_names": ["Globicatella_sanguinis"],
             "species_ids": [13076],
             "strain_names": ["GCA_002847845"],
+            "customizemetadata_script": str(helper),
             "output": "/work/customize_metaphlan_database",
         }
     ) == (
-        "python customizemetadata.py add_marker --in_json test-db-without-one-marker.json "
+        f"python {quoted} add_marker --in_json test-db-without-one-marker.json "
         "--out_json /work/customize_metaphlan_database/custom_marker_metadata.json "
         "--name 13076__A0A2I1PE66__CYJ72_10760 --m_length 540 "
         "--g_length 2411251 --gca GCA_002847845 --k_name Bacteria --k_id 2 "
@@ -31980,10 +32087,11 @@ def test_customize_metaphlan_database_renders_add_remove_keep_commands_and_outpu
             "marker_metadata": "test-db.json",
             "operation": "remove_markers",
             "markers": "marker.txt",
+            "customizemetadata_script": str(helper),
             "output": "/work/customize_metaphlan_database",
         }
     ) == (
-        "python customizemetadata.py remove_markers --in_json test-db.json --markers marker.txt "
+        f"python {quoted} remove_markers --in_json test-db.json --markers marker.txt "
         "--out_json /work/customize_metaphlan_database/custom_marker_metadata.json "
         "--kept_markers kept_markers.txt && "
         "seqtk subseq test-db.fasta kept_markers.txt "
@@ -31996,11 +32104,11 @@ def test_customize_metaphlan_database_renders_add_remove_keep_commands_and_outpu
             "marker_metadata": "test-db.json",
             "operation": "keep_markers",
             "markers": "marker.txt",
-            "customizemetadata_script": "/opt/galaxy tools/customizemetadata.py",
+            "customizemetadata_script": str(helper),
             "output": "/work/customize_metaphlan_database",
         }
     ) == (
-        "python '/opt/galaxy tools/customizemetadata.py' keep_markers --in_json test-db.json "
+        f"python {quoted} keep_markers --in_json test-db.json "
         "--markers marker.txt --out_json /work/customize_metaphlan_database/custom_marker_metadata.json && "
         "seqtk subseq test-db.fasta marker.txt "
         "> /work/customize_metaphlan_database/custom_marker_sequences.fasta"
@@ -34615,6 +34723,9 @@ def test_bigwig_outlier_bed_renders_conditional_bed_and_table_outputs(tmp_path: 
     assert info["output"] == ["BED", "BED", "BED", "BED", "TXT"]
     assert info["output_name"] == ["high_low_bed", "high_bed", "low_bed", "zero_bed", "contig_statistics"]
     assert "10.1093/bioinformatics/btae350" in info["citation_dois"]
+    with pytest.raises(ValueError, match="needs the helper script bigwig_outlier_bed.py"):
+        node_class.render_command({"bigwig": ["a.bw"], "script": "bigwig_outlier_bed.py", "output": "/work/bigwig_outlier_bed"})
+    helper = _galaxy_helper(tmp_path, "bigwig_outlier_bed.py") / "bigwig_outlier_bed.py"
     assert node_class.render_command(
         {
             "bigwig": ["coverage A.bw", "coverage B.bw"],
@@ -34624,12 +34735,12 @@ def test_bigwig_outlier_bed_renders_conditional_bed_and_table_outputs(tmp_path: 
             "minwin": 25,
             "qhi": 0.95,
             "qlo": 0.05,
-            "script": "bigwig_outlier_bed.py",
+            "script": str(helper),
             "output": "/work/bigwig_outlier_bed",
         }
     ) == [
         "python",
-        "bigwig_outlier_bed.py",
+        str(helper),
         "--bigwig",
         "coverage A.bw",
         "--bigwig",
@@ -34943,6 +35054,7 @@ def test_biapy_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
 
 def test_biapy_renders_create_new_config_command_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("biapy")
+    helper = _galaxy_helper(tmp_path, "create_yaml.py") / "create_yaml.py"
 
     assert node_class.render_command(
         {
@@ -34958,7 +35070,7 @@ def test_biapy_renders_create_new_config_command_outputs_and_validates(tmp_path:
             "raw_test": ["im 0000.png"],
             "gt_test": ["mask_0000.png"],
             "selected_outputs": ["raw", "metrics"],
-            "create_yaml_script": "/tools/biapy/create_yaml.py",
+            "create_yaml_script": str(helper),
             "threads": 4,
             "output": "/work/biapy",
         }
@@ -34967,7 +35079,7 @@ def test_biapy_renders_create_new_config_command_outputs_and_validates(tmp_path:
         "WORKTMP=$(mktemp -d galaxy-torchinductor.XXXXXX) && "
         "export TORCHINDUCTOR_CACHE_DIR=$WORKTMP/torchinductor && mkdir -p $TORCHINDUCTOR_CACHE_DIR && "
         "mkdir -p /work/biapy/output /work/biapy/output/my_experiment/checkpoints && "
-        "python3 /tools/biapy/create_yaml.py --new_config --num_cpus ${GALAXY_SLOTS:-4} "
+        f"python3 {shlex.quote(str(helper))} --new_config --num_cpus ${{GALAXY_SLOTS:-4}} "
         "--out_config_path /work/biapy/config.yaml --biapy_version 3.6.8 --workflow semantic --dims 2d "
         "--obj_slices '' --obj_size 0-25 --img_channel 1 --model_source bmz --model sensible-cat "
         "--test_raw_path /work/biapy/dataset/test/raw --test_gt_path /work/biapy/dataset/test/gt && "
@@ -35042,29 +35154,31 @@ def test_biapy_renders_create_new_config_command_outputs_and_validates(tmp_path:
     )
 
 
-def test_biapy_renders_custom_config_command_outputs() -> None:
+def test_biapy_renders_custom_config_command_outputs(tmp_path: Path) -> None:
     node_class = _node_class("biapy")
+    inputs = {
+        "selected_mode": "custom_cfg",
+        "config_path": "example.yaml",
+        "biapy_model_path": "checkpoint.safetensors",
+        "raw_train": ["train-a.tif"],
+        "gt_train": ["mask-a.tif"],
+        "raw_test": ["test-a.tif"],
+        "selected_outputs": ["tlogs", "checkpoint"],
+        "create_yaml_script": "create_yaml.py",
+        "threads": 2,
+        "output": "/work/biapy",
+    }
 
-    assert node_class.render_command(
-        {
-            "selected_mode": "custom_cfg",
-            "config_path": "example.yaml",
-            "biapy_model_path": "checkpoint.safetensors",
-            "raw_train": ["train-a.tif"],
-            "gt_train": ["mask-a.tif"],
-            "raw_test": ["test-a.tif"],
-            "selected_outputs": ["tlogs", "checkpoint"],
-            "create_yaml_script": "create_yaml.py",
-            "threads": 2,
-            "output": "/work/biapy",
-        }
-    ) == (
+    with pytest.raises(ValueError, match="needs the helper script create_yaml.py"):
+        node_class.render_command(inputs)
+    helper = _galaxy_helper(tmp_path, "create_yaml.py") / "create_yaml.py"
+    assert node_class.render_command({**inputs, "create_yaml_script": str(helper)}) == (
         "set -xeu && export OPENCV_IO_ENABLE_OPENEXR=0 && "
         "WORKTMP=$(mktemp -d galaxy-torchinductor.XXXXXX) && "
         "export TORCHINDUCTOR_CACHE_DIR=$WORKTMP/torchinductor && mkdir -p $TORCHINDUCTOR_CACHE_DIR && "
         "mkdir -p /work/biapy/output /work/biapy/output/my_experiment/checkpoints && "
         "ln -fs checkpoint.safetensors /work/biapy/output/my_experiment/checkpoints/checkpoint.safetensors && "
-        "python3 create_yaml.py --input_config_path example.yaml --num_cpus ${GALAXY_SLOTS:-2} "
+        f"python3 {shlex.quote(str(helper))} --input_config_path example.yaml --num_cpus ${{GALAXY_SLOTS:-2}} "
         "--out_config_path /work/biapy/config.yaml --biapy_version 3.6.8 "
         "--raw_train /work/biapy/dataset/train/raw --gt_train /work/biapy/dataset/train/gt "
         "--test_raw_path /work/biapy/dataset/test/raw "
@@ -35230,8 +35344,16 @@ def test_bioext_bealign_renders_alignment_command_outputs_and_validation(tmp_pat
     assert node_class.VALIDATE_INPUTS({"input": "query.fa", "reference_type": "dataset", "reference": "ref.fa"}) is True
 
 
-def test_bioext_bealign_renders_preset_background_and_saved_reference_command() -> None:
+def test_bioext_bealign_renders_preset_background_and_saved_reference_command(tmp_path: Path) -> None:
     node_class = _node_class("bioext_bealign")
+    helper = _galaxy_helper(tmp_path, "copy_reference.py") / "copy_reference.py"
+    with pytest.raises(ValueError, match="needs the helper script copy_reference.py"):
+        node_class.render_command(
+            {"input": "query.fa", "reference_type": "preset", "reference": "CoV2-nsp8", "save_reference": True}
+        )
+    assert node_class.render_command(
+        {"input": "query.fa", "reference_type": "preset", "reference": "CoV2-nsp8", "output": "/work/bioext_bealign"}
+    ).count("copy_reference") == 0
 
     assert node_class.render_command(
         {
@@ -35242,7 +35364,7 @@ def test_bioext_bealign_renders_preset_background_and_saved_reference_command() 
             "background_sequences": "/data/bealign/CoV2-nsp8.fa",
             "score_matrix": "HIV_BETWEEN_F",
             "save_reference": True,
-            "copy_reference_script": "/tools/bioext/copy_reference.py",
+            "copy_reference_script": str(helper),
             "threads": 2,
             "output": "/work/bioext_bealign",
         }
@@ -35256,7 +35378,7 @@ def test_bioext_bealign_renders_preset_background_and_saved_reference_command() 
         "NCPU=${GALAXY_SLOTS:-2} bealign --reference CoV2-nsp8 --alphabet codon "
         "--keep-reference --score-matrix HIV_BETWEEN_F --no-sort /work/bioext_bealign/background.fa /work/bioext_bealign/bealign_background.bam && "
         "samtools sort -@${GALAXY_SLOTS:-2} -T ${TMPDIR:-.} -O bam -o /work/bioext_bealign/background.bam /work/bioext_bealign/bealign_background.bam && "
-        "python /tools/bioext/copy_reference.py --reference CoV2-nsp8 --dataset /work/bioext_bealign/saved_reference.fasta"
+        f"python {shlex.quote(str(helper))} --reference CoV2-nsp8 --dataset /work/bioext_bealign/saved_reference.fasta"
     )
 
 
@@ -36280,6 +36402,8 @@ def test_graphlan_renders_tree_image_command_outputs_and_validation(tmp_path: Pa
 def test_exonerate_renders_pairwise_alignment_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("exonerate")
     info = _registry().object_info()["exonerate"]
+    helper = _galaxy_helper(tmp_path, "exonerategff_to_gff3.py") / "exonerategff_to_gff3.py"
+    quoted = shlex.quote(str(helper))
 
     assert info["output"] == ["GFF", "GFF3", "TXT"]
     assert info["output_name"] == ["output_gff", "output_gff3", "output_ali"]
@@ -36298,14 +36422,14 @@ def test_exonerate_renders_pairwise_alignment_command_outputs_and_validation(tmp
             "minintron": 100,
             "maxintron": 200,
             "threads": 6,
-            "gff3_converter": "/tools/exonerate/exonerategff_to_gff3.py",
+            "gff3_converter": str(helper),
             "output": "/work/exonerate",
         }
     ) == (
         "exonerate --query transcriptome.fa --target genome.fa --score 150 --percent 70.5 --bestn 3 --verbose 0 "
         "--model est2genome --querytype dna --targettype dna --minintron 100 --maxintron 200 "
         "--cores ${GALAXY_SLOTS:-6} --showalignment no --showvulgar no --showtargetgff yes --showquerygff no "
-        "> /work/exonerate/output.gff && python /tools/exonerate/exonerategff_to_gff3.py "
+        f"> /work/exonerate/output.gff && python {quoted} "
         "/work/exonerate/output.gff > /work/exonerate/output.gff3"
     )
     assert node_class.render_command(
@@ -36326,13 +36450,14 @@ def test_exonerate_renders_pairwise_alignment_command_outputs_and_validation(tmp
             "target": "target.fa",
             "model": "protein2genome",
             "outformat": "querygff",
+            "gff3_converter": str(helper),
             "output": "/work/exonerate",
         }
     ) == (
         "exonerate --query query.fa --target target.fa --score 100 --percent 0.0 --bestn 0 --verbose 0 "
         "--model protein2genome --querytype protein --targettype dna --cores ${GALAXY_SLOTS:-1} "
         "--showalignment no --showvulgar no --showtargetgff no --showquerygff yes > /work/exonerate/output.gff "
-        "&& python exonerategff_to_gff3.py /work/exonerate/output.gff > /work/exonerate/output.gff3"
+        f"&& python {quoted} /work/exonerate/output.gff > /work/exonerate/output.gff3"
     )
     assert node_class.PLAN_OUTPUTS({"outformat": "targetgff"}, tmp_path) == [
         tmp_path / "exonerate" / "output.gff",

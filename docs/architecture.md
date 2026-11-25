@@ -757,8 +757,19 @@ column names, whole numbers, `+ - * : / ^ |` and parentheses for grouping only
 `Add_a_column1` checks its column types and each expression (columns `c1`,
 `c2`, ..., numbers, strings, operators and a short list of pure functions)
 before `column_maker.py` evaluates them, and `collection_column_join` hands
-its labels to awk as data. The node types that still have one of the routes
-are listed for the owner (finding cp4-126).
+its labels to awk as data. The same holds for 27 further node types whose
+helper script, R script or jar is named by an input of the same kind with a
+bare default (`script_path = "anndata2ri.py"`, `jar_path`, `charts_script`,
+`create_yaml_script`, and so on: AlphaGenome, augustus, BiaPy, BAMtoscIDX,
+CEMiTool, column tools, MetaPhlAn database tools, and the others the tests in
+`tests/test_node_helper_locations.py` list). The bare default means "not
+provided"; any other value must be an absolute file outside the workspace and
+the run folders. The eleven bctools and CAT types start a program of their
+tool's environment from the search path (`convert_bc_to_binary_RY.py`,
+`tabpad.py`): the declared name stays that program (`helper_command` in the
+same module), and any other value, a different bare name too, is a helper that
+follows the same rule. The node types that still have one of the routes are
+listed for the owner (finding cp4-126).
 
 A tool option that is shell syntax is no route: the engine passes every value
 to a shell tool as one argument (see "Tool commands and the shell"). A tool

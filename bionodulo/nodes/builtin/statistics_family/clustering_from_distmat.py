@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -64,9 +66,17 @@ class ClusteringFromDistmatNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         assignment = cls._cluster_assignment(inputs)
+        script = helper_script(
+            cls.NODE_ID,
+            "clustering_from_distmat.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "clustering_from_distmat.py") or "clustering_from_distmat.py"),
+            str(script),
             str(inputs.get("distmat", "")),
             "result",
             "--method",
