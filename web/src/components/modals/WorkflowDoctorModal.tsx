@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { Dialog } from '../ui/Dialog';
 import { checkGraph } from '../../features/issues/graphChecks';
 import type { Workflow, ObjectInfo } from '../../types';
+import { isDrawingOnly } from '../../utils/drawingOnly';
 
 interface WorkflowDoctorModalProps {
   workflow: Workflow;
@@ -92,7 +93,7 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
   }
 
   const isVisualOnly = (nodeType: string): boolean => {
-    if (nodeType === 'note' || nodeType === 'reroute' || nodeType === 'group') return true;
+    if (isDrawingOnly(nodeType)) return true;
     return Boolean(objectInfo[nodeType]?.visual_only);
   };
 

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { navStackFor, subgraphNavAtom } from '../../../state/subgraphNav';
 import type { Workflow, WorkflowNode } from '../../../types';
+import { isDrawingOnly } from '../../../utils/drawingOnly';
 import { nodeCategoryDisplayLabel } from '../../../utils/nodeCategories';
 import { resolveLevel } from '../../../utils/subgraphView';
 
@@ -20,7 +21,7 @@ export interface WorkflowSummary {
 // Notes, reroutes and frames are visual-only — exclude them from the headline
 // count so adding a sticky note or a frame doesn't bump the "node" number the user reads.
 function isCountedNode(node: WorkflowNode): boolean {
-  return node.type !== 'note' && node.type !== 'reroute' && node.type !== 'group';
+  return !isDrawingOnly(node);
 }
 
 function summarise(workflow: Workflow, path: string[], t: TFunction, categoryFallback: string): WorkflowSummary {

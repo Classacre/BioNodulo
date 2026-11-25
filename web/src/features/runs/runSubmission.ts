@@ -38,6 +38,7 @@ import type { ObjectInfo, ResolveReport, RunRecord, Workflow } from '../../types
 import { parseCloudPreviewGraph } from '../../utils/cloudPreview';
 import { maybeSuggestCloud } from '../../utils/cloudSuggestion';
 import { specToRunBody } from '../../utils/computeSpec';
+import { isDrawingOnly } from '../../utils/drawingOnly';
 import { redactSecrets } from '../../utils/redaction';
 import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
@@ -114,10 +115,10 @@ const FAILURE: Record<RunKind, { titleKey?: string; logKey?: string; logRunId: s
   runOnCloud: { titleKey: 'console.actions.cloudRunFailed', logRunId: 'cloud', openConsole: true },
 };
 
-/** The nodes a run of `workflow` executes: notes and reroutes are drawing only. */
+/** The nodes a run of `workflow` executes: notes, frames and reroutes only draw. */
 export function workflowExecutionPlan(workflow: Workflow, targetNodes?: string[]): string[] {
   const executable = workflow.nodes
-    .filter(node => node.type !== 'note' && node.type !== 'reroute')
+    .filter(node => !isDrawingOnly(node))
     .map(node => node.id);
   if (!targetNodes || targetNodes.length === 0) return executable;
   const targets = new Set(targetNodes);

@@ -10,6 +10,7 @@ import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../../components/ui/Icon';
 import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
+import { isDrawingOnly } from '../../utils/drawingOnly';
 import { isIOPanelNode } from '../../utils/subgraphView';
 import { nodeResultAtomFamily } from '../runFeedback/runResults';
 import { runNodeStateLabel } from '../runs/runDetail';
@@ -48,7 +49,7 @@ export function executionOrder(nodes: readonly WorkflowNode[], edges: readonly W
 
 /** A node the outline lists: one that runs, not a frame, a note, a reroute dot or a subgraph's boundary panel. */
 function listed(node: WorkflowNode): boolean {
-  return node.type !== 'group' && node.type !== 'note' && node.type !== 'reroute' && !isIOPanelNode(node);
+  return !isDrawingOnly(node) && !isIOPanelNode(node);
 }
 
 export function nodeTitle(node: WorkflowNode, objectInfo: ObjectInfo): string {

@@ -8,6 +8,7 @@
 
 import i18n from '../i18n';
 import type { Workflow, WorkflowNode } from '../types';
+import { isDrawingOnly } from './drawingOnly';
 
 const UNTITLED = new Set(['', 'untitled', 'untitled workflow', 'new workflow']);
 
@@ -36,7 +37,7 @@ function tally(nodes: WorkflowNode[]): { tools: Map<string, number>; categories:
   const tools = new Map<string, number>();
   const categories = new Map<string, number>();
   for (const node of nodes) {
-    if (node.type === 'reroute' || node.type === 'note') continue;
+    if (isDrawingOnly(node)) continue;
     const meta = node.node_info;
     // Node metadata historically used this field as a boolean. Persisted and
     // imported workflows can still carry that shape, so only arrays name tools.
