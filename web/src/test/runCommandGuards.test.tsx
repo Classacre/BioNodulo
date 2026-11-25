@@ -102,6 +102,51 @@ describe('Run selected', () => {
   });
 });
 
+describe('a workflow with nothing in it', () => {
+  const workflowOf = (types: string[]) => ({
+    id: 'wf', version: '1', app: 'bionodulo', name: 'Empty', description: '', edges: [], groups: [], outputs: [],
+    nodes: types.map((type, index) => ({ id: `n${index}`, type, position: [0, 0] as [number, number], params: {} })),
+  });
+
+  it('cannot be run, run on the cloud or batched, and a canvas of notes and frames alone cannot either', async () => {
+    let workflow = workflowOf([]);
+    const commands = installTestCommands({ services: { getActiveWorkflow: () => workflow } });
+    try {
+      for (const id of ['workflow.run', 'workflow.runOnCloud', 'workflow.batchSheet']) {
+        await expect(executeCommand(id)).resolves.toBe(false);
+      }
+      press(RUN_KEY);
+      expect(commands.services.runWorkflow).not.toHaveBeenCalled();
+      workflow = workflowOf(['note', 'group', 'reroute']);
+      await expect(executeCommand('workflow.run')).resolves.toBe(false);
+      workflow = workflowOf(['note', 'string_primitive']);
+      await expect(executeCommand('workflow.run')).resolves.toBe(true);
+      expect(commands.services.runWorkflow).toHaveBeenCalledOnce();
+    } finally {
+      commands.dispose();
+    }
+  });
+
+  it('has nothing to arrange, and a snippet needs a selection', async () => {
+    let workflow = workflowOf([]);
+    const autoLayout = vi.fn();
+    const commands = installTestCommands({ services: { getActiveWorkflow: () => workflow }, canvas: { autoLayout } as never });
+    try {
+      await expect(executeCommand('edit.autoLayout')).resolves.toBe(false);
+      workflow = workflowOf(['note']);
+      await expect(executeCommand('edit.autoLayout')).resolves.toBe(true);
+      expect(autoLayout).toHaveBeenCalledOnce();
+
+      await expect(executeCommand('workflow.saveSnippet')).resolves.toBe(false);
+      act(() => commands.setContext({ hasSelection: true }));
+      await expect(executeCommand('workflow.saveSnippet')).resolves.toBe(true);
+      expect(commands.services.saveSnippet).toHaveBeenCalledOnce();
+    } finally {
+      commands.dispose();
+    }
+  });
+});
+
 describe('oneSubmissionAtATime', () => {
   it('submits once for two calls made before the first finishes', async () => {
     let finish!: () => void;

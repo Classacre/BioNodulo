@@ -40,6 +40,7 @@ export const PANEL_COMMANDS: Command[] = [
     id: 'console.toggle',
     titleKey: 'commandPalette.commands.console.toggle',
     group: COMMAND_GROUPS.Panels,
+    keywords: ['toggle console'],
     defaultBinding: 'Mod+`',
     run: ctx => ctx.services.toggleConsole(),
   },
@@ -47,6 +48,7 @@ export const PANEL_COMMANDS: Command[] = [
     id: 'runs.toggle',
     titleKey: 'commandPalette.commands.runs.toggle',
     group: COMMAND_GROUPS.Panels,
+    keywords: ['toggle runs drawer'],
     // Beside the console's key; Ctrl+1 to 7 belong to the browser's tabs.
     defaultBinding: 'Mod+Shift+`',
     run: ctx => ctx.services.toggleRunsDrawer(),

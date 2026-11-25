@@ -649,7 +649,7 @@ test.describe('arrange, palette and snippets', () => {
     await page.keyboard.press('Control+K');
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     await palette.getByRole('textbox', { name: 'Search commands' }).fill('viewport lock');
-    await palette.getByRole('option', { name: /^Toggle viewport lock/ }).first().click();
+    await palette.getByRole('option', { name: /^Viewport lock/ }).first().click();
     const before = await camera();
 
     const at = await spot(page, 0.5, 0.85);

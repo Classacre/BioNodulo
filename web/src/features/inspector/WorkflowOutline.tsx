@@ -1,8 +1,10 @@
 // The workflow as a table of contents, which the inspector shows with
 // nothing selected (and, for one frame selected, the nodes in that frame):
 // the nodes in the order they run, under the frame they belong to, each with
-// the state of its last run and its title. A filter narrows the list; a press
-// on a row selects that node and brings it into view.
+// the state of its last run and its title. Notes, reroute dots and frames do
+// not run, so they are not rows (and not counted, as in the status pill). A
+// filter narrows the list; a press on a row selects that node and brings it
+// into view.
 import { memo, useMemo, useState, type Ref } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -44,9 +46,9 @@ export function executionOrder(nodes: readonly WorkflowNode[], edges: readonly W
   return order.concat(nodes.filter(node => !placed.has(node.id)));
 }
 
-/** A node the outline lists: not a frame, a reroute dot or a subgraph's boundary panel. */
+/** A node the outline lists: one that runs, not a frame, a note, a reroute dot or a subgraph's boundary panel. */
 function listed(node: WorkflowNode): boolean {
-  return node.type !== 'group' && node.type !== 'reroute' && !isIOPanelNode(node);
+  return node.type !== 'group' && node.type !== 'note' && node.type !== 'reroute' && !isIOPanelNode(node);
 }
 
 export function nodeTitle(node: WorkflowNode, objectInfo: ObjectInfo): string {
@@ -157,6 +159,8 @@ function WorkflowOutline({ nodes, edges, objectInfo, onFocus, frameId, filterRef
     .filter(section => section.nodes.length > 0 || (section.frame !== null && matches(section.heading)));
   const nodeCount = sections.reduce((sum, section) => sum + section.nodes.length, 0);
   const frameCount = sections.filter(section => section.frame).length;
+  // Among groups, the nodes in none have a heading too, so they do not read as the end of the group above.
+  const looseHeading = frameCount > 0;
 
   return (
     <div className="inspector-outline">
@@ -204,6 +208,14 @@ function WorkflowOutline({ nodes, edges, objectInfo, onFocus, frameId, filterRef
                   <span className="inspector-outline-frame-title">{section.heading}</span>
                   <span className="inspector-section-count">{section.nodes.length}</span>
                 </button>
+              </h3>
+            )}
+            {!section.frame && looseHeading && (
+              <h3 className="inspector-outline-frame is-loose">
+                <span className="inspector-outline-loose">
+                  <span className="inspector-outline-frame-title">{t('inspector.outline.ungrouped')}</span>
+                  <span className="inspector-section-count">{section.nodes.length}</span>
+                </span>
               </h3>
             )}
             {section.frame && section.nodes.length === 0 && !words.length && (

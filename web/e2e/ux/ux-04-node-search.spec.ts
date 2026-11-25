@@ -166,7 +166,7 @@ test('Enter on a command word runs the command, and the Nodes panel finds a cate
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.getByRole('textbox', { name: 'Search commands' }).fill('minimap');
   // Minimap2 Align is listed too, after the command.
-  await expect(palette.getByRole('option').first().locator('.bn-ui-command-label')).toHaveText('Toggle minimap');
+  await expect(palette.getByRole('option').first().locator('.bn-ui-command-label')).toHaveText('Minimap');
   await expect(palette.locator('.bn-ui-command-label', { hasText: 'Add Minimap2 Align' })).toHaveCount(1);
   await look(page, 'CP-13', 'palette-minimap');
   await page.keyboard.press('Enter');

@@ -15,6 +15,7 @@ export const TOOL_COMMANDS: Command[] = [
     id: 'ai.open',
     titleKey: 'commandPalette.commands.ai.open',
     group: COMMAND_GROUPS.Tools,
+    keywords: ['toggle AI assistant'],
     defaultBinding: 'Mod+Shift+A',
     run: ctx => ctx.services.toggleAI(),
   },

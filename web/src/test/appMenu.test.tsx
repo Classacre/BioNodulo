@@ -129,11 +129,16 @@ describe('AppMenu', () => {
     const edit = await openSection('Edit');
     expect(within(edit).getByRole('menuitem', { name: 'Bulk edit parameters (selection)...' })).toBeInTheDocument();
     expect(within(edit).getByRole('menuitem', { name: 'Insert snippet...' })).toBeInTheDocument();
-    fireEvent.click(within(edit).getByRole('menuitem', { name: 'Save selection as snippet' }));
+    // A snippet is made of the selection: with nothing selected the row cannot act.
+    expect(within(edit).getByRole('menuitem', { name: 'Save selection as snippet' })).toBeDisabled();
+    fireEvent.keyDown(edit, { key: 'Escape' });
+    act(() => commands.setContext({ hasSelection: true }));
+    const withSelection = await openSection('Edit');
+    fireEvent.click(within(withSelection).getByRole('menuitem', { name: 'Save selection as snippet' }));
     expect(commands.services.saveSnippet).toHaveBeenCalledOnce();
 
     const view = await openSection('View');
-    const minimap = within(view).getByRole('menuitemcheckbox', { name: 'Toggle minimap' });
+    const minimap = within(view).getByRole('menuitemcheckbox', { name: 'Minimap' });
     expect(minimap).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(minimap);
     expect(commands.services.toggleSetting).toHaveBeenCalledExactlyOnceWith('bionodulo.showMinimap');

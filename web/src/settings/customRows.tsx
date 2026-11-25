@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, apiPost } from '../api/client';
 import { setLanguage, supportedLanguages, type SupportedLanguage } from '../i18n';
 import { usePaletteTheme } from '../hooks/usePaletteTheme';
-import { addCustomPalette, completePalette, paletteDisplayName, type PaletteMode, type PaletteToken, type PaletteTokens, type ThemePalette } from '../state/palettes';
+import { addCustomPalette, completePalette, customPaletteId, paletteDisplayName, type PaletteMode, type PaletteToken, type PaletteTokens, type ThemePalette } from '../state/palettes';
 import { logError } from '../state/logging';
 import { toast } from '../state/notifications';
 import {
@@ -158,7 +158,7 @@ function PaletteMakerRow({ row }: CustomRowProps) {
 
   const save = () => {
     const paletteName = name.trim() || t('settings.appearance.makerDefaultName');
-    const id = `custom-${paletteName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || Date.now()}`;
+    const id = customPaletteId(name);
     const baseTokens: PaletteTokens = { ...colors };
     const completed = completePalette({
       id,

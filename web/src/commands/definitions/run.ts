@@ -5,9 +5,14 @@ import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { getSetting } from '../../settings/store';
 import { isDesktopApp } from '../../utils/appUpdate';
-import { canSubmitRun, hostOnly } from '../context';
+import { canSubmitRun, hasSteps, hostOnly, type CommandContext } from '../context';
 import type { Command } from '../registry';
 import { isNodeField, runWorkflowCommittingFields } from './runControl';
+
+/** A run of the whole open workflow: allowed now, and there is something in it to run. */
+function canRunWorkflow(ctx: CommandContext): boolean {
+  return canSubmitRun(ctx) && hasSteps(ctx);
+}
 
 export const RUN_COMMANDS: Command[] = [
   {
@@ -24,7 +29,7 @@ export const RUN_COMMANDS: Command[] = [
     allowInInputs: isNodeField,
     // A held key must not submit a run per auto-repeat (cloud runs are billed).
     allowRepeat: false,
-    enabled: canSubmitRun,
+    enabled: canRunWorkflow,
     run: runWorkflowCommittingFields,
   },
   {
@@ -48,7 +53,7 @@ export const RUN_COMMANDS: Command[] = [
     icon: 'server',
     when: hostOnly,
     allowRepeat: false,
-    enabled: canSubmitRun,
+    enabled: canRunWorkflow,
     run: ctx => ctx.services.runOnCloud(),
   },
 ];
@@ -61,13 +66,14 @@ export const RUN_SUPPORT_COMMANDS: Command[] = [
     descriptionKey: 'commandPalette.commands.workflow.batchSheetDescription',
     group: COMMAND_GROUPS.Workflow,
     allowRepeat: false,
-    enabled: canSubmitRun,
+    enabled: canRunWorkflow,
     run: ctx => ctx.services.openDialog('batchSheet'),
   },
   {
     id: 'cache.toggle',
     titleKey: 'commandPalette.commands.cache.toggle',
     group: COMMAND_GROUPS.Workflow,
+    keywords: ['toggle execution cache'],
     when: hostOnly,
     checked: () => getSetting('bionodulo.cacheEnabled'),
     run: ctx => ctx.services.toggleSetting('bionodulo.cacheEnabled'),

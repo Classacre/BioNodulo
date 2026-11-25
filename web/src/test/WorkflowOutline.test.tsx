@@ -20,6 +20,7 @@ const nodes: WorkflowNode[] = [
   node('qc', { type: 'group', ui: { title: 'Quality control' } }),
   node('check', { ui: { title: 'Check' }, parentId: 'qc' }),
   node('dot', { type: 'reroute' }),
+  node('memo', { type: 'note', ui: { title: 'Read me first' }, parentId: 'qc' }),
   node('empty', { type: 'group', ui: { title: 'Later' } }),
 ];
 const edges = [link('reads', 'trim'), link('trim', 'dot'), link('dot', 'check'), link('check', 'report')];
@@ -44,7 +45,7 @@ describe('execution order', () => {
 });
 
 describe('the outline', () => {
-  it('lists the nodes in the order they run under the group they are in; reroutes are left out and an empty group comes last', () => {
+  it('lists the nodes in the order they run under the group they are in; notes and reroutes are left out and an empty group comes last', () => {
     const sections = outlineSections(nodes, edges);
     expect(sections.map(section => [section.heading, section.nodes.map(entry => entry.id)])).toEqual([
       ['Inputs', ['reads']],
@@ -68,9 +69,11 @@ describe('the outline', () => {
     });
     render(<WorkflowOutline nodes={nodes} edges={edges} objectInfo={objectInfo} onFocus={onFocus} />);
     expect(screen.getByText('4 nodes · 3 groups')).toBeInTheDocument();
+    // The nodes in no group are headed too, so they do not read as part of the group above them.
     expect(screen.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent?.replace(/\d+$/, ''))).toEqual([
-      'Inputs', 'Quality control', 'Later',
+      'Inputs', 'Quality control', 'Not in a group', 'Later',
     ]);
+    expect(screen.queryByText('Read me first')).not.toBeInTheDocument();
     const trim = screen.getByRole('button', { name: 'Trim (Failed)' });
     expect(trim.querySelector('.inspector-status-dot')).toHaveClass('is-error');
     expect(screen.getByRole('button', { name: 'Reads (Finished)' }).querySelector('.inspector-status-dot')).toHaveClass('is-completed');

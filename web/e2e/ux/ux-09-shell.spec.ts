@@ -167,12 +167,12 @@ test.describe('application menu', () => {
     await expect(edit.getByRole('menuitem', { name: 'Undo' }).locator('.bio-context-item-hint')).toHaveText('Ctrl+Z');
 
     const view = await openMenu(page, 'View');
-    const minimapRow = view.getByRole('menuitemcheckbox', { name: 'Toggle minimap' });
+    const minimapRow = view.getByRole('menuitemcheckbox', { name: 'Minimap' });
     await expect(minimapRow).toHaveAttribute('aria-checked', 'true');
     await expect(minimap(page)).toBeVisible();
     await minimapRow.click();
     await expect(minimap(page)).toHaveCount(0);
-    await expect((await openMenu(page, 'View')).getByRole('menuitemcheckbox', { name: 'Toggle minimap' })).toHaveAttribute('aria-checked', 'false');
+    await expect((await openMenu(page, 'View')).getByRole('menuitemcheckbox', { name: 'Minimap' })).toHaveAttribute('aria-checked', 'false');
     await closeMenus(page);
 
     const help = await openMenu(page, 'Help');

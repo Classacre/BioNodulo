@@ -84,7 +84,8 @@ export const APP_MENU: readonly AppMenuSection[] = [
       SEPARATOR,
       { id: 'theme', titleKey: 'appMenu.theme', palettes: true },
       SEPARATOR,
-      'rail.nodes', 'rail.templates', 'rail.workspace', 'rail.environment', 'rail.runtimeArtifacts', 'rail.compute',
+      // In the order of their keys (Ctrl+1 to Ctrl+4), which the rail's order does not follow.
+      'rail.workspace', 'rail.nodes', 'rail.templates', 'rail.environment', 'rail.runtimeArtifacts', 'rail.compute',
       'console.toggle', 'runs.toggle', 'ai.open', 'inspector.toggle', 'issues.toggle', 'issues.next',
       SEPARATOR,
       'commandPalette.open',
