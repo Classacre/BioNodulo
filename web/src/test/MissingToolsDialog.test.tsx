@@ -47,6 +47,11 @@ describe('the missing tools question', () => {
     expect(screen.getByText(/cannot be installed from here/)).toBeInTheDocument();
   });
 
+  it('says an environment that is there is not ready, rather than not installed', () => {
+    show({ tools: [], installable: true, environmentPresent: true });
+    expect(screen.getByRole('alertdialog', { name: "This workflow's environment is not ready to run in" })).toBeInTheDocument();
+  });
+
   it('reads in Spanish', async () => {
     await setLanguage('es');
     show({ tools: ['fastp'] });

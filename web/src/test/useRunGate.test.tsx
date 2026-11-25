@@ -18,6 +18,11 @@ vi.mock('../hooks/workflow/useDependencyInstall', async importOriginal => ({
   ...await importOriginal<typeof import('../hooks/workflow/useDependencyInstall')>(),
   installWorkflowEnvironment: install.environment,
 }));
+const locate = vi.hoisted(() => ({ locateNode: vi.fn(async () => true) }));
+vi.mock('../features/issues/locateNode', async importOriginal => ({
+  ...await importOriginal<typeof import('../features/issues/locateNode')>(),
+  locateNode: locate.locateNode,
+}));
 const dialogs = vi.hoisted(() => ({ promptDialog: vi.fn(async () => '') }));
 vi.mock('../state/dialogs', async importOriginal => ({
   ...await importOriginal<typeof import('../state/dialogs')>(),
@@ -88,6 +93,7 @@ async function answer(choice: 'install' | 'runAnyway' | 'cancel'): Promise<Modal
 beforeEach(async () => {
   await setLanguage('en');
   install.environment.mockClear();
+  locate.locateNode.mockClear();
   setSetting('bionodulo.dependencies.installOnRun', false);
 });
 
@@ -310,5 +316,41 @@ describe('the run gate', () => {
     await press({ workflow: flow() }, h);
     expect(h.submit).not.toHaveBeenCalled();
     expect(getNotificationsSnapshot().map(toast => toast.title)).toEqual(['Could not check workflow dependencies. Try again before running.']);
+  });
+
+  it('brings the first blocker into view when the canvas beside Issues does not show it', async () => {
+    await press({ workflow: flow({ linked: false }) }, host());
+    // Nothing is drawn where the canvas would show it.
+    await vi.waitFor(() => expect(locate.locateNode).toHaveBeenCalledWith({ nodeId: 'trim', path: undefined }));
+  });
+
+  it('leaves the view alone when the first blocker is in sight', async () => {
+    const box = (left: number, top: number, width: number, height: number) => () => new DOMRect(left, top, width, height);
+    const canvas = Object.assign(document.createElement('div'), { className: 'react-flow' });
+    canvas.getBoundingClientRect = box(0, 0, 1000, 800);
+    const node = Object.assign(document.createElement('div'), { className: 'react-flow__node' });
+    node.dataset.id = 'trim';
+    // Right of the Issues panel, which lies over the canvas's left side in a narrow window.
+    node.getBoundingClientRect = box(500, 200, 220, 120);
+    document.body.append(canvas, node);
+    // What earlier presses asked for is done before this one.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    locate.locateNode.mockClear();
+    try {
+      await press({ workflow: flow({ linked: false }) }, host());
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(locate.locateNode).not.toHaveBeenCalled();
+    } finally {
+      canvas.remove();
+      node.remove();
+    }
+  });
+
+  it('asks about an environment that is installed but not ready as such', async () => {
+    const h = host({ resolve: vi.fn(async () => ({ ...MISSING, missing_executables: [], required_packages: [], env_ready: true, has_issues: false })) });
+    const sent = press({ workflow: flow() }, h);
+    const question = await answer('cancel');
+    await sent;
+    expect([question.tools, question.environmentPresent]).toEqual([[], true]);
   });
 });

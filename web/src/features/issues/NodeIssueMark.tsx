@@ -4,14 +4,13 @@
 
 import '../../styles/ux/issues.css';
 import { useMemo } from 'react';
-import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../../components/ui/Icon';
-import { issuesForNodeAtomFamily } from './issuesStore';
+import { useNodeIssues } from './issuesStore';
 
 /** The inputs of a node (by its canvas id) that need a link before the workflow can run. */
 export function useNodeIssueInputs(viewId: string): ReadonlySet<string> {
-  const issues = useAtomValue(issuesForNodeAtomFamily(viewId));
+  const issues = useNodeIssues(viewId);
   return useMemo(() => new Set(issues
     .filter(issue => issue.kind === 'connection' && issue.input && [...issue.path ?? [], issue.nodeId].join('.') === viewId)
     .map(issue => issue.input as string)), [issues, viewId]);
@@ -19,7 +18,7 @@ export function useNodeIssueInputs(viewId: string): ReadonlySet<string> {
 
 export default function NodeIssueMark({ nodeId }: { nodeId: string }) {
   const { t } = useTranslation();
-  const issues = useAtomValue(issuesForNodeAtomFamily(nodeId));
+  const issues = useNodeIssues(nodeId);
   const blockers = issues.filter(issue => issue.severity === 'blocker');
   if (blockers.length === 0) return null;
   const label = blockers.map(issue => t(issue.message.key, issue.message.values)).join('; ');

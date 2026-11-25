@@ -14,6 +14,7 @@ import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxIndexAtom, lightboxOp
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import type { RecentWorkflow } from '../../state/recentWorkflows';
 import type { ObjectInfo, Workflow } from '../../types';
+import { locateNode } from '../issues/locateNode';
 import { closeModal, MODALS, useActiveModal, type ModalArgs, type ModalId, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
 import { useRestoreVersion } from './useRestoreVersion';
@@ -94,7 +95,7 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
           workflow={shell.workflow}
           objectInfo={shell.objectInfo}
           onClose={close}
-          onJumpToNode={id => { shell.focusNode(id); close(); }}
+          onJumpToNode={location => { void locateNode(location); close(); }}
         />
       );
     }
@@ -122,7 +123,15 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
     case 'missingTools': {
       const Modal = MODALS.missingTools.component;
       const args = open.args as ModalArgs['missingTools'];
-      return <Modal tools={args.tools} installable={args.installable} onChoice={args.onChoice} onClose={close} />;
+      return (
+        <Modal
+          tools={args.tools}
+          installable={args.installable}
+          environmentPresent={args.environmentPresent}
+          onChoice={args.onChoice}
+          onClose={close}
+        />
+      );
     }
     case 'share': {
       const Modal = MODALS.share.component;

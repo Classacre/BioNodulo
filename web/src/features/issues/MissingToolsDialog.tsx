@@ -15,11 +15,13 @@ export interface MissingToolsDialogProps {
   tools: readonly string[];
   /** The tools can be installed from here: Install and run is offered. */
   installable: boolean;
+  /** The workflow's environment is installed; it is not ready to run in for another reason. */
+  environmentPresent?: boolean;
   onChoice: (choice: MissingToolsChoice) => void;
   onClose: () => void;
 }
 
-export default function MissingToolsDialog({ tools, installable, onChoice, onClose }: MissingToolsDialogProps) {
+export default function MissingToolsDialog({ tools, installable, environmentPresent = false, onChoice, onClose }: MissingToolsDialogProps) {
   const { t } = useTranslation();
   const describedBy = useId();
   // Answered once: a second press while the dialog closes does nothing.
@@ -35,7 +37,7 @@ export default function MissingToolsDialog({ tools, installable, onChoice, onClo
     <Dialog
       title={tools.length > 0
         ? t('issues.missingTools.title', { count: tools.length })
-        : t('issues.missingTools.titleEnvironment')}
+        : t(environmentPresent ? 'issues.missingTools.titleNotReady' : 'issues.missingTools.titleEnvironment')}
       size="sm"
       role="alertdialog"
       describedBy={describedBy}
