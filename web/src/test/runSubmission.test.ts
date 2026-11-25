@@ -225,6 +225,21 @@ describe('Run selected', () => {
     expect(h.validate).not.toHaveBeenCalled();
   });
 
+  it('has the engine check only what runs: the selection and what it reads from', async () => {
+    // The engine answers for the part it was asked about: a node outside it that is not ready says nothing.
+    const h = host({
+      validate: vi.fn(async (_workflow: Workflow, targetNodes?: readonly string[]) => (targetNodes
+        ? { valid: true, errors: [] }
+        : { valid: false, errors: ["Node 'tax' (mmseqs2_taxonomy_assignment) missing required input 'input_fasta'"] })),
+    });
+
+    await run({ targetNodes: ['qc_00000002'] }, h);
+
+    expect(h.validate).toHaveBeenCalledWith(expect.anything(), ['qc_00000002']);
+    expect(toasts()).toEqual([]);
+    expect(h.submit).toHaveBeenCalledOnce();
+  });
+
   it('logs a failure and opens the console without a toast', async () => {
     const h = host({ submit: vi.fn(async () => { throw new Error('engine offline'); }) });
 

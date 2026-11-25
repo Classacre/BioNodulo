@@ -33,6 +33,10 @@ class ValidationRequest(BaseModel):
     """Request body for POST /workflow/validate."""
 
     workflow: dict[str, Any] = Field(..., description="Workflow JSON object")
+    target_nodes: list[str] = Field(
+        default_factory=list,
+        description="Check only what a run of these nodes executes: them and every node they read from",
+    )
 
 
 class RunCreateRequest(BaseModel):

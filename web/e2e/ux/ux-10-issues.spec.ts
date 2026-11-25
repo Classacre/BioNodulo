@@ -333,6 +333,46 @@ test.describe('Issues', () => {
     await look(page, PKG, '2-issues-panel-five-sections');
   });
 
+  test('Run selected runs the selection while another node is not ready: the engine checks only what runs', async ({ editorHost, page }) => {
+    editorHost.api({ '/manager/resolve': READY });
+    const posted = countRuns(editorHost);
+    const checked: Array<string[] | undefined> = [];
+    // The engine's answer as it gives it: for the whole workflow the unready
+    // Text Preview refuses it, for a selection only what the selection reads from counts.
+    editorHost.api({
+      '/workflow/validate': (request: Request) => {
+        const body = request.postDataJSON() as { target_nodes?: string[] };
+        checked.push(body.target_nodes);
+        return body.target_nodes
+          ? { valid: true, errors: [], warnings: [] }
+          : { valid: false, errors: ["Node 'show' (text_preview) missing required input 'file'"], warnings: [] };
+      },
+    });
+    const graph = {
+      nodes: [
+        ...chain.nodes,
+        { id: 'show', type: 'text_preview', position: [0, 300] as [number, number], params: {} },
+      ],
+      edges: chain.edges,
+    };
+    const ids = await openTemplate(editorHost, page, graph, 'Part ready');
+
+    await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
+    await node(page, ids.dbg).click();
+    await page.getByRole('button', { name: 'Run options' }).click();
+    await page.getByRole('menuitem', { name: /Run selected/ }).click();
+    await expect.poll(() => posted.count).toBe(1);
+    expect(checked.at(-1)).toEqual([ids.dbg]);
+    await expect(page.locator('.island')).not.toContainText('Validation failed');
+    await expect(page.locator('.island')).not.toContainText('before running');
+
+    // The whole workflow is still stopped, at the node that is not ready.
+    await runButton(page).click();
+    await expect(issuesPanel(page)).toBeVisible();
+    await expect(issuesPanel(page).locator('.issue-row')).toHaveCount(1);
+    expect(posted.count).toBe(1);
+  });
+
   test('a Runs count of 12 or of 100 moves nothing in the top bar and leaves the label in the middle', async ({ editorHost, page }) => {
     const queued = (count: number) => ({
       pending: Array.from({ length: count }, (_, index) => ({

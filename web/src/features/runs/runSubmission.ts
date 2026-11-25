@@ -87,8 +87,12 @@ export interface RunRequest {
 export interface RunSubmissionHost {
   editorMode: boolean;
   objectInfo: ObjectInfo;
-  /** Checks the workflow and updates the validation indicator; null when the check could not be made. */
-  validate: (workflow: Workflow) => Promise<WorkflowValidation | null>;
+  /**
+   * Checks the workflow and updates the validation indicator, or with target
+   * nodes checks only what a run of them executes; null when the check could
+   * not be made.
+   */
+  validate: (workflow: Workflow, targetNodes?: readonly string[]) => Promise<WorkflowValidation | null>;
   /** What the workflow needs installed on this computer; null when that could not be found out. */
   resolve: (workflow: Workflow) => Promise<ResolveReport | null>;
   /** Sends one run to this computer's engine, or through the tab's cloud save queue to the cloud runner. */
@@ -213,8 +217,10 @@ export function registerRun(run: RunRecord): void {
  * cannot run. What the editor can find itself (an input nothing fills) the
  * run gate has already stopped, with the node it concerns.
  */
-async function validateOrToast(workflow: Workflow, host: Pick<RunSubmissionHost, 'validate'>): Promise<boolean> {
-  const validation = await host.validate(workflow);
+async function validateOrToast(
+  workflow: Workflow, host: Pick<RunSubmissionHost, 'validate'>, targetNodes?: readonly string[],
+): Promise<boolean> {
+  const validation = await (targetNodes ? host.validate(workflow, targetNodes) : host.validate(workflow));
   if (!validation || validation.valid !== false || !Array.isArray(validation.errors) || validation.errors.length === 0) {
     return true;
   }
@@ -499,9 +505,10 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   try {
     if (!passesIssueGate(request, host.objectInfo)) return started;
     // Run and Run selected stop here at a workflow the engine says cannot
-    // run; the runs of a sample sheet and Run on Cloud are checked where they
-    // are submitted.
-    if ((kind === 'run' || kind === 'selection') && !await validateOrToast(workflow, host)) return started;
+    // run (Run selected at the part that runs: the selection and what it reads
+    // from); the runs of a sample sheet and Run on Cloud are checked where
+    // they are submitted.
+    if ((kind === 'run' || kind === 'selection') && !await validateOrToast(workflow, host, request.targetNodes)) return started;
     if (press.halted) return started;
     const parameters = request.samples ? {} : await promptParameters(workflow);
     if (parameters === null || press.halted) return started;
