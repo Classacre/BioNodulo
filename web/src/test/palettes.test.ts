@@ -5,6 +5,7 @@ import {
   ALL_PALETTE_TOKENS,
   applyPalette,
   completePalette,
+  customPaletteId,
   BUILT_IN_PALETTES,
   getResolvedPaletteMode,
   paletteThemeMode,
@@ -115,5 +116,15 @@ describe('design token documentation', () => {
       const expectedRow = `| ${palette.name} (\`${palette.id}\`) | \`${palette.canvasPattern ?? 'none'}\` |`;
       expect(docs, `missing pattern row for ${palette.id}`).toContain(expectedRow);
     }
+  });
+});
+
+describe('the id of a theme made in Settings', () => {
+  it('comes from the typed name, else from a fixed word, never from the default name of the language', () => {
+    expect(customPaletteId('  Night Lab ')).toBe('custom-night-lab');
+    expect(customPaletteId('')).toBe('custom-custom-theme');
+    expect(customPaletteId('   ')).toBe('custom-custom-theme');
+    // A name with no latin letter or digit still gets an id of its own.
+    expect(customPaletteId('Тема', 1234)).toBe('custom-1234');
   });
 });

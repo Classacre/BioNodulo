@@ -54,7 +54,8 @@ function expansionOf(wn: WorkflowNode): ParamsExpanded | undefined {
   return value === 'more' || value === 'all' ? value : undefined;
 }
 
-function keptParams(wn: WorkflowNode): string[] {
+/** The parameters the user keeps on the node whatever their value (ui.shownParams). */
+export function keptParams(wn: WorkflowNode): string[] {
   const kept = wn.ui?.shownParams;
   return Array.isArray(kept) ? kept.filter((key): key is string => typeof key === 'string') : [];
 }

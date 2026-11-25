@@ -10,13 +10,14 @@ import { installAppCommands } from '../../commands/definitions';
 import { resetAllKeybindings } from '../../state/keybindings';
 import type { Workflow } from '../../types';
 
-const EMPTY_WORKFLOW: Workflow = {
+// One step, so the commands that need something to run or arrange can act.
+const TEST_WORKFLOW: Workflow = {
   id: 'wf-test',
   version: '1',
   app: 'bionodulo',
   name: 'Untitled',
   description: '',
-  nodes: [],
+  nodes: [{ id: 'step', type: 'string_primitive', position: [0, 0], params: {} }],
   edges: [],
   groups: [],
   outputs: [],
@@ -31,7 +32,7 @@ export function stubCommandServices(overrides: Partial<CommandServices> = {}): M
     closeActiveWorkflow: vi.fn(),
     duplicateActiveWorkflow: vi.fn(),
     renameActiveWorkflow: vi.fn(),
-    getActiveWorkflow: vi.fn(() => EMPTY_WORKFLOW),
+    getActiveWorkflow: vi.fn(() => TEST_WORKFLOW),
     saveSnippet: vi.fn(),
     listSnippets: vi.fn(() => []),
     insertSnippet: vi.fn(),

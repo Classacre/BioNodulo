@@ -84,7 +84,8 @@ export const APP_MENU: readonly AppMenuSection[] = [
       SEPARATOR,
       { id: 'theme', titleKey: 'appMenu.theme', palettes: true },
       SEPARATOR,
-      'rail.nodes', 'rail.templates', 'rail.workspace', 'rail.environment', 'rail.runtimeArtifacts', 'rail.compute',
+      // In the order of their keys (Ctrl+1 to Ctrl+4), which the rail's order does not follow.
+      'rail.workspace', 'rail.nodes', 'rail.templates', 'rail.environment', 'rail.runtimeArtifacts', 'rail.compute',
       'console.toggle', 'runs.toggle', 'ai.open', 'inspector.toggle', 'issues.toggle', 'issues.next',
       SEPARATOR,
       'commandPalette.open',
@@ -104,11 +105,11 @@ export const APP_MENU: readonly AppMenuSection[] = [
 
 /**
  * Ids the menu already lists for commands that a later part of the editor
- * registers (saving a copy, reopening a closed tab, the inspector). Until then
- * the rows are skipped like any unregistered id. Whoever registers one of them
- * removes it from this list.
+ * registers (saving a copy, reopening a closed tab). Until then the rows are
+ * skipped like any unregistered id. Whoever registers one of them removes it
+ * from this list.
  */
-export const LATER_IDS: readonly string[] = ['workflow.saveCopy', 'tabs.reopenClosed', 'inspector.toggle'];
+export const LATER_IDS: readonly string[] = ['workflow.saveCopy', 'tabs.reopenClosed'];
 
 let menuButton: HTMLElement | null = null;
 

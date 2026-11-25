@@ -58,7 +58,7 @@ test('lists no host-only entry in the application menu in editor mode', async ({
 
   const run = await open('Run');
   await expect(run).toHaveText(['Run workflow', 'Stop run', 'Batch from sample sheet...', 'Run workflow doctor', 'Clear console logs']);
-  for (const hostOnly of ['Run selected nodes', 'Run on cloud', 'Toggle execution cache', 'Clear execution cache', 'Clear pending queue']) {
+  for (const hostOnly of ['Run selected nodes', 'Run on cloud', 'Execution cache', 'Clear execution cache', 'Clear pending queue']) {
     await expect(run.filter({ hasText: hostOnly })).toHaveCount(0);
   }
   const view = await open('View');
@@ -92,7 +92,7 @@ test('offers no host-only command in the palette, and their shortcuts do nothing
     'Run selected nodes',
     'Open environment',
     'Open runtime artifacts',
-    'Toggle execution cache',
+    'Execution cache',
     'Clear execution cache',
     'Clear pending queue',
   ]) {

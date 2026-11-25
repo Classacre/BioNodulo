@@ -6,11 +6,11 @@ import Icon from '../../ui/Icon';
 import { derivePreviews } from '../console/ConsolePreviewGrid';
 import MiddlePath from './MiddlePath';
 import {
-  copyText, runDetailNodes, runNodeStateLabel, useRunDetail, type RunDetailNode, type RunNodeState,
+  copyText, runDetailNodes, runNodeStateLabel, runSkipReasonLabel, useRunDetail, type RunDetailNode, type RunNodeState,
 } from '../../../features/runs/runDetail';
 import { canvasRunScopeAtom } from '../../../state/runs';
 import { htmlPreviewStateAtom, openLightboxAtom } from '../../../state/lightboxAtoms';
-import type { NodeSkipReason, ObjectInfo, RunRecord } from '../../../types';
+import type { ObjectInfo, RunRecord } from '../../../types';
 import { nodeTitle, type NodeNaming } from '../../../utils/runDisplay';
 import { formatDuration } from '../../../utils/runTime';
 import '../../../styles/ux/runs.css';
@@ -27,15 +27,6 @@ const STATE_ICONS: Record<RunNodeState, string> = {
 };
 
 
-const SKIP_KEYS: Record<NodeSkipReason, string> = {
-  'upstream-failed': 'runDetail.skip.upstreamFailed',
-  cancelled: 'runDetail.skip.cancelled',
-  interrupted: 'runDetail.skip.interrupted',
-  'inactive-branch': 'runDetail.skip.inactiveBranch',
-  muted: 'runDetail.skip.muted',
-  bypassed: 'runDetail.skip.bypassed',
-};
-
 function stateIcon(node: RunDetailNode): string {
   if (node.skipReason === 'bypassed') return 'bypass';
   if (node.skipReason === 'muted') return 'mute';
@@ -45,7 +36,7 @@ function stateIcon(node: RunDetailNode): string {
 /** The node's state as a word, and the tag shown beside its name (cached, bypassed, stopping...). */
 function stateWords(node: RunDetailNode, t: TFunction): { label: string; tag: string | null } {
   const label = runNodeStateLabel(t, node.state);
-  if (node.state === 'skipped' && node.skipReason) return { label, tag: t(SKIP_KEYS[node.skipReason]) };
+  if (node.state === 'skipped' && node.skipReason) return { label, tag: runSkipReasonLabel(t, node.skipReason) };
   if (node.state === 'cached' || node.state === 'stopping' || node.state === 'notRun') return { label, tag: label };
   return { label, tag: null };
 }

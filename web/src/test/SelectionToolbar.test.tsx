@@ -55,11 +55,11 @@ describe('the selection toolbar', () => {
     expect(toolbars()).toHaveLength(1);
   });
 
-  it('offers one node Run, Rename, Duplicate, Collapse, Bypass, Colour, Delete and More, each with an icon and a tooltip with its shortcut', async () => {
+  it('offers one node Run, Rename, Duplicate, Collapse, Bypass, Colour, Delete, the Inspector and More, each with an icon and a tooltip with its shortcut', async () => {
     await mount();
     await select(['a']);
 
-    expect(buttonNames()).toEqual(['Run node', 'Rename', 'Duplicate', 'Collapse', 'Bypass', 'Delete', 'More']);
+    expect(buttonNames()).toEqual(['Run node', 'Rename', 'Duplicate', 'Collapse', 'Bypass', 'Delete', 'Inspector', 'More']);
     expect(screen.getByLabelText('Change colour')).toHaveAttribute('type', 'color');
     const bar = screen.getByRole('toolbar', { name: 'Selection' });
     for (const button of within(bar).getAllByRole('button')) expect(button.querySelector('svg')).not.toBeNull();
@@ -68,6 +68,8 @@ describe('the selection toolbar', () => {
     expect(within(bar).getByRole('button', { name: 'Bypass' })).toHaveAttribute('title', 'Bypass (Ctrl+B)');
     expect(within(bar).getByRole('button', { name: 'Collapse' })).toHaveAttribute('title', 'Collapse (Alt+C)');
     expect(within(bar).getByRole('button', { name: 'Delete' })).toHaveAttribute('title', 'Delete (Delete)');
+    expect(within(bar).getByRole('button', { name: 'Inspector' })).toHaveAttribute('title', 'Inspector (F4)');
+    expect(within(bar).getByRole('button', { name: 'Inspector' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('offers several nodes Run selected, Duplicate, Group, an Align menu, Bypass, Delete and More', async () => {

@@ -175,8 +175,9 @@ function QuickAddPopover({ request, objectInfo, hostRef, onAdd }: QuickAddProps 
     const list = listRef.current;
     const { area, covers } = canvasArea(hostRef.current);
     const wanted = popover.offsetHeight + (list ? list.scrollHeight - list.clientHeight : 0);
-    const height = Math.min(wanted, MAX_HEIGHT, Math.max(0, area.bottom - area.top - EDGE_ROOM));
-    const at = quickAddPosition({ x: anchor.x, y: anchor.y }, { width: WIDTH, height }, area, covers);
+    const tallest = Math.min(MAX_HEIGHT, Math.max(0, area.bottom - area.top - EDGE_ROOM));
+    const height = Math.min(wanted, tallest);
+    const at = quickAddPosition({ x: anchor.x, y: anchor.y }, { width: WIDTH, height }, area, covers, tallest);
     if (!place || place.x !== at.x || place.y !== at.y || place.maxHeight !== at.height) {
       setPlace({ x: at.x, y: at.y, maxHeight: at.height });
     }

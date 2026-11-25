@@ -172,6 +172,23 @@ describe('LeftRail', () => {
     ]);
   });
 
+  it('names a panel of More under its icon while it is open or kept in the rail, as the panels above it', () => {
+    act(() => commands.setContext({ editorMode: true, signedIn: true }));
+    const { container, unmount } = render(<LeftRail />);
+    const names = () => [...container.querySelectorAll('.rail-btn.has-label .rail-btn-label')].map(label => label.textContent);
+    expect(names()).toEqual(['Nodes', 'Templates', 'Files', 'Cloud compute']);
+    unmount();
+
+    act(() => {
+      commands.setContext({ editorMode: false, signedIn: false });
+      store.set(railPinnedAtom, ['runtimeArtifacts']);
+      store.set(openPanelsAtom, ['environments']);
+    });
+    const local = render(<LeftRail />);
+    expect([...local.container.querySelectorAll('.rail-btn.has-label .rail-btn-label')].map(label => label.textContent))
+      .toEqual(['Nodes', 'Templates', 'Files', 'Environment', 'Runtime artifacts']);
+  });
+
   it('calls each panel by one name on its rail button and in its command title', async () => {
     for (const language of ['en', 'es'] as const) {
       await setLanguage(language);

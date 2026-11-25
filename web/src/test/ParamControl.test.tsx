@@ -119,12 +119,12 @@ describe('a number field', () => {
     expect(field).toHaveValue('12');
   });
 
-  it('keeps the properties dialog open while its text is not a number', () => {
-    const { field } = control(length, { variant: 'dialog' });
+  it('reports a text that is not a number as an error of the field in the inspector too', () => {
+    const { field } = control(length, { variant: 'inspector' });
     type(field, 'abc');
     fireEvent.blur(field);
-    // The dialog looks for a field reporting an error before it closes.
     expect(field.validity.customError).toBe(true);
+    expect(field).toHaveAttribute('aria-invalid', 'true');
   });
 
   it('is a text field that offers a number keyboard', () => {

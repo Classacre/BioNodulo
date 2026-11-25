@@ -404,6 +404,16 @@ export function upsertCustomPalette(palette: ThemePalette): void {
   notify();
 }
 
+/**
+ * The id a theme made in Settings is saved under: from the name typed for it,
+ * else from a fixed word, never from the shown default name, which changes
+ * with the language (one unnamed theme is the same entry in every language).
+ */
+export function customPaletteId(typedName: string, now = Date.now()): string {
+  const words = typedName.trim() || 'custom theme';
+  return `custom-${words.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || now}`;
+}
+
 export function removeCustomPalette(id: string): void {
   customPalettes = customPalettes.filter(p => p.id !== id);
   persistCustomPalettes();

@@ -292,6 +292,11 @@ export const SETTINGS = [
     aliases: ['parameters', 'fields', 'widgets', 'advanced', 'more', 'optional', 'node'],
   }),
   defineSetting({
+    key: 'bionodulo.inspector.openOnSelection', section: 'canvas', type: 'boolean', default: false,
+    labelKey: 'settings.canvas.inspectorOnSelection', descriptionKey: 'settings.canvas.inspectorOnSelectionDescription',
+    aliases: ['inspector', 'properties', 'parameters', 'panel', 'select', 'selection', 'open'],
+  }),
+  defineSetting({
     key: 'bionodulo.canvas.panOnScroll', section: 'canvas', type: 'boolean', default: true,
     labelKey: 'settings.canvas.panOnScroll', descriptionKey: 'settings.canvas.panOnScrollDescription',
     aliases: ['scroll', 'pan', 'zoom', 'wheel', 'mouse'],

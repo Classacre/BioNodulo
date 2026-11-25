@@ -38,7 +38,8 @@ function readTick(): number {
   return tickNow;
 }
 
-function Elapsed({ since }: { since: string }) {
+/** The time since `since`, ticking every second. */
+export function Elapsed({ since }: { since: string }) {
   const now = useSyncExternalStore(subscribeTick, readTick, readTick);
   const started = Date.parse(since);
   return <span className="node-run-badge-time" aria-hidden="true">{formatElapsed(Number.isFinite(started) ? Math.max(0, now - started) : 0)}</span>;

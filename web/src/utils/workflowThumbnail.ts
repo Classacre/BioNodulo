@@ -35,16 +35,22 @@ function isFrame(node: WorkflowNode): boolean { return node.type === 'group'; }
 const FRAME_DEFAULT_W = 320;
 const FRAME_DEFAULT_H = 200;
 
-/** The width a node is drawn at on the canvas (a reroute is drawn larger here, to be seen). */
+/**
+ * The width a node is drawn at on the canvas: the width stored on it (given
+ * when it was added, or by resizing), else the default (a reroute is drawn
+ * larger here, to be seen).
+ */
 function drawnWidth(node: WorkflowNode): number {
   if (isReroute(node)) return 40;
   if (isFrame(node)) return node.ui?.width ?? FRAME_DEFAULT_W;
+  if (typeof node.ui?.width === 'number' && node.ui.width > 0) return node.ui.width;
   return isNote(node) ? NODE_NOTE_WIDTH : NODE_WIDTH;
 }
 
-function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown): number {
+/** `textWidth`: what a text box wraps its text in on this node, which grows with the node. */
+function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown, textWidth: number): number {
   if (spec.multiline || spec.type === 'JSON') {
-    const lines = wrappedLineCount(formatJsonWidgetValue(value ?? spec.default), NODE_TEXT_BOX_TEXT_W);
+    const lines = wrappedLineCount(formatJsonWidgetValue(value ?? spec.default), textWidth);
     return NODE_TEXT_FIELD_H + (Math.min(lines, NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
   }
   return isInlineFileValueSpec(meta, key, spec) ? NODE_FILE_FIELD_H : NODE_FIELD_ROW_H;
@@ -71,9 +77,10 @@ export function estimateNodeHeight(node: WorkflowNode, meta: NodeMetadata | null
     const expanded = node.ui?.paramsExpanded;
     const toggles = (layers.more.length > 0 ? 1 : 0)
       + (layers.advanced.length > 0 && (layers.more.length === 0 || expanded) ? 1 : 0);
+    const textWidth = NODE_TEXT_BOX_TEXT_W + Math.max(0, drawnWidth(node) - NODE_WIDTH);
     // A linked parameter is a label and a "linked" pill, whatever its field would be.
     const fields = drawnParams(layers, expanded).reduce((sum, { key, spec }) =>
-      sum + (linked.includes(key) ? NODE_LINKED_ROW_H : fieldHeight(meta, key, spec, params[key])), 0)
+      sum + (linked.includes(key) ? NODE_LINKED_ROW_H : fieldHeight(meta, key, spec, params[key], textWidth)), 0)
       + toggles * NODE_FIELD_ROW_H;
     const fieldKeys = new Set(getInteractiveWidgetEntries(meta, params).map(entry => entry.key));
     const visible = getVisibleInputSpecs(meta, params);

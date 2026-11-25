@@ -5,6 +5,7 @@ import { useReactFlow, type OnSelectionChangeParams } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
 import type { AwarenessState } from '../../../collab/types';
 import { editableTarget } from '../../../commands/keybindingService';
+import { publishSelection } from '../../../features/inspector/inspectorState';
 import { selectedNodeIdAtom } from '../../../state/uiAtoms';
 
 /**
@@ -39,6 +40,7 @@ export function useCanvasSelection(onCollabSelection?: (selection: AwarenessStat
     selectedLinkIdsRef.current = new Set(params.edges.map(edge => edge.id));
     setSelectedIds(idList);
     setSelectedNodeId(ids.size === 1 ? idList[0] : null);
+    publishSelection(idList);
     onCollabSelectionRef.current?.({ nodeIds: idList, box: null });
   }, [setSelectedNodeId]);
   return { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange };

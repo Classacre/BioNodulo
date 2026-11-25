@@ -6,7 +6,6 @@ import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import NodeWidgets from '../components/canvas/NodeWidgets';
 import { canvasLowDetailAtom } from '../components/canvas/ZoomLod';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
-import NodePropertiesDialog from '../components/canvas/NodePropertiesDialog';
 import { BioNodeActionsContext, type BioNodeActions } from '../components/canvas/bioNodeActions';
 import type { NodeMetadata } from '../types';
 import { defaultsFor } from '../utils';
@@ -35,99 +34,40 @@ describe('generated option defaults', () => {
     expect(defaultsFor(meta)).toEqual({ pinned: 0, nullable_flag: null });
   });
 
-  for (const surface of ['canvas', 'properties']) {
-    it(`preserves unset, explicit zero, false and structured values in ${surface}`, () => {
-      const changed = vi.fn();
-      if (surface === 'canvas') {
-        const actions = { setParam: changed } as unknown as BioNodeActions;
-        render(<ReactFlowProvider><BioNodeActionsContext.Provider value={actions}>
-          <NodeWidgets nodeId="n" meta={meta} params={defaultsFor(meta)} linked={[]}
-            layers={partitionParams(meta, defaultsFor(meta), [], 'all')} expanded={undefined} />
-        </BioNodeActionsContext.Provider></ReactFlowProvider>);
-      } else {
-        render(<NodePropertiesDialog node={{ id: 'n', type: 'generated', params: defaultsFor(meta) }}
-          objectInfo={{ generated: meta }} onRename={vi.fn()} onClose={vi.fn()} onParamChange={changed} />);
-      }
-      const latest = () => changed.mock.calls[changed.mock.calls.length - 1]?.slice(0, 3);
-      const count = screen.getByLabelText('Count');
-      expect(count).toHaveValue('');
-      fireEvent.blur(count);
-      expect(changed).not.toHaveBeenCalled();
-      fireEvent.change(count, { target: { value: '0' } });
-      fireEvent.blur(count);
-      expect(latest()).toEqual(['n', 'count', 0]);
-      fireEvent.change(count, { target: { value: '' } });
-      fireEvent.blur(count);
-      expect(latest()).toEqual(['n', 'count', undefined]);
-      expect(screen.getByLabelText('Choice')).toHaveValue('');
-      expect(screen.getByLabelText('Nullable flag')).toHaveValue('');
-      fireEvent.change(screen.getByLabelText('Enabled'), { target: { value: 'false' } });
-      expect(latest()).toEqual(['n', 'enabled', false]);
-      const record = screen.getByLabelText('Record');
-      fireEvent.change(record, { target: { value: '{"forward":true}' } });
-      fireEvent.blur(record);
-      expect(latest()).toEqual(['n', 'record', { forward: true }]);
-      fireEvent.change(record, { target: { value: '' } });
-      fireEvent.blur(record);
-      expect(latest()).toEqual(['n', 'record', undefined]);
-      expect(record).toBeValid();
-      const callsBeforeFocus = changed.mock.calls.length;
-      fireEvent.blur(screen.getByLabelText('Text'));
-      expect(changed).toHaveBeenCalledTimes(callsBeforeFocus);
-    });
-  }
-
-  it('resynchronizes property fields after an external reset before blur', () => {
+  // The inspector edits with the same controls; InspectorParams.test.tsx holds the same case there.
+  it('preserves unset, explicit zero, false and structured values on the canvas', () => {
     const changed = vi.fn();
-    const props = { objectInfo: { generated: meta }, onRename: vi.fn(), onClose: vi.fn(), onParamChange: changed };
-    const { rerender } = render(<NodePropertiesDialog {...props}
-      node={{ id: 'n', type: 'generated', params: { count: 9, record: { forward: true }, text: 'old' } }} />);
-    rerender(<NodePropertiesDialog {...props} node={{ id: 'n', type: 'generated', params: {} }} />);
-    expect(screen.getByLabelText('Count')).toHaveValue('');
-    expect(screen.getByLabelText('Record')).toHaveValue('');
-    expect(screen.getByLabelText('Text')).toHaveValue('');
-    fireEvent.blur(screen.getByLabelText('Count'));
+    const actions = { setParam: changed } as unknown as BioNodeActions;
+    render(<ReactFlowProvider><BioNodeActionsContext.Provider value={actions}>
+      <NodeWidgets nodeId="n" meta={meta} params={defaultsFor(meta)} linked={[]}
+        layers={partitionParams(meta, defaultsFor(meta), [], 'all')} expanded={undefined} />
+    </BioNodeActionsContext.Provider></ReactFlowProvider>);
+    const latest = () => changed.mock.calls[changed.mock.calls.length - 1]?.slice(0, 3);
+    const count = screen.getByLabelText('Count');
+    expect(count).toHaveValue('');
+    fireEvent.blur(count);
     expect(changed).not.toHaveBeenCalled();
-  });
-});
-
-describe('node properties dialog', () => {
-  const tool: NodeMetadata = {
-    id: 'tool', display_name: 'Tool', category: 'Utility',
-    input_types: { optional: {
-      content: { type: 'STRING', default: '', multiline: true },
-      ratio: { type: 'FLOAT', default: 0.5, display: 'slider', min: 0, max: 1, step: 0.1 },
-    } },
-  };
-  function dialog(onRename = vi.fn(), onParamChange = vi.fn()) {
-    render(<NodePropertiesDialog node={{ id: 'n', type: 'tool', params: {} }} objectInfo={{ tool }}
-      onRename={onRename} onClose={vi.fn()} onParamChange={onParamChange} />);
-    return { onRename, onParamChange };
-  }
-
-  it('renames the node only when the name was changed', () => {
-    const { onRename } = dialog();
-    const name = screen.getByLabelText('canvas.props.name');
-    fireEvent.focus(name);
-    fireEvent.blur(name);
-    expect(onRename).not.toHaveBeenCalled();
-    fireEvent.change(name, { target: { value: 'Tool' } });
-    fireEvent.blur(name);
-    expect(onRename).not.toHaveBeenCalled();
-    fireEvent.change(name, { target: { value: 'Reads QC' } });
-    fireEvent.blur(name);
-    fireEvent.blur(name);
-    expect(onRename).toHaveBeenCalledExactlyOnceWith('n', 'Reads QC');
-  });
-
-  it('edits parameters with the controls of the node: a multiline box and a slider', () => {
-    const { onParamChange } = dialog();
-    const content = screen.getByLabelText('Content');
-    expect(content.tagName).toBe('TEXTAREA');
-    expect(screen.getByLabelText('Ratio')).toHaveAttribute('type', 'range');
-    fireEvent.change(content, { target: { value: 'first\nsecond' } });
-    fireEvent.blur(content);
-    expect(onParamChange).toHaveBeenCalledExactlyOnceWith('n', 'content', 'first\nsecond');
+    fireEvent.change(count, { target: { value: '0' } });
+    fireEvent.blur(count);
+    expect(latest()).toEqual(['n', 'count', 0]);
+    fireEvent.change(count, { target: { value: '' } });
+    fireEvent.blur(count);
+    expect(latest()).toEqual(['n', 'count', undefined]);
+    expect(screen.getByLabelText('Choice')).toHaveValue('');
+    expect(screen.getByLabelText('Nullable flag')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Enabled'), { target: { value: 'false' } });
+    expect(latest()).toEqual(['n', 'enabled', false]);
+    const record = screen.getByLabelText('Record');
+    fireEvent.change(record, { target: { value: '{"forward":true}' } });
+    fireEvent.blur(record);
+    expect(latest()).toEqual(['n', 'record', { forward: true }]);
+    fireEvent.change(record, { target: { value: '' } });
+    fireEvent.blur(record);
+    expect(latest()).toEqual(['n', 'record', undefined]);
+    expect(record).toBeValid();
+    const callsBeforeFocus = changed.mock.calls.length;
+    fireEvent.blur(screen.getByLabelText('Text'));
+    expect(changed).toHaveBeenCalledTimes(callsBeforeFocus);
   });
 });
 

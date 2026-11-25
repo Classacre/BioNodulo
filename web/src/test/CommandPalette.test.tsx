@@ -143,6 +143,27 @@ describe('CommandPalette', () => {
     expect(commands.services.addNode).toHaveBeenCalledExactlyOnceWith(nodes.string_primitive);
   });
 
+  it('never highlights a greyed-out row: Enter acts on the first row that can act, or on nothing', () => {
+    open({ hasSelection: false });
+    const active = () => screen.getAllByRole('option').filter(row => row.getAttribute('data-active') === 'true');
+
+    search('run selected nodes');
+    expect(option('Run selected nodes')).toBeDisabled();
+    expect(active()).toEqual([]);
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    expect(isCommandPaletteOpen()).toBe(true);
+
+    // The first four rows need a selection; the highlight starts on the fifth.
+    search('selected');
+    const rows = screen.getAllByRole('option');
+    expect(rows.slice(0, 4).map(row => (row as HTMLButtonElement).disabled)).toEqual([true, true, true, true]);
+    expect(active()).toEqual([option('Fit selection')]);
+    fireEvent.mouseEnter(option('Run selected nodes'));
+    expect(active()).toEqual([option('Fit selection')]);
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowUp' });
+    expect(active()).toEqual([option('Inspector')]);
+  });
+
   it('keeps the commands first when a command title matches as well as any node', () => {
     const nodes: ObjectInfo = {
       settings_node: { id: 'settings_node', display_name: 'Pipeline Settings', category: 'utils', description: '' },
@@ -168,9 +189,9 @@ describe('CommandPalette', () => {
     ].map(([id, display_name]) => [id, { id, display_name, category: 'utils', description: '' } as NodeMetadata]));
 
     it.each([
-      ['minimap', 'Toggle minimap'],
-      ['grid', 'Toggle snap-to-grid'],
-      ['ai', 'Toggle AI assistant'],
+      ['minimap', 'Minimap'],
+      ['grid', 'Snap to grid'],
+      ['ai', 'AI assistant'],
       ['tab', 'New workflow tab'],
       ['select', 'Run selected nodes'],
       ['workflow', 'Run workflow'],
@@ -352,8 +373,8 @@ describe('CommandPalette', () => {
     open();
 
     search('runs drawer');
-    expect(optionNames()).toEqual(['Toggle runs drawer']);
-    fireEvent.click(option('Toggle runs drawer'));
+    expect(optionNames()).toEqual(['Runs']);
+    fireEvent.click(option('Runs'));
 
     expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
     expect(commands.services.toggleConsole).not.toHaveBeenCalled();
@@ -362,10 +383,10 @@ describe('CommandPalette', () => {
   it('matches a command by its keywords and marks a checked one', () => {
     const check = iconMarkup('check');
     open();
-    const icon = () => option('Toggle focus mode').querySelector('[aria-hidden="true"]')?.innerHTML;
+    const icon = () => option('Focus mode').querySelector('[aria-hidden="true"]')?.innerHTML;
 
     search('exit focus mode');
-    expect(optionNames()).toEqual(['Toggle focus mode']);
+    expect(optionNames()).toEqual(['Focus mode']);
     expect(icon()).not.toBe(check);
 
     act(() => commands.setContext({ focusMode: true }));
@@ -386,7 +407,7 @@ describe('CommandPalette', () => {
       'Run selected nodes',
       'Open environment',
       'Open runtime artifacts',
-      'Toggle execution cache',
+      'Execution cache',
       'Clear execution cache',
       'Clear pending queue',
     ];

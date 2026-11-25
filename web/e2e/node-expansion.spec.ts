@@ -1,5 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import en from '../src/i18n/locales/en';
+import { findNodeCategory } from '../src/utils/nodeCategories';
 import { paramLabel } from '../src/utils/paramLabels';
 import { catalog as info, expect, test } from './fixtures';
 import { libraryResult } from './libraryResult';
@@ -18,6 +20,13 @@ const additions = [...new Set([...generated, ...Object.keys(index).filter(id =>
   newFamilies.some(family => index[id].startsWith(`bionodulo.nodes.builtin.${family}.`)),
 )])].sort();
 const families = [...new Set(additions.map(id => index[id].split('.')[3]))];
+
+/** The category as the inspector names it: the label of a known category, else the raw one. */
+function categoryLabel(category: string): string {
+  const key = findNodeCategory(category)?.labelKey;
+  const label = key?.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], en);
+  return typeof label === 'string' ? label : category;
+}
 
 // Allow a cold Vite start before the census begins on Windows test hosts.
 test.describe.configure({ timeout: 120_000 });
@@ -43,24 +52,34 @@ for (const family of families) {
         const node = page.locator(`.bio-node[data-node-id^="${id}_"]`);
         await expect(node.locator('.bio-node-title')).toHaveText(info[id].display_name);
         await expect(node).not.toContainText('[object Object]');
+        // Node info opens the inspector on its Info tab; the Parameters tab lists every parameter.
         await node.locator('.bio-node-header').click({ button: 'right' });
         await page.getByRole('menuitem', { name: 'Node info', exact: true }).click();
-        const dialog = page.locator('.bio-props-dialog');
+        const inspector = page.locator('aside.inspector');
+        await expect(inspector.getByRole('tab', { name: 'Info' })).toHaveAttribute('aria-selected', 'true');
         expect(info[id].description.trim(), `${id} needs a useful description`).not.toBe('');
-        await expect(dialog.locator('.bio-props-meta')).toContainText(id);
-        await expect(dialog.locator('.bio-props-meta')).toContainText(info[id].category);
-        await expect(dialog.locator('.bio-props-desc').first()).toHaveText(info[id].description);
-        await expect(dialog).not.toContainText('[object Object]');
-        // A parameter is listed by its label, a port by its name.
-        for (const [key, spec] of Object.entries(info[id].input?.required || {})) {
-          const options = Array.isArray(spec) ? spec[1] as { label?: string } | undefined : undefined;
-          const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          await expect(dialog).toContainText(new RegExp(`${escape(key)}|${escape(paramLabel(key, options))}`));
-        }
+        await expect(inspector.locator('.inspector-facts')).toContainText(id);
+        await expect(inspector.locator('.inspector-facts')).toContainText(categoryLabel(info[id].category));
+        await expect(inspector.locator('.inspector-description')).toHaveText(info[id].description);
+        await expect(inspector).not.toContainText('[object Object]');
         if (id === ids[0] || id === 'emboss_water' || id === 'seqkit_pair') {
           await page.screenshot({ path: `test-results/expanded-node-${id}.png`, animations: 'disabled' });
         }
-        await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+        // A required parameter is a row of the Parameters tab with its label; a required port is in the Info tab's inputs.
+        const fields = Object.entries(info[id].input?.required || {});
+        for (const [key, spec] of fields) {
+          const options = Array.isArray(spec) ? spec[1] as { label?: string } | undefined : undefined;
+          await inspector.getByRole('tab', { name: 'Parameters' }).click();
+          const row = inspector.locator(`.inspector-param[data-param="${key}"]`);
+          if (await row.count()) {
+            await expect(row).toContainText(paramLabel(key, options));
+          } else {
+            await inspector.getByRole('tab', { name: 'Info' }).click();
+            await expect(inspector.locator('.inspector-table').first()).toContainText(paramLabel(key, options));
+          }
+        }
+        await inspector.getByRole('button', { name: 'Close the inspector' }).click();
+        await expect(inspector).toHaveCount(0);
         if (id === ids[0] || id === 'emboss_water' || id === 'seqkit_pair') {
           await node.screenshot({ path: `test-results/expanded-canvas-${id}.png`, animations: 'disabled' });
         }
