@@ -11,6 +11,7 @@ import { CommandButton } from '../../commands/CommandButton';
 import { useCommandContext } from '../../commands/context';
 import { useCommand } from '../../commands/useCommand';
 import { blockerCountAtom } from '../../features/issues/issuesStore';
+import type { QueuePause } from '../../features/runs/foreignContent';
 import { openPanel } from '../../features/layout/layoutActions';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
@@ -25,6 +26,8 @@ function withShortcut(label: string, binding?: string | null): string {
 
 export interface TopBarProps {
   queueMode?: QueueMode;
+  /** Why the queue mode does not run the open tab by itself now, if it does not. */
+  queuePause?: QueuePause | null;
   onQueueModeChange?: (mode: QueueMode) => void;
   dryRunPreview?: boolean;
   onDryRunPreviewChange?: (enabled: boolean) => void;
@@ -56,6 +59,11 @@ const QUEUE_MODE_KEYS: Record<QueueMode, string> = {
   manual: 'topbar.queueModeManual',
   change: 'topbar.queueModeChange',
   instant: 'topbar.queueModeInstant',
+};
+
+const QUEUE_PAUSE_KEYS: Record<QueuePause, string> = {
+  room: 'topbar.queuePausedRoom',
+  foreign: 'topbar.queuePausedForeign',
 };
 
 /** How long the run event socket may be down before the top bar says so. */
@@ -170,7 +178,7 @@ function AIButton() {
 }
 
 export default function TopBar({
-  queueMode = 'manual', onQueueModeChange,
+  queueMode = 'manual', queuePause = null, onQueueModeChange,
   dryRunPreview = false, onDryRunPreviewChange,
   resumeCheckpointLabel = null, onResumeCheckpointClear,
   collab, onHostFullscreen,
@@ -188,6 +196,8 @@ export default function TopBar({
   // What would stop a run is listed in Issues; the Run button carries its count.
   const blockedCount = useAtomValue(blockerCountAtom);
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
+  // A queue mode that is on but leaves the open tab alone says so, and why.
+  const pauseNote = !editorMode && queueMode !== 'manual' && queuePause ? t(QUEUE_PAUSE_KEYS[queuePause]) : null;
 
   const clampedCount = Math.max(1, Math.min(99, batchCount));
   const updateBatchCount = (count: number) => {
@@ -198,7 +208,7 @@ export default function TopBar({
   // be left on unnoticed.
   const modes = editorMode ? [] : [
     ...(dryRunPreview ? [t('topbar.modeDryRun')] : []),
-    ...(queueMode !== 'manual' ? [queueModeLabel] : []),
+    ...(queueMode !== 'manual' ? [pauseNote ? t('topbar.queueModePaused', { mode: queueModeLabel }) : queueModeLabel] : []),
   ];
 
   const moreItems: MenuItem[] = [
@@ -253,6 +263,11 @@ export default function TopBar({
         checked: queueMode === mode,
         onClick: () => onQueueModeChange?.(mode),
       }) satisfies MenuItem),
+      ...(pauseNote ? [{
+        key: 'queue-paused',
+        kind: 'custom',
+        render: () => <p className="run-split-menu-note" role="note">{pauseNote}</p>,
+      } satisfies MenuItem] : []),
       { key: 'sheet-sep', kind: 'separator' },
     ] satisfies MenuItem[] : []),
     { key: 'sheet', commandId: 'workflow.batchSheet', icon: 'template', label: t('topbar.batchFromSheet') },
@@ -352,6 +367,7 @@ export default function TopBar({
           menuItems={runMenuItems}
           menuTitle={t('topbar.runOptionsTitle', { count: clampedCount, mode: queueModeLabel })}
           modes={modes}
+          modesNote={pauseNote}
           blockedCount={blockedCount}
         />
 

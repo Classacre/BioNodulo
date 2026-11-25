@@ -4,6 +4,7 @@ import { ModalHost, type ModalShell } from '../features/modals/ModalHost';
 import { getDefaultStore } from 'jotai';
 import { activeModalAtom, closeModal, openModal } from '../features/modals/modalRegistry';
 import { useRestoreVersion } from '../features/modals/useRestoreVersion';
+import { foreignContent } from '../features/runs/foreignContent';
 import { collabRoom, type CollabRoomSync } from '../state/collabSession';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import type { Workflow } from '../types';
@@ -143,5 +144,15 @@ describe('useRestoreVersion', () => {
     const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
     result.current({ nodes: {}, edges: [], groups: {} });
     expect(updateWorkflow.mock.calls[0][0].nodes).toEqual([]);
+  });
+
+  it('leaves a restored version that differs to a press of Run, not to a queue mode', () => {
+    foreignContent.clear('wf');
+    const { result } = renderHook(() => useRestoreVersion(workflow, vi.fn()));
+    result.current({ nodes: Object.fromEntries(workflow.nodes.map(node => [node.id, node])), edges: workflow.edges, groups: {} });
+    expect(foreignContent.has('wf')).toBe(false);
+    result.current({ nodes: { a: workflow.nodes[0] }, edges: [], groups: {} });
+    expect(foreignContent.has('wf')).toBe(true);
+    foreignContent.clear('wf');
   });
 });

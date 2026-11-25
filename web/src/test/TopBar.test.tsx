@@ -250,6 +250,31 @@ describe('TopBar', () => {
     expect(screen.getByTitle('Instant is on. Click to change it.')).toHaveTextContent('Instant');
   });
 
+  it('says on the button and in the menu that a queue mode is paused for the open tab, and why', async () => {
+    const { rerender } = await renderTopBar({ queueMode: 'change', queuePause: 'foreign', onQueueModeChange: () => undefined });
+    const { default: TopBar } = await import('../components/layout/TopBar');
+    const foreign = 'Paused: this workflow holds changes that were not made here (in a shared session, by the assistant or from a link). Press Run once to run it; after that your own changes run it again.';
+    expect(document.querySelector('.run-mode-chip')).toHaveTextContent('On change, paused');
+    expect(document.querySelector('.run-mode-chip')).toHaveAttribute('title', foreign);
+    expect(within(openMore()).getByRole('note')).toHaveTextContent(foreign);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    rerender(<TopBar queueMode="instant" queuePause="room" onQueueModeChange={() => undefined} />);
+    expect(document.querySelector('.run-mode-chip')).toHaveTextContent('Instant, paused');
+    expect(document.querySelector('.run-mode-chip')).toHaveAttribute(
+      'title', 'Paused while this workflow is shared: what others change is not run by itself. Press Run to run it.',
+    );
+    // Manual runs nothing by itself: nothing to say.
+    rerender(<TopBar queueMode="manual" queuePause="room" onQueueModeChange={() => undefined} />);
+    expect(document.querySelector('.run-mode-chip')).toBeNull();
+  });
+
+  it('says that a queue mode is paused in Spanish too', async () => {
+    await renderTopBar({ queueMode: 'change', queuePause: 'room', onQueueModeChange: () => undefined }, 'es');
+    expect(document.querySelector('.run-mode-chip')).toHaveTextContent('Al cambiar, en pausa');
+    expect(document.querySelector('.run-mode-chip')?.getAttribute('title')).toMatch(/^En pausa mientras este flujo de trabajo está compartido/);
+  });
+
   it('opens run options with ArrowDown and focuses the first enabled menu control', async () => {
     await renderTopBar({ queueMode: 'manual', onQueueModeChange: () => undefined });
 

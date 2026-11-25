@@ -40,6 +40,8 @@ export interface RunButtonProps {
   menuTitle: string;
   /** Names of the modes that change what Run does, such as a dry run or a queue mode. */
   modes?: readonly string[];
+  /** What the person should know about those modes now (a queue mode that is paused, and why). */
+  modesNote?: string | null;
   /** How many problems would stop a run; shown as a warning mark when above 0. */
   blockedCount?: number;
 }
@@ -51,7 +53,7 @@ export interface RunButtonProps {
  * the run's progress along its bottom edge. Someone else's run of the same
  * workflow leaves it on Run.
  */
-export default function RunButton({ menuItems, menuTitle, modes = [], blockedCount = 0 }: RunButtonProps) {
+export default function RunButton({ menuItems, menuTitle, modes = [], modesNote = null, blockedCount = 0 }: RunButtonProps) {
   const { t } = useTranslation();
   const submitting = useAtomValue(runSubmittingAtom);
   const progress = useAtomValue(activeRunProgressAtom);
@@ -127,7 +129,7 @@ export default function RunButton({ menuItems, menuTitle, modes = [], blockedCou
             setMenu({ focus: 'first' });
           }}
           aria-haspopup="menu"
-          title={t('topbar.modeChipTitle', { mode: modes.join(' · ') })}
+          title={modesNote ?? t('topbar.modeChipTitle', { mode: modes.join(' · ') })}
         >
           <span className="run-mode-chip-label">{modes.join(' · ')}</span>
         </button>

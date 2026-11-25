@@ -128,6 +128,15 @@
 .run-split-button.is-running .run-mode-chip-label {
   background: var(--surface-2);
 }
+/* Why a queue mode that is on leaves the open tab alone, under its choices in the run menu. */
+.run-split-menu-note {
+  max-width: 220px;
+  margin: 0;
+  padding: 4px 8px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
 
 .runs-button[aria-pressed="true"] {
   background: var(--surface-2);

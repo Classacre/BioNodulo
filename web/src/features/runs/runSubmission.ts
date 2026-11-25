@@ -47,6 +47,7 @@ import { confirmMissingTools, passesIssueGate } from '../issues/useRunGate';
 import { showConsole } from '../layout/layoutActions';
 import { dryRunSummary, runFeedback, type DryRunSummary } from '../runFeedback/runFeedback';
 import { workflowParamsHashes } from '../runFeedback/runResults';
+import { foreignContent, queuePauseOf } from './foreignContent';
 import { oneSubmissionAtATime } from './oneSubmissionAtATime';
 import { rememberOwnRun } from './runOwnership';
 import { revealRunsOnStart } from './runProgress';
@@ -76,7 +77,8 @@ export interface RunRequest {
   /**
    * 'auto' when no one pressed anything: a queue mode started the run after an
    * edit or a finished run. Such a run is refused quietly by the issue and tools
-   * gates instead of opening Issues or asking a question.
+   * gates instead of opening Issues or asking a question, and never sent for a
+   * tab the queue modes are paused for (features/runs/foreignContent).
    */
   trigger?: 'auto';
 }
@@ -456,12 +458,18 @@ export function haltSubmission(workflowId: string): Promise<void> | null {
   return sending.settled;
 }
 
+/** The ways of starting runs that run all of the tab: the person has run what it holds. */
+const RUNS_WHOLE_TAB: ReadonlySet<RunKind> = new Set(['run', 'runOnCloud', 'sampleSheet']);
+
 /** The ids of the runs this press listed as this person's, in the order they were sent. */
 async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise<string[]> {
   const started: string[] = [];
   if (request.samples?.length === 0 || request.targetNodes?.length === 0) return started;
   const kind = kindOf(request, host.editorMode);
   const { workflow } = request;
+  // Content a room or the assistant put into the tab is run by a press, never by a queue mode.
+  if (request.trigger === 'auto' && queuePauseOf(workflow.id)) return started;
+  const seenAt = foreignContent.stamp();
   let settle = () => {};
   const press: Sending = {
     workflowId: workflow.id ?? '', left: 0, halted: false, settled: new Promise<void>(resolve => { settle = resolve; }),
@@ -525,6 +533,9 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     reportSubmissionError(err, kind, submitted, host, workflow);
   } finally {
     if (sending === press) sending = null;
+    if (request.trigger !== 'auto' && RUNS_WHOLE_TAB.has(kind) && started.length > 0 && workflow.id) {
+      foreignContent.clear(workflow.id, seenAt);
+    }
     settle();
     store.set(runSubmittingAtom, false);
   }
