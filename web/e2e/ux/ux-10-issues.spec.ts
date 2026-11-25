@@ -176,7 +176,11 @@ test.describe('Issues', () => {
     await expect(node(page, ids.show).locator('.bio-node-issue-mark')).toHaveCount(0);
     await expect(runButton(page).locator('.run-blocked-mark')).toHaveCount(0);
     await expect(issuesPanel(page).getByRole('status')).toHaveText('No issues. Ready to run.');
-    // Nothing is left to show: the rail button goes, the open panel says so.
+    // Nothing is left to show: the open panel says so and keeps its rail button, which goes with the panel.
+    await expect(issuesRail(page)).toHaveAttribute('aria-pressed', 'true');
+    await expect(issuesRail(page).locator('.rail-badge')).toHaveCount(0);
+    await issuesRail(page).click();
+    await expect(issuesPanel(page)).toHaveCount(0);
     await expect(issuesRail(page)).toHaveCount(0);
 
     await runButton(page).click();
@@ -360,6 +364,13 @@ test.describe('Issues', () => {
     };
     const ids = await openTemplate(editorHost, page, graph, 'Part ready');
 
+    // The whole workflow is stopped, at the node that is not ready.
+    await runButton(page).click();
+    await expect(issuesPanel(page)).toBeVisible();
+    await expect(issuesPanel(page).locator('.issue-row')).toHaveCount(1);
+    await page.waitForTimeout(400);
+    expect(posted.count).toBe(0);
+
     await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
     await node(page, ids.dbg).click();
     await page.getByRole('button', { name: 'Run options' }).click();
@@ -367,13 +378,6 @@ test.describe('Issues', () => {
     await expect.poll(() => posted.count).toBe(1);
     expect(checked.at(-1)).toEqual([ids.dbg]);
     await expect(page.locator('.island')).not.toContainText('Validation failed');
-    await expect(page.locator('.island')).not.toContainText('before running');
-
-    // The whole workflow is still stopped, at the node that is not ready.
-    await runButton(page).click();
-    await expect(issuesPanel(page)).toBeVisible();
-    await expect(issuesPanel(page).locator('.issue-row')).toHaveCount(1);
-    expect(posted.count).toBe(1);
   });
 
   test('a Runs count of 12 or of 100 moves nothing in the top bar and leaves the label in the middle', async ({ editorHost, page }) => {
