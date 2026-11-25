@@ -1188,3 +1188,45 @@ def test_honest_inputs_render_through_the_engine_for_every_changed_type(
         command, _shown = render_command_for_run(_node(registry, node_id), inputs)
         assert command, node_id
 
+
+
+class _RecordingContext:
+    """The engine's context as CommandNode.run uses it; its runner records the environment and makes the outputs."""
+
+    def __init__(self, node_dir: Path, planned: list[Path]) -> None:
+        self.node_dir = node_dir
+        self.node_id = "step"
+        self.run_id = "run"
+        self.planned = planned
+        self.environments: list[dict[str, str] | None] = []
+
+    def log(self, *_args: Any) -> None:
+        pass
+
+    def emit(self, *_args: Any) -> None:
+        pass
+
+    async def run_command(self, _cmd: str | list[str], **kwargs: Any) -> dict[str, Any]:
+        self.environments.append(kwargs.get("env"))
+        for path in self.planned:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node_id", ["sv_stats", "nanoplot"])
+async def test_the_engine_hands_pythonsafepath_to_the_command_of_the_node(
+    registry: NodeRegistry, tmp_path: Path, node_id: str,
+) -> None:
+    node = _node(registry, node_id)
+    inputs = {"sv_stats": {"sv_vcf": "in.vcf.gz", "reference": "ref.fa"}, "nanoplot": {"fastq": ["reads.fastq"]}}[node_id]
+    for value in inputs.values():
+        for name in value if isinstance(value, list) else [value]:
+            (tmp_path / name).write_text("x", encoding="utf-8")
+    context = _RecordingContext(tmp_path, node.PLAN_OUTPUTS(inputs, tmp_path))
+
+    await node().run(**{key: (str(tmp_path / value) if isinstance(value, str) else [str(tmp_path / item) for item in value])
+                        for key, value in inputs.items()}, context=context)
+
+    assert context.environments == [{"PYTHONSAFEPATH": "1"}]
