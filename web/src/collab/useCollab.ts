@@ -11,6 +11,7 @@ import { getCollabClientToken, WebsiteApiError } from '../api/website';
 import { getCollabRemoteBase } from '../api/remoteBase';
 import { logError } from '../state/logging';
 import { appWebSocketUrl } from '../utils/appBase';
+import { isChunkLoadError } from '../utils/chunkLoad';
 import { renewGuestRoom, roomExpiryMs } from './cloudInvite';
 import { CLOUD_COLLAB_HOST, COLLAB_TRANSPORT } from './config';
 import type { CollabUser } from './types';
@@ -283,10 +284,21 @@ export function useCollab(workflowId: string | null, user: CollabUser): CollabRo
           expiresAt: null,
         };
       }
-      const [{ Doc }, { WebsocketProvider: Provider }, { Awareness }] = await Promise.all([
-        import('yjs'), import('y-websocket'), import('y-protocols/awareness'),
-      ]);
+      // The room's code is fetched now, and that can fail: a page opened before
+      // an update asks for files the update removed, or the connection dropped.
+      // Nothing retries it, so the room is shown as not open, with the reason.
+      let modules: [typeof import('yjs'), typeof import('y-websocket'), typeof import('y-protocols/awareness')];
+      try {
+        modules = await Promise.all([import('yjs'), import('y-websocket'), import('y-protocols/awareness')]);
+      } catch (err) {
+        logError('collab.load', err);
+        if (cancelled) return;
+        setConnecting(false);
+        setError(tRef.current(isChunkLoadError(err) ? 'errorBoundary.loadFailedHint' : 'collab.connectionError'));
+        return;
+      }
       if (cancelled) return;
+      const [{ Doc }, { WebsocketProvider: Provider }, { Awareness }] = modules;
 
       const ydoc = createWorkflowDoc(Doc);
       const awareness = new Awareness(ydoc);

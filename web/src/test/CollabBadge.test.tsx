@@ -205,6 +205,60 @@ describe('the collaboration menu', () => {
     expect(store.get(activeModalAtom)?.id).toBe('invite');
   });
 
+  it('opens plain every time: the people list of the last opening is closed again, however the menu was closed', () => {
+    roomWith('Ada');
+    inSession({ connected: true, synced: true });
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    const peopleList = () => document.querySelector('.collab-user-list');
+    const openPeople = () => {
+      fireEvent.click(badge());
+      expect(peopleList()).toBeNull();
+      // One press on "Active users" shows the people; it never has to be pressed twice.
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
+      expect(peopleList()).toHaveTextContent('Ada');
+    };
+
+    openPeople();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    openPeople();
+    fireEvent.click(badge());
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    openPeople();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    openPeople();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Comments' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    // The list's own Close folds it and leaves the menu open.
+    openPeople();
+    fireEvent.click(screen.getByTitle('Close'));
+    expect(peopleList()).toBeNull();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+
+  it('does not bring the people list back in the next session when the last one ended with it open', () => {
+    roomWith('Ada');
+    inSession({ connected: true, synced: true });
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    fireEvent.click(badge());
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
+    expect(document.querySelector('.collab-user-list')).not.toBeNull();
+
+    // The session ends from elsewhere (the settings, the host) while the menu is open.
+    act(() => store.set(collabSessionAtom, IDLE_COLLAB_SESSION));
+    expect(screen.getByRole('menuitem', { name: 'Create collaboration link' })).toBeInTheDocument();
+    expect(document.querySelector('.collab-user-list')).toBeNull();
+
+    act(() => inSession({ connected: true, synced: true }));
+    expect(screen.getByRole('menuitem', { name: 'Active users' })).toBeInTheDocument();
+    expect(document.querySelector('.collab-user-list')).toBeNull();
+  });
+
   it('closes on Escape and gives the focus back to the button', () => {
     render(<CollabBadge currentWorkflowId="workflow-1" />);
     badge().focus();

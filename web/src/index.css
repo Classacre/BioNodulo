@@ -1872,7 +1872,11 @@ body.is-dragging-panel {
 .collab-badge-dot.is-pulsing { animation: pulse 1.5s infinite; }
 .collab-badge-label { font-size: 11px; font-weight: 600; }
 .collab-badge-credits { padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 700; }
-.collab-menu { width: 270px; }
+/* The menu never leaves the window: in a short one it scrolls. The people
+   list inside it takes what a 700px window leaves under the other rows, so the
+   whole menu still opens below its button there. */
+.collab-menu { width: 270px; max-height: calc(100vh - 8px); overflow-y: auto; }
+.collab-user-list { height: min(360px, max(150px, calc(100vh - 450px))); }
 .collab-menu-status { padding: 4px 9px 2px; }
 .collab-menu-status-line { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
 .collab-menu-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; }

@@ -112,7 +112,6 @@ const UserList: React.FC<UserListProps> = ({
     <div className="collab-user-list" style={{
       position: 'relative',
       width: '100%',
-      height: 'min(360px, calc(100vh - 220px))',
       overflow: 'hidden',
       background: 'var(--surface)',
       border: '1px solid var(--border)',

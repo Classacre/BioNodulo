@@ -9,6 +9,7 @@ import { MAX_REFUSED_RENEWALS, TOKEN_RENEW_BEFORE_MS, useCollab } from '../colla
 
 const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
 const auth = vi.hoisted(() => ({ getToken: vi.fn<() => string | null>() }));
+const logging = vi.hoisted(() => ({ logError: vi.fn() }));
 const website = vi.hoisted(() => {
   class WebsiteApiError extends Error {
     constructor(message: string, readonly status: number) { super(message); }
@@ -58,10 +59,24 @@ const sockets = vi.hoisted(() => {
   return { FakeProvider };
 });
 
+/**
+ * Makes loading the room's code fail. `await import()` takes a module that
+ * exports `then` for a promise, so the yjs import settles the way that export
+ * says: with `failure` set it is rejected with it, as the browser rejects the
+ * import of a file it cannot fetch; without, the module arrives as usual.
+ */
+const roomCode = vi.hoisted(() => ({ failure: null as Error | null }));
+vi.mock('yjs', async importOriginal => ({
+  ...await importOriginal<typeof import('yjs')>(),
+  get then() {
+    const failure = roomCode.failure;
+    return failure ? (_resolve: unknown, reject: (reason: Error) => void) => reject(failure) : undefined;
+  },
+}));
 vi.mock('../collab/config', () => transport);
 vi.mock('../auth/authStorage', () => auth);
 vi.mock('../api/website', () => website);
-vi.mock('../state/logging', () => ({ logError: vi.fn() }));
+vi.mock('../state/logging', () => logging);
 vi.mock('y-websocket', () => ({ WebsocketProvider: sockets.FakeProvider }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -81,6 +96,8 @@ async function openRoom(workflowId = 'workflow-1') {
 
 beforeEach(() => {
   sockets.FakeProvider.opened = [];
+  roomCode.failure = null;
+  logging.logError.mockClear();
   transport.COLLAB_TRANSPORT = 'local';
   auth.getToken.mockReset().mockReturnValue('token');
   website.getCollabClientToken.mockReset();
@@ -142,6 +159,44 @@ describe('a room on the local transport', () => {
     await waitFor(() => expect(result.current.room?.workflowId).toBe('workflow-2'));
     expect(provider.destroy).toHaveBeenCalled();
     expect(result.current.room?.doc).not.toBe(provider.doc);
+  });
+});
+
+describe("a room whose code cannot be loaded", () => {
+  it('is shown as not open, with the advice to reload, when a file of the editor could not be fetched', async () => {
+    roomCode.failure = new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/yjs-4f2a.js');
+    const { result } = renderHook(() => useCollab('workflow-1', user));
+    expect(result.current.connecting).toBe(true);
+
+    await waitFor(() => expect(result.current.connecting).toBe(false));
+    expect(result.current).toMatchObject({ room: null, connected: false, error: 'errorBoundary.loadFailedHint', reconnectAttempt: 0 });
+    expect(opened()).toHaveLength(0);
+    expect(logging.logError).toHaveBeenCalledWith('collab.load', roomCode.failure);
+  });
+
+  it('says the connection failed when the code broke for another reason', async () => {
+    roomCode.failure = new Error('Unexpected token');
+    const { result } = renderHook(() => useCollab('workflow-1', user));
+    await waitFor(() => expect(result.current.error).toBe('collab.connectionError'));
+    expect(result.current).toMatchObject({ room: null, connecting: false });
+  });
+
+  it('does the same on the cloud transport, after the website gave a token', async () => {
+    transport.COLLAB_TRANSPORT = 'cloud';
+    website.getCollabClientToken.mockResolvedValueOnce({ room: 'team:workflow-1', token: 'first', host: '', expiresAt: seconds(Date.now() + 3_600_000) });
+    roomCode.failure = new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/yjs-4f2a.js');
+    const { result } = renderHook(() => useCollab('workflow-1', user));
+    await waitFor(() => expect(result.current.error).toBe('errorBoundary.loadFailedHint'));
+    expect(result.current.connecting).toBe(false);
+    expect(opened()).toHaveLength(0);
+  });
+
+  it('says nothing about a room the person has left meanwhile', async () => {
+    roomCode.failure = new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/yjs-4f2a.js');
+    const { result, rerender } = renderHook(({ id }: { id: string | null }) => useCollab(id, user), { initialProps: { id: 'workflow-1' as string | null } });
+    rerender({ id: null });
+    await waitFor(() => expect(logging.logError).toHaveBeenCalledWith('collab.load', roomCode.failure));
+    expect(result.current).toMatchObject({ room: null, connecting: false, error: null });
   });
 });
 

@@ -50,6 +50,13 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
   const [open, setOpen] = useState(false);
   const [usersOpen, setUsersOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  // The people list belongs to one opening of the menu and to one session: the
+  // menu opens plain the next time, so "Active users" always opens the list.
+  const closeMenu = () => {
+    setOpen(false);
+    setUsersOpen(false);
+  };
+  if (!enabled && usersOpen) setUsersOpen(false);
 
   // The people present in this room, live, and what the backend's list adds
   // where there is one: each person's role and people in other rooms. That
@@ -153,7 +160,7 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
         ref={buttonRef}
         type="button"
         className="collab-badge btn btn-sm"
-        onClick={() => setOpen(value => !value)}
+        onClick={() => (open ? closeMenu() : setOpen(true))}
         title={t('collab.badgeTitle', { status: status.label })}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -183,7 +190,7 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
           align="end"
           label={t('collab.badgeTitle', { status: status.label })}
           className="collab-menu"
-          onClose={() => setOpen(false)}
+          onClose={closeMenu}
         />
       )}
     </>
