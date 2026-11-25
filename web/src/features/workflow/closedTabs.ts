@@ -1,24 +1,17 @@
-// Closing workflow tabs, and getting them back. Every closed tab that held a
-// node is remembered (newest first, at most 20, for 30 days), per account like
-// the recent workflows, so Reopen closed tab brings it back at its place with
-// its camera, also after a reload. A cloud workflow is remembered by its row's
-// id and opened again from the row; anything else by its content. Closing
-// several tabs at once asks nothing when all of them are stored, and offers
-// Undo instead.
+// The workflow tabs that were closed, to get them back. Every closed tab that
+// held a node is remembered (newest first, at most 20, for 30 days), per
+// account like the recent workflows, so Reopen closed tab brings it back at
+// its place with its camera, also after a reload. A cloud workflow is
+// remembered by its row's id and opened again from the row; anything else by
+// its content. Closing itself is closeTabs.ts, loaded on first use.
 
-import type { TFunction } from 'i18next';
-import { toast } from '../../state/notifications';
 import type { Workflow } from '../../types';
 import { browserStorageKey, type BrowserStorageScope } from '../../utils/browserStorageScope';
-import { workflowDocuments, type DocumentViewport } from './documents';
-import type { OpenWorkflow } from './openWorkflow';
-import { askBeforeClosing, needsAttention, type TabSaveState } from './saveState';
+import type { DocumentViewport } from './documents';
 
 export const CLOSED_TABS_KEY = 'bionodulo.closedWorkflows.v1';
 export const MAX_CLOSED_TABS = 20;
 export const CLOSED_TAB_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-/** How long the Undo of a batch close is offered. */
-export const CLOSE_UNDO_MS = 10_000;
 // The open tabs are stored in the same browser storage and come first: the
 // remembered closed ones may take this much of it, the newest that fit.
 const MAX_STORED_CHARS = 1_000_000;
@@ -137,88 +130,4 @@ export function releaseClosedTabStorage(): boolean {
     }
   } catch { /* nothing could be freed */ }
   return freed;
-}
-
-let entryCount = 0;
-function entryKey(id: string, now: number): string {
-  entryCount += 1;
-  return `${id}:${now}:${entryCount}`;
-}
-
-/** What the editor lends closing and reopening. */
-export interface TabCloseHost {
-  /** The open tabs, in strip order, as last rendered. */
-  workflows: readonly OpenWorkflow[];
-  scope: BrowserStorageScope;
-  t: TFunction;
-  /** Whether the tab's work is stored now: read after a flush, not from the last render. */
-  saveStateOf(id: string): TabSaveState;
-  /** A cloud row exists for this tab, which reopening opens by its id. */
-  isCloudRow(id: string): boolean;
-  /** Saves a tab that cannot be stored where it lives: a copy for this computer, the cloud row, or a cloud copy. */
-  save(wf: OpenWorkflow, state: TabSaveState): Promise<void>;
-  /** Removes the tabs from the strip. */
-  close(ids: readonly string[]): void;
-  /** Opens remembered tabs again at their places. */
-  reopen(entries: readonly ClosedTab[]): void | Promise<void>;
-}
-
-/**
- * Closes the tabs `ids`. A pending save is written first, so a tab that is
- * stored closes without a question; for those that are not, one question
- * names them all. A batch of several shows "Closed N tabs" with Undo.
- */
-export async function closeWorkflowTabs(ids: readonly string[], host: TabCloseHost): Promise<void> {
-  const closing = new Set(ids);
-  const positions = new Map(host.workflows.map((wf, index) => [wf.id, index]));
-  let tabs = host.workflows.filter(wf => closing.has(wf.id));
-  if (tabs.length === 0) return;
-  // What waits to be written (the local tabs, the camera) is written now, and
-  // a cloud save that is on its way is finished before anything is asked.
-  workflowDocuments.flush();
-  const settling = tabs.filter(wf => {
-    const state = host.saveStateOf(wf.id);
-    return state !== 'saved' && !needsAttention(state);
-  });
-  if (settling.length) await Promise.allSettled(settling.map(wf => host.save(wf, host.saveStateOf(wf.id))));
-  const asking = tabs.filter(wf => host.saveStateOf(wf.id) !== 'saved');
-  if (asking.length) {
-    const answer = await askBeforeClosing(
-      asking.map(wf => ({ name: wf.name || host.t('common.untitled'), state: host.saveStateOf(wf.id) })), host.t,
-    );
-    if (answer === null) return;
-    if (answer === 'save') {
-      await Promise.allSettled(asking.map(wf => host.save(wf, host.saveStateOf(wf.id))));
-      // A tab whose save did not go through stays open, with its message.
-      const kept = new Set(asking.filter(wf => host.saveStateOf(wf.id) !== 'saved').map(wf => wf.id));
-      tabs = tabs.filter(wf => !kept.has(wf.id));
-    }
-  }
-  if (tabs.length === 0) return;
-  const now = Date.now();
-  const entries: ClosedTab[] = tabs.map(wf => ({
-    key: entryKey(wf.id, now),
-    id: wf.id,
-    name: wf.name || host.t('common.untitled'),
-    index: positions.get(wf.id) ?? 0,
-    viewport: workflowDocuments.viewport(wf.id),
-    closedAt: now,
-    ...(host.isCloudRow(wf.id) ? {} : { workflow: wf }),
-  }));
-  // An empty tab is not worth reopening later; the Undo of this batch brings back every tab.
-  rememberClosedTabs(entries.filter((_, index) => tabs[index].nodes.length > 0), host.scope);
-  host.close(tabs.map(wf => wf.id));
-  if (tabs.length < 2) return;
-  toast.info(host.t('workflowTabs.closedMany', { count: tabs.length }), {
-    id: `tabs-closed-${now}`,
-    duration: CLOSE_UNDO_MS,
-    actions: [{
-      label: host.t('common.undo'),
-      dismiss: true,
-      onClick: () => {
-        forgetClosedTabs(entries.map(entry => entry.key), host.scope);
-        void host.reopen(entries);
-      },
-    }],
-  });
 }

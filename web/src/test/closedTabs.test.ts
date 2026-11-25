@@ -1,9 +1,9 @@
 import i18n from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CLOSE_UNDO_MS, closeWorkflowTabs, type TabCloseHost } from '../features/workflow/closeTabs';
 import {
-  CLOSE_UNDO_MS, CLOSED_TAB_MAX_AGE_MS, CLOSED_TABS_KEY, MAX_CLOSED_TABS,
-  closeWorkflowTabs, forgetClosedTabs, getClosedTabs, rememberClosedTabs, releaseClosedTabStorage,
-  type ClosedTab, type TabCloseHost,
+  CLOSED_TAB_MAX_AGE_MS, CLOSED_TABS_KEY, MAX_CLOSED_TABS,
+  forgetClosedTabs, getClosedTabs, rememberClosedTabs, releaseClosedTabStorage, type ClosedTab,
 } from '../features/workflow/closedTabs';
 import { workflowDocuments } from '../features/workflow/documents';
 import type { OpenWorkflow } from '../features/workflow/openWorkflow';

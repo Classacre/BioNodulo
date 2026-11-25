@@ -10,7 +10,6 @@
 
 import { useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
-import { choiceDialog, confirmDialog } from '../../state/dialogs';
 import type { CloudSaveState } from './cloudSaveQueue';
 import type { SaveStatus } from './documents';
 
@@ -102,50 +101,4 @@ export function saveStateText(save: TabSave, t: TFunction, language: string, now
       return t(save.where === 'local' ? 'workflowTabs.save.savedLocalAt' : 'workflowTabs.save.savedCloudAt', { time });
     }
   }
-}
-
-/** A tab of a batch being closed whose work is not stored. */
-export interface UnsavedTab {
-  name: string;
-  state: TabSaveState;
-}
-
-/** Save what can be saved and then close (a copy for this computer, the cloud row or a copy of it), or close and lose it. */
-export type CloseAnswer = 'save' | 'discard';
-
-/**
- * One question for the tabs of a batch whose work is not stored, named. It
- * resolves to what to do with them, or null to keep every tab of the batch.
- * Work that nothing can save (no account is signed in) can only be kept open
- * or discarded.
- */
-export async function askBeforeClosing(unsaved: readonly UnsavedTab[], t: TFunction): Promise<CloseAnswer | null> {
-  if (unsaved.length === 0) return 'discard';
-  const one = unsaved.length === 1 ? unsaved[0] : null;
-  const names = unsaved.map(tab => tab.name).join(', ');
-  const title = one ? t('workflowTabs.close.titleOne', { name: one.name }) : t('workflowTabs.close.titleMany', { count: unsaved.length });
-  if (unsaved.every(tab => tab.state === 'signedOut')) {
-    const ok = await confirmDialog({
-      title,
-      message: one ? t('workflowTabs.close.signedOutOne') : t('workflowTabs.close.signedOutMany', { names }),
-      confirmLabel: t('workflowTabs.close.discard'),
-      tone: 'danger',
-    });
-    return ok ? 'discard' : null;
-  }
-  const local = unsaved.some(tab => tab.state === 'error') && !unsaved.some(tab => tab.state !== 'error');
-  const message = local
-    ? (one ? t('workflowTabs.close.localErrorOne') : t('workflowTabs.close.localErrorMany', { names }))
-    : one ? t(one.state === 'conflict' ? 'workflowTabs.close.conflictOne'
-      : one.state === 'gone' ? 'workflowTabs.close.goneOne' : 'workflowTabs.close.cloudErrorOne')
-      : t('workflowTabs.close.cloudMany', { names });
-  return choiceDialog<CloseAnswer | 'cancel'>({
-    title,
-    message,
-    choices: [
-      { value: 'discard', label: local ? t('workflowTabs.close.closeAnyway') : t('workflowTabs.close.discard') },
-      { value: 'cancel', label: t('common.cancel') },
-      { value: 'save', label: local ? t('workflowTabs.close.saveCopy') : t('common.save'), primary: true },
-    ],
-  }).then(answer => (answer === 'cancel' ? null : answer));
 }

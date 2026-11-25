@@ -5,7 +5,7 @@ import type { Workflow, WorkflowNode } from '../types';
 
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
-import { closeWorkflowTabs, type TabCloseHost } from '../features/workflow/closedTabs';
+import { closeWorkflowTabs, type TabCloseHost } from '../features/workflow/closeTabs';
 import { LOCAL_SAVE_DELAY_MS, LOCAL_WORKFLOWS_KEY } from '../features/workflow/localWorkflowStore';
 import {
   cloudSaveState, localSaveState, needsAttention, saveStateText, type TabSave,

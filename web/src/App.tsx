@@ -1,4 +1,4 @@
-import { runDoiFlow, type DoiUploadRequest } from './doi/doiFlow';
+import type { DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
 import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
 import { lazy, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
@@ -30,10 +30,8 @@ import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { logError } from './state/logging';
 import { bootProgress, bootDone } from './state/bootLoader';
 import { getRecentWorkflows, rememberRecentWorkflow, type RecentWorkflow } from './state/recentWorkflows';
-import { downloadWorkflowJson } from './features/export/exportSpecs';
-import {
-  closeWorkflowTabs, forgetClosedTabs, getClosedTabs, type TabCloseHost,
-} from './features/workflow/closedTabs';
+import { forgetClosedTabs, getClosedTabs } from './features/workflow/closedTabs';
+import type { TabCloseHost } from './features/workflow/closeTabs';
 import { SAVED } from './features/workflow/saveState';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
 import { renderRecentThumbnail } from './utils/workflowThumbnail';
@@ -140,7 +138,7 @@ export default function App() {
     setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reopenTabs,
     reorderWorkflows, setActiveIndex, isCloudRow,
     openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow, setSharedWorkflow, loadLatest, saveAsCopy,
-    cloudSaveStates,
+    cloudSaveStates, retryCloudSave,
     validate, resolve, clearResolveReport, submitRun,
     cloudRestored, cloudLoadError,
   } = useWorkflow();
@@ -340,7 +338,8 @@ export default function App() {
       if (index < 0) throw new Error('DOI workflow tab was closed');
       return index;
     };
-    void runDoiFlow(doi, {
+    // Only a ?doi= link needs the flow, so it is loaded then, not at start.
+    void import('./doi/doiFlow').then(({ runDoiFlow }) => runDoiFlow(doi, {
       objectInfo,
       // In editor mode, try the cookie-authenticated cloud endpoint even if
       // /api/me has not yet populated authUser. A genuine guest falls back.
@@ -445,7 +444,7 @@ export default function App() {
         }),
       },
       t,
-    }).catch((error: unknown) => {
+    })).catch((error: unknown) => {
       const tabPresent = Boolean(doiTabId && workflowsStateRef.current.some(wf => wf.id === doiTabId));
       const reason = error instanceof Error && error.message.startsWith('DOI workflow tab')
         ? error.message : error instanceof Error ? error.name : 'UnknownError';
@@ -1029,8 +1028,10 @@ export default function App() {
 
   // Ctrl+S: the local editor stores every tab as it is edited, so a person
   // asking to save gets a file; the cloud editor saves the row now.
-  const saveLocalCopy = useCallback((wf: Workflow) => {
+  // The export formats are loaded on first use (they include the PNG writer).
+  const saveLocalCopy = useCallback(async (wf: Workflow) => {
     workflowDocuments.flush();
+    const { downloadWorkflowJson } = await import('./features/export/exportSpecs');
     const filename = downloadWorkflowJson(wf);
     markSaved(wf);
     toast.success(t('workflowTabs.savedCopy', { name: filename }));
@@ -1039,7 +1040,20 @@ export default function App() {
     const wf = workflowsStateRef.current.find(open => open.id === id);
     if (!wf) return;
     if (!editorMode) {
-      saveLocalCopy(wf);
+      await saveLocalCopy(wf);
+      return;
+    }
+    // What a save cannot do now is said instead: nobody is signed in, or
+    // the row was overtaken or deleted (its tab menu has the way out).
+    const state = saveStateOf(id);
+    if (state === 'signedOut' || state === 'conflict' || state === 'gone') {
+      toast.warning(t(state === 'signedOut' ? 'workflowTabs.save.signedOut'
+        : state === 'conflict' ? 'workflowTabs.save.conflict' : 'workflowTabs.save.gone'));
+      return;
+    }
+    // A draft whose row is not there yet is created now.
+    if (!isCloudRow(id)) {
+      retryCloudSave(id);
       return;
     }
     try {
@@ -1048,7 +1062,7 @@ export default function App() {
     } catch (error) {
       toast.error(t('cloudSave.failedTitle'), { message: error instanceof Error ? error.message : String(error) });
     }
-  }, [editorMode, saveLocalCopy, saveCloudWorkflowNow, t]);
+  }, [editorMode, saveLocalCopy, saveStateOf, isCloudRow, retryCloudSave, saveCloudWorkflowNow, t]);
 
   // Every way of closing tabs (tab strip, its context menu, the palette and
   // the keys) closes a tab whose work is stored without a question, asks once
@@ -1061,7 +1075,7 @@ export default function App() {
     isCloudRow,
     save: async (wf, state) => {
       if (!editorMode) {
-        if (state === 'error') saveLocalCopy(wf);
+        if (state === 'error') await saveLocalCopy(wf);
         else workflowDocuments.flush();
       } else if (state === 'conflict' || state === 'gone') {
         await saveAsCopy(wf.id);
@@ -1072,7 +1086,10 @@ export default function App() {
     close: closeTabs,
     reopen: reopenTabs,
   });
-  const requestCloseTabs = (ids: readonly string[]) => closeWorkflowTabs(ids, tabCloseHost());
+  const requestCloseTabs = async (ids: readonly string[]) => {
+    const { closeWorkflowTabs } = await import('./features/workflow/closeTabs');
+    await closeWorkflowTabs(ids, tabCloseHost());
+  };
   const reopenClosedTab = (key?: string) => {
     const closed = getClosedTabs(browserStorageScope);
     const entry = key ? closed.find(candidate => candidate.key === key) : closed[0];
