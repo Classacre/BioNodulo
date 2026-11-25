@@ -121,6 +121,14 @@ _UNSAFE_INHERITED_ENV = frozenset({"PERL_USE_UNSAFE_INC"})
 # an empty one. ("Rscript --vanilla" reads neither, as before.)
 _R_START_UP_FILES = (("R_PROFILE_USER", ".Rprofile"), ("R_ENVIRON_USER", ".Renviron"))
 
+# On Windows a shell command runs through cmd.exe, which looks for a program
+# named without a path in its working folder before PATH, with every PATHEXT
+# ending: a python.bat an earlier step left there would start instead of
+# python. While this variable is set, to any value, Windows looks on PATH
+# only, as bash does. The child's tools inherit it, so a cmd.exe they start
+# skips the folder too.
+_NO_WORKING_FOLDER_LOOKUP = "NoDefaultCurrentDirectoryInExePath"
+
 
 def _r_home_folder(environment: dict[str, str]) -> Path | None:
     """The folder R takes a person's own start-up files from: HOME (on Windows R_USER, then HOME)."""
@@ -140,8 +148,9 @@ def _tool_environment(env: dict[str, str] | None) -> dict[str, str]:
 
     The server's environment without credentials (audit H2) and without what
     makes an interpreter load code from the working folder, then the node's
-    own variables, then R's start-up files. A start-up variable the person
-    set for the server, or the node sets, is kept.
+    own variables, then R's start-up files and, on Windows, the switch that
+    keeps a program out of the working folder. A start-up variable or switch
+    the person set for the server, or the node sets, is kept.
     """
     environment = {
         key: value for key, value in _sanitized_parent_env().items() if key not in _UNSAFE_INHERITED_ENV
@@ -153,6 +162,10 @@ def _tool_environment(env: dict[str, str] | None) -> dict[str, str]:
             continue
         own = home / name if home is not None else None
         environment[variable] = str(own) if own is not None and own.is_file() else os.devnull
+    # Names are case-insensitive on Windows: a second spelling beside one
+    # the person set would leave it to chance which of the two a child sees.
+    if os.name == "nt" and not any(key.upper() == _NO_WORKING_FOLDER_LOOKUP.upper() for key in environment):
+        environment[_NO_WORKING_FOLDER_LOOKUP] = "1"
     return environment
 
 

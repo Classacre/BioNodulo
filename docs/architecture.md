@@ -317,6 +317,22 @@ environment, as a container gets, is used as given):
   its submission folder, which would otherwise come first on the module path
   of `python -m`.
 
+A program named without a path is never taken from the step's folder. Bash,
+which runs a shell command on Linux and macOS, finds such a name on `PATH`
+only, and the engine puts neither `.` nor an empty entry there (a folder it
+adds for a vendor binary is absolute). On Windows the shell is cmd.exe, which
+looks in its working folder first, with every `PATHEXT` ending, so a
+`python.bat` or `sort.exe` there would start in place of the real program.
+Every tool process therefore gets `NoDefaultCurrentDirectoryInExePath=1`
+(Windows skips the working folder while it is set, to any value; a setting of
+the person's or the node's, in any spelling, is kept), and the programs a
+tool starts inherit it. A program started without a shell (an argument list)
+was never looked up there: Windows searches the server's own folders, not the
+child's new one, and `pixi run` searches `PATH`. So a script a step writes
+into its folder is started by its path (`.\run.bat`, `bash run.sh`,
+`python run.py`), on every system. `tests/test_windows_program_lookup.py`
+plants such programs and runs each route.
+
 Not done for every Python tool: `PYTHONSAFEPATH` keeps the working folder off
 the module path of `python -m` and `python -c`, but it also drops a script's
 own folder, which a tool that imports a module lying next to its entry script
