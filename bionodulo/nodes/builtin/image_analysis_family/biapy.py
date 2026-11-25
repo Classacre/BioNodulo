@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
@@ -72,7 +74,14 @@ class BiaPyNode(CommandNode):
     @classmethod
     def _yaml_command(cls, inputs: dict[str, Any], out: str) -> str:
         mode = str(inputs.get("selected_mode", "custom_cfg") or "custom_cfg")
-        script = str(inputs.get("create_yaml_script", "create_yaml.py"))
+        script = helper_script(
+            cls.NODE_ID,
+            "create_yaml.py",
+            given=inputs.get("create_yaml_script"),
+            input_name="create_yaml_script",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         config = f"{out}/config.yaml"
         threads = f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}"
         train_raw_dir = f"{out}/dataset/train/raw"
@@ -80,7 +89,7 @@ class BiaPyNode(CommandNode):
         test_raw_dir = f"{out}/dataset/test/raw"
         test_gt_dir = f"{out}/dataset/test/gt"
         checkpoint_file = f"{out}/output/my_experiment/checkpoints/checkpoint.safetensors"
-        cmd = ["python3", script]
+        cmd = ["python3", str(script)]
         if mode == "custom_cfg":
             cmd.extend(["--input_config_path", str(inputs.get("config_path", "")), "--num_cpus", threads])
         else:

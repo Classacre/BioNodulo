@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -54,9 +56,17 @@ class ModifyLoomNode(CommandNode):
     def _file_type(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("file_type", "ad") or "ad")
 
-    @staticmethod
-    def _script(inputs: dict[str, Any], key: str, default: str) -> str:
-        return str(inputs.get(key, default) or default)
+    @classmethod
+    def _script(cls, inputs: dict[str, Any], key: str, default: str) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            default,
+            given=inputs.get(key),
+            input_name=key,
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        return str(script)
 
     @classmethod
     def _import_script_body(cls, inputs: dict[str, Any]) -> str:

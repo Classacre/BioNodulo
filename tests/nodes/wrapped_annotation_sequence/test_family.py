@@ -300,10 +300,20 @@ def test_every_owner_has_exact_pinned_wrapper_evidence(node_id: str) -> None:
     assert node_class.AUDIT_STATUS == "contract-checked-no-external-execution"
 
 
+# Helper scripts of Galaxy wrappers that BioNodulo does not ship: a run names them by absolute path.
+GALAXY_HELPER_INPUTS = {"augustus": ("extract_features_path", "extract_features.py")}
+
+
 @pytest.mark.parametrize("node_id", sorted(CASES))
 def test_representative_contract_validates_renders_and_maps_outputs(node_id: str, tmp_path: Path) -> None:
     node_class, raw_inputs, command_fragment, expected_files, expected_ports = CASES[node_id]
     inputs = {**raw_inputs, "output": f"/work/{node_id}"}
+    if node_id in GALAXY_HELPER_INPUTS:
+        input_name, helper_name = GALAXY_HELPER_INPUTS[node_id]
+        helper = tmp_path / "galaxy-tools" / helper_name
+        helper.parent.mkdir(parents=True)
+        helper.write_text("# helper\n", encoding="utf-8")
+        inputs[input_name] = str(helper.resolve())
 
     assert node_class.VALIDATE_INPUTS(inputs) is True
     assert command_fragment in _command_text(node_class.render_command(inputs))

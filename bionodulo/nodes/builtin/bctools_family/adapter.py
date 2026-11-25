@@ -2,8 +2,10 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_command
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._alignment_taxonomy_contracts import ToolsIUCCommandContract
+from bionodulo.nodes.command_node import NodeConfigError
 
 class _BctoolsConvertToBinaryBarcodeContract(ToolsIUCCommandContract):
     """Convert FASTQ barcode bases into R/Y-space binary barcodes."""
@@ -42,7 +44,14 @@ class _BctoolsConvertToBinaryBarcodeContract(ToolsIUCCommandContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         cmd = [
-            str(inputs.get("script_path", "convert_bc_to_binary_RY.py") or "convert_bc_to_binary_RY.py"),
+            helper_command(
+                cls.NODE_ID,
+                "convert_bc_to_binary_RY.py",
+                given=inputs.get("script_path"),
+                input_name="script_path",
+                output=inputs.get("output"),
+                error=NodeConfigError,
+            ),
             str(inputs.get("barcodes", "")),
             ">",
             cls._output_path(inputs),
@@ -95,7 +104,14 @@ class _BctoolsBaseContract(ToolsIUCCommandContract):
 
     @classmethod
     def _script(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("script_path", cls.REQUIRED_EXECUTABLES[0]) or cls.REQUIRED_EXECUTABLES[0])
+        return helper_command(
+            cls.NODE_ID,
+            cls.REQUIRED_EXECUTABLES[0],
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
 
     @classmethod
     def _out_path(cls, inputs: dict[str, Any], filename: str) -> str:

@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
 
@@ -87,7 +89,15 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
 
     @classmethod
     def _script(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("customizemetadata_script", "customizemetadata.py"))
+        script = helper_script(
+            cls.NODE_ID,
+            "customizemetadata.py",
+            given=inputs.get("customizemetadata_script"),
+            input_name="customizemetadata_script",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        return str(script)
 
     @classmethod
     def _operation(cls, inputs: dict[str, Any]) -> str:

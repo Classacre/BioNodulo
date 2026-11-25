@@ -2,11 +2,13 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._assembly_typing_contracts import (
     TOOLS_IUC_GIT_COMMIT,
     ToolsIUCCommandContract,
 )
+from bionodulo.nodes.command_node import NodeConfigError
 
 
 class GFAContractNode(ToolsIUCCommandContract):
@@ -52,12 +54,20 @@ class _GfaToFaContract(GFAContractNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "gfa_to_fa.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "cat",
             str(inputs.get("in_gfa", "")),
             "|",
             "python",
-            str(inputs.get("script_path", "gfa_to_fa.py")),
+            str(script),
             ">",
             cls._output_path(inputs),
         ]

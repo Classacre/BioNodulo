@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -52,9 +54,17 @@ class Anndata2RiNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "anndata2ri.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "anndata2ri.py")),
+            str(script),
             cls._direction(inputs),
             str(inputs.get("input_object", "")),
             cls._output_path(inputs),

@@ -2,7 +2,7 @@
 # ruff: noqa: E402,F401,F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import file_name_refusal
+from bionodulo.core.paths import file_name_refusal, helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._annotation_sequence_contracts import ToolsIUCCommandContract
 from bionodulo.nodes.command_node import NodeConfigError
@@ -739,12 +739,20 @@ class _AugustusContract(ToolsIUCCommandContract):
         commands = cls._history_model_stage(inputs)
         selected = set(cls._selected_outputs(inputs))
         augustus_pipe = f"{cls._augustus_command(inputs)} | tee {shlex.quote(cls._main_output_path(inputs))}"
-        extract_cmd = ["python", str(inputs.get("extract_features_path", "extract_features.py") or "extract_features.py")]
-        if "protein" in selected:
-            extract_cmd.extend(["--protein", cls._protein_output_path(inputs)])
-        if "codingseq" in selected:
-            extract_cmd.extend(["--codingseq", cls._codingseq_output_path(inputs)])
         if "protein" in selected or "codingseq" in selected:
+            extract_features = helper_script(
+                cls.NODE_ID,
+                "extract_features.py",
+                given=inputs.get("extract_features_path"),
+                input_name="extract_features_path",
+                output=inputs.get("output"),
+                error=NodeConfigError,
+            )
+            extract_cmd = ["python", str(extract_features)]
+            if "protein" in selected:
+                extract_cmd.extend(["--protein", cls._protein_output_path(inputs)])
+            if "codingseq" in selected:
+                extract_cmd.extend(["--codingseq", cls._codingseq_output_path(inputs)])
             augustus_pipe = f"{augustus_pipe} | {_shell_join(extract_cmd)}"
         commands.append(augustus_pipe)
         return " && ".join(commands)

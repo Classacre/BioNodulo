@@ -2,7 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import label_refusal
+from bionodulo.core.paths import helper_command, helper_script, label_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._alignment_taxonomy_contracts import ToolsIUCCommandContract
 from bionodulo.nodes.command_node import NodeConfigError
@@ -54,9 +54,17 @@ class _BlastxmlToGappedGff3Contract(ToolsIUCCommandContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "blastxml_to_gapped_gff3.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "blastxml_to_gapped_gff3.py") or "blastxml_to_gapped_gff3.py"),
+            str(script),
             str(inputs.get("blastxml", "")),
             "--min_gap",
             str(cls._min_gap(inputs)),
@@ -151,7 +159,14 @@ class _CatBaseContract(ToolsIUCCommandContract):
 
     @classmethod
     def _tabpad_path(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("tabpad_path", "tabpad.py") or "tabpad.py")
+        return helper_command(
+            cls.NODE_ID,
+            "tabpad.py",
+            given=inputs.get("tabpad_path"),
+            input_name="tabpad_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
 
     @classmethod
     def _tabpad_command(cls, inputs: dict[str, Any], input_txt: str) -> list[str]:
