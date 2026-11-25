@@ -68,7 +68,7 @@ export const APP_MENU: readonly AppMenuSection[] = [
       {
         id: 'node',
         titleKey: 'appMenu.node',
-        items: ['canvas.mute', 'canvas.bypass', 'canvas.pin', 'canvas.collapse'],
+        items: ['canvas.mute', 'canvas.bypass', 'canvas.pin', 'canvas.collapse', 'canvas.fitWidth'],
       },
       SEPARATOR,
       'edit.bulkParams', 'workflow.insertSnippet', 'workflow.saveSnippet', 'edit.autoLayout',

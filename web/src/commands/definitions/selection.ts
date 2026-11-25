@@ -169,6 +169,11 @@ export const SELECTION_COMMANDS: Command[] = [
     defaultBinding: 'Alt+C',
     allowRepeat: false,
   }, (actions, ids) => actions.toggleCollapse(ids)),
+  selectionCommand({
+    id: 'canvas.fitWidth',
+    titleKey: 'canvas.menu.fitWidth',
+    group: COMMAND_GROUPS.View,
+  }, (actions, ids) => actions.fitWidth(ids)),
   {
     // The key (and the palette) deletes the selected links as well, so a
     // selected link is enough; from a node's menu or the toolbar, which name

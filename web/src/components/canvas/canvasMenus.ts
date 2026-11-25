@@ -6,6 +6,7 @@
 // title, one shortcut, one rule and one action.
 import type { MenuItem } from '../ui/Menu';
 import type { WorkflowNode } from '../../types';
+import { isDrawingOnly } from '../../utils/drawingOnly';
 import { isIOPanelNode } from '../../utils/subgraphView';
 import type { FlowPoint } from './canvasModel';
 import { isFlagOn } from './model/nodeFlags';
@@ -124,6 +125,7 @@ function nodeItems(wn: WorkflowNode, ctx: MenuContext): MenuItem[] {
       label: ctx.t(collapsed ? 'canvas.menu.expand' : 'canvas.menu.collapse'),
       icon: collapsed ? 'chevronDown' : 'chevronUp',
     },
+    ...(isDrawingOnly(wn) || wn.type === 'subgraph' ? [] : [{ key: 'fitWidth', commandId: 'canvas.fitWidth', args, icon: 'maximize' }]),
     { key: 'sep2', kind: SEPARATOR },
     { key: 'delete', commandId: 'canvas.delete', args, icon: 'trash', danger: true, disabled: Boolean(ui.pinned) && !several },
   );
