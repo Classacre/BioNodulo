@@ -156,6 +156,16 @@
   white-space: nowrap;
 }
 .island-pill:hover { border-color: var(--accent, #2dd4bf); }
+/* The status pill and, beside it, the count that opens the notifications. */
+.island-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.island-pill-row > .island-pill {
+  flex: 1 1 auto;
+  justify-content: center;
+}
 .island-stats { font-variant-numeric: tabular-nums; }
 .island-badge {
   min-width: 20px;

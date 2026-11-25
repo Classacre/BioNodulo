@@ -22,7 +22,6 @@
 // one absolutely-positioned container, bottom-centre, animating width,
 // max-height and opacity with a snappy spring-ish curve.
 
-import '../../../styles/ux/run-button.css';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Workflow } from '../../../types';
