@@ -28809,7 +28809,7 @@ def test_hyphy_absrel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> No
 
 
 def test_hyphy_absrel_renders_default_command_and_outputs(tmp_path: Path) -> None:
-    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_INIT_CHECK, HYPHY_LIBRARY
 
     node_class = _node_class("hyphy_absrel")
 
@@ -28825,6 +28825,7 @@ def test_hyphy_absrel_renders_default_command_and_outputs(tmp_path: Path) -> Non
         "ln -s absrel-in1.nhx input.nhx && "
         "ln -s absrel-in1.fa input.fasta && "
         "ln -s /work/hyphy_absrel/absrel_output.json input.fasta.aBSREL.json && "
+        f"{HYPHY_INIT_CHECK} && "
         'hyphy "LIBPATH=$hyphy_library/" CPU=4 absrel --alignment ./input.fasta --tree input.nhx --code Universal '
         "--branches All --output /work/hyphy_absrel/absrel_output.json --multiple-hits None "
         "--srv Yes --syn-rates 3 --blb 1.0 --kill-zero-lengths Yes > /work/hyphy_absrel/absrel_stdout.md"
@@ -28837,7 +28838,7 @@ def test_hyphy_absrel_renders_default_command_and_outputs(tmp_path: Path) -> Non
 
 
 def test_hyphy_absrel_renders_custom_branch_command_without_tree_or_srv() -> None:
-    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_INIT_CHECK, HYPHY_LIBRARY
 
     node_class = _node_class("hyphy_absrel")
 
@@ -28861,6 +28862,7 @@ def test_hyphy_absrel_renders_custom_branch_command_without_tree_or_srv() -> Non
         f"{HYPHY_LIBRARY} && "
         "ln -s 'codon alignment.nex' input.nex && "
         "ln -s /work/hyphy_absrel/absrel_output.json input.nex.aBSREL.json && "
+        f"{HYPHY_INIT_CHECK} && "
         'hyphy "LIBPATH=$hyphy_library/" CPU=8 absrel --alignment ./input.nex --code Vertebrate-mtDNA '
         "--branches 'Foreground clade' --output /work/hyphy_absrel/absrel_output.json "
         "--multiple-hits Double+Triple --blb 0.5 --kill-zero-lengths Constrain "
@@ -31270,7 +31272,7 @@ def test_hyphy_strike_ambigs_exposes_galaxy_aligned_inputs_outputs_and_citation(
 def test_hyphy_strike_ambigs_renders_hyphy_command_and_outputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_INIT_CHECK, HYPHY_LIBRARY
 
     node_class = _node_class("hyphy_strike_ambigs")
     inputs = {
@@ -31286,6 +31288,7 @@ def test_hyphy_strike_ambigs_renders_hyphy_command_and_outputs(
 
     assert node_class.render_command(inputs) == (
         f"{HYPHY_LIBRARY} && "
+        f"{HYPHY_INIT_CHECK} && "
         f'hyphy "LIBPATH=$hyphy_library/" {shlex.quote(str(batch_file))} --alignment strike-ambigs-in1.fa '
         "--code Universal "
         "--output /work/hyphy_strike_ambigs/output.fasta > /work/hyphy_strike_ambigs/strike_ambigs_stdout.md"
@@ -31298,7 +31301,7 @@ def test_hyphy_strike_ambigs_renders_hyphy_command_and_outputs(
 
 
 def test_hyphy_strike_ambigs_renders_advanced_hyphy_command(tmp_path: Path) -> None:
-    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_INIT_CHECK, HYPHY_LIBRARY
 
     node_class = _node_class("hyphy_strike_ambigs")
     batch_file = _galaxy_helper(tmp_path, "strike-ambigs.bf") / "strike-ambigs.bf"
@@ -31312,6 +31315,7 @@ def test_hyphy_strike_ambigs_renders_advanced_hyphy_command(tmp_path: Path) -> N
         }
     ) == (
         f"{HYPHY_LIBRARY} && "
+        f"{HYPHY_INIT_CHECK} && "
         f'hyphy "LIBPATH=$hyphy_library/" {shlex.quote(str(batch_file))} --alignment \'codon alignment.fa\' '
         "--code Vertebrate-mtDNA "
         "--output /work/hyphy_strike_ambigs/output.fasta > /work/hyphy_strike_ambigs/strike_ambigs_stdout.md"

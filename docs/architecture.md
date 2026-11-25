@@ -784,7 +784,10 @@ helper runs. `hyphy_strike_ambigs` takes `strike-ambigs.bf` from its value
 from a folder `res` in its current folder when there is one, ahead of its
 installed library; `hyphy_absrel` and `hyphy_strike_ambigs` name the installed
 library (`HYPHY_PATH`, else `share/hyphy` next to the program) with `LIBPATH=`
-and stop when it is missing. `lineardesign_optimize` runs LinearDesign from
+and stop when it is missing. HyPhy also runs a file `.hyphyinit` of its current
+folder as batch language before any analysis, whatever `LIBPATH=` says, so these
+two types stop before HyPhy starts when the step folder holds one.
+`lineardesign_optimize` runs LinearDesign from
 the folder `BIONODULO_LINEARDESIGN_DIR` names (outside the workspace and the
 run folders) or from a clone it makes in a new folder of its own step, checked
 against the pinned commit before anything in it runs, with git hooks off; the

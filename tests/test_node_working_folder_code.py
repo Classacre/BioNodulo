@@ -14,8 +14,10 @@ keeps working):
   file named like an imported module was imported. The app's own scripts are now started by their absolute path;
   "python -c", here-documents and written scripts get PYTHONSAFEPATH=1 for that command (Python 3.11 and later).
   The CellTypist script no longer shares its name with the module it imports.
-- HyPhy takes its library of analyses from a folder "res" in its current folder when there is one. hyphy_absrel and
-  hyphy_strike_ambigs now name the installed library with LIBPATH=, and strike-ambigs.bf comes from an absolute place.
+- HyPhy takes its library of analyses from a folder "res" in its current folder when there is one, and runs a file
+  .hyphyinit of its current folder before any analysis. hyphy_absrel and hyphy_strike_ambigs now name the installed
+  library with LIBPATH=, stop before HyPhy starts when the step folder holds a .hyphyinit, and strike-ambigs.bf comes
+  from an absolute place.
 - AMAS refuses two inputs whose staged names differ only in case; extension inputs of adapter_removal and ampligone are
   plain extensions; the split values of baredsc are numbers (already so).
 
@@ -889,17 +891,30 @@ def test_a_prepared_script_does_not_import_a_module_planted_next_to_it(
     assert _markers(tmp_path)
 
 
-# --- HyPhy: the installed library, never a "res" folder in the step folder ---------------------------------------------
+# --- HyPhy: the installed library, never a "res" folder or a .hyphyinit in the step folder ----------------------------
 
 # Emulates how HyPhy 2.5 chooses its library (getLibraryPath and the LIBPATH= argument in src/mains/unix.cpp):
 # LIBPATH= wins, then HYPHY_PATH, then a folder "res" in the current folder, then the library it was built with.
+# And how main() in the same file runs a .hyphyinit before the analysis, whatever LIBPATH= says: baseDir (the current
+# folder, or USEPATH=) plus "/.hyphyinit", failing that baseArgDir (the current folder, or BASEPATH=) plus
+# ".hyphyinit". HyPhy reads it as batch language; the stand-in runs it as shell text.
 STAND_IN_HYPHY = """library="$(dirname "$0")/../share/hyphy/"
 [ -d res ] && library="$PWD/res/"
 [ -n "$HYPHY_PATH" ] && [ -d "$HYPHY_PATH" ] && library="$HYPHY_PATH/"
+base="$PWD/"
+base_argument="$PWD/"
 arguments=""
 for argument in "$@"; do
-  case "$argument" in LIBPATH=*) library="${argument#LIBPATH=}" ;; *) arguments="$arguments|$argument" ;; esac
+  case "$argument" in
+    LIBPATH=*) library="${argument#LIBPATH=}" ;;
+    USEPATH=*) base="${argument#USEPATH=}" ;;
+    BASEPATH=*) base_argument="${argument#BASEPATH=}" ;;
+    *) arguments="$arguments|$argument" ;;
+  esac
 done
+if [ -f "$base/.hyphyinit" ]; then sh "$base/.hyphyinit"
+elif [ -f "${base_argument}.hyphyinit" ]; then sh "${base_argument}.hyphyinit"
+fi
 printf '%s\\n%s\\n' "$library" "$arguments" > "$HYPHY_LOG"
 sh "$library/TemplateBatchFiles/files.lst"
 """
@@ -986,11 +1001,88 @@ def test_hyphy_absrel_honours_hyphy_path_and_stops_without_a_library(registry: N
 
 
 def test_hyphy_library_lookup_is_text_the_node_wrote(registry: NodeRegistry) -> None:
-    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_INIT_CHECK, HYPHY_LIBRARY
 
     command = _node(registry, "hyphy_absrel").render_command({"input_file": "a.fa", "output": "/w/out"})
     assert command.startswith(HYPHY_LIBRARY + " && ")
-    assert 'hyphy "LIBPATH=$hyphy_library/" CPU=4 absrel ' in command
+    assert f' && {HYPHY_INIT_CHECK} && hyphy "LIBPATH=$hyphy_library/" CPU=4 absrel ' in command
+
+
+def _planted_init(step: Path, marker: Path) -> None:
+    step.mkdir(parents=True, exist_ok=True)
+    (step / ".hyphyinit").write_text(f"touch {shlex.quote(_posix(marker))}\n", encoding="utf-8", newline="\n")
+
+
+@pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
+def test_the_stand_in_hyphy_runs_a_hyphyinit_as_hyphy_does_whatever_libpath_says(tmp_path: Path) -> None:
+    """The control: started with the installed library named, HyPhy would still run the planted .hyphyinit."""
+    step = tmp_path / "step"
+    marker = tmp_path / "MARKER"
+    _planted_init(step, marker)
+    bin_folder = _hyphy_install(tmp_path)
+    library = _msys(tmp_path / "hyphy" / "share" / "hyphy")
+    ran = _in_a_shell(f'hyphy "LIBPATH={library}/" CPU=4 absrel --alignment ./input.fasta', step, bin_folder,
+                      HYPHY_LOG=str(tmp_path / "hyphy.log"))
+    assert ran.returncode == 0, ran.stderr
+    assert marker.exists()
+
+
+def _hyphy_step(
+    registry: NodeRegistry, tmp_path: Path, node_id: str, monkeypatch: pytest.MonkeyPatch,
+) -> tuple[str, Path]:
+    """The rendered command of ``node_id`` with honest inputs, and its step folder."""
+    step = tmp_path / "step"
+    (step / "out").mkdir(parents=True)
+    if node_id == "hyphy_absrel":
+        (tmp_path / "in.fa").write_text(">a\nATG\n", encoding="utf-8")
+        (step / "out" / "absrel_output.json").write_text("{}", encoding="utf-8")
+        inputs: dict[str, Any] = {"input_file": _msys(tmp_path / "in.fa"), "output": "out"}
+    else:
+        batch = tmp_path / "galaxy tools" / "strike-ambigs.bf"
+        batch.parent.mkdir()
+        batch.write_text("x", encoding="utf-8")
+        monkeypatch.delenv("HYPHY_STRIKE_AMBIGS_BF", raising=False)
+        inputs = {**STRIKE_INPUTS, "batch_file": str(batch), "output": "out"}
+    command, _shown = render_command_for_run(_node(registry, node_id), inputs)
+    return command, step
+
+
+@pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("node_id", ["hyphy_absrel", "hyphy_strike_ambigs"])
+@pytest.mark.parametrize("planted", ["a file", "a folder"])
+def test_hyphy_stops_before_it_starts_when_the_step_folder_holds_a_hyphyinit(
+    registry: NodeRegistry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, node_id: str, planted: str,
+) -> None:
+    command, step = _hyphy_step(registry, tmp_path, node_id, monkeypatch)
+    marker = tmp_path / "MARKER"
+    if planted == "a file":
+        _planted_init(step, marker)
+    else:
+        (step / ".hyphyinit").mkdir()
+    log = tmp_path / "hyphy.log"
+
+    ran = _in_a_shell(command, step, _hyphy_install(tmp_path), HYPHY_LOG=str(log))
+
+    assert ran.returncode == 1
+    assert "HyPhy would run .hyphyinit from its working folder" in ran.stderr
+    assert not marker.exists()
+    assert not log.exists()
+
+
+@pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("node_id", ["hyphy_absrel", "hyphy_strike_ambigs"])
+def test_hyphy_runs_when_the_step_folder_holds_no_hyphyinit(
+    registry: NodeRegistry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, node_id: str,
+) -> None:
+    command, step = _hyphy_step(registry, tmp_path, node_id, monkeypatch)
+    (step / "hyphyinit").write_text("x", encoding="utf-8")
+    (step / "input.hyphyinit").write_text("x", encoding="utf-8")
+    log = tmp_path / "hyphy.log"
+
+    ran = _in_a_shell(command, step, _hyphy_install(tmp_path), HYPHY_LOG=str(log))
+
+    assert ran.returncode == 0, ran.stderr
+    assert log.read_text(encoding="utf-8").splitlines()[0].endswith("/hyphy/bin/../share/hyphy/")
 
 
 STRIKE_INPUTS = {"alignment": "codon alignment.fa", "gencodeid": "Universal"}

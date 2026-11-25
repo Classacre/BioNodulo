@@ -12,13 +12,26 @@ from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsI
 # and the current folder is the step folder, where another step can write. So the
 # command looks up the installed library (HYPHY_PATH when the person set it, else
 # share/hyphy next to the program) and names it with LIBPATH=, which overrides both.
+# The other file HyPhy reads from its current folder, .hyphyinit, is refused in
+# HYPHY below, right before HyPhy starts.
 HYPHY_LIBRARY = (
     'hyphy_library="${HYPHY_PATH:-$(dirname "$(command -v hyphy)")/../share/hyphy}" && '
     '{ case "$hyphy_library" in /*) test -f "$hyphy_library/TemplateBatchFiles/files.lst" ;; *) false ;; esac || '
     '{ echo "HyPhy\'s installed library was not found at $hyphy_library; set HYPHY_PATH to the folder '
     'that holds TemplateBatchFiles" >&2; exit 1; }; }'
 )
-HYPHY = 'hyphy "LIBPATH=$hyphy_library/"'
+# Before any analysis, HyPhy also runs the file .hyphyinit of its current folder
+# as a batch file when it can open one (main() in the same source file: prefFile
+# is baseDir, the current folder unless USEPATH= is given, plus "/.hyphyinit",
+# and failing that baseArgDir, the current folder unless BASEPATH= is given, plus
+# ".hyphyinit"; then ReadBatchFile(prefFile, ex); ex.Execute();). LIBPATH= does
+# not change that, so the command stops, right before HyPhy starts, when the step
+# folder holds a .hyphyinit (a link that leads nowhere included).
+HYPHY_INIT_CHECK = (
+    '{ test ! -e .hyphyinit && test ! -L .hyphyinit || '
+    '{ echo "HyPhy would run .hyphyinit from its working folder as a batch file; remove it" >&2; exit 1; }; }'
+)
+HYPHY = f'{HYPHY_INIT_CHECK} && hyphy "LIBPATH=$hyphy_library/"'
 
 class HyPhyABSRELNode(ToolsIUCCommandContract):
     """Detect episodic diversifying selection with HyPhy aBSREL."""
