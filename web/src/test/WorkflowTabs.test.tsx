@@ -117,6 +117,20 @@ describe('WorkflowTabs for the keyboard', () => {
     expect(onRename).toHaveBeenCalledExactlyOnceWith(2, 'Renamed');
   });
 
+  it('keeps the last tab, and Delete on it still does not reach the editor (it would delete the selected nodes)', () => {
+    const { onClose } = renderTabs([tab('a', 'Alpha')]);
+    const outside = vi.fn();
+    window.addEventListener('keydown', outside);
+    try {
+      fireEvent.keyDown(screen.getByRole('tab', { name: 'Alpha' }), { key: 'Delete' });
+    } finally {
+      window.removeEventListener('keydown', outside);
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    expect(outside).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Close Alpha' })).not.toBeInTheDocument();
+  });
+
   it('closes with a middle click, and opens its menu below it from the menu key; Escape closes the menu', () => {
     const { onClose } = renderTabs([tab('a', 'Alpha'), tab('b', 'Beta')]);
     fireEvent.mouseDown(screen.getByText('Beta'), { button: 1 });

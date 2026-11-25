@@ -159,12 +159,11 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
         case 'Enter':
         case ' ': onChange(index); return true;
         case 'F2':
-          if (!onRename) return false;
-          setRenaming({ id: tabs[index].id, name: displayName(tabs[index].name) });
+          if (onRename) setRenaming({ id: tabs[index].id, name: displayName(tabs[index].name) });
           return true;
         case 'Delete':
-          if (tabs.length < 2) return false;
-          onClose(index);
+          // The last tab stays; the key is the tab's even then.
+          if (tabs.length > 1) onClose(index);
           return true;
         case 'ContextMenu': openMenu(index); return true;
         case 'F10':
