@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
 
 const apiMocks = {
@@ -65,65 +65,66 @@ function workflow(partial: Partial<Workflow> = {}): Workflow {
   };
 }
 
-describe('ExportModal i18n', () => {
-  beforeEach(() => {
+describe('ExportModal', () => {
+  beforeEach(async () => {
     apiMocks.apiPost.mockReset();
     loggingMock.logError.mockReset();
     utilsMocks.saveToFile.mockReset();
     thumbnailMocks.renderWorkflowThumbnailPng.mockClear();
     pngMetadataMocks.embedWorkflowInPngDataUrl.mockReset();
     pngMetadataMocks.embedWorkflowInPngDataUrl.mockReturnValue(new Blob(['png'], { type: 'image/png' }));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
   });
 
-  it('renders PNG options and generated JSON actions from the active locale', async () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shows one tab per format and one download named after its file, in the active locale', async () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     const { setLanguage } = await import('../i18n');
-
     await setLanguage('es');
+    apiMocks.apiPost.mockResolvedValue({ content: 'nextflow content' });
 
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
 
     expect(screen.getByRole('dialog', { name: 'Exportar flujo de trabajo' })).toBeInTheDocument();
-    expect(screen.getByText('Exportar flujo de trabajo')).toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: 'Exportar workflow' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Exportar workflow')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'PNG / JSON' })).toHaveClass('active');
-    expect(screen.queryByRole('button', { name: 'PNG (flujo de trabajo incrustado)' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'JSON de BioNodulo' })).not.toBeInTheDocument();
-    expect(screen.getByText('El PNG lleva el JSON completo del flujo de trabajo en un fragmento tEXt; arrástralo de vuelta al lienzo para restaurar el grafo.')).toBeInTheDocument();
-    expect(screen.queryByText('El PNG lleva el JSON completo del workflow en un fragmento tEXt; arrastralo de vuelta al lienzo para restaurar el grafo.')).not.toBeInTheDocument();
+    const formats = screen.getByRole('tablist', { name: 'Formato de archivo' });
+    expect(within(formats).getAllByRole('tab').map(tab => tab.textContent)).toEqual([
+      'Imagen', 'JSON', 'Snakemake', 'Nextflow', 'CWL', 'Galaxy', 'Referencias',
+    ]);
+    expect(screen.getByRole('tab', { name: 'Imagen' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/lleva dentro el flujo completo/)).toBeInTheDocument();
     expect(screen.getByLabelText('Fondo transparente')).toBeInTheDocument();
     expect(screen.getByText('Resolución')).toBeInTheDocument();
-    expect(screen.getByLabelText('Solo JSON (omitir contenedor PNG)')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Renderizar miniatura' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('img', { name: 'Vista previa de miniatura del flujo de trabajo' })).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Descargar .png' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Renderizar miniatura' }));
-    await waitFor(() => expect(screen.getByRole('img', { name: 'Vista previa de miniatura del flujo de trabajo' })).toBeInTheDocument());
-    expect(screen.queryByRole('img', { name: 'Vista previa de miniatura del workflow' })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByLabelText('Solo JSON (omitir contenedor PNG)'));
-
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Descargar' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
+    expect(await screen.findByRole('button', { name: 'Descargar .json' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Copiar al portapapeles' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Regenerar' })).toBeInTheDocument();
-    expect(screen.queryByRole('img', { name: 'Vista previa de miniatura del flujo de trabajo' })).not.toBeInTheDocument();
-    expect(apiMocks.apiPost).not.toHaveBeenCalled();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Nextflow' }));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('nextflow content'));
+    expect(screen.getByRole('button', { name: 'Descargar .nf' })).toBeEnabled();
+    // Each tab has one primary button, the download.
+    expect(document.querySelectorAll('.modal-footer .btn-primary')).toHaveLength(1);
   });
 
   it('uses the active locale for unnamed workflow download filenames', async () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     const { setLanguage } = await import('../i18n');
-
     await setLanguage('es');
 
     render(<ExportModal workflow={workflow({ name: '' })} onClose={() => undefined} />);
-
-    fireEvent.click(screen.getByLabelText('Solo JSON (omitir contenedor PNG)'));
-
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Descargar' })).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole('button', { name: 'Descargar' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Descargar .json' }));
 
     expect(utilsMocks.saveToFile).toHaveBeenCalledWith(
       expect.stringContaining('"version": "2.0"'),
@@ -140,30 +141,36 @@ describe('ExportModal i18n', () => {
     render(<ExportModal workflow={exported} onExported={onExported} onClose={() => undefined} />);
 
     // The PNG carries the workflow, so the image can be imported again.
-    fireEvent.click(screen.getByRole('button', { name: 'Download PNG' }));
-    await waitFor(() => expect(onExported).toHaveBeenCalledExactlyOnceWith(exported));
+    const png = screen.getByRole('button', { name: 'Download .png' });
+    await waitFor(() => expect(png).toBeEnabled());
+    fireEvent.click(png);
+    expect(onExported).toHaveBeenCalledExactlyOnceWith(exported);
 
-    fireEvent.click(screen.getByLabelText('JSON only (skip PNG wrapper)'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download .json' }));
     expect(utilsMocks.saveToFile).toHaveBeenCalledWith(expect.stringContaining('"version": "2.0"'), 'Export example.json', 'application/json');
     expect(onExported).toHaveBeenCalledTimes(2);
 
     // A converted pipeline is not the workflow itself.
-    fireEvent.click(screen.getByRole('button', { name: 'Nextflow' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Nextflow' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('nextflow content'));
-    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download .nf' }));
     expect(utilsMocks.saveToFile).toHaveBeenLastCalledWith('nextflow content', 'Export example.nf', 'text/plain');
     expect(onExported).toHaveBeenCalledTimes(2);
   });
 
-  it('does not report an export when the workflow could not be put into the PNG', async () => {
+  it('does not report an export when the workflow could not be put into the PNG, and logs why', async () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     const onExported = vi.fn();
-    pngMetadataMocks.embedWorkflowInPngDataUrl.mockImplementationOnce(() => { throw new Error('metadata write failed'); });
+    const downloadError = new Error('metadata write failed');
+    pngMetadataMocks.embedWorkflowInPngDataUrl.mockImplementationOnce(() => { throw downloadError; });
     render(<ExportModal workflow={workflow()} onExported={onExported} onClose={() => undefined} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Download PNG' }));
+    const png = screen.getByRole('button', { name: 'Download .png' });
+    await waitFor(() => expect(png).toBeEnabled());
+    fireEvent.click(png);
     expect(await screen.findByText('Could not embed workflow metadata in the PNG')).toBeInTheDocument();
+    expect(screen.queryByText('metadata write failed')).not.toBeInTheDocument();
+    expect(loggingMock.logError).toHaveBeenCalledWith('exportModal.downloadPng', downloadError);
     expect(onExported).not.toHaveBeenCalled();
   });
 
@@ -172,18 +179,16 @@ describe('ExportModal i18n', () => {
     const { setLanguage } = await import('../i18n');
     const error = new Error('Canvas 2D context unavailable');
     thumbnailMocks.renderWorkflowThumbnailPng.mockRejectedValueOnce(error);
-
     await setLanguage('es');
 
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Renderizar miniatura' }));
 
     await waitFor(() => {
       expect(screen.getByText('No se pudo renderizar la miniatura del flujo de trabajo')).toBeInTheDocument();
     });
     expect(screen.queryByText('Canvas 2D context unavailable')).not.toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('exportModal.generate', error);
+    expect(screen.getByRole('button', { name: 'Descargar .png' })).toBeDisabled();
   });
 
   it('shows export API errors without generating fallback downloadable content', async () => {
@@ -194,16 +199,14 @@ describe('ExportModal i18n', () => {
     apiMocks.apiPost.mockRejectedValueOnce(exportError);
 
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Snakemake' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Snakemake' }));
 
     await waitFor(() => {
       expect(screen.getByText('Converter for snakemake is unavailable')).toBeInTheDocument();
     });
     expect(loggingMock.logError).toHaveBeenCalledWith('exportModal.generate', exportError);
-    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Copy to clipboard' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download .smk' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Copy to Clipboard' })).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue(/"version": "2.0"/)).not.toBeInTheDocument();
   });
 
@@ -212,11 +215,10 @@ describe('ExportModal i18n', () => {
     const bundle = JSON.stringify({ 'workflow.cwl': 'class: Workflow', 'tools/step.cwl': 'class: CommandLineTool' });
     apiMocks.apiPost.mockResolvedValueOnce({ format: 'cwl', content: bundle, filename: 'wrong.cwl' });
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
-    fireEvent.click(screen.getByRole('button', { name: 'CWL bundle (.json)' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'CWL' }));
     expect(screen.getByText(/Unpack it before running/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(bundle));
-    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download .cwl-bundle.json' }));
     expect(utilsMocks.saveToFile).toHaveBeenCalledWith(bundle, 'Export example.cwl-bundle.json', 'application/json');
   });
 
@@ -226,37 +228,13 @@ describe('ExportModal i18n', () => {
     apiMocks.apiPost.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }));
     apiMocks.apiPost.mockResolvedValueOnce({ content: 'new nextflow content' });
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Snakemake' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Nextflow' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Snakemake' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Nextflow' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('new nextflow content'));
-    finishOld({ content: 'old snakemake content' });
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('new nextflow content'));
-    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await act(async () => { finishOld({ content: 'old snakemake content' }); });
+    expect(screen.getByRole('textbox')).toHaveValue('new nextflow content');
+    fireEvent.click(screen.getByRole('button', { name: 'Download .nf' }));
     expect(utilsMocks.saveToFile).toHaveBeenCalledWith('new nextflow content', 'Export example.nf', 'text/plain');
-  });
-
-  it('logs PNG download embedding failures while preserving the inline error', async () => {
-    const { default: ExportModal } = await import('../components/modals/ExportModal');
-    const { setLanguage } = await import('../i18n');
-    const downloadError = new Error('metadata write failed');
-    pngMetadataMocks.embedWorkflowInPngDataUrl.mockImplementationOnce(() => {
-      throw downloadError;
-    });
-
-    await setLanguage('es');
-
-    render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Renderizar miniatura' }));
-    await waitFor(() => expect(screen.getByRole('img', { name: 'Vista previa de miniatura del flujo de trabajo' })).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole('button', { name: 'Descargar PNG' }));
-
-    expect(await screen.findByText('No se pudieron incrustar los metadatos del flujo de trabajo en el PNG')).toBeInTheDocument();
-    expect(screen.queryByText('metadata write failed')).not.toBeInTheDocument();
-    expect(loggingMock.logError).toHaveBeenCalledWith('exportModal.downloadPng', downloadError);
   });
 
   it('renders the references tab and generates RIS automatically on open', async () => {
@@ -265,22 +243,16 @@ describe('ExportModal i18n', () => {
     apiMocks.apiPost.mockResolvedValueOnce({ format: 'ris', content: risContent });
 
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'References' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'References' }));
 
     await waitFor(() => expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/export', {
       workflow: expect.objectContaining({ name: 'Export example' }),
       format: 'ris',
     }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(risContent));
+    fireEvent.click(screen.getByRole('button', { name: 'Download .ris' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
-
-    expect(utilsMocks.saveToFile).toHaveBeenCalledWith(
-      risContent,
-      'Export example.ris',
-      'application/x-research-info-systems',
-    );
+    expect(utilsMocks.saveToFile).toHaveBeenCalledWith(risContent, 'Export example.ris', 'application/x-research-info-systems');
   });
 
   it('regenerates references when the sub-format switches', async () => {
@@ -291,31 +263,19 @@ describe('ExportModal i18n', () => {
       .mockResolvedValueOnce({ format: 'csv', content: 'node_id\n' });
 
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'References' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'References' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('TY  - JOUR\n'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'BibTeX' }));
-    await waitFor(() => expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/export', {
-      workflow: expect.anything(),
-      format: 'bibtex',
-    }));
+    fireEvent.click(screen.getByRole('radio', { name: 'BibTeX' }));
+    await waitFor(() => expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/export', { workflow: expect.anything(), format: 'bibtex' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('@misc{bionodulo_ab12cd34,\n}'));
+    expect(screen.getByRole('button', { name: 'Download .bib' })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'CSV' }));
-    await waitFor(() => expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/export', {
-      workflow: expect.anything(),
-      format: 'csv',
-    }));
+    fireEvent.click(screen.getByRole('radio', { name: 'CSV' }));
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('node_id\n'));
+    fireEvent.click(screen.getByRole('button', { name: 'Download .csv' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
-
-    expect(utilsMocks.saveToFile).toHaveBeenCalledWith(
-      'node_id\n',
-      'Export example.csv',
-      'text/csv',
-    );
+    expect(utilsMocks.saveToFile).toHaveBeenCalledWith('node_id\n', 'Export example.csv', 'text/csv');
   });
 
   it('shows a friendly empty state when the references export has no content', async () => {
@@ -323,13 +283,12 @@ describe('ExportModal i18n', () => {
     apiMocks.apiPost.mockResolvedValueOnce({ format: 'ris', content: '' });
 
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'References' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'References' }));
 
     await waitFor(() => {
       expect(screen.getByText('No references found: none of the nodes in this workflow declares citation metadata.')).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download .ris' })).toBeDisabled();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 });

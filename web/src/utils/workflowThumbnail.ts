@@ -154,6 +154,9 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   const height = Math.max(64, options.height ?? 400);
   const transparent = options.transparent === true;
   const background = transparent ? null : (options.background ?? '#0f172a');
+  // Frame titles are tuned for the background the image will have. A
+  // transparent image usually lands on a light page (a figure, a slide).
+  const titleMode = background === null || textColorOn(background) !== '#ffffff' ? 'light' : 'dark';
 
   const body: string[] = [];
   if (background) {
@@ -217,7 +220,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
       const text = title.length > maxChars ? title.slice(0, maxChars - 1) + '…' : title;
       body.push(
         `<text x="${(x0 + 6).toFixed(1)}" y="${(y0 + Math.max(10, 18 * scale)).toFixed(1)}" font-family="Inter, sans-serif" ` +
-        `font-weight="600" font-size="${Math.max(9, 12 * scale).toFixed(1)}" fill="${frameTitleColor(color, 'dark')}">${esc(text)}</text>`,
+        `font-weight="600" font-size="${Math.max(9, 12 * scale).toFixed(1)}" fill="${frameTitleColor(color, titleMode)}">${esc(text)}</text>`,
       );
     }
   }

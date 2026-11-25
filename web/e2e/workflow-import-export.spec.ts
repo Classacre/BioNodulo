@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test';
+import type { Request } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { expect, test } from './fixtures';
 
 const repoRoot = resolve(process.cwd(), '..');
 const venvPython = resolve(repoRoot, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
@@ -10,6 +11,8 @@ const python = process.env.BIONODULO_PYTHON || (existsSync(venvPython) ? venvPyt
 // The browser still makes the real export/import requests and creates a real
 // download. Only the server boundary is routed through the checked-in Python
 // converters, so no local daemon or cloud account is required for this test.
+// A conversion loads one node through the registry and takes about half a
+// second; the limit fails the test when it goes back to loading every node.
 const converterBridge = String.raw`
 import json, sys, tempfile
 from pathlib import Path
@@ -51,7 +54,7 @@ function convert(payload: unknown): { content?: string; workflow?: unknown; erro
     cwd: repoRoot,
     input: JSON.stringify(payload),
     encoding: 'utf8',
-    timeout: 20_000,
+    timeout: 5_000,
   })) as { content?: string; workflow?: unknown; error?: string };
 }
 
@@ -88,36 +91,30 @@ const cwlWorkflow = {
   edges: [],
 };
 
-test.beforeEach(async ({ context, page }, testInfo) => {
-  await context.addInitScript(workflow => {
-    localStorage.setItem('bionodulo.language', 'en');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true,
-      'bionodulo.getting_started.show_on_startup': false,
-    }));
-    localStorage.setItem('bionodulo.local.workflows', JSON.stringify({ workflows: [workflow], activeIndex: 0 }));
-  }, testInfo.title.includes('unchanged cwl export') ? cwlWorkflow : qcWorkflow);
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/workflow/export') || path.endsWith('/workflow/import')) {
-      const request = route.request().postDataJSON();
-      const result = convert({
-        action: path.endsWith('/workflow/export') ? 'export' : 'import',
-        format: request.format || request.source,
-        workflow: request.workflow,
-        content: request.content,
-      });
-      await route.fulfill({ status: result.error ? 400 : 200, contentType: 'application/json',
-        body: JSON.stringify(result.error ? { detail: result.error } : result) });
-      return;
-    }
-    const body = path.endsWith('/config') ? { cloudMode: false, editorMode: false }
-      : path.endsWith('/host_status') ? { ready: true }
-      : path.endsWith('/workflow/validate') ? { valid: true, errors: [] }
-      : path.endsWith('/object_info') ? {} : {};
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+// The workflow is opened from this browser's storage; the converters answer
+// the export and import requests, a refusal with its reason.
+async function converterRoute(route: { request(): Request; fulfill(response: object): Promise<void> }) {
+  const path = new URL(route.request().url()).pathname;
+  const request = route.request().postDataJSON();
+  const result = convert({
+    action: path.endsWith('/workflow/export') ? 'export' : 'import',
+    format: request.format || request.source,
+    workflow: request.workflow,
+    content: request.content,
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await route.fulfill({ status: result.error ? 400 : 200, contentType: 'application/json',
+    body: JSON.stringify(result.error ? { detail: result.error } : result) });
+}
+
+test.beforeEach(async ({ editorHost, page }, testInfo) => {
+  editorHost.api({ '/host_status': { ready: true }, '/object_info': {} });
+  editorHost.beforeLoad(async target => {
+    await target.addInitScript(workflow => {
+      localStorage.setItem('bionodulo.local.workflows', JSON.stringify({ workflows: [workflow], activeIndex: 0 }));
+    }, testInfo.title.includes('unchanged cwl export') ? cwlWorkflow : qcWorkflow);
+    await target.route(url => /\/api\/workflow\/(export|import)$/.test(url.pathname), converterRoute);
+  });
+  await editorHost.open('/');
   // Shortcuts are registered when React mounts, after DOMContentLoaded.
   await expect(page.getByRole('button', { name: /Export workflow/ })).toBeVisible();
 });
@@ -125,20 +122,20 @@ test.beforeEach(async ({ context, page }, testInfo) => {
 for (const [label, extension, format] of [
   ['Snakemake', '.smk', 'snakemake'],
   ['Nextflow', '.nf', 'nextflow'],
-  ['CWL bundle (.json)', '.cwl-bundle.json', 'cwl'],
-  ['Galaxy (.ga)', '.ga', 'galaxy'],
+  ['CWL', '.cwl-bundle.json', 'cwl'],
+  ['Galaxy', '.ga', 'galaxy'],
 ] as const) {
   test(`downloads and reimports an unchanged ${format} export`, async ({ page }) => {
     test.setTimeout(60_000);
     await page.getByRole('button', { name: /Export workflow/ }).click();
     const exportDialog = page.getByRole('dialog', { name: 'Export workflow' });
     await expect(exportDialog).toBeVisible();
-    await exportDialog.getByRole('button', { name: label, exact: true }).click();
-    await exportDialog.getByRole('button', { name: 'Generate' }).click();
+    // The format is converted as soon as its tab is chosen.
+    await exportDialog.getByRole('tab', { name: label, exact: true }).click();
     await expect(exportDialog.getByRole('textbox')).toBeVisible();
     expect(await exportDialog.getByRole('textbox').inputValue({ timeout: 5000 })).not.toBe('');
     const downloadPromise = page.waitForEvent('download');
-    await exportDialog.getByRole('button', { name: 'Download' }).click();
+    await exportDialog.getByRole('button', { name: `Download ${extension}` }).click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe(`${format === 'cwl' ? 'Portable transform' : 'Portable QC'}${extension}`);
     const content = readFileSync((await download.path())!, 'utf8');
@@ -161,10 +158,12 @@ for (const [label, extension, format] of [
     await expect(importDialog).not.toBeVisible();
     await page.getByRole('button', { name: /Export workflow/ }).click();
     const restoredDialog = page.getByRole('dialog', { name: 'Export workflow' });
-    await restoredDialog.getByLabel('JSON only (skip PNG wrapper)').check();
+    await restoredDialog.getByRole('tab', { name: 'JSON', exact: true }).click();
+    await expect(restoredDialog.getByRole('textbox')).toHaveValue(/"nodes"/);
     const restored = JSON.parse(await restoredDialog.getByRole('textbox').inputValue());
     const original = format === 'cwl' ? cwlWorkflow : qcWorkflow;
-    expect(restored.name).toBe(original.name);
+    // The original is still open in its tab, so the import is told apart by its name.
+    expect(restored.name).toBe(`${original.name} (2)`);
     expect(restored.nodes).toEqual(original.nodes);
     expect(restored.edges).toEqual(original.edges);
     expect(restored.groups).toEqual(original.groups);
@@ -178,10 +177,9 @@ for (const [label, extension, format] of [
 test('shows a converter rejection and offers no mislabeled CWL download', async ({ page }) => {
   await page.getByRole('button', { name: /Export workflow/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Export workflow' });
-  await dialog.getByRole('button', { name: 'CWL bundle (.json)' }).click();
-  await dialog.getByRole('button', { name: 'Generate' }).click();
+  await dialog.getByRole('tab', { name: 'CWL', exact: true }).click();
   await expect(dialog).toContainText("Cannot export unsupported node type 'fastqc' to CWL");
-  await expect(dialog.getByRole('button', { name: 'Download' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Download .cwl-bundle.json' })).toBeDisabled();
 });
 
 test('rejects a changed marked export with the converter detail visible', async ({ page }) => {
