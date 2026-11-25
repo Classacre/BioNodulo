@@ -37,20 +37,23 @@ export function useWorkflowValidation(isCurrentOwner: () => boolean) {
 
   // A failed validation request says nothing about the workflow: keep the last
   // known result instead of reporting it valid, and let only the newest of
-  // overlapping requests (auto-validate plus Run) update the indicator.
-  const validate = useCallback(async (wf: Workflow): Promise<WorkflowValidation | null> => {
-    const requestId = ++validateRequestId.current;
+  // overlapping requests (auto-validate plus Run) update the indicator. With
+  // `targetNodes` (Run selected) only what a run of them executes is checked,
+  // and the answer is not the whole workflow's.
+  const validate = useCallback(async (wf: Workflow, targetNodes?: readonly string[]): Promise<WorkflowValidation | null> => {
+    const part = Boolean(targetNodes?.length);
+    const requestId = part ? validateRequestId.current : ++validateRequestId.current;
     const ownerChanged = { valid: false, errors: ['The account or team changed. Validate this workflow again.'] };
     try {
-      const data = await apiPost<WorkflowValidation>('/workflow/validate', { workflow: wf });
+      const data = await apiPost<WorkflowValidation>('/workflow/validate', part ? { workflow: wf, target_nodes: targetNodes } : { workflow: wf });
       if (!isCurrentOwner()) return ownerChanged;
-      if (requestId === validateRequestId.current) setValidation(data);
+      if (!part && requestId === validateRequestId.current) setValidation(data);
       return data;
     } catch (error) {
       if (!isCurrentOwner()) return ownerChanged;
       if (getMcpRuntime()) {
         const failed = { valid: false, errors: [error instanceof Error ? error.message : 'Cloud validation failed.'] };
-        if (requestId === validateRequestId.current) setValidation(failed);
+        if (!part && requestId === validateRequestId.current) setValidation(failed);
         return failed;
       }
       logError('workflow.validate', error);

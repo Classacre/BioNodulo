@@ -5,6 +5,7 @@ import { useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
 import { persistRunOnCloudTarget, RUN_TARGETS_KEY } from '../../features/runs/cloudRunTarget';
 import { forgetNodeResultAtoms } from '../../features/runFeedback/runResults';
+import { foreignContent, noteForeignContent } from '../../features/runs/foreignContent';
 import { releaseClosedTabStorage, type ClosedTab } from '../../features/workflow/closedTabs';
 import { storedContentId } from '../../features/workflow/cloudSaveQueue';
 import { workflowDocuments } from '../../features/workflow/documents';
@@ -37,6 +38,8 @@ export function useWorkflow() {
   const hosted = isHostedEditorBuild();
   const [boot] = useState(() => {
     workflowDocuments.reset();
+    // The tabs come back with what they took from elsewhere still marked.
+    foreignContent.reload();
     // Only a local editor opens the tabs stored in this browser. The hosted
     // editor's are cloud workflows, and that record is not its own to touch.
     const local = hosted || getMcpRuntime() ? null : loadLocalWorkflows();
@@ -205,6 +208,9 @@ export function useWorkflow() {
   }, []);
 
   const updateWorkflow = useCallback((index: number, partial: Partial<Workflow>) => {
+    // A tab named after a room it joins keeps what was marked on it.
+    const before = current.current[index];
+    if (before && partial.id && partial.id !== before.id) foreignContent.rename(before.id, partial.id);
     setWorkflows(prev => prev.map((w, i) => i === index ? normalizeWorkflow({ ...w, ...partial }) : w));
   }, []);
 
@@ -213,14 +219,25 @@ export function useWorkflow() {
    * person's. A room hands a tab its content every time it connects and every
    * time the tab comes back on screen, mostly the tab's own, in the room's
    * form. Only content that differs from what the tab holds marks the tab as
-   * fed by its room, so a tab alone in its room is checked like any other.
+   * fed by its room, so a tab alone in its room is checked like any other;
+   * content that changes what a run does is not run by a queue mode until this
+   * person presses Run.
    */
   const updateWorkflowFromRoom = useCallback((index: number, partial: Partial<Workflow>) => {
     const before = current.current[index];
-    if (before && !workflowDocuments.isRoomFed(before.id)) {
-      const held = workflowSaveKey(before);
-      const handed = workflowSaveKey(normalizeWorkflow({ ...before, ...partial }));
-      if (handed !== held && storedContentId(handed) !== storedContentId(held)) workflowDocuments.noteRoomContent(before.id);
+    if (before) {
+      const roomFed = workflowDocuments.isRoomFed(before.id);
+      // Nothing is left to learn from comparing a tab that is fed and marked already.
+      if (roomFed && foreignContent.has(before.id)) foreignContent.mark(before.id);
+      else {
+        const next = normalizeWorkflow({ ...before, ...partial });
+        noteForeignContent(before, next);
+        if (!roomFed) {
+          const held = workflowSaveKey(before);
+          const handed = workflowSaveKey(next);
+          if (handed !== held && storedContentId(handed) !== storedContentId(held)) workflowDocuments.noteRoomContent(before.id);
+        }
+      }
     }
     updateWorkflow(index, partial);
   }, [updateWorkflow]);
@@ -278,6 +295,7 @@ export function useWorkflow() {
         const tab = tabFor(entry.workflow);
         added.push(tab);
         id = tab.id;
+        foreignContent.copy(entry.id, id);
       } else if (!await cloud.openCloudWorkflow(entry.id)) {
         toast.error(i18n.t('workflowTabs.reopenFailed', { name: entry.name }));
         continue;

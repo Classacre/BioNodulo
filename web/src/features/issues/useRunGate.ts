@@ -8,23 +8,13 @@
 // sample sheet are not asked about tools. A run no one pressed (a queue mode
 // running after an edit or a finished run) is refused without a word: nothing
 // opens, nothing pulses and nothing is asked, since the person is busy editing;
-// the top bar and the Issues count already say the workflow cannot run.
+// the top bar and the Issues count already say the workflow cannot run. A
+// sample sheet is checked row by row in sheetGate.ts, loaded with the sheet.
 
-import { getDefaultStore } from 'jotai';
-import { installWorkflowEnvironment } from '../../hooks/workflow/useDependencyInstall';
 import i18n from '../../i18n';
-import { getSetting } from '../../settings/store';
 import { toast } from '../../state/notifications';
 import type { ObjectInfo, ResolveReport, Workflow } from '../../types';
-import { openPanel } from '../layout/layoutActions';
-import { shellLayoutAtom } from '../layout/shellLayout';
-import { activeModalAtom, openModal } from '../modals/modalRegistry';
-import { checkGraph } from './graphChecks';
-import { GATED_KINDS, issueViewId, recheckGraph, reportReady, toolIssues, type Issue } from './issuesStore';
-import { locateNode } from './locateNode';
-import type { MissingToolsChoice } from './MissingToolsDialog';
-
-const store = getDefaultStore();
+import { GATED_KINDS, recheckGraph, reportReady, type Issue } from './issuesStore';
 
 /** The fixed id of the gate's message, so a second refused press updates it instead of stacking. */
 export const RUN_GATE_TOAST_ID = 'run-gate';
@@ -34,11 +24,12 @@ export interface GatedRun {
   workflow: Workflow;
   /** Run selected: only these nodes, and those they read from, have to be ready. */
   targetNodes?: string[];
-  /** A sample sheet: each row's workflow is checked as it will run. */
-  samples?: { workflow: Workflow }[];
   /** 'auto' when a queue mode started the run rather than a press. */
   trigger?: 'auto';
 }
+
+/** The issues among `issues` that stop a run. */
+export const gatedBlockers = (issues: Issue[]) => issues.filter(issue => GATED_KINDS.has(issue.kind) && issue.severity === 'blocker');
 
 /** The node ids the run executes: the targets and every node upstream of them. */
 function upstreamOf(workflow: Workflow, targets: readonly string[]): Set<string> {
@@ -58,119 +49,29 @@ function upstreamOf(workflow: Workflow, targets: readonly string[]): Set<string>
 
 /** The blockers that stop this press; the open workflow's are published for the panel and the canvas. */
 export function runBlockers(run: GatedRun, objectInfo: ObjectInfo): Issue[] {
-  const gated = (issues: Issue[]) => issues.filter(issue => GATED_KINDS.has(issue.kind) && issue.severity === 'blocker');
-  const own = gated(recheckGraph(run.workflow, objectInfo));
-  if (run.samples) {
-    const seen = new Map<string, Issue>();
-    for (const sample of run.samples) for (const issue of gated(checkGraph(sample.workflow, objectInfo))) seen.set(issue.id, issue);
-    return [...seen.values()];
-  }
+  const own = gatedBlockers(recheckGraph(run.workflow, objectInfo));
   if (!run.targetNodes) return own;
   const scope = upstreamOf(run.workflow, run.targetNodes);
   // A node inside a subgraph runs when the subgraph does.
   return own.filter(issue => scope.has(issue.path?.[0] ?? issue.nodeId ?? ''));
 }
 
-/** Makes the ports that need a link pulse once, so the eye finds them. */
-function pulseIssuePorts(): void {
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  requestAnimationFrame(() => {
-    for (const port of document.querySelectorAll<HTMLElement>('.bio-handle[data-issue]')) {
-      if (typeof port.animate === 'function') {
-        port.animate([{ scale: '1' }, { scale: '1.9' }, { scale: '1' }], { duration: 650, easing: 'ease-out' });
-      }
-    }
-  });
-}
-
-/** How many frames the shell gets to lay out the opened panel (and the canvas to recentre in it) before the canvas is read. */
-const LAYOUT_FRAMES = 4;
-
-function afterFrames(count: number, then: () => void): void {
-  if (count <= 0) then();
-  else requestAnimationFrame(() => afterFrames(count - 1, then));
-}
-
-/** The part of the canvas no docked panel lies over, in the window's coordinates. */
-function openCanvas(): DOMRect | null {
-  const canvas = document.querySelector('.react-flow')?.getBoundingClientRect();
-  if (!canvas) return null;
-  const { left, right } = store.get(shellLayoutAtom).insets;
-  return new DOMRect(canvas.left + left, canvas.top, Math.max(0, canvas.width - left - right), canvas.height);
-}
-
-/** Whether the issue's node, or the subgraph node that holds it on the level shown, lies wholly in the open canvas. */
-function inSight(issue: Issue): boolean {
-  const area = openCanvas();
-  const path = issue.path ?? [];
-  const viewIds = [issueViewId(issue), ...path.map((_, index) => path.slice(0, index + 1).join('.')).reverse()];
-  const drawn = Array.from(document.querySelectorAll<HTMLElement>('.react-flow__node'));
-  const element = viewIds.map(id => drawn.find(node => node.dataset.id === id)).find(found => found !== undefined);
-  if (!area || !element) return false;
-  const box = element.getBoundingClientRect();
-  return box.width > 0 && box.left >= area.left && box.right <= area.right && box.top >= area.top && box.bottom <= area.bottom;
-}
-
-/**
- * Once Issues is open, brings the first blocker on screen when the canvas
- * left beside the panel does not show it (a narrow window, a graph wider
- * than the canvas): the person sees what the message is about.
- */
-function revealFirstBlocker(issue: Issue | undefined): void {
-  const nodeId = issue?.nodeId;
-  if (!issue || !nodeId) return;
-  afterFrames(LAYOUT_FRAMES, () => {
-    if (!inSight(issue)) void locateNode({ nodeId, path: issue.path });
-  });
-}
-
 /**
  * True when nothing stops the press. Otherwise Issues opens, a message says
  * how many problems there are, the ports that need a link pulse, and the
- * first blocker is brought into view when the canvas does not show it; a run
- * no one pressed is only refused.
+ * first blocker is brought into view when the canvas does not show it
+ * (gateRefusal.ts, loaded when a press is first refused); a run no one
+ * pressed is only refused.
  */
-export function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): boolean {
+export async function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): Promise<boolean> {
   const blockers = runBlockers(run, objectInfo);
   if (blockers.length === 0) {
     toast.dismiss(RUN_GATE_TOAST_ID);
     return true;
   }
   if (run.trigger === 'auto') return false;
-  openPanel('issues');
-  toast.warning(i18n.t('issues.gate.fixToRun', { count: blockers.length }), { id: RUN_GATE_TOAST_ID });
-  pulseIssuePorts();
-  revealFirstBlocker(blockers[0]);
+  (await import('./gateRefusal')).refuseAtBlockers(blockers, run.workflow, objectInfo);
   return false;
-}
-
-/** Workflows the person chose to run without their missing tools, until the page closes; by workflow and environment. */
-const runAnyway = new Set<string>();
-/** Workflows whose install on Run failed, by workflow and environment: a run no one pressed does not try it again. */
-const installFailed = new Set<string>();
-
-function choiceKey(workflow: Workflow, report: ResolveReport): string {
-  return `${workflow.id ?? ''}\u0000${report.env_id ?? ''}`;
-}
-
-/** Asks the one question; Cancel when the dialog closes or another takes its place without an answer. */
-function askMissingTools(tools: readonly string[], installable: boolean, environmentPresent: boolean): Promise<MissingToolsChoice> {
-  return new Promise(resolve => {
-    let settled = false;
-    let opened = false;
-    const settle = (choice: MissingToolsChoice) => {
-      if (settled) return;
-      settled = true;
-      stop();
-      resolve(choice);
-    };
-    const stop = store.sub(activeModalAtom, () => {
-      const current = store.get(activeModalAtom);
-      if (current?.id === 'missingTools') opened = true;
-      else if (opened) settle('cancel');
-    });
-    openModal('missingTools', { tools, installable, environmentPresent, onChoice: settle });
-  });
 }
 
 /** What the tools step needs from the editor. */
@@ -182,11 +83,16 @@ export interface ToolsGateHost {
 
 /**
  * True when a local run of `workflow` may be sent as far as its tools go: they
- * are installed, the person installed them now, or chose to run without them.
- * A run no one pressed (`trigger` 'auto') asks nothing: it runs only when the
- * person already chose Run anyway, or installs first when the setting says so.
+ * are installed, the person installed them now, or chose to run without them
+ * (toolsGate.ts, loaded when tools are first missing). A run no one pressed
+ * (`trigger` 'auto') asks nothing: it runs only when the person already chose
+ * Run anyway, or installs first when the setting says so. Waiting for an
+ * install ends, false, when `stopped` settles (Stop) or the person closes the
+ * install's progress message; the install goes on.
  */
-export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHost, trigger?: 'auto'): Promise<boolean> {
+export async function confirmMissingTools(
+  workflow: Workflow, host: ToolsGateHost, trigger?: 'auto', stopped?: Promise<unknown>,
+): Promise<boolean> {
   const auto = trigger === 'auto';
   const report = await host.resolve(workflow);
   if (!report) {
@@ -194,25 +100,5 @@ export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHos
     return false;
   }
   if (reportReady(report)) return true;
-  const key = choiceKey(workflow, report);
-  if (runAnyway.has(key)) return true;
-  const issues = toolIssues(report, workflow, host.objectInfo);
-  const tools = [...new Set(issues.map(issue => issue.title).filter(Boolean))];
-  const installOnRun = getSetting('bionodulo.dependencies.installOnRun') && report.installable;
-  if (auto && (!installOnRun || installFailed.has(key))) return false;
-  const choice = installOnRun ? 'install' : await askMissingTools(tools, report.installable, Boolean(report.env_ready));
-  if (choice === 'cancel') return false;
-  if (choice === 'runAnyway') {
-    runAnyway.add(key);
-    return true;
-  }
-  const installed = await installWorkflowEnvironment(workflow);
-  const after = installed ? await host.resolve(workflow) : null;
-  if (after && reportReady(after)) {
-    installFailed.delete(key);
-    return true;
-  }
-  installFailed.add(key);
-  if (!auto) openPanel('issues');
-  return false;
+  return (await import('./toolsGate')).settleMissingTools(workflow, host, report, auto, stopped);
 }

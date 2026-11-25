@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import uuid
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -74,8 +75,9 @@ from bionodulo.environments.store import (
 from bionodulo.manager.diagnostics import host_diagnostics, invalidate_host_diagnostics
 from bionodulo.nodes.builtin.workflow_enhancement import PauseResumeNode
 from bionodulo.manager.resolver import _resolve_workflow_async
+from bionodulo.workflow.graph import edge_source, edge_target, upstream_nodes
 from bionodulo.workflow.ui_nodes import is_ui_only
-from bionodulo.workflow.validation import validate_workflow
+from bionodulo.workflow.validation import ValidationResult, node_id_errors, validate_workflow
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 logger = logging.getLogger(__name__)
@@ -634,14 +636,57 @@ def _environment_readiness(workflow: dict[str, Any], registry: Any) -> dict[str,
 
 @router.post("/workflow/validate")
 async def workflow_validate(request: Request, body: ValidationRequest) -> dict[str, Any]:
-    """Validate a workflow for structural correctness."""
+    """Validate a workflow for structural correctness; with target nodes, the part a run of them executes."""
     # Readiness may fetch a lock bundle from object storage, and validation may
     # import node modules: both stay off the event loop.
-    return await asyncio.to_thread(_validate_with_readiness, body.workflow, _get_registry(request))
+    return await asyncio.to_thread(
+        _validate_with_readiness, body.workflow, _get_registry(request), body.target_nodes
+    )
 
 
-def _validate_with_readiness(workflow: dict[str, Any], registry: Any) -> dict[str, Any]:
-    result = validate_workflow(workflow, registry)
+def _run_scope(workflow: dict[str, Any], target_nodes: list[str]) -> dict[str, Any]:
+    """The part of ``workflow`` a run of ``target_nodes`` executes: the targets and every node they read from.
+
+    The same part the executor plans (``WorkflowExecutor._upstream_closure``).
+    A target the workflow does not have refuses the run there, and here.
+    """
+    raw = workflow.get("nodes", [])
+    if isinstance(raw, dict):
+        ids = {str(key) for key in raw}
+    else:
+        ids = {str(node["id"]) for node in raw or [] if isinstance(node, dict) and node.get("id") is not None}
+    unknown = sorted(set(target_nodes) - ids)
+    if unknown:
+        raise ValueError(f"Unknown target node(s): {', '.join(unknown)}")
+    scope = set(target_nodes) | set(upstream_nodes(workflow, list(target_nodes)))
+    nodes: Any = (
+        {key: value for key, value in raw.items() if str(key) in scope}
+        if isinstance(raw, dict)
+        else [node for node in raw or [] if isinstance(node, dict) and str(node.get("id")) in scope]
+    )
+    edges = [
+        edge for edge in workflow.get("edges", []) or []
+        if edge_source(edge) in scope and edge_target(edge) in scope
+    ]
+    return {**workflow, "nodes": nodes, "edges": edges}
+
+
+def _validate_with_readiness(
+    workflow: dict[str, Any], registry: Any, target_nodes: list[str] | None = None
+) -> dict[str, Any]:
+    if not target_nodes:
+        result = validate_workflow(workflow, registry)
+    else:
+        try:
+            result = validate_workflow(_run_scope(workflow, target_nodes), registry)
+        except ValueError as exc:
+            result = ValidationResult(valid=False, errors=[str(exc)])
+        else:
+            # The engine refuses a node id that is no plain name before
+            # anything runs, wherever in the workflow that node is.
+            refused = [error for error in node_id_errors(workflow) if error not in result.errors]
+            if refused:
+                result = replace(result, valid=False, errors=[*refused, *result.errors])
     return {
         "valid": result.valid,
         "errors": result.errors,

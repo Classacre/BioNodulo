@@ -8,6 +8,7 @@
 // the language; only what a tool or a run said is shown as it came.
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { atom, getDefaultStore, useAtomValue, type Atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { apiGet } from '../../api/client';
@@ -301,12 +302,33 @@ export const issuesAtom: Atom<Issue[]> = atom(get => {
 export const issueCountAtom = atom(get => get(issuesAtom).length);
 export const blockerCountAtom = atom(get => get(issuesAtom).filter(issue => issue.severity === 'blocker').length);
 
-/** The Issues rail button's count, in the colour of a problem that stops a run while there is one. */
+/**
+ * The Issues rail button's count. While something stops a run it counts
+ * those, in their colour: the same number as the mark on the Run button.
+ * Otherwise it counts what there is to look at. Its words say which.
+ */
 export function useIssuesBadge(): PanelBadge {
   const count = useAtomValue(issueCountAtom);
   const blockers = useAtomValue(blockerCountAtom);
+  const { t } = useTranslation();
   if (count === 0) return null;
-  return blockers > 0 ? { text: count, tone: 'danger' } : count;
+  if (blockers === 0) return { text: count, label: t('issues.badge.toLook', { count }) };
+  const others = count - blockers;
+  const blocking = t('issues.badge.blocking', { count: blockers });
+  return { text: blockers, tone: 'danger', label: others > 0 ? `${blocking}, ${t('issues.badge.more', { count: others })}` : blocking };
+}
+
+/** The titles of the subgraph nodes that hold an issue's node, outermost first: where to look for it. */
+export function issueSubgraphTitles(issue: Pick<Issue, 'path'>, workflow: Workflow | null, objectInfo: ObjectInfo): string[] {
+  const titles: string[] = [];
+  let nodes = workflow?.nodes ?? [];
+  for (const id of issue.path ?? []) {
+    const host = nodes.find(node => node.id === id);
+    if (!host) break;
+    titles.push(nodeTitleOf(host, objectInfo[host.type] ?? null));
+    nodes = getInnerWorkflow(host)?.nodes ?? [];
+  }
+  return titles;
 }
 
 /** The canvas id of an issue's node: inside a subgraph, the ids of the levels joined by dots. */

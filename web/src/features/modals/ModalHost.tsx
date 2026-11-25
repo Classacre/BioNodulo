@@ -33,7 +33,8 @@ export interface ModalShell {
   applyWorkflow: (workflow: Workflow) => void;
   /** The workflow went out whole, in a file that can be imported again. */
   markExported: (workflow: Workflow) => void;
-  submitBatch: (runs: SampleSheetRun[]) => void;
+  /** Resolves to the ids of the runs the sheet started. */
+  submitBatch: (runs: SampleSheetRun[]) => Promise<readonly string[]>;
   focusNode: (nodeId: string) => void;
   openRecent: (entry: RecentWorkflow) => void | Promise<void>;
   openCloudWorkflow: (id: string) => void;
@@ -101,7 +102,7 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
     }
     case 'batchSheet': {
       const Modal = MODALS.batchSheet.component;
-      return <Modal workflow={shell.workflow} onSubmit={shell.submitBatch} onClose={close} />;
+      return <Modal workflow={shell.workflow} objectInfo={shell.objectInfo} onSubmit={shell.submitBatch} onClose={close} />;
     }
     case 'gettingStarted': {
       const Modal = MODALS.gettingStarted.component;

@@ -988,6 +988,21 @@ the editor, the node catalogue and the room, nothing else: for them the editor
 hides Run, Files and the assistant and does not open the host's event socket
 (the editor knows them by a quick-tunnel address opened with an invitation).
 
+### Runs nobody pressed
+
+The queue modes of a local editor ("On change" and "Instant") start runs by
+themselves, so they run only what this person made or has run. Content that
+was not made in this editor marks its tab (`web/src/features/runs/foreignContent.ts`):
+an edit a room applied, the content of a room just joined, an assistant draft
+the person applied, a version of the shared workflow restored. A marked tab,
+and any tab while it is bound to a room, is not run by a queue mode until the
+person presses Run (or Run on cloud, or a sample sheet) for the whole tab;
+Run selected does not count, as it runs a part. The marks are kept in the
+browser by workflow id, so a reload keeps them. The run path refuses a run
+whose trigger is `auto` for such a tab as well, and the mode's chip and the
+run menu say that the mode is paused and why. Without this a guest of a
+desktop host could make the host's machine run a Command node by typing it.
+
 ## Catalogs and compatibility
 
 The runtime includes existing Python nodes and descriptor-driven CWL

@@ -1,4 +1,4 @@
-export { useQueueMode, type UseQueueModeArgs, type UseQueueModeResult } from './useQueueMode';
+export { queueContentOpened, useQueueMode, type UseQueueModeArgs, type UseQueueModeResult } from './useQueueMode';
 export { useWorkflow } from './useWorkflow';
 export { useWorkflowMessages } from './useWorkflowMessages';
 export {

@@ -3,8 +3,10 @@
 // and the commands module turns it into the toggle command and its default
 // key binding. Adding a panel is adding its id and its descriptor here.
 
+import { getDefaultStore } from 'jotai';
 import { lazy, type ReactNode } from 'react';
 import { getSetting } from '../../settings/store';
+import { openPanelsAtom } from '../../state/layoutAtoms';
 import { hostOnly, notHostGuest, type CommandContext } from '../../commands/context';
 import { useIssuesBadge } from '../issues/issuesStore';
 import { captureNodeSearchTyping } from '../nodeSearch/typeahead';
@@ -60,8 +62,12 @@ export interface PanelHostContext {
   clerkAuth: UseClerkAuthResult;
 }
 
-/** A rail badge: a count or a short mark, or one drawn in the colour of a problem that stops a run. */
-export type PanelBadge = number | string | { text: number | string; tone: 'danger' } | null;
+/**
+ * A rail badge: a count or a short mark, or one drawn in the colour of a
+ * problem that stops a run, with what it counts in words for the button's
+ * name and tooltip.
+ */
+export type PanelBadge = number | string | { text: number | string; tone?: 'danger'; label?: string } | null;
 
 /** What the frame a panel is shown in lets the panel do. */
 export interface PanelFrame {
@@ -232,7 +238,9 @@ export const PANELS: readonly PanelDescriptor[] = [
   },
   {
     // Only while there is something to show: what would stop a run, or what
-    // stopped the last one. Opened by the run gate when Run is refused.
+    // stopped the last one. Opened by the run gate when Run is refused. An
+    // open panel keeps its button when its last issue is fixed (it says
+    // there is nothing left), so it can be closed where it was opened.
     id: 'issues',
     titleKey: 'panels.issues',
     commandTitleKey: 'commandPalette.commands.issues.toggle',
@@ -241,7 +249,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     group: 'status',
     order: 10,
     commandId: 'issues.toggle',
-    when: ctx => Boolean(ctx.hasIssues),
+    when: ctx => Boolean(ctx.hasIssues) || getDefaultStore().get(openPanelsAtom).includes('issues'),
     useBadge: useIssuesBadge,
     render: (_host, frame) => <IssuesPanel onClose={frame.close} />,
   },

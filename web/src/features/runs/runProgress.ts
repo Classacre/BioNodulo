@@ -4,11 +4,12 @@
 // All of it is derived from the runs store, so a node event re-renders these
 // readers only when one of their numbers changes.
 
-import { atom } from 'jotai';
+import { atom, getDefaultStore } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { getSetting } from '../../settings/store';
 import { canvasRunScopeAtom, isActiveRun, runsAtom } from '../../state/runs';
 import type { NodeStatus, RunRecord, Workflow } from '../../types';
+import { rightDockAtom } from '../layout/dockLayout';
 import { setRunsDrawerOpen } from '../layout/layoutActions';
 import { runFeedback } from '../runFeedback/runFeedback';
 import { isOwnRun, ownRunIdsAtom } from './runOwnership';
@@ -149,11 +150,21 @@ export const otherActiveRunsAtom = selectAtom(
   (a, b) => a.queued === b.queued && a.running === b.running,
 );
 
+/** A field of the Inspector has the focus: the person is typing a value there. */
+function typingInInspector(): boolean {
+  if (getDefaultStore().get(rightDockAtom) !== 'inspector') return false;
+  const focused = document.activeElement;
+  return focused instanceof HTMLElement && focused.closest('.right-dock[data-dock="inspector"]') !== null;
+}
+
 /**
  * Every way of starting a run calls this once the run is submitted. The Runs
  * panel opens only when the person asked for that in the settings: open, it
- * covers the side of the canvas where a workflow's outputs usually are.
+ * covers the side of the canvas where a workflow's outputs usually are. It
+ * does not take the side from an Inspector field being typed in, which would
+ * drop what was typed: only a run nobody pressed starts while the focus is
+ * there (a press moves it to the button, and Run's keys do not work there).
  */
 export function revealRunsOnStart(): void {
-  if (getSetting('bionodulo.runs.openOnRun')) setRunsDrawerOpen(true);
+  if (getSetting('bionodulo.runs.openOnRun') && !typingInInspector()) setRunsDrawerOpen(true);
 }

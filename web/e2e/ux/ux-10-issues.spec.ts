@@ -176,7 +176,11 @@ test.describe('Issues', () => {
     await expect(node(page, ids.show).locator('.bio-node-issue-mark')).toHaveCount(0);
     await expect(runButton(page).locator('.run-blocked-mark')).toHaveCount(0);
     await expect(issuesPanel(page).getByRole('status')).toHaveText('No issues. Ready to run.');
-    // Nothing is left to show: the rail button goes, the open panel says so.
+    // Nothing is left to show: the open panel says so and keeps its rail button, which goes with the panel.
+    await expect(issuesRail(page)).toHaveAttribute('aria-pressed', 'true');
+    await expect(issuesRail(page).locator('.rail-badge')).toHaveCount(0);
+    await issuesRail(page).click();
+    await expect(issuesPanel(page)).toHaveCount(0);
     await expect(issuesRail(page)).toHaveCount(0);
 
     await runButton(page).click();
@@ -296,7 +300,10 @@ test.describe('Issues', () => {
       edges: chain.edges,
     };
     const ids = await openTemplate(editorHost, page, graph, 'Everything');
-    await expect(issuesRail(page).locator('.rail-badge')).toHaveText('6', { timeout: 10_000 });
+    // Six rows: the badge counts the two that stop a run, the number on the Run button, and says so.
+    await expect(issuesRail(page)).toHaveAccessibleName('Issues. 2 issues stop a run, 4 more to look at', { timeout: 10_000 });
+    await expect(issuesRail(page).locator('.rail-badge')).toHaveText('2');
+    await expect(runButton(page).locator('.run-blocked-mark')).toHaveText('2');
 
     // A run of the selection gets past the gate (its nodes have what they need) and fails.
     await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
@@ -331,6 +338,46 @@ test.describe('Issues', () => {
       expect(free.top).toBe(true);
     }
     await look(page, PKG, '2-issues-panel-five-sections');
+  });
+
+  test('Run selected runs the selection while another node is not ready: the engine checks only what runs', async ({ editorHost, page }) => {
+    editorHost.api({ '/manager/resolve': READY });
+    const posted = countRuns(editorHost);
+    const checked: Array<string[] | undefined> = [];
+    // The engine's answer as it gives it: for the whole workflow the unready
+    // Text Preview refuses it, for a selection only what the selection reads from counts.
+    editorHost.api({
+      '/workflow/validate': (request: Request) => {
+        const body = request.postDataJSON() as { target_nodes?: string[] };
+        checked.push(body.target_nodes);
+        return body.target_nodes
+          ? { valid: true, errors: [], warnings: [] }
+          : { valid: false, errors: ["Node 'show' (text_preview) missing required input 'file'"], warnings: [] };
+      },
+    });
+    const graph = {
+      nodes: [
+        ...chain.nodes,
+        { id: 'show', type: 'text_preview', position: [0, 300] as [number, number], params: {} },
+      ],
+      edges: chain.edges,
+    };
+    const ids = await openTemplate(editorHost, page, graph, 'Part ready');
+
+    // The whole workflow is stopped, at the node that is not ready.
+    await runButton(page).click();
+    await expect(issuesPanel(page)).toBeVisible();
+    await expect(issuesPanel(page).locator('.issue-row')).toHaveCount(1);
+    await page.waitForTimeout(400);
+    expect(posted.count).toBe(0);
+
+    await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
+    await node(page, ids.dbg).click();
+    await page.getByRole('button', { name: 'Run options' }).click();
+    await page.getByRole('menuitem', { name: /Run selected/ }).click();
+    await expect.poll(() => posted.count).toBe(1);
+    expect(checked.at(-1)).toEqual([ids.dbg]);
+    await expect(page.locator('.island')).not.toContainText('Validation failed');
   });
 
   test('a Runs count of 12 or of 100 moves nothing in the top bar and leaves the label in the middle', async ({ editorHost, page }) => {

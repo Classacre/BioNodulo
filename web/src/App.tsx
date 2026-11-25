@@ -19,7 +19,7 @@ import { getSetting, setSetting, useSetting, useSettingsReady } from './settings
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
-import { useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
+import { queueContentOpened, useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
@@ -42,6 +42,7 @@ import { makeAppFileActionCopy } from './utils/appFileActionCopy';
 import { isDrawingOnly } from './utils/drawingOnly';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
 import { useOwnRunStorage } from './features/runs/runOwnership';
+import { foreignContent, noteForeignContent, runContentKey, useQueuePause } from './features/runs/foreignContent';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
 import {
   createCancelRunHandler,
@@ -924,6 +925,8 @@ export default function App() {
       // a shared room stays on one id; the cloud editor needs it so the template
       // persists to the workflow row the tab already has.
       const sharedWorkflow = withWorkflowId(wf, targetId);
+      // Opening a template is no edit: a queue mode runs it after the person's own edits only.
+      queueContentOpened(targetId);
       // What the tab held is one Undo away.
       workflowDocuments.contentReplaced(targetId);
       // Replace the tab's document instead of shallow-merging it. A template
@@ -1006,6 +1009,8 @@ export default function App() {
 
   const handleApplyWorkflow = useCallback((wf: Workflow) => {
     const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
+    // The assistant made it: a queue mode does not run it before the person presses Run.
+    noteForeignContent(workflowsStateRef.current[activeIndex], sharedWorkflow);
     // One undo step, also on a tab with no edit yet: Ctrl+Z brings back what
     // the tab showed, and in a room or a cloud tab that goes out like any edit.
     workflowDocuments.contentReplaced(activeWorkflowId);
@@ -1020,7 +1025,8 @@ export default function App() {
   const handleDuplicateTab = useCallback((index: number) => {
     const wf = workflows[index];
     if (!wf) return;
-    addWorkflow(duplicateWorkflow(wf, createWorkflowId(), wf.name || t('common.untitled')), { distinctName: true });
+    const copyId = addWorkflow(duplicateWorkflow(wf, createWorkflowId(), wf.name || t('common.untitled')), { distinctName: true });
+    foreignContent.copy(wf.id, copyId);
   }, [workflows, addWorkflow, t]);
 
   const handleReorderTabs = useCallback((from: number, to: number) => {
@@ -1188,22 +1194,12 @@ export default function App() {
     storageScope: browserStorageScope,
   });
 
-  const workflowResolveKey = useMemo(() => JSON.stringify({
-    id: activeWorkflow.id,
-    nodes: activeWorkflow.nodes.map(node => [
-      node.id,
-      node.type,
-      node.params,
-      node.ui?.muted,
-      node.ui?.bypassed,
-    ]),
-    edges: activeWorkflow.edges.map(edge => [
-      edge.from.node,
-      edge.from.output,
-      edge.to.node,
-      edge.to.input,
-    ]),
-  }), [activeWorkflow.id, activeWorkflow.nodes, activeWorkflow.edges]);
+  // What a run of the open workflow is made of: a note's text, a frame's
+  // title and the places of nodes are not part of it.
+  const workflowResolveKey = useMemo(
+    () => runContentKey({ id: activeWorkflow.id, nodes: activeWorkflow.nodes, edges: activeWorkflow.edges }),
+    [activeWorkflow.id, activeWorkflow.nodes, activeWorkflow.edges],
+  );
 
   // Auto-validate and resolve on workflow change. Notes, frames and reroutes
   // only draw and the backend executor already filters them out, so a
@@ -1223,10 +1219,13 @@ export default function App() {
   }, [workflowResolveKey, validate, resolve, clearResolveReport]);
 
   const latestRun = useAtomValue(latestRunAtom);
+  // A tab in a room, or holding content from a room or the assistant, is run by a press only.
+  const queuePause = useQueuePause(activeWorkflow.id);
   const { queueMode, setQueueMode } = useQueueMode({
     enabled: !editorMode,
     contentKey: workflowResolveKey,
     submitting,
+    paused: queuePause !== null,
     activeNodes: activeWorkflow.nodes,
     latestRun,
     activeWorkflowId: activeWorkflow.id,
@@ -1336,6 +1335,7 @@ export default function App() {
       )}
       topBar={{
         queueMode,
+        queuePause,
         onQueueModeChange: setQueueMode,
         dryRunPreview,
         onDryRunPreviewChange: setDryRunPreview,

@@ -78,17 +78,26 @@
   }
 }
 
+/* How many problems stop a run: a badge on the button's corner, so that it
+   coming and going does not change the button's width and move the controls
+   beside it. */
 .run-blocked-mark {
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--surface);
   color: var(--text);
+  box-shadow: 0 0 0 1px var(--border-2);
   font-size: 10px;
   font-weight: 700;
-  line-height: 16px;
+  line-height: 14px;
+  pointer-events: none;
 }
 .run-blocked-mark > span:first-child {
   display: inline-flex;
@@ -127,6 +136,15 @@
 }
 .run-split-button.is-running .run-mode-chip-label {
   background: var(--surface-2);
+}
+/* Why a queue mode that is on leaves the open tab alone, under its choices in the run menu. */
+.run-split-menu-note {
+  max-width: 220px;
+  margin: 0;
+  padding: 4px 8px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .runs-button[aria-pressed="true"] {

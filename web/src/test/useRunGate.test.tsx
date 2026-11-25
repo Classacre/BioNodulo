@@ -2,7 +2,8 @@ import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunOptions } from '../api/runs';
 import { graphIssuesAtom, issueSourcesAtom } from '../features/issues/issuesStore';
-import { RUN_GATE_TOAST_ID, passesIssueGate } from '../features/issues/useRunGate';
+import { passesSheetGate } from '../features/issues/sheetGate';
+import { RUN_GATE_TOAST_ID } from '../features/issues/useRunGate';
 import { activeModalAtom, type ModalArgs } from '../features/modals/modalRegistry';
 import { runFeedback } from '../features/runFeedback/runFeedback';
 import { submitWorkflowRun, type RunRequest, type RunSubmissionHost } from '../features/runs/runSubmission';
@@ -10,6 +11,7 @@ import { setLanguage } from '../i18n';
 import { setSetting } from '../settings/store';
 import { openPanelsAtom } from '../state/layoutAtoms';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { runQuestionOpenAtom } from '../state/runAtoms';
 import { setRuns } from '../state/runs';
 import type { ObjectInfo, ResolveReport, RunRecord, Workflow } from '../types';
 
@@ -84,8 +86,11 @@ const press = (request: Partial<RunRequest> & { workflow: Workflow }, h: RunSubm
 /** Waits for the missing-tools question and answers it. */
 async function answer(choice: 'install' | 'runAnyway' | 'cancel'): Promise<ModalArgs['missingTools']> {
   await vi.waitFor(() => expect(store.get(activeModalAtom)?.id).toBe('missingTools'));
+  // The press waits for the person, not for the engine: the Run button shows no spinner meanwhile.
+  expect(store.get(runQuestionOpenAtom)).toBe(true);
   const question = store.get(activeModalAtom)?.args as ModalArgs['missingTools'];
   question.onChoice(choice);
+  expect(store.get(runQuestionOpenAtom)).toBe(false);
   store.set(activeModalAtom, null);
   return question;
 }
@@ -119,12 +124,19 @@ describe('the run gate', () => {
     expect(store.get(openPanelsAtom)).toContain('issues');
     expect(getNotificationsSnapshot().map(toast => [toast.id, toast.tone, toast.title]))
       .toEqual([[RUN_GATE_TOAST_ID, 'warning', 'Fix 1 issue before running']]);
+    // The message names the first problem and offers to show it.
+    const gate = getNotificationsSnapshot()[0];
+    expect(gate.message).toBe('fastp: Connect Reads');
+    expect(gate.actions.map(action => action.label)).toEqual(['Locate']);
+    gate.actions[0].onClick(gate.id);
+    expect(locate.locateNode).toHaveBeenCalledWith({ nodeId: 'trim', path: undefined });
     // The list the panel shows is the one the gate read.
     expect(store.get(graphIssuesAtom)).toMatchObject({ workflowId: workflow.id, issues: [{ nodeId: 'trim', input: 'reads' }] });
 
     // A second refused press updates the same message.
     await press({ workflow: { ...workflow, nodes: [...workflow.nodes, { id: 'more', type: 'fastp', position: [0, 0], params: {} }] } }, h);
     expect(getNotificationsSnapshot().map(toast => toast.title)).toEqual(['Fix 2 issues before running']);
+    expect(getNotificationsSnapshot()[0].message).toBe('fastp: Connect Reads\nand 1 more');
   });
 
   it('stops every way of running at a blocker, and Run selected only at one it runs', async () => {
@@ -145,8 +157,8 @@ describe('the run gate', () => {
   it('checks each row of a sample sheet as it will run', () => {
     const base = flow({ linked: false });
     const filled = flow();
-    expect(passesIssueGate({ workflow: base, samples: [{ workflow: filled }] }, objectInfo)).toBe(true);
-    expect(passesIssueGate({ workflow: filled, samples: [{ workflow: filled }, { workflow: base }] }, objectInfo)).toBe(false);
+    expect(passesSheetGate({ workflow: base, samples: [{ workflow: filled }] }, objectInfo)).toBe(true);
+    expect(passesSheetGate({ workflow: filled, samples: [{ workflow: filled }, { workflow: base }] }, objectInfo)).toBe(false);
   });
 
   it('asks once about missing tools before a local run; Cancel sends nothing', async () => {

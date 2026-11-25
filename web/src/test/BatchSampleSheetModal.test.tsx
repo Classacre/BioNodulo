@@ -46,7 +46,7 @@ describe('BatchSampleSheetModal i18n', () => {
     const { default: BatchSampleSheetModal } = await import('../components/modals/BatchSampleSheetModal');
     const { setLanguage } = await import('../i18n');
     const onClose = vi.fn();
-    const onSubmit = vi.fn<(runs: SampleSheetRun[]) => void>();
+    const onSubmit = vi.fn<(runs: SampleSheetRun[]) => Promise<readonly string[]>>(async runs => runs.map(run => `run-${run.rowIndex}`));
 
     await setLanguage('es');
 
@@ -142,7 +142,7 @@ describe('BatchSampleSheetModal i18n', () => {
   it('maps declared workflow parameter columns to runtime overrides without replacing placeholders', async () => {
     const { default: BatchSampleSheetModal } = await import('../components/modals/BatchSampleSheetModal');
     const onClose = vi.fn();
-    const onSubmit = vi.fn<(runs: SampleSheetRun[]) => void>();
+    const onSubmit = vi.fn<(runs: SampleSheetRun[]) => Promise<readonly string[]>>(async runs => runs.map(run => `run-${run.rowIndex}`));
 
     render(
       <BatchSampleSheetModal

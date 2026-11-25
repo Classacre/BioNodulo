@@ -5,6 +5,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { Workflow } from '../../types';
+import { foreignContent } from '../runs/foreignContent';
 
 export type DocumentViewport = { x: number; y: number; scale: number };
 
@@ -468,6 +469,7 @@ export class WorkflowDocuments {
       this.baselines.set(to, baseline);
     }
     if (this.roomFed.delete(from)) this.roomFed.add(to);
+    foreignContent.rename(from, to);
     const status = this.statuses.get(from);
     if (status) {
       this.statuses.delete(from);

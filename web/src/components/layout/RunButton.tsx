@@ -10,7 +10,7 @@ import { useCommand } from '../../commands/useCommand';
 import {
   activeRunProgressAtom, otherActiveRunsAtom, progressPercent, type OtherActiveRuns, type RunProgress,
 } from '../../features/runs/runProgress';
-import { runSubmittingAtom } from '../../state/runAtoms';
+import { runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
 
 function withShortcut(label: string, binding?: string | null): string {
   return binding ? `${label} (${binding})` : label;
@@ -40,6 +40,8 @@ export interface RunButtonProps {
   menuTitle: string;
   /** Names of the modes that change what Run does, such as a dry run or a queue mode. */
   modes?: readonly string[];
+  /** What the person should know about those modes now (a queue mode that is paused, and why). */
+  modesNote?: string | null;
   /** How many problems would stop a run; shown as a warning mark when above 0. */
   blockedCount?: number;
 }
@@ -51,9 +53,11 @@ export interface RunButtonProps {
  * the run's progress along its bottom edge. Someone else's run of the same
  * workflow leaves it on Run.
  */
-export default function RunButton({ menuItems, menuTitle, modes = [], blockedCount = 0 }: RunButtonProps) {
+export default function RunButton({ menuItems, menuTitle, modes = [], modesNote = null, blockedCount = 0 }: RunButtonProps) {
   const { t } = useTranslation();
   const submitting = useAtomValue(runSubmittingAtom);
+  // A question of the press is open: nothing is being sent, so no spinner.
+  const answering = useAtomValue(runQuestionOpenAtom);
   const progress = useAtomValue(activeRunProgressAtom);
   const others = useAtomValue(otherActiveRunsAtom);
   const readOnly = Boolean(useCommandContext()?.readOnlyViewer);
@@ -98,7 +102,7 @@ export default function RunButton({ menuItems, menuTitle, modes = [], blockedCou
       >
         {progress
           ? <Icon name="stop" size={14} />
-          : submitting ? <Icon name="spinner" size={14} /> : <Icon name="play" size={14} />}
+          : submitting && !answering ? <Icon name="spinner" size={14} /> : <Icon name="play" size={14} />}
         <span className="run-split-label" data-sizer={progress ? t('topbar.run') : t('topbar.stop')}>
           {progress ? t('topbar.stop') : t('topbar.run')}
         </span>
@@ -127,7 +131,7 @@ export default function RunButton({ menuItems, menuTitle, modes = [], blockedCou
             setMenu({ focus: 'first' });
           }}
           aria-haspopup="menu"
-          title={t('topbar.modeChipTitle', { mode: modes.join(' · ') })}
+          title={modesNote ?? t('topbar.modeChipTitle', { mode: modes.join(' · ') })}
         >
           <span className="run-mode-chip-label">{modes.join(' · ')}</span>
         </button>

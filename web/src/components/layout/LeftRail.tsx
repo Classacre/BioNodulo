@@ -27,20 +27,23 @@ interface RailButtonProps {
   /** The panel the button opens: where focus returns when that panel closes. */
   panelId?: string;
   badge?: ReactNode;
+  /** What the badge counts, in words: added to the button's name and tooltip. */
+  badgeLabel?: string;
 }
 
-function RailButton({ commandId, active, waiting = false, icon, label, showLabel = false, panelId, badge }: RailButtonProps) {
+function RailButton({ commandId, active, waiting = false, icon, label, showLabel = false, panelId, badge, badgeLabel }: RailButtonProps) {
   const { t } = useTranslation();
   const command = useCommand(commandId);
   if (!command.visible) return null;
   const { shortcut } = command;
   const name = shortcut ? `${label} (${shortcut})` : label;
+  const said = [waiting ? t('panels.waitingHint') : '', badgeLabel ?? ''].filter(Boolean);
   return (
     <Tooltip
       placement="right"
       content={
         <span className="rail-tooltip">
-          <span>{waiting ? `${label}. ${t('panels.waitingHint')}` : label}</span>
+          <span>{[label, ...said].join('. ')}</span>
           {shortcut && <kbd>{shortcut}</kbd>}
         </span>
       }
@@ -48,7 +51,7 @@ function RailButton({ commandId, active, waiting = false, icon, label, showLabel
       <button
         className={`rail-btn ${showLabel ? 'has-label' : ''} ${active ? 'active' : ''}${waiting ? ' is-waiting' : ''}`}
         onClick={() => { void command.run(); }}
-        aria-label={waiting ? `${name}. ${t('panels.waitingHint')}` : name}
+        aria-label={[name, ...said].join('. ')}
         aria-pressed={active}
         data-rail-panel={panelId}
         type="button"
@@ -61,30 +64,33 @@ function RailButton({ commandId, active, waiting = false, icon, label, showLabel
   );
 }
 
-/** Calls the descriptor's badge hook; mounted only for panels that have one. */
-function RailBadge({ useBadge }: { useBadge: () => PanelBadge }) {
-  const value = useBadge();
+function badgeElement(value: PanelBadge): ReactNode {
   if (value === null || value === '') return null;
   if (typeof value === 'object') return <span className="rail-badge" data-tone={value.tone} aria-hidden="true">{value.text}</span>;
   return <span className="rail-badge" aria-hidden="true">{value}</span>;
+}
+
+/** A panel's button with the badge its descriptor's hook gives; mounted only for panels that have one. */
+function BadgedRailButton({ useBadge, ...button }: RailButtonProps & { useBadge: () => PanelBadge }) {
+  const value = useBadge();
+  const badgeLabel = value !== null && typeof value === 'object' ? value.label : undefined;
+  return <RailButton {...button} badge={badgeElement(value)} badgeLabel={badgeLabel} />;
 }
 
 function PanelButton({ panel, open, showLabel }: { panel: PanelDescriptor; open: boolean; showLabel?: boolean }) {
   const { t } = useTranslation();
   const layout = useAtomValue(shellLayoutAtom);
   const waiting = open && panelWaiting(layout, panel.id);
-  return (
-    <RailButton
-      commandId={panel.commandId}
-      active={open && !waiting}
-      waiting={waiting}
-      icon={panel.icon}
-      label={t(panel.titleKey)}
-      showLabel={showLabel}
-      panelId={panel.id}
-      badge={panel.useBadge && <RailBadge useBadge={panel.useBadge} />}
-    />
-  );
+  const button: RailButtonProps = {
+    commandId: panel.commandId,
+    active: open && !waiting,
+    waiting,
+    icon: panel.icon,
+    label: t(panel.titleKey),
+    showLabel,
+    panelId: panel.id,
+  };
+  return panel.useBadge ? <BadgedRailButton {...button} useBadge={panel.useBadge} /> : <RailButton {...button} />;
 }
 
 const Separator = () => <div className="rail-sep" />;

@@ -30,7 +30,7 @@ import { computeSpecAtom } from '../../state/appAtoms';
 import { confirmDialog, promptDialog } from '../../state/dialogs';
 import { appendLog } from '../../state/logs';
 import { toast } from '../../state/notifications';
-import { runSubmittingAtom } from '../../state/runAtoms';
+import { runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
 import { logError } from '../../state/logging';
 import { addRun, getRuns, updateRun } from '../../state/runs';
 import { logTelemetry } from '../../state/telemetry';
@@ -47,6 +47,7 @@ import { confirmMissingTools, passesIssueGate } from '../issues/useRunGate';
 import { showConsole } from '../layout/layoutActions';
 import { dryRunSummary, runFeedback, type DryRunSummary } from '../runFeedback/runFeedback';
 import { workflowParamsHashes } from '../runFeedback/runResults';
+import { foreignContent, queuePauseOf } from './foreignContent';
 import { oneSubmissionAtATime } from './oneSubmissionAtATime';
 import { rememberOwnRun } from './runOwnership';
 import { revealRunsOnStart } from './runProgress';
@@ -76,7 +77,8 @@ export interface RunRequest {
   /**
    * 'auto' when no one pressed anything: a queue mode started the run after an
    * edit or a finished run. Such a run is refused quietly by the issue and tools
-   * gates instead of opening Issues or asking a question.
+   * gates instead of opening Issues or asking a question, and never sent for a
+   * tab the queue modes are paused for (features/runs/foreignContent).
    */
   trigger?: 'auto';
 }
@@ -85,8 +87,12 @@ export interface RunRequest {
 export interface RunSubmissionHost {
   editorMode: boolean;
   objectInfo: ObjectInfo;
-  /** Checks the workflow and updates the validation indicator; null when the check could not be made. */
-  validate: (workflow: Workflow) => Promise<WorkflowValidation | null>;
+  /**
+   * Checks the workflow and updates the validation indicator, or with target
+   * nodes checks only what a run of them executes; null when the check could
+   * not be made.
+   */
+  validate: (workflow: Workflow, targetNodes?: readonly string[]) => Promise<WorkflowValidation | null>;
   /** What the workflow needs installed on this computer; null when that could not be found out. */
   resolve: (workflow: Workflow) => Promise<ResolveReport | null>;
   /** Sends one run to this computer's engine, or through the tab's cloud save queue to the cloud runner. */
@@ -211,8 +217,10 @@ export function registerRun(run: RunRecord): void {
  * cannot run. What the editor can find itself (an input nothing fills) the
  * run gate has already stopped, with the node it concerns.
  */
-async function validateOrToast(workflow: Workflow, host: Pick<RunSubmissionHost, 'validate'>): Promise<boolean> {
-  const validation = await host.validate(workflow);
+async function validateOrToast(
+  workflow: Workflow, host: Pick<RunSubmissionHost, 'validate'>, targetNodes?: readonly string[],
+): Promise<boolean> {
+  const validation = await (targetNodes ? host.validate(workflow, targetNodes) : host.validate(workflow));
   if (!validation || validation.valid !== false || !Array.isArray(validation.errors) || validation.errors.length === 0) {
     return true;
   }
@@ -223,15 +231,21 @@ async function validateOrToast(workflow: Workflow, host: Pick<RunSubmissionHost,
 }
 
 /** The values of the workflow's run parameters; null when the person cancelled. */
-function promptParameters(workflow: Workflow): Promise<Record<string, unknown> | null> {
-  return promptWorkflowRunParameters(workflow.parameters, promptDialog, {
-    title: i18n.t('parameters.runPromptTitle'),
-    message: parameter => (parameter.description
-      ? `${parameter.name} (${parameter.type}) — ${parameter.description}`
-      : `${parameter.name} (${parameter.type})`),
-    confirmLabel: i18n.t('parameters.runPromptConfirm'),
-    cancelLabel: i18n.t('parameters.runPromptCancel'),
-  });
+async function promptParameters(workflow: Workflow): Promise<Record<string, unknown> | null> {
+  if (!workflow.parameters?.length) return {};
+  store.set(runQuestionOpenAtom, true);
+  try {
+    return await promptWorkflowRunParameters(workflow.parameters, promptDialog, {
+      title: i18n.t('parameters.runPromptTitle'),
+      message: parameter => (parameter.description
+        ? `${parameter.name} (${parameter.type}) — ${parameter.description}`
+        : `${parameter.name} (${parameter.type})`),
+      confirmLabel: i18n.t('parameters.runPromptConfirm'),
+      cancelLabel: i18n.t('parameters.runPromptCancel'),
+    });
+  } finally {
+    store.set(runQuestionOpenAtom, false);
+  }
 }
 
 /**
@@ -434,6 +448,9 @@ interface Sending {
   /** Runs not sent yet, the one on its way included. */
   left: number;
   halted: boolean;
+  /** Settles at Stop: a step that waits for something else than the engine (an install) ends then. */
+  stopped: Promise<void>;
+  stop: () => void;
   /** Settles when the press has sent everything it is going to send. */
   settled: Promise<void>;
 }
@@ -453,8 +470,12 @@ export function runsLeftToSend(workflowId: string): number {
 export function haltSubmission(workflowId: string): Promise<void> | null {
   if (sending?.workflowId !== workflowId) return null;
   sending.halted = true;
+  sending.stop();
   return sending.settled;
 }
+
+/** The ways of starting runs that run all of the tab: the person has run what it holds. */
+const RUNS_WHOLE_TAB: ReadonlySet<RunKind> = new Set(['run', 'runOnCloud', 'sampleSheet']);
 
 /** The ids of the runs this press listed as this person's, in the order they were sent. */
 async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise<string[]> {
@@ -462,9 +483,16 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   if (request.samples?.length === 0 || request.targetNodes?.length === 0) return started;
   const kind = kindOf(request, host.editorMode);
   const { workflow } = request;
+  // Content a room or the assistant put into the tab is run by a press, never by a queue mode.
+  if (request.trigger === 'auto' && queuePauseOf(workflow.id)) return started;
+  const seenAt = foreignContent.stamp();
   let settle = () => {};
+  let stop = () => {};
   const press: Sending = {
-    workflowId: workflow.id ?? '', left: 0, halted: false, settled: new Promise<void>(resolve => { settle = resolve; }),
+    workflowId: workflow.id ?? '', left: 0, halted: false,
+    stopped: new Promise<void>(resolve => { stop = resolve; }),
+    stop: () => stop(),
+    settled: new Promise<void>(resolve => { settle = resolve; }),
   };
   sending = press;
   store.set(runSubmittingAtom, true);
@@ -481,18 +509,22 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   // Set once a run exists on the server: what fails after that did not fail the run.
   let submitted = false;
   try {
-    if (!passesIssueGate(request, host.objectInfo)) return started;
+    if (request.samples
+      ? !(await import('../issues/sheetGate')).passesSheetGate({ workflow, samples: request.samples }, host.objectInfo)
+      : !await passesIssueGate(request, host.objectInfo)) return started;
     // Run and Run selected stop here at a workflow the engine says cannot
-    // run; the runs of a sample sheet and Run on Cloud are checked where they
-    // are submitted.
-    if ((kind === 'run' || kind === 'selection') && !await validateOrToast(workflow, host)) return started;
+    // run (Run selected at the part that runs: the selection and what it reads
+    // from); the runs of a sample sheet and Run on Cloud are checked where
+    // they are submitted.
+    if ((kind === 'run' || kind === 'selection') && !await validateOrToast(workflow, host, request.targetNodes)) return started;
     if (press.halted) return started;
     const parameters = request.samples ? {} : await promptParameters(workflow);
     if (parameters === null || press.halted) return started;
     // The hosted editor's backend never runs workflows: the cloud runner
     // checks and prepares the environment when the run is submitted. A dry
     // run installs nothing.
-    if (kind === 'run' && request.mode === 'local' && !request.dryRun && !await confirmMissingTools(workflow, host, request.trigger)) return started;
+    if (kind === 'run' && request.mode === 'local' && !request.dryRun
+      && !await confirmMissingTools(workflow, host, request.trigger, press.stopped)) return started;
     if (press.halted) return started;
     const inputs = (kind === 'run' || kind === 'runOnCloud') && request.mode === 'cloud' && !request.dryRun
       ? await stageCloudRunInputs(workflow, parameters, host)
@@ -525,6 +557,9 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     reportSubmissionError(err, kind, submitted, host, workflow);
   } finally {
     if (sending === press) sending = null;
+    if (request.trigger !== 'auto' && RUNS_WHOLE_TAB.has(kind) && started.length > 0 && workflow.id) {
+      foreignContent.clear(workflow.id, seenAt);
+    }
     settle();
     store.set(runSubmittingAtom, false);
   }
