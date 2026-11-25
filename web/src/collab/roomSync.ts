@@ -55,8 +55,7 @@ export function workflowOfSaveKey(saveKey: string): Workflow {
 }
 
 /**
- * A tab against the saved state of its cloud row
-, as `documents` keeps it:
+ * A tab against the saved state of its cloud row, as `documents` keeps it:
  * what the row holds, at which revision, and whether the tab holds anything
  * unsaved (a tab in conflict does). Null for a tab without a row.
  */
@@ -204,9 +203,9 @@ export class RoomSync {
       case 'merge':
         return this.merge(tab);
       case 'askSaved':
-        return this.answer(await this.ask({ kind: 'saved', workflowName: tab.name }));
+        return this.answer('saved', await this.ask({ kind: 'saved', workflowName: tab.name }));
       case 'askSession':
-        return this.answer(await this.ask({ kind: 'session', workflowName: tab.name }));
+        return this.answer('session', await this.ask({ kind: 'session', workflowName: tab.name }));
     }
   }
 
@@ -258,8 +257,8 @@ export class RoomSync {
     }
   }
 
-  /** Acts on an answer, with the tab and the room as they are by now. */
-  private answer(answer: RoomAnswer): void {
+  /** Acts on the answer to a question of this kind, with the tab and the room as they are by now. */
+  private answer(asked: 'saved' | 'session', answer: RoomAnswer): void {
     if (this.stopped || !answer) return;
     const tab = this.host.getWorkflow();
     if (!tab) return;
@@ -268,7 +267,9 @@ export class RoomSync {
       this.host.keepCopy({ ...tab, ...this.roomContent(tab) }, 'session');
       return this.push(tab);
     }
-    this.host.keepCopy(tab, 'mine');
+    // Asked 'session', what the tab held stays as a copy. Asked 'saved', the
+    // session's version replaces the saved one: 'both' is the answer that keeps the two.
+    if (asked === 'session') this.host.keepCopy(tab, 'mine');
     return this.adopt(tab);
   }
 
@@ -303,7 +304,6 @@ export class RoomSync {
 
   private async merge(tab: Workflow): Promise<void> {
     const base = this.base(roomContentId(tab)).content;
-
     if (!base) return this.adopt(tab);
     let result = mergeRoomContent(base, tab, this.roomContent(tab));
     if (result.overlaps > 0) {

@@ -114,7 +114,6 @@ export const localRoomTransport: SessionTransport = {
       invite: target.inviteToken ? target : null,
       joined: own ? null : { workflowId: target.workflowId, role: joined.role },
     };
-
   },
 
   leave() {

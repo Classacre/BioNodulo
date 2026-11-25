@@ -1915,7 +1915,6 @@ const en = {
       keepBoth: 'Keep both',
       sessionCopyName: '{{name}} (session version)',
     },
-
     userListRoleChangeError: "Could not change {{name}}'s role.",
     userListRemoveError: 'Could not remove {{name}}.',
     userListActiveUsers: 'Active Users',

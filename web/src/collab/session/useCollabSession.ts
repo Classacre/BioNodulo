@@ -22,7 +22,6 @@ import {
 import { logError } from '../../state/logging';
 import { emptyWorkflow } from '../../features/workflow/openWorkflow';
 import { useSettingsReady } from '../../settings/store';
-
 import type { Workflow } from '../../types';
 import { joinCloudInvite } from '../cloudInvite';
 import { collabErrorMessage, recoverAndReprompt } from '../collabAuthRecovery';

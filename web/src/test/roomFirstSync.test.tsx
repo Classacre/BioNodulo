@@ -285,7 +285,6 @@ describe('a tab that waits for its room', () => {
     expect(tabNodes(tab.current)).toEqual([['a', { x: 2 }], ['c', {}]]);
     expect(roomNodes(doc)).toEqual([['a', { x: 2 }], ['c', {}]]);
     sync.stop();
-
   });
 
   it('is not asked again once it is bound: a later sync is a merge of edits', () => {
@@ -352,11 +351,12 @@ describe('the questions', () => {
   });
 
   it('"Use the session\'s version" puts the room into the tab, one undo step away from what it held', async () => {
-    const { tab, doc, sync, beforeReplace } = abandonedEdits('theirs');
+    const { tab, doc, sync, copies, beforeReplace } = abandonedEdits('theirs');
     await waitFor(() => expect(sync.bound).toBe(true));
     expect(tabNodes(tab.current)).toEqual([['a', { x: 1 }], ['unsaved', {}]]);
     expect(roomNodes(doc)).toEqual([['a', { x: 1 }], ['unsaved', {}]]);
     expect(beforeReplace).toHaveBeenCalledTimes(1);
+    expect(copies).toEqual([]);
     sync.stop();
   });
 
@@ -869,7 +869,6 @@ describe('the room document of a tab', () => {
   });
 
   it('never goes on under another person: a change of owner drops every document', () => {
-
     const docs = new RoomDocs();
     docs.setOwner('ada');
     const doc = docs.open('wf', () => new Y.Doc());

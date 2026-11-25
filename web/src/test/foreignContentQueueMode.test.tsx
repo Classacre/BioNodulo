@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { RoomSync, type RoomHost } from '../collab/roomSync';
 import { openRoomTab } from '../collab/roomTab';
-
 import { workflowToDoc } from '../collab/yjsDoc';
 import {
   FOREIGN_CONTENT_KEY, foreignContent, noteForeignContent, runContentKey, useQueuePause,

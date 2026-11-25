@@ -191,7 +191,6 @@ export interface CollabRoomSync {
   /** The whole workflow was replaced (a template, an import, the assistant, a restored version). */
   replaceWorkflow: (workflow: Workflow) => void;
   /** Someone else is in the room right now. */
-
   othersPresent: () => boolean;
 }
 

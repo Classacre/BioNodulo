@@ -1000,7 +1000,6 @@ one, and neither may simply win. The rule (`decideFirstSync` in
   session ends, the room refuses the person, or the person changes. A session
   keeps one document per tab that was on screen during it, about as large as
   that workflow (110 kB encoded for the largest shipped template).
-
 - **Content is compared by `roomContentId`** (`yjsDoc.ts`): a digest of what a
   room holds of a workflow (name, nodes, links, frames, comments, parameters),
   whatever the order. A room without a name or without parameters was written
@@ -1049,13 +1048,11 @@ browser under `bionodulo.collab.roomMatch.v1` for the person signed in), and
 not at all when the tab left the room with edits the room may never have
 received. So a tab that comes back after a reload unchanged is still the
 room's tab. Who else is in a room comes from the room's awareness in the cloud
-
 (the Worker sends it before the content) and from `GET /api/collab/presence`
 on the app's backend (which sends a newcomer nobody until they move).
 
 Joining a room never changes a tab that holds work (`openRoomTab` in
 `web/src/collab/roomTab.ts`). The backend is asked first; a refusal changes
-
 nothing. Then the room's workflow is shown in the open tab of that id, or in
 the tab on screen when that is blank and untouched, or in a new tab with
 exactly the room's id. An open tab of that id that holds something else than
@@ -1074,7 +1071,6 @@ whole-tab snapshot is posted into a room after that.
 
 The app's backend asks for a sign-in token on runs and on its event socket
 while the setting `bionodulo.collab.enabled` is on. The editor turns it on for
-
 the length of a session and off at every start, so a session never survives a
 reload. A guest whose editor was served through the host's tunnel can reach
 the editor, the node catalogue and the room, nothing else: for them the editor

@@ -76,4 +76,3 @@ export function openCopyTab(shell: TabShell, workflow: Workflow & { id: string }
   shell.updateTab(workflows.length, { ...workflow, cloudPending: undefined, cloudRequestId: undefined });
   shell.showTab(activeIndex);
 }
-

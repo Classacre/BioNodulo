@@ -43,5 +43,4 @@ export function useWorkflowSnapshot({ workflow, storageScope = LOCAL_BROWSER_STO
     // A change of storage owner drops a picture still waiting: it shows the previous owner's workflow.
     return () => clearTimeout(timer);
   }, [workflow, scopeIdentity]);
-
 }

@@ -36,7 +36,6 @@ export interface CollabRoomState {
   connected: boolean;
   connecting: boolean;
   /** The room's content has arrived over the open connection. */
-
   synced: boolean;
   offline: boolean;
   error: string | null;
@@ -314,7 +313,6 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
 
       const ydoc = docs.open(workflowId, () => createWorkflowDoc(Doc));
       const awareness = new Awareness(ydoc);
-
       detachAwareness = attachAwareness(awareness, awarenessUserRef.current);
       destroyAwareness = () => awareness.destroy();
 

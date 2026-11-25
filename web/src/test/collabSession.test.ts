@@ -307,7 +307,6 @@ describe('a session in the editor', () => {
     expect(session().status).toBe('active');
     // The room of the workflow that is open is not left waiting for one that never comes.
     expect(store.get(requestedWorkflowIdAtom)).toBe('wf-team');
-
   });
 });
 

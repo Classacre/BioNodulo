@@ -377,7 +377,6 @@ describe('leaving a room', () => {
     late.sync.start(false);
     late.sync.stop();
     late.sync.markSynced();
-
     expect(late.sync.bridge).toBeNull();
     expect(late.doc.getMap('nodes').size).toBe(0);
   });

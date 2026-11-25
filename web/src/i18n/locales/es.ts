@@ -1913,7 +1913,6 @@ const es = {
       keepBoth: 'Conservar ambas',
       sessionCopyName: '{{name}} (versión de la sesión)',
     },
-
     userListRoleChangeError: 'No se pudo cambiar el rol de {{name}}.',
     userListRemoveError: 'No se pudo eliminar a {{name}}.',
     userListActiveUsers: 'Usuarios activos',

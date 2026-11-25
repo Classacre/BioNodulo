@@ -81,7 +81,6 @@ function shell(nodes: WorkflowNode[] = [node('a')]) {
     addTab: vi.fn(),
     showTab: vi.fn(),
     openCloudWorkflow: vi.fn(async () => true),
-
     setSharedWorkflow: vi.fn(),
     frameWorkflow: vi.fn(),
   };
