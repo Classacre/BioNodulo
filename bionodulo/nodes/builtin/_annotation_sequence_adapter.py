@@ -2,7 +2,7 @@
 # ruff: noqa: E402,F401,F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import file_name_refusal
+from bionodulo.core.paths import file_name_refusal, helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._annotation_sequence_contracts import ToolsIUCCommandContract
 from bionodulo.nodes.command_node import NodeConfigError
@@ -739,12 +739,20 @@ class _AugustusContract(ToolsIUCCommandContract):
         commands = cls._history_model_stage(inputs)
         selected = set(cls._selected_outputs(inputs))
         augustus_pipe = f"{cls._augustus_command(inputs)} | tee {shlex.quote(cls._main_output_path(inputs))}"
-        extract_cmd = ["python", str(inputs.get("extract_features_path", "extract_features.py") or "extract_features.py")]
-        if "protein" in selected:
-            extract_cmd.extend(["--protein", cls._protein_output_path(inputs)])
-        if "codingseq" in selected:
-            extract_cmd.extend(["--codingseq", cls._codingseq_output_path(inputs)])
         if "protein" in selected or "codingseq" in selected:
+            extract_features = helper_script(
+                cls.NODE_ID,
+                "extract_features.py",
+                given=inputs.get("extract_features_path"),
+                input_name="extract_features_path",
+                output=inputs.get("output"),
+                error=NodeConfigError,
+            )
+            extract_cmd = ["python", str(extract_features)]
+            if "protein" in selected:
+                extract_cmd.extend(["--protein", cls._protein_output_path(inputs)])
+            if "codingseq" in selected:
+                extract_cmd.extend(["--codingseq", cls._codingseq_output_path(inputs)])
             augustus_pipe = f"{augustus_pipe} | {_shell_join(extract_cmd)}"
         commands.append(augustus_pipe)
         return " && ".join(commands)
@@ -1957,13 +1965,16 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         normalise = int(inputs.get("normalise", 0))
         if normalise > 0:
             cmd.extend(["--normalise", str(normalise)])
+        # A plain file name (letters, digits, '.', '-', '_'): nothing in it is
+        # read by the shell inside double quotes, so it is written there as it is,
+        # quoted once. artic gets it wrapped in single quotes, as Galaxy passes it,
+        # and sed takes those quotes out of the consensus header again.
         sample_name = cls._checked_sample_name(inputs)
-        quoted_sample_name = shlex.quote(sample_name)
         minion_command = _shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}")
-        commands.append(f"{minion_command} \"'{quoted_sample_name}'\"")
+        commands.append(f"{minion_command} \"'{sample_name}'\"")
         commands.append(_shell_join(["bgzip", "-f", f"{sample_name}.fail.vcf"]))
         commands.append(
-            f"sed -i \"1s/'{quoted_sample_name}'/{quoted_sample_name}/\" "
+            f"sed -i \"1s/'{sample_name}'/{sample_name}/\" "
             f"{shlex.quote(f'{sample_name}.consensus.fasta')}"
         )
         return " && ".join(commands)
@@ -3364,32 +3375,38 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
             cmd.extend(["--annotation_format", str(annotation_format or "genbank")])
         cmd.extend(["--protein_output", cls._report_path(inputs, "amrfinderplus_protein_output.fasta")])
 
+    # The values are the script's arguments, never part of its code.
+    VERSION_COLUMNS_SCRIPT = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "tool_version, database, database_name, *reports = sys.argv[1:]\n"
+        "version_file = Path(database) / 'version.txt'\n"
+        "database_version = version_file.read_text().strip() if version_file.is_file() else database_name\n"
+        "for report in map(Path, reports):\n"
+        "    if not report.is_file() or report.stat().st_size == 0:\n"
+        "        continue\n"
+        "    lines = report.read_text().splitlines()\n"
+        "    if not lines:\n"
+        "        continue\n"
+        "    updated = [lines[0] + '\\tDatabase version\\tTool version']\n"
+        "    updated.extend(line + '\\t' + database_version + '\\t' + tool_version for line in lines[1:])\n"
+        "    report.write_text('\\n'.join(updated) + '\\n')\n"
+    )
+
     @classmethod
     def _add_version_columns_command(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         database = str(inputs.get("database", ""))
         database_name = str(inputs.get("database_name", Path(database).name or "amrfinderplus_database"))
-        report_path = cls._report_path(inputs, "amrfinderplus_report.tsv")
-        mutation_path = cls._report_path(inputs, "mutation_all_report.tsv")
-        script = (
-            "from pathlib import Path\n"
-            f"tool_version = '{cls.VERSION}'\n"
-            f"database = Path('{database}')\n"
-            f"database_version = (database / 'version.txt').read_text().strip() if (database / 'version.txt').is_file() else '{database_name}'\n"
-            f"for report in [Path('{report_path}'), Path('{mutation_path}')]:\n"
-            "    if not report.is_file() or report.stat().st_size == 0:\n"
-            "        continue\n"
-            "    lines = report.read_text().splitlines()\n"
-            "    if not lines:\n"
-            "        continue\n"
-            "    updated = [lines[0] + '\\tDatabase version\\tTool version']\n"
-            "    updated.extend(line + '\\t' + database_version + '\\t' + tool_version for line in lines[1:])\n"
-            "    report.write_text('\\n'.join(updated) + '\\n')\n"
-        )
         cmd.extend([
             "&&",
             "python",
             "-c",
-            script,
+            cls.VERSION_COLUMNS_SCRIPT,
+            cls.VERSION,
+            database,
+            database_name,
+            cls._report_path(inputs, "amrfinderplus_report.tsv"),
+            cls._report_path(inputs, "mutation_all_report.tsv"),
         ])
 
     @classmethod

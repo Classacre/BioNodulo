@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -67,6 +69,14 @@ class B2BToolsSingleSequenceNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "script.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "mkdir",
             "-p",
@@ -74,7 +84,7 @@ class B2BToolsSingleSequenceNode(CommandNode):
             cls._plots_dir(inputs),
             "&&",
             "python",
-            str(inputs.get("script_path", "script.py") or "script.py"),
+            str(script),
             "--file",
             str(inputs.get("input", "")),
             "--output",

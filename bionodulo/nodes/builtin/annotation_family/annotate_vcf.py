@@ -37,6 +37,179 @@ def _path_values(value: Any, *, key: str) -> list[str] | str:
     return paths
 
 
+# vcfanno evaluates a 'lua:' op in gopher-lua, which opens all of Lua 5.1's
+# libraries. These globals reach the system (os, io), load or find other code
+# (load*, dofile, require, package, module, debug) or the global table and
+# metatables, through which the others can be found again. Expressions that
+# compute with the annotation's values, string, table and math functions keep
+# working.
+_LUA_REFUSED_NAMES = frozenset({
+    "os", "io", "debug", "package", "require", "module", "load", "loadstring", "loadfile", "dofile",
+    "getfenv", "setfenv", "getmetatable", "setmetatable", "rawget", "rawset", "rawequal", "newproxy", "_G",
+})
+# A lua expression is not read the way Lua reads it; it is accepted only when it
+# is, from its first character to its last, a sequence of these tokens, which
+# gopher-lua (vcfanno's Lua) cannot split differently:
+#   white space  space, tab, line feed
+#   name         [A-Za-z_][A-Za-z0-9_]*
+#   number       [0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?, followed by the end, white space or
+#                one of + - * / % ^ # < > = ~ ( ) { } [ ] ; : , (never a letter, digit, _ or .)
+#   string       '...' or "..." on one line, with no backslash
+#   operator     ... .. == ~= <= >= + - * / % ^ # < > = ( ) { } [ ] ; : , .
+# Everything else is refused: a comment (--), a long bracket ([[ or [=), a
+# backslash, a carriage return or other control character, a character outside
+# ASCII, a hexadecimal number, a number that starts with a dot. Then
+# _LUA_REFUSED_NAMES is applied to the names. Inside the subset a string cannot
+# become a name: that takes _G, getfenv, load, loadstring or the like, all
+# refused, and the string metatable gives only the string library.
+_LUA_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_LUA_NUMBER_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+_LUA_STRING_RE = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"")
+_LUA_HEX_RE = re.compile(r"0[xX][0-9A-Fa-f]*")
+_LUA_SPACE = frozenset(" \t\n")
+_LUA_AFTER_NUMBER = _LUA_SPACE | frozenset("+-*/%^#<>=~(){}[];:,")
+_LUA_OPERATORS = ("...", "..", "==", "~=", "<=", ">=", *"+-*/%^#<>=(){}[];:,.")
+_LUA_DIGITS = frozenset("0123456789")
+_LUA_SUBSET = (
+    "lua expressions are checked against a plain part of Lua: names, decimal numbers, operators and "
+    "one-line '...' or \"...\" strings without a backslash"
+)
+
+
+def _lua_character_problem(code: str) -> str | None:
+    """The first character of ``code`` that no token of the accepted subset holds, described, or None."""
+    for character in code:
+        if character in _LUA_SPACE or (" " <= character <= "~" and character != "\\"):
+            continue
+        if character == "\\":
+            return "a backslash; strings may not hold escapes (put a quote of one kind inside quotes of the other)"
+        if character == "\r":
+            return "a carriage return; only spaces, tabs and line feeds may separate words"
+        if ord(character) < 0x80:
+            return f"the control character U+{ord(character):04X}; only spaces, tabs and line feeds may separate words"
+        return f"the character U+{ord(character):04X}, which is not ASCII"
+    return None
+
+
+def _lua_subset_names(code: str) -> list[str] | str:
+    """The names in the lua expression ``code``, or what in it lies outside the accepted subset."""
+    problem = _lua_character_problem(code)
+    if problem is not None:
+        return problem
+    names: list[str] = []
+    position = 0
+    while position < len(code):
+        character = code[position]
+        if character in _LUA_SPACE:
+            position += 1
+            continue
+        if code.startswith("--", position):
+            return "a comment (--); write a note as a # line in the TOML file instead"
+        if code.startswith(("[[", "[="), position):
+            return "a long bracket ([[ or [=); write text in '...' or \"...\" quotes"
+        name = _LUA_NAME_RE.match(code, position)
+        if name:
+            names.append(name.group())
+            position = name.end()
+            continue
+        number = _LUA_NUMBER_RE.match(code, position)
+        if number:
+            after = code[number.end():number.end() + 1]
+            if after and after not in _LUA_AFTER_NUMBER:
+                hexadecimal = _LUA_HEX_RE.match(code, position)
+                if hexadecimal:
+                    return f"the hexadecimal number {hexadecimal.group()}; write the number in decimal"
+                return (
+                    f"the number {number.group()} directly followed by '{after}'; a number ends with a digit "
+                    "and is followed by a space or an operator"
+                )
+            position = number.end()
+            continue
+        if character in "'\"":
+            string = _LUA_STRING_RE.match(code, position)
+            if not string:
+                return "a string that does not end on its line"
+            position = string.end()
+            continue
+        operator = next((operator for operator in _LUA_OPERATORS if code.startswith(operator, position)), None)
+        if operator is None:
+            return f"'{character}', which is not part of the accepted Lua"
+        position += len(operator)
+        if operator == "." and code[position:position + 1] in _LUA_DIGITS:
+            return "a number that starts with a dot; write 0.5 rather than .5"
+    return names
+
+
+def _lua_op_problem(op: str, where: str) -> str | None:
+    """Why the vcfanno op ``op`` (at ``where`` in the configuration) may not run, or None."""
+    text = op.lstrip()
+    if text[:4].casefold() != "lua:":
+        return None
+    names = _lua_subset_names(text[4:])
+    if isinstance(names, str):
+        return f"vcfanno_config {where}: the lua expression holds {names}; {_LUA_SUBSET}"
+    refused = sorted(set(names) & _LUA_REFUSED_NAMES)
+    if refused:
+        return (
+            f"vcfanno_config {where}: the lua expression may not use {', '.join(refused)}, which reach the "
+            "system, files, other code or the global table; compute with the annotation's values and the "
+            "string, table and math functions only"
+        )
+    return None
+
+
+def _config_strings(value: Any, path: tuple[str | int, ...]) -> Iterable[tuple[tuple[str | int, ...], str]]:
+    """Every string in the parsed TOML ``value``, with the keys and list positions that lead to it."""
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _config_strings(item, (*path, key))
+    elif isinstance(value, list):
+        for number, item in enumerate(value):
+            yield from _config_strings(item, (*path, number))
+
+
+def _config_where(path: tuple[str | int, ...]) -> str:
+    """``path`` as the configuration shows it, e.g. '[[annotation]] 2 ops' for the ops of the second block."""
+    head, rest = str(path[0]), path[1:]
+    if rest and isinstance(rest[0], int):
+        head, rest = f"[[{head}]] {rest[0] + 1}", rest[1:]
+    keys = ".".join(part for part in rest if isinstance(part, str))
+    return f"{head} {keys}" if keys else head
+
+
+def _lua_problem(payload: Mapping[str, Any]) -> str | None:
+    """Why a 'lua:' op anywhere in the vcfanno configuration ``payload`` may not run, or None.
+
+    Every string at any depth is checked, whatever key holds it: vcfanno matches
+    keys to its settings without regard to case, so the key does not tell
+    whether vcfanno reads the string as an op.
+    """
+    for path, text in _config_strings(payload, ()):
+        problem = _lua_op_problem(text, _config_where(path))
+        if problem is not None:
+            return problem
+    return None
+
+
+def _uncased_key(value: Any, path: tuple[str, ...] = ()) -> str | None:
+    """The first key at any depth of the parsed TOML ``value`` not written in lowercase, as a dotted path, or None."""
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if key != key.casefold():
+                return ".".join((*path, key))
+            found = _uncased_key(item, (*path, key))
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = _uncased_key(item, path)
+            if found is not None:
+                return found
+    return None
+
+
 def _index_suffix(annotation: Path, index: Path) -> str | None:
     for suffix in (".csi", ".tbi"):
         if index.name == f"{annotation.name}{suffix}":
@@ -189,6 +362,15 @@ class AnnotateVCFNode(CommandNode):
         except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
             return f"vcfanno_config is not valid TOML: {exc}"
 
+        # vcfanno's TOML reader (BurntSushi/toml) matches keys to its settings without regard
+        # to case, so an [[ANNOTATION]] block, a File key or a Base key would be read like the
+        # lowercase ones checked here: every key must be written in lowercase.
+        uncased = _uncased_key(payload)
+        if uncased is not None:
+            return (
+                f"vcfanno_config key '{uncased}' must be written in lowercase; vcfanno reads keys "
+                "without regard to case"
+            )
         annotations = payload.get("annotation", [])
         if not isinstance(annotations, list) or not annotations:
             return "vcfanno_config must contain at least one [[annotation]] block"
@@ -204,7 +386,7 @@ class AnnotateVCFNode(CommandNode):
         expected = {Path(path).name for path in annotation_files}
         if set(configured_files) != expected:
             return "vcfanno_config annotation basenames must exactly match annotation_files"
-        return True
+        return _lua_problem(payload) or True
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:

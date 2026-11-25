@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -43,7 +45,15 @@ class ChartsNode(CommandNode):
 
     @classmethod
     def _script(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("charts_script", "charts.r") or "charts.r")
+        script = helper_script(
+            cls.NODE_ID,
+            "charts.r",
+            given=inputs.get("charts_script"),
+            input_name="charts_script",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        return str(script)
 
     @classmethod
     def _workdir(cls, inputs: dict[str, Any]) -> str:

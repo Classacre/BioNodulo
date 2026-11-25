@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
@@ -68,7 +70,15 @@ class BigWigOutlierBedNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
         bigwigs = _as_list(inputs.get("bigwig"))
-        cmd = ["python", str(inputs.get("script", "bigwig_outlier_bed.py"))]
+        script = helper_script(
+            cls.NODE_ID,
+            "bigwig_outlier_bed.py",
+            given=inputs.get("script"),
+            input_name="script",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        cmd = ["python", str(script)]
         for bigwig in bigwigs:
             cmd.extend(["--bigwig", bigwig])
         for label in cls._bigwig_labels(inputs, bigwigs):

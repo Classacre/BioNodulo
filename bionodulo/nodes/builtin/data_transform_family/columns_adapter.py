@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -41,9 +43,17 @@ class AddInputNameAsColumnNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "add_input_name_as_column.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "add_input_name_as_column.py")),
+            str(script),
             "--input",
             str(inputs.get("input", "")),
             "--label",
@@ -168,9 +178,17 @@ class ColumnRemoveByHeaderNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "column_remove_by_header.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "column_remove_by_header.py") or "column_remove_by_header.py"),
+            str(script),
             "-i",
             str(inputs.get("input_tabular", "")),
             "-o",
@@ -286,9 +304,17 @@ class ColumnOrderHeaderSortNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "column_order_header_sort.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "column_order_header_sort.py") or "column_order_header_sort.py"),
+            str(script),
             str(inputs.get("input_tabular", "")),
             cls._output_path(inputs),
             str(inputs.get("delimiter", "\\t") or "\\t"),

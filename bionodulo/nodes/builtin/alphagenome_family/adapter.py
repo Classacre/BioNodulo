@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
 
@@ -69,9 +71,17 @@ class AlphaGenomeIntervalPredictorNode(CommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         output_mode = str(inputs.get("output_mode", "summary") or "summary")
+        script = helper_script(
+            cls.NODE_ID,
+            "alphagenome_interval_predictor.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "alphagenome_interval_predictor.py")),
+            str(script),
             "--input",
             str(inputs.get("input_bed", "")),
             "--output",
@@ -289,9 +299,17 @@ class AlphaGenomeISMScannerNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         max_workers = inputs.get("max_workers", 1) or 1
         slots = f"${{GALAXY_SLOTS:-{max_workers}}}"
+        script = helper_script(
+            cls.NODE_ID,
+            "alphagenome_ism_scanner.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "alphagenome_ism_scanner.py")),
+            str(script),
             "--input",
             str(inputs.get("input_bed", "")),
             "--output",
@@ -487,9 +505,17 @@ class AlphaGenomeSequencePredictorNode(CommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         output_mode = str(inputs.get("output_mode", "summary") or "summary")
+        script = helper_script(
+            cls.NODE_ID,
+            "alphagenome_sequence_predictor.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "alphagenome_sequence_predictor.py")),
+            str(script),
             "--input",
             str(inputs.get("input_fasta", "")),
             "--output",
@@ -694,9 +720,17 @@ class AlphaGenomeVariantEffectNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "alphagenome_variant_effect.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "alphagenome_variant_effect.py")),
+            str(script),
             "--input",
             str(inputs.get("input_vcf", "")),
             "--output",
@@ -884,9 +918,17 @@ class AlphaGenomeVariantScorerNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "alphagenome_variant_scorer.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "alphagenome_variant_scorer.py")),
+            str(script),
             "--input",
             str(inputs.get("input_vcf", "")),
             "--output",

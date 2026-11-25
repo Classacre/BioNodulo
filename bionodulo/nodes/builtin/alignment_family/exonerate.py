@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
@@ -86,8 +88,15 @@ class ExonerateNode(CommandNode):
         else:
             cmd.extend(["--showalignment", "no", "--showvulgar", "no", "--showtargetgff", "yes", "--showquerygff", "no"])
         cmd.extend([">", f"{out}/output.gff"])
-        converter = str(inputs.get("gff3_converter", "exonerategff_to_gff3.py") or "exonerategff_to_gff3.py")
-        convert_cmd = ["python", converter, f"{out}/output.gff", ">", f"{out}/output.gff3"]
+        converter = helper_script(
+            cls.NODE_ID,
+            "exonerategff_to_gff3.py",
+            given=inputs.get("gff3_converter"),
+            input_name="gff3_converter",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        convert_cmd = ["python", str(converter), f"{out}/output.gff", ">", f"{out}/output.gff3"]
         shell_cmd = _shell_join(cmd).replace("'${GALAXY_SLOTS:-", "${GALAXY_SLOTS:-").replace("}'", "}")
         return f"{shell_cmd} && {_shell_join(convert_cmd)}"
 

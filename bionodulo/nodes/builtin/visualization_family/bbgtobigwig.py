@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -69,10 +71,18 @@ class BBGToBigWigNode(CommandNode):
         ]
         input_format = cls._input_format(inputs)
         if input_format in {"gff", "gff3"}:
+            converter = helper_script(
+                cls.NODE_ID,
+                "gff_to_bed_converter.py",
+                given=inputs.get("converter_script"),
+                input_name="converter_script",
+                output=inputs.get("output"),
+                error=NodeConfigError,
+            )
             cmd.extend(
                 [
                     "python",
-                    str(inputs.get("converter_script", "gff_to_bed_converter.py") or "gff_to_bed_converter.py"),
+                    str(converter),
                     "<",
                     str(inputs.get("input1", "")),
                     ">",

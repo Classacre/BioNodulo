@@ -249,6 +249,12 @@ def test_representative_commands_and_conditional_outputs_are_stable(
     expected_names: tuple[str, ...],
     tmp_path: Path,
 ) -> None:
+    if node is family.AlphaGenomeIntervalPredictorNode:
+        # The helper is not shipped; a run names it by absolute path, outside the workspace.
+        helper = tmp_path / "galaxy-tools" / "alphagenome_interval_predictor.py"
+        helper.parent.mkdir()
+        helper.write_text("# helper\n", encoding="utf-8")
+        inputs = {**inputs, "script_path": str(helper.resolve())}
     command = node.render_command(inputs)
     rendered = " ".join(command) if isinstance(command, list) else command
     assert all(fragment in rendered for fragment in required_fragments)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 import pytest
@@ -98,14 +99,18 @@ def test_anndata_export_keeps_native_table_names_and_pinned_stack(tmp_path: Path
 
 
 def test_clustering_uses_pinned_newick_flag_and_native_filename(tmp_path: Path) -> None:
+    helper = tmp_path / "galaxy-tools" / "clustering_from_distmat.py"
+    helper.parent.mkdir()
+    helper.write_text("# helper\n", encoding="utf-8")
     assert family.ClusteringFromDistmatNode.render_command(
         {
             "distmat": "sample distances.tsv",
+            "script_path": str(helper),
             "output": "/work/clustering_from_distmat",
         }
     ) == (
         "mkdir -p /work/clustering_from_distmat && cd /work/clustering_from_distmat && "
-        "python clustering_from_distmat.py 'sample distances.tsv' result --method average --newick && "
+        f"python {shlex.quote(str(helper.resolve()))} 'sample distances.tsv' result --method average --newick && "
         "mv result.tree clustering_dendrogram.newick"
     )
     assert family.ClusteringFromDistmatNode.REQUIRED_CONDA_PACKAGES == ["python", "scipy", "pandas"]
