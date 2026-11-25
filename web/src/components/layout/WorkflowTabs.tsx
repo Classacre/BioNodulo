@@ -109,11 +109,15 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
   // Bring the active tab into view when the active index changes; at once
   // when the strip first shows, while the scroll buttons are still settling
   // its width (a smooth scroll would aim at the width it had when it began).
-  const shownOnce = useRef(false);
+  // An effect run again for the same tab (React's development check does
+  // that) changes nothing.
+  const scrolledTo = useRef<number | null>(null);
   useEffect(() => {
+    if (scrolledTo.current === active) return;
+    const first = scrolledTo.current === null;
+    scrolledTo.current = active;
     const el = itemRefs.current[active];
-    if (el?.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: shownOnce.current ? 'smooth' : 'auto' });
-    shownOnce.current = true;
+    if (el?.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: first ? 'auto' : 'smooth' });
   }, [active]);
 
   const scrollBy = (delta: number) => {
