@@ -47,67 +47,107 @@ _LUA_REFUSED_NAMES = frozenset({
     "os", "io", "debug", "package", "require", "module", "load", "loadstring", "loadfile", "dofile",
     "getfenv", "setfenv", "getmetatable", "setmetatable", "rawget", "rawset", "rawequal", "newproxy", "_G",
 })
+# A lua expression is not read the way Lua reads it; it is accepted only when it
+# is, from its first character to its last, a sequence of these tokens, which
+# gopher-lua (vcfanno's Lua) cannot split differently:
+#   white space  space, tab, line feed
+#   name         [A-Za-z_][A-Za-z0-9_]*
+#   number       [0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?, followed by the end, white space or
+#                one of + - * / % ^ # < > = ~ ( ) { } [ ] ; : , (never a letter, digit, _ or .)
+#   string       '...' or "..." on one line, with no backslash
+#   operator     ... .. == ~= <= >= + - * / % ^ # < > = ( ) { } [ ] ; : , .
+# Everything else is refused: a comment (--), a long bracket ([[ or [=), a
+# backslash, a carriage return or other control character, a character outside
+# ASCII, a hexadecimal number, a number that starts with a dot. Then
+# _LUA_REFUSED_NAMES is applied to the names. Inside the subset a string cannot
+# become a name: that takes _G, getfenv, load, loadstring or the like, all
+# refused, and the string metatable gives only the string library.
 _LUA_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_LUA_LONG_OPEN_RE = re.compile(r"\[(=*)\[")
+_LUA_NUMBER_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+_LUA_STRING_RE = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"")
+_LUA_HEX_RE = re.compile(r"0[xX][0-9A-Fa-f]*")
+_LUA_SPACE = frozenset(" \t\n")
+_LUA_AFTER_NUMBER = _LUA_SPACE | frozenset("+-*/%^#<>=~(){}[];:,")
+_LUA_OPERATORS = ("...", "..", "==", "~=", "<=", ">=", *"+-*/%^#<>=(){}[];:,.")
+_LUA_DIGITS = frozenset("0123456789")
+_LUA_SUBSET = (
+    "lua expressions are checked against a plain part of Lua: names, decimal numbers, operators and "
+    "one-line '...' or \"...\" strings without a backslash"
+)
 
 
-def _lua_names(code: str) -> list[str] | None:
-    """The names in Lua 5.1 ``code`` outside strings and comments, or None when a string or comment does not end.
+def _lua_character_problem(code: str) -> str | None:
+    """The first character of ``code`` that no token of the accepted subset holds, described, or None."""
+    for character in code:
+        if character in _LUA_SPACE or (" " <= character <= "~" and character != "\\"):
+            continue
+        if character == "\\":
+            return "a backslash; strings may not hold escapes (put a quote of one kind inside quotes of the other)"
+        if character == "\r":
+            return "a carriage return; only spaces, tabs and line feeds may separate words"
+        if ord(character) < 0x80:
+            return f"the control character U+{ord(character):04X}; only spaces, tabs and line feeds may separate words"
+        return f"the character U+{ord(character):04X}, which is not ASCII"
+    return None
 
-    Strings ('...', "..." with backslash escapes, [[...]], [==[...]==]) and
-    comments (--... and --[[...]]) are read as Lua reads them, so a name
-    cannot hide in what looks like a string here but is code to Lua.
-    """
+
+def _lua_subset_names(code: str) -> list[str] | str:
+    """The names in the lua expression ``code``, or what in it lies outside the accepted subset."""
+    problem = _lua_character_problem(code)
+    if problem is not None:
+        return problem
     names: list[str] = []
     position = 0
     while position < len(code):
         character = code[position]
+        if character in _LUA_SPACE:
+            position += 1
+            continue
         if code.startswith("--", position):
-            long_open = _LUA_LONG_OPEN_RE.match(code, position + 2)
-            if long_open:
-                end = code.find(f"]{long_open.group(1)}]", long_open.end())
-                if end < 0:
-                    return None
-                position = end + len(long_open.group(1)) + 2
-            else:
-                # Lua 5.1 and gopher-lua end a short comment at a carriage return as well as a line feed.
-                line_ends = [end for end in (code.find("\n", position), code.find("\r", position)) if end >= 0]
-                position = min(line_ends) + 1 if line_ends else len(code)
-            continue
-        long_open = _LUA_LONG_OPEN_RE.match(code, position)
-        if long_open:
-            end = code.find(f"]{long_open.group(1)}]", long_open.end())
-            if end < 0:
-                return None
-            position = end + len(long_open.group(1)) + 2
-            continue
-        if character in "'\"":
-            position += 1
-            while position < len(code) and code[position] != character:
-                if code[position] in "\n\r":
-                    return None
-                position += 2 if code[position] == "\\" else 1
-            if position >= len(code):
-                return None
-            position += 1
-            continue
+            return "a comment (--); write a note as a # line in the TOML file instead"
+        if code.startswith(("[[", "[="), position):
+            return "a long bracket ([[ or [=); write text in '...' or \"...\" quotes"
         name = _LUA_NAME_RE.match(code, position)
         if name:
-            names.append(name.group(0))
+            names.append(name.group())
             position = name.end()
             continue
-        position += 1
+        number = _LUA_NUMBER_RE.match(code, position)
+        if number:
+            after = code[number.end():number.end() + 1]
+            if after and after not in _LUA_AFTER_NUMBER:
+                hexadecimal = _LUA_HEX_RE.match(code, position)
+                if hexadecimal:
+                    return f"the hexadecimal number {hexadecimal.group()}; write the number in decimal"
+                return (
+                    f"the number {number.group()} directly followed by '{after}'; a number ends with a digit "
+                    "and is followed by a space or an operator"
+                )
+            position = number.end()
+            continue
+        if character in "'\"":
+            string = _LUA_STRING_RE.match(code, position)
+            if not string:
+                return "a string that does not end on its line"
+            position = string.end()
+            continue
+        operator = next((operator for operator in _LUA_OPERATORS if code.startswith(operator, position)), None)
+        if operator is None:
+            return f"'{character}', which is not part of the accepted Lua"
+        position += len(operator)
+        if operator == "." and code[position:position + 1] in _LUA_DIGITS:
+            return "a number that starts with a dot; write 0.5 rather than .5"
     return names
 
 
 def _lua_op_problem(op: str, where: str) -> str | None:
     """Why the vcfanno op ``op`` (at ``where`` in the configuration) may not run, or None."""
-    text = op.strip()
+    text = op.lstrip()
     if text[:4].casefold() != "lua:":
         return None
-    names = _lua_names(text[4:])
-    if names is None:
-        return f"vcfanno_config {where}: the lua expression has a string or comment that does not end"
+    names = _lua_subset_names(text[4:])
+    if isinstance(names, str):
+        return f"vcfanno_config {where}: the lua expression holds {names}; {_LUA_SUBSET}"
     refused = sorted(set(names) & _LUA_REFUSED_NAMES)
     if refused:
         return (

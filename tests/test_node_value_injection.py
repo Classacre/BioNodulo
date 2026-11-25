@@ -916,7 +916,48 @@ LUA_REFUSED = [
     "lua:x -- a note\ros.execute('touch MARKER')",
     "lua:--\r\nos.execute('touch MARKER')",
     "lua:'a carriage return\r ends this string' .. os.execute('x')",
+    # gopher-lua ends a number before a name: 0x1 os, 1e1 io, .5e1 os (review 2).
+    "lua:(function() local a=0x1os.execute('touch MARKER') end)()",
+    "lua:(function() local a=1e1io.open('/tmp/M','w') end)()",
+    "lua:(function() local a=.5e1os.execute('x') end)()",
+    # Characters gopher-lua treats as white space or as an error, that the subset does not name.
+    "lua:x\f+os.execute('x')",
+    "lua:x\v+os.execute('x')",
+    "lua:x\u00a0+os.execute('x')",
+    "lua:\ufeffos.execute('x')",
+    "lua:x\x00os.execute('x')",
+    # A refused name with a letter that only looks like ASCII (Cyrillic o, Greek omicron, fullwidth o).
+    "lua:\u043es.execute('x')",
+    "lua:\u03bfs.execute('x')",
+    "lua:\uff4fs.execute('x')",
+    "lua:x::os.execute('x')",
+    "lua:(function(...) return ... end)(os)",
+    "lua:'it\\'s' .. os.execute('x')",
+    "lua:\"say 'hi'\"os.execute('x')",
 ]
+# Honest forms the subset refuses: the node's message says what to write instead.
+LUA_HONEST_REFUSED = {
+    "lua:x -- a comment naming os.execute\n+ 1": "a comment (--); write a note as a # line in the TOML file instead",
+    "lua:x -- a comment naming os.execute\r+ 1": "a carriage return",
+    "lua:'os.execute is just text' .. [[io]] .. \"_G\"": "a long bracket ([[ or [=); write text in '...' or \"...\"",
+    "lua:'it\\'s'": "a backslash; strings may not hold escapes (put a quote of one kind inside quotes of the other)",
+    "lua:'a\\tb'": "a backslash",
+    "lua:255 + 0xff": "the hexadecimal number 0xff; write the number in decimal",
+    "lua:af < .5": "a number that starts with a dot; write 0.5 rather than .5",
+    "lua:1.": "the number 1 directly followed by '.'",
+}
+# What the subset says it found, for characters gopher-lua would read as white space or refuse.
+LUA_OUTSIDE_SUBSET = {
+    "lua:x\f+ 1": "the control character U+000C",
+    "lua:x\v+ 1": "the control character U+000B",
+    "lua:x\u00a0+ 1": "the character U+00A0, which is not ASCII",
+    "lua:\ufeffx": "the character U+FEFF, which is not ASCII",
+    "lua:\u043es": "the character U+043E, which is not ASCII",
+    "lua:x ! 1": "'!', which is not part of the accepted Lua",
+    "lua:x ~ 1": "'~', which is not part of the accepted Lua",
+    "lua:'a": "a string that does not end on its line",
+    "lua:'a\nb'": "a string that does not end on its line",
+}
 LUA_ACCEPTED = [
     "self",
     "mean",
@@ -925,10 +966,19 @@ LUA_ACCEPTED = [
     "lua:AC / AN",
     "lua:math.max(AC, 1) / string.len(ref)",
     "lua:string.format('%.3f', vals[1])",
-    "lua:'os.execute is just text' .. [[io]] .. \"_G\"",
-    "lua:x -- a comment naming os.execute\n+ 1",
-    "lua:x -- a comment naming os.execute\r+ 1",
+    "lua:'os.execute is just text' .. 'io' .. \"_G\"",
     "lua:function mean(t) local sum = 0; for i=1,#t do sum = sum + t[i] end return sum / #t end",
+    "lua:af < 1e-4",
+    "lua:af >= 1E+3 and af <= 2.5e2",
+    "lua:AC * -1.5 + -2",
+    "lua:vals[idx[1]] + t[1][2]",
+    "lua:alt[1]:sub(1, 1) ~= ref and 1 or 0",
+    "lua:\"it's\" .. 'say \"hi\"'",
+    "lua:{1, 2; x = 3}",
+    "lua:(function(...) return select('#', ...) end)(1, 2)",
+    "lua:ref..'/'..1",
+    "lua:\n\tfunction(t)\n\t\treturn #t\n\tend",
+    "lua:0.5 * 007",
 ]
 
 
@@ -953,6 +1003,54 @@ def test_vcfanno_lua_that_reaches_outside_the_annotation_is_refused(
     validation = _node(registry, "annotate_vcf").VALIDATE_INPUTS(_vcfanno_inputs(tmp_path, op, section=section))
 
     assert isinstance(validation, str) and validation.startswith(f"vcfanno_config [[{section}]] "), validation
+
+
+_LUA_REFUSED_NAME_LIST = [
+    "os", "io", "debug", "package", "require", "module", "load", "loadstring", "loadfile", "dofile",
+    "getfenv", "setfenv", "getmetatable", "setmetatable", "rawget", "rawset", "rawequal", "newproxy", "_G",
+]
+# What a refused name may stand directly after: each kind of number, each closing bracket and
+# quote, each comment and each long bracket.
+_LUA_BEFORE_NAME = [
+    "1", "1.5", "1e1", "0x1", ".5", "1.",
+    "(1)", "t[1]", "{}",
+    "'a'", '"a"',
+    "--c\n", "--c\r", "--[[c]]", "--[==[c]==]",
+    "[[s]]", "[==[s]==]", "[=[s]=]",
+]
+LUA_TOUCHING = [f"lua:(function() local a={before}{name} end)()"
+                for name in _LUA_REFUSED_NAME_LIST for before in _LUA_BEFORE_NAME]
+
+
+def test_the_touching_table_names_every_refused_name() -> None:
+    from bionodulo.nodes.builtin.annotation_family.annotate_vcf import _LUA_REFUSED_NAMES
+
+    assert set(_LUA_REFUSED_NAME_LIST) == _LUA_REFUSED_NAMES
+
+
+@pytest.mark.parametrize("section", ["annotation", "postannotation"])
+@pytest.mark.parametrize("op", LUA_TOUCHING)
+def test_vcfanno_refused_name_touching_any_token_is_refused(
+    registry: NodeRegistry, tmp_path: Path, op: str, section: str,
+) -> None:
+    validation = _node(registry, "annotate_vcf").VALIDATE_INPUTS(_vcfanno_inputs(tmp_path, op, section=section))
+
+    assert isinstance(validation, str) and validation.startswith(f"vcfanno_config [[{section}]] "), validation
+    assert "the lua expression holds " in validation or "the lua expression may not use " in validation
+
+
+LUA_SUBSET_FOUND = {**LUA_HONEST_REFUSED, **LUA_OUTSIDE_SUBSET}
+
+
+@pytest.mark.parametrize("op", sorted(LUA_SUBSET_FOUND))
+def test_vcfanno_lua_outside_the_subset_is_refused_saying_what_was_found(
+    registry: NodeRegistry, tmp_path: Path, op: str,
+) -> None:
+    validation = _node(registry, "annotate_vcf").VALIDATE_INPUTS(_vcfanno_inputs(tmp_path, op, section="annotation"))
+
+    assert isinstance(validation, str), validation
+    assert validation.startswith(f"vcfanno_config [[annotation]] 1 ops: the lua expression holds {LUA_SUBSET_FOUND[op]}"), validation
+    assert validation.endswith("one-line '...' or \"...\" strings without a backslash"), validation
 
 
 _HONEST_BLOCK = '[[annotation]]\nfile="genes.vcf.gz"\nfields=["AC"]\nops=["self"]\n'
