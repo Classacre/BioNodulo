@@ -189,15 +189,15 @@ def test_sv_stats_renders_embedded_python_command() -> None:
         "output": "/tmp/run/sv_stats",
     })
 
-    assert cmd[:3] == ["python", "-c", cmd[2]]
-    script = cmd[2]
+    assert cmd[:4] == ["python", "-I", "-c", cmd[3]]
+    script = cmd[3]
     assert "import pysam" in script
     assert "matplotlib.use('Agg')" in script
     assert "SVTYPE" in script
     assert "SVLEN" in script
     assert "json.dump(summary" in script
     assert "fig.savefig(stats_plot)" in script
-    assert cmd[3:] == [
+    assert cmd[4:] == [
         "calls.vcf.gz",
         "GRCh38.fa",
         "/tmp/run/sv_stats/stats_json.json",
