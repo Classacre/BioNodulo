@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 from typing import Any, ClassVar, Mapping
 
@@ -68,9 +69,10 @@ class PythonScriptNode(CommandNode):
 
     REQUIRED_EXECUTABLES = ["python"]
     SHELL = False
-    # Python puts the folder of the script it starts first on the module path,
-    # and that is the step folder, where another step can leave a module;
-    # PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+    # Python puts the folder of the script it starts first on the module path.
+    # The script lies in a folder of its own (_prepare_script), so the step
+    # folder, where another step can leave a module, is not that folder;
+    # PYTHONSAFEPATH=1 (Python 3.11 and later) keeps it off the path as well.
     ENV_VARS = {"PYTHONSAFEPATH": "1"}
     RUN_IN_NODE_OUTPUT_DIR = True
     CONDA_PACKAGE_CONSTRAINTS: ClassVar[Mapping[str, str]] = {}
@@ -109,8 +111,13 @@ class PythonScriptNode(CommandNode):
         validation = cls.VALIDATE_INPUTS(inputs)
         if validation is not True:
             raise ValueError(str(validation))
-        script_path = outputs[0].parent / cls.SCRIPT_FILENAME
-        script_path.parent.mkdir(parents=True, exist_ok=True)
+        node_dir = outputs[0].parent
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # A folder made for this script, which holds nothing else: before Python
+        # 3.11 PYTHONSAFEPATH is ignored and the script's own folder comes first
+        # on the module path, so that folder may not be the step folder.
+        folder = Path(tempfile.mkdtemp(prefix=f"{Path(cls.SCRIPT_FILENAME).stem}-", dir=node_dir))
+        script_path = folder / cls.SCRIPT_FILENAME
         script_path.write_text(cls.build_script(inputs, outputs), encoding="utf-8")
         inputs["_script_path"] = str(script_path)
         return script_path

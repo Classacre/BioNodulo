@@ -5,6 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
+from .absrel import HYPHY, HYPHY_LIBRARY
 
 class HyPhySM2019Node(ToolsIUCCommandContract):
     """Partition trees using the modified Slatkin-Maddison test."""
@@ -68,9 +69,8 @@ class HyPhySM2019Node(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         partitions = cls._partitions(inputs)
-        commands = [_shell_join(["ln", "-s", str(inputs.get("input_file", "")), "sm19_input.nhx"])]
+        commands = [HYPHY_LIBRARY, _shell_join(["ln", "-s", str(inputs.get("input_file", "")), "sm19_input.nhx"])]
         cmd = [
-            "hyphy",
             f"CPU={inputs.get('threads', 4)}",
             "sm",
             "--tree",
@@ -94,7 +94,7 @@ class HyPhySM2019Node(ToolsIUCCommandContract):
                 f"{out}/sm19_stdout.md",
             ]
         )
-        commands.append(_shell_join(cmd))
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

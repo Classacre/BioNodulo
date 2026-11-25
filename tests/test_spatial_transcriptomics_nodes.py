@@ -242,7 +242,8 @@ def test_cell2location_script_handles_both_signature_layouts_and_seeds(tmp_path:
             "output": str(output_dir),
         }
     )
-    script_path = output_dir / "cell2location_run.py"
+    script_path = Path(command[1])
+    assert script_path.name == "cell2location_run.py" and script_path.parent.parent == output_dir
     script = script_path.read_text()
     compile(script, str(script_path), "exec")
     assert command == ["python", str(script_path)]

@@ -210,6 +210,32 @@ def _uncased_key(value: Any, path: tuple[str, ...] = ()) -> str | None:
     return None
 
 
+# vcfanno's configuration (Config in its shared/shared.go) has three top-level
+# settings: the annotation and postannotation blocks, and base, a folder its
+# Sources() puts in front of every annotation file that is not found as written.
+# The node stages the annotation files itself and checks their names, so base is
+# refused rather than trusted to be overridden by -base-path; any other top-level
+# key is one vcfanno ignores and is refused so that what the check reads is what
+# vcfanno reads.
+_VCFANNO_TOP_LEVEL_KEYS = ("annotation", "postannotation")
+
+
+def _top_level_problem(payload: Mapping[str, Any]) -> str | None:
+    """Why a top-level key of the vcfanno configuration ``payload`` may not be there, or None."""
+    for key in payload:
+        if key == "base":
+            return (
+                "vcfanno_config key 'base' is not accepted: it puts a folder in front of every annotation file, "
+                "and this node stages the annotation files itself; remove base and name each file by its basename"
+            )
+        if key not in _VCFANNO_TOP_LEVEL_KEYS:
+            return (
+                f"vcfanno_config top-level key {key!r} is not one vcfanno reads; a configuration holds only "
+                "[[annotation]] and [[postannotation]] blocks"
+            )
+    return None
+
+
 def _index_suffix(annotation: Path, index: Path) -> str | None:
     for suffix in (".csi", ".tbi"):
         if index.name == f"{annotation.name}{suffix}":
@@ -386,7 +412,7 @@ class AnnotateVCFNode(CommandNode):
         expected = {Path(path).name for path in annotation_files}
         if set(configured_files) != expected:
             return "vcfanno_config annotation basenames must exactly match annotation_files"
-        return _lua_problem(payload) or True
+        return _lua_problem(payload) or _top_level_problem(payload) or True
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:

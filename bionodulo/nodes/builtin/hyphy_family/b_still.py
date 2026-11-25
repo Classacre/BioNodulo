@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
 
 class HyPhyBStillNode(ToolsIUCCommandContract):
     """Detect invariant or near-invariant codon sites with HyPhy B-STILL."""
@@ -54,14 +54,13 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands: list[str] = []
+        commands: list[str] = [HYPHY_LIBRARY]
         if str(inputs.get("input_nhx", "")).strip():
             commands.append(_shell_join(["ln", "-s", str(inputs.get("input_nhx", "")), "input.nhx"]))
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
 
         method = str(inputs.get("method", "Variational-Bayes") or "Variational-Bayes")
         cmd = [
-            "hyphy",
             "b-still",
             "--alignment",
             f"./{input_name}",
@@ -109,7 +108,7 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
                 f"{out}/b_still_stdout.md",
             ]
         )
-        commands.append(_shell_join(cmd))
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

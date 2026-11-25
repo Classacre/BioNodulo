@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HyPhyABSRELNode, hyphy_library, hyphy_start
 from .bgm import HyPhyBGMNode
 
 class HyPhyGARDNode(ToolsIUCCommandContract):
@@ -70,7 +70,7 @@ class HyPhyGARDNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands = [_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name])]
+        commands = [hyphy_library("HYPHYMPI"), _shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name])]
 
         datatype = str(inputs.get("datatype", "nucleotide") or "nucleotide")
         cmd = [
@@ -94,8 +94,9 @@ class HyPhyGARDNode(ToolsIUCCommandContract):
                 str(inputs.get("mode", "Normal") or "Normal"),
             ]
         )
+        launcher = f"{cls._mpirun_prefix(inputs.get('threads', 4))} "
         command = (
-            f"{cls._mpirun_prefix(inputs.get('threads', 4))} HYPHYMPI gard "
+            f"{hyphy_start('HYPHYMPI', launcher=launcher)} gard "
             f"{_shell_join(cmd)} "
             'ENV="TOLERATE_NUMERICAL_ERRORS=1;" '
             f"--output {_shell_join([f'{out}/gard_output.json'])} "

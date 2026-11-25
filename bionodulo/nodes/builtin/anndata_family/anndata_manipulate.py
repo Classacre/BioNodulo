@@ -332,9 +332,12 @@ class AnnDataManipulateNode(CommandNode):
             [
                 _shell_join(["mkdir", "-p", out]),
                 _shell_join(["cd", out]),
-                # The written script lies in the step folder, which Python puts first on the
-                # module path; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
-                _shell_join(["PYTHONSAFEPATH=1", "python", cls.SCRIPT_NAME, cls.PARAMS_NAME]),
+                # Python puts the folder of a script first on the module path, and before 3.11
+                # it ignores PYTHONSAFEPATH: the prepared script moves into a folder made for it
+                # that holds nothing else, never the step folder, where another step can write.
+                'script_folder="$(mktemp -d .anndata_manipulate-XXXXXXXX)"',
+                f'mv {cls.SCRIPT_NAME} "$script_folder/{cls.SCRIPT_NAME}"',
+                f'PYTHONSAFEPATH=1 python "$script_folder/{cls.SCRIPT_NAME}" {cls.PARAMS_NAME}',
             ]
         )
 

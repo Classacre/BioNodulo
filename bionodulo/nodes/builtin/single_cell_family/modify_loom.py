@@ -115,11 +115,14 @@ class ModifyLoomNode(CommandNode):
                 )
             )
         elif cls._file_type(inputs) == "ad":
-            # The written script lies in the step folder, which Python puts first on the
-            # module path; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+            # Python puts the folder of a script first on the module path, and before 3.11
+            # it ignores PYTHONSAFEPATH: the script gets a folder made for it that holds
+            # nothing else, never the step folder, where another step can write.
             commands.append(
-                f"cat > modify_loom_import.py <<'PY'\n{cls._import_script_body(inputs)}\nPY\n"
-                "PYTHONSAFEPATH=1 python modify_loom_import.py"
+                'script_folder="$(mktemp -d .modify_loom_import-XXXXXXXX)" && '
+                "cat > \"$script_folder/modify_loom_import.py\" <<'PY' && "
+                'PYTHONSAFEPATH=1 python "$script_folder/modify_loom_import.py"\n'
+                f"{cls._import_script_body(inputs)}\nPY"
             )
         else:
             cmd = [

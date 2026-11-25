@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
 
 class HyPhyCLNNode(ToolsIUCCommandContract):
     """Clean and normalize codon alignments with HyPhy CLN."""
@@ -51,9 +51,8 @@ class HyPhyCLNNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands = [_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name])]
+        commands = [HYPHY_LIBRARY, _shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name])]
         cmd = [
-            "hyphy",
             f"CPU={inputs.get('threads', 4)}",
             "cln",
             "--alignment",
@@ -65,7 +64,7 @@ class HyPhyCLNNode(ToolsIUCCommandContract):
             "--output",
             f"{out}/cleaned_alignment.fasta",
         ]
-        commands.append(_shell_join(cmd))
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

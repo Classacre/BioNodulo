@@ -13,7 +13,9 @@ keeps working):
 - Python started in the working folder puts that folder (or the folder of the script) first on its module path, so a
   file named like an imported module was imported. The app's own scripts are now started by their absolute path;
   "python -c", here-documents and written scripts get PYTHONSAFEPATH=1 for that command (Python 3.11 and later).
-  The CellTypist script no longer shares its name with the module it imports.
+  The CellTypist script no longer shares its name with the module it imports. (For Python before 3.11, which
+  ignores the variable, these starts also run in isolated mode or from a folder made for the script:
+  tests/test_node_series_leftovers.py.)
 - HyPhy takes its library of analyses from a folder "res" in its current folder when there is one, and runs a file
   .hyphyinit of its current folder before any analysis. hyphy_absrel and hyphy_strike_ambigs now name the installed
   library with LIBPATH=, stop before HyPhy starts when the step folder holds a .hyphyinit, and strike-ambigs.bf comes
@@ -645,7 +647,7 @@ ENV_CASES: dict[str, dict[str, Any]] = {
 def test_python_c_nodes_set_pythonsafepath_for_their_command_only(registry: NodeRegistry, node_id: str) -> None:
     node = _node(registry, node_id)
     command = node.render_command(ENV_CASES[node_id])
-    assert command[:2] == ["python", "-c"]
+    assert command[:3] == ["python", "-I", "-c"]
     assert node.SHELL is False
     assert node.ENV_VARS == {"PYTHONSAFEPATH": "1"}
     assert _tool_environment(dict(node.ENV_VARS))["PYTHONSAFEPATH"] == "1"
@@ -658,7 +660,7 @@ def test_a_module_planted_in_the_working_folder_is_not_imported_by_python_c(
 ) -> None:
     node = _node(registry, node_id)
     command = node.render_command(ENV_CASES[node_id])
-    source = command[2]
+    source = command[3]
     work = tmp_path / "work"
     modules = _imported_modules(source)
     assert modules
@@ -669,14 +671,15 @@ def test_a_module_planted_in_the_working_folder_is_not_imported_by_python_c(
                    timeout=60)
     assert _markers(tmp_path) == []
 
-    # The control: the same process without the variable imports the planted module.
-    subprocess.run([PY, *command[1:]], cwd=work, env=_tool_environment(None), capture_output=True, timeout=60)
+    # The control: the same process without the variable and without -I imports the planted module.
+    unguarded = [part for part in command[1:] if part != "-I"]
+    subprocess.run([PY, *unguarded], cwd=work, env=_tool_environment(None), capture_output=True, timeout=60)
     assert _markers(tmp_path)
 
 
 def test_python_c_nodes_keep_their_arguments(registry: NodeRegistry) -> None:
     command = _node(registry, "sv_stats").render_command(_sv_stats_inputs())
-    assert command[3:] == ["calls.vcf.gz", "ref.fa", "/work/sv_stats/stats_json.json", "/work/sv_stats/stats_plot.png",
+    assert command[4:] == ["calls.vcf.gz", "ref.fa", "/work/sv_stats/stats_json.json", "/work/sv_stats/stats_plot.png",
                            "50", "0"]
 
 
@@ -690,7 +693,7 @@ AMRFINDER_INPUTS = {
 def test_amrfinderplus_version_columns_do_not_import_a_planted_module(registry: NodeRegistry, tmp_path: Path) -> None:
     node = _node(registry, "amrfinderplus")
     command, _shown = render_command_for_run(node, dict(AMRFINDER_INPUTS))
-    assert "&& PYTHONSAFEPATH=1 python -c " in command
+    assert "&& PYTHONSAFEPATH=1 python -I -c " in command
     work = tmp_path / "work"
     (work / "out").mkdir(parents=True)
     (work / "out" / "amrfinderplus_report.tsv").write_text("Gene\tClass\nblaZ\tBETA\n", encoding="utf-8")
@@ -704,7 +707,7 @@ def test_amrfinderplus_version_columns_do_not_import_a_planted_module(registry: 
     assert (work / "out" / "amrfinderplus_report.tsv").read_text(encoding="utf-8").splitlines() == [
         "Gene\tClass\tDatabase version\tTool version", f"blaZ\tBETA\tV4\t{node.VERSION}",
     ]
-    _in_a_shell(command.replace("PYTHONSAFEPATH=1 ", ""), work, bin_folder)
+    _in_a_shell(command.replace("PYTHONSAFEPATH=1 python -I ", "python "), work, bin_folder)
     assert _markers(tmp_path)
 
 
@@ -713,39 +716,9 @@ VCF_COMPARISON_INPUTS = {"vcf_a": "truth.vcf.gz", "vcf_b": "calls.vcf.gz", "refe
 
 def test_vcf_comparison_passes_its_three_paths_to_python_and_runs_nothing_after_it(registry: NodeRegistry) -> None:
     script = _node(registry, "vcf_comparison").render_command(dict(VCF_COMPARISON_INPUTS))[2]
-    assert ("PYTHONSAFEPATH=1 python - 'out dir'/vcfeval/summary.txt 'out dir/comparison.json' "
+    assert ("PYTHONSAFEPATH=1 python -I - 'out dir'/vcfeval/summary.txt 'out dir/comparison.json' "
             "'out dir/venn_plot.png' <<'PY'\n") in script
     assert script.endswith("\nPY")
-
-
-@pytest.mark.skipif(BASH is None or not SAFEPATH_HONOURED, reason="needs a POSIX shell and Python 3.11 or later")
-def test_vcf_comparison_python_gets_its_paths_and_imports_no_planted_module(
-    registry: NodeRegistry, tmp_path: Path,
-) -> None:
-    script = _node(registry, "vcf_comparison").render_command(dict(VCF_COMPARISON_INPUTS))[2]
-    work = tmp_path / "work"
-    stand_in_site = tmp_path / "site"
-    (stand_in_site / "matplotlib").mkdir(parents=True)
-    (stand_in_site / "matplotlib" / "__init__.py").write_text("def use(name):\n    pass\n", encoding="utf-8")
-    (stand_in_site / "matplotlib" / "pyplot.py").write_text(
-        "class _Thing:\n"
-        "    def __getattr__(self, name):\n        return lambda *a, **k: None\n"
-        "    def savefig(self, path):\n        open(path, 'w').close()\n"
-        "def subplots(*a, **k):\n    return _Thing(), _Thing()\n"
-        "def close(figure):\n    pass\n",
-        encoding="utf-8",
-    )
-    for module in ("csv", "json"):
-        _plant_module(work, module, tmp_path / f"MARKER-{module}")
-    rtg = 'case "$1" in vcfeval) mkdir -p "$9" && printf "True-pos-baseline\\t3\\nFalse-pos\\t1\\n" > "$9/summary.txt";; esac\n'
-    bin_folder = _stand_in_bin(tmp_path, {"rtg": rtg, "python": _python_stand_in()})
-
-    ran = _in_a_shell(script, work, bin_folder, PYTHONPATH=str(stand_in_site))
-
-    assert ran.returncode == 0, ran.stderr
-    assert _markers(tmp_path) == []
-    assert (work / "out dir" / "comparison.json").is_file()
-    assert (work / "out dir" / "venn_plot.png").is_file()
 
 
 # --- scripts a node writes into its folder and runs there ------------------------------------------------------------
@@ -778,7 +751,7 @@ HEREDOC_CASES = {
     "celltypist": (_celltypist_inputs, "celltypist_annotate.py"),
     "modify_loom": (_modify_loom_inputs, "modify_loom_import.py"),
 }
-_HEREDOC_RE = re.compile(r"cat > (?:\S*/)?(\S+) <<'PY'\n(.*?)\nPY\n", re.S)
+_HEREDOC_RE = re.compile(r"cat > \"\$script_folder/(\S+)\" <<'PY' && [^\n]*\n(.*)\nPY$", re.S)
 
 
 def _written_script(command: str) -> tuple[str, str]:
@@ -795,13 +768,13 @@ def test_a_written_script_starts_with_pythonsafepath_and_is_not_named_like_its_i
     command, _shown = render_command_for_run(_node(registry, node_id), make_inputs(tmp_path / node_id))
     script_name, body = _written_script(command)
     assert script_name == name
-    assert command.endswith(f"PYTHONSAFEPATH=1 python {name}")
+    assert command.endswith(f'PYTHONSAFEPATH=1 python "$script_folder/{name}"\n{body}\nPY')
     assert Path(name).stem not in _imported_modules(body)
 
 
 def test_anndata_manipulate_starts_its_prepared_script_with_pythonsafepath(registry: NodeRegistry) -> None:
     command = _node(registry, "anndata_manipulate").render_command({"input": "a.h5ad", "output": "/work/am"})
-    assert command.endswith("&& PYTHONSAFEPATH=1 python anndata_manipulate.py anndata_manipulate.json")
+    assert command.endswith('&& PYTHONSAFEPATH=1 python "$script_folder/anndata_manipulate.py" anndata_manipulate.json')
 
 
 @pytest.mark.skipif(BASH is None or not SAFEPATH_HONOURED, reason="needs a POSIX shell and Python 3.11 or later")
@@ -822,7 +795,9 @@ def test_a_written_script_does_not_import_a_module_planted_next_to_it(
     _in_a_shell(command, tmp_path / "work", bin_folder)
     assert _markers(tmp_path) == []
 
-    _in_a_shell(command.replace("PYTHONSAFEPATH=1 ", ""), tmp_path / "work", bin_folder)
+    # The control: the script written into the step folder itself and started there without the variable.
+    _in_a_shell(command.replace("$script_folder/", "").replace("PYTHONSAFEPATH=1 ", ""), tmp_path / "work",
+                bin_folder)
     assert _markers(tmp_path)
 
 

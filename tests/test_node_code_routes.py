@@ -385,7 +385,7 @@ def test_amas_stages_its_inputs_in_a_sub_folder_and_starts_the_module_safely(
     assert "ln -sfn /data/concat.phy amas_inputs/argparse.py" in command or \
         "ln -sfn /data/gene1.fas amas_inputs/argparse.py" in command
     assert " argparse.py" not in command.replace("amas_inputs/argparse.py", "")
-    assert "PYTHONSAFEPATH=1 python -m amas.AMAS" in command
+    assert "PYTHONSAFEPATH=1 python -I -m amas.AMAS" in command
     assert "--in-files amas_inputs/argparse.py" in command
 
 

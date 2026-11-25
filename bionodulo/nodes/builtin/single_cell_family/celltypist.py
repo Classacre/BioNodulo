@@ -133,12 +133,16 @@ class CellTypistNode(CommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
+        # Python puts the folder of a script first on the module path, and before 3.11
+        # it ignores PYTHONSAFEPATH: the script gets a folder made for it that holds
+        # nothing else, never the step folder, where another step can write.
         return (
             f"mkdir -p {shlex.quote(out)} && cd {shlex.quote(out)} && "
-            f"cat > {SCRIPT_NAME} <<'PY'\n"
+            'script_folder="$(mktemp -d .celltypist_annotate-XXXXXXXX)" && '
+            f"cat > \"$script_folder/{SCRIPT_NAME}\" <<'PY' && "
+            f'PYTHONSAFEPATH=1 python "$script_folder/{SCRIPT_NAME}"\n'
             f"{cls._script_body(inputs)}\n"
-            f"PY\n"
-            f"PYTHONSAFEPATH=1 python {SCRIPT_NAME}"
+            "PY"
         )
 
     @classmethod

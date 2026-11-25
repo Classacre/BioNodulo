@@ -124,7 +124,11 @@ def r_number(value: object) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            # A whole number past the float range (some 300 digits and more).
+            return None
     else:
         text = str(value).strip(" ")
         if not _DECIMAL_RE.fullmatch(text):
@@ -133,10 +137,19 @@ def r_number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _shown(value: object) -> str:
+    """``value`` quoted for a message, cut short; a whole number too long for str() is described instead."""
+    try:
+        text = str(value)
+    except ValueError:
+        return "a whole number with too many digits"
+    return repr(text if len(text) <= 60 else f"{text[:57]}...")
+
+
 def r_number_literal(value: object, *, input_name: str) -> str:
     """``value`` written as an R number, or a ValueError naming ``input_name`` when it is not a finite number."""
     if r_number(value) is None:
-        raise ValueError(f"Input '{input_name}' must be a number, not {str(value)!r}")
+        raise ValueError(f"Input '{input_name}' must be a number, not {_shown(value)}")
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):

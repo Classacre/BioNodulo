@@ -12,26 +12,49 @@ from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsI
 # and the current folder is the step folder, where another step can write. So the
 # command looks up the installed library (HYPHY_PATH when the person set it, else
 # share/hyphy next to the program) and names it with LIBPATH=, which overrides both.
-# The other file HyPhy reads from its current folder, .hyphyinit, is refused in
-# HYPHY below, right before HyPhy starts.
-HYPHY_LIBRARY = (
-    'hyphy_library="${HYPHY_PATH:-$(dirname "$(command -v hyphy)")/../share/hyphy}" && '
-    '{ case "$hyphy_library" in /*) test -f "$hyphy_library/TemplateBatchFiles/files.lst" ;; *) false ;; esac || '
-    '{ echo "HyPhy\'s installed library was not found at $hyphy_library; set HYPHY_PATH to the folder '
-    'that holds TemplateBatchFiles" >&2; exit 1; }; }'
-)
+# The other file HyPhy reads from its current folder, .hyphyinit, is refused by
+# hyphy_start below, right before HyPhy starts.
+def hyphy_library(program: str = "hyphy") -> str:
+    """Shell text that sets hyphy_library to the library installed with ``program``, or stops the step.
+
+    hyphy and HYPHYMPI are built from the same main() and installed side by
+    side, with the library in share/hyphy under the same prefix.
+    """
+    return (
+        f'hyphy_library="${{HYPHY_PATH:-$(dirname "$(command -v {program})")/../share/hyphy}}" && '
+        '{ case "$hyphy_library" in /*) test -f "$hyphy_library/TemplateBatchFiles/files.lst" ;; *) false ;; esac || '
+        '{ echo "HyPhy\'s installed library was not found at $hyphy_library; set HYPHY_PATH to the folder '
+        'that holds TemplateBatchFiles" >&2; exit 1; }; }'
+    )
+
+
+HYPHY_LIBRARY = hyphy_library()
 # Before any analysis, HyPhy also runs the file .hyphyinit of its current folder
 # as a batch file when it can open one (main() in the same source file: prefFile
-# is baseDir, the current folder unless USEPATH= is given, plus "/.hyphyinit",
-# and failing that baseArgDir, the current folder unless BASEPATH= is given, plus
-# ".hyphyinit"; then ReadBatchFile(prefFile, ex); ex.Execute();). LIBPATH= does
-# not change that, so the command stops, right before HyPhy starts, when the step
-# folder holds a .hyphyinit (a link that leads nowhere included).
+# is baseDir, the current folder unless USEPATH= is given, plus "/.hyphyinit";
+# failing that, baseArgDir plus ".hyphyinit", where baseArgDir is by then the
+# library LIBPATH= names, set when files.lst was read from it). So the first
+# read is the step folder whatever LIBPATH= says, and the command stops, right
+# before HyPhy starts, when the step folder holds a .hyphyinit (a link that
+# leads nowhere included).
 HYPHY_INIT_CHECK = (
     '{ test ! -e .hyphyinit && test ! -L .hyphyinit || '
     '{ echo "HyPhy would run .hyphyinit from its working folder as a batch file; remove it" >&2; exit 1; }; }'
 )
-HYPHY = f'{HYPHY_INIT_CHECK} && hyphy "LIBPATH=$hyphy_library/"'
+HYPHY_LIBPATH = '"LIBPATH=$hyphy_library/"'
+
+
+def hyphy_start(program: str = "hyphy", *, launcher: str = "") -> str:
+    """The start of a HyPhy command: the .hyphyinit check, then ``launcher`` ``program`` with the library named.
+
+    ``launcher`` is shell text the node wrote that goes right before the program
+    (variable assignments, an mpirun prefix), ending in a space. The command
+    runs after :func:`hyphy_library` has set the library.
+    """
+    return f"{HYPHY_INIT_CHECK} && {launcher}{program} {HYPHY_LIBPATH}"
+
+
+HYPHY = hyphy_start()
 
 class HyPhyABSRELNode(ToolsIUCCommandContract):
     """Detect episodic diversifying selection with HyPhy aBSREL."""

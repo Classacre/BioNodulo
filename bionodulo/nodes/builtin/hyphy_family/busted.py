@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HYPHY_LIBRARY, HyPhyABSRELNode, hyphy_start
 
 class HyPhyBUSTEDNode(ToolsIUCCommandContract):
     """Detect gene-wide episodic diversifying selection with HyPhy BUSTED."""
@@ -78,14 +78,12 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands: list[str] = []
+        commands: list[str] = [HYPHY_LIBRARY]
         if str(inputs.get("input_nhx", "")).strip():
             commands.append(_shell_join(["ln", "-s", str(inputs.get("input_nhx", "")), "input.nhx"]))
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
 
         cmd = [
-            "TOLERATE_NUMERICAL_ERRORS=1",
-            "hyphy",
             f"CPU={inputs.get('threads', 4)}",
             "busted",
             "--alignment",
@@ -135,7 +133,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
                 f"{out}/busted_stdout.md",
             ]
         )
-        commands.append(_shell_join(cmd))
+        commands.append(f"{hyphy_start(launcher='TOLERATE_NUMERICAL_ERRORS=1 ')} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod
