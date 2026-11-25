@@ -76,8 +76,8 @@ function categoryLabel(category: string | undefined, t: TFunction): string {
 }
 
 // Fixed row heights for the windowed list (see .node-library-row in
-// index.css): a category header with the gap above it, a node row with the
-// gap below it, and the "Show all" row.
+// styles/panels.css): a category header with the gap above it, a node row with
+// the gap below it, and the "Show all" row.
 const HEADER_ROW_HEIGHT = 33;
 const NODE_ROW_HEIGHT = 52;
 const MORE_ROW_HEIGHT = 36;

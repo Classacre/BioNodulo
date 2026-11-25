@@ -1,8 +1,18 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initialLanguageReady } from './i18n';
+// One stylesheet per area of the editor, in cascade order: later files may
+// refine rules of earlier ones. Feature styles under styles/ux/ are imported by
+// the components that use them.
 import './styles/reset.css';
-import './index.css';
+import './styles/tokens.css';
+import './styles/controls.css';
+import './styles/shell.css';
+import './styles/canvas.css';
+import './styles/collab.css';
+import './styles/console.css';
+import './styles/modals.css';
+import './styles/panels.css';
 import './styles/ui.css';
 import { boot } from './boot';
 import { isMcpApp } from './mcp/hostUtils';

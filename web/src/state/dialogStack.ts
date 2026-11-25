@@ -51,7 +51,7 @@ function dialogDepth(id: string): number {
   return index === -1 ? 0 : index;
 }
 
-/** A CSS z-index: the modal layer of the z-index tokens (index.css), plus the depth on the stack. */
+/** A CSS z-index: the modal layer of the z-index tokens (styles/tokens.css), plus the depth on the stack. */
 export function dialogZIndex(id: string): string {
   return `calc(var(--z-modal, 1000) + ${dialogDepth(id)})`;
 }

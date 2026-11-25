@@ -1,5 +1,83 @@
-/* The shared controls of components/ui: buttons, tooltip, command palette,
-   keyboard shortcuts sheet, skeleton placeholders and the spinner. */
+/* The components of components/ui: menus (Menu, ContextMenu), buttons,
+   tooltip, the command palette, the keyboard shortcuts sheet, skeleton
+   placeholders and the spinner. */
+
+/* --- Right-click context menu (node + pane) --- */
+.bio-context-menu {
+  position: fixed;
+  z-index: var(--z-popover);
+  min-width: 190px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+  user-select: none;
+  animation: bioCtxIn 90ms ease;
+}
+@keyframes bioCtxIn { from { opacity: 0; transform: translateY(-3px) scale(0.98); } to { opacity: 1; transform: none; } }
+.bio-context-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 9px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bio-context-item:hover:not(:disabled) { background: var(--surface-2, var(--border)); }
+.bio-context-item:disabled { opacity: 0.4; cursor: default; }
+.bio-context-item.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.14); color: #ef4444; }
+.bio-context-item-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; opacity: 0.9; }
+.bio-context-item-icon svg { display: block; }
+.bio-context-item.danger .bio-context-item-icon { opacity: 1; }
+.bio-context-item-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bio-context-item-check { flex: 0 0 auto; color: var(--accent); font-weight: 700; }
+/* A checkbox or radio row always shows its mark, in the icon's place, so an item that is off still reads as a toggle. */
+.bio-context-item-mark {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  box-sizing: border-box; width: 14px; height: 14px; border: 1.5px solid var(--border-2); border-radius: 3px;
+  color: var(--surface); font-size: 10px; font-weight: 700; line-height: 1;
+}
+.bio-context-item-mark[data-kind="radio"] { border-radius: 50%; }
+.bio-context-item-mark[data-checked="true"] { border-color: var(--accent); background: var(--accent); }
+.bio-context-item-mark[data-kind="checkbox"][data-checked="true"]::before { content: '✓'; }
+.bio-context-item-mark[data-kind="radio"][data-checked="true"] { box-shadow: inset 0 0 0 2.5px var(--surface); }
+.bio-context-item-arrow { flex: 0 0 auto; display: inline-flex; align-items: center; opacity: 0.6; margin-right: -2px; }
+.bio-context-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+.bio-context-row { position: relative; }
+.bio-context-submenu { position: fixed; max-height: calc(100vh - 8px); overflow-y: auto; }
+.bio-context-item:focus-visible { outline: none; background: var(--surface-2, var(--border)); box-shadow: inset 0 0 0 1px var(--accent); }
+.bio-context-item.danger:focus-visible { background: rgba(239, 68, 68, 0.14); color: #ef4444; box-shadow: inset 0 0 0 1px #ef4444; }
+.bio-context-item-hint { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.bio-context-label {
+  padding: 6px 9px 2px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Command palette rows: a title line and a description line, one line each,
+   so a long description cannot push the other results out of view. */
+.bn-ui-command-text {
+  min-width: 0;
+}
+.bn-ui-command-label,
+.bn-ui-command-description {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .bn-ui-button {
   display: inline-flex;

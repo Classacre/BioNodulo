@@ -18,7 +18,7 @@
 //          (SystemStats). Opened from the count, it lists the notifications
 //          only.
 //
-// The morph between states is CSS-driven (`.island-*` classes in index.css):
+// The morph between states is CSS-driven (`.island-*` classes in styles/shell.css):
 // one absolutely-positioned container, bottom-centre, animating width,
 // max-height and opacity with a snappy spring-ish curve.
 
