@@ -1,10 +1,10 @@
-import { renderHook } from '@testing-library/react';
+import { render, renderHook } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GRAPH_CHECK_DELAY_MS, blockerCountAtom, graphIssuesAtom, hostIssues, issueCountAtom, issueSourcesAtom,
   issuesAtom, issuesForNodeAtomFamily, missingToolNodeIdsAtom, missingToolsOf, recheckGraph, toolIssues,
-  useIssueSources, type IssueSources,
+  useIssueSources, useNodeIssues, type IssueSources,
 } from '../features/issues/issuesStore';
 import { nodeParamsHash } from '../features/runFeedback/runResults';
 import { hostStatusAtom } from '../state/runAtoms';
@@ -199,6 +199,58 @@ describe('tool issues', () => {
     expect([...store.get(missingToolNodeIdsAtom)]).toEqual(['trim']);
     expect(missingToolsOf('trim')).toEqual(['pandas']);
     expect(missingToolsOf('report')).toEqual([]);
+  });
+
+  it('finds a tool used only inside a subgraph: its row is needed by the inner node and locates it there', () => {
+    const inner = { nodes: [{ id: 'qc', type: 'multiqc', position: [0, 0] as [number, number], params: {}, ui: { title: 'Summary' } }], edges: [] };
+    const deeper = {
+      nodes: [{ id: 'deep', type: 'subgraph', position: [0, 0] as [number, number], params: { workflow: inner, input_ports: [], output_ports: [] } }],
+      edges: [],
+    };
+    const workflow: Workflow = {
+      ...flow(),
+      nodes: [{ id: 'sub', type: 'subgraph', position: [0, 0], params: { workflow: deeper, input_ports: [], output_ports: [] } }],
+    };
+    const missing = report({ missing_executables: [{ name: 'multiqc', conda_package: 'multiqc', node_types: ['multiqc'], message: '' }] });
+    const [row] = toolIssues(missing, workflow, objectInfo);
+    expect([row.title, row.neededBy, row.nodeId, row.path]).toEqual(['multiqc', ['Summary'], 'qc', ['sub', 'deep']]);
+    // Packages of the environment are found inside subgraphs too.
+    const env = toolIssues(report({ required_packages: ['fastp>=0.23'] }), {
+      ...workflow, nodes: [{ id: 'sub', type: 'subgraph', position: [0, 0], params: {
+        workflow: { nodes: [{ id: 'trim', type: 'fastp', position: [0, 0], params: {}, ui: { title: 'Trim' } }], edges: [] },
+        input_ports: [], output_ports: [],
+      } }],
+    }, objectInfo);
+    expect(env.map(issue => [issue.title, issue.neededBy, issue.path])).toEqual([['fastp', ['Trim'], ['sub']]]);
+
+    publish({ workflow, resolveReport: missing });
+    // The canvas draws the inner node under its canvas id.
+    expect([...store.get(missingToolNodeIdsAtom)]).toEqual(['sub.deep.qc']);
+    expect(missingToolsOf('sub.deep.qc')).toEqual(['multiqc']);
+  });
+
+  it('says an environment that is installed is not ready, without calling its packages missing', () => {
+    const issues = toolIssues(report({ env_ready: true, has_issues: false, required_packages: ['fastp>=0.23'] }), flow(), objectInfo);
+    expect(issues.map(issue => [issue.message.key, issue.title])).toEqual([['issues.tools.environmentNotReady', '']]);
+  });
+});
+
+describe('the issues of one node', () => {
+  it('keeps its atom while a node shows it and lets it go when the last one does', () => {
+    publish({ workflow: flow() });
+    recheckGraph(flow(), objectInfo);
+    function Mark({ id }: { id: string }) {
+      return <span>{useNodeIssues(id).map(issue => issue.input).join(',')}</span>;
+    }
+    const first = render(<><Mark id="trim" /><Mark id="trim" /></>);
+    const shown = issuesForNodeAtomFamily('trim');
+    expect(first.container.textContent).toBe('readsreads');
+    first.rerender(<Mark id="trim" />);
+    // One node still shows it: the same atom.
+    expect(issuesForNodeAtomFamily('trim')).toBe(shown);
+    first.unmount();
+    // Nothing shows it any more: a later node of that id starts afresh.
+    expect(issuesForNodeAtomFamily('trim')).not.toBe(shown);
   });
 });
 

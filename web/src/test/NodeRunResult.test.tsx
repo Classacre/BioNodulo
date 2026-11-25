@@ -42,13 +42,25 @@ function setup(node: NodeStatus, outputs?: Record<string, NodeOutputValue>, opti
 describe('NodeRunResult', () => {
   it('shows short outputs as name and value rows, one line each, full value on hover', () => {
     const { container } = setup({ node_id: 'a', status: 'completed' }, { value: 'HELLO BIONODULO\nLINE2X' });
-    const row = screen.getByRole('button', { name: 'Copy value' });
-    expect(row.textContent).toContain('value');
+    const row = screen.getByRole('button', { name: 'Copy Value' });
+    expect(row.textContent).toContain('Value');
     expect(container.querySelector('.node-run-output-value')?.textContent).toBe('HELLO BIONODULO\nLINE2X');
     expect(row.getAttribute('title')).toBe('HELLO BIONODULO\nLINE2X');
     fireEvent.click(row);
     expect(writeText).toHaveBeenCalledWith('HELLO BIONODULO\nLINE2X');
     expect(row.textContent).toContain('Copied');
+  });
+
+  it('names an output as its port is named and rounds a long number, keeping it whole on hover and in a copy', () => {
+    const { container } = setup({ node_id: 'a', status: 'completed' }, { actual_wait_seconds: 5.0088840999960, ratio: 0.000123456789, count: 12 });
+    const row = screen.getByRole('button', { name: 'Copy Actual wait seconds' });
+    expect(row.querySelector('.node-run-output-name')?.textContent).toBe('Actual wait seconds');
+    expect(row.querySelector('.node-run-output-value')?.textContent).toBe('5.009');
+    expect(row.getAttribute('title')).toBe('5.008884099996');
+    fireEvent.click(row);
+    expect(writeText).toHaveBeenCalledWith('5.008884099996');
+    const values = [...container.querySelectorAll('.node-run-output-value')].map(value => value.textContent);
+    expect(values.slice(1)).toEqual(['0.0001235', '12']);
   });
 
   it('shows three rows and a "+N more" that opens the log', () => {
@@ -92,7 +104,7 @@ describe('NodeRunResult', () => {
 
   it('shows text that only starts with a slash as text, slash and all', () => {
     setup({ node_id: 'a', status: 'completed' }, { value: '/help me' });
-    expect(screen.getByRole('button', { name: 'Copy value' }).textContent).toContain('/help me');
+    expect(screen.getByRole('button', { name: 'Copy Value' }).textContent).toContain('/help me');
   });
 
   it('shows the reason of a failed node without the engine prefix, with View log and Copy', () => {

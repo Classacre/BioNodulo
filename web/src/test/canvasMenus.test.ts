@@ -59,8 +59,12 @@ describe('canvas menu items', () => {
 
     expect(keys(items)).toEqual([
       'run', 'rename', 'duplicate', 'copy', 'sep0', 'properties', 'info', 'logs', 'comment',
-      'sep1', 'mute', 'bypass', 'pin', 'output', 'collapse', 'sep2', 'delete',
+      'sep1', 'mute', 'bypass', 'pin', 'output', 'collapse', 'fitWidth', 'sep2', 'delete',
     ]);
+    // Fit width to labels makes the node as wide as a new one of its kind; a subgraph's ports are not its kind's.
+    expect(item(items, 'fitWidth')).toMatchObject({ commandId: 'canvas.fitWidth', args: { nodeId: 'n1' } });
+    expect(keys(buildMenuItems({ kind: 'node', nodeId: 's1', at }, context({ id: 's1', type: 'subgraph', position: [0, 0], params: {} }))))
+      .not.toContain('fitWidth');
     // Properties and Node info open the inspector on its Parameters and Info tabs.
     expect(item(items, 'properties')).toMatchObject({ commandId: 'inspector.showParameters', label: 'canvas.menu.properties' });
     expect(item(items, 'info')).toMatchObject({ commandId: 'inspector.showInfo', label: 'canvas.menu.nodeInfo' });

@@ -106,7 +106,8 @@ describe('the Issues panel', () => {
     expect(within(screen.getByRole('region', { name: /Values/ })).getByText('Set Adapter')).toBeInTheDocument();
     expect(screen.getByText('Optional, not found: node, R')).toBeInTheDocument();
     const tools = screen.getByRole('region', { name: /Missing tools/ });
-    expect(within(tools).getByText('Needed by Trim reads with a long title that has to wrap inside the panel')).toBeInTheDocument();
+    // The fastp inside the subgraph needs it too.
+    expect(within(tools).getByText('Needed by Trim reads with a long title that has to wrap inside the panel, fastp')).toBeInTheDocument();
     const run = screen.getByRole('region', { name: /Last run/ });
     expect(within(run).getByText('file reads.fq not found')).toBeInTheDocument();
   });

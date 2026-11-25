@@ -10,7 +10,8 @@ import { setSetting } from '../settings/store';
 import { toast } from '../state/notifications';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
 import type { WorkflowNode } from '../types';
-import { CanvasHarness, link, measureCanvasInTests, trimNode, type HarnessHandle } from './helpers/canvasHarness';
+import { contentNodeWidth, nodeTextMeasure } from '../components/canvas/portLabels';
+import { CanvasHarness, link, measureCanvasInTests, trimInfo, trimNode, type HarnessHandle } from './helpers/canvasHarness';
 import { installTestCommands } from './helpers/commands';
 
 vi.mock('../api/client', () => ({
@@ -270,6 +271,44 @@ describe('canvas editing commands', () => {
     const { harness } = await mount([frame, trimNode('c', 0, 0, { parentId: 'g' }), trimNode('e', 900, 0)], []);
     await act(async () => { await executeCommand('canvas.deleteFrameAndContents', { nodeId: 'g' }); });
     expect(harness.current.nodes().map(node => node.id)).toEqual(['e']);
+  });
+
+  it('Fit width to labels makes a node as wide as a new one of its kind, as one undo step, and leaves one that fits', async () => {
+    const objectInfo = {
+      ...trimInfo,
+      wide: {
+        id: 'wide', display_name: 'Wide', category: 'trimming',
+        input_types: { required: { paired_end_reads_of_the_sample: { type: 'FASTQ' } } },
+        return_names: ['trimmed_and_filtered_reads'], return_types: ['FASTQ'],
+      },
+    };
+    const nodes = [
+      { id: 'w', type: 'wide', position: [0, 0], params: {}, ui: { width: 520 } } as WorkflowNode,
+      trimNode('a', 0, 300),
+    ];
+    const harness = createRef<HarnessHandle>();
+    const commands = installTestCommands({
+      get canvas() { return harness.current?.canvas ?? null; },
+      get hasSelection() { return (harness.current?.canvas?.getSelectedNodeIds().length ?? 0) > 0; },
+    });
+    onTestFinished(commands.dispose);
+    const view = render(<CanvasHarness ref={harness} nodes={nodes} edges={[]} objectInfo={objectInfo} />);
+    await waitFor(() => expect(view.container.querySelectorAll('.react-flow__node')).toHaveLength(2));
+    await select(view.container, ['w', 'a']);
+    const steps = harness.current!.historySteps();
+
+    await act(async () => { await executeCommand('canvas.fitWidth'); });
+    const width = harness.current!.nodes()[0].ui?.width;
+    expect(width).toBe(contentNodeWidth(objectInfo.wide, {}, nodeTextMeasure()));
+    expect(width).toBeGreaterThan(220);
+    expect(width).toBeLessThan(520);
+    // The trim node already is as wide as its labels need.
+    expect(harness.current!.nodes()[1].ui?.width).toBeUndefined();
+    expect(harness.current!.historySteps()).toBe(steps + 1);
+
+    // Nothing left to fit: no undo step.
+    await act(async () => { await executeCommand('canvas.fitWidth'); });
+    expect(harness.current!.historySteps()).toBe(steps + 1);
   });
 
   it('a double-click on the header of a collapsed node, beside its title, expands it; on the title it renames', async () => {

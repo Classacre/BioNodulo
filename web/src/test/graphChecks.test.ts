@@ -138,11 +138,13 @@ describe('checkGraph', () => {
 
     const open = checkGraph({ nodes: [host], edges: [] }, objectInfo);
     expect(summary(open)).toEqual([
-      // The inner input is fed through the port, so the port is what to connect.
-      ['connection', 'blocker', 'sub', 'sample', 'issues.connect', 'sample', []],
+      // The inner input is fed through the port, so the port is what to connect:
+      // named by the input it leads to and that input's node, not by its stored name.
+      ['connection', 'blocker', 'sub', 'sample', 'issues.connectPort', 'Adapter', []],
       ['connection', 'blocker', 'qc', 'reads', 'issues.connect', 'Reads', ['sub', 'deep']],
     ]);
     expect(open[0].title).toBe('Trimming');
+    expect(open[0].message.values?.node).toBe('fastp');
 
     const fed = checkGraph({ nodes: [node('src', 'reader'), host], edges: [edge('src', 'reads', 'sub', 'sample')] }, objectInfo);
     expect(summary(fed).map(row => [row[2], row[6]])).toEqual([['qc', ['sub', 'deep']]]);

@@ -392,17 +392,20 @@
 
 
 /* ---- Subgraph drill-down ------------------------------------------------ */
-/* Breadcrumb bar overlaying the top of the canvas while inside a subgraph. */
+/* Breadcrumb bar overlaying the top of the canvas while inside a subgraph,
+   in the middle of the part no panel lies over (a narrow window's docks
+   cover the canvas; their insets are 0 where they have columns). */
 .subgraph-breadcrumb {
+  --breadcrumb-room: calc(100% - var(--left-panel-inset, 0px) - var(--right-panel-inset, 0px));
   position: absolute;
   top: 10px;
-  left: 50%;
+  left: calc(var(--left-panel-inset, 0px) + var(--breadcrumb-room) / 2);
   transform: translateX(-50%);
   z-index: 10;
   display: flex;
   align-items: center;
   gap: 2px;
-  max-width: min(80%, 720px);
+  max-width: min(calc(var(--breadcrumb-room) * 0.8), 720px);
   padding: 3px 6px;
   background: var(--surface);
   border: 1px solid var(--border);

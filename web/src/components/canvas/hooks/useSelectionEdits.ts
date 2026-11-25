@@ -9,9 +9,12 @@ import { useTranslation } from 'react-i18next';
 import { portsOfNode } from '../../../features/canvasInput/connectNewNode';
 import { requestNodeSelection } from '../../../features/canvasInput/createNode';
 import { findFreePosition, linkedInputs, newNodeSize } from '../../../features/canvasInput/placement';
+import { getSetting } from '../../../settings/store';
 import { getCanvasPlacementReader } from '../../../state/canvasViewport';
 import { toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowNode } from '../../../types';
+import { isDrawingOnly } from '../../../utils/drawingOnly';
+import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { isIOPanelNode, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
 import type { Box } from '../../../utils/cameraPolicy';
 import { typesCompatible } from '../../../utils/typeCompat';
@@ -23,6 +26,7 @@ import { boundaryOfCut, restoreBoundary } from '../model/cutBoundary';
 import { applyDeletion, cutPlan, deletionPlan, settleFrames } from '../model/groups';
 import { isFlagOn, withFlag } from '../model/nodeFlags';
 import { nodeMeta } from '../model/toGraphNode';
+import { contentNodeWidth, nodeTextMeasure } from '../portLabels';
 import type { SubgraphView } from './useSubgraphView';
 
 /** How far a paste at the point of the previous one is moved down and right. */
@@ -34,7 +38,7 @@ const DUPLICATE_OFFSET = 40;
 const CENTRE_LIFT = 80;
 
 export type SelectionEdits = Pick<CanvasActions,
-  | 'copy' | 'cut' | 'paste' | 'duplicate' | 'toggleFlag' | 'toggleCollapse' | 'setColor' | 'rename'
+  | 'copy' | 'cut' | 'paste' | 'duplicate' | 'toggleFlag' | 'toggleCollapse' | 'fitWidth' | 'setColor' | 'rename'
   | 'align' | 'distribute' | 'deleteFrame' | 'deleteGroup' | 'selectGroupContents' | 'remove'>;
 
 /**
@@ -220,6 +224,28 @@ export function useSelectionEdits({
         const targets = editable(ids).filter(node => node.type !== 'group' && node.type !== 'reroute');
         const collapse = targets.some(node => !node.ui?.collapsed);
         update(targets, node => ({ ...node, ui: { ...node.ui, collapsed: collapse } }));
+      },
+      fitWidth: ids => {
+        const measure = nodeTextMeasure();
+        const density = getSetting('bionodulo.canvas.paramDensity') === 'all' ? 'all' : 'compact';
+        const widths = new Map<string, number>();
+        for (const node of editable(ids)) {
+          const meta = nodeMeta(node, objectInfo);
+          if (!meta || isDrawingOnly(node) || node.type === 'subgraph') continue;
+          const width = contentNodeWidth(meta, node.params ?? {}, measure, density);
+          if (width !== (node.ui?.width ?? NODE_WIDTH)) widths.set(node.id, width);
+        }
+        if (!widths.size) return;
+        const next = nodes().map(node => {
+          const width = widths.get(node.id);
+          if (width === undefined) return node;
+          const { width: _wider, ...ui } = node.ui ?? {};
+          return { ...node, ui: width > NODE_WIDTH ? { ...ui, width } : ui };
+        });
+        // A node that grew stays inside the frame that holds it.
+        const sized = (node: WorkflowNode) => ({ ...sizeOf(node), ...(widths.has(node.id) ? { width: widths.get(node.id)! } : {}) });
+        emitNodes(settleFrames(next, new Set(widths.keys()), sized));
+        onPushHistory();
       },
       setColor: (ids, color) => update(editable(ids), node => ({ ...node, ui: { ...node.ui, color } })),
       rename: id => {

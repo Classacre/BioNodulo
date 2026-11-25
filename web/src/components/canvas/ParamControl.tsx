@@ -91,15 +91,21 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
   const external = value ?? spec.default;
   const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && !(Array.isArray(spec.options) && spec.options.length > 0);
   const {
-    local, setLocal, error, settled, edited, checkedField, change, commit, errorMessage, showError, onFocus, onEscape, onEnter,
-    skipBlur,
+    local, setLocal, error, settled, edited, pending, checkedField, change, commit, errorMessage, showError, onFocus, onEscape,
+    onEnter, skipBlur,
   } = useParamField({ spec, value, external, isNumberField, onNode: variant === 'node', onCommit });
 
   const errorNote = error ? <span className="bio-field-error" id={errorId}>{errorMessage(error)}</span> : null;
   const ownRow = labelOnOwnRow(pKey, spec) ? look.block : undefined;
+  // In the inspector, where Enter keeps the caret in the field, Ctrl+Z takes
+  // back the workflow's last change unless the field holds an edit of its own
+  // (canvas.undo reads the mark).
   const field = (control: ReactNode, modifier?: string) => (
     <>
-      <label className={modifier ? `${look.field} ${modifier}` : look.field}>
+      <label
+        className={modifier ? `${look.field} ${modifier}` : look.field}
+        data-pending={variant === 'inspector' && pending ? '' : undefined}
+      >
         <span className={look.label}>{label}</span>
         {control}
       </label>

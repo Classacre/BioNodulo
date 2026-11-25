@@ -327,7 +327,7 @@ describe('DynamicIsland toasts', () => {
     const live = document.querySelector('.island[role="status"][aria-live="polite"]');
     expect(live?.querySelector('.island-peek-title')?.textContent).toContain('Math failed: Division by zero');
     // Still one message per run.
-    expect(document.querySelector('.island-badge')?.textContent).toBe('2');
+    expect(document.querySelector('.island-badge')?.textContent).toBe('2 notifications');
   });
 
   it('peeks the failure again from the pill when the run turns failed behind a newer message', () => {
@@ -354,7 +354,7 @@ describe('DynamicIsland toasts', () => {
     expect(document.querySelector('.island-peek-title')?.textContent).toContain('Newer');
     // "Newer" goes after 3 s; the peek still folds at the usual 5 s.
     act(() => { vi.advanceTimersByTime(6_000); });
-    expect(document.querySelector('.island-badge')?.textContent).toBe('1');
+    expect(document.querySelector('.island-badge')?.textContent).toBe('1 notification');
     expect(document.querySelector('.island-peek')).toBeNull();
   });
 });
@@ -381,7 +381,7 @@ describe('toast service', () => {
     // Updated where it was: the newer toast stays in front of it.
     expect(shown[0].title).toBe('Queued run 2');
     expect(shown[1]).toMatchObject({ id: 'upload', title: 'Uploaded reads.fastq', tone: 'success', message: '12 MB' });
-    expect(document.querySelector('.island-badge')?.textContent).toBe('2');
+    expect(document.querySelector('.island-badge')?.textContent).toBe('2 notifications');
   });
 
   it('keeps a toast with no duration until it is dismissed, also an error', () => {

@@ -2,6 +2,7 @@
 
 import { CURATED_TEMPLATE_INPUTS } from './generated/curatedTemplateInputs';
 import type { TemplateInfo, Workflow } from './types';
+import { isDrawingOnly } from './utils/drawingOnly';
 import type { LocalInputArtifact } from './utils/workflowFiles';
 
 // The templates bundled with the editor are the fallback for a host that cannot
@@ -13,9 +14,9 @@ async function templateData(load: () => Promise<Workflow>): Promise<Workflow> {
   return structuredClone(await load());
 }
 
-// Frames (type "group") and notes are not steps of the workflow.
+// Frames (type "group"), notes and reroute dots are not steps of the workflow.
 function isStep(node: Workflow['nodes'][number]): boolean {
-  return node.type !== 'note' && node.type !== 'group';
+  return !isDrawingOnly(node);
 }
 
 function filenameFromPath(path: string): string {

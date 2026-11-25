@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, getCommand } from '../commands/registry';
 import AppMenu from '../components/layout/AppMenu';
 import { workflowNodeCount } from '../components/layout/console/ConsoleLogTree';
-import MiddlePath from '../components/layout/runs/MiddlePath';
+import MiddlePath, { shortenPath } from '../components/layout/runs/MiddlePath';
 import RunFilters from '../components/layout/runs/RunFilters';
 import RunButton from '../components/layout/RunButton';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
@@ -74,23 +74,31 @@ describe('the Runs status filters', () => {
 });
 
 describe('a path on one line', () => {
-  it('keeps the whole path for hover and for reading, split only for drawing', () => {
-    const path = String.raw`C:\Users\researcher\BioNodulo\workspace\runs\Run_20261124_192624_c9ff95`;
+  const path = String.raw`C:\Users\researcher\BioNodulo\workspace\runs\Run_20261124_192624_c9ff95`;
+
+  it('keeps the whole path for hover and for reading; what is drawn over it is hidden from a screen reader', () => {
     render(<MiddlePath path={path} className="run-detail-folder-path" />);
-    const shown = screen.getByTitle(path);
-    expect(shown).toHaveClass('middle-path', 'run-detail-folder-path');
-    expect(shown.textContent).toBe(path);
-    expect(shown.querySelector('.middle-path-head')?.textContent).toBe(String.raw`C:\Users\researcher\BioNodulo\workspace\runs`);
-    expect(shown.querySelector('.middle-path-tail')?.textContent).toBe(String.raw`\Run_20261124_192624_c9ff95`);
-    // The end of the run's folder is its own piece: it stays when the middle of the name is left out.
-    expect(shown.querySelector('.middle-path-tail-end')?.textContent).toBe('c9ff95');
+    const box = screen.getByTitle(path);
+    expect(box).toHaveClass('middle-path', 'run-detail-folder-path');
+    expect(box.querySelector('.middle-path-full')?.textContent).toBe(path);
+    expect(box.querySelector('.middle-path-shown')).toHaveAttribute('aria-hidden', 'true');
   });
 
-  it('has no head for a name without a folder', () => {
-    render(<MiddlePath path="run-7" />);
-    expect(document.querySelector('.middle-path-head')).toBeNull();
-    expect(document.querySelector('.middle-path-tail-end')).toBeNull();
-    expect(screen.getByTitle('run-7').textContent).toBe('run-7');
+  it('is cut in one place: the folders first, then the start of the last one, whose end stays', () => {
+    expect(shortenPath(path, path.length)).toBe(path);
+    const folders = shortenPath(path, 40);
+    expect(folders).toBe(String.raw`C:\Users\res…\Run_20261124_192624_c9ff95`);
+    expect(folders).toHaveLength(40);
+    const last = shortenPath(path, 20);
+    expect(last).toBe('…20261124_192624_c9ff95'.slice(-20).replace(/^./, '…'));
+    expect(last).toHaveLength(20);
+    expect(last.endsWith('c9ff95')).toBe(true);
+    for (const room of [1, 2, 10, 27, 28, 29, 60]) {
+      const shown = shortenPath(path, room);
+      expect(shown.length, String(room)).toBeLessThanOrEqual(Math.max(room, 1));
+      expect(shown.split('…').length - 1, String(room)).toBe(1);
+    }
+    expect(shortenPath('run-7', 4)).toBe('…n-7');
   });
 });
 

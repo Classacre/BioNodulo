@@ -11,6 +11,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { isOwnRunId } from '../../features/runs/runOwnership';
+import { isDrawingOnly } from '../../utils/drawingOnly';
 import type { QueueMode, WorkflowNode, RunRecord } from '../../types';
 
 const QUEUE_MODE_KEY = 'bionodulo.queueMode';
@@ -77,7 +78,7 @@ export function useQueueMode({
   // no run of this mode has started from, after an edit. Opening another
   // workflow is no edit, and an edit made while a submission is in flight is
   // run once it is done. Skip if the workflow has no executable nodes —
-  // notes/reroutes alone shouldn't trigger a backend run.
+  // notes, frames and reroutes alone shouldn't trigger a backend run.
   const ranFrom = useRef<{ workflowId: string | undefined; key: string }>({ workflowId: activeWorkflowId, key: contentKey });
   useEffect(() => {
     if (ranFrom.current.workflowId !== activeWorkflowId) {
@@ -86,10 +87,7 @@ export function useQueueMode({
     }
     if (!enabled || queueMode !== 'change') return;
     if (ranFrom.current.key === contentKey || submitting) return;
-    const realNodes = (activeNodes || []).filter(
-      n => n.type !== 'note' && n.type !== 'reroute',
-    );
-    if (realNodes.length === 0) return;
+    if (!(activeNodes || []).some(node => !isDrawingOnly(node))) return;
     const timer = setTimeout(() => {
       ranFrom.current = { workflowId: activeWorkflowId, key: contentKey };
       void triggerRunRef.current();

@@ -156,21 +156,24 @@
   white-space: nowrap;
 }
 .island-pill:hover { border-color: var(--accent, #2dd4bf); }
-/* The status pill and, beside it, the count that opens the notifications. */
+/* The status pill and, beside it, the count that opens the notifications:
+   as wide as they say, in the middle of the island, also above a toast. */
 .island-pill-row {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
 }
 .island-pill-row > .island-pill {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   justify-content: center;
 }
 .island-stats { font-variant-numeric: tabular-nums; }
 .island-badge {
   min-width: 20px;
   height: 20px;
-  padding: 0 5px;
+  padding: 0 8px;
+  white-space: nowrap;
   border-radius: 999px;
   border: 1px solid var(--accent-dark, #0f766e);
   background: var(--accent, #2dd4bf);

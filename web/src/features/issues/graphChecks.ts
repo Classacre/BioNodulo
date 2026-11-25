@@ -16,15 +16,13 @@
 
 import { isFlagOn } from '../../components/canvas/model/nodeFlags';
 import type { InputSpec, NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
+import { isDrawingOnly } from '../../utils/drawingOnly';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { requiredParamUnset } from '../../utils/paramValidation';
 import { getInnerWorkflow, getSubgraphPorts } from '../../utils/subgraphView';
 import type { Issue } from './issuesStore';
-
-/** Drawn on the canvas, never executed: nothing they hold can stop a run. */
-const DRAWING_ONLY = new Set(['note', 'reroute', 'group']);
 
 interface Level {
   nodes: readonly WorkflowNode[];
@@ -42,7 +40,7 @@ export function nodeTitleOf(node: WorkflowNode, meta: NodeMetadata | null): stri
 
 /** Whether a node takes part in a run: drawing-only, muted and bypassed nodes do not. */
 export function isCheckedNode(node: WorkflowNode, meta: NodeMetadata | null): boolean {
-  return !DRAWING_ONLY.has(node.type) && !meta?.visual_only && !isFlagOn(node, 'muted') && !isFlagOn(node, 'bypassed');
+  return !isDrawingOnly(node) && !meta?.visual_only && !isFlagOn(node, 'muted') && !isFlagOn(node, 'bypassed');
 }
 
 export function issueId(kind: Issue['kind'], path: readonly string[], nodeId: string, input = ''): string {
@@ -101,7 +99,8 @@ function nodeProblems(
 /**
  * The input ports of a subgraph node whose inner input needs a value that
  * only the outside can give: the inner input is required and empty, and no
- * link reaches the port.
+ * link reaches the port. A port is named by the input it leads to and that
+ * input's node, not by its stored name ("in__trim__reads").
  */
 function subgraphPortProblems(
   host: WorkflowNode, inner: Level, objectInfo: ObjectInfo, linked: ReadonlySet<string>, path: readonly string[],
@@ -123,7 +122,7 @@ function subgraphPortProblems(
       ...(path.length ? { path: [...path] } : {}),
       input: port.name,
       title: nodeTitleOf(host, metaOf(host, objectInfo)),
-      message: { key: 'issues.connect', values: { input: port.name } },
+      message: { key: 'issues.connectPort', values: { input: paramLabel(port.innerSlot, spec), node: nodeTitleOf(target, meta) } },
     });
   }
   return issues;

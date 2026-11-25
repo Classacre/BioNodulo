@@ -8,7 +8,7 @@
 // edits it through the canvas's own actions, so an edit here is the same
 // undo step and the same collaboration change as on the node.
 import '../../styles/ux/inspector.css';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
@@ -54,6 +54,7 @@ export interface InspectorPanelProps {
 
 const NO_NODES: WorkflowNode[] = [];
 const NO_EDGES: WorkflowEdge[] = [];
+const NO_PARAMS: Record<string, unknown> = {};
 
 const TAB_TITLES: Record<InspectorTab, string> = {
   parameters: 'inspector.tabs.parameters',
@@ -185,6 +186,10 @@ function NodeView({ node, nodes, edges, host, onClose }: {
   ), [linkSignature]);
   const keptSignature = keptParams(node).join('\n');
   const kept = useMemo(() => (keptSignature ? keptSignature.split('\n') : []), [keptSignature]);
+  // The parameter list is memoised: it is drawn again only when the node itself changes.
+  const nodeId = node.id;
+  const onParam = useCallback((key: string, value: unknown) => canvasActions()?.setParam(nodeId, key, value), [nodeId]);
+  const onShowOnNode = useCallback((key: string, shown: boolean) => canvasActions()?.setShownParam(nodeId, key, shown), [nodeId]);
 
   const choose = (next: InspectorTab) => {
     setTab(next);
@@ -240,11 +245,11 @@ function NodeView({ node, nodes, edges, host, onClose }: {
           <InspectorParams
             key={node.id}
             meta={meta}
-            params={node.params ?? {}}
+            params={node.params ?? NO_PARAMS}
             links={links}
             kept={kept}
-            onParam={(key, value) => canvasActions()?.setParam(node.id, key, value)}
-            onShowOnNode={(key, shown) => canvasActions()?.setShownParam(node.id, key, shown)}
+            onParam={onParam}
+            onShowOnNode={onShowOnNode}
           />
         )}
         {tab === 'info' && <InspectorInfo node={node} meta={meta} resolveReport={engine.report} />}
@@ -276,10 +281,12 @@ function AlignButton() {
 }
 
 /** A selection command as a button with its icon and its title. */
-function ActionButton({ commandId, icon, args, danger }: { commandId: string; icon: string; args?: unknown; danger?: boolean }) {
+function ActionButton({ commandId, icon, args, danger, disabled }: {
+  commandId: string; icon: string; args?: unknown; danger?: boolean; disabled?: boolean;
+}) {
   const { title } = useCommand(commandId);
   return (
-    <CommandButton commandId={commandId} args={args} className={`btn btn-sm${danger ? ' is-danger' : ''}`}>
+    <CommandButton commandId={commandId} args={args} disabled={disabled} className={`btn btn-sm${danger ? ' is-danger' : ''}`}>
       <Icon name={icon} size={13} /> {title}
     </CommandButton>
   );
@@ -299,8 +306,15 @@ function SelectionView({ nodes, host, onClose }: { nodes: WorkflowNode[]; host: 
           <ActionButton commandId="canvas.bypass" icon="bypass" />
           <ActionButton commandId="canvas.mute" icon="mute" />
           <AlignButton />
-          {/* Named by a node, Delete acts on the selected nodes, not on links selected beside them. */}
-          <ActionButton commandId="canvas.delete" icon="trash" args={{ nodeId: nodes[0].id }} danger />
+          {/* Named by a node, Delete acts on the selected nodes, not on links selected beside them.
+              A pinned node stays, so with every one pinned it has nothing to do. */}
+          <ActionButton
+            commandId="canvas.delete"
+            icon="trash"
+            args={{ nodeId: nodes[0].id }}
+            danger
+            disabled={nodes.every(node => Boolean(node.ui?.pinned))}
+          />
         </div>
         <ul className="inspector-outline-list" aria-label={t('inspector.selectedList')}>
           {nodes.map(node => (
@@ -359,6 +373,11 @@ export default function InspectorPanel({ host, onClose }: InspectorPanelProps) {
     .filter((node): node is WorkflowNode => node !== undefined && !isIOPanelNode(node));
   const single = selected.length === 1 ? selected[0] : undefined;
   const shownId = single?.id ?? '';
+  // The shell hands a new host on each of its renders; the memoised outline keeps one callback.
+  const hostRef = useRef(host);
+  hostRef.current = host;
+  const focusNode = useCallback((nodeId: string) => hostRef.current.focusNode(nodeId), []);
+  const stableHost = useMemo<InspectorHost>(() => ({ objectInfo: host.objectInfo, focusNode }), [host.objectInfo, focusNode]);
 
   // A command that opened the panel puts the caret in it, once it shows the
   // node the command named.
@@ -374,11 +393,11 @@ export default function InspectorPanel({ host, onClose }: InspectorPanelProps) {
 
   let body: ReactNode;
   if (single && single.type === 'group') {
-    body = <FrameView frame={single} nodes={nodes} edges={edges} host={host} onClose={onClose} />;
+    body = <FrameView frame={single} nodes={nodes} edges={edges} host={stableHost} onClose={onClose} />;
   } else if (single) {
-    body = <NodeView node={single} nodes={nodes} edges={edges} host={host} onClose={onClose} />;
+    body = <NodeView node={single} nodes={nodes} edges={edges} host={stableHost} onClose={onClose} />;
   } else if (selected.length > 1) {
-    body = <SelectionView nodes={selected} host={host} onClose={onClose} />;
+    body = <SelectionView nodes={selected} host={stableHost} onClose={onClose} />;
   } else {
     body = (
       <>
@@ -388,7 +407,7 @@ export default function InspectorPanel({ host, onClose }: InspectorPanelProps) {
             <div className="inspector-subtitle"><span>{t('inspector.outline.hint')}</span></div>
           </div>
         </Head>
-        <WorkflowOutline nodes={nodes} edges={edges} objectInfo={host.objectInfo} onFocus={host.focusNode} />
+        <WorkflowOutline nodes={nodes} edges={edges} objectInfo={host.objectInfo} onFocus={focusNode} />
       </>
     );
   }

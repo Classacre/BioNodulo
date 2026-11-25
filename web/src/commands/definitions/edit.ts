@@ -4,6 +4,16 @@ import { toast } from '../../state/notifications';
 import { hasNodes } from '../context';
 import type { Command } from '../registry';
 
+/**
+ * A field of the inspector that holds no edit of its own: the value was
+ * committed (Enter keeps the caret there) or never changed, so Ctrl+Z and
+ * Ctrl+Y act on the workflow. A field with an edit of its own keeps the keys
+ * for its text.
+ */
+export function isSettledInspectorField(field: HTMLElement): boolean {
+  return field.closest('.inspector-param') !== null && field.closest('[data-pending]') === null;
+}
+
 export const EDIT_COMMANDS: Command[] = [
   {
     id: 'edit.bulkParams',
@@ -26,6 +36,7 @@ export const EDIT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Edit,
     defaultBinding: 'Mod+Z',
     scope: 'canvas',
+    allowInInputs: isSettledInspectorField,
     enabled: ctx => ctx.services.canUndo(),
     run: ctx => ctx.services.undo(),
   },
@@ -35,6 +46,7 @@ export const EDIT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Edit,
     defaultBinding: 'Mod+Y',
     scope: 'canvas',
+    allowInInputs: isSettledInspectorField,
     enabled: ctx => ctx.services.canRedo(),
     run: ctx => ctx.services.redo(),
   },
@@ -46,6 +58,7 @@ export const EDIT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Edit,
     defaultBinding: 'Mod+Shift+Z',
     scope: 'canvas',
+    allowInInputs: isSettledInspectorField,
     palette: false,
     enabled: ctx => ctx.services.canRedo(),
     run: ctx => ctx.services.redo(),

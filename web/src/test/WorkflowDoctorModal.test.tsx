@@ -136,7 +136,7 @@ describe('WorkflowDoctorModal i18n', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Ir' })[0]);
 
-    expect(onJumpToNode).toHaveBeenCalledWith('align');
+    expect(onJumpToNode).toHaveBeenCalledWith({ nodeId: 'align', path: undefined });
   });
 
   it('leaves frames, notes and subgraph nodes out, checks inside a subgraph, and counts a default as set', async () => {
@@ -172,8 +172,8 @@ describe('WorkflowDoctorModal i18n', () => {
     expect(screen.getByText('1 error')).toBeInTheDocument();
     expect(screen.getByText('fastp: required input "Reads" is unset')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Jump' }));
-    // A node inside a subgraph is reached through the subgraph node that holds it.
-    expect(onJumpToNode).toHaveBeenCalledWith('sub');
+    // A node inside a subgraph is reached at its own level, with the path of subgraphs that hold it.
+    expect(onJumpToNode).toHaveBeenCalledWith({ nodeId: 'trim', path: ['sub'] });
   });
 
   it('reports unknown workflow parameter references in node parameters', async () => {

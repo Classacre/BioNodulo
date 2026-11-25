@@ -17,9 +17,11 @@ import { getSetting } from '../../settings/store';
 import { toast } from '../../state/notifications';
 import type { ObjectInfo, ResolveReport, Workflow } from '../../types';
 import { openPanel } from '../layout/layoutActions';
+import { shellLayoutAtom } from '../layout/shellLayout';
 import { activeModalAtom, openModal } from '../modals/modalRegistry';
 import { checkGraph } from './graphChecks';
-import { GATED_KINDS, recheckGraph, reportReady, toolIssues, type Issue } from './issuesStore';
+import { GATED_KINDS, issueViewId, recheckGraph, reportReady, toolIssues, type Issue } from './issuesStore';
+import { locateNode } from './locateNode';
 import type { MissingToolsChoice } from './MissingToolsDialog';
 
 const store = getDefaultStore();
@@ -81,10 +83,52 @@ function pulseIssuePorts(): void {
   });
 }
 
+/** How many frames the shell gets to lay out the opened panel (and the canvas to recentre in it) before the canvas is read. */
+const LAYOUT_FRAMES = 4;
+
+function afterFrames(count: number, then: () => void): void {
+  if (count <= 0) then();
+  else requestAnimationFrame(() => afterFrames(count - 1, then));
+}
+
+/** The part of the canvas no docked panel lies over, in the window's coordinates. */
+function openCanvas(): DOMRect | null {
+  const canvas = document.querySelector('.react-flow')?.getBoundingClientRect();
+  if (!canvas) return null;
+  const { left, right } = store.get(shellLayoutAtom).insets;
+  return new DOMRect(canvas.left + left, canvas.top, Math.max(0, canvas.width - left - right), canvas.height);
+}
+
+/** Whether the issue's node, or the subgraph node that holds it on the level shown, lies wholly in the open canvas. */
+function inSight(issue: Issue): boolean {
+  const area = openCanvas();
+  const path = issue.path ?? [];
+  const viewIds = [issueViewId(issue), ...path.map((_, index) => path.slice(0, index + 1).join('.')).reverse()];
+  const drawn = Array.from(document.querySelectorAll<HTMLElement>('.react-flow__node'));
+  const element = viewIds.map(id => drawn.find(node => node.dataset.id === id)).find(found => found !== undefined);
+  if (!area || !element) return false;
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.left >= area.left && box.right <= area.right && box.top >= area.top && box.bottom <= area.bottom;
+}
+
+/**
+ * Once Issues is open, brings the first blocker on screen when the canvas
+ * left beside the panel does not show it (a narrow window, a graph wider
+ * than the canvas): the person sees what the message is about.
+ */
+function revealFirstBlocker(issue: Issue | undefined): void {
+  const nodeId = issue?.nodeId;
+  if (!issue || !nodeId) return;
+  afterFrames(LAYOUT_FRAMES, () => {
+    if (!inSight(issue)) void locateNode({ nodeId, path: issue.path });
+  });
+}
+
 /**
  * True when nothing stops the press. Otherwise Issues opens, a message says
- * how many problems there are, and the ports that need a link pulse; a run no
- * one pressed is only refused.
+ * how many problems there are, the ports that need a link pulse, and the
+ * first blocker is brought into view when the canvas does not show it; a run
+ * no one pressed is only refused.
  */
 export function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): boolean {
   const blockers = runBlockers(run, objectInfo);
@@ -96,6 +140,7 @@ export function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): boolean 
   openPanel('issues');
   toast.warning(i18n.t('issues.gate.fixToRun', { count: blockers.length }), { id: RUN_GATE_TOAST_ID });
   pulseIssuePorts();
+  revealFirstBlocker(blockers[0]);
   return false;
 }
 
@@ -109,7 +154,7 @@ function choiceKey(workflow: Workflow, report: ResolveReport): string {
 }
 
 /** Asks the one question; Cancel when the dialog closes or another takes its place without an answer. */
-function askMissingTools(tools: readonly string[], installable: boolean): Promise<MissingToolsChoice> {
+function askMissingTools(tools: readonly string[], installable: boolean, environmentPresent: boolean): Promise<MissingToolsChoice> {
   return new Promise(resolve => {
     let settled = false;
     let opened = false;
@@ -124,7 +169,7 @@ function askMissingTools(tools: readonly string[], installable: boolean): Promis
       if (current?.id === 'missingTools') opened = true;
       else if (opened) settle('cancel');
     });
-    openModal('missingTools', { tools, installable, onChoice: settle });
+    openModal('missingTools', { tools, installable, environmentPresent, onChoice: settle });
   });
 }
 
@@ -155,7 +200,7 @@ export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHos
   const tools = [...new Set(issues.map(issue => issue.title).filter(Boolean))];
   const installOnRun = getSetting('bionodulo.dependencies.installOnRun') && report.installable;
   if (auto && (!installOnRun || installFailed.has(key))) return false;
-  const choice = installOnRun ? 'install' : await askMissingTools(tools, report.installable);
+  const choice = installOnRun ? 'install' : await askMissingTools(tools, report.installable, Boolean(report.env_ready));
   if (choice === 'cancel') return false;
   if (choice === 'runAnyway') {
     runAnyway.add(key);

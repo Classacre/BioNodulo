@@ -394,45 +394,24 @@
   color: var(--text-2);
 }
 /*
- * A path on one line (the console header and the run detail). The head gives
- * way first, down to 2ch; then the start of the tail (the run's own folder) is
- * cut with an ellipsis, and the last characters of it stay. The tail does not
- * flex-shrink, so it never loses a pixel while the head still has room to
- * give; its max-width caps it at what is left beside the shortest head.
+ * A path on one line (the console header and the run detail), cut in one
+ * place by MiddlePath. The whole path, drawn transparent, sets the box's
+ * width and stays the text of the page; the shortened text is drawn over it.
  * Nothing paints outside the path's box.
  */
 .middle-path {
-  display: flex;
+  position: relative;
+  display: block;
   min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
   font-family: 'JetBrains Mono', monospace;
   color: var(--text);
 }
-.middle-path-head {
-  flex: 0 1 auto;
-  min-width: 2ch;
+.middle-path-full { color: transparent; }
+.middle-path-shown {
+  position: absolute;
+  inset: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.middle-path-tail {
-  display: flex;
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-}
-.middle-path-head + .middle-path-tail {
-  max-width: calc(100% - 2ch);
-}
-.middle-path-tail-start {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.middle-path-tail-end {
-  flex: 0 0 auto;
-  white-space: nowrap;
+  pointer-events: none;
 }

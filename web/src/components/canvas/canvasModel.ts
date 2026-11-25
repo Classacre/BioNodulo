@@ -93,6 +93,8 @@ export interface CanvasActions extends BioNodeActions {
   toggleFlag: (ids: readonly string[], flag: NodeFlag) => void;
   /** Collapse all of `ids`, or expand them when every one is collapsed. */
   toggleCollapse: (ids: readonly string[]) => void;
+  /** Make each of `ids` as wide as a new node of its kind is made, to read its labels whole. One undo step. */
+  fitWidth: (ids: readonly string[]) => void;
   setColor: (ids: readonly string[], color: string) => void;
   /**
    * Delete nodes: pinned ones stay, a frame selected alone keeps its nodes.

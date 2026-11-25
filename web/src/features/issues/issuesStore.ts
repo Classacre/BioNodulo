@@ -16,7 +16,8 @@ import { failureReason, nodeParamsHash } from '../runFeedback/runResults';
 import { logError } from '../../state/logging';
 import { hostStatusAtom } from '../../state/runAtoms';
 import { canvasRunAtom, isActiveRun } from '../../state/runs';
-import type { HostStatus, NodeMetadata, ObjectInfo, ResolveReport, RunRecord, Workflow } from '../../types';
+import type { HostStatus, NodeMetadata, ObjectInfo, ResolveReport, RunRecord, Workflow, WorkflowNode } from '../../types';
+import { getInnerWorkflow } from '../../utils/subgraphView';
 import type { PanelBadge } from '../panels/panelRegistry';
 import { checkGraph, nodeTitleOf } from './graphChecks';
 
@@ -99,22 +100,41 @@ function bareName(spec: string): string {
   return spec.replace(/^[\w.-]+::/, '').split(/[<>=!~\s[]/)[0].trim();
 }
 
+/** A node of the workflow at any level: the subgraph nodes that hold it, outermost first. */
+interface NodeAt {
+  node: WorkflowNode;
+  path: string[];
+}
+
+/** Every node of the workflow, a subgraph's own nodes right after the subgraph node. */
+function allNodes(nodes: readonly WorkflowNode[], path: string[] = []): NodeAt[] {
+  return nodes.flatMap(node => {
+    const inner = node.type === 'subgraph' ? getInnerWorkflow(node) : null;
+    return [{ node, path }, ...(inner ? allNodes(inner.nodes, [...path, node.id]) : [])];
+  });
+}
+
+/** The canvas id of a node at its level: inside a subgraph, the ids of the levels joined by dots. */
+function viewIdOf({ node, path }: NodeAt): string {
+  return [...path, node.id].join('.');
+}
+
 interface ToolNeed {
-  /** The nodes of the workflow that need the tool, in workflow order. */
-  nodeIds: string[];
+  /** The nodes of the workflow that need the tool, at every level, in workflow order. */
+  nodes: NodeAt[];
   titles: string[];
 }
 
 function nodesOfTypes(workflow: Workflow, types: readonly string[], objectInfo: ObjectInfo): ToolNeed {
   const wanted = new Set(types);
-  const nodes = workflow.nodes.filter(node => wanted.has(node.type));
-  return { nodeIds: nodes.map(node => node.id), titles: nodes.map(node => nodeTitleOf(node, objectInfo[node.type] ?? null)) };
+  const nodes = allNodes(workflow.nodes).filter(({ node }) => wanted.has(node.type));
+  return { nodes, titles: nodes.map(({ node }) => nodeTitleOf(node, objectInfo[node.type] ?? null)) };
 }
 
 /** The nodes whose catalogue entry names a package among what they need. */
 function nodesNeedingPackage(workflow: Workflow, name: string, objectInfo: ObjectInfo): ToolNeed {
   const types = new Set<string>();
-  for (const node of workflow.nodes) {
+  for (const { node } of allNodes(workflow.nodes)) {
     const meta: NodeMetadata | undefined = objectInfo[node.type];
     const needs = [...meta?.required_conda_packages ?? [], ...meta?.requires_external_tools ?? []].map(bareName);
     if (needs.includes(name)) types.add(node.type);
@@ -123,11 +143,13 @@ function nodesNeedingPackage(workflow: Workflow, name: string, objectInfo: Objec
 }
 
 function toolIssue(id: string, title: string, key: string, need: ToolNeed, fix: IssueFix | undefined): Issue {
+  const first = need.nodes[0];
   return {
     id,
     kind: 'tools',
     severity: 'warning',
-    ...(need.nodeIds[0] ? { nodeId: need.nodeIds[0] } : {}),
+    ...(first ? { nodeId: first.node.id } : {}),
+    ...(first?.path.length ? { path: first.path } : {}),
     title,
     message: { key },
     ...(need.titles.length ? { neededBy: [...new Set(need.titles)] } : {}),
@@ -170,17 +192,23 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
   }
   if (!reportReady(report)) {
     // The environment the workflow runs in is not installed: each of its
-    // packages not named above is a tool still to install.
-    for (const spec of report.required_packages ?? []) {
-      const name = bareName(spec);
-      if (!name || named.has(name)) continue;
-      named.add(name);
-      issues.push(toolIssue(`tools:env:${name}`, name, 'issues.tools.environment', nodesNeedingPackage(workflow, name, objectInfo), fix));
+    // packages not named above is a tool still to install. An environment
+    // that is there can still not be ready to run in (the engine runs steps
+    // outside it, or a runtime it needs is missing): then nothing is missing
+    // from it, and the row says only that it is not ready.
+    if (!report.env_ready) {
+      for (const spec of report.required_packages ?? []) {
+        const name = bareName(spec);
+        if (!name || named.has(name)) continue;
+        named.add(name);
+        issues.push(toolIssue(`tools:env:${name}`, name, 'issues.tools.environment', nodesNeedingPackage(workflow, name, objectInfo), fix));
+      }
     }
     if (issues.length === 0 && (report.errors ?? []).length === 0) {
       issues.push({
         id: 'tools:environment', kind: 'tools', severity: 'warning', title: '',
-        message: { key: 'issues.tools.environmentMissing' }, ...(fix ? { fix } : {}),
+        message: { key: report.env_ready ? 'issues.tools.environmentNotReady' : 'issues.tools.environmentMissing' },
+        ...(fix ? { fix } : {}),
       });
     }
   }
@@ -297,7 +325,9 @@ function sameIssues(a: readonly Issue[], b: readonly Issue[]): boolean {
   return a.length === b.length && a.every((issue, index) => issue.id === b[index].id && issue.stale === b[index].stale);
 }
 
-const nodeAtoms = new Map<string, Atom<Issue[]>>();
+// One atom per node on the canvas, kept while a node shows it: nodes come and
+// go with every level entered, workflow opened and node deleted.
+const nodeAtoms = new Map<string, { atom: Atom<Issue[]>; users: number }>();
 
 /**
  * The issues of one node of the canvas (by its canvas id), and for a subgraph
@@ -305,20 +335,35 @@ const nodeAtoms = new Map<string, Atom<Issue[]>>();
  * outline, so tool and host issues are not among them.
  */
 export function issuesForNodeAtomFamily(viewId: string): Atom<Issue[]> {
-  let cached = nodeAtoms.get(viewId);
-  if (!cached) {
-    cached = selectAtom(
-      issuesAtom,
-      issues => issues.filter(issue => (issue.kind === 'connection' || issue.kind === 'value' || issue.kind === 'run')
-        && (issueViewId(issue) === viewId || hostViewIds(issue).includes(viewId))),
-      sameIssues,
-    );
-    nodeAtoms.set(viewId, cached);
-  }
-  return cached;
+  const cached = nodeAtoms.get(viewId);
+  if (cached) return cached.atom;
+  const created = selectAtom(
+    issuesAtom,
+    issues => issues.filter(issue => (issue.kind === 'connection' || issue.kind === 'value' || issue.kind === 'run')
+      && (issueViewId(issue) === viewId || hostViewIds(issue).includes(viewId))),
+    sameIssues,
+  );
+  nodeAtoms.set(viewId, { atom: created, users: 0 });
+  return created;
 }
 
-/** The top-level nodes whose type needs something this computer lacks: the canvas outlines them. */
+/** The issues of one node of the canvas, for a component that shows them; its atom goes when the last such component does. */
+export function useNodeIssues(viewId: string): Issue[] {
+  const nodeAtom = issuesForNodeAtomFamily(viewId);
+  const issues = useAtomValue(nodeAtom);
+  useEffect(() => {
+    const entry = nodeAtoms.get(viewId) ?? { atom: nodeAtom, users: 0 };
+    entry.users += 1;
+    nodeAtoms.set(viewId, entry);
+    return () => {
+      entry.users -= 1;
+      if (entry.users === 0 && nodeAtoms.get(viewId) === entry) nodeAtoms.delete(viewId);
+    };
+  }, [viewId, nodeAtom]);
+  return issues;
+}
+
+/** The canvas ids, at every level, of the nodes whose type needs something this computer lacks: the canvas outlines them. */
 export const missingToolNodeIdsAtom = selectAtom(
   atom(get => {
     const { workflow, resolveReport, localHost } = get(issueSourcesAtom);
@@ -328,16 +373,16 @@ export const missingToolNodeIdsAtom = selectAtom(
     for (const list of [resolveReport.missing_executables, resolveReport.missing_packages, resolveReport.missing_r_packages]) {
       for (const item of list ?? []) item.node_types.forEach(type => types.add(type));
     }
-    return new Set(workflow.nodes.filter(node => types.has(node.type)).map(node => node.id));
+    return new Set(allNodes(workflow.nodes).filter(({ node }) => types.has(node.type)).map(viewIdOf));
   }),
   ids => ids,
   (a, b) => a.size === b.size && [...a].every(id => b.has(id)),
 );
 
-/** The names of the tools a node of the canvas needs and this computer lacks, for its tooltip. */
-export function missingToolsOf(nodeId: string): string[] {
+/** The names of the tools a node of the canvas (by its canvas id) needs and this computer lacks, for its tooltip. */
+export function missingToolsOf(viewId: string): string[] {
   const { workflow, resolveReport, localHost } = store.get(issueSourcesAtom);
-  const type = workflow?.nodes.find(node => node.id === nodeId)?.type;
+  const type = workflow ? allNodes(workflow.nodes).find(at => viewIdOf(at) === viewId)?.node.type : undefined;
   if (!localHost || !type || !resolveReport) return [];
   const names = [
     ...(resolveReport.missing_executables ?? []).filter(item => item.node_types.includes(type)).map(item => item.name),

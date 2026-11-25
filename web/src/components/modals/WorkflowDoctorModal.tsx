@@ -4,19 +4,21 @@
 // useful offline.
 //
 // Each finding has a category (error / warning / info) and an optional
-// node id that the canvas can focus when the user clicks "Jump".
+// node, at its level of subgraphs, that "Jump" brings on screen.
 
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../ui/Dialog';
 import { checkGraph } from '../../features/issues/graphChecks';
+import type { NodeLocation } from '../../features/issues/locateNode';
 import type { Workflow, ObjectInfo } from '../../types';
+import { isDrawingOnly } from '../../utils/drawingOnly';
 
 interface WorkflowDoctorModalProps {
   workflow: Workflow;
   objectInfo: ObjectInfo;
   onClose: () => void;
-  onJumpToNode: (nodeId: string) => void;
+  onJumpToNode: (location: NodeLocation) => void;
 }
 
 type Severity = 'error' | 'warning' | 'info';
@@ -28,6 +30,8 @@ interface Finding {
   titleValues?: Record<string, string>;
   detailKey?: string;
   nodeId?: string;
+  /** The subgraph nodes that hold the node, outermost first. */
+  path?: string[];
 }
 
 const WORKFLOW_PARAMETER_REFERENCE_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
@@ -92,13 +96,13 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
   }
 
   const isVisualOnly = (nodeType: string): boolean => {
-    if (nodeType === 'note' || nodeType === 'reroute' || nodeType === 'group') return true;
+    if (isDrawingOnly(nodeType)) return true;
     return Boolean(objectInfo[nodeType]?.visual_only);
   };
 
   // A required input is unset by the rule the Issues panel, the run gate and
   // the engine use (a link, a value or a default fills it); a node inside a
-  // subgraph is shown through the subgraph node that holds it.
+  // subgraph is named with its path, and Jump goes to it at its level.
   for (const issue of checkGraph(workflow, objectInfo)) {
     if (!issue.nodeId || !issue.input) continue;
     findings.push({
@@ -107,7 +111,8 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
       titleKey: 'missingRequiredTitle',
       titleValues: { node: issue.title, input: String(issue.message.values?.input ?? issue.input) },
       detailKey: 'missingRequiredDetail',
-      nodeId: issue.path?.[0] ?? issue.nodeId,
+      nodeId: issue.nodeId,
+      ...(issue.path?.length ? { path: issue.path } : {}),
     });
   }
 
@@ -321,7 +326,7 @@ export default function WorkflowDoctorModal({ workflow, objectInfo, onClose, onJ
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => onJumpToNode(f.nodeId!)}
+                    onClick={() => onJumpToNode({ nodeId: f.nodeId!, path: f.path })}
                     title={t('doctor.jumpTitle')}
                   >
                     {t('doctor.jump')}

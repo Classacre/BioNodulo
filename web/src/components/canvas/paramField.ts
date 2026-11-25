@@ -125,6 +125,8 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
     return () => { leavingWithoutCommit.current = true; };
   }, []);
   const change = (next: unknown) => { setLocal(next); edited.current = true; };
+  // The field holds text that is not what is stored: an edit of its own that Ctrl+Z takes back.
+  const pending = local !== (isNumberField ? numberText(external) : external);
   const commit = (next: unknown) => {
     if (!edited.current) return;
     edited.current = false;
@@ -186,7 +188,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
   };
 
   return {
-    local, setLocal, error, settled, edited, checkedField, change, commit, errorMessage, showError, onFocus, onEscape, onEnter,
-    skipBlur,
+    local, setLocal, error, settled, edited, pending, checkedField, change, commit, errorMessage, showError, onFocus, onEscape,
+    onEnter, skipBlur,
   };
 }

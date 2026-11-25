@@ -39,6 +39,7 @@ import { duplicateWorkflow } from './utils/duplicateWorkflow';
 import { readWorkflowFromHash, clearShareHash } from './utils/workflowShare';
 import { makeConsoleActionCopy } from './utils/consoleActionCopy';
 import { makeAppFileActionCopy } from './utils/appFileActionCopy';
+import { isDrawingOnly } from './utils/drawingOnly';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
 import { useOwnRunStorage } from './features/runs/runOwnership';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
@@ -1204,15 +1205,12 @@ export default function App() {
     ]),
   }), [activeWorkflow.id, activeWorkflow.nodes, activeWorkflow.edges]);
 
-  // Auto-validate and resolve on workflow change. Notes / reroutes are
-  // visual-only and the backend executor already filters them out, so a
-  // workflow that contains only notes should be treated as "empty" for
+  // Auto-validate and resolve on workflow change. Notes, frames and reroutes
+  // only draw and the backend executor already filters them out, so a
+  // workflow that contains only those is treated as "empty" for
   // resolve/validate purposes.
   useEffect(() => {
-    const realNodes = (latestWorkflowRef.current.nodes || []).filter(
-      n => n.type !== 'note' && n.type !== 'reroute',
-    );
-    if (realNodes.length === 0) {
+    if (!(latestWorkflowRef.current.nodes || []).some(node => !isDrawingOnly(node))) {
       clearResolveReport();
       return;
     }

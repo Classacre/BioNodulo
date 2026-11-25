@@ -299,11 +299,9 @@ function RunsDrawerBody({
 
   return (
     <aside className="runs-drawer" role="complementary" aria-label={t('runsDrawer.title')}>
+      {/* The counts are on the filters below. */}
       <div className="runs-drawer-header">
-        <div>
-          <div className="runs-drawer-title">{t('runsDrawer.title')}</div>
-          <div className="runs-drawer-subtitle">{t('runsDrawer.subtitle', { active: queue.length, history: historicalRuns.length })}</div>
-        </div>
+        <div className="runs-drawer-title">{t('runsDrawer.title')}</div>
         <button className="btn btn-icon btn-sm" onClick={onClose} title={t('runsDrawer.closeTitle')} aria-label={t('runsDrawer.closeTitle')}>
           <Icon name="close" size={14} />
         </button>

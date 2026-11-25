@@ -77,12 +77,14 @@ export function toggleInspector(): void {
 /**
  * With the setting on, a selection shows the inspector when the right side
  * holds nothing: it never takes the place of Runs, the assistant, the
- * comments or a panel docked there.
+ * comments or a panel docked there, and never puts the panel open on the
+ * left out of sight (a window too narrow for both: F4 still opens it).
  */
 function revealOnSelection(ids: readonly string[]): void {
   if (ids.length === 0 || !getSetting('bionodulo.inspector.openOnSelection')) return;
   const layout = store.get(shellLayoutAtom);
   if (layout.rightDock !== null || layout.panels.some(panel => panel.placement === 'right')) return;
+  if (layout.inspectorHidesLeft) return;
   openRightDock('inspector');
 }
 

@@ -5,6 +5,7 @@ import type { ClosedTab } from '../features/workflow/closedTabs';
 import type { RecentWorkflow } from '../state/recentWorkflows';
 import type { WorkflowSnippet } from '../state/workflowSnippets';
 import type { NodeMetadata, ObjectInfo, Workflow } from '../types';
+import { isDrawingOnly } from '../utils/drawingOnly';
 
 /** Dialogs a command can open. The shell owns their state. */
 export type CommandDialog =
@@ -132,15 +133,12 @@ export function canSubmitRun(ctx: CommandContext): boolean {
   return !ctx.submittingRun && !ctx.readOnlyViewer && !ctx.hostGuest;
 }
 
-// Notes, frames and reroute dots are drawings: they do not run.
-const DRAWING_ONLY = new Set(['note', 'group', 'reroute']);
-
 /**
  * `enabled` rule of the commands that run the open workflow as a whole: it
  * has a step that runs (an empty canvas, or one of notes only, has nothing).
  */
 export function hasSteps(ctx: CommandContext): boolean {
-  return (ctx.services.getActiveWorkflow().nodes ?? []).some(node => !DRAWING_ONLY.has(node.type));
+  return (ctx.services.getActiveWorkflow().nodes ?? []).some(node => !isDrawingOnly(node));
 }
 
 /** `enabled` rule of the commands that act on the whole canvas: it has a node. */
