@@ -19,7 +19,7 @@ import { getSetting, setSetting, useSetting, useSettingsReady } from './settings
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
-import { useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
+import { queueContentOpened, useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
@@ -925,8 +925,8 @@ export default function App() {
       // a shared room stays on one id; the cloud editor needs it so the template
       // persists to the workflow row the tab already has.
       const sharedWorkflow = withWorkflowId(wf, targetId);
-      // A link chose what fills the tab: a queue mode leaves it until Run is pressed.
-      if (source === 'link') noteForeignContent(workflowsStateRef.current[targetIndex], sharedWorkflow);
+      // Opening a template is no edit: a queue mode runs it after the person's own edits only.
+      queueContentOpened(targetId);
       // What the tab held is one Undo away.
       workflowDocuments.contentReplaced(targetId);
       // Replace the tab's document instead of shallow-merging it. A template

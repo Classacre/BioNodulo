@@ -4,9 +4,9 @@
 //
 // A queue mode runs what this person made. Content from elsewhere marks its
 // tab: a collaborator's or a guest's edit that the room applied, the content
-// of a room just joined, an assistant's draft the person applied, a template
-// that a link put into the blank start tab. A queue mode does not run a marked
-// tab until the person has pressed Run for it, so that nobody can make this
+// of a room just joined, an assistant's draft the person applied, a version of
+// the shared workflow restored. A queue mode does not run a marked tab until
+// the person has pressed Run for it, so that nobody can make this
 // computer run a step by typing it into a shared workflow, and a draft does
 // not run before the person has looked at it. A tab bound to a room pauses the
 // queue modes for as long as it is bound, whatever it holds: anyone in the
@@ -164,8 +164,8 @@ export const foreignContent = new ForeignContent();
 
 /**
  * `handed` takes the place of what the tab held, and this editor did not make
- * it (a room, the assistant, a link): the tab is marked when a run of it would
- * now do something else than before.
+ * it (a room, the assistant): the tab is marked when a run of it would now do
+ * something else than before.
  */
 export function noteForeignContent(
   held: Pick<Workflow, 'id' | 'nodes' | 'edges'> | null | undefined,

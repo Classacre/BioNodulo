@@ -21,6 +21,17 @@ import type { QueueMode, WorkflowNode, RunRecord } from '../../types';
 
 const QUEUE_MODE_KEY = 'bionodulo.queueMode';
 
+/** Tabs whose next change of content is an opening (a template put into the tab), not an edit. */
+const openedTabs = new Set<string>();
+
+/**
+ * The content `workflowId` holds next was opened into it, not made by an
+ * edit: like a workflow opened in a tab of its own, it starts no run.
+ */
+export function queueContentOpened(workflowId: string): void {
+  openedTabs.add(workflowId);
+}
+
 export interface UseQueueModeArgs {
   enabled?: boolean;
   /**
@@ -97,7 +108,8 @@ export function useQueueMode({
   // trigger a backend run.
   const ranFrom = useRef<{ workflowId: string | undefined; key: string }>({ workflowId: activeWorkflowId, key: contentKey });
   useEffect(() => {
-    if (ranFrom.current.workflowId !== activeWorkflowId || paused) {
+    const opened = activeWorkflowId !== undefined && openedTabs.delete(activeWorkflowId);
+    if (ranFrom.current.workflowId !== activeWorkflowId || paused || opened) {
       ranFrom.current = { workflowId: activeWorkflowId, key: contentKey };
       return;
     }

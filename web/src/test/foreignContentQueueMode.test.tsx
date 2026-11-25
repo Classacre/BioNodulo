@@ -16,7 +16,7 @@ import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import { submitWorkflowRun, type RunSubmissionHost } from '../features/runs/runSubmission';
 import { workflowDocuments } from '../features/workflow/documents';
 import { LOCAL_WORKFLOWS_KEY } from '../features/workflow/localWorkflowStore';
-import { useQueueMode } from '../hooks/workflow/useQueueMode';
+import { queueContentOpened, useQueueMode } from '../hooks/workflow/useQueueMode';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { collabRoomIdAtom } from '../state/collabSession';
 import { runSubmittingAtom } from '../state/runAtoms';
@@ -257,6 +257,23 @@ describe('an assistant draft the person applied', () => {
 });
 
 describe('what is not an edit', () => {
+  it('a template a link put into the blank tab is opened, not run; the person\'s own edits then run it', async () => {
+    const triggerRun = vi.fn();
+    const editor = mountEditor(wf('wf', 'Untitled', []), triggerRun);
+    await tick(2000);
+    // What the shell does when a template link fills the blank start tab.
+    act(() => {
+      queueContentOpened('wf');
+      editor.hook.result.current.setWorkflow(0, () => wf('wf', 'Template', [fastqc(), shell('echo shipped')]));
+    });
+    await tick(2000);
+    expect(triggerRun).not.toHaveBeenCalled();
+    expect(editor.hook.result.current.pause).toBeNull();
+    editor.edit([fastqc(2), shell('echo shipped')]);
+    await tick(2000);
+    expect(triggerRun).toHaveBeenCalledTimes(1);
+  });
+
   it('a tab switch, a rename, a note\'s text and a frame\'s title start nothing', async () => {
     const triggerRun = vi.fn();
     const editor = mountEditor(wf('wf', 'Mine', [frame('Phase 1'), note('first'), fastqc()]), triggerRun);
