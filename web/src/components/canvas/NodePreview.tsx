@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { nodePreviewsAtom } from '../../state/nodePreviews';
 import { cloudNodeOutputsAtom, cloudPreviewSelectionAtom } from '../../state/cloudPreview';
 import { cloudConfigAtom } from '../../state/appAtoms';
-import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { openLightboxAtom, htmlPreviewStateAtom } from '../../state/lightboxAtoms';
 import { appPath } from '../../utils/appBase';

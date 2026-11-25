@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, it, expect } from 'vitest';
-import { clearToken, setAuthUser, getAuthUser, isGuestUser } from '../collab/authStorage';
+import { clearToken, setAuthUser, getAuthUser, isGuestUser } from '../auth/authStorage';
 
 beforeEach(() => {
   clearToken();

@@ -895,6 +895,59 @@ one the file routes refuse (dot-files, `*.pem`, `*.key`, SSH `id_*` keys,
 `*.tfvars`, the settings files) and one whose path names a login (`token`,
 `secret`, `password`, `api_key` as a word) is not read at all.
 
+## Collaboration transports
+
+A collaboration room is a Yjs document that every participant edits. It can
+live in two places, and the editor is built for one of them
+(`COLLAB_TRANSPORT` in `web/src/collab/config.ts`, set by
+`VITE_COLLAB_PROVIDER=durable-objects`):
+
+| | `local` (desktop, self-hosted) | `cloud` (hosted editor) |
+|---|---|---|
+| Where the room lives | The app's own backend: `/ws/collab` and `/api/collab/*` | The Cloudflare Durable-Objects Worker (`wss://<host>/editor`) |
+| What a room is | A workflow the host opened a room for (`POST /api/collab/rooms`) | A team's workflow; teammates who open it are in it |
+| How a guest gets in | The invite link, through a quick tunnel the host starts (`POST /api/collab/tunnel`) | A share link the website makes (`POST /api/collab/invites`, redeemed by `POST /api/collab/join`) |
+| Identity | A guest token of the host (`/api/auth/token`) | The website session; a guest has the session its invitation gave |
+| Room token | The sign-in token, no expiry of its own | One hour; renewed by `POST /api/collab/token` (members with their session, guests with the invitation session) |
+| Who is in the room | `GET /api/collab/presence` (roles, other rooms) and the room's awareness | The room's awareness only |
+| Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
+| Versions | `/api/collab/workflows/{id}/versions`, restore, diff | Not offered |
+| Audit log | `/api/collab/workflows/{id}/audit`, export | Not offered |
+| Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot` | The room's own stored document |
+
+The hosted editor's backend serves no `/api/collab/*` route, and the website's
+editor proxy refuses them, so the cloud transport never calls one and the
+collaboration menu does not offer what only they provide.
+
+In the editor everything about a session is one unit, `web/src/collab/CollabLayer.tsx`,
+loaded the first time a session is asked for (and with it Yjs). The shell
+talks to it through `web/src/state/collabSession.ts`: it queues requests
+(`requestCollab`), reads the session and the connection from atoms, and hands
+the open tab's edits to `collabRoom`. Inside the unit:
+
+- `session/useCollabSession.ts` is the session: a reducer over `idle`,
+  `authPending`, `joining` and `active`. `session/transports.ts` holds the two
+  transports behind one interface (`create`, `join`, `leave`); retiring the
+  local backend is the deletion of `localRoomTransport` and of the rows of the
+  table above that only it has.
+- `useCollab.ts` opens the room's document, its awareness and the socket, and
+  renews the room token before it expires or when a reconnect is refused.
+- `roomSync.ts` binds a tab to its room once per document: whether the tab
+  takes the room's content or fills an empty room is decided when the room's
+  content has arrived (or after five seconds for a first participant who is
+  offline), and the binding then stays through every reconnect.
+- `awarenessStore.ts` is the only reader of the room's awareness: pointers and
+  selections re-render the cursors, the people list changes only when someone
+  joins or leaves.
+
+The app's backend asks for a sign-in token on runs and on its event socket
+while the setting `bionodulo.collab.enabled` is on. The editor turns it on for
+the length of a session and off at every start, so a session never survives a
+reload. A guest whose editor was served through the host's tunnel can reach
+the editor, the node catalogue and the room, nothing else: for them the editor
+hides Run, Files and the assistant and does not open the host's event socket
+(the editor knows them by a quick-tunnel address opened with an invitation).
+
 ## Catalogs and compatibility
 
 The runtime includes existing Python nodes and descriptor-driven CWL

@@ -1,22 +1,38 @@
 import { useMemo, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Dialog from '../ui/Dialog';
 import { SETTINGS_SECTIONS, settingMatches, settingRows, type SettingRow, type SettingsSectionId } from '../../settings/schema';
 import SettingControl from '../../settings/SettingControl';
 import { CUSTOM_ROWS, type CollabRowProps } from '../../settings/customRows';
 import { useSettingsEditorMode } from '../../settings/store';
+import { collabConnectionAtom, requestCollab, useCollabShare } from '../../state/collabSession';
 
-interface SettingsPanelProps extends CollabRowProps {
+interface SettingsPanelProps {
   onClose: () => void;
+  /** The workflow on screen: the collaboration rows are about its room. */
+  workflowId?: string;
 }
 
-export default function SettingsPanel({ onClose, ...collab }: SettingsPanelProps) {
+export default function SettingsPanel({ onClose, workflowId = '' }: SettingsPanelProps) {
   const { t } = useTranslation();
   const editorMode = useSettingsEditorMode();
   const [query, setQuery] = useState('');
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('appearance');
-  const collabActive = Boolean(collab.collabEnabled);
-  const hasShareLink = Boolean(collab.collabShareLink);
+  const share = useCollabShare(workflowId);
+  const connection = useAtomValue(collabConnectionAtom);
+  const collab = useMemo<CollabRowProps>(() => ({
+    collabEnabled: share.enabled,
+    collabConnected: connection.connected,
+    collabConnecting: connection.connecting,
+    collabShareLink: share.shareLink,
+    hasJoinLink: share.hasJoinLink,
+    onCreateCollabSession: () => requestCollab({ type: 'create' }),
+    onJoinCollabSession: () => requestCollab({ type: 'join', target: share.joinTarget }),
+    onLeaveCollabSession: () => requestCollab({ type: 'leave' }),
+  }), [share, connection.connected, connection.connecting]);
+  const collabActive = share.enabled;
+  const hasShareLink = Boolean(share.shareLink);
 
   const rows = useMemo(
     () => settingRows({ editorMode, collabActive, hasShareLink }),

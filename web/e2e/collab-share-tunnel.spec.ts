@@ -37,7 +37,7 @@ test('sharing again after the tunnel died puts the new tunnel in the invite link
   const shareDialog = page.getByRole('dialog', { name: 'Share workflow' });
 
   await page.locator('.collab-badge').click();
-  await page.getByRole('button', { name: 'Create collaboration link' }).click();
+  await page.getByRole('menuitem', { name: 'Create collaboration link' }).click();
   await expect(shareDialog).toBeVisible();
   await expect.poll(copied).toHaveLength(1);
   expect((await copied())[0]).toContain(encodeURIComponent(URL1));
@@ -48,7 +48,7 @@ test('sharing again after the tunnel died puts the new tunnel in the invite link
   roomPublicUrl = null;
   await page.getByRole('button', { name: 'New workflow tab' }).click();
   await page.locator('.collab-badge').click();
-  await page.getByRole('button', { name: 'Share workflow' }).click();
+  await page.getByRole('menuitem', { name: 'Share workflow' }).click();
   await shareDialog.getByRole('button', { name: 'Create link' }).click();
 
   await expect.poll(copied).toHaveLength(2);

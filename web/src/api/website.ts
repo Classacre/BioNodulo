@@ -7,7 +7,7 @@
 // token plumbing. Base is configurable for cross-origin builds.
 import type { CloudRunContext, Workflow } from '../types';
 import { parseCloudRunContext } from '../utils/cloudRunStatus';
-import { getToken } from '../collab/authStorage';
+import { getToken } from '../auth/authStorage';
 import { getMcpRuntime } from '../mcp/runtime';
 import { sendWithAuthRetry } from './client';
 
@@ -445,6 +445,7 @@ export interface CollabClientToken {
   room: string;
   token: string;
   host: string;
+  /** Unix seconds. */
   expiresAt: number;
 }
 

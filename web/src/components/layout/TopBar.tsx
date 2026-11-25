@@ -1,12 +1,14 @@
 import '../../styles/ux/run-button.css';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import type { MenuItem } from '../ui/Menu';
 import AppMenu from './AppMenu';
 import RunButton from './RunButton';
+import CollabBadge from '../../collab/CollabBadge';
 import { CommandButton } from '../../commands/CommandButton';
+import { useCommandContext } from '../../commands/context';
 import { useCommand } from '../../commands/useCommand';
 import { blockerCountAtom } from '../../features/issues/issuesStore';
 import { openPanel } from '../../features/layout/layoutActions';
@@ -29,12 +31,8 @@ export interface TopBarProps {
   resumeCheckpointLabel?: string | null;
   onResumeCheckpointClear?: () => void;
   onHostFullscreen?: () => void;
-  /**
-   * When defined, rendered before the run controls — usually the
-   * `<CollabBadge />`. When collab is disabled in settings the caller should
-   * pass `null` so nothing is rendered (instead of a hollow placeholder).
-   */
-  collabControls?: ReactNode;
+  /** What the collaboration button needs to know about the open tabs; without it there is no button. */
+  collab?: { workflowId: string; workflowNames: Record<string, string> };
 }
 
 /**
@@ -148,12 +146,15 @@ const AI_BUTTON_LABEL_KEYS = {
 function AIButton() {
   const { t } = useTranslation();
   const command = useCommand('ai.open');
+  const hostGuest = Boolean(useCommandContext()?.hostGuest);
   const open = useAtomValue(aiDrawerOpenAtom);
   const layout = useAtomValue(shellLayoutAtom);
   const waiting = open && rightDockWaiting(layout, 'ai');
   const mark = useAtomValue(assistantMarkAtom);
   const name = withShortcut(t(mark ? AI_BUTTON_LABEL_KEYS[mark] : 'topbar.aiAssistant'), command.shortcut);
   const label = waiting ? `${name}. ${t('panels.waitingHint')}` : name;
+  // A guest of someone else's host has no assistant: it runs on the host's machine.
+  if (hostGuest) return null;
   return (
     <button
       className={`btn btn-ai btn-sm${waiting ? ' is-waiting' : ''}`}
@@ -172,7 +173,7 @@ export default function TopBar({
   queueMode = 'manual', onQueueModeChange,
   dryRunPreview = false, onDryRunPreviewChange,
   resumeCheckpointLabel = null, onResumeCheckpointClear,
-  collabControls, onHostFullscreen,
+  collab, onHostFullscreen,
 }: TopBarProps) {
   // The cloud editor has no local queue: dry-run previews, resume checkpoints
   // and the queue mode are host-only and leave the run menu.
@@ -339,7 +340,7 @@ export default function TopBar({
           no top-bar sign-in button. Cloud sign-in is prompted on demand (e.g.
           "Run on Cloud"). */}
 
-      {collabControls}
+      {collab && <CollabBadge currentWorkflowId={collab.workflowId} workflowNames={collab.workflowNames} />}
 
       <div className="run-cluster">
         <ConnectionChip />

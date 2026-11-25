@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AuditEntry } from './types';
-import Icon from '../components/ui/Icon';
+import Dialog from '../components/ui/Dialog';
 import { apiGet, apiGetBlob } from '../api/client';
 import { logError } from '../state/logging';
 
@@ -140,20 +140,14 @@ export default function AuditLog({ workflowId, isOpen, onClose }: AuditLogProps)
   if (!isOpen) return null;
 
   return (
-    <div style={{
-      position: 'fixed', top: 0, right: 0, width: 320, height: '100vh',
-      background: 'var(--surface)', borderLeft: '1px solid var(--border)',
-      zIndex: 50, display: 'flex', flexDirection: 'column', transition: 'transform 0.2s ease',
-      boxShadow: '-4px 0 12px rgba(0,0,0,0.15)',
-    }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>
-        <strong style={{ fontSize: 14 }}>{t('collab.auditLogTitle')}</strong>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button className="btn btn-xs" onClick={handleExportCsv} style={{ fontSize: 10 }}>{t('collab.auditExportCsv')}</button>
-          <button className="btn btn-icon btn-xs" onClick={onClose} title={t('common.close')}><Icon name="close" size={12} /></button>
-        </div>
-      </div>
+    <Dialog
+      title={t('collab.auditLogTitle')}
+      onClose={onClose}
+      placement="side"
+      width={340}
+      className="collab-sheet"
+      header={<button className="btn btn-sm" onClick={handleExportCsv}>{t('collab.auditExportCsv')}</button>}
+    >
 
       {/* Summary stats */}
       {stats && (
@@ -224,6 +218,6 @@ export default function AuditLog({ workflowId, isOpen, onClose }: AuditLogProps)
           <button className="btn btn-xs" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages} style={{ fontSize: 10 }}>{t('collab.auditNext')}</button>
         </div>
       )}
-    </div>
+    </Dialog>
   );
 }

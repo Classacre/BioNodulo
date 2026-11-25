@@ -1,10 +1,10 @@
-import React, { useState, useCallback, useId, useLayoutEffect, useRef } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { fetchToken, setAuthSession, generateGuestName, isAuthTokenError } from './auth';
+import { setAuthSession } from '../auth/authStorage';
+import { fetchToken, generateGuestName, isAuthTokenError } from '../auth/guestAuth';
 import { logError } from '../state/logging';
-import { useDialogStackPlace } from '../components/ui/Dialog';
-import { useFocusTrap } from '../hooks/ui';
+import Dialog from '../components/ui/Dialog';
 
 interface AuthDialogProps {
   isOpen: boolean;
@@ -32,256 +32,87 @@ function authTokenErrorMessage(err: unknown, fallbackKey: string, t: TFunction):
 // Mounted only while open, so every opening starts with an empty form.
 const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, ...props }) => (isOpen ? <OpenAuthDialog {...props} /> : null);
 
+// Drawn by the shared dialog shell, so it takes its place on the dialog stack:
+// opened from the Share dialog it sits above it, owns Escape and focus until
+// it closes, and gives focus back to what opened it.
 const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({ onLogin, onClose, cloud = false, onLoginWithAccount }) => {
   const { t } = useTranslation();
   const [name, setName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
-  const titleId = useId();
 
-  // It opens from a dialog (sharing a link while signed out) as well as from
-  // the page, so it takes its place on the dialog stack: drawn above the
-  // dialog that opened it and owning Escape and focus until it closes.
-  const { zIndex } = useDialogStackPlace();
-  useFocusTrap(dialogRef, true, onClose);
-  // After the trap, so the trap records the opener to give focus back to.
-  useLayoutEffect(() => {
-    nameRef.current?.focus();
-  }, []);
-
-  const handleJoin = useCallback(async () => {
-    const displayName = name.trim() || generateGuestName();
+  const signIn = useCallback(async (displayName: string, scope: 'join' | 'guest') => {
     setIsLoading(true);
     setError(null);
     try {
-      if (cloud) {
-        // Cloud editor: no local auth backend — the name is the identity and
-        // the caller (App) completes the invite redemption with it.
-        onLogin(displayName);
-      } else {
-        const session = await fetchToken(displayName);
-        setAuthSession(session);
-        onLogin(displayName);
-      }
+      // The hosted editor has no sign-in of its own: the name is the identity
+      // and the caller completes the invitation with it.
+      if (!cloud) setAuthSession(await fetchToken(displayName));
+      onLogin(displayName);
     } catch (err) {
-      logError('collab.auth.join', err);
-      setError(authTokenErrorMessage(err, 'collab.authJoinError', t));
+      logError(`collab.auth.${scope}`, err);
+      setError(authTokenErrorMessage(err, scope === 'join' ? 'collab.authJoinError' : 'collab.authGuestJoinError', t));
     } finally {
       setIsLoading(false);
     }
-  }, [name, onLogin, t, cloud]);
-
-  const handleGuest = useCallback(async () => {
-    const guestName = generateGuestName();
-    setIsLoading(true);
-    setError(null);
-    try {
-      if (cloud) {
-        onLogin(guestName);
-        return;
-      }
-      const session = await fetchToken(guestName);
-      setAuthSession(session);
-      onLogin(guestName);
-    } catch (err) {
-      logError('collab.auth.guest', err);
-      setError(authTokenErrorMessage(err, 'collab.authGuestJoinError', t));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [onLogin, t]);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !isLoading) {
-      e.preventDefault();
-      handleJoin();
-    }
-  }, [handleJoin, isLoading]);
+  }, [cloud, onLogin, t]);
+  const handleJoin = () => signIn(name.trim() || generateGuestName(), 'join');
+  const handleGuest = () => signIn(generateGuestName(), 'guest');
 
   return (
-    <div
-      className="auth-dialog-overlay"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0, 0, 0, 0.5)',
-        backdropFilter: 'blur(4px)',
-        WebkitBackdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex,
-      }}
-      onClick={onClose}
+    <Dialog
+      title={t('collab.authJoinTitle')}
+      onClose={onClose}
+      width={380}
+      hideTitle
+      initialFocus={nameRef}
+      className="auth-dialog"
+      style={{ maxWidth: '90vw' }}
     >
       <div
-        ref={dialogRef}
-        className="auth-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        style={{
-          background: 'var(--surface)',
-          border: '1px solid var(--border)',
-          borderRadius: 12,
-          width: 380,
-          maxWidth: '90vw',
-          padding: '28px 24px',
-          boxShadow: '0 12px 40px rgba(0,0,0,0.3)',
+        className="auth-dialog-form"
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || isLoading) return;
+          event.preventDefault();
+          void handleJoin();
         }}
-        onClick={e => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
       >
-        <h2 id={titleId} style={{
-          margin: '0 0 6px',
-          fontSize: 18,
-          fontWeight: 700,
-          color: 'var(--text)',
-        }}>
-          {t('collab.authJoinTitle')}
-        </h2>
-        <p style={{
-          margin: '0 0 20px',
-          fontSize: 13,
-          color: 'var(--muted)',
-          lineHeight: 1.5,
-        }}>
-          {t('collab.authJoinDescription')}
-        </p>
+        <h2 className="auth-dialog-title">{t('collab.authJoinTitle')}</h2>
+        <p className="auth-dialog-text">{t('collab.authJoinDescription')}</p>
 
-        <div style={{ marginBottom: 16 }}>
-          <label style={{
-            display: 'block',
-            fontSize: 12,
-            fontWeight: 600,
-            color: 'var(--text)',
-            marginBottom: 6,
-          }}>
-            {t('collab.authDisplayNameLabel')}
-          </label>
+        <label className="auth-dialog-field">
+          {t('collab.authDisplayNameLabel')}
           <input
             ref={nameRef}
             type="text"
+            className="text-input"
             placeholder={t('collab.authNamePlaceholder')}
             value={name}
             onChange={e => setName(e.target.value)}
             disabled={isLoading}
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--border)',
-              background: 'var(--surface-2)',
-              color: 'var(--text)',
-              fontSize: 14,
-              outline: 'none',
-              boxSizing: 'border-box',
-              transition: 'border-color 0.2s',
-            }}
-            onFocus={e => {
-              e.currentTarget.style.borderColor = 'var(--accent)';
-            }}
-            onBlur={e => {
-              e.currentTarget.style.borderColor = 'var(--border)';
-            }}
           />
-        </div>
+        </label>
 
-        {error && (
-          <div style={{
-            marginBottom: 16,
-            padding: '8px 12px',
-            borderRadius: 6,
-            background: 'rgba(239, 68, 68, 0.1)',
-            border: '1px solid rgba(239, 68, 68, 0.2)',
-            color: '#ef4444',
-            fontSize: 12,
-          }}>
-            {error}
-          </div>
-        )}
+        {error && <div className="auth-dialog-error" role="alert">{error}</div>}
 
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-        }}>
-          <button
-            className="btn btn-primary"
-            onClick={handleJoin}
-            disabled={isLoading}
-            style={{
-              width: '100%',
-              padding: '10px 16px',
-              borderRadius: 8,
-              border: 'none',
-              background: isLoading ? 'var(--border)' : 'var(--accent)',
-              color: '#fff',
-              fontSize: 14,
-              fontWeight: 600,
-              cursor: isLoading ? 'not-allowed' : 'pointer',
-              opacity: isLoading ? 0.7 : 1,
-              transition: 'opacity 0.2s',
-            }}
-          >
+        <div className="auth-dialog-actions">
+          <button type="button" className="btn btn-primary" onClick={() => void handleJoin()} disabled={isLoading}>
             {isLoading ? t('collab.authJoining') : t('collab.authJoinAction')}
           </button>
-
-          <button
-            className="btn"
-            onClick={handleGuest}
-            disabled={isLoading}
-            style={{
-              width: '100%',
-              padding: '10px 16px',
-              borderRadius: 8,
-              border: '1px solid var(--border)',
-              background: 'transparent',
-              color: 'var(--muted)',
-              fontSize: 13,
-              cursor: isLoading ? 'not-allowed' : 'pointer',
-              opacity: isLoading ? 0.5 : 1,
-            }}
-          >
+          <button type="button" className="btn" onClick={() => void handleGuest()} disabled={isLoading}>
             {t('collab.authContinueAsGuest')}
           </button>
-
           {cloud && onLoginWithAccount && (
-            <button
-              className="btn"
-              onClick={onLoginWithAccount}
-              disabled={isLoading}
-              style={{
-                width: '100%',
-                padding: '10px 16px',
-                borderRadius: 8,
-                border: '1px solid var(--accent, #2dd4bf)',
-                background: 'transparent',
-                color: 'var(--accent, #2dd4bf)',
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: isLoading ? 'not-allowed' : 'pointer',
-                opacity: isLoading ? 0.5 : 1,
-                marginTop: 8,
-              }}
-            >
+            <button type="button" className="btn auth-dialog-account" onClick={onLoginWithAccount} disabled={isLoading}>
               {t('collab.authLoginInstead')}
             </button>
           )}
         </div>
 
-        <div style={{
-          marginTop: 16,
-          textAlign: 'center',
-          fontSize: 11,
-          color: 'var(--muted)',
-        }}>
-          {t('collab.authSecureTokenHint')}
-        </div>
+        <div className="auth-dialog-hint">{t('collab.authSecureTokenHint')}</div>
       </div>
-    </div>
+    </Dialog>
   );
 };
 

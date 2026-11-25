@@ -53,7 +53,7 @@ describe('AuditLog i18n', () => {
 
     expect(screen.getByText('Registro de auditoría')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Exportar CSV' })).toBeInTheDocument();
-    expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
     expect(screen.getByText('1 acción')).toBeInTheDocument();
     expect(screen.getByText('1 usuario')).toBeInTheDocument();
     expect(screen.getByText('Principal: Crear nodo (1)')).toBeInTheDocument();

@@ -29,8 +29,8 @@ vi.mock('../api/client', () => ({ apiGet: mocks.apiGet }));
 vi.mock('../api/website', () => ({
   getCurrentUser: mocks.getCurrentUser, configureWebsiteApi: mocks.configureWebsiteApi,
 }));
-vi.mock('../collab', () => ({ getUserColor: () => '#123456' }));
-vi.mock('../collab/authStorage', () => ({
+vi.mock('../auth/userColor', () => ({ getUserColor: () => '#123456' }));
+vi.mock('../auth/authStorage', () => ({
   clearToken: mocks.clearToken, setAuthUser: mocks.setAuthUser, setToken: mocks.setToken,
   registerTokenRefresher: mocks.registerTokenRefresher,
 }));

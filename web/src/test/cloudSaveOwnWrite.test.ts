@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
-import { createElement, useRef, type ReactNode } from 'react';
+import { createElement, useEffect, useRef, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { Workflow } from '../types';
@@ -19,11 +19,11 @@ import {
   CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow,
 } from '../api/website';
 import { CloudSaveQueue, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
-import { workflowToDoc, type WorkflowYjsBridge } from '../collab';
+import { RoomSync } from '../collab/roomSync';
+import { workflowToDoc } from '../collab/yjsDoc';
 import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';
 import { useMcpRevisionPoller } from '../features/workflow/useMcpRevisionPoller';
-import { useCollabDocSync } from '../hooks/collab/useCollabDocSync';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import type { WorkbenchHost } from '../mcp/hostUtils';
 import { installMcpRuntime, McpCloudRuntime } from '../mcp/runtime';
@@ -879,22 +879,29 @@ describe('a tab alone in its collaboration room, in the editor', () => {
 
   /**
    * The cloud editor with collaboration on for the open tab and nobody else in
-   * its room, bound to the room's document the way App binds it. `connect(doc)`
-   * is the room's socket opening, `connect(null)` is it closing.
+   * its room, bound to the room's document the way the collaboration unit binds
+   * it. `connect(doc)` is the room opening with its content arrived,
+   * `connect(null)` is it closing.
    */
   function editorInRoom() {
     const hook = renderHook(({ doc }: { doc: Y.Doc | null }) => {
       const editor = useWorkflow();
-      const workflowRef = useRef(editor.activeWorkflow);
-      workflowRef.current = editor.activeWorkflow;
-      const updateWorkflowRef = useRef(editor.updateWorkflowFromRoom);
-      updateWorkflowRef.current = editor.updateWorkflowFromRoom;
-      const suppressLocalSeedForWorkflowRef = useRef<string | null>(null);
-      const bridgeRef = useRef<WorkflowYjsBridge | null>(null);
-      useCollabDocSync({
-        doc, connecting: false, workflowId: editor.activeWorkflow.id, tabIndex: editor.activeIndex,
-        workflowRef, updateWorkflowRef, suppressLocalSeedForWorkflowRef, bridgeRef, onRemoteFill: () => undefined,
-      });
+      const latest = useRef(editor);
+      latest.current = editor;
+      useEffect(() => {
+        if (!doc) return;
+        const id = latest.current.activeWorkflow.id;
+        const sync = new RoomSync(doc, id, {
+          getWorkflow: () => latest.current.workflows.find(open => open.id === id) ?? null,
+          applyRemote: partial => {
+            const index = latest.current.workflows.findIndex(open => open.id === id);
+            if (index >= 0) latest.current.updateWorkflowFromRoom(index, partial);
+          },
+          adoptName: false,
+        });
+        sync.start(true);
+        return () => sync.stop();
+      }, [doc]);
       return editor;
     }, { wrapper: signedIn(), initialProps: { doc: null as Y.Doc | null } });
     return { ...hook, connect: (doc: Y.Doc | null) => act(() => hook.rerender({ doc })) };
@@ -924,22 +931,18 @@ describe('a tab alone in its collaboration room, in the editor', () => {
   it('is not fed by its room when the room hands it back its own content, and detects a write from elsewhere', async () => {
     const { result, room, connect } = await awayFromItsOwnRoom();
     const before = result.current.activeWorkflow;
-    connect(room);
-    // The room handed the tab its content: the same workflow, built anew from the room's document.
-    expect(result.current.activeWorkflow.nodes).not.toBe(before.nodes);
-    expect(result.current.activeWorkflow).toMatchObject({ name: 'Loaded', nodes: loaded.nodes, edges: [] });
-    expect(workflowDocuments.isRoomFed('wf')).toBe(false);
-    // The room's form of that content (its own order of a node's fields) is saved like any change of the tab's.
-    await waitFor(() => expect(result.current.cloudSaveStates).toEqual({}), { timeout: 4000 });
-    expect(site.puts.every(put => put.status === 200)).toBe(true);
-    // The next time the room hands it over, it is what the tab holds to the letter: nothing to save, and no mark.
-    connect(null);
-    const saved = workflowSaveKey(result.current.activeWorkflow);
+    const saved = workflowSaveKey(before);
     const sent = site.puts.length;
     connect(room);
+    // The room handed the tab its content: the same workflow, built anew from the room's document,
+    // with every field in the order the tab holds it. So there is nothing to save, and no mark.
+    expect(result.current.activeWorkflow.nodes).not.toBe(before.nodes);
+    expect(result.current.activeWorkflow).toMatchObject({ name: 'Loaded', nodes: loaded.nodes, edges: [] });
     expect(workflowSaveKey(result.current.activeWorkflow)).toBe(saved);
-    expect(result.current.cloudSaveStates).toEqual({});
     expect(workflowDocuments.isRoomFed('wf')).toBe(false);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1200)); });
+    expect(result.current.cloudSaveStates).toEqual({});
+    expect(site.puts.length).toBe(sent);
 
     // A teammate without collaboration, another browser tab or an MCP update saves the row.
     site.saveElsewhere({ ...loaded, name: 'Saved outside the room' });
@@ -950,6 +953,24 @@ describe('a tab alone in its collaboration room, in the editor', () => {
     expect(site.row()).toMatchObject({ name: 'Saved outside the room', updatedAt: outside });
     expect(result.current.cloudSaveStates.wf).toMatchObject({ phase: 'error', conflict: true });
     expect(result.current.activeWorkflow.name).toBe('Mine');
+  }, 15000);
+
+  it('keeps a rename made away from the room when the room hands the workflow back, and gives the room the new name', async () => {
+    const { result, room, connect } = await awayFromItsOwnRoom();
+    expect(room.getMap('meta').get('name')).toBe('Loaded');
+    act(() => result.current.updateWorkflow(0, { name: 'Renamed' }));
+    await waitFor(() => expect(site.row().name).toBe('Renamed'), { timeout: 4000 });
+    await waitFor(() => expect(result.current.cloudSaveStates).toEqual({}));
+    const sent = site.puts.length;
+
+    connect(room);
+    expect(result.current.activeWorkflow.name).toBe('Renamed');
+    expect(room.getMap('meta').get('name')).toBe('Renamed');
+    // Nothing puts the old name back into the row.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1200)); });
+    expect(site.row().name).toBe('Renamed');
+    expect(site.puts.slice(sent).every(put => put.status === 200)).toBe(true);
+    expect(workflowDocuments.isRoomFed('wf')).toBe(false);
   }, 15000);
 
   it('does not write its own content from the room over a write that reached the row first', async () => {

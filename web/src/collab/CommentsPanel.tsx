@@ -7,7 +7,7 @@ import Icon from '../components/ui/Icon';
 import { confirmDialog } from '../components/ui';
 import { selectedNodeIdAtom } from '../state/uiAtoms';
 import { cloudConfigAtom } from '../state/appAtoms';
-import { cloudInviteSessionAtom } from './cloudInvite';
+import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import { resolveBrowserStorageScope } from '../utils/browserStorageScope';
 import { getMcpRuntime } from '../mcp/runtime';
 
@@ -19,6 +19,8 @@ interface CommentsPanelProps {
   isOpen: boolean;
   onClose: () => void;
   onFocusNode?: (nodeId: string) => void;
+  /** The name of a node of the open workflow, or null when the workflow has no such node. */
+  nodeName?: (nodeId: string) => string | null;
   onAddComment: (content: string, nodeId: string | null, parentId: string | null) => void;
   onResolveComment: (id: string) => void;
   onDeleteComment: (id: string) => void;
@@ -27,12 +29,17 @@ interface CommentsPanelProps {
 /** A comment and a reply being typed. */
 interface CommentDraft {
   text: string;
+  /**
+   * The node the comment was started for (null: the workflow), fixed when the
+   * first character is typed: what is selected can change before it is sent.
+   */
+  nodeId: string | null;
   /** The comment the reply form is open under. */
   replyTo: string | null;
   reply: string;
 }
 
-const EMPTY_DRAFT: CommentDraft = { text: '', replyTo: null, reply: '' };
+const EMPTY_DRAFT: CommentDraft = { text: '', nodeId: null, replyTo: null, reply: '' };
 
 /**
  * What is being typed in the comments, per person and workflow, in memory
@@ -137,12 +144,15 @@ export default function CommentsPanel(props: CommentsPanelProps) {
   return <ScopedCommentsPanel key={owner} {...props} draftKey={draftKey} selectedNodeId={ownerChanged ? null : selectedNodeId} />;
 }
 
-function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNode, onAddComment, onResolveComment, onDeleteComment, selectedNodeId, draftKey }: CommentsPanelProps & { selectedNodeId: string | null; draftKey: string }) {
+function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNode, nodeName, onAddComment, onResolveComment, onDeleteComment, selectedNodeId, draftKey }: CommentsPanelProps & { selectedNodeId: string | null; draftKey: string }) {
   const { t } = useTranslation();
   const [drafts, setDrafts] = useAtom(commentDraftsAtom);
-  const { text: newContent, replyTo, reply: replyContent } = drafts[draftKey] ?? EMPTY_DRAFT;
+  const { text: newContent, nodeId: draftNodeId, replyTo, reply: replyContent } = drafts[draftKey] ?? EMPTY_DRAFT;
   const updateDraft = (change: Partial<CommentDraft>) => setDrafts(all => {
-    const next = { ...(all[draftKey] ?? EMPTY_DRAFT), ...change };
+    const previous = all[draftKey] ?? EMPTY_DRAFT;
+    const next = { ...previous, ...change };
+    if (next.text === '') next.nodeId = null;
+    else if (previous.text === '') next.nodeId = selectedNodeId;
     const { [draftKey]: _previous, ...others } = all;
     return next.text === '' && next.replyTo === null && next.reply === '' ? others : { ...others, [draftKey]: next };
   });
@@ -164,9 +174,14 @@ function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNo
   const threads = buildThreads(scoped);
   const unresolvedCount = comments.filter(c => !c.resolved).length;
 
+  // A node that was deleted while the comment was being written leaves it on the workflow.
+  const draftNodeName = draftNodeId ? nodeName?.(draftNodeId) ?? null : null;
+  const draftTarget = newContent === '' ? null
+    : draftNodeId && (draftNodeName !== null || !nodeName) ? draftNodeId : null;
+
   const handleSubmit = () => {
     if (!newContent.trim()) return;
-    onAddComment(newContent.trim(), selectedNodeId ?? null, null);
+    onAddComment(newContent.trim(), draftTarget, null);
     setNewContent('');
   };
 
@@ -178,7 +193,8 @@ function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNo
 
   const handleReply = (parentId: string) => {
     if (!replyContent.trim()) return;
-    onAddComment(replyContent.trim(), selectedNodeId ?? null, parentId);
+    // A reply belongs to its thread, whatever is selected when it is sent.
+    onAddComment(replyContent.trim(), comments.find(comment => comment.id === parentId)?.node_id ?? null, parentId);
     updateDraft({ replyTo: null, reply: '' });
   };
 
@@ -306,6 +322,13 @@ function ScopedCommentsPanel({ comments, currentUser, isOpen, onClose, onFocusNo
 
       {/* New comment textarea */}
       <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border)' }}>
+        {newContent !== '' && (
+          <div className="comments-draft-target" style={{ marginBottom: 6, fontSize: 11, color: 'var(--muted)', overflowWrap: 'anywhere' }}>
+            {draftTarget
+              ? t('collab.commentsDraftOnNode', { name: draftNodeName ?? draftTarget })
+              : t('collab.commentsDraftOnWorkflow')}
+          </div>
+        )}
         <textarea
           value={newContent}
           onChange={e => setNewContent(e.target.value)}

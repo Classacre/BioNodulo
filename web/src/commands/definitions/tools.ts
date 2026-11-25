@@ -1,4 +1,5 @@
 import { COMMAND_GROUPS, toggleCommandPalette } from '../../state/commandPalette';
+import { notHostGuest } from '../context';
 import type { Command } from '../registry';
 
 export const TOOL_COMMANDS: Command[] = [
@@ -17,6 +18,7 @@ export const TOOL_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Tools,
     keywords: ['toggle AI assistant'],
     defaultBinding: 'Mod+Shift+A',
+    when: notHostGuest,
     run: ctx => ctx.services.toggleAI(),
   },
   {

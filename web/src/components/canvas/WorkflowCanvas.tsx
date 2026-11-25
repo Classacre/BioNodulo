@@ -14,7 +14,7 @@ import '@xyflow/react/dist/style.css';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { WorkflowNode, WorkflowEdge, ObjectInfo } from '../../types';
-import type { AwarenessState, Comment } from '../../collab/types';
+import type { Comment } from '../../collab/types';
 import { setSetting } from '../../settings/store';
 import { logError } from '../../state/logging';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
@@ -97,14 +97,9 @@ interface WorkflowCanvasProps extends CanvasHistoryCallbacks {
   onExecuteSelected?: (nodeIds: string[]) => void;
   // --- Collaboration (multiplayer + comments) ---
   collabSessionActive?: boolean;
-  collabUsers?: AwarenessState[];
   currentUserId?: string;
   currentUserName?: string;
   currentUserColor?: string;
-  /** Publish this client's cursor (world coords) to awareness. */
-  onCollabCursor?: (cursor: AwarenessState['cursor']) => void;
-  /** Publish this client's node selection to awareness. */
-  onCollabSelection?: (selection: AwarenessState['selection']) => void;
   nodeComments?: Comment[];
   onAddComment?: (content: string, nodeId: string | null, parentId: string | null) => void;
   onResolveComment?: (id: string) => void;
@@ -118,8 +113,8 @@ interface WorkflowCanvasProps extends CanvasHistoryCallbacks {
 const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(function WorkflowCanvasInner({
   nodes, edges, objectInfo, workflowId, workflowName, onNodesChange, onEdgesChange, onPushHistory,
   snapToGrid, showMinimap, missingDependencyNodeIds, onExecuteSelected,
-  collabSessionActive = false, collabUsers, currentUserId = '', currentUserName = '', currentUserColor = '#6366f1',
-  onCollabCursor, onCollabSelection, nodeComments, onAddComment, onResolveComment, onDeleteComment,
+  collabSessionActive = false, currentUserId = '', currentUserName = '', currentUserColor = '#6366f1',
+  nodeComments, onAddComment, onResolveComment, onDeleteComment,
   savedViewport, onLeaveWorkflow, onBeginHistory = onPushHistory, onEndHistory = onPushHistory,
 }, ref) {
   const { t } = useTranslation();
@@ -133,8 +128,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   const view = useSubgraphView({ nodes, edges, workflowId, onNodesChange, onEdgesChange, onPushHistory });
   const { refs, jumpToNavDepth } = view;
-  const { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange } = useCanvasSelection(onCollabSelection);
-  const cursor = useCursorBroadcast(onCollabCursor);
+  const { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange } = useCanvasSelection();
+  const cursor = useCursorBroadcast();
   const graph = useRfGraph({ view, objectInfo, settings, missingDependencyNodeIds, snapToGrid, workflowId, onPushHistory });
   const camera = useCanvasCamera({
     hostRef, view, rfNodesRef: graph.nodesRef, setRfNodes: graph.setNodes, workflowId, savedViewport, onLeaveWorkflow, locked,
@@ -274,8 +269,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         {/* Multiplayer: remote cursors and comment pins are drawn in flow coords via
             <ViewportPortal> so they pan and zoom with the graph; the comment thread
             popover is placed on the screen beside its node (NodeComments). */}
-        {collabSessionActive && collabUsers && (
-          <CollabCursors users={collabUsers} currentUserId={currentUserId} />
+        {collabSessionActive && (
+          <CollabCursors currentUserId={currentUserId} />
         )}
         {settings.showComments && onAddComment && onResolveComment && onDeleteComment && (
           <NodeComments

@@ -1,4 +1,4 @@
-import * as Y from 'yjs';
+import type * as Y from 'yjs';
 import type { Workflow, WorkflowNode, WorkflowEdge, WorkflowGroup, WorkflowParameter } from '../types';
 import type { Comment } from './types';
 import i18n from '../i18n';
@@ -7,27 +7,19 @@ function fallbackWorkflowName(): string {
   return i18n.t('common.untitled');
 }
 
-export function createWorkflowDoc(workflowId: string): Y.Doc {
-  const ydoc = new Y.Doc();
-
-  // Initialize top-level maps
-  const meta = ydoc.getMap('meta');
-  meta.set('id', workflowId);
-  meta.set('version', 1);
-  meta.set('name', fallbackWorkflowName());
-  meta.set('createdAt', new Date().toISOString());
-  meta.set('lastModified', new Date().toISOString());
-
+/**
+ * An empty room document. The Doc class is handed in so that Yjs is loaded
+ * only when a session starts. Nothing is written here: a value set before the
+ * first sync is a concurrent write that can replace what the room already
+ * holds (its name, for one) on every other participant's screen.
+ */
+export function createWorkflowDoc(Doc: typeof Y.Doc): Y.Doc {
+  const ydoc = new Doc();
+  ydoc.getMap('meta');
   ydoc.getMap('nodes');
   ydoc.getMap('edges');
   ydoc.getMap('groups');
   ydoc.getMap('comments');
-
-  const viewport = ydoc.getMap('viewport');
-  viewport.set('x', 0);
-  viewport.set('y', 0);
-  viewport.set('scale', 1);
-
   return ydoc;
 }
 
@@ -57,14 +49,19 @@ function deserializeNode(data: unknown): WorkflowNode {
   if (typeof data !== 'object' || data === null) {
     throw new Error('Invalid node data');
   }
-  const d = data as Record<string, unknown>;
-  return {
+  // Everything a node was stored with comes back (its parent frame, for one),
+  // in the stored order of its fields; the known fields are checked.
+  const { node_info: _nodeInfo, ...d } = data as Record<string, unknown>;
+  const node = {
+    ...d,
     id: String(d.id || ''),
     type: String(d.type || ''),
     position: Array.isArray(d.position) ? [Number(d.position[0]), Number(d.position[1])] as [number, number] : [0, 0],
     params: (typeof d.params === 'object' && d.params !== null ? d.params : {}) as Record<string, unknown>,
-    ui: (typeof d.ui === 'object' && d.ui !== null ? d.ui : undefined) as WorkflowNode['ui'],
-  };
+  } as WorkflowNode;
+  if (typeof d.ui !== 'object' || d.ui === null) delete node.ui;
+  if (typeof d.parentId !== 'string' || !d.parentId) delete node.parentId;
+  return node;
 }
 
 function serializeEdge(edge: WorkflowEdge): Record<string, unknown> {
@@ -90,8 +87,11 @@ function deserializeEdge(data: unknown): WorkflowEdge {
   if (typeof data !== 'object' || data === null) {
     throw new Error('Invalid edge data');
   }
+  // In the stored order of its fields, like a node: a tab that takes its own
+  // content back from the room then holds it to the letter and saves nothing.
   const d = data as Record<string, unknown>;
   return {
+    ...d,
     id: String(d.id || ''),
     from: (typeof d.from === 'object' && d.from !== null ? d.from : { node: '', output: '' }) as WorkflowEdge['from'],
     to: (typeof d.to === 'object' && d.to !== null ? d.to : { node: '', input: '' }) as WorkflowEdge['to'],
@@ -99,7 +99,9 @@ function deserializeEdge(data: unknown): WorkflowEdge {
 }
 
 function serializeGroup(group: WorkflowGroup): Record<string, unknown> {
-  return cleanForYjs({ ...group });
+  // What is selected is each participant's own.
+  const { selected: _selected, ...rest } = group;
+  return cleanForYjs(rest);
 }
 
 function deserializeGroup(data: unknown): WorkflowGroup {
@@ -115,7 +117,6 @@ function deserializeGroup(data: unknown): WorkflowGroup {
     height: Number(d.height || 0),
     color: String(d.color || '#6366f1'),
     collapsed: Boolean(d.collapsed),
-    selected: Boolean(d.selected),
   };
 }
 
@@ -217,8 +218,13 @@ export function docToWorkflow(doc: Y.Doc): Workflow {
   };
 }
 
-export function workflowToDoc(workflow: Workflow, doc?: Y.Doc): Y.Doc {
-  const ydoc = doc || new Y.Doc();
+/** The name the room holds for its workflow, if any participant has written one. */
+export function roomWorkflowName(doc: Y.Doc): string | null {
+  const name = doc.getMap('meta').get('name');
+  return typeof name === 'string' && name ? name : null;
+}
+
+export function workflowToDoc(workflow: Workflow, ydoc: Y.Doc): Y.Doc {
 
   ydoc.transact(() => {
     const meta = ydoc.getMap('meta');
@@ -280,4 +286,4 @@ export function workflowToDoc(workflow: Workflow, doc?: Y.Doc): Y.Doc {
   return ydoc;
 }
 
-export { serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup, serializeComment, deserializeComment };
+export { serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup, serializeComment, deserializeComment, edgeKey, validId };

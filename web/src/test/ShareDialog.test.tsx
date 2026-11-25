@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiMocks = vi.hoisted(() => ({
@@ -38,6 +39,13 @@ describe('ShareDialog i18n', () => {
     toastMock.success.mockReset();
   });
 
+  /** A session is on, with an invitation made for this workflow. */
+  async function inSession(invite: { workflowId: string; inviteToken: string } | null = null, publicBaseUrl: string | null = null) {
+    const { collabSessionAtom, IDLE_COLLAB_SESSION } = await import('../state/collabSession');
+    getDefaultStore().set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', invite, publicBaseUrl });
+    return () => getDefaultStore().set(collabSessionAtom, IDLE_COLLAB_SESSION);
+  }
+
   it('renders offline room-link copy from the active locale', async () => {
     const { default: ShareDialog } = await import('../collab/ShareDialog');
     const { setLanguage } = await import('../i18n');
@@ -60,7 +68,7 @@ describe('ShareDialog i18n', () => {
     expect(screen.getByPlaceholderText('Usuario o email')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Invitar' })).toBeDisabled();
     expect(screen.getByText('Enlace de sala de colaboración')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Crear enlace' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Crear enlace' })).toBeEnabled();
     expect(screen.getByText('Crea una sala temporal de colaboración para generar un enlace compartible.')).toBeInTheDocument();
     expect(screen.getByText('Este enlace local solo funciona en esta máquina o LAN. Usa un túnel Cloudflare/ngrok o una URL alojada para colaboradores externos.')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('Sin compartidos todavía')).toBeInTheDocument());
@@ -103,18 +111,19 @@ describe('ShareDialog i18n', () => {
     const { setLanguage } = await import('../i18n');
 
     apiMocks.apiGet.mockResolvedValue({
-      shares: [{ id: 'share-1', user_id: 'user-1', name: 'Mika', role: 'viewer' }],
+      shares: [
+        { id: 'share-0', user_id: 'host-1', name: 'Host', role: 'owner' },
+        { id: 'share-1', user_id: 'user-1', name: 'Mika', role: 'viewer' },
+      ],
     });
     await setLanguage('es');
+    const endSession = await inSession({ workflowId: 'workflow-1', inviteToken: 'invite-token' }, 'https://bionodulo.example/');
 
     render(
       <ShareDialog
         workflowId="workflow-1"
         isOpen
         onClose={() => undefined}
-        collabEnabled
-        inviteToken="invite-token"
-        shareLink="https://bionodulo.example/invite"
       />,
     );
 
@@ -124,13 +133,39 @@ describe('ShareDialog i18n', () => {
     expect(screen.getByRole('option', { name: 'Lector' })).toBeInTheDocument();
     expect(screen.getByText('Compartido con')).toBeInTheDocument();
     expect(screen.getAllByText('Lector')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'Revocar' })).toBeInTheDocument();
+    // The person who opened the room is named as its owner, and only the share can be taken back.
+    expect(screen.getByText('Administrador')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Revocar' })).toHaveLength(1);
     expect(screen.getByText('Los enlaces funcionan mientras este servidor BioNodulo esté ejecutándose. Detén la app para invalidar enlaces temporales.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Copiar' }));
 
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Enlace de colaboración copiado'));
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://bionodulo.example/invite');
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://bionodulo.example/?workflow=workflow-1&invite=invite-token');
+    endSession();
+  });
+
+  it('asks the session for a link, and shows the one made for this workflow once it is there', async () => {
+    const { default: ShareDialog } = await import('../collab/ShareDialog');
+    const { collabRequestsAtom, collabSessionAtom, IDLE_COLLAB_SESSION } = await import('../state/collabSession');
+    const { setLanguage } = await import('../i18n');
+    apiMocks.apiGet.mockResolvedValue({ shares: [] });
+    await setLanguage('en');
+    const store = getDefaultStore();
+    store.set(collabRequestsAtom, []);
+
+    render(<ShareDialog workflowId="workflow-1" isOpen onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create link' }));
+    expect(store.get(collabRequestsAtom)).toEqual([{ type: 'create' }]);
+
+    // A link made for another workflow is not this one's.
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'other', link: 'https://cloud.example/other' } }));
+    expect(screen.getByRole('button', { name: 'Create link' })).toBeInTheDocument();
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'workflow-1', link: 'https://cloud.example/mine' } }));
+    expect(screen.getByText('https://cloud.example/mine')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
+    store.set(collabRequestsAtom, []);
   });
 
   it('logs swallowed share API failures with stable scopes', async () => {
@@ -145,13 +180,13 @@ describe('ShareDialog i18n', () => {
       .mockResolvedValueOnce({ shares: [{ id: 'share-1', user_id: 'user-1', name: 'Mika', role: 'viewer' }] });
     apiMocks.apiPost.mockRejectedValueOnce(shareError);
     apiMocks.apiDelete.mockRejectedValueOnce(revokeError);
+    const endSession = await inSession();
 
     const { rerender } = render(
       <ShareDialog
         workflowId="workflow-1"
         isOpen
         onClose={() => undefined}
-        collabEnabled
       />,
     );
 
@@ -162,7 +197,6 @@ describe('ShareDialog i18n', () => {
         workflowId="workflow-2"
         isOpen
         onClose={() => undefined}
-        collabEnabled
       />,
     );
 
@@ -174,5 +208,6 @@ describe('ShareDialog i18n', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.shareDialog.revoke', revokeError));
+    endSession();
   });
 });

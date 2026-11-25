@@ -13,7 +13,7 @@ import { toast } from '../ui';
 import { renderMarkdownToHtml } from '../../utils/markdown';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
-import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { claimAssistantRun } from '../../features/runs/runSubmission';
 import { IDLE_ASSISTANT_REPLY, MIN_CANVAS_WIDTH, assistantReplyAtom } from '../../features/layout/dockLayout';

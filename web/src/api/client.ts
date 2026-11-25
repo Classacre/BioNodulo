@@ -11,9 +11,9 @@
 // no auto-toast. Add those in domain hooks if/when they actually become
 // needed.
 
-import { getToken, refreshToken } from '../collab/authStorage';
+import { getToken, refreshToken } from '../auth/authStorage';
 import { appPath } from '../utils/appBase';
-import { resolveCollabUrl } from '../collab/remoteBase';
+import { resolveCollabUrl } from '../api/remoteBase';
 import { getMcpRuntime } from '../mcp/runtime';
 
 export interface ApiRequestInit extends Omit<RequestInit, 'body' | 'headers'> {

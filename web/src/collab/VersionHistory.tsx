@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WorkflowVersion, VersionDiffResult } from './types';
 import VersionDiff from './VersionDiff';
+import Dialog from '../components/ui/Dialog';
 import Icon from '../components/ui/Icon';
 import { confirmDialog, promptDialog } from '../components/ui';
 import { apiDelete, apiGet, apiPost } from '../api/client';
@@ -124,23 +125,19 @@ export default function VersionHistory({ workflowId, isOpen, onClose, onRestore 
 
   return (
     <>
-      <div style={{
-        position: 'fixed', top: 0, right: 0, width: 320, height: '100vh',
-        background: 'var(--surface)', borderLeft: '1px solid var(--border)',
-        zIndex: 50, display: 'flex', flexDirection: 'column', transition: 'transform 0.2s ease',
-        boxShadow: '-4px 0 12px rgba(0,0,0,0.15)',
-      }}>
-        {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>
-          <strong style={{ fontSize: 14 }}>{t('collab.versionHistoryTitle')}</strong>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button className="btn btn-sm" onClick={handleSaveVersion} disabled={saving} style={{ fontSize: 10 }}>
-              {saving ? t('collab.versionHistorySaving') : t('collab.versionHistorySaveAction')}
-            </button>
-            <button className="btn btn-icon btn-xs" onClick={onClose} title={t('common.close')}><Icon name="close" size={12} /></button>
-          </div>
-        </div>
-
+      {/* A sheet on the right edge, on the dialog stack like every other dialog. */}
+      <Dialog
+        title={t('collab.versionHistoryTitle')}
+        onClose={onClose}
+        placement="side"
+        width={340}
+        className="collab-sheet"
+        header={(
+          <button className="btn btn-sm" onClick={handleSaveVersion} disabled={saving}>
+            {saving ? t('collab.versionHistorySaving') : t('collab.versionHistorySaveAction')}
+          </button>
+        )}
+      >
         {error && <div style={{ padding: '8px 14px', fontSize: 11, color: '#ef4444', background: '#ef444410' }}>{error}</div>}
 
         {/* Version list */}
@@ -176,7 +173,7 @@ export default function VersionHistory({ workflowId, isOpen, onClose, onRestore 
             </div>
           ))}
         </div>
-      </div>
+      </Dialog>
 
       {/* Diff overlay */}
       {diffData && (

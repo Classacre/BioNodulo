@@ -1,19 +1,8 @@
 import { ApiError, apiGet, apiPost } from '../api/client';
 import i18n from '../i18n';
-import {
-  clearToken,
-  getAuthUser,
-  getToken,
-  setAuthSession,
-  setAuthUser,
-  setToken,
-  tokenExpired,
-  type AuthSession,
-} from './authStorage';
-import { readCollabLinkTarget } from './shareLinks';
-import { getUserColor } from './utils';
-
-export { clearToken, getAuthUser, getToken, setAuthSession, setAuthUser, setToken };
+import { clearToken, getAuthUser, getToken, setAuthUser, tokenExpired, type AuthSession } from './authStorage';
+import { readCollabLinkTarget } from '../collab/shareLinks';
+import { getUserColor } from './userColor';
 
 interface AuthTokenResponse {
   token?: string;

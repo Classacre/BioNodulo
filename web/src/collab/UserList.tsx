@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../components/ui/Icon';
-import { getToken } from './auth';
+import { getToken } from '../auth/authStorage';
+import { COLLAB_TRANSPORT } from './config';
 import type { CollabRole, LivePresenceUser } from './types';
 import { apiDelete, apiGet, apiPost } from '../api/client';
 import { logError } from '../state/logging';
@@ -48,7 +49,8 @@ const UserList: React.FC<UserListProps> = ({
   const workflows = useMemo(() => Array.from(new Set(users.map(user => user.workflow_id))), [users]);
 
   const fetchShares = useCallback(async () => {
-    const token = getToken();
+    // Roles and removal are kept by the app's own backend; the cloud room has no such records.
+    const token = COLLAB_TRANSPORT === 'local' ? getToken() : null;
     if (!token) return;
     const entries = await Promise.all(workflows.map(async workflowId => {
       try {
@@ -110,7 +112,6 @@ const UserList: React.FC<UserListProps> = ({
     <div className="collab-user-list" style={{
       position: 'relative',
       width: '100%',
-      height: 'min(360px, calc(100vh - 220px))',
       overflow: 'hidden',
       background: 'var(--surface)',
       border: '1px solid var(--border)',

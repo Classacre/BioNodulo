@@ -50,6 +50,18 @@ describe('check-bundle-size', () => {
     expect(result.graph.map(item => item.file)).toEqual(['App-DDDDDDDD.js', 'index-AAAAAAAA.js', 'react-BBBBBBBB.js']);
   });
 
+  it('fails when the collaboration library is in the start-up graph, and passes when a session loads it', () => {
+    const files = (appImport: string) => ({
+      'index-AAAAAAAA.js': 'const a=()=>import("./App-DDDDDDDD.js");',
+      'App-DDDDDDDD.js': `${appImport};export const app=1;`,
+      'CollabLayer-CCCCCCCC.js': 'const y=()=>import("./yjs-YYYYYYYY.js");export default y;',
+      'yjs-YYYYYYYY.js': 'export const Doc=1;',
+    });
+    expect(checkBundle(dist(files('import"./yjs-YYYYYYYY.js"'))).problems.join(' '))
+      .toContain('yjs-YYYYYYYY.js is loaded at start-up');
+    expect(checkBundle(dist(files('const c=()=>import("./CollabLayer-CCCCCCCC.js")'))).problems).toEqual([]);
+  });
+
   it('fails when zod or clerk is imported statically from the App graph', () => {
     const dir = dist({
       'index-AAAAAAAA.js': 'm(()=>import("./App-DDDDDDDD.js"));',

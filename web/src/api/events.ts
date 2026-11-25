@@ -5,7 +5,7 @@
 // data it changed.
 
 import { getDefaultStore } from 'jotai';
-import { refreshToken } from '../collab/authStorage';
+import { refreshToken } from '../auth/authStorage';
 import { connectionStatusAtom, type ConnectionStatus } from '../state/runs';
 
 export interface EventStatusChange {

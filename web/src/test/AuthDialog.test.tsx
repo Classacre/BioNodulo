@@ -13,7 +13,7 @@ const loggingMock = vi.hoisted(() => ({
   logError: vi.fn(),
 }));
 
-vi.mock('../collab/auth', () => authMocks);
+vi.mock('../auth/guestAuth', () => authMocks);
 vi.mock('../state/logging', () => loggingMock);
 
 describe('AuthDialog i18n', () => {

@@ -177,4 +177,9 @@ describe('a template opened from a link', () => {
     expect(templateLinkFillsOpenTab({ ...emptyWorkflow(), parameters: [{ name: 'sample', type: 'STRING' }] } as Workflow, false)).toBe(false);
     expect(templateLinkFillsOpenTab({ ...emptyWorkflow(), cloudPending: true }, false)).toBe(false);
   });
+
+  it('fills a blank tab that is in a room only while nobody else is in that room', () => {
+    expect(templateLinkFillsOpenTab(emptyWorkflow(), false, false)).toBe(true);
+    expect(templateLinkFillsOpenTab(emptyWorkflow(), false, true)).toBe(false);
+  });
 });

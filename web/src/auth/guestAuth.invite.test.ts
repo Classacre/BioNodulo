@@ -11,12 +11,12 @@ vi.mock('../api/client', () => ({
 async function fetchTokenFromLanding(search: string) {
   window.history.replaceState({}, '', `/${search}`);
   vi.resetModules();
-  const { fetchToken } = await import('./auth');
+  const { fetchToken } = await import('./guestAuth');
   apiPost.mockResolvedValueOnce({ token: 'jwt-token', user_id: 'user-1', name: 'Guest' });
   return fetchToken;
 }
 
-describe('collab/auth invite token', () => {
+describe('guest sign-in invite token', () => {
   afterEach(() => {
     window.history.replaceState({}, '', '/');
     apiPost.mockReset();

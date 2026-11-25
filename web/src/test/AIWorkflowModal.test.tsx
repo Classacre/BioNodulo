@@ -4,7 +4,7 @@ import { apiGet, apiPost, ApiError } from '../api/client';
 import { streamAIChat } from '../api/aiChat';
 import { Provider, createStore, getDefaultStore, useAtomValue } from 'jotai';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
-import { cloudInviteSessionAtom, type CloudInviteSession } from '../collab/cloudInvite';
+import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import type { Workflow } from '../types';
 
 const runtimeMock = vi.hoisted(() => ({ current: undefined as unknown }));

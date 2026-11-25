@@ -23,7 +23,7 @@ vi.mock('../api/website', async importOriginal => ({
 vi.mock('../state/openWorkflows', () => openTabs);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
-import { cloudInviteSessionAtom, type CloudInviteSession } from '../collab/cloudInvite';
+import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 
 function workflow(id: string): Workflow {

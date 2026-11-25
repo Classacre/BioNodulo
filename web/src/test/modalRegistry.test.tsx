@@ -4,6 +4,7 @@ import { ModalHost, type ModalShell } from '../features/modals/ModalHost';
 import { getDefaultStore } from 'jotai';
 import { activeModalAtom, closeModal, openModal } from '../features/modals/modalRegistry';
 import { useRestoreVersion } from '../features/modals/useRestoreVersion';
+import { collabRoom, type CollabRoomSync } from '../state/collabSession';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import type { Workflow } from '../types';
 import '../i18n';
@@ -119,17 +120,13 @@ describe('modal registry', () => {
 });
 
 describe('useRestoreVersion', () => {
-  it('replaces the graph, sends it through the bridge and publishes the snapshot', () => {
-    const bridge = { onNodesChanged: vi.fn(), onEdgesChanged: vi.fn(), onGroupsChanged: vi.fn() };
+  afterEach(() => { collabRoom.current = null; });
+
+  it('replaces the graph and hands the result to the open room', () => {
+    const replaceWorkflow = vi.fn();
+    collabRoom.current = { replaceWorkflow } as unknown as CollabRoomSync;
     const updateWorkflow = vi.fn();
-    const publishSnapshot = vi.fn(async () => undefined);
-    const { result } = renderHook(() => useRestoreVersion({
-      workflowRef: { current: { ...workflow, id: 'stale' } },
-      workflowId: 'wf',
-      bridgeRef: { current: bridge as never },
-      updateWorkflow,
-      publishSnapshot,
-    }));
+    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
 
     result.current({ nodes: { a: workflow.nodes[0] }, edges: [], groups: {} });
     result.current(null);
@@ -138,7 +135,13 @@ describe('useRestoreVersion', () => {
     const restored = updateWorkflow.mock.calls[0][0] as Workflow;
     expect(restored.id).toBe('wf');
     expect(restored.nodes.map(node => node.id)).toEqual(['a']);
-    expect(bridge.onNodesChanged).toHaveBeenCalledWith(restored.nodes);
-    expect(publishSnapshot).toHaveBeenCalledWith(restored);
+    expect(replaceWorkflow).toHaveBeenCalledWith(restored);
+  });
+
+  it('restores into the tab alone when no room is open', () => {
+    const updateWorkflow = vi.fn();
+    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
+    result.current({ nodes: {}, edges: [], groups: {} });
+    expect(updateWorkflow.mock.calls[0][0].nodes).toEqual([]);
   });
 });

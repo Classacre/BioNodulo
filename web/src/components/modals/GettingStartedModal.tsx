@@ -3,11 +3,12 @@ import { useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { cloudConfigAtom } from '../../state/appAtoms';
-import { cloudInviteSessionAtom } from '../../collab/cloudInvite';
+import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import type { RecentWorkflow } from '../../state/recentWorkflows';
 import { DOCS_GETTING_STARTED_PATH, openDocs, openExternal, RELEASE_NOTES_URL, REPORT_ISSUE_URL } from '../../utils/links';
-import { setLanguage, supportedLanguages, type SupportedLanguage } from '../../i18n';
+import { supportedLanguages, type SupportedLanguage } from '../../i18n';
+import { switchLanguage } from '../../i18n/switchLanguage';
 import Dialog from '../ui/Dialog';
 import Icon from '../ui/Icon';
 import { useCommand } from '../../commands/useCommand';
@@ -56,7 +57,7 @@ export default function GettingStartedModal({ onClose, onOpenRecent }: GettingSt
             <select
               className="select-input"
               value={i18n.language.startsWith('es') ? 'es' : 'en'}
-              onChange={event => void setLanguage(event.target.value as SupportedLanguage)}
+              onChange={event => void switchLanguage(event.target.value as SupportedLanguage)}
               aria-label={t('gettingStarted.languageLabel')}
             >
               {supportedLanguages.map(language => (

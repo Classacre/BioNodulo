@@ -29,8 +29,8 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 vi.mock('../components/layout/RunsDrawer', () => ({
   default: () => <aside className="runs-drawer" aria-label="Runs"><input aria-label="Filter runs" /></aside>,
 }));
-vi.mock('../collab', () => ({
-  CommentsPanel: () => <div className="comments-drawer" aria-label="Comments"><textarea aria-label="New comment" /></div>,
+vi.mock('../collab/CommentsPanel', () => ({
+  default: () => <div className="comments-drawer" aria-label="Comments"><textarea aria-label="New comment" /></div>,
 }));
 vi.mock('../components/panels/RuntimeArtifactsPanel', () => ({
   default: () => <div className="rail-panel"><button type="button">Refresh artifacts</button></div>,
@@ -38,8 +38,9 @@ vi.mock('../components/panels/RuntimeArtifactsPanel', () => ({
 
 import { RightDock, type RightDockProps } from '../components/layout/EditorShell';
 import CollabBadge from '../collab/CollabBadge';
+import { collabSessionAtom, IDLE_COLLAB_SESSION } from '../state/collabSession';
 import { MIN_CANVAS_WIDTH, assistantKeptAtom, rightDockAtom } from '../features/layout/dockLayout';
-import { closeRightDock, openPanel, openRightDock, toggleComments } from '../features/layout/layoutActions';
+import { closeRightDock, openPanel, openRightDock } from '../features/layout/layoutActions';
 import { RAIL_WIDTH, shellLayoutAtom } from '../features/layout/shellLayout';
 import { useShellLayout } from '../features/layout/useShellLayout';
 import PanelDock from '../features/panels/PanelDock';
@@ -240,25 +241,23 @@ describe('the right dock gives the focus back to where it was opened from', () =
     const layout = useAtomValue(shellLayoutAtom);
     return <RightDock {...dockProps} dock={layout.rightDock} workflow={flow} applyWorkflow={vi.fn()} aiDrawerRef={() => undefined} />;
   }
-  const badgeProps = {
-    enabled: true, connected: true, connecting: false, activeUsers: [], currentWorkflowId: 'wf', followingUserId: null,
-    onFollow: vi.fn(), onOpenSettings: vi.fn(), onCreateSession: vi.fn(), onJoinSession: vi.fn(), onLeaveSession: vi.fn(),
-  };
-
-  it('to the collaboration button when Escape closes the comments opened from its menu, which closed as they opened', () => {
+  it('to the collaboration button when Escape closes the comments opened from its menu, which closed as they opened', async () => {
+    // A session is on: the menu offers the comments.
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active' });
     const { container } = render(
-      <><header className="topbar"><CollabBadge {...badgeProps} onToggleComments={toggleComments} /></header><Dock /></>,
+      <><header className="topbar"><CollabBadge currentWorkflowId="wf" /></header><Dock /></>,
     );
     const badge = container.querySelector<HTMLElement>('.collab-badge')!;
     badge.focus();
     fireEvent.click(badge);
-    const item = screen.getByRole('button', { name: 'Comments' });
+    const item = screen.getByRole('menuitem', { name: 'Comments' });
     item.focus();
     fireEvent.click(item);
     expect(store.get(rightDockAtom)).toBe('comments');
     expect(item).not.toBeInTheDocument();
+    store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
 
-    const field = screen.getByRole('textbox', { name: 'New comment' });
+    const field = await screen.findByRole('textbox', { name: 'New comment' });
     field.focus();
     fireEvent.keyDown(field, { key: 'Escape' });
     expect(store.get(rightDockAtom)).toBeNull();

@@ -1,13 +1,5 @@
 import { atom } from 'jotai';
 
-// Collab overlay flags. Every other modal opens through the modal registry
-// (features/modals/modalRegistry); the comments panel is one of the things
-// the right side of the canvas holds (features/layout/dockLayout).
-export const showInviteDialogAtom = atom(false);
-export const showShareDialogAtom = atom(false);
-export const showVersionsAtom = atom(false);
-export const showAuditAtom = atom(false);
-
 // UI selection state. The shell's layout (rail, console, drawers, focus mode)
 // lives in state/layoutAtoms.
 export const selectedNodeIdAtom = atom<string | null>(null);

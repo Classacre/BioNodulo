@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
-import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Dialog from '../components/ui/Dialog';
 import { toast } from '../components/ui';
 import { inviteCollaborator } from '../api/website';
-import { showInviteDialogAtom } from '../state/uiAtoms';
 import { logError } from '../state/logging';
 
 /**
@@ -14,16 +12,13 @@ import { logError } from '../state/logging';
  * both the cloud editor and the locally-run app when signed into a BioNodulo
  * account (the invite call is bearer/cookie-authed by website.ts).
  */
-const InviteDialog: React.FC = () => {
+const InviteDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { t } = useTranslation();
-  const [open, setOpen] = useAtom(showInviteDialogAtom);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<'member' | 'admin'>('member');
   const [submitting, setSubmitting] = useState(false);
 
-  if (!open) return null;
-
-  const close = () => { setOpen(false); setEmail(''); setRole('member'); };
+  const close = onClose;
 
   const submit = async () => {
     const value = email.trim();

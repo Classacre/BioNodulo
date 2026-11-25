@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CloudRunPollingError, retryAfterMs, type CloudRunSnapshot, type CloudRunSummary } from '../api/website';
-import type { CloudInviteSession } from '../collab/cloudInvite';
+import type { CloudInviteSession } from '../auth/inviteSession';
 import { useCloudCredits } from '../features/cloudRuns/useCloudCredits';
 import {
   RECONCILE_DELAYS_MS,

@@ -1,14 +1,13 @@
-// Collab REST polling: live presence (30s visible / 120s hidden).
-//
-// Comments now sync through the collab Yjs doc (see collab/yjsDoc + bridge), so
-// this only polls the server-side global presence list (used by the user-list
-// panel; real-time cursors come from y-protocols awareness).
+// Who the app's own backend says is in a room, with the role it gave each
+// participant (30 s while the window is visible, 120 s hidden). Local
+// transport only: the cloud transport has no such route, and its people list
+// comes from the room's own presence.
 
 import { useEffect, useCallback } from 'react';
 import { apiGet } from '../../api/client';
 import { logError } from '../../state/logging';
-import { getToken } from '../../collab';
-import type { LivePresenceUser } from '../../collab';
+import { getToken } from '../../auth/authStorage';
+import type { LivePresenceUser } from '../../collab/types';
 import {
   COLLAB_PRESENCE_POLL_HIDDEN_MS,
   COLLAB_PRESENCE_POLL_VISIBLE_MS,
