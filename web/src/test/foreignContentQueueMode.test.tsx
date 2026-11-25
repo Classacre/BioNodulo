@@ -368,3 +368,26 @@ describe('instant mode', () => {
     expect(triggerRun).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the content key a queue mode follows', () => {
+  const sub = (innerNodes: WorkflowNode[]): WorkflowNode => ({
+    id: 'sub', type: 'subgraph', position: [0, 400],
+    params: { workflow: { nodes: innerNodes, edges: [], groups: [] }, input_ports: [], output_ports: [] },
+  });
+
+  it('changes with what a run does, not with values written in another order, notes, frames or places', () => {
+    const base = wf('wf', 'Mine', [{ id: 'qc', type: 'fastqc', position: [0, 0], params: { threads: 2, adapters: 'a.txt' } }, note('why')]);
+    const key = runContentKey(base);
+    expect(runContentKey({ ...base, nodes: [{ ...base.nodes[0], position: [90, 90], params: { adapters: 'a.txt', threads: 2 } }, note('why not')] })).toBe(key);
+    expect(runContentKey({ ...base, nodes: [...base.nodes, frame('Phase 1')] })).toBe(key);
+    expect(runContentKey({ ...base, nodes: [{ ...base.nodes[0], params: { threads: 4, adapters: 'a.txt' } }, note('why')] })).not.toBe(key);
+    expect(runContentKey({ ...base, nodes: [{ ...base.nodes[0], ui: { muted: true } }, note('why')] })).not.toBe(key);
+  });
+
+  it('reads a subgraph by what it runs: a note or a place inside it is no change, a value is', () => {
+    const inner = [fastqc(), note('inside')];
+    const key = runContentKey(wf('wf', 'Mine', [sub(inner)]));
+    expect(runContentKey(wf('wf', 'Mine', [sub([{ ...fastqc(), position: [50, 50] }, note('changed')])]))).toBe(key);
+    expect(runContentKey(wf('wf', 'Mine', [sub([fastqc(3), note('inside')])]))).not.toBe(key);
+  });
+});

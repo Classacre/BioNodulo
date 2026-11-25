@@ -49,13 +49,18 @@ function runParams(node: WorkflowNode): unknown {
   return { ...node.params, workflow: { ...stored, nodes: stepsOf(inner.nodes), edges: linksOf(inner.edges), groups: undefined } };
 }
 
+/** Writes an object's keys in one order: a room hands values back in its own. */
+const inKeyOrder = (_key: string, value: unknown) => (value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+  : value);
+
 /**
  * What a run of the workflow is made of: its steps with their values, whether
  * each is muted or bypassed, and the links between them. A note's text, a
  * frame's title and the place of a node are not part of it.
  */
 export function runContentKey(workflow: Pick<Workflow, 'id' | 'nodes' | 'edges'>): string {
-  return JSON.stringify({ id: workflow.id, nodes: stepsOf(workflow.nodes), edges: linksOf(workflow.edges) });
+  return JSON.stringify({ id: workflow.id, nodes: stepsOf(workflow.nodes), edges: linksOf(workflow.edges) }, inKeyOrder);
 }
 
 function readStored(): string[] {
