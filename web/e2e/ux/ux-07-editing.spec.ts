@@ -467,7 +467,7 @@ test.describe('mute, bypass and pin', () => {
     const look1 = await node(page, ids.out).locator('.bio-node').evaluate(el => getComputedStyle(el).filter);
     const look2 = await node(page, ids.up).locator('.bio-node').evaluate(el => [getComputedStyle(el).borderTopStyle, getComputedStyle(el).borderTopColor]);
     expect(look1).toContain('grayscale');
-    expect(look2).toEqual(['dashed', 'rgb(139, 92, 246)']);
+    expect(look2).toEqual(['dashed', 'rgb(124, 58, 237)']);
     await clickEmpty(page);
 
     editorHost.api({
