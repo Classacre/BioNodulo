@@ -224,12 +224,18 @@ def _node_meta(node_type: str) -> dict[str, Any]:
     }
 
 
-def _field_height(meta: dict[str, Any], key: str, spec: Any, value: Any) -> int:
+def _stored_width(node: dict[str, Any]) -> int | None:
+    """The width stored on a node (given when it was added, or by resizing), as drawnWidth reads it."""
+    width = (node.get("ui") or {}).get("width")
+    return int(width) if isinstance(width, (int, float)) and not isinstance(width, bool) and width > 0 else None
+
+
+def _field_height(meta: dict[str, Any], key: str, spec: Any, value: Any, text_width: float = NODE_TEXT_BOX_TEXT_W) -> int:
     type_name, config, _ = _spec_parts(spec)
     if config.get("multiline") or type_name == "JSON":
         shown = value if value is not None else config.get("default")
         text = shown if isinstance(shown, str) else "" if shown is None else json.dumps(shown, indent=2)
-        lines = min(wrapped_line_count(text, NODE_TEXT_BOX_TEXT_W), NODE_TEXT_MAX_LINES)
+        lines = min(wrapped_line_count(text, text_width), NODE_TEXT_MAX_LINES)
         return NODE_TEXT_FIELD_H + (lines - 1) * NODE_TEXT_LINE_H
     return NODE_FILE_FIELD_H if _is_inline_file(meta, key, spec) else NODE_FIELD_ROW_H
 
@@ -287,8 +293,10 @@ def estimate_node_height(node: dict[str, Any], linked: frozenset[str] = frozense
     else:
         drawn = shown + more + advanced
     toggles = (1 if more else 0) + (1 if advanced and (not more or expanded) else 0)
+    # A text box wraps in the room a wider node gives it.
+    text_width = NODE_TEXT_BOX_TEXT_W + max(0, (_stored_width(node) or NODE_WIDTH) - NODE_WIDTH)
     fields = sum(
-        NODE_LINKED_ROW_H if key in linked else _field_height(meta, key, spec, params.get(key))
+        NODE_LINKED_ROW_H if key in linked else _field_height(meta, key, spec, params.get(key), text_width)
         for key, spec in drawn
     ) + toggles * NODE_FIELD_ROW_H
 
@@ -337,7 +345,8 @@ def _node_dimensions(
         ui = node.get("ui") or {}
         return int(ui.get("width") or FRAME_DEFAULT_W), int(ui.get("height") or FRAME_DEFAULT_H)
     measured = measurements.get(node["id"], {})
-    width = int(measured.get("width") or (NODE_NOTE_WIDTH if is_note(node) else 20 if is_reroute(node) else NODE_WIDTH))
+    default = 20 if is_reroute(node) else _stored_width(node) or (NODE_NOTE_WIDTH if is_note(node) else NODE_WIDTH)
+    width = int(measured.get("width") or default)
     height = int(measured.get("height") or estimate_node_height(node, linked))
     return width, height
 

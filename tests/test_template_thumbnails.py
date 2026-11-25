@@ -133,6 +133,18 @@ def test_relayout_estimate_counts_a_parameter_a_changed_one_switches_on() -> Non
     assert estimate_node_height(node()) < with_token
 
 
+def test_relayout_estimate_reads_the_width_a_node_was_given() -> None:
+    """A node added wider than the default (or resized) is that wide, and its text box wraps in the room it gives."""
+    from scripts.relayout_templates import NODE_WIDTH, _node_dimensions, estimate_node_height
+
+    text = " ".join(["word"] * 60)
+    narrow = {"id": "s", "type": "string_primitive", "position": [0, 0], "params": {"value": text}}
+    wide = {**narrow, "ui": {"width": 340}}
+    assert _node_dimensions(narrow, {})[0] == NODE_WIDTH
+    assert _node_dimensions(wide, {})[0] == 340
+    assert estimate_node_height(wide) < estimate_node_height(narrow)
+
+
 def test_relayout_script_draws_frames_and_never_lays_them_out() -> None:
     """A frame is drawn at its stored size behind its nodes; a column layout would leave it behind."""
     pytest.importorskip("PIL")
