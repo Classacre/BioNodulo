@@ -39,31 +39,6 @@ const templateList = {
   ],
 };
 
-const hostNotReady = {
-  ready: false,
-  checks: {
-    bwrap: { available: false, path: null, required: true, auto_installable: false, description: 'Linux sandbox' },
-    pixi: { available: true, path: '/usr/bin/pixi', required: true, auto_installable: true, description: 'Package manager' },
-  },
-  missing_required: ['bwrap'],
-  missing_optional: [],
-  message: '',
-};
-
-const resolveWithIssues = {
-  missing_nodes: [],
-  missing_executables: [{ name: 'fastqc', conda_package: 'fastqc', node_types: ['fastqc'], message: '' }],
-  missing_packages: [],
-  missing_r_packages: [],
-  required_packages: ['fastqc'],
-  env_id: 'env-qc-1',
-  env_ready: false,
-  installable: true,
-  errors: [],
-  has_issues: true,
-  summary: '1 tool missing',
-};
-
 const viewportTransform = (page: Page) => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
 const zoomOf = async (page: Page) => Number((await viewportTransform(page)).match(/scale\(([\d.]+)\)/)?.[1]);
 const searchNodes = (page: Page) => page.locator('input[placeholder="Search nodes..."]');
@@ -290,53 +265,6 @@ test.describe('the editor does not lie or jump', () => {
     expect(await zoomOf(page)).toBeLessThanOrEqual(1);
   });
 
-  test('two banners stack inside the canvas and stay dismissed', async ({ editorHost, page }) => {
-    editorHost.api({
-      '/host_status': hostNotReady,
-      '/manager/resolve': resolveWithIssues,
-      '/workflow_templates': templateList,
-      '/workflow_templates/fastq_qc_pipeline.json': fastqTemplate,
-    });
-    await editorHost.open();
-    await page.keyboard.press('Control+3');
-    await page.getByRole('dialog', { name: 'Templates' }).locator('.template-card').first().click();
-    const banners = page.locator('.banner-stack .dep-banner');
-    await expect(banners).toHaveCount(2, { timeout: 15_000 });
-
-    await page.keyboard.press('Control+2');
-    await expect(page.locator('.rail-panel-header').first()).toBeVisible();
-    for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 700 }]) {
-      await resizeTo(page, size);
-      await page.waitForTimeout(200);
-      await expectNoOverlap(banners.nth(0), banners.nth(1));
-      for (let i = 0; i < 2; i++) {
-        await expectInside(banners.nth(i), page.locator('.main-canvas'));
-        await expectNoOverlap(banners.nth(i), page.locator('.rail-panel-header').first());
-      }
-    }
-    await resizeTo(page, { width: 1440, height: 900 });
-    await look(page, PKG, 'banners-with-nodes-panel');
-
-    await searchNodes(page).press('Escape');
-    await expect(searchNodes(page)).toHaveCount(0);
-    await page.getByRole('button', { name: /^Runs/ }).click();
-    const runsHeader = page.locator('.runs-drawer-header');
-    await expect(runsHeader).toBeVisible();
-    await resizeTo(page, { width: 1024, height: 700 });
-    await page.waitForTimeout(200);
-    for (let i = 0; i < 2; i++) await expectNoOverlap(banners.nth(i), runsHeader);
-    await resizeTo(page, { width: 1440, height: 900 });
-    await look(page, PKG, 'banners-with-runs-drawer');
-
-    await banners.nth(0).getByRole('button', { name: 'Dismiss' }).click();
-    await expect(banners).toHaveCount(1);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.locator('#bn-boot').waitFor({ state: 'detached' });
-    await expect(page.locator('.banner-stack')).toHaveCount(1, { timeout: 15_000 });
-    await expect(banners).toHaveCount(1);
-    await expect(banners.first()).toContainText('Missing dependencies');
-  });
-
   test('joining a room from an empty tab frames the shared workflow once it arrives', async ({ context, editorHost, page }) => {
     // Far from the origin on both sides: at 100 % with the origin top left, neither is on screen.
     await serveCollabRoom(page, [
@@ -435,38 +363,6 @@ test.describe('the editor does not lie or jump', () => {
     await expect(gallery).toHaveCount(0);
     await expect(replaceDialog(page)).toHaveCount(0);
     await expect(page.locator('.react-flow__node')).toHaveCount(fastqTemplate.nodes.length);
-  });
-
-  test('a dismissed dependency banner comes back in the next workflow', async ({ editorHost, page }) => {
-    editorHost.api({
-      '/object_info': smallCatalog,
-      '/manager/resolve': resolveWithIssues,
-      '/workflow_templates': templateList,
-      '/workflow_templates/fastq_qc_pipeline.json': fastqTemplate,
-    });
-    await editorHost.open();
-    await page.keyboard.press('Control+3');
-    await page.getByRole('dialog', { name: 'Templates' }).locator('.template-card').first().click();
-    const banner = page.locator('.banner-stack .dep-banner');
-    await expect(banner).toHaveCount(1, { timeout: 15_000 });
-    await banner.getByRole('button', { name: 'Dismiss' }).click();
-    await expect(banner).toHaveCount(0);
-
-    // Workflow B reports the same missing tool in the same environment.
-    await page.getByRole('button', { name: 'New workflow tab' }).click();
-    await addFromLibrary(page, 'string');
-    await expect(banner).toHaveCount(1, { timeout: 15_000 });
-    await expect(banner).toContainText('Missing dependencies');
-    await expectInside(banner, page.locator('.main-canvas'));
-    await look(page, FOLLOW_UP, 'banner-after-switching-workflow');
-
-    // Back in A the dismissal still holds once A has been checked again, and none of it was stored.
-    await page.locator('.workflow-tabs .wf-tab', { hasText: 'FASTQ QC Pipeline' }).click();
-    await expect(page.locator('.react-flow__node')).toHaveCount(fastqTemplate.nodes.length);
-    await page.waitForTimeout(2_600);
-    await expect(banner).toHaveCount(0);
-    const stored = await page.evaluate(() => localStorage.getItem('bionodulo.banner.dismissed.v1'));
-    expect(stored ?? '').not.toContain('deps');
   });
 
   test('the PNG export downloads a real PNG after "JSON only" is ticked and unticked', async ({ editorHost, page }) => {

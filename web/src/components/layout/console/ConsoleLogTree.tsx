@@ -17,8 +17,8 @@ const LOG_RENDER_STEP = 1000;
 /** Lines shown across all open nodes before earlier lines need a click. */
 const LOG_RENDER_BUDGET = 2000;
 
-// Pixi installs start from a banner; their output stays open so an error does
-// not hide behind a collapsed group while it streams.
+// Pixi installs start from the Issues panel; their output stays open so an
+// error does not hide behind a collapsed group while it streams.
 const PIXI_INSTALL_RUN = 'install-pixi';
 const PIXI_INSTALL_NODE = `${PIXI_INSTALL_RUN}:host`;
 

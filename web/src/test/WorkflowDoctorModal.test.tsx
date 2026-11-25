@@ -125,7 +125,8 @@ describe('WorkflowDoctorModal i18n', () => {
     expect(screen.getByText('1 error')).toBeInTheDocument();
     expect(screen.getByText('2 advertencias')).toBeInTheDocument();
     expect(screen.getByText('1 info')).toBeInTheDocument();
-    expect(screen.getByText('Alinear reads: la entrada obligatoria "reads" no está definida')).toBeInTheDocument();
+    // The input is named by its label, as the node shows it.
+    expect(screen.getByText('Alinear reads: la entrada obligatoria "Reads" no está definida')).toBeInTheDocument();
     expect(screen.getByText('Conecta una salida anterior o define un valor predeterminado en el editor del nodo.')).toBeInTheDocument();
     expect(screen.getByText('Alinear reads tiene salidas sin usar')).toBeInTheDocument();
     expect(screen.getByText('Conecta a un nodo posterior o elimina si es intencional.')).toBeInTheDocument();
@@ -136,6 +137,43 @@ describe('WorkflowDoctorModal i18n', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Ir' })[0]);
 
     expect(onJumpToNode).toHaveBeenCalledWith('align');
+  });
+
+  it('leaves frames, notes and subgraph nodes out, checks inside a subgraph, and counts a default as set', async () => {
+    const { default: WorkflowDoctorModal } = await import('../components/modals/WorkflowDoctorModal');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const onJumpToNode = vi.fn();
+    const objectInfo: ObjectInfo = {
+      fastp: {
+        id: 'fastp', display_name: 'fastp', category: 'QC', output_node: true,
+        input_types: { required: { reads: { type: 'FASTQ' }, threads: { type: 'INT', default: 3 } } },
+      },
+    };
+    const inner = { nodes: [node({ id: 'trim', type: 'fastp' })], edges: [] };
+
+    render(
+      <WorkflowDoctorModal
+        workflow={workflow({
+          nodes: [
+            node({ id: 'frame', type: 'group', params: { title: 'Phase 1' } }),
+            node({ id: 'note', type: 'note', params: { text: 'Read me' } }),
+            node({ id: 'sub', type: 'subgraph', ui: { title: 'Trimming' }, params: { workflow: inner, input_ports: [], output_ports: [] } }),
+          ],
+        })}
+        objectInfo={objectInfo}
+        onClose={() => undefined}
+        onJumpToNode={onJumpToNode}
+      />,
+    );
+
+    expect(screen.queryByText(/unknown node type/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Threads/)).not.toBeInTheDocument();
+    expect(screen.getByText('1 error')).toBeInTheDocument();
+    expect(screen.getByText('fastp: required input "Reads" is unset')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Jump' }));
+    // A node inside a subgraph is reached through the subgraph node that holds it.
+    expect(onJumpToNode).toHaveBeenCalledWith('sub');
   });
 
   it('reports unknown workflow parameter references in node parameters', async () => {

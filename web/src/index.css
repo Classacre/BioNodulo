@@ -141,8 +141,7 @@ body {
 }
 .app-shell.focus-mode .rail-panel-wrap,
 .app-shell.focus-mode .right-dock,
-.app-shell.focus-mode .bottom-console,
-.app-shell.focus-mode .banner-stack {
+.app-shell.focus-mode .bottom-console {
   display: none !important;
 }
 .focus-mode-exit {
@@ -671,14 +670,6 @@ body {
 }
 .btn-sm { padding: 4px 10px; font-size: 11px; }
 .btn-icon { padding: 6px; width: 30px; height: 30px; }
-
-.validation-badge {
-  padding: 3px 10px; border-radius: 4px; font-size: 11px; font-weight: 600;
-}
-.validation-badge.ok { background: #dcfce7; color: #15803d; }
-.validation-badge.err { background: #fee2e2; color: #b91c1c; }
-.dark .validation-badge.ok { background: #14532d; color: #86efac; }
-.dark .validation-badge.err { background: #450a0a; color: #fca5a5; }
 
 .cloud-account {
   display: inline-flex; align-items: center; gap: 10px;
@@ -2461,105 +2452,6 @@ kbd {
   .template-grid { grid-template-columns: 1fr; }
 }
 
-/* Missing Dependencies Banner (placed by .banner-stack) */
-.dep-banner {
-  background: var(--surface);
-  border: 1px solid var(--warning);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-lg);
-  max-width: 720px;
-  width: 100%;
-  font-size: 12px;
-}
-.dep-banner-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-}
-.dep-banner-icon {
-  color: var(--warning);
-  flex-shrink: 0;
-}
-.dep-banner-text {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--text);
-}
-.dep-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.dep-banner-progress {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 140px;
-}
-.dep-banner-progress-text {
-  font-size: 11px;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.dep-banner-progress-bar {
-  height: 4px;
-  background: var(--surface-3);
-  border-radius: 2px;
-  overflow: hidden;
-}
-.dep-banner-progress-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 2px;
-  transition: width 0.3s ease;
-}
-.dep-banner-details {
-  border-top: 1px solid var(--border);
-  padding: 10px 14px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-.dep-banner-section {
-  margin-bottom: 10px;
-}
-.dep-banner-section:last-child {
-  margin-bottom: 0;
-}
-.dep-banner-section h4 {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 4px;
-  letter-spacing: 0.02em;
-}
-.dep-banner-section ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.dep-banner-section li {
-  padding: 2px 0;
-  color: var(--text-2);
-}
-.dep-banner-source {
-  color: var(--muted);
-  font-size: 11px;
-}
-.dep-banner-msg {
-  display: block;
-  font-size: 11px;
-  color: var(--muted);
-  margin-top: 1px;
-}
-.dep-banner-error {
-  color: var(--danger);
-}
 .btn-ghost {
   background: transparent;
   border-color: transparent;
@@ -2688,16 +2580,6 @@ kbd {
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
-.dep-badge {
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-}
-.dep-badge.ok { background: #dcfce7; color: #15803d; }
-.dep-badge.err { background: #fee2e2; color: #b91c1c; }
-.dark .dep-badge.ok { background: #14532d; color: #86efac; }
-.dark .dep-badge.err { background: #450a0a; color: #fca5a5; }
 
 .dep-list {
   display: flex;
@@ -5075,24 +4957,6 @@ button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent)
 .workflow-canvas-host.is-space-panning .react-flow__viewport *,
 .workflow-canvas-host.is-space-panning .react-flow__nodesselection-rect {
   pointer-events: none !important;
-}
-
-/* Canvas banner slot: a column at the top of the visible canvas, between the
-   docked side panels. Below panels, menus, dialogs and tooltips. */
-.banner-stack {
-  position: absolute;
-  top: 8px;
-  left: calc(var(--left-panel-inset, 0px) + 8px);
-  right: calc(var(--right-panel-inset, 0px) + 8px);
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  pointer-events: none;
-}
-.banner-stack > * {
-  pointer-events: auto;
 }
 
 /* Run status on the node header: spinner and elapsed time while running, then

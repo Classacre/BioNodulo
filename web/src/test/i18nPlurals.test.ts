@@ -60,11 +60,11 @@ describe('plural keys', () => {
     });
   }
 
-  it('counts validation issues in the top bar with the right form', async () => {
+  it('counts the issues that stop a run with the right form', async () => {
     const english = await translator('en');
-    expect(english('topbar.validationIssues', { count: 1 })).toBe('1 issue');
-    expect(english('topbar.validationIssues', { count: 2 })).toBe('2 issues');
+    expect(english('issues.gate.fixToRun', { count: 1 })).toBe('Fix 1 issue before running');
+    expect(english('issues.gate.fixToRun', { count: 2 })).toBe('Fix 2 issues before running');
     const spanish = await translator('es');
-    expect(spanish('topbar.validationIssues', { count: 2 })).toBe('2 incidencias');
+    expect(spanish('issues.gate.fixToRun', { count: 2 })).toBe('Corrige 2 incidencias antes de ejecutar');
   });
 });

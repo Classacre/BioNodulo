@@ -151,3 +151,9 @@
 @media (prefers-reduced-motion: reduce) {
   .btn-ai-mark[data-mark="replying"] { animation: none; }
 }
+
+/* A rail count drawn in the colour of a problem that stops a run (Issues). */
+.left-rail .rail-badge[data-tone='danger'] {
+  background: var(--danger);
+  color: #fff;
+}

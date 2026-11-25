@@ -14,7 +14,8 @@
 // a link does not fit, and the canvas tooltip describes a port, the title and
 // a parameter, so none of them has a native title of its own. Port labels read
 // as words and share their rows as portLabels lays out; the tooltip has a cut
-// one whole.
+// one whole. A port that needs a link before the workflow can run has a red
+// ring (data-issue) and the header a mark, from the issue list.
 import '../../styles/ux/selection.css';
 import '../../styles/ux/ports.css';
 import { memo, useContext, useEffect, useRef, type CSSProperties } from 'react';
@@ -35,6 +36,7 @@ import { sameParamLayers } from '../../utils/paramVisibility';
 import { portColorVars, textColorOn } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
+import NodeIssueMark, { useNodeIssueInputs } from '../../features/issues/NodeIssueMark';
 import { portLabel, usePortColumns } from './portLabels';
 
 interface BioNodeData extends Record<string, unknown> {
@@ -67,6 +69,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
   const runStatus = useAtomValue(nodeStatusAtomFamily(g.id));
   const inactive = g.muted || g.bypassed;
   const status = inactive ? undefined : runStatus;
+  const issueInputs = useNodeIssueInputs(id);
   const referenceOnly = isGeneratedRegistryNodeId(g.type)
     || g.meta?.registry_origin?.execution_status === 'definition_only';
   // The title and the icons of the header are dark on a light colour, white on a dark one.
@@ -157,6 +160,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
             <Icon name="lock" size={11} />
           </span>
         )}
+        {!g.visualOnly && <NodeIssueMark nodeId={id} />}
         {!g.visualOnly && <NodeRunBadge nodeId={g.id} inactive={inactive} />}
       </div>
 
@@ -189,7 +193,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
                   position={Position.Left}
                   id={input.name}
                   className={`bio-handle bio-handle-in ${input.connected ? 'connected' : ''}`}
-                  {...portProps('in', input)}
+                  {...portProps('in', input)} data-issue={issueInputs.has(input.name) ? '' : undefined}
                 />
                 <span className="bio-node-port-label">{portLabel(g, input.name, 'in')}</span>
               </div>

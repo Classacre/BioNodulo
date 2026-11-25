@@ -11,7 +11,7 @@ import { isCommandVisible, useCommands } from '../../commands/registry';
 import { useCommand } from '../../commands/useCommand';
 import { useConsole } from '../../features/layout/layoutActions';
 import { panelWaiting, shellLayoutAtom } from '../../features/layout/shellLayout';
-import { PANELS, railOrder, type PanelDescriptor } from '../../features/panels/panelRegistry';
+import { PANELS, railOrder, type PanelBadge, type PanelDescriptor } from '../../features/panels/panelRegistry';
 import { openPanelsAtom, railPinnedAtom } from '../../state/layoutAtoms';
 
 interface RailButtonProps {
@@ -62,9 +62,10 @@ function RailButton({ commandId, active, waiting = false, icon, label, showLabel
 }
 
 /** Calls the descriptor's badge hook; mounted only for panels that have one. */
-function RailBadge({ useBadge }: { useBadge: () => number | string | null }) {
+function RailBadge({ useBadge }: { useBadge: () => PanelBadge }) {
   const value = useBadge();
   if (value === null || value === '') return null;
+  if (typeof value === 'object') return <span className="rail-badge" data-tone={value.tone} aria-hidden="true">{value.text}</span>;
   return <span className="rail-badge" aria-hidden="true">{value}</span>;
 }
 
@@ -88,11 +89,14 @@ function PanelButton({ panel, open, showLabel }: { panel: PanelDescriptor; open:
 
 const Separator = () => <div className="rail-sep" />;
 
+/** The groups drawn below the spacer, at the foot of the rail. */
+const BOTTOM_GROUPS: ReadonlySet<PanelDescriptor['group']> = new Set(['status', 'account']);
+
 /**
  * The rail. At the top the panels a workflow is built with, named under their
  * icons, then the panels of the More menu that are open or kept in the rail,
  * and More itself (a lone panel of More is a button instead). At the bottom
- * Help, the console and the account panels.
+ * Issues (while there are any), Help, the console and the account panels.
  */
 export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
   const { t } = useTranslation();
@@ -124,7 +128,7 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
         ...(more.length > 0 ? [<RailMore key="more" panels={more} />] : []),
       ];
   const top = ([
-    ['work', primary.filter(panel => panel.group !== 'account').map(panel => button(panel, true))],
+    ['work', primary.filter(panel => !BOTTOM_GROUPS.has(panel.group)).map(panel => button(panel, true))],
     ['more', moreButtons],
   ] satisfies [string, ReactNode[]][]).filter(([, buttons]) => buttons.length > 0);
 
@@ -137,6 +141,7 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
         </Fragment>
       ))}
       <div className="rail-spacer" />
+      {primary.filter(panel => panel.group === 'status').map(panel => button(panel))}
       <HelpMenu />
       <RailButton commandId="rail.console" active={consoleOpen} icon="console" label={t('panels.console')} />
       {primary.filter(panel => panel.group === 'account').map(panel => button(panel))}
