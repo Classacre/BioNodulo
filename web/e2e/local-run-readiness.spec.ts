@@ -7,6 +7,15 @@ const objectInfo = {
     name: 'note', display_name: 'Note', category: 'Utility', visual_only: true,
     input: { required: { text: ['STRING', { default: '' }] } }, output: [], output_name: [],
   },
+  constant: {
+    name: 'constant', display_name: 'Constant', category: 'Utility',
+    input: { required: {} }, output: ['STRING'], output_name: ['value'],
+  },
+};
+// Run needs a step to run: the workflow is one step with nothing to set.
+const workflow = {
+  version: '2.0', app: 'bionodulo', name: 'Readiness', description: '', groups: [], edges: [],
+  nodes: [{ id: 'constant_0', type: 'constant', position: [0, 0], params: {} }],
 };
 
 // What a press of Run does with the dependency report: a ready report runs at
@@ -33,6 +42,10 @@ for (const scenario of scenarios) {
     };
     editorHost.api({
       '/object_info': objectInfo,
+      '/workflow_templates': { templates: [{
+        id: 'readiness', name: 'Readiness', filename: 'readiness.json', description: '', category: 'Testing', tags: [], tools: [], node_count: 1,
+      }] },
+      '/workflow_templates/readiness.json': workflow,
       '/manager/resolve': resolve,
       '/runs': (request: Request) => {
         if (request.method() !== 'POST') return {};
@@ -46,11 +59,12 @@ for (const scenario of scenarios) {
         status: 503, contentType: 'application/json', body: JSON.stringify(resolve),
       })));
     }
-    await editorHost.open();
+    await editorHost.open('/?template=readiness');
+    await expect(page.locator('.react-flow__node')).toHaveCount(1);
     // This contract assumes a healthy editor registry. An empty catalog is an
     // actual bootstrap failure whose separate notification wins the peek slot.
     await page.locator('nav.left-rail').getByRole('button', { name: /^Nodes/ }).click();
-    await expect(page.getByText('1 node available', { exact: true })).toBeVisible();
+    await expect(page.getByText('2 nodes available', { exact: true })).toBeVisible();
     await page.getByTitle('Close nodes').click();
     await page.getByRole('button', { name: /^Run workflow/ }).click();
     if (scenario.answer) {

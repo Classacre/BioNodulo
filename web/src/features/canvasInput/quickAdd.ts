@@ -62,8 +62,8 @@ const intersects = (a: ScreenRect, b: ScreenRect) => a.left < b.right && b.left 
  * leave `area`; where it fits neither below nor above, on the side with more
  * room and only as tall as that room. Then it is moved off any of `covers`
  * (the minimap, the canvas controls) the least distance that keeps it inside
- * `area`, kept clear of them as tall as it may grow (`tallest`, its height
- * with a full list), so it does not jump aside when its results arrive.
+ * `area`; a cover it would meet only as it grows to `tallest` (its height
+ * with a full list) is stepped round sideways at once.
  * Returns its top-left corner and its height.
  */
 export function quickAddPosition(
@@ -93,15 +93,19 @@ export function quickAddPosition(
   // A search above the pointer grows upwards, one below it downwards.
   const up = y + height <= anchor.y;
   for (const cover of covers) {
+    const box = { left: x, top: y, right: x + size.width, bottom: y + height };
+    const covered = intersects(box, cover);
     const grown = Math.max(height, Math.min(tallest, up ? y + height - (area.top + MARGIN) : area.bottom - MARGIN - y));
-    const box = up
+    const reach = up
       ? { left: x, top: y + height - grown, right: x + size.width, bottom: y + height }
       : { left: x, top: y, right: x + size.width, bottom: y + grown };
-    if (!intersects(box, cover)) continue;
+    if (!covered && !intersects(reach, cover)) continue;
+    // A cover it would meet only once its list grows is stepped round sideways
+    // now, so the search does not jump aside when its results arrive.
     const moves = [
-      { x, y: cover.top - MARGIN - height },
+      ...(covered ? [{ x, y: cover.top - MARGIN - height }] : []),
       { x: cover.left - MARGIN - size.width, y },
-      { x, y: cover.bottom + MARGIN },
+      ...(covered ? [{ x, y: cover.bottom + MARGIN }] : []),
       { x: cover.right + MARGIN, y },
     ].filter(move => move.x >= area.left + MARGIN - 0.5 && move.x + size.width <= area.right - MARGIN + 0.5
       && move.y >= area.top + MARGIN - 0.5 && move.y + height <= area.bottom - MARGIN + 0.5);
