@@ -2,6 +2,7 @@ import { getDefaultStore } from 'jotai';
 import type { TFunction } from 'i18next';
 import i18n from '../../i18n';
 import { createCancelRunsHandler } from '../../features/runs/runActions';
+import { environmentInstallAtom } from '../../hooks/workflow/useDependencyInstall';
 import { ownRunIdsAtom } from '../../features/runs/runOwnership';
 import { activeRunAtom, activeRunsOfWorkflow } from '../../features/runs/runProgress';
 import { haltSubmission, runsLeftToSend } from '../../features/runs/runSubmission';
@@ -73,7 +74,12 @@ function stopOrder(runs: RunRecord[]): RunRecord[] {
  */
 export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   const active = store.get(activeRunAtom);
-  if (!active?.workflow_id) return;
+  if (!active?.workflow_id) {
+    // No run yet: a press of the open workflow may still be waiting (for its tools to be installed).
+    const open = store.get(canvasRunScopeAtom).workflow?.id;
+    if (open) haltSubmission(open);
+    return;
+  }
   const workflowId = active.workflow_id;
   const ownActive = () => activeRunsOfWorkflow(getRuns(), workflowId, store.get(ownRunIdsAtom));
   const runs = ownActive();
@@ -92,6 +98,12 @@ export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   await createCancelRunsHandler({ consoleActionCopy: copy, updateRun })(stopOrder(first), later);
 }
 
+/** A press of Run on the open workflow is out with no run yet: it waits for its tools to be installed. */
+function pressWaiting(ctx: CommandContext): boolean {
+  const open = store.get(canvasRunScopeAtom).workflow?.id;
+  return ctx.submittingRun && Boolean(open) && store.get(environmentInstallAtom)?.workflowId === open;
+}
+
 export const RUN_CONTROL_COMMANDS: Command[] = [
   {
     id: 'run.stop',
@@ -103,7 +115,7 @@ export const RUN_CONTROL_COMMANDS: Command[] = [
     allowInInputs: isNodeField,
     allowRepeat: false,
     // Read at the moment it is asked: the run list changes without the shell rendering.
-    enabled: ctx => !ctx.readOnlyViewer && store.get(activeRunAtom) !== null,
+    enabled: ctx => !ctx.readOnlyViewer && (store.get(activeRunAtom) !== null || pressWaiting(ctx)),
     run: () => stopActiveRun(),
   },
 ];

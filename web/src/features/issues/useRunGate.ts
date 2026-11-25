@@ -11,7 +11,7 @@
 // the top bar and the Issues count already say the workflow cannot run.
 
 import { getDefaultStore } from 'jotai';
-import { installWorkflowEnvironment } from '../../hooks/workflow/useDependencyInstall';
+import { environmentInstallAtom, installWorkflowEnvironment } from '../../hooks/workflow/useDependencyInstall';
 import i18n from '../../i18n';
 import { getSetting } from '../../settings/store';
 import { toast } from '../../state/notifications';
@@ -185,8 +185,12 @@ export interface ToolsGateHost {
  * are installed, the person installed them now, or chose to run without them.
  * A run no one pressed (`trigger` 'auto') asks nothing: it runs only when the
  * person already chose Run anyway, or installs first when the setting says so.
+ * Waiting for an install ends, false, when `stopped` settles (Stop) or the
+ * person closes the install's progress message; the install goes on.
  */
-export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHost, trigger?: 'auto'): Promise<boolean> {
+export async function confirmMissingTools(
+  workflow: Workflow, host: ToolsGateHost, trigger?: 'auto', stopped?: Promise<unknown>,
+): Promise<boolean> {
   const auto = trigger === 'auto';
   const report = await host.resolve(workflow);
   if (!report) {
@@ -206,7 +210,9 @@ export async function confirmMissingTools(workflow: Workflow, host: ToolsGateHos
     runAnyway.add(key);
     return true;
   }
-  const installed = await installWorkflowEnvironment(workflow);
+  const installed = await installWorkflowEnvironment(workflow, stopped);
+  // The person stopped waiting while the install goes on: nothing failed.
+  if (!installed && store.get(environmentInstallAtom)?.workflowId === (workflow.id ?? '')) return false;
   const after = installed ? await host.resolve(workflow) : null;
   if (after && reportReady(after)) {
     installFailed.delete(key);

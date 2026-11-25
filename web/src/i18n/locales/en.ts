@@ -2191,6 +2191,8 @@ const en = {
       environmentRunning: 'Installing the tools of this workflow',
       environmentDone: 'Tools installed',
       environmentFailed: 'The tools could not be installed',
+      environmentLost: 'The install was lost',
+      environmentLostMessage: "The app's engine no longer knows this install, for example because it restarted. Press Run or Install environment to start it again.",
       toolRunning: 'Installing {{tool}}',
       toolDone: '{{tool}} installed. Reload the page to use it.',
       toolAlreadyThere: '{{tool}} is already installed',

@@ -2189,6 +2189,8 @@ const es = {
       environmentRunning: 'Instalando las herramientas de este flujo de trabajo',
       environmentDone: 'Herramientas instaladas',
       environmentFailed: 'No se pudieron instalar las herramientas',
+      environmentLost: 'Se perdió la instalación',
+      environmentLostMessage: 'El motor de la aplicación ya no conoce esta instalación, por ejemplo porque se reinició. Pulsa Ejecutar o Instalar entorno para empezarla de nuevo.',
       toolRunning: 'Instalando {{tool}}',
       toolDone: '{{tool}} instalado. Recarga la página para usarlo.',
       toolAlreadyThere: '{{tool}} ya está instalado',

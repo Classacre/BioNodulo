@@ -436,6 +436,9 @@ interface Sending {
   /** Runs not sent yet, the one on its way included. */
   left: number;
   halted: boolean;
+  /** Settles at Stop: a step that waits for something else than the engine (an install) ends then. */
+  stopped: Promise<void>;
+  stop: () => void;
   /** Settles when the press has sent everything it is going to send. */
   settled: Promise<void>;
 }
@@ -455,6 +458,7 @@ export function runsLeftToSend(workflowId: string): number {
 export function haltSubmission(workflowId: string): Promise<void> | null {
   if (sending?.workflowId !== workflowId) return null;
   sending.halted = true;
+  sending.stop();
   return sending.settled;
 }
 
@@ -471,8 +475,12 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   if (request.trigger === 'auto' && queuePauseOf(workflow.id)) return started;
   const seenAt = foreignContent.stamp();
   let settle = () => {};
+  let stop = () => {};
   const press: Sending = {
-    workflowId: workflow.id ?? '', left: 0, halted: false, settled: new Promise<void>(resolve => { settle = resolve; }),
+    workflowId: workflow.id ?? '', left: 0, halted: false,
+    stopped: new Promise<void>(resolve => { stop = resolve; }),
+    stop: () => stop(),
+    settled: new Promise<void>(resolve => { settle = resolve; }),
   };
   sending = press;
   store.set(runSubmittingAtom, true);
@@ -500,7 +508,8 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     // The hosted editor's backend never runs workflows: the cloud runner
     // checks and prepares the environment when the run is submitted. A dry
     // run installs nothing.
-    if (kind === 'run' && request.mode === 'local' && !request.dryRun && !await confirmMissingTools(workflow, host, request.trigger)) return started;
+    if (kind === 'run' && request.mode === 'local' && !request.dryRun
+      && !await confirmMissingTools(workflow, host, request.trigger, press.stopped)) return started;
     if (press.halted) return started;
     const inputs = (kind === 'run' || kind === 'runOnCloud') && request.mode === 'cloud' && !request.dryRun
       ? await stageCloudRunInputs(workflow, parameters, host)
