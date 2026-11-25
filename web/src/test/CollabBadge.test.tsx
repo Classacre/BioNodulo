@@ -83,10 +83,13 @@ describe('the collaboration button', () => {
     expect(badge()).toHaveAttribute('title', 'Collaboration: Connected');
     expect(label()).toHaveTextContent('Live · 3');
 
-    // The backend's own list wins where there is one.
-    const person = (id: string) => ({ session_id: id, user_id: id, name: id, color: '#0d9488', role: 'editor' as const, workflow_id: 'workflow-1' });
-    act(() => store.set(collabPresenceAtom, [person('a'), person('b')]));
-    expect(label()).toHaveTextContent('Live · 2');
+    // The backend's list is read now and then: it adds the people it knows of (in another
+    // room, say) and never hides someone the room itself shows, such as Lin who has just joined.
+    const person = (id: string, workflow = 'workflow-1') => (
+      { session_id: `s-${id}`, user_id: id, name: id, color: '#0d9488', role: 'editor' as const, workflow_id: workflow }
+    );
+    act(() => store.set(collabPresenceAtom, [person('me'), person('Ada'), person('Kim', 'workflow-2')]));
+    expect(label()).toHaveTextContent('Live · 4');
   });
 
   it("shows the room's connection, in this order: ended by an error, offline, reconnecting, syncing, live", () => {

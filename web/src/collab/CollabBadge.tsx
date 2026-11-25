@@ -51,18 +51,21 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
   const [usersOpen, setUsersOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
-  // The backend's list where there is one (it knows each person's role and
-  // rooms other than this one); otherwise the people present in this room.
+  // The people present in this room, live, and what the backend's list adds
+  // where there is one: each person's role and people in other rooms. That
+  // list is read every half minute, so someone who has just joined is known
+  // from the room first.
   const users = useMemo<LivePresenceUser[]>(() => {
-    if (presence.length > 0) return presence;
     if (!enabled) return [];
-    return [
+    const listed = new Set(presence.map(person => person.session_id));
+    const here: LivePresenceUser[] = [
       { session_id: sessionId, user_id: identity.id, name: identity.name, color: identity.color, role: 'editor', workflow_id: currentWorkflowId },
       ...roster.map(person => ({
         session_id: person.sessionId, user_id: person.userId, name: person.name, color: person.color,
         role: person.role ?? 'editor', workflow_id: person.workflowId,
       })),
     ];
+    return [...presence, ...here.filter(person => !listed.has(person.session_id))];
   }, [presence, enabled, sessionId, identity, currentWorkflowId, roster]);
   const userCount = Math.max(users.length, 1);
 
