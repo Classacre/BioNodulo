@@ -93,10 +93,11 @@ const Separator = () => <div className="rail-sep" />;
 const BOTTOM_GROUPS: ReadonlySet<PanelDescriptor['group']> = new Set(['status', 'account']);
 
 /**
- * The rail. At the top the panels a workflow is built with, named under their
- * icons, then the panels of the More menu that are open or kept in the rail,
- * and More itself (a lone panel of More is a button instead). At the bottom
- * Issues (while there are any), Help, the console and the account panels.
+ * The rail. At the top the panels a workflow is built with, then the panels
+ * of the More menu that are open or kept in the rail (a lone panel of More is
+ * a button instead), each named under its icon, and More itself. At the
+ * bottom Issues (while there are any), Help, the console and the account
+ * panels.
  */
 export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
   const { t } = useTranslation();
@@ -122,9 +123,9 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
   // button instead. What is kept in the rail stays stored for when More has
   // several rows again.
   const moreButtons = more.length === 1
-    ? [button(more[0])]
+    ? [button(more[0], true)]
     : [
-        ...more.filter(panel => pinned.includes(panel.id) || openPanels.includes(panel.id)).map(panel => button(panel)),
+        ...more.filter(panel => pinned.includes(panel.id) || openPanels.includes(panel.id)).map(panel => button(panel, true)),
         ...(more.length > 0 ? [<RailMore key="more" panels={more} />] : []),
       ];
   const top = ([

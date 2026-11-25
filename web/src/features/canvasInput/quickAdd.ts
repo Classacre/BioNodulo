@@ -62,13 +62,16 @@ const intersects = (a: ScreenRect, b: ScreenRect) => a.left < b.right && b.left 
  * leave `area`; where it fits neither below nor above, on the side with more
  * room and only as tall as that room. Then it is moved off any of `covers`
  * (the minimap, the canvas controls) the least distance that keeps it inside
- * `area`. Returns its top-left corner and its height.
+ * `area`, kept clear of them as tall as it may grow (`tallest`, its height
+ * with a full list), so it does not jump aside when its results arrive.
+ * Returns its top-left corner and its height.
  */
 export function quickAddPosition(
   anchor: { x: number; y: number },
   size: { width: number; height: number },
   area: ScreenRect,
   covers: readonly ScreenRect[] = [],
+  tallest = size.height,
 ): { x: number; y: number; height: number } {
   const below = area.bottom - MARGIN - (anchor.y + OFFSET);
   const above = anchor.y - OFFSET - (area.top + MARGIN);
@@ -87,8 +90,13 @@ export function quickAddPosition(
   if (x + size.width > area.right - MARGIN) x = anchor.x - OFFSET - size.width;
   x = Math.max(area.left + MARGIN, Math.min(area.right - MARGIN - size.width, x));
   y = Math.max(area.top + MARGIN, Math.min(area.bottom - MARGIN - height, y));
+  // A search above the pointer grows upwards, one below it downwards.
+  const up = y + height <= anchor.y;
   for (const cover of covers) {
-    const box = { left: x, top: y, right: x + size.width, bottom: y + height };
+    const grown = Math.max(height, Math.min(tallest, up ? y + height - (area.top + MARGIN) : area.bottom - MARGIN - y));
+    const box = up
+      ? { left: x, top: y + height - grown, right: x + size.width, bottom: y + height }
+      : { left: x, top: y, right: x + size.width, bottom: y + grown };
     if (!intersects(box, cover)) continue;
     const moves = [
       { x, y: cover.top - MARGIN - height },

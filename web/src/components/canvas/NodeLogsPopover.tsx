@@ -18,6 +18,7 @@ import Icon from '../ui/Icon';
 import type { LogEntry } from '../../types';
 import { formatClock } from '../../utils/runTime';
 import { shortRunId } from '../../utils/runDisplay';
+import { popoverPosition, type PopoverAnchor } from './popoverPlacement';
 
 const NO_LINES: LogEntry[] = [];
 
@@ -60,14 +61,6 @@ export function groupLinesByRun(lines: readonly LogEntry[]): RunLines[] {
   });
 }
 
-/** A box on screen in viewport pixels: the node, or the free part of the canvas. */
-export interface PopoverAnchor {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
 export interface NodeLogsPopoverProps {
   nodeId: string;
   /** Node title for the header; falls back to the id. */
@@ -77,83 +70,6 @@ export interface NodeLogsPopoverProps {
   /** The part of the screen the panel may use; the whole window when absent. */
   area?: PopoverAnchor;
   onClose: () => void;
-}
-
-/** A popover's size: as wide as `width` and at most `maxHeight` tall, and the smallest worth showing in a tight spot. */
-export interface PopoverSize {
-  width: number;
-  maxHeight: number;
-  minWidth: number;
-  minHeight: number;
-}
-
-/** The log panel; below its smallest size it overlaps the node instead. */
-export const LOG_POPOVER: PopoverSize = { width: 460, maxHeight: 320, minWidth: 300, minHeight: 140 };
-const MARGIN = 12;
-const GAP = 10;
-
-/** Where the panel goes: its left edge, its top or (above a node) its bottom edge, and its size. */
-export interface PopoverPlacement {
-  left: number;
-  top?: number;
-  bottom?: number;
-  width: number;
-  maxHeight: number;
-}
-
-const clamp = (value: number, low: number, high: number) => Math.min(Math.max(low, value), high);
-
-/**
- * Beside the node (right, else left), else under or over it with the height
- * that is left, else beside it narrower; always inside the area. Only an area
- * too small for any of these makes the panel overlap the node. A node that
- * has been panned out of the area keeps its panel at the area's nearest edge.
- */
-export function popoverPosition(
-  anchor: PopoverAnchor,
-  area: PopoverAnchor,
-  viewportHeight = window.innerHeight,
-  { width: WIDTH, maxHeight: MAX_HEIGHT, minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT }: PopoverSize = LOG_POPOVER,
-): PopoverPlacement {
-  const minLeft = area.left + MARGIN;
-  const minTop = area.top + MARGIN;
-  const fullHeight = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, area.bottom - MARGIN - minTop));
-  const besideTop = clamp(anchor.top, minTop, Math.max(minTop, area.bottom - MARGIN - fullHeight));
-  const maxLeft = area.right - MARGIN;
-  const rightRoom = maxLeft - (anchor.right + GAP);
-  const leftRoom = anchor.left - GAP - minLeft;
-  if (rightRoom >= WIDTH) {
-    return { left: Math.max(minLeft, anchor.right + GAP), top: besideTop, width: WIDTH, maxHeight: fullHeight };
-  }
-  if (leftRoom >= WIDTH) {
-    return { left: Math.min(maxLeft - WIDTH, anchor.left - GAP - WIDTH), top: besideTop, width: WIDTH, maxHeight: fullHeight };
-  }
-
-  const width = Math.max(MIN_WIDTH, Math.min(WIDTH, area.right - area.left - 2 * MARGIN));
-  const stackedLeft = clamp(anchor.left, minLeft, Math.max(minLeft, area.right - MARGIN - width));
-  const belowRoom = area.bottom - MARGIN - (anchor.bottom + GAP);
-  const aboveRoom = anchor.top - GAP - minTop;
-  if (Math.max(belowRoom, aboveRoom) >= MIN_HEIGHT) {
-    if (belowRoom >= aboveRoom) {
-      const top = Math.max(minTop, anchor.bottom + GAP);
-      return { left: stackedLeft, top, width, maxHeight: Math.min(MAX_HEIGHT, area.bottom - MARGIN - top) };
-    }
-    const bottomEdge = Math.min(area.bottom - MARGIN, anchor.top - GAP);
-    return { left: stackedLeft, bottom: viewportHeight - bottomEdge, width, maxHeight: Math.min(MAX_HEIGHT, bottomEdge - minTop) };
-  }
-
-  const sideRoom = Math.max(rightRoom, leftRoom);
-  if (sideRoom >= MIN_WIDTH) {
-    return rightRoom >= leftRoom
-      ? { left: anchor.right + GAP, top: besideTop, width: rightRoom, maxHeight: fullHeight }
-      : { left: anchor.left - GAP - leftRoom, top: besideTop, width: leftRoom, maxHeight: fullHeight };
-  }
-  return {
-    left: clamp(anchor.right + GAP, minLeft, Math.max(minLeft, area.right - MARGIN - width)),
-    top: besideTop,
-    width,
-    maxHeight: fullHeight,
-  };
 }
 
 function LogLines({ lines, locale }: { lines: LogEntry[]; locale: string }) {

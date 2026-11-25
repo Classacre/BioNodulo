@@ -3,7 +3,8 @@ import { Provider, createStore, getDefaultStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
-import NodeLogsPopover, { AnchoredNodeLogsPopover, groupLinesByRun, popoverPosition, type PopoverAnchor } from '../components/canvas/NodeLogsPopover';
+import NodeLogsPopover, { AnchoredNodeLogsPopover, groupLinesByRun } from '../components/canvas/NodeLogsPopover';
+import { popoverPosition, type PopoverAnchor } from '../components/canvas/popoverPlacement';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { nodeLogsTargetAtom } from '../features/runFeedback/runResults';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -292,6 +293,22 @@ describe('popover placement', () => {
     const { top, bottom } = popoverPosition(node, canvas, 900);
     expect(top).toBeUndefined();
     expect(900 - bottom!).toBe(590);
+  });
+
+  // The comment box beside FastQC at 1024 px: no room on the right, room on
+  // the left where another node is, and room under the node.
+  it('takes the first place that covers no other node, and the first place when every one does', () => {
+    const canvas = { left: 64, top: 76, right: 1024, bottom: 700 };
+    const node = { left: 620, top: 143, right: 778, bottom: 326 };
+    const size = { width: 260, maxHeight: 340, minWidth: 220, minHeight: 150 };
+    const neighbour = { left: 386, top: 140, right: 548, bottom: 330 };
+    expect(popoverPosition(node, canvas, 700, size).left).toBe(350);
+    const free = popoverPosition(node, canvas, 700, size, [neighbour]);
+    expect(free).toMatchObject({ top: 336, width: 260 });
+    const box = { left: free.left, top: free.top!, right: free.left + free.width, bottom: free.top! + 150 };
+    expect(box.left < neighbour.right && neighbour.left < box.right && box.top < neighbour.bottom).toBe(false);
+    const below = { left: 600, top: 340, right: 900, bottom: 520 };
+    expect(popoverPosition(node, canvas, 700, size, [neighbour, below]).left).toBe(350);
   });
 });
 

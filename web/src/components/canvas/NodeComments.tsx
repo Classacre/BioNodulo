@@ -5,16 +5,18 @@
 // resolve, and reply. The popover is drawn on the screen beside its node, as
 // the node's log is (popoverPosition): on the side with room, wholly inside
 // the canvas less the panels docked over it, not over its node while there is
-// room elsewhere, and at the same size at every zoom. Threading and persistence
+// room elsewhere, where it covers no other node if such a place fits, and at
+// the same size at every zoom. Threading and persistence
 // are handled upstream (the workflow's comments sync through the yjs collab
 // doc); this component is pure presentation + dispatch.
 import { useMemo, useState, useCallback } from 'react';
-import { ViewportPortal, useReactFlow } from '@xyflow/react';
+import { ViewportPortal, useReactFlow, useStoreApi, type ReactFlowState } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import type { Comment } from '../../collab/types';
 import { markThreadRead, threadHasUnread } from '../../collab/commentReads';
 import { NODE_WIDTH } from '../../utils/nodeLayout';
-import { popoverPosition, useNodeScreenBox, type PopoverSize } from './NodeLogsPopover';
+import { useNodeScreenBox } from './NodeLogsPopover';
+import { popoverPosition, type PopoverAnchor, type PopoverSize } from './popoverPlacement';
 
 /** The comment popover: its width, the tallest it grows, and the smallest worth showing beside a node. */
 export const COMMENT_POPOVER: PopoverSize = { width: 260, maxHeight: 340, minWidth: 220, minHeight: 150 };
@@ -149,6 +151,25 @@ export default function NodeComments({
   );
 }
 
+/**
+ * The boxes on screen of the nodes beside `nodeId`, placed from its own box
+ * (`anchor`) and the view's zoom. Frames are left out: a popover over a
+ * frame's background hides nothing.
+ */
+function otherNodeBoxes(state: ReactFlowState, nodeId: string, anchor: PopoverAnchor): PopoverAnchor[] {
+  const own = state.nodeLookup.get(nodeId)?.internals.positionAbsolute;
+  if (!own) return [];
+  const zoom = state.transform[2];
+  const boxes: PopoverAnchor[] = [];
+  for (const [id, node] of state.nodeLookup) {
+    if (id === nodeId || node.type === 'group' || node.hidden) continue;
+    const left = anchor.left + (node.internals.positionAbsolute.x - own.x) * zoom;
+    const top = anchor.top + (node.internals.positionAbsolute.y - own.y) * zoom;
+    boxes.push({ left, top, right: left + (node.measured?.width ?? 0) * zoom, bottom: top + (node.measured?.height ?? 0) * zoom });
+  }
+  return boxes;
+}
+
 interface CommentPopoverProps {
   nodeId: string;
   thread: Comment[];
@@ -170,8 +191,11 @@ function CommentPopover({
 }: CommentPopoverProps) {
   const { t } = useTranslation();
   const box = useNodeScreenBox(nodeId, onClose);
+  const flow = useStoreApi();
+  // Read when the node's box changes, which a pan, a zoom or a move of the node does.
+  const others = useMemo(() => (box ? otherNodeBoxes(flow.getState(), nodeId, box.anchor) : []), [flow, nodeId, box]);
   if (!box) return null;
-  const placement = popoverPosition(box.anchor, box.area, window.innerHeight, COMMENT_POPOVER);
+  const placement = popoverPosition(box.anchor, box.area, window.innerHeight, COMMENT_POPOVER, others);
   const hasUnresolved = thread.some(c => !c.resolved);
   return (
     <div

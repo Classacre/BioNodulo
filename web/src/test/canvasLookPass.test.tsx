@@ -12,7 +12,7 @@ import { executeCommand } from '../commands/registry';
 import { resetClipboardMirror } from '../components/canvas/clipboard';
 import { startTitleEdit } from '../components/canvas/InlineTitle';
 import { COMMENT_POPOVER } from '../components/canvas/NodeComments';
-import { LOG_POPOVER, popoverPosition, type PopoverAnchor, type PopoverPlacement } from '../components/canvas/NodeLogsPopover';
+import { LOG_POPOVER, popoverPosition, type PopoverAnchor, type PopoverPlacement } from '../components/canvas/popoverPlacement';
 import NodeWidgets from '../components/canvas/NodeWidgets';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
