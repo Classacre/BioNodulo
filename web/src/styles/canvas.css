@@ -81,8 +81,8 @@
 .bio-node.muted .bio-node-title { text-decoration: line-through; }
 /* Bypassed: data passes through, so the node stays readable, tinted violet. */
 .bio-node.bypassed {
-  border: 1.5px dashed #8b5cf6;
-  background: color-mix(in srgb, #8b5cf6 16%, var(--xy-node-background-color-default));
+  border: 1.5px dashed var(--bypass);
+  background: color-mix(in srgb, var(--bypass) 16%, var(--xy-node-background-color-default));
 }
 
 /* State highlights (border + glow). Ordered so the most "active" state wins:

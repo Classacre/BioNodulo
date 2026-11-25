@@ -1,5 +1,5 @@
 /* Canvas editing: the one selection toolbar (SelectionToolbar.tsx, on top of
-   the .bio-node-toolbar frame in index.css), the state chips and the in-place
+   the .bio-node-toolbar frame in canvas.css), the state chips and the in-place
    title field of nodes and group frames (BioNode.tsx, GroupNode.tsx,
    InlineTitle.tsx), and the links out of a muted node. */
 
@@ -69,7 +69,7 @@
   color: #fff;
 }
 .bio-node-state-chip.is-muted { background: rgba(15, 23, 42, 0.55); }
-.bio-node-state-chip.is-bypassed { background: #7c3aed; }
+.bio-node-state-chip.is-bypassed { background: var(--bypass); color: var(--bypass-contrast); }
 
 /* The title being renamed: the field takes the title's place and size. */
 .bio-title-input {

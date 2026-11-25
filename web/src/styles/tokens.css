@@ -28,6 +28,11 @@
   --shadow-lg: 0 10px 25px rgba(0,0,0,0.1), 0 4px 10px rgba(0,0,0,0.05);
   --minimap-bg: rgba(255,255,255,0.9);
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  /* A bypassed node: its dashed outline, its tint and its header chip (with
+     --bypass-contrast on it). At least 4.5:1 against the surfaces of every
+     light palette here and every dark one under .dark. */
+  --bypass: #7c3aed;
+  --bypass-contrast: #ffffff;
   /* Stacking order of the surfaces that float over the editor. Dialogs ladder
      up from --z-modal, one step per dialog opened above another. Menus and
      tooltips sit above every dialog: one is always opened from the surface
@@ -53,4 +58,6 @@
   --accent-dark: #5eead4;
   --accent-hover: color-mix(in srgb, #2dd4bf 88%, white);
   --minimap-bg: rgba(30,41,59,0.9);
+  --bypass: #a78bfa;
+  --bypass-contrast: #020617;
 }
