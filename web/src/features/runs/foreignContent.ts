@@ -35,10 +35,20 @@ function linksOf(edges: readonly WorkflowEdge[]): unknown[] {
   return edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]);
 }
 
+/**
+ * A step with its values and flags. A node that only draws counts by its flags
+ * alone, and only while one is on: a muted reroute stops the steps that read
+ * through it, while its place, a note's text or a frame's title run nothing.
+ */
 function stepsOf(nodes: readonly WorkflowNode[]): unknown[] {
-  return nodes.filter(node => !isDrawingOnly(node)).map(node => [
-    node.id, node.type, runParams(node), isFlagOn(node, 'muted'), isFlagOn(node, 'bypassed'),
-  ]);
+  const steps: unknown[] = [];
+  for (const node of nodes) {
+    const muted = isFlagOn(node, 'muted');
+    const bypassed = isFlagOn(node, 'bypassed');
+    if (!isDrawingOnly(node)) steps.push([node.id, node.type, runParams(node), muted, bypassed]);
+    else if (muted || bypassed) steps.push([node.id, node.type, null, muted, bypassed]);
+  }
+  return steps;
 }
 
 /** A node's values as a run reads them: a subgraph's own workflow by what it runs, at every level. */
@@ -56,8 +66,9 @@ const inKeyOrder = (_key: string, value: unknown) => (value && typeof value === 
 
 /**
  * What a run of the workflow is made of: its steps with their values, whether
- * each is muted or bypassed, and the links between them. A note's text, a
- * frame's title and the place of a node are not part of it.
+ * each is muted or bypassed (a reroute, note or frame too), and the links
+ * between them. A note's text, a frame's title and the place of a node are
+ * not part of it.
  */
 export function runContentKey(workflow: Pick<Workflow, 'id' | 'nodes' | 'edges'>): string {
   return JSON.stringify({ id: workflow.id, nodes: stepsOf(workflow.nodes), edges: linksOf(workflow.edges) }, inKeyOrder);

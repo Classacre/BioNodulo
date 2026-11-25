@@ -42,6 +42,17 @@ const fastqc = (threads = 1): WorkflowNode => ({ id: 'qc', type: 'fastqc', posit
 const shell = (command: string): WorkflowNode => ({ id: 'cmd', type: 'generic_command', position: [0, 200], params: { command } });
 const note = (text: string): WorkflowNode => ({ id: 'note', type: 'note', position: [0, -200], params: { text } });
 const frame = (title: string): WorkflowNode => ({ id: 'frame', type: 'group', position: [-40, -40], params: { title } });
+const reroute = (muted: boolean): WorkflowNode => ({ id: 'rr', type: 'reroute', position: [0, 100], params: {}, ui: { muted } });
+/** fastqc -> reroute -> command: whether the command runs hangs on the reroute's mute. */
+function throughReroute(id: string, muted: boolean, threads = 1): Workflow {
+  return {
+    ...wf(id, 'Mine', [fastqc(threads), reroute(muted), shell('echo after-the-reroute')]),
+    edges: [
+      { id: 'e1', from: { node: 'qc', output: 'report' }, to: { node: 'rr', input: 'input' } },
+      { id: 'e2', from: { node: 'rr', output: 'output' }, to: { node: 'cmd', input: 'input' } },
+    ],
+  };
+}
 
 const READY: ResolveReport = {
   missing_nodes: [], missing_packages: [], missing_r_packages: [], missing_executables: [], required_packages: [], errors: [],
@@ -200,6 +211,31 @@ describe('content a room handed the tab', () => {
     await tick(2000);
     expect(triggerRun).toHaveBeenCalledTimes(1);
   });
+
+  it('a room that unmutes a reroute marks the tab, also after a press cleared the mark', async () => {
+    const triggerRun = vi.fn();
+    const editor = mountEditor(throughReroute('wf', true), triggerRun);
+    const doc = new Y.Doc();
+    const room = editor.bindRoom(doc, 'wf');
+    act(() => { store.set(collabRoomIdAtom, 'wf'); room.start(true); });
+    // A guest's edit marks the tab; the host looks and presses Run: the muted reroute kept the command from running.
+    remoteEdit(doc, nodes => nodes.set('qc', fastqc(2)));
+    expect(foreignContent.has('wf')).toBe(true);
+    expect(await editor.pressRun()).toHaveLength(1);
+    expect(foreignContent.has('wf')).toBe(false);
+
+    // The guest unmutes the reroute in front of the command.
+    remoteEdit(doc, nodes => nodes.set('rr', reroute(false)));
+    expect(editor.hook.result.current.activeWorkflow.nodes.find(node => node.id === 'rr')?.ui?.muted).toBe(false);
+    expect(foreignContent.has('wf')).toBe(true);
+
+    // After the room, the host's own edit does not run the command the guest let through.
+    act(() => { room.stop(); store.set(collabRoomIdAtom, null); });
+    expect(editor.hook.result.current.pause).toBe('foreign');
+    editor.edit(throughReroute('wf', false, 4).nodes);
+    await tick(2000);
+    expect(triggerRun).not.toHaveBeenCalled();
+  });
 });
 
 describe('an assistant draft the person applied', () => {
@@ -297,6 +333,19 @@ describe('what is not an edit', () => {
     expect(triggerRun).toHaveBeenCalledTimes(1);
   });
 
+  it('muting a reroute is an edit: it starts one run, and unmuting it another', async () => {
+    const triggerRun = vi.fn();
+    const editor = mountEditor(throughReroute('wf', false), triggerRun);
+    await tick(2000);
+    expect(triggerRun).not.toHaveBeenCalled();
+    editor.edit(throughReroute('wf', true).nodes);
+    await tick(2000);
+    expect(triggerRun).toHaveBeenCalledTimes(1);
+    editor.edit(throughReroute('wf', false).nodes);
+    await tick(2000);
+    expect(triggerRun).toHaveBeenCalledTimes(2);
+  });
+
   it('the mark goes with the tab: a draft that got its row, a closed tab reopened beside itself', async () => {
     const triggerRun = vi.fn();
     const editor = mountEditor(wf('wf', 'Mine', [fastqc()]), triggerRun);
@@ -382,6 +431,23 @@ describe('the content key a queue mode follows', () => {
     expect(runContentKey({ ...base, nodes: [...base.nodes, frame('Phase 1')] })).toBe(key);
     expect(runContentKey({ ...base, nodes: [{ ...base.nodes[0], params: { threads: 4, adapters: 'a.txt' } }, note('why')] })).not.toBe(key);
     expect(runContentKey({ ...base, nodes: [{ ...base.nodes[0], ui: { muted: true } }, note('why')] })).not.toBe(key);
+  });
+
+  it('holds the mute and bypass of a reroute, by its flags only', () => {
+    const open = runContentKey(throughReroute('wf', false));
+    const muted = runContentKey(throughReroute('wf', true));
+    expect(muted).not.toBe(open);
+    const bypassed = throughReroute('wf', false);
+    bypassed.nodes[1] = { ...bypassed.nodes[1], ui: { bypassed: true } };
+    expect(runContentKey(bypassed)).not.toBe(open);
+    expect(runContentKey(bypassed)).not.toBe(muted);
+    // A muted reroute moved is the same run; a template's meta flag counts like the editor's.
+    const moved = throughReroute('wf', true);
+    moved.nodes[1] = { ...moved.nodes[1], position: [400, 400] };
+    expect(runContentKey(moved)).toBe(muted);
+    const fromTemplate = throughReroute('wf', false);
+    fromTemplate.nodes[1] = { ...fromTemplate.nodes[1], ui: undefined, meta: { muted: true } } as WorkflowNode;
+    expect(runContentKey(fromTemplate)).toBe(muted);
   });
 
   it('reads a subgraph by what it runs: a note or a place inside it is no change, a value is', () => {
