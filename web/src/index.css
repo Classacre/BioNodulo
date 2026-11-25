@@ -1880,6 +1880,10 @@ body.is-dragging-panel {
 .collab-menu-status .collab-menu-note { padding: 4px 0 2px; }
 .collab-menu-link { padding: 4px 9px; color: var(--muted); font-size: 10px; word-break: break-all; user-select: text; }
 
+/* Version history, the audit log and the version comparison: lists that fill their dialog edge to edge. */
+.collab-sheet > .modal-subheader { display: flex; justify-content: flex-end; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.collab-sheet > .modal-body { padding: 0; }
+
 /* The sign-in dialog of a collaboration session. */
 .auth-dialog-form { display: flex; flex-direction: column; gap: 14px; padding: 8px 4px 4px; }
 .auth-dialog-title { margin: 0; color: var(--text); font-size: 18px; font-weight: 700; }

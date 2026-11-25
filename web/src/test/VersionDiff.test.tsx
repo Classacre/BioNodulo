@@ -48,7 +48,7 @@ describe('VersionDiff i18n', () => {
     );
 
     expect(screen.getByText('Diferencias de versiones')).toBeInTheDocument();
-    expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
     expect(screen.getAllByText('(7 cambiados)')).toHaveLength(2);
     expect(screen.getByText('+ Nodo añadido')).toBeInTheDocument();
     expect(screen.getByText('- Nodo eliminado')).toBeInTheDocument();

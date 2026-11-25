@@ -65,7 +65,7 @@ describe('VersionHistory i18n', () => {
 
     expect(screen.getByText('Historial de versiones')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '+ Guardar' })).toBeInTheDocument();
-    expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
     expect(screen.getByTitle('Guardado automático')).toBeInTheDocument();
     expect(screen.getByText('Guardado automático #1')).toBeInTheDocument();
     expect(screen.getByText(/ahora/)).toBeInTheDocument();
@@ -306,5 +306,26 @@ describe('VersionHistory i18n', () => {
     expect(screen.queryByRole('button', { name: 'Diff' })).not.toBeInTheDocument();
     expect(screen.queryByText('Diff de versiones')).not.toBeInTheDocument();
     expect(screen.queryAllByText(/Auto-save/)).toHaveLength(0);
+  });
+});
+
+describe('the version history and audit sheets', () => {
+  it('close on Escape and by their own button, like every dialog', async () => {
+    const { default: VersionHistory } = await import('../collab/VersionHistory');
+    const { default: AuditLog } = await import('../collab/AuditLog');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    apiMocks.apiGet.mockResolvedValue({ versions: [], entries: [] });
+    for (const Sheet of [VersionHistory, AuditLog]) {
+      const onClose = vi.fn();
+      const view = render(<Sheet workflowId="workflow-1" isOpen onClose={onClose} onRestore={() => undefined} />);
+      const sheet = await screen.findByRole('dialog');
+      expect(sheet).toHaveAttribute('aria-modal', 'true');
+      fireEvent.keyDown(sheet, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(onClose).toHaveBeenCalledTimes(2);
+      view.unmount();
+    }
   });
 });

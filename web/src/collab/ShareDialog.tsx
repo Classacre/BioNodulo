@@ -17,7 +17,7 @@ interface ShareDialogProps {
 interface ShareEntry {
   id: string;
   user_id: string;
-  role: 'editor' | 'viewer';
+  role: 'owner' | 'editor' | 'viewer';
   name?: string;
 }
 
@@ -226,12 +226,15 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
                     background: s.role === 'editor' ? '#dbeafe' : '#f3f4f6',
                     color: s.role === 'editor' ? '#2563eb' : '#4b5563',
                   }}>
-                    {s.role === 'editor' ? t('collab.shareRoleEditor') : t('collab.shareRoleViewer')}
+                    {s.role === 'owner' ? t('collab.role.owner') : s.role === 'editor' ? t('collab.shareRoleEditor') : t('collab.shareRoleViewer')}
                   </span>
                 </div>
-                <button className="btn btn-xs" onClick={() => handleRevoke(s.id)} style={{ color: '#ef4444' }}>
-                  {t('collab.revoke')}
-                </button>
+                {/* The person who opened the room is listed too; their access is not a share to take back. */}
+                {s.role !== 'owner' && (
+                  <button className="btn btn-xs" onClick={() => handleRevoke(s.id)} style={{ color: '#ef4444' }}>
+                    {t('collab.revoke')}
+                  </button>
+                )}
               </div>
             ))}
           </div>

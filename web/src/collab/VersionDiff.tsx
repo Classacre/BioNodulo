@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { VersionDiffResult } from './types';
-import Icon from '../components/ui/Icon';
+import Dialog from '../components/ui/Dialog';
 
 interface VersionDiffProps {
   versionA: { id: string; name: string };
@@ -47,22 +47,14 @@ const VersionDiff: React.FC<VersionDiffProps> = ({ versionA, versionB, diff, isO
   })));
 
   return (
-    <div style={{
-      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-      background: 'rgba(0,0,0,0.6)', zIndex: 60,
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-    }} onClick={onClose}>
-      <div style={{
-        width: 700, maxWidth: '90vw', height: '80vh',
-        background: 'var(--surface)', borderRadius: 10,
-        border: '1px solid var(--border)', display: 'flex', flexDirection: 'column',
-        overflow: 'hidden', boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
-      }} onClick={e => e.stopPropagation()}>
-        {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
-          <strong style={{ fontSize: 14 }}>{t('collab.versionDiffTitle')}</strong>
-          <button className="btn btn-icon btn-xs" onClick={onClose} title={t('common.close')}><Icon name="close" size={12} /></button>
-        </div>
+    <Dialog
+      title={t('collab.versionDiffTitle')}
+      onClose={onClose}
+      width={700}
+      className="collab-sheet"
+      style={{ height: '80vh' }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
 
         {/* Column headers */}
         <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', background: 'var(--surface-2)' }}>
@@ -190,7 +182,7 @@ const VersionDiff: React.FC<VersionDiffProps> = ({ versionA, versionB, diff, isO
           <span style={{ color: '#f59e0b' }}>{t('collab.versionDiffModifiedCount', { count: modifiedCount })}</span>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 };
 

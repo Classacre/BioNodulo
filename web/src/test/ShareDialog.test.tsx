@@ -111,7 +111,10 @@ describe('ShareDialog i18n', () => {
     const { setLanguage } = await import('../i18n');
 
     apiMocks.apiGet.mockResolvedValue({
-      shares: [{ id: 'share-1', user_id: 'user-1', name: 'Mika', role: 'viewer' }],
+      shares: [
+        { id: 'share-0', user_id: 'host-1', name: 'Host', role: 'owner' },
+        { id: 'share-1', user_id: 'user-1', name: 'Mika', role: 'viewer' },
+      ],
     });
     await setLanguage('es');
     const endSession = await inSession({ workflowId: 'workflow-1', inviteToken: 'invite-token' }, 'https://bionodulo.example/');
@@ -130,7 +133,9 @@ describe('ShareDialog i18n', () => {
     expect(screen.getByRole('option', { name: 'Lector' })).toBeInTheDocument();
     expect(screen.getByText('Compartido con')).toBeInTheDocument();
     expect(screen.getAllByText('Lector')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'Revocar' })).toBeInTheDocument();
+    // The person who opened the room is named as its owner, and only the share can be taken back.
+    expect(screen.getByText('Administrador')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Revocar' })).toHaveLength(1);
     expect(screen.getByText('Los enlaces funcionan mientras este servidor BioNodulo esté ejecutándose. Detén la app para invalidar enlaces temporales.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Copiar' }));
