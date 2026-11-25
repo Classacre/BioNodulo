@@ -383,8 +383,9 @@
 .island-peek-title[data-tone="success"],
 .island-notification-mark[data-tone="success"] { color: var(--success); }
 .island-notification-mark[data-tone="warning"] { color: var(--warning); }
-/* Amber text on the card needs the text colour mixed in to be read. */
-.island-peek-title[data-tone="warning"] { color: color-mix(in srgb, var(--warning) 55%, var(--text)); }
+/* Amber text on the card needs the text colour mixed in to be read: at 45 %
+   amber it keeps 4.5:1 even on the canvas the translucent card lets through. */
+.island-peek-title[data-tone="warning"] { color: color-mix(in srgb, var(--warning) 45%, var(--text)); }
 .island-peek-title[data-tone="error"],
 .island-notification-mark[data-tone="error"] { color: var(--danger); }
 .island-peek-title[data-tone="loading"],
