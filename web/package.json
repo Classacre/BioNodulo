@@ -13,6 +13,7 @@
     "lint:fix": "eslint src --fix",
     "lint:i18n": "node scripts/i18n-lint.mjs",
     "lint:i18n:unused": "node scripts/i18n-lint.mjs --unused",
+    "lint:css": "node scripts/find-unused-css.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\"",
     "test": "vitest run",
