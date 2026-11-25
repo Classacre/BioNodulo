@@ -1,0 +1,63 @@
+import * as Y from 'yjs';
+import type { RoomHost } from '../../collab/roomSync';
+import type { Workflow, WorkflowNode } from '../../types';
+
+/** A tab as a test holds it: what the room's host reads and replaces. */
+export interface TabRef {
+  current: Workflow | null;
+}
+
+export function node(id: string, params: Record<string, unknown> = {}): WorkflowNode {
+  return { id, type: 'fastqc', position: [0, 0], params };
+}
+
+export function workflow(id: string, name: string, nodes: WorkflowNode[], more: Partial<Workflow> = {}): Workflow {
+  return {
+    id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [],
+    ...more,
+  };
+}
+
+/**
+ * The host of a room for a tab the test holds. By default the person hosts a
+ * room of the app's own backend, alone in it, with nothing remembered and no
+ * answer to a question; a test names what its case is about.
+ */
+export function roomHost(tab: TabRef, overrides: Partial<RoomHost> = {}): RoomHost {
+  return {
+    getWorkflow: () => tab.current,
+    applyRemote: partial => { tab.current = { ...tab.current!, ...partial }; },
+    role: () => 'localHost',
+    canWrite: () => true,
+    countOthers: () => 0,
+    savedBase: () => null,
+    matched: () => undefined,
+    noteMatched: () => undefined,
+    beforeReplace: () => undefined,
+    ask: async () => null,
+    keepCopy: () => undefined,
+    ...overrides,
+  };
+}
+
+/** What the room's server holds, handed to a participant's document as the room's content arriving. */
+export function syncFrom(server: Y.Doc, client: Y.Doc): void {
+  Y.applyUpdate(client, Y.encodeStateAsUpdate(server), 'remote');
+}
+
+/** What a participant's document holds and the server does not, sent as the socket would. */
+export function syncTo(client: Y.Doc, server: Y.Doc): void {
+  Y.applyUpdate(server, Y.encodeStateAsUpdate(client, Y.encodeStateVector(server)), 'remote');
+}
+
+/** The nodes a document holds, by id, each with its values. */
+export function roomNodes(doc: Y.Doc): Array<[string, unknown]> {
+  return Array.from(doc.getMap('nodes').entries())
+    .map(([id, stored]): [string, unknown] => [id, (stored as { params?: unknown }).params])
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/** The nodes of a tab in the same form. */
+export function tabNodes(tab: Workflow | null): Array<[string, unknown]> {
+  return (tab?.nodes ?? []).map((item): [string, unknown] => [item.id, item.params]).sort(([a], [b]) => (a < b ? -1 : 1));
+}

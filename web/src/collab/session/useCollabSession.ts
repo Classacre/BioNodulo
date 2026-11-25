@@ -20,7 +20,9 @@ import {
   type CollabAuthAction, type CollabSessionState,
 } from '../../state/collabSession';
 import { logError } from '../../state/logging';
+import { emptyWorkflow } from '../../features/workflow/openWorkflow';
 import { useSettingsReady } from '../../settings/store';
+
 import type { Workflow } from '../../types';
 import { joinCloudInvite } from '../cloudInvite';
 import { collabErrorMessage, recoverAndReprompt } from '../collabAuthRecovery';
@@ -154,6 +156,14 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
       toast.error(tr('collab.appInvalidLinkTitle'), { message: tr('collab.appInvalidLinkMessage') });
       return;
     }
+    // Until the room's workflow is on screen no room is open. A join that
+    // does not get there leaves the session and the tabs as they were: the
+    // workflow it asked for is no longer waited for (it was already, when
+    // this join had waited for a sign-in).
+    const requestedBefore = getDefaultStore().get(requestedWorkflowIdAtom);
+    const roomWorkflowId = joinTarget.workflowId;
+    const giveUp = () => setRequestedWorkflowId(requestedBefore === roomWorkflowId ? null : requestedBefore);
+
     setRequestedWorkflowId(joinTarget.workflowId);
     if (!latest.current.authUser) {
       requireAuth({ type: 'join', target: joinTarget });
@@ -162,9 +172,11 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     dispatch({ type: 'started' });
     try {
       const opened = await via.join(joinTarget, host, tr);
+      if (!opened) giveUp();
       dispatch(opened ? { type: 'opened', ...opened } : { type: 'cancelled' });
     } catch (err) {
       if (recoverAndReprompt(err, { clearToken, setAuthUser, requestCollabAuth: requireAuth, action: { type: 'join', target: joinTarget } })) return;
+      giveUp();
       dispatch({ type: 'failed' });
       toast.error(tr('collab.appJoinError'), { message: collabErrorMessage(err) });
       logError('collab.room.join', err);
@@ -228,13 +240,14 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
         toast.success(tr('collab.appJoinedCollaboration'), { message: tr('collab.cloudCollabOn') });
         return;
       }
-      // A guest takes the shared workflow and the room access that came with it.
+      // A guest takes the shared workflow, in a tab of its own, and the room
+      // access that came with it.
       const definition = workflow.definition as Workflow | undefined;
-      if (definition && Array.isArray(definition.nodes)) {
-        host.updateWorkflow({ ...definition, id: target.workflowId, name: workflow.name || definition.name });
-      } else {
-        host.updateWorkflow({ id: target.workflowId, name: workflow.name });
-      }
+      host.openRoomTab(target.workflowId, {
+        content: definition && Array.isArray(definition.nodes)
+          ? { ...definition, id: target.workflowId, name: workflow.name || definition.name }
+          : { ...emptyWorkflow(), id: target.workflowId, name: workflow.name },
+      });
       setInviteSession(invited);
       dispatch({ type: 'opened' });
       toast.success(tr('collab.appJoinedCollaboration'), {

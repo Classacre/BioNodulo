@@ -19,8 +19,8 @@ import {
   CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow,
 } from '../api/website';
 import { CloudSaveQueue, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
-import { RoomSync } from '../collab/roomSync';
-import { workflowToDoc } from '../collab/yjsDoc';
+import { RoomSync, rowBase } from '../collab/roomSync';
+import { roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
 import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';
 import { useMcpRevisionPoller } from '../features/workflow/useMcpRevisionPoller';
@@ -30,6 +30,7 @@ import { installMcpRuntime, McpCloudRuntime } from '../mcp/runtime';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { dismissAllNotifications, dismissNotification, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';
+import { roomHost } from './helpers/roomHost';
 
 const CONTEXT = { expectedUserId: 'user-a', expectedTeamId: 'team-a' };
 const START = '2026-11-19T10:00:00.000Z';
@@ -891,14 +892,17 @@ describe('a tab alone in its collaboration room, in the editor', () => {
       useEffect(() => {
         if (!doc) return;
         const id = latest.current.activeWorkflow.id;
-        const sync = new RoomSync(doc, id, {
-          getWorkflow: () => latest.current.workflows.find(open => open.id === id) ?? null,
+        const getWorkflow = () => latest.current.workflows.find(open => open.id === id) ?? null;
+        const sync = new RoomSync(doc, id, roomHost({ current: null }, {
+          getWorkflow,
           applyRemote: partial => {
             const index = latest.current.workflows.findIndex(open => open.id === id);
             if (index >= 0) latest.current.updateWorkflowFromRoom(index, partial);
           },
-          adoptName: false,
-        });
+          // A team member, whose tab is checked against the saved row.
+          role: () => 'cloudMember',
+          savedBase: () => rowBase(workflowDocuments, id, getWorkflow()),
+        }));
         sync.start(true);
         return () => sync.stop();
       }, [doc]);
@@ -914,6 +918,11 @@ describe('a tab alone in its collaboration room, in the editor', () => {
     const room = new Y.Doc();
     hook.connect(room);
     expect(room.getMap('nodes').size).toBe(1);
+    // What the collaboration unit writes once the room holds the saved workflow:
+    // the revision the room is at, for whoever opens it later.
+    writeRoomStamp(room, {
+      revision: workflowDocuments.updatedAt('wf')!, content: roomContentId(hook.result.current.activeWorkflow),
+    });
     hook.connect(null);
     expect(workflowDocuments.isRoomFed('wf')).toBe(false);
     return { ...hook, room };
@@ -934,9 +943,9 @@ describe('a tab alone in its collaboration room, in the editor', () => {
     const saved = workflowSaveKey(before);
     const sent = site.puts.length;
     connect(room);
-    // The room handed the tab its content: the same workflow, built anew from the room's document,
-    // with every field in the order the tab holds it. So there is nothing to save, and no mark.
-    expect(result.current.activeWorkflow.nodes).not.toBe(before.nodes);
+    // The room holds what the tab holds: the two are bound and the tab is handed nothing.
+    // So there is nothing to save, and no mark.
+    expect(result.current.activeWorkflow.nodes).toBe(before.nodes);
     expect(result.current.activeWorkflow).toMatchObject({ name: 'Loaded', nodes: loaded.nodes, edges: [] });
     expect(workflowSaveKey(result.current.activeWorkflow)).toBe(saved);
     expect(workflowDocuments.isRoomFed('wf')).toBe(false);

@@ -20,14 +20,23 @@ import { resolveTunnelBase } from '../tunnelBase';
 export interface SessionShell {
   /** The workflow on screen. */
   getWorkflow: () => Workflow;
-  /** Changes the workflow on screen. */
-  updateWorkflow: (partial: Partial<Workflow>) => void;
+  /**
+   * Brings the workflow of a room that was just joined on screen, under the
+   * room's id, without touching a tab that holds work: the open tab of that
+   * workflow, or the tab on screen when it is blank and untouched, or a tab
+   * of its own. An open tab with that id that holds something else than the
+   * room keeps it under a new id. `content` is what the tab starts with (the
+   * workflow an invitation handed over); without it the tab is filled by the
+   * room. `own`: the room is of this person's own workflow, whose open tab is
+   * the room's source.
+   */
+  openRoomTab: (workflowId: string, room?: { content?: Workflow; own?: boolean }) => void;
   /** Opens a team workflow in a tab and shows it; false when it cannot be opened. */
   openCloudWorkflow: (id: string) => Promise<boolean>;
 }
 
 /** What an opened room adds to the session. */
-export type OpenedRoom = Partial<Pick<CollabSessionState, 'invite' | 'publicBaseUrl' | 'cloudLink'>>;
+export type OpenedRoom = Partial<Pick<CollabSessionState, 'invite' | 'joined' | 'publicBaseUrl' | 'cloudLink'>>;
 
 export interface SessionTransport {
   /** Opens a room for the workflow on screen, makes its share link and tells the person. */
@@ -58,8 +67,12 @@ export const localRoomTransport: SessionTransport = {
       public_url?: string | null;
     }>('/api/collab/rooms', { workflow_id: workflow.id, role: 'editor' });
     const tunnelBase = await resolveTunnelBase(room.public_url);
-    // What a guest starts from before the room's document reaches them.
-    await apiPost(`/api/collab/workflows/${encodeURIComponent(room.workflow_id)}/snapshot`, { workflow });
+    // What a guest starts from before the room's document reaches them. The
+    // parameters and comments are named also when there are none, so that the
+    // room does not keep those of an earlier session.
+    await apiPost(`/api/collab/workflows/${encodeURIComponent(room.workflow_id)}/snapshot`, {
+      workflow: { ...workflow, parameters: workflow.parameters ?? [], comments: workflow.comments ?? [] },
+    });
     const url = tunnelBase
       ? buildCloudLandingUrl({ cloudHost: CLOUD_HOST, tunnelBase, workflowId: room.workflow_id, inviteToken: room.invite_token })
       : buildCollabRoomUrl(room.workflow_id, room.invite_token);
@@ -82,17 +95,24 @@ export const localRoomTransport: SessionTransport = {
   },
 
   async join(target, shell, t) {
-    // The room is named by its workflow id: the tab on screen becomes that workflow.
-    if (shell.getWorkflow().id !== target.workflowId) shell.updateWorkflow({ id: target.workflowId });
+    // The backend is asked first: a join it refuses changes nothing on screen.
     const joined = await apiPost<{ workflow_id: string; role: string }>('/api/collab/rooms/join', {
       workflow_id: target.workflowId,
       invite_token: target.inviteToken || null,
     });
+    // The owner of a workflow who follows a link to it is its host, not a guest.
+    const own = joined.role === 'owner';
+    shell.openRoomTab(target.workflowId, { own });
     toast.success(t('collab.appJoinedCollaboration'), {
       message: t('collab.appConnectedAsRole', { role: roleLabel(t, joined.role) }),
     });
-    return { invite: target.inviteToken ? target : null };
+    return {
+      invite: target.inviteToken ? target : null,
+      joined: own ? null : { workflowId: target.workflowId, role: joined.role },
+    };
+
   },
+
 
   leave() {
     // A tunnel address adopted from a link is dead once the room is left: the

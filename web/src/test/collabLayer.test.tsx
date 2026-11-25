@@ -45,6 +45,8 @@ vi.mock('../collab/useCollab', () => ({
   },
 }));
 vi.mock('../hooks/collab/useCollabPolling', () => ({ useCollabPolling: () => undefined }));
+// The hosted editor's rooms: who is in one is known from the room itself.
+vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
 vi.mock('../api/client', () => ({
   ApiError: class extends Error {},
   apiPost: vi.fn(async () => ({})), apiGet: vi.fn(async () => ({})), apiDelete: vi.fn(async () => ({})),
@@ -72,10 +74,13 @@ function shell(nodes: WorkflowNode[] = [node('a')]) {
   const props: CollabLayerProps = {
     workflowId: 'wf',
     workflowName: 'Shared',
+    openWorkflowIds: 'wf',
     getWorkflow: id => (id === tab.current.id ? tab.current : null),
     applyRemoteWorkflow: vi.fn((_id: string, partial: Partial<Workflow>) => { tab.current = { ...tab.current, ...partial }; }),
-    updateWorkflow: partial => { tab.current = { ...tab.current, ...partial }; },
+    openRoomTab: vi.fn(),
+    openWorkflowCopy: vi.fn(),
     openCloudWorkflow: vi.fn(async () => true),
+
     setSharedWorkflow: vi.fn(),
     frameWorkflow: vi.fn(),
   };

@@ -1,9 +1,9 @@
 import type * as Y from 'yjs';
-import type { WorkflowNode, WorkflowEdge, WorkflowGroup } from '../types';
+import type { WorkflowNode, WorkflowEdge, WorkflowGroup, WorkflowParameter } from '../types';
 import type { Comment } from './types';
 import {
   serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup,
-  serializeComment, deserializeComment, edgeKey, validId,
+  serializeComment, deserializeComment, serializeParameters, deserializeParameters, edgeKey, validId,
 } from './yjsDoc';
 
 function serializedValuesEqual(a: unknown, b: unknown): boolean {
@@ -21,6 +21,8 @@ interface BridgeCallbacks {
   onCommentsChange: (comments: Comment[]) => void;
   /** Another participant renamed the workflow. */
   onNameChange?: (name: string) => void;
+  /** Another participant changed the workflow's parameters. */
+  onParametersChange?: (parameters: WorkflowParameter[]) => void;
   getNodes: () => WorkflowNode[];
   getEdges: () => WorkflowEdge[];
   getGroups: () => WorkflowGroup[];
@@ -132,6 +134,20 @@ export class WorkflowYjsBridge {
     this.ydoc.transact(() => { meta.set('name', name); }, 'local');
   }
 
+  /**
+   * The workflow's parameters as they are here now. The whole list is one
+   * value of the room: of two people changing it at the same moment the later
+   * write stands. A room that never held parameters gets them, also an empty
+   * list: no parameters there means nobody has said, not none.
+   */
+  onParametersChanged(parameters: WorkflowParameter[] | undefined) {
+    if (this._isApplyingRemote) return;
+    const meta = this.ydoc.getMap('meta');
+    const next = serializeParameters(parameters);
+    if (meta.has('parameters') && serializedValuesEqual(meta.get('parameters'), next)) return;
+    this.ydoc.transact(() => { meta.set('parameters', next); }, 'local');
+  }
+
   // Yjs → React state (remote changes)
   private _applyRemote<T>(
     event: Y.YMapEvent<unknown>,
@@ -190,12 +206,15 @@ export class WorkflowYjsBridge {
   }
 
   private _onYjsMetaChange(event: Y.YMapEvent<unknown>, yMeta: Y.Map<unknown>) {
-    if (this._isApplyingRemote || event.transaction.origin === 'local' || !event.changes.keys.has('name')) return;
-    const name = yMeta.get('name');
-    if (typeof name !== 'string' || !name) return;
+    if (this._isApplyingRemote || event.transaction.origin === 'local') return;
+    const name = event.changes.keys.has('name') ? yMeta.get('name') : undefined;
+    // A parameters key that was removed (a snapshot from an editor that never
+    // sent parameters replaced the room) says nothing about them: they stay.
+    const parameters = event.changes.keys.has('parameters') ? deserializeParameters(yMeta.get('parameters')) : undefined;
     this._isApplyingRemote = true;
     try {
-      this.callbacks.onNameChange?.(name);
+      if (typeof name === 'string' && name) this.callbacks.onNameChange?.(name);
+      if (parameters) this.callbacks.onParametersChange?.(parameters);
     } finally {
       this._isApplyingRemote = false;
     }
