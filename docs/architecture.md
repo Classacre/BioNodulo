@@ -945,7 +945,8 @@ while the setting `bionodulo.collab.enabled` is on. The editor turns it on for
 the length of a session and off at every start, so a session never survives a
 reload. A guest whose editor was served through the host's tunnel can reach
 the editor, the node catalogue and the room, nothing else: for them the editor
-hides Run, Files and the assistant and does not open the host's event socket.
+hides Run, Files and the assistant and does not open the host's event socket
+(the editor knows them by a quick-tunnel address opened with an invitation).
 
 ## Catalogs and compatibility
 
