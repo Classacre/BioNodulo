@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initialLanguageReady } from './i18n';
+import './styles/reset.css';
 import './index.css';
 import './styles/ui.css';
 import { boot } from './boot';
