@@ -18,7 +18,7 @@ type Props = Partial<UseQueueModeArgs>;
 function renderQueueMode(initialProps: Props) {
   const triggerRun = vi.fn();
   const view = renderHook((props: Props) => useQueueMode({
-    dirty: false, submitting: false, activeNodes: [node], latestRun: undefined,
+    contentKey: 'opened', submitting: false, activeNodes: [node], latestRun: undefined,
     activeWorkflowId: 'wf-a', triggerRun, ...props,
   }), { initialProps });
   return { ...view, triggerRun };
@@ -36,14 +36,43 @@ describe('cloud editor queue mode', () => {
   it('does not automatically submit a change-mode run when disabled', () => {
     vi.useFakeTimers();
     localStorage.setItem('bionodulo.queueMode', 'change');
-    const { result, rerender, triggerRun } = renderQueueMode({ enabled: false, dirty: true });
+    const { result, rerender, triggerRun } = renderQueueMode({ enabled: false });
+    rerender({ enabled: false, contentKey: 'edited' });
     expect(result.current.queueMode).toBe('manual');
     act(() => { vi.advanceTimersByTime(2000); });
     expect(triggerRun).not.toHaveBeenCalled();
-    rerender({ enabled: true, dirty: true });
+    rerender({ enabled: true, contentKey: 'edited' });
     expect(result.current.queueMode).toBe('change');
     act(() => { vi.advanceTimersByTime(2000); });
     expect(triggerRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs once per edit in change mode, not when another workflow is opened', () => {
+    vi.useFakeTimers();
+    localStorage.setItem('bionodulo.queueMode', 'change');
+    const { rerender, triggerRun } = renderQueueMode({});
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).not.toHaveBeenCalled();
+    rerender({ contentKey: 'edit-1' });
+    rerender({ contentKey: 'edit-2' });
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).toHaveBeenCalledTimes(1);
+    // The run going out and coming back is no edit.
+    rerender({ contentKey: 'edit-2', submitting: true });
+    rerender({ contentKey: 'edit-2', submitting: false });
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).toHaveBeenCalledTimes(1);
+    // An edit made while a run is being submitted is run once that is done.
+    rerender({ contentKey: 'edit-3', submitting: true });
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).toHaveBeenCalledTimes(1);
+    rerender({ contentKey: 'edit-3', submitting: false });
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).toHaveBeenCalledTimes(2);
+    // Another tab comes on screen with other content: not an edit.
+    rerender({ contentKey: 'other tab', activeWorkflowId: 'wf-b' });
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).toHaveBeenCalledTimes(2);
   });
 
   it('does not automatically submit an instant-mode run when disabled', () => {

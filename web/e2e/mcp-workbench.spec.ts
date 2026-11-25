@@ -46,10 +46,7 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
 
   await page.context().addInitScript(() => {
     localStorage.setItem('bionodulo.language', 'en');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true,
-      'bionodulo.getting_started.show_on_startup': false,
-    }));
+    localStorage.setItem('bionodulo.settings', '{}');
   });
   page.on('websocket', socket => browserSockets.push(socket.url()));
   await page.route(url => url.pathname.startsWith('/api/') || /clerk\./.test(url.hostname), route => {
@@ -259,8 +256,8 @@ test('full App export and structural import use the cloud editor adapter', async
   const f = await fixture(page);
   await f.app.getByRole('button', { name: /Export workflow/ }).click();
   const exportDialog = f.app.getByRole('dialog', { name: 'Export workflow' });
-  await exportDialog.getByRole('button', { name: 'Snakemake', exact: true }).click();
-  await exportDialog.getByRole('button', { name: 'Generate' }).click();
+  // A format is converted as soon as its tab is chosen.
+  await exportDialog.getByRole('tab', { name: 'Snakemake', exact: true }).click();
   await expect.poll(() => f.requests.filter(r => r.surface === 'editor' && r.path === '/api/workflow/export').length).toBe(1);
   await expect(exportDialog.getByRole('textbox')).not.toBeEmpty();
   await exportDialog.getByRole('button', { name: 'Close' }).click();

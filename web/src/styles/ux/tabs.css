@@ -1,0 +1,65 @@
+/* Workflow tabs: each tab is its label (role="tab") with the close button
+   beside it. The strip scrolls, so a tab keeps the width of its name, and the
+   line height a button tab had, so the strip keeps its height. */
+.workflow-tabs-strip > .wf-tab {
+  flex: 0 0 auto;
+  line-height: normal;
+}
+.wf-tab-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 4px;
+  outline: none;
+}
+.wf-tab-label:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.wf-tab.dragging { opacity: 0.4; }
+
+.wf-tab-close {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.wf-tab-close:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+}
+
+.wf-tab-rename {
+  width: 120px;
+  font-size: 12px;
+  padding: 2px 6px;
+}
+
+/* A save that takes a while: a quiet pulsing dot, not the orange one. */
+.wf-tab-saving {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: wf-tab-saving 1s ease-in-out infinite alternate;
+}
+@keyframes wf-tab-saving {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-tab-saving { animation: none; }
+}
+
+/* What the save state is, for assistive technology; sighted users read the tooltip. */
+.wf-tab-state {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

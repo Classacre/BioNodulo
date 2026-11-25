@@ -1,4 +1,4 @@
-import { runDoiFlow, type DoiUploadRequest } from './doi/doiFlow';
+import type { DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
 import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
 import { lazy, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
@@ -12,7 +12,7 @@ import { templateLinkFillsOpenTab, useConfirmTemplateReplace } from './component
 import { cloudLogStorageKey } from './hooks/cloud/useCloudLogStorage';
 
 import type { SampleSheetRun } from './components/modals/BatchSampleSheetModal';
-import { confirmDialog, promptDialog, toast } from './components/ui';
+import { promptDialog, toast } from './components/ui';
 import { setCommandContext, type CommandDialog, type CommandServices } from './commands/context';
 import { installAppCommands } from './commands/definitions';
 import { getSetting, setSetting, useSetting, useSettingsReady } from './settings/store';
@@ -30,6 +30,9 @@ import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { logError } from './state/logging';
 import { bootProgress, bootDone } from './state/bootLoader';
 import { getRecentWorkflows, rememberRecentWorkflow, type RecentWorkflow } from './state/recentWorkflows';
+import { forgetClosedTabs, getClosedTabs } from './features/workflow/closedTabs';
+import type { TabCloseHost } from './features/workflow/closeTabs';
+import { SAVED } from './features/workflow/saveState';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
 import { renderRecentThumbnail } from './utils/workflowThumbnail';
 import { duplicateWorkflow } from './utils/duplicateWorkflow';
@@ -60,9 +63,9 @@ import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasI
 import { NODE_DRAG_TYPE } from './features/canvasInput/nodeDrag';
 import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
 import { workflowDocuments } from './features/workflow/documents';
-import { normalizeWorkflow } from './features/workflow/openWorkflow';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
+import { useViewportPerTab } from './features/viewport/useViewportPerTab';
 import {
   toggleAIDrawer,
   openNodeSearch,
@@ -131,10 +134,11 @@ export default function App() {
   const { t } = useTranslation();
   const settingsReady = useSettingsReady();
   const {
-    workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, resolveReport,
-    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reorderWorkflows, setActiveIndex,
-    openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow, setSharedWorkflow,
-    cloudSaveStates,
+    workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, tabSaves, saveStateOf, resolveReport,
+    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reopenTabs,
+    reorderWorkflows, setActiveIndex, isCloudRow,
+    openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow, setSharedWorkflow, loadLatest, saveAsCopy,
+    cloudSaveStates, retryCloudSave,
     validate, resolve, clearResolveReport, submitRun,
     cloudRestored, cloudLoadError,
   } = useWorkflow();
@@ -334,7 +338,8 @@ export default function App() {
       if (index < 0) throw new Error('DOI workflow tab was closed');
       return index;
     };
-    void runDoiFlow(doi, {
+    // Only a ?doi= link needs the flow, so it is loaded then, not at start.
+    void import('./doi/doiFlow').then(({ runDoiFlow }) => runDoiFlow(doi, {
       objectInfo,
       // In editor mode, try the cookie-authenticated cloud endpoint even if
       // /api/me has not yet populated authUser. A genuine guest falls back.
@@ -439,7 +444,7 @@ export default function App() {
         }),
       },
       t,
-    }).catch((error: unknown) => {
+    })).catch((error: unknown) => {
       const tabPresent = Boolean(doiTabId && workflowsStateRef.current.some(wf => wf.id === doiTabId));
       const reason = error instanceof Error && error.message.startsWith('DOI workflow tab')
         ? error.message : error instanceof Error ? error.name : 'UnknownError';
@@ -623,8 +628,6 @@ export default function App() {
 
   const submitting = useAtomValue(runSubmittingAtom);
   const focusMode = useAtomValue(focusModeAtom);
-  const activeDirty = dirtyIds.has(activeWorkflow.id);
-  const hasUnsavedWorkflows = dirtyIds.size > 0;
 
   // Real-time run events. The cloud editor (editorMode) has no such socket —
   // it's served statically and the Lambda can't hold a WS — so it never
@@ -856,11 +859,8 @@ export default function App() {
   const snippets = useInsertWorkflowSnippet({ storageScope: browserStorageScope, isCurrent: isCurrentHistory, getCanvas });
 
   // The camera each tab was left at, for the canvas to restore when the tab
-  // is opened again.
-  const savedViewport = useCallback((workflowId: string) => workflowDocuments.viewport(workflowId), []);
-  const rememberViewport = useCallback((workflowId: string, viewport: { x: number; y: number; scale: number }) => {
-    workflowDocuments.setViewport(workflowId, viewport);
-  }, []);
+  // is opened again, also after a reload.
+  const viewports = useViewportPerTab();
 
   const handleCancelRun = useMemo(() => createCancelRunHandler({ consoleActionCopy, updateRun }), [consoleActionCopy]);
 
@@ -907,22 +907,29 @@ export default function App() {
     if (!wf || browserStorageScopeRef.current !== browserStorageOwnership) {
       return true;
     }
-    let openedId = activeWorkflowId;
-    if (intoOpenTab) {
+    // A link is followed once the template has arrived: the blank tab it was
+    // to fill may have been typed into, or left, meanwhile, and then the
+    // template opens in a tab of its own instead.
+    const targetId = activeWorkflowId;
+    const fillsTab = intoOpenTab && (source !== 'link' || (activeWorkflowRef.current.id === targetId && templateLinkFillsOpenTab(
+      activeWorkflowRef.current,
+      dirtyIdsRef.current.has(targetId),
+      collabSessionActive && Boolean(collabRoom.current?.othersPresent()),
+    )));
+    let openedId = targetId;
+    const targetIndex = workflowsStateRef.current.findIndex(open => open.id === targetId);
+    if (fillsTab && targetIndex >= 0) {
       // Keep the SAME workflow id and replace its content. Collab needs this so
       // a shared room stays on one id; the cloud editor needs it so the template
       // persists to the workflow row the tab already has.
-      const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
+      const sharedWorkflow = withWorkflowId(wf, targetId);
+      // What the tab held is one Undo away.
+      workflowDocuments.contentReplaced(targetId);
       // Replace the tab's document instead of shallow-merging it. A template
       // without parameters must not inherit runtime parameters from the
       // workflow that was open before it.
-      setWorkflow(activeIndex, () => sharedWorkflow);
-      if (collabSessionActive) {
-        collabRoom.current?.replaceWorkflow(sharedWorkflow);
-      } else {
-        // As a template opened in a tab of its own: nothing to save yet (no-op in the hosted editor).
-        markSaved(normalizeWorkflow(sharedWorkflow));
-      }
+      setWorkflow(targetIndex, () => sharedWorkflow);
+      if (collabSessionActive) collabRoom.current?.replaceWorkflow(sharedWorkflow);
     } else {
       openedId = addWorkflow(wf);
     }
@@ -938,7 +945,7 @@ export default function App() {
     canvasRef.current?.frameWorkflow(openedId, landingViewport);
     // Resolve is auto-triggered by the activeWorkflow useEffect
     return true;
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabSessionActive, confirmTemplateReplace, editorMode, markSaved, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
+  }, [activeWorkflowId, addWorkflow, collabSessionActive, confirmTemplateReplace, editorMode, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
 
   // ?template=<id> opens that template the way the gallery would, once the
   // open tabs are restored.
@@ -973,7 +980,7 @@ export default function App() {
       updateWorkflow(activeIndex, sharedWorkflow);
       collabRoom.current?.replaceWorkflow(sharedWorkflow);
     } else {
-      openedId = addWorkflow(wf);
+      openedId = addWorkflow(wf, { distinctName: true });
     }
     rememberRecentWorkflow({
       id: openedId,
@@ -1012,39 +1019,84 @@ export default function App() {
   const handleDuplicateTab = useCallback((index: number) => {
     const wf = workflows[index];
     if (!wf) return;
-    const dup = duplicateWorkflow(wf, createWorkflowId(),
-      t('workflowTabs.duplicateName', { name: wf.name || t('common.untitled') }));
-    addWorkflow(dup);
+    addWorkflow(duplicateWorkflow(wf, createWorkflowId(), wf.name || t('common.untitled')), { distinctName: true });
   }, [workflows, addWorkflow, t]);
 
   const handleReorderTabs = useCallback((from: number, to: number) => {
     reorderWorkflows(from, to);
   }, [reorderWorkflows]);
 
-  // Every way of closing tabs (tab strip, its context menu, the palette) asks
-  // once per batch before discarding unsaved work.
-  const requestCloseTabs = useCallback(async (ids: string[]) => {
-    const closing = new Set(ids);
-    const closingWorkflows = workflows.filter(wf => closing.has(wf.id));
-    if (closingWorkflows.length === 0) return;
-    const unsaved = closingWorkflows.filter(wf => dirtyIds.has(wf.id));
-    if (unsaved.length > 0) {
-      const names = unsaved.map(wf => wf.name || t('workflowTabs.thisWorkflow'));
-      const ok = await confirmDialog(unsaved.length === 1 ? {
-        title: t('workflowTabs.closeUnsavedTitle'),
-        message: t('workflowTabs.closeUnsavedMessage', { name: names[0] }),
-        confirmLabel: t('common.close'),
-        tone: 'danger',
-      } : {
-        title: t('workflowTabs.closeUnsavedManyTitle'),
-        message: t('workflowTabs.closeUnsavedManyMessage', { count: unsaved.length, names: names.join(', ') }),
-        confirmLabel: t('common.close'),
-        tone: 'danger',
-      });
-      if (!ok) return;
+  // Ctrl+S: the local editor stores every tab as it is edited, so a person
+  // asking to save gets a file; the cloud editor saves the row now.
+  // The export formats are loaded on first use (they include the PNG writer).
+  const saveLocalCopy = useCallback(async (wf: Workflow) => {
+    workflowDocuments.flush();
+    const { downloadWorkflowJson } = await import('./features/export/exportSpecs');
+    const filename = downloadWorkflowJson(wf);
+    markSaved(wf);
+    toast.success(t('workflowTabs.savedCopy', { name: filename }));
+  }, [markSaved, t]);
+  const saveTab = useCallback(async (id: string) => {
+    const wf = workflowsStateRef.current.find(open => open.id === id);
+    if (!wf) return;
+    if (!editorMode) {
+      await saveLocalCopy(wf);
+      return;
     }
-    closeTabs(closingWorkflows.map(wf => wf.id));
-  }, [workflows, dirtyIds, closeTabs, t]);
+    // What a save cannot do now is said instead: nobody is signed in, or
+    // the row was overtaken or deleted (its tab menu has the way out).
+    const state = saveStateOf(id);
+    if (state === 'signedOut' || state === 'conflict' || state === 'gone') {
+      toast.warning(t(state === 'signedOut' ? 'workflowTabs.save.signedOut'
+        : state === 'conflict' ? 'workflowTabs.save.conflict' : 'workflowTabs.save.gone'));
+      return;
+    }
+    // A draft whose row is not there yet is created now.
+    if (!isCloudRow(id)) {
+      retryCloudSave(id);
+      return;
+    }
+    try {
+      await saveCloudWorkflowNow(wf);
+      toast.success(t('workflowTabs.savedToCloud'));
+    } catch (error) {
+      toast.error(t('cloudSave.failedTitle'), { message: error instanceof Error ? error.message : String(error) });
+    }
+  }, [editorMode, saveLocalCopy, saveStateOf, isCloudRow, retryCloudSave, saveCloudWorkflowNow, t]);
+
+  // Every way of closing tabs (tab strip, its context menu, the palette and
+  // the keys) closes a tab whose work is stored without a question, asks once
+  // per batch about the others, and remembers what it closed.
+  const tabCloseHost = (): TabCloseHost => ({
+    workflows: workflowsStateRef.current,
+    scope: browserStorageScope,
+    t,
+    saveStateOf,
+    isCloudRow,
+    save: async (wf, state) => {
+      if (!editorMode) {
+        if (state === 'error') await saveLocalCopy(wf);
+        else workflowDocuments.flush();
+      } else if (state === 'conflict' || state === 'gone') {
+        await saveAsCopy(wf.id);
+      } else if (state !== 'signedOut') {
+        await saveCloudWorkflowNow(wf);
+      }
+    },
+    close: closeTabs,
+    reopen: reopenTabs,
+  });
+  const requestCloseTabs = async (ids: readonly string[]) => {
+    const { closeWorkflowTabs } = await import('./features/workflow/closeTabs');
+    await closeWorkflowTabs(ids, tabCloseHost());
+  };
+  const reopenClosedTab = (key?: string) => {
+    const closed = getClosedTabs(browserStorageScope);
+    const entry = key ? closed.find(candidate => candidate.key === key) : closed[0];
+    if (!entry) return;
+    forgetClosedTabs([entry.key], browserStorageScope);
+    return reopenTabs([entry]);
+  };
 
   const openCommandDialog = (dialog: CommandDialog) => {
     if (dialog === 'bulkParams') openModal('bulkParams', { nodeIds: canvasRef.current?.getSelectedNodeIds() ?? [] });
@@ -1090,6 +1142,11 @@ export default function App() {
         await handleLoadTemplate(template);
       }
     },
+    saveCopy: saveTab,
+    closedTabs: () => getClosedTabs(browserStorageScope),
+    reopenClosedTab,
+    loadLatest: id => { void loadLatest(id); },
+    saveMineAsCopy: saveAsCopy,
   };
   const signedIn = Boolean(cloudConfig?.user) || Boolean(authUser);
   useLayoutEffect(() => {
@@ -1170,29 +1227,13 @@ export default function App() {
   const latestRun = useAtomValue(latestRunAtom);
   const { queueMode, setQueueMode } = useQueueMode({
     enabled: !editorMode,
-    dirty: activeDirty,
+    contentKey: workflowResolveKey,
     submitting,
     activeNodes: activeWorkflow.nodes,
     latestRun,
     activeWorkflowId: activeWorkflow.id,
     triggerRun: handleAutoRun,
   });
-
-  useEffect(() => {
-    const handler = (event: BeforeUnloadEvent) => {
-      // Snapshot the current tab's viewport so refreshing doesn't reset it.
-      const currentId = workflows[activeIndex]?.id;
-      if (currentId) {
-        const vp = canvasRef.current?.getViewport?.();
-        if (vp) workflowDocuments.setViewport(currentId, vp);
-      }
-      if (!hasUnsavedWorkflows) return;
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [activeIndex, hasUnsavedWorkflows, workflows]);
 
   // A tab switch drops the previous tab's dependency report.
   useEffect(() => {
@@ -1203,8 +1244,8 @@ export default function App() {
   const workflowTabs = useMemo(() => workflows.map(wf => ({
     id: wf.id,
     name: wf.name || t('common.untitled'),
-    dirty: dirtyIds.has(wf.id),
-  })), [workflowNamesKey, t, dirtyIds]);
+    save: tabSaves.get(wf.id) ?? SAVED,
+  })), [workflowNamesKey, t, tabSaves]);
   // What would stop a run of the open tab, or stopped its last one: the Issues
   // panel, the marks on the canvas and the run gate read it.
   useIssueSources({
@@ -1372,8 +1413,9 @@ export default function App() {
             onAddComment={handleAddComment}
             onResolveComment={handleResolveComment}
             onDeleteComment={handleDeleteComment}
-            savedViewport={savedViewport}
-            onLeaveWorkflow={rememberViewport}
+            savedViewport={viewports.savedViewport}
+            onLeaveWorkflow={viewports.onLeaveWorkflow}
+            onViewportChange={viewports.onViewportChange}
           />
         </ErrorBoundary>
       )}

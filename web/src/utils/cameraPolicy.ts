@@ -42,7 +42,7 @@ export interface Sides {
 export interface FrameCover {
   width: number;
   height: number;
-  /** What lies along each edge: banners at the top, the status island at the bottom, a panel over a side. */
+  /** What lies along each edge: the status island at the bottom, a panel over a side. */
   edges: Sides;
   /** What lies in the bottom corners (the zoom buttons, the minimap), as boxes in canvas pixels. */
   corners: Box[];

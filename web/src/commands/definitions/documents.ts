@@ -1,0 +1,99 @@
+// Commands about the open workflows as documents: save a copy (Ctrl+S),
+// reopen what was closed, and the two ways out of a cloud save that someone
+// else overtook. The tab strip and the File menu name them by id.
+
+import i18n from '../../i18n';
+import { COMMAND_GROUPS } from '../../state/commandPalette';
+import { isDesktopApp } from '../../utils/appUpdate';
+import { getCommandContext, type CommandContext } from '../context';
+import type { PaletteProvider, PaletteRow } from '../paletteProviders';
+import type { Command } from '../registry';
+
+/** The tab a command was opened for (a tab's menu passes `{ id }`), else the open one. */
+function targetId(ctx: CommandContext, args: unknown): string | null {
+  const id = (args as { id?: unknown } | undefined)?.id;
+  return typeof id === 'string' ? id : ctx.activeWorkflowId;
+}
+
+export const DOCUMENT_COMMANDS: Command[] = [
+  {
+    // The local editor keeps every tab in this browser as it is edited, so
+    // what a person asks for with Ctrl+S is a file: the same JSON as the
+    // export. The cloud editor saves to the workflow's row, now.
+    id: 'workflow.saveCopy',
+    get titleKey() {
+      return getCommandContext()?.editorMode
+        ? 'commandPalette.commands.workflow.saveNow' : 'commandPalette.commands.workflow.saveCopy';
+    },
+    descriptionKey: 'commandPalette.commands.workflow.saveCopyDescription',
+    group: COMMAND_GROUPS.Workflow,
+    keywords: ['save', 'download', 'json'],
+    defaultBinding: 'Mod+S',
+    // Also from a node's field: the field's edit is part of what is saved.
+    allowInInputs: true,
+    allowRepeat: false,
+    run: (ctx, args) => {
+      const id = targetId(ctx, args);
+      if (id) return ctx.services.saveCopy(id);
+    },
+  },
+  {
+    // Browsers keep Ctrl+Shift+T for their own tabs, so only the desktop app
+    // has the key; elsewhere it is in the File menu and the palette.
+    id: 'tabs.reopenClosed',
+    titleKey: 'commandPalette.commands.tabs.reopenClosed',
+    descriptionKey: 'commandPalette.commands.tabs.reopenClosedDescription',
+    group: COMMAND_GROUPS.Workflow,
+    get defaultBinding() {
+      return isDesktopApp() ? 'Mod+Shift+T' : undefined;
+    },
+    allowRepeat: false,
+    enabled: ctx => ctx.services.closedTabs().length > 0,
+    run: ctx => ctx.services.reopenClosedTab(),
+  },
+  {
+    id: 'workflow.loadLatest',
+    titleKey: 'cloudSave.loadLatest',
+    group: COMMAND_GROUPS.Workflow,
+    palette: false,
+    bindable: false,
+    when: ctx => ctx.editorMode,
+    run: (ctx, args) => {
+      const id = targetId(ctx, args);
+      if (id) return ctx.services.loadLatest(id);
+    },
+  },
+  {
+    id: 'workflow.saveMineAsCopy',
+    titleKey: 'cloudSave.saveAsCopy',
+    group: COMMAND_GROUPS.Workflow,
+    palette: false,
+    bindable: false,
+    when: ctx => ctx.editorMode,
+    run: (ctx, args) => {
+      const id = targetId(ctx, args);
+      if (id) return ctx.services.saveMineAsCopy(id);
+    },
+  },
+];
+
+const MAX_CLOSED_ROWS = 20;
+
+/** "Reopen" rows, one per remembered closed tab, newest first; they list with the workflows. */
+export const RECENTLY_CLOSED_PROVIDER: PaletteProvider = {
+  id: 'recentlyClosed',
+  groupKey: 'commandPalette.groups.recentlyClosed',
+  search(query, ctx, t) {
+    const needle = query.trim().toLowerCase();
+    const rows: PaletteRow[] = [];
+    for (const entry of ctx.services.closedTabs().slice(0, MAX_CLOSED_ROWS)) {
+      const label = t('commandPalette.reopenClosedWorkflow', { name: entry.name });
+      const description = t('commandPalette.closedAt', {
+        time: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }).format(entry.closedAt),
+      });
+      if (needle && !`${label} ${entry.name} ${t('commandPalette.groups.recentlyClosed')}`.toLowerCase().includes(needle)) continue;
+      rows.push({ id: `closed.${entry.key}`, label, description, run: () => ctx.services.reopenClosedTab(entry.key) });
+    }
+    return rows;
+  },
+};

@@ -13,6 +13,8 @@ export const LOCAL_SAVE_DELAY_MS = 500;
 export interface LocalTabs {
   workflows: OpenWorkflow[];
   activeIndex: number;
+  /** When the record was written (ms since the epoch), if it says. */
+  savedAt?: number;
 }
 
 /** The workflows stored in this browser, in tab order; empty when there are none or the record is unreadable. */
@@ -20,11 +22,16 @@ export function readStoredLocalWorkflows(): LocalTabs {
   try {
     const raw = localStorage.getItem(LOCAL_WORKFLOWS_KEY);
     if (!raw) return { workflows: [], activeIndex: 0 };
-    const parsed = JSON.parse(raw) as { workflows?: Workflow[]; activeIndex?: number };
+    const parsed = JSON.parse(raw) as { workflows?: Workflow[]; activeIndex?: number; savedAt?: unknown };
     const workflows = Array.isArray(parsed.workflows)
       ? withDistinctIds(parsed.workflows.map(normalizeWorkflow).filter(wf => Array.isArray(wf.nodes) && Array.isArray(wf.edges)))
       : [];
-    return { workflows, activeIndex: Math.max(0, Math.min(parsed.activeIndex ?? 0, workflows.length - 1)) };
+    const savedAt = typeof parsed.savedAt === 'string' ? Date.parse(parsed.savedAt) : NaN;
+    return {
+      workflows,
+      activeIndex: Math.max(0, Math.min(parsed.activeIndex ?? 0, workflows.length - 1)),
+      savedAt: Number.isFinite(savedAt) ? savedAt : undefined,
+    };
   } catch {
     return { workflows: [], activeIndex: 0 };
   }
@@ -64,14 +71,34 @@ export class LocalWorkflowWriter {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pending: LocalTabs | null = null;
   private stored: LocalTabs | null;
+  private lastFailed = false;
 
-  /** `onWritten` hears the outcome of every write; `loaded` is what the record already holds. */
-  constructor(private readonly onWritten: (ok: boolean) => void, loaded: LocalTabs | null = null) {
+  /**
+   * `onWritten` hears the outcome of every write; `loaded` is what the record
+   * already holds. `makeRoom` is asked once when the browser refuses a write:
+   * it frees what else this editor keeps in the same storage and says whether
+   * it did, and the write is then tried again.
+   */
+  constructor(
+    private readonly onWritten: (ok: boolean) => void,
+    loaded: LocalTabs | null = null,
+    private readonly makeRoom: () => boolean = () => false,
+  ) {
     this.stored = loaded;
   }
 
   get hasPending(): boolean {
     return this.pending !== null;
+  }
+
+  /** The tabs as the record holds them, as far as this writer knows: what it loaded or last wrote. */
+  get written(): LocalTabs | null {
+    return this.stored;
+  }
+
+  /** The last write was refused, and nothing has been written since. */
+  get failed(): boolean {
+    return this.lastFailed;
   }
 
   schedule(workflows: OpenWorkflow[], activeIndex: number): void {
@@ -89,8 +116,10 @@ export class LocalWorkflowWriter {
     const pending = this.pending;
     if (!pending) return;
     this.pending = null;
-    const ok = saveLocalWorkflows(pending.workflows, pending.activeIndex);
+    const ok = saveLocalWorkflows(pending.workflows, pending.activeIndex)
+      || (this.makeRoom() && saveLocalWorkflows(pending.workflows, pending.activeIndex));
     if (ok) this.stored = pending;
+    this.lastFailed = !ok;
     this.onWritten(ok);
   };
 

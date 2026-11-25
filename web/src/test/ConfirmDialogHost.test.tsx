@@ -1,10 +1,10 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ConfirmDialogHost } from '../components/ui/ConfirmDialogHost';
 import { Dialog } from '../components/ui/Dialog';
-import { alertDialog, confirmDialog, getDialogSnapshot, promptDialog, resolveDialog } from '../state/dialogs';
+import { alertDialog, choiceDialog, confirmDialog, getDialogSnapshot, promptDialog, resolveDialog } from '../state/dialogs';
 import '../i18n';
 
 // jsdom has no layout, so every element reports a null offsetParent and the
@@ -173,5 +173,32 @@ describe('ConfirmDialogHost', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm' }));
     await flushTimers();
     expect(answers).toEqual(['alert', 'confirm:true']);
+  });
+
+  it('shows a choice with its buttons in order, starting on the primary one, and resolves to the chosen value or null', async () => {
+    render(<Asker ask={() => choiceDialog({
+      title: 'Close “QC”?',
+      message: 'This workflow could not be saved on this computer.',
+      choices: [
+        { value: 'discard', label: 'Close anyway' },
+        { value: 'cancel', label: 'Cancel' },
+        { value: 'save', label: 'Save a copy', primary: true },
+      ],
+    })} />);
+    await ask();
+    const dialog = screen.getByRole('dialog', { name: 'Close “QC”?' });
+    expect(dialog).toHaveAccessibleDescription('This workflow could not be saved on this computer.');
+    expect(within(dialog).getAllByRole('button').map(button => button.textContent)).toEqual(['Close anyway', 'Cancel', 'Save a copy']);
+    expect(screen.getByRole('button', { name: 'Save a copy' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Save a copy' })).toHaveClass('bn-ui-button-primary');
+    fireEvent.click(screen.getByRole('button', { name: 'Close anyway' }));
+    await flushTimers();
+    expect(screen.getByRole('status', { name: 'Answer' })).toHaveTextContent('discard');
+
+    await ask();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await flushTimers();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Answer' })).toHaveTextContent('null');
   });
 });

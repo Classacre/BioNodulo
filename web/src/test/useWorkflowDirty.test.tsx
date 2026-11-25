@@ -97,25 +97,44 @@ describe('unsaved changes of a local tab', () => {
     expect(dirty(result)).toEqual([]);
   });
 
-  it('do not exist for a workflow that was just loaded, imported, added or duplicated', () => {
+  it('last for a workflow just imported or added only until this browser has stored it', () => {
     seed(['a']);
     const { result } = editor();
+    expect(dirty(result)).toEqual([]);
     act(() => { result.current.addWorkflow(workflow('imported', [node('i-1')])); });
     act(() => result.current.addTab());
     expect(result.current.workflows).toHaveLength(3);
+    const added = result.current.workflows.slice(1).map(wf => wf.id);
+    expect(dirty(result)).toEqual([...added].sort());
+    act(() => { vi.advanceTimersByTime(LOCAL_SAVE_DELAY_MS); });
     expect(dirty(result)).toEqual([]);
     act(() => result.current.edit([node('new')]));
     expect(dirty(result)).toEqual([result.current.activeWorkflow.id]);
   });
 
-  it('treat a tab that took another id as saved in the state it has', () => {
+  it('last for a tab that took another id until it is stored under that id', () => {
     seed(['a']);
     const { result } = editor();
     act(() => result.current.updateWorkflow(0, { id: 'joined-room' }));
     expect(result.current.activeWorkflow.id).toBe('joined-room');
+    expect(dirty(result)).toEqual(['joined-room']);
+    act(() => { vi.advanceTimersByTime(LOCAL_SAVE_DELAY_MS); });
     expect(dirty(result)).toEqual([]);
     act(() => result.current.edit([]));
     expect(dirty(result)).toEqual(['joined-room']);
+  });
+
+  it('are gone as soon as the edit is stored in this browser', () => {
+    seed(['a', 'b']);
+    const { result } = editor();
+    act(() => result.current.edit([...result.current.activeWorkflow.nodes, node('a-2')]));
+    expect(dirty(result)).toEqual(['a']);
+    expect(result.current.tabSaves.get('a')?.state).toBe('pending');
+    act(() => { vi.advanceTimersByTime(LOCAL_SAVE_DELAY_MS); });
+    expect(storedNodeIds()).toEqual([['a-1', 'a-2'], ['b-1']]);
+    expect(dirty(result)).toEqual([]);
+    expect(result.current.tabSaves.get('a')).toEqual({ state: 'saved', where: 'local', savedAt: expect.any(Number) });
+    expect(result.current.saveStateOf('a')).toBe('saved');
   });
 
   it('are forgotten with the tab', () => {
@@ -185,6 +204,10 @@ describe('local workflows are stored once edits pause', () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0].title).toBe('Your workflows could not be saved in this browser');
     expect(workflowDocuments.saveStatus('a')).toBe('error');
+    // The tab says so, and keeps saying so while the next edit waits for its write.
+    expect(result.current.tabSaves.get('a')?.state).toBe('error');
+    act(() => result.current.edit([node('waiting')]));
+    expect(result.current.saveStateOf('a')).toBe('error');
     // The work is still open, and the next write that goes through stores it.
     act(() => result.current.edit([node('four')]));
     act(() => { vi.advanceTimersByTime(LOCAL_SAVE_DELAY_MS); });

@@ -39,6 +39,9 @@ function blobBytes(blob: Blob): Promise<Uint8Array> {
   });
 }
 
+// The image tab is the one the dialog opens on, and the PNG it downloads is
+// always a PNG with the workflow inside: there is no way to get text under an
+// image name.
 describe('PNG export', () => {
   let downloads: Array<{ blob: Blob; filename: string }>;
   let pendingBlob: Blob | null;
@@ -66,20 +69,16 @@ describe('PNG export', () => {
     vi.restoreAllMocks();
   });
 
-  it('downloads a real PNG after "JSON only" is ticked and unticked', async () => {
+  it('renders the image when the dialog opens, and downloads it as a real PNG', async () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     render(<ExportModal workflow={workflow} onClose={() => undefined} />);
 
-    const jsonOnly = screen.getByLabelText('JSON only (skip PNG wrapper)');
-    fireEvent.click(jsonOnly);
-    expect(await screen.findByDisplayValue(/"name": "My QC flow"/)).toBeInTheDocument();
-    fireEvent.click(jsonOnly);
+    expect(screen.getByRole('tab', { name: 'Image' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('img', { name: 'Workflow thumbnail preview' })).toHaveAttribute('src', ONE_PIXEL_PNG);
+    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Download .png' }));
 
-    // The JSON from the other mode is gone; the preview pane shows the PNG.
-    expect(screen.queryByDisplayValue(/"name": "My QC flow"/)).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Download PNG' }));
-
-    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads).toHaveLength(1);
     expect(utilsMocks.saveToFile).not.toHaveBeenCalled();
     const [{ blob, filename }] = downloads;
     expect(filename).toBe('My QC flow.png');
@@ -87,44 +86,44 @@ describe('PNG export', () => {
     expect(Array.from((await blobBytes(blob)).slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
   });
 
-  it('shows the JSON again when "JSON only" is ticked after a PNG was rendered', async () => {
+  it('has no "JSON only" box: JSON is a tab of its own with its own download, and the image tab still gives a PNG', async () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     render(<ExportModal workflow={workflow} onClose={() => undefined} />);
+    expect(screen.queryByRole('checkbox', { name: /JSON only/ })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Render thumbnail' }));
-    expect(await screen.findByRole('button', { name: 'Download PNG' })).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('JSON only (skip PNG wrapper)'));
-
-    expect(screen.queryByRole('img', { name: 'Workflow thumbnail preview' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
+    expect(await screen.findByDisplayValue(/"name": "My QC flow"/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Download .json' }));
     expect(utilsMocks.saveToFile).toHaveBeenCalledWith(expect.stringContaining('"My QC flow"'), 'My QC flow.json', 'application/json');
-  });
 
-  it('disables Download while the PNG renders', async () => {
-    let finishRender: (url: string) => void = () => undefined;
-    const { default: ExportModal } = await import('../components/modals/ExportModal');
-    render(<ExportModal workflow={workflow} onClose={() => undefined} />);
-    const jsonOnly = screen.getByLabelText('JSON only (skip PNG wrapper)');
-    fireEvent.click(jsonOnly);
-    thumbnailMocks.renderWorkflowThumbnailPng.mockImplementationOnce(() => new Promise<string>(resolve => { finishRender = resolve; }));
-    fireEvent.click(jsonOnly);
-
-    expect(screen.getByRole('button', { name: 'Generating...' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
-    await act(async () => { finishRender(ONE_PIXEL_PNG); });
-    expect(await screen.findByRole('button', { name: 'Download PNG' })).toBeEnabled();
-  });
-
-  it('renders before downloading when no preview is on screen', async () => {
-    const { default: ExportModal } = await import('../components/modals/ExportModal');
-    render(<ExportModal workflow={workflow} onClose={() => undefined} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Download PNG' }));
-
+    fireEvent.click(screen.getByRole('tab', { name: 'Image' }));
+    expect(screen.queryByDisplayValue(/"name": "My QC flow"/)).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Download .png' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
-    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalledTimes(1);
     expect(downloads[0].blob.type).toBe('image/png');
-    expect(Array.from((await blobBytes(downloads[0].blob)).slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(utilsMocks.saveToFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables Download until the image exists, and while it is made again', async () => {
+    let finishRender: (url: string) => void = () => undefined;
+    thumbnailMocks.renderWorkflowThumbnailPng.mockImplementationOnce(() => new Promise<string>(resolve => { finishRender = resolve; }));
+    const { default: ExportModal } = await import('../components/modals/ExportModal');
+    render(<ExportModal workflow={workflow} onClose={() => undefined} />);
+
+    const download = screen.getByRole('button', { name: 'Download .png' });
+    expect(download).toBeDisabled();
+    expect(screen.getByText('Generating...')).toBeInTheDocument();
+    await act(async () => { finishRender(ONE_PIXEL_PNG); });
+    expect(download).toBeEnabled();
+
+    thumbnailMocks.renderWorkflowThumbnailPng.mockImplementationOnce(() => new Promise<string>(resolve => { finishRender = resolve; }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Transparent background' }));
+    // The last image stays on screen while the new one is made, but cannot be downloaded.
+    expect(screen.getByRole('img', { name: 'Workflow thumbnail preview' })).toBeInTheDocument();
+    expect(download).toBeDisabled();
+    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenLastCalledWith(workflow, { transparent: true, quality: 0.92 });
+    await act(async () => { finishRender(ONE_PIXEL_PNG); });
+    expect(download).toBeEnabled();
   });
 
   it('downloads nothing and says so when the PNG cannot be rendered', async () => {
@@ -133,10 +132,11 @@ describe('PNG export', () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     render(<ExportModal workflow={workflow} onClose={() => undefined} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Download PNG' }));
-
-    expect(await screen.findByText('Could not render the PNG, so nothing was downloaded')).toBeInTheDocument();
-    expect(loggingMock.logError).toHaveBeenCalledWith('exportModal.renderPng', failure);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not render the workflow thumbnail');
+    expect(loggingMock.logError).toHaveBeenCalledWith('exportModal.generate', failure);
+    const download = screen.getByRole('button', { name: 'Download .png' });
+    expect(download).toBeDisabled();
+    fireEvent.click(download);
     expect(downloads).toHaveLength(0);
     expect(utilsMocks.saveToFile).not.toHaveBeenCalled();
   });

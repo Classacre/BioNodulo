@@ -108,6 +108,8 @@ interface WorkflowCanvasProps extends CanvasHistoryCallbacks {
   savedViewport?: (workflowId: string) => { x: number; y: number; scale: number } | null;
   /** The canvas leaves a workflow's root level for another workflow: this is where the user left it. */
   onLeaveWorkflow?: (workflowId: string, viewport: { x: number; y: number; scale: number }) => void;
+  /** The view of a workflow's root level came to rest (a pan, a zoom, a fit): where the tab is now. */
+  onViewportChange?: (workflowId: string, viewport: { x: number; y: number; scale: number }) => void;
 }
 
 const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(function WorkflowCanvasInner({
@@ -115,7 +117,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   snapToGrid, showMinimap, missingDependencyNodeIds, onExecuteSelected,
   collabSessionActive = false, currentUserId = '', currentUserName = '', currentUserColor = '#6366f1',
   nodeComments, onAddComment, onResolveComment, onDeleteComment,
-  savedViewport, onLeaveWorkflow, onBeginHistory = onPushHistory, onEndHistory = onPushHistory,
+  savedViewport, onLeaveWorkflow, onViewportChange, onBeginHistory = onPushHistory, onEndHistory = onPushHistory,
 }, ref) {
   const { t } = useTranslation();
   const rf = useReactFlow();
@@ -133,6 +135,12 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const graph = useRfGraph({ view, objectInfo, settings, missingDependencyNodeIds, snapToGrid, workflowId, onPushHistory });
   const camera = useCanvasCamera({
     hostRef, view, rfNodesRef: graph.nodesRef, setRfNodes: graph.setNodes, workflowId, savedViewport, onLeaveWorkflow, locked,
+  });
+  // The canvas starts where its tab was left, also after a reload: React Flow
+  // sets up its pan and zoom at this camera, so no later move is needed.
+  const [startViewport] = useState(() => {
+    const saved = workflowId ? savedViewport?.(workflowId) : null;
+    return saved ? { x: saved.x, y: saved.y, zoom: saved.scale } : DEFAULT_VIEWPORT;
   });
   const { fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect } = camera;
   useFieldFocusGuard({ hostRef, locked });
@@ -168,6 +176,10 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }, []);
   const prefix = viewPrefix(view.path);
   const toolbarIds = selectedIds.filter(id => !isIOPanelNodeId(id, prefix));
+  // A subgraph level keeps a camera of its own; the tab's is its root level's.
+  const onMoveEnd = useCallback((_: unknown, { x, y, zoom }: { x: number; y: number; zoom: number }) => {
+    if (workflowId && view.path.length === 0) onViewportChange?.(workflowId, { x, y, scale: zoom });
+  }, [workflowId, view.path.length, onViewportChange]);
 
   // The imperative handle is how the rest of the editor acts on the canvas.
   // focusNode selects and frames a node; screenToFlow and getViewportRect place
@@ -246,7 +258,8 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         zoomOnDoubleClick={false}
         onlyRenderVisibleElements={view.nodes.length > CULL_NODE_THRESHOLD}
         onMoveStart={placement.onMoveStart}
-        defaultViewport={DEFAULT_VIEWPORT}
+        onMoveEnd={onMoveEnd}
+        defaultViewport={startViewport}
         minZoom={0.1}
         maxZoom={4}
         colorMode={settings.colorMode}

@@ -105,7 +105,7 @@ test('reload restores an active cloud run without resubmitting or borrowing the 
   ]);
   await page.locator('.history-run-card').filter({ hasText: 'Submitted workflow' })
     .getByRole('button', { name: 'Open workflow', exact: true }).click();
-  await expect(page.locator('.workflow-tabs').getByRole('button', { name: 'Current saved graph', exact: true })).toBeVisible();
+  await expect(page.locator('.workflow-tabs').getByRole('tab', { name: 'Current saved graph', exact: true })).toBeVisible();
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).toBeVisible();
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).not.toHaveAttribute('data-status', 'error');
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).not.toContainText('Prior input failed');

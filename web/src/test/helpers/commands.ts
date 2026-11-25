@@ -54,6 +54,11 @@ export function stubCommandServices(overrides: Partial<CommandServices> = {}): M
     nodeCatalog: vi.fn(() => ({})),
     recentWorkflows: vi.fn(() => []),
     openRecentWorkflow: vi.fn(),
+    saveCopy: vi.fn(),
+    closedTabs: vi.fn(() => []),
+    reopenClosedTab: vi.fn(),
+    loadLatest: vi.fn(),
+    saveMineAsCopy: vi.fn(),
     ...overrides,
   };
   return services as Mocked<CommandServices>;

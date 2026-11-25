@@ -362,20 +362,19 @@ test.describe('the editor does not lie or jump', () => {
     await expect(page.locator('.react-flow__node')).toHaveCount(fastqTemplate.nodes.length);
   });
 
-  test('the PNG export downloads a real PNG after "JSON only" is ticked and unticked', async ({ editorHost, page }) => {
+  test('the PNG export downloads a real PNG after the JSON tab was opened', async ({ editorHost, page }) => {
     editorHost.api({ '/object_info': smallCatalog });
     await editorHost.open();
     await addFromLibrary(page, 'string');
     await page.keyboard.press('Control+E');
     const dialog = page.getByRole('dialog', { name: 'Export workflow' });
-    const jsonOnly = dialog.getByLabel('JSON only (skip PNG wrapper)');
-    await jsonOnly.check();
+    await dialog.getByRole('tab', { name: 'JSON', exact: true }).click();
     await expect(dialog.locator('textarea')).toBeVisible();
-    await jsonOnly.uncheck();
+    await dialog.getByRole('tab', { name: 'Image', exact: true }).click();
     await expect(dialog.locator('textarea')).toHaveCount(0);
 
     const download = page.waitForEvent('download');
-    await dialog.getByRole('button', { name: 'Download PNG' }).first().click();
+    await dialog.getByRole('button', { name: 'Download .png' }).click();
     const file = await download;
     expect(file.suggestedFilename()).toMatch(/\.png$/);
     const bytes = readFileSync((await file.path())!);

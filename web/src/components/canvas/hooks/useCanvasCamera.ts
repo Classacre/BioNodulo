@@ -307,12 +307,12 @@ export function useCanvasCamera({
   }, [rf, hostRef]);
 
   // The camera when the canvas opens, and after the path or the workflow
-  // changes: a workflow left at its root level and opened again gets the
-  // camera the user left it at; a level visited before gets its cached
-  // camera; otherwise a level with nodes is framed once they are measured,
-  // and an empty one (a new tab) opens at 100 % at the origin. A frame asked
-  // for this workflow by whoever opened it (an import) wins over a saved
-  // camera.
+  // changes: a workflow's root level gets the camera the user left it at, also
+  // when the canvas opens with it after a reload; a level visited before gets
+  // its cached camera; otherwise a level with nodes is framed once they are
+  // measured, and an empty one (a new tab) opens at 100 % at the origin. A
+  // frame asked for this workflow by whoever opened it (an import) wins over a
+  // saved camera.
   const lastNavRef = useRef<{ key: string; workflowId: string | null; path: string[] } | null>(null);
   const savedViewportRef = useRef(savedViewport); savedViewportRef.current = savedViewport;
   const onLeaveWorkflowRef = useRef(onLeaveWorkflow); onLeaveWorkflowRef.current = onLeaveWorkflow;
@@ -328,7 +328,7 @@ export function useCanvasCamera({
       onLeaveWorkflowRef.current?.(last.workflowId, { x, y, scale: zoom });
     }
     if (frameRequestRef.current?.workflowId === id && frameRequestRef.current.staleNodes) return;
-    const saved = leftWorkflow && id && path.length === 0 ? savedViewportRef.current?.(id) : null;
+    const saved = (last === null || leftWorkflow) && id && path.length === 0 ? savedViewportRef.current?.(id) : null;
     const cached = last === null ? null : readCachedViewport(id, path);
     const camera: Viewport | null = saved ? { x: saved.x, y: saved.y, zoom: saved.scale } : cached;
     if (camera) {

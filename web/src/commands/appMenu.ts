@@ -103,14 +103,6 @@ export const APP_MENU: readonly AppMenuSection[] = [
   { id: 'help', titleKey: 'appMenu.help', items: HELP_MENU_IDS },
 ];
 
-/**
- * Ids the menu already lists for commands that a later part of the editor
- * registers (saving a copy, reopening a closed tab). Until then the rows are
- * skipped like any unregistered id. Whoever registers one of them removes it
- * from this list.
- */
-export const LATER_IDS: readonly string[] = ['workflow.saveCopy', 'tabs.reopenClosed'];
-
 let menuButton: HTMLElement | null = null;
 
 /** The menu button, while it is on screen, so the command that focuses the menu can reach it. */
