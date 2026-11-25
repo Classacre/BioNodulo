@@ -267,7 +267,7 @@ function InspectorParams({ meta, params, links, kept, onParam, onShowOnNode, sea
                 <button
                   type="button"
                   aria-expanded={expanded}
-                  aria-controls={listId}
+                  aria-controls={expanded ? listId : undefined}
                   disabled={searching}
                   onClick={() => setOpen(current => ({ ...current, [section]: !current[section] }))}
                 >

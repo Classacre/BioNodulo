@@ -11,9 +11,10 @@ import {
   canvasLevelAtom, inspectorTabAtom, openInspector, publishSelection, selectedNodeIdsAtom,
 } from '../features/inspector/inspectorState';
 import { rightDockAtom } from '../features/layout/dockLayout';
-import { closeRightDock, openRightDock } from '../features/layout/layoutActions';
+import { closePanel, closeRightDock, openPanel, openRightDock } from '../features/layout/layoutActions';
 import { shellLayoutAtom } from '../features/layout/shellLayout';
 import { setSetting } from '../settings/store';
+import { editorBoundsAtom } from '../state/layoutAtoms';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
@@ -157,6 +158,17 @@ describe('the inspector of several nodes', () => {
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Align' }));
     expect(screen.getByRole('menu', { name: 'Align' })).toBeInTheDocument();
   });
+
+  it('offers Delete while one of them can go, and not when every one is pinned', () => {
+    const pinned = nodes.map(node => ({ ...node, ui: { ...node.ui, pinned: true } }));
+    show(['a', 'b'], { nodes: [pinned[0], nodes[1]], edges });
+    const view = render(<InspectorPanel host={host} onClose={vi.fn()} />);
+    const toolbar = () => screen.getByRole('toolbar', { name: 'Commands for the selected nodes' });
+    expect(within(toolbar()).getByRole('button', { name: /Delete/ })).toBeEnabled();
+    show(['a', 'b'], { nodes: pinned, edges });
+    view.rerender(<InspectorPanel host={host} onClose={vi.fn()} />);
+    expect(within(toolbar()).getByRole('button', { name: /Delete/ })).toBeDisabled();
+  });
 });
 
 describe('the inspector with nothing selected', () => {
@@ -233,6 +245,37 @@ describe('opening and closing the inspector', () => {
     await nextFrame();
     expect(store.get(rightDockAtom)).toBe('ai');
     act(() => setSetting('bionodulo.inspector.openOnSelection', false));
+  });
+
+  it('with the setting on, leaves the right side alone when the panel open on the left would go out of sight', async () => {
+    const bounds = store.get(editorBoundsAtom);
+    act(() => {
+      setSetting('bionodulo.inspector.openOnSelection', true);
+      openPanel('nodes');
+    });
+    try {
+      for (const [windowWidth, opens] of [[1024, false], [1120, false], [1130, true], [1440, true]] as const) {
+        act(() => {
+          closeRightDock('inspector');
+          store.set(editorBoundsAtom, { windowWidth, width: windowWidth - 64, height: 600 });
+        });
+        show([]);
+        publishSelection(['a']);
+        await nextFrame();
+        expect(store.get(rightDockAtom), `${windowWidth} px`).toBe(opens ? 'inspector' : null);
+        expect(store.get(shellLayoutAtom).panels.find(panel => panel.id === 'nodes')?.collapsed, `${windowWidth} px`).toBe(false);
+      }
+      // F4 still opens it there, and the panel on the left waits.
+      act(() => store.set(editorBoundsAtom, { windowWidth: 1024, width: 960, height: 600 }));
+      act(() => openInspector());
+      expect(store.get(rightDockAtom)).toBe('inspector');
+    } finally {
+      act(() => {
+        closePanel('nodes');
+        store.set(editorBoundsAtom, bounds);
+        setSetting('bionodulo.inspector.openOnSelection', false);
+      });
+    }
   });
 
   it('follows the canvas selection at most once a frame', async () => {

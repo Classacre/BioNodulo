@@ -63,8 +63,11 @@ describe('the Parameters tab', () => {
     expect(keys()).toEqual(['adapter', 'min_length', 'mode', 'quality']);
     const advanced = screen.getByRole('button', { name: /Advanced/ });
     expect(advanced).toHaveAttribute('aria-expanded', 'false');
+    // A closed section has no list to point at.
+    expect(advanced).not.toHaveAttribute('aria-controls');
     fireEvent.click(advanced);
     expect(keys()).toEqual(['adapter', 'min_length', 'mode', 'quality', 'threads', 'careful_rounds']);
+    expect(document.getElementById(advanced.getAttribute('aria-controls') ?? '')).toHaveTextContent(/threads/);
     expect(getDefaultStore().get(inspectorSectionsAtom).advanced).toBe(true);
   });
 

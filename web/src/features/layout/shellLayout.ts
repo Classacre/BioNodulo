@@ -63,6 +63,8 @@ export interface ShellLayout {
    * be made beside the left side and the canvas's minimum: where resizing it stops.
    */
   inspector: { width: number; max: number } | null;
+  /** A left panel is on screen and the inspector, opened now, would put it out of sight for want of room. */
+  inspectorHidesLeft: boolean;
   /** The assistant is open but something else has the right side: mounted, hidden, taking no column. */
   assistantKept: boolean;
   /** The widest the assistant's drawer may be on the right side: what the left side leaves beside the canvas's minimum. */
@@ -85,10 +87,12 @@ function assistantRequest(width: number): DockRequest {
   return { width: Math.max(width, AI_DRAWER_MIN_WIDTH), min: AI_DRAWER_MIN_WIDTH, max: Number.POSITIVE_INFINITY };
 }
 
+const inspectorRequest = (width: number): DockRequest => ({ width, min: INSPECTOR_MIN_WIDTH, max: INSPECTOR_MAX_WIDTH });
+
 function rightDockRequest(dock: RightDock | null, aiWidth: number, inspectorWidth: number): DockRequest | null {
   if (dock === 'runs') return fixedWidth(RUNS_DOCK_WIDTH);
   if (dock === 'comments') return fixedWidth(COMMENTS_DOCK_WIDTH);
-  if (dock === 'inspector') return { width: inspectorWidth, min: INSPECTOR_MIN_WIDTH, max: INSPECTOR_MAX_WIDTH };
+  if (dock === 'inspector') return inspectorRequest(inspectorWidth);
   // The assistant has a width once its drawer is on screen; popped out to a window it takes none.
   if (dock === 'ai' && aiWidth > 0) return assistantRequest(aiWidth);
   return null;
@@ -114,12 +118,12 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
 
   const aiWidth = get(aiDrawerWidthAtom);
   const inspectorWidth = get(inspectorWidthAtom);
-  const layoutWith = (right: DockRequest | null) => dockLayout({
+  const layoutWith = (right: DockRequest | null, lastOpened = get(lastDockSideAtom)) => dockLayout({
     windowWidth: bounds.windowWidth,
     mainWidth: Math.max(0, bounds.windowWidth - RAIL_WIDTH),
     left: panelRequest(leftPanel),
     right,
-    lastOpened: get(lastDockSideAtom),
+    lastOpened,
   });
   const docks = layoutWith(panelRequest(rightPanel) ?? rightDockRequest(rightDock, aiWidth, inspectorWidth));
   // Also before its drawer is measured (it is loading, or back from its own
@@ -135,6 +139,9 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
     return { id, placement, width: side?.width ?? width(id), max: side?.max ?? width(id), collapsed: side?.collapsed ?? true };
   };
   const shown = (side: DockSide | null) => (side && !side.collapsed ? side.width : 0);
+  // Opened now, the inspector would be the side opened last.
+  const inspectorHidesLeft = Boolean(docks.left && !docks.left.collapsed
+    && layoutWith(inspectorRequest(inspectorWidth), 'right').left?.collapsed);
   const covers = docks.mode === 'overlay' && !get(focusModeAtom);
 
   return {
@@ -145,6 +152,7 @@ export const shellLayoutAtom = atom<ShellLayout>(get => {
     inspector: rightDock === 'inspector' && !rightPanel && docks.right
       ? { width: docks.right.width, max: docks.right.max }
       : null,
+    inspectorHidesLeft,
     assistantKept: rightDock !== 'ai' && get(assistantKeptAtom),
     assistantMaxWidth,
     dialogs: open.filter(isDialogPanel),

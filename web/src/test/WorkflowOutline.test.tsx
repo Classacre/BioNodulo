@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
-import WorkflowOutline, { executionOrder, outlineSections } from '../features/inspector/WorkflowOutline';
+import WorkflowOutline, { executionOrder, outlineSections, valuePreview } from '../features/inspector/WorkflowOutline';
 import { workflowParamsHashes } from '../features/runFeedback/runResults';
 import { canvasRunScopeAtom, runsAtom } from '../state/runs';
 import type { ObjectInfo, RunRecord, Workflow, WorkflowEdge, WorkflowNode } from '../types';
@@ -100,5 +100,39 @@ describe('the outline', () => {
     render(<WorkflowOutline nodes={nodes} edges={edges} objectInfo={objectInfo} onFocus={vi.fn()} frameId="qc" />);
     expect(Array.from(document.querySelectorAll<HTMLElement>('[data-node]')).map(row => row.dataset.node)).toEqual(['trim', 'check']);
     expect(screen.getByText('2 nodes · 0 groups')).toBeInTheDocument();
+  });
+
+  it('tells nodes of one title apart by a short preview of their value, and finds them by it', () => {
+    const info = {
+      ...objectInfo,
+      string_primitive: { id: 'string_primitive', display_name: 'String', category: 'utils', input_types: { required: { value: { type: 'STRING' } } } },
+      input_file: { id: 'input_file', display_name: 'Input File', category: 'io', input_types: { required: { file: { type: 'FILE' } } } },
+    } as unknown as ObjectInfo;
+    const strings: WorkflowNode[] = [
+      node('s1', { type: 'string_primitive', ui: { title: 'String' }, params: { value: 'egfp	data/egfp_u55762.fasta' } }),
+      node('s2', { type: 'string_primitive', ui: { title: 'String' }, params: { value: '{"cai":1.0,"structure":1.0,"gc":1.0,"immune":1.0}' } }),
+      node('s3', { type: 'string_primitive', ui: { title: 'String' }, params: { value: '' } }),
+      node('f1', { type: 'input_file', ui: { title: 'Input File' }, params: { file: 'data/openvaccine/RYOS_FULL.json' } }),
+      node('solo', { ui: { title: 'Report' }, params: { value: 'unseen' } }),
+    ];
+    render(<WorkflowOutline nodes={strings} edges={[]} objectInfo={info} onFocus={vi.fn()} />);
+    const aside = (id: string) => document.querySelector(`[data-node="${id}"] .inspector-outline-kind`)?.textContent ?? null;
+    expect(aside('s1')).toBe('egfp data/egfp_u55762.fasta');
+    expect(aside('s2')).toBe('{"cai":1.0,"structure":1.0,…');
+    // Nothing stored: nothing to show.
+    expect(aside('s3')).toBeNull();
+    // A title no other row has keeps its kind: none beside a title that is the kind, the kind beside another.
+    expect(aside('f1')).toBeNull();
+    expect(aside('solo')).toBe('Step');
+    expect(screen.getByRole('button', { name: 'String egfp data/egfp_u55762.fasta (Not run yet)' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter the nodes' }), { target: { value: 'egfp' } });
+    expect(Array.from(document.querySelectorAll<HTMLElement>('[data-node]')).map(row => row.dataset.node)).toEqual(['s1']);
+  });
+
+  it('shows a path by its file name', () => {
+    const info = { input_file: { id: 'input_file', display_name: 'Input File', category: 'io', input_types: { required: { file: { type: 'FILE' } } } } } as unknown as ObjectInfo;
+    expect(valuePreview(node('f', { type: 'input_file', params: { file: 'data/openvaccine/RYOS_FULL.json' } }), info)).toBe('RYOS_FULL.json');
+    expect(valuePreview(node('w', { type: 'input_file', params: { file: 'C:\\reads\\a.fq' } }), info)).toBe('a.fq');
+    expect(valuePreview(node('n', { type: 'step', params: { count: 13 } }), info)).toBe('13');
   });
 });

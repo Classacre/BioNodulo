@@ -120,6 +120,28 @@ describe('the Run tab', () => {
     await waitFor(() => expect(screen.getByText('Node failed: boom')).toBeInTheDocument());
   });
 
+  it('keeps the answer of the engine only for a run that had ended, and asks again for one that was going', async () => {
+    // The node is done, the run is not: its log may still grow.
+    runWith({ node_id: 'align', status: 'completed' }, undefined, 'running');
+    apiMocks.apiGet.mockResolvedValue({ finished_at: null, logs: [
+      { node_id: 'align', level: 'info', message: 'early line', timestamp: '2026-11-24T10:00:01Z' },
+    ] });
+    const going = render(<InspectorRun nodeId="align" localEngine />);
+    await waitFor(() => expect(screen.getByText('early line')).toBeInTheDocument());
+    going.unmount();
+
+    runWith({ node_id: 'align', status: 'completed' });
+    apiMocks.apiGet.mockResolvedValue({ finished_at: '2026-11-24T10:00:09Z', logs: [
+      { node_id: 'align', level: 'info', message: 'last line', timestamp: '2026-11-24T10:00:08Z' },
+    ] });
+    const ended = render(<InspectorRun nodeId="align" localEngine />);
+    await waitFor(() => expect(screen.getByText('last line')).toBeInTheDocument());
+    ended.unmount();
+    render(<InspectorRun nodeId="align" localEngine />);
+    expect(screen.getByText('last line')).toBeInTheDocument();
+    expect(apiMocks.apiGet).toHaveBeenCalledTimes(2);
+  });
+
   it('does not ask a hosted editor, which has no engine of its own', () => {
     runWith({ node_id: 'align', status: 'completed' });
     render(<InspectorRun nodeId="align" localEngine={false} />);

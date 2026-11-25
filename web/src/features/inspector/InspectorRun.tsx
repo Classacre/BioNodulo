@@ -58,7 +58,8 @@ export function RunStatus({ nodeId }: { nodeId: string }) {
 }
 
 // Lines read from the engine, by run and node, for this page's lifetime: a
-// finished run's log does not change.
+// finished run's log does not change. An answer for a run that was still
+// going is shown but not kept, as more lines may come.
 const fetchedLines = new Map<string, LogEntry[]>();
 
 function useEngineLines(runId: string, nodeId: string, wanted: boolean): LogEntry[] | null {
@@ -73,7 +74,7 @@ function useEngineLines(runId: string, nodeId: string, wanted: boolean): LogEntr
     }
     let live = true;
     const query = `node_id=${encodeURIComponent(nodeId)}&tail=${RUN_TAB_LINES}`;
-    apiGet<{ logs?: Array<Record<string, unknown>> }>(`/api/runs/${encodeURIComponent(runId)}/logs?${query}`)
+    apiGet<{ logs?: Array<Record<string, unknown>>; finished_at?: string | null }>(`/api/runs/${encodeURIComponent(runId)}/logs?${query}`)
       .then(data => {
         const read = (Array.isArray(data?.logs) ? data.logs : []).map((line): LogEntry => ({
           run_id: runId,
@@ -82,7 +83,7 @@ function useEngineLines(runId: string, nodeId: string, wanted: boolean): LogEntr
           message: String(line.message ?? ''),
           timestamp: String(line.timestamp ?? ''),
         }));
-        fetchedLines.set(key, read);
+        if (data?.finished_at) fetchedLines.set(key, read);
         if (live) setLines(read);
       })
       .catch(() => { if (live) setLines([]); });

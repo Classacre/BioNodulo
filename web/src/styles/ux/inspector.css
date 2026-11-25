@@ -498,4 +498,6 @@
 .inspector-outline-row:hover { background: var(--surface-2); }
 .inspector-outline-title { min-width: 0; overflow-wrap: anywhere; }
 .inspector-outline-kind { max-width: 10em; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A value that tells rows of one title apart: as it is stored, a little wider than a kind. */
+.inspector-outline-kind.is-value { max-width: 14em; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10.5px; }
 .inspector-selection .inspector-outline-row { grid-template-columns: minmax(0, 1fr); }

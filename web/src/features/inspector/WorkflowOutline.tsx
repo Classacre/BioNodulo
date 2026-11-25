@@ -1,10 +1,11 @@
 // The workflow as a table of contents, which the inspector shows with
 // nothing selected (and, for one frame selected, the nodes in that frame):
 // the nodes in the order they run, under the frame they belong to, each with
-// the state of its last run and its title. Notes, reroute dots and frames do
-// not run, so they are not rows (and not counted, as in the status pill). A
-// filter narrows the list; a press on a row selects that node and brings it
-// into view.
+// the state of its last run and its title. Nodes of one title ("String"
+// fifteen times) are told apart by a short preview of their value. Notes,
+// reroute dots and frames do not run, so they are not rows (and not counted,
+// as in the status pill). A filter narrows the list; a press on a row selects
+// that node and brings it into view.
 import { memo, useMemo, useState, type Ref } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -54,6 +55,42 @@ function listed(node: WorkflowNode): boolean {
 
 export function nodeTitle(node: WorkflowNode, objectInfo: ObjectInfo): string {
   return node.ui?.title || objectInfo[node.type]?.display_name || node.node_info?.display_name || node.type;
+}
+
+/** How long a value preview may be before it is cut. */
+const PREVIEW_CHARS = 28;
+/** A text that is one path ("data/egfp.fasta", "C:\reads\a.fq"): shown by its last part. */
+const PATH = /^\S*[\\/]\S+$/;
+
+/**
+ * The first value the node holds, short: a parameter in the catalogue's
+ * order (required ones first) with a text, number or yes/no stored; a path
+ * is shown by its file name. Empty when the node holds none.
+ */
+export function valuePreview(node: WorkflowNode, objectInfo: ObjectInfo): string {
+  const params = node.params ?? {};
+  const meta = objectInfo[node.type] ?? node.node_info;
+  const specs = { ...meta?.input_types?.required, ...meta?.input_types?.optional };
+  for (const key of new Set([...Object.keys(specs), ...Object.keys(params)])) {
+    const value = params[key];
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue;
+    let text = String(value).replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const type = specs[key]?.type;
+    if (type === 'FILE' || type === 'DIRECTORY' || PATH.test(text)) text = text.split(/[\\/]/).filter(Boolean).pop() ?? text;
+    return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS - 1)}…` : text;
+  }
+  return '';
+}
+
+/** The titles that more than one of `nodes` has. */
+function sharedTitles(nodes: readonly WorkflowNode[], objectInfo: ObjectInfo): Set<string> {
+  const seen = new Map<string, number>();
+  for (const node of nodes) {
+    const title = nodeTitle(node, objectInfo);
+    seen.set(title, (seen.get(title) ?? 0) + 1);
+  }
+  return new Set([...seen].filter(([, count]) => count > 1).map(([title]) => title));
 }
 
 export interface OutlineSection {
@@ -109,26 +146,35 @@ export function outlineSections(nodes: readonly WorkflowNode[], edges: readonly 
   return [...sections.values()];
 }
 
-/** A node of the outline: the state of its last run as a dot, its title and what it is. */
-function OutlineRow({ node, objectInfo, onFocus }: { node: WorkflowNode; objectInfo: ObjectInfo; onFocus(nodeId: string): void }) {
+/**
+ * A node of the outline: the state of its last run as a dot, its title and
+ * what it is, or, for a title other rows share, a preview of its value.
+ */
+function OutlineRow({ node, objectInfo, onFocus, preview }: {
+  node: WorkflowNode;
+  objectInfo: ObjectInfo;
+  onFocus(nodeId: string): void;
+  preview: string;
+}) {
   const { t } = useTranslation();
   const result = useAtomValue(nodeResultAtomFamily(node.id));
   const state = result ? (result.stopping ? 'stopping' : result.status) : null;
   const stateLabel = state ? runNodeStateLabel(t, state) : t('inspector.outline.notRun');
   const title = nodeTitle(node, objectInfo);
   const kind = objectInfo[node.type]?.display_name ?? node.node_info?.display_name;
+  const aside = preview || (kind && kind !== title ? kind : '');
   return (
     <li>
       <button
         type="button"
         className="inspector-outline-row"
         data-node={node.id}
-        aria-label={t('inspector.outline.row', { title, state: stateLabel })}
+        aria-label={t('inspector.outline.row', { title: preview ? `${title} ${preview}` : title, state: stateLabel })}
         onClick={() => onFocus(node.id)}
       >
         <span className={`inspector-status-dot is-${state ?? 'none'}`} title={stateLabel} aria-hidden="true" />
         <span className="inspector-outline-title">{title}</span>
-        {kind && kind !== title && <span className="inspector-outline-kind" title={kind}>{kind}</span>}
+        {aside && <span className={preview ? 'inspector-outline-kind is-value' : 'inspector-outline-kind'} title={aside}>{aside}</span>}
       </button>
     </li>
   );
@@ -149,13 +195,22 @@ function WorkflowOutline({ nodes, edges, objectInfo, onFocus, frameId, filterRef
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const sections = useMemo(() => outlineSections(nodes, edges, frameId), [nodes, edges, frameId]);
+  const previews = useMemo(() => {
+    const listedNodes = sections.flatMap(section => section.nodes);
+    const shared = sharedTitles(listedNodes, objectInfo);
+    return new Map(listedNodes
+      .filter(node => shared.has(nodeTitle(node, objectInfo)))
+      .map(node => [node.id, valuePreview(node, objectInfo)]));
+  }, [sections, objectInfo]);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (text: string) => words.every(word => text.toLowerCase().includes(word));
   // A frame whose title matches keeps all its nodes.
   const shown = words.length === 0 ? sections : sections
     .map(section => (matches(section.heading) ? section : {
       ...section,
-      nodes: section.nodes.filter(node => matches(`${nodeTitle(node, objectInfo)} ${objectInfo[node.type]?.display_name ?? ''} ${node.type}`)),
+      nodes: section.nodes.filter(node => matches(
+        `${nodeTitle(node, objectInfo)} ${previews.get(node.id) ?? ''} ${objectInfo[node.type]?.display_name ?? ''} ${node.type}`,
+      )),
     }))
     .filter(section => section.nodes.length > 0 || (section.frame !== null && matches(section.heading)));
   const nodeCount = sections.reduce((sum, section) => sum + section.nodes.length, 0);
@@ -224,7 +279,9 @@ function WorkflowOutline({ nodes, edges, objectInfo, onFocus, frameId, filterRef
             )}
             {section.nodes.length > 0 && (
               <ol className="inspector-outline-list">
-                {section.nodes.map(node => <OutlineRow key={node.id} node={node} objectInfo={objectInfo} onFocus={onFocus} />)}
+                {section.nodes.map(node => (
+                  <OutlineRow key={node.id} node={node} objectInfo={objectInfo} onFocus={onFocus} preview={previews.get(node.id) ?? ''} />
+                ))}
               </ol>
             )}
           </section>
