@@ -81,11 +81,11 @@ const FIELD_BODY_PAD = 8;
 const FIELD_GUTTER = 14;
 
 /**
- * The width a node of `meta` is added at: wide enough for each port row to
- * show its input and output label whole, and for the label column to show the
- * label of every field the node shows; never under NODE_WIDTH, never over
- * NODE_MAX_AUTO_WIDTH, rounded up to 10 px. `measure` gives a text's width in
- * the node's font.
+ * The width a node of `meta` is added at: wide enough for the two port
+ * columns (every row shares them) to show their longest labels whole side by
+ * side, and for the label column to show the label of every field the node
+ * shows; never under NODE_WIDTH, never over NODE_MAX_AUTO_WIDTH, rounded up to
+ * 10 px. `measure` gives a text's width in the node's font.
  */
 export function contentNodeWidth(
   meta: NodeMetadata,
@@ -98,11 +98,8 @@ export function contentNodeWidth(
     .filter(([key, spec]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec))
     .map(([key, spec]) => measure(paramLabel(key, spec)) + PORT_PADDING);
   const outputs = resolveNodeOutputs(meta, params).map(output => measure(paramLabel(output.name)) + PORT_PADDING);
-  let need = NODE_WIDTH;
-  for (let row = 0; row < Math.max(inputs.length, outputs.length); row += 1) {
-    const both = inputs[row] !== undefined && outputs[row] !== undefined;
-    need = Math.max(need, (inputs[row] ?? 0) + (outputs[row] ?? 0) + (both ? COLUMN_GAP : 0) + NODE_BORDER);
-  }
+  const both = inputs.length > 0 && outputs.length > 0;
+  let need = Math.max(NODE_WIDTH, Math.max(0, ...inputs) + Math.max(0, ...outputs) + (both ? COLUMN_GAP : 0) + NODE_BORDER);
   for (const { key, spec } of partitionParams(meta, params, [], density).shown) {
     if (labelOnOwnRow(key, spec)) continue;
     need = Math.max(need, 2 * (measure(paramLabel(key, spec)) + FIELD_GUTTER) + FIELD_BODY_PAD + NODE_BORDER);

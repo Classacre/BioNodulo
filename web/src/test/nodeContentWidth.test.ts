@@ -18,15 +18,15 @@ describe('the width a node is added at', () => {
     expect(contentNodeWidth(catalogue.debug, {}, measure)).toBe(NODE_WIDTH);
   });
 
-  it('widens a node until each port row shows its input and output label whole', () => {
+  it('widens a node until its two port columns show their longest labels whole side by side', () => {
     const meta = catalogue.adapter_removal;
     const width = contentNodeWidth(meta, {}, measure);
     expect(width).toBeGreaterThan(NODE_WIDTH);
     expect(width).toBeLessThanOrEqual(NODE_MAX_AUTO_WIDTH);
     expect(width % 10).toBe(0);
-    // "Reads collection" beside "Output forward truncated": both labels, each column's 22 px and the gap between them.
+    // The longest input and the longest output label, each column's 22 px, the gap between them and the border.
     const labels = (text: string) => measure(text) + 22;
-    expect(width).toBeGreaterThanOrEqual(labels('Reads collection') + labels('Output forward truncated') + 8 + 2);
+    expect(width).toBeGreaterThanOrEqual(labels('Reads collection') + labels('Output interleaved truncated') + 8 + 2);
   });
 
   it('widens a node until the label column shows the labels of the fields it shows, and never past its limit', () => {
