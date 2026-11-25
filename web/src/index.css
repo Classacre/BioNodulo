@@ -15,6 +15,10 @@
   --accent: #0d9488;
   --accent-light: #ccfbf1;
   --accent-dark: #0f766e;
+  /* Text and icons on an accent fill, and that fill under the pointer: the
+     palette sets both (palettes.ts) so the text keeps 4.5:1. */
+  --accent-contrast: #020617;
+  --accent-hover: color-mix(in srgb, #0d9488 88%, white);
   --danger: #dc2626;
   --warning: #f59e0b;
   --success: #16a34a;
@@ -22,6 +26,7 @@
   --shadow: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04);
   --shadow-lg: 0 10px 25px rgba(0,0,0,0.1), 0 4px 10px rgba(0,0,0,0.05);
   --minimap-bg: rgba(255,255,255,0.9);
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   /* Stacking order of the surfaces that float over the editor. Dialogs ladder
      up from --z-modal, one step per dialog opened above another. Menus and
      tooltips sit above every dialog: one is always opened from the surface
@@ -45,6 +50,7 @@
   --accent: #2dd4bf;
   --accent-light: #134e4a;
   --accent-dark: #5eead4;
+  --accent-hover: color-mix(in srgb, #2dd4bf 88%, white);
   --minimap-bg: rgba(30,41,59,0.9);
 }
 
@@ -221,7 +227,7 @@ body {
   border-radius: 999px;
   border: 1px solid var(--accent-dark, #0f766e);
   background: var(--accent, #2dd4bf);
-  color: var(--bg, #0b0f14);
+  color: var(--accent-contrast);
   font: inherit;
   font-size: 10px;
   font-weight: 700;
@@ -347,7 +353,7 @@ body {
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--muted);
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   font-size: 10px;
   line-height: 1.45;
   white-space: pre-wrap;
@@ -2160,10 +2166,9 @@ kbd {
   font-size: 11px;
   border-bottom: 1px solid var(--border);
 }
-.env-message.ok { background: #dcfce7; color: #15803d; }
-.env-message.err { background: #fee2e2; color: #b91c1c; }
-.dark .env-message.ok { background: #14532d; color: #86efac; }
-.dark .env-message.err { background: #450a0a; color: #fca5a5; }
+/* The status colour mixed with the text colour reads at 4.5:1 on its soft tint. */
+.env-message.ok { background: var(--success-soft); color: color-mix(in srgb, var(--success) 70%, var(--text)); }
+.env-message.err { background: var(--danger-soft); color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
 .env-item {
   display: flex;
   align-items: center;
@@ -4170,7 +4175,7 @@ button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 .bio-node-preview-img {
   width: 100%;
@@ -4189,7 +4194,7 @@ button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent)
 .bio-node-preview-table {
   border-collapse: collapse;
   font-size: 9px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   color: var(--text);
   width: 100%;
 }
@@ -4208,7 +4213,7 @@ button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent)
   font-size: 9px;
   color: var(--muted);
   padding: 2px 4px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 .bio-node-preview-chip {
   align-self: flex-start;

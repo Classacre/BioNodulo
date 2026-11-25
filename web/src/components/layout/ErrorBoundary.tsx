@@ -54,7 +54,7 @@ const messageStyle: CSSProperties = {
   overflow: 'auto',
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
-  fontFamily: 'var(--mono, ui-monospace, monospace)',
+  fontFamily: 'var(--font-mono)',
   fontSize: 12,
   color: 'var(--danger)',
 };

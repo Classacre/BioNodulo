@@ -42,11 +42,11 @@ override any derived token explicitly when a theme needs tighter control.
 | `--accent` | Primary brand/action color | Core palette anchor |
 | `--accent-light` | Light accent tint | Core palette anchor or mixed from `--accent` |
 | `--accent-dark` | Dark accent shade | Core palette anchor or mixed from `--accent` |
-| `--accent-hover` | Hover color for accent actions | Mixed from `--accent` |
+| `--accent-hover` | Hover color for accent actions | Mixed from `--accent`, away from `--accent-contrast` so the text stays readable |
 | `--accent-active` | Pressed/active color for accent actions | Mixed from `--accent` |
 | `--accent-soft` | Soft accent background | Alpha blend from `--accent` |
 | `--accent-soft-2` | Very soft accent background | Lighter alpha blend from `--accent` |
-| `--accent-contrast` | Text/icon color on accent backgrounds | Defaults to white |
+| `--accent-contrast` | Text/icon color on accent backgrounds | White or near-black, whichever has the higher contrast on `--accent` |
 | `--danger` | Destructive action and error color | Core status anchor |
 | `--warning` | Cautionary status color | Core status anchor |
 | `--success` | Success/ready status color | Core status anchor |

@@ -50,8 +50,8 @@ export function DoiUploadOverlay({
           margin: 16,
           padding: 28,
           borderRadius: 12,
-          background: 'var(--panel, #fff)',
-          color: 'var(--fg, #0f172a)',
+          background: 'var(--surface)',
+          color: 'var(--text)',
           boxShadow: '0 20px 60px rgba(0,0,0,0.35)',
           textAlign: 'center',
         }}
@@ -73,9 +73,9 @@ export function DoiUploadOverlay({
             width: '100%',
             padding: '28px 16px',
             borderRadius: 10,
-            border: `2px dashed ${dragOver ? 'var(--primary, #6366f1)' : 'var(--border, #cbd5e1)'}`,
-            background: dragOver ? 'var(--primary-soft, rgba(99,102,241,0.08))' : 'transparent',
-            color: 'var(--fg, #0f172a)',
+            border: `2px dashed ${dragOver ? 'var(--accent)' : 'var(--border)'}`,
+            background: dragOver ? 'var(--accent-soft)' : 'transparent',
+            color: 'var(--text)',
             fontSize: 14,
             cursor: 'pointer',
           }}

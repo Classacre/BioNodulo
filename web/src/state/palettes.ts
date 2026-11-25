@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next';
+import { textColorOn } from '../utils/typeColors';
 
 export type PaletteMode = 'light' | 'dark';
 
@@ -445,6 +446,8 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     `color-mix(in srgb, ${c} ${100 - pct}%, ${with_})`;
   const alpha = (c: string, a: number) =>
     `color-mix(in srgb, ${c} ${Math.round(a * 100)}%, transparent)`;
+  // White or near-black, whichever reads better on the accent fill.
+  const accentText = textColorOn(accent);
 
   const out: Record<PaletteToken, string> = {
     canvas,
@@ -469,11 +472,13 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     accent,
     'accent-light': base['accent-light'] ?? mix(accent, 60, 'white'),
     'accent-dark': base['accent-dark'] ?? mix(accent, 25, 'black'),
-    'accent-hover': base['accent-hover'] ?? mix(accent, 12, isDark ? 'white' : 'black'),
+    // Under the pointer an accent fill moves away from its text colour, so the
+    // text stays as readable as on the plain fill.
+    'accent-hover': base['accent-hover'] ?? mix(accent, 12, accentText === '#ffffff' ? 'black' : 'white'),
     'accent-active': base['accent-active'] ?? mix(accent, 24, 'black'),
     'accent-soft': base['accent-soft'] ?? alpha(accent, 0.16),
     'accent-soft-2': base['accent-soft-2'] ?? alpha(accent, 0.08),
-    'accent-contrast': base['accent-contrast'] ?? '#ffffff',
+    'accent-contrast': base['accent-contrast'] ?? accentText,
     danger,
     warning,
     success,
