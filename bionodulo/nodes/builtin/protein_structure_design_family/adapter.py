@@ -38,6 +38,10 @@ class PythonScriptNode(CommandNode):
 
     REQUIRED_EXECUTABLES = ["python"]
     SHELL = False
+    # Python puts the folder of the script it starts first on the module path,
+    # and that is the step folder, where another step can leave a module;
+    # PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+    ENV_VARS = {"PYTHONSAFEPATH": "1"}
     RUN_IN_NODE_OUTPUT_DIR = True
     CONDA_PACKAGE_CONSTRAINTS: ClassVar[Mapping[str, str]] = {}
     REQUIRED_PATH_INPUTS: ClassVar[tuple[str, ...]] = ()

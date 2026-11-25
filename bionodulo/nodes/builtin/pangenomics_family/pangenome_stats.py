@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.scripts import script_path
+
 from .common import _non_negative_int, _path_value
 from .evidence import PangenomicsCommandContract
 
@@ -115,8 +117,8 @@ class PangenomeStatsNode(PangenomicsCommandContract):
             str(rarefaction),
             "&&",
             "python",
-            "-m",
-            "bionodulo.nodes.scripts.pangenome_stats_summary",
+            # By its path: "python -m" would look for the module in the working folder first.
+            str(script_path("pangenome_stats_summary.py")),
             "--input",
             str(rarefaction),
             "--output",

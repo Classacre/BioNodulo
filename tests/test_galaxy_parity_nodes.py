@@ -94,7 +94,7 @@ def test_anndata_export_renders_generated_script_command_outputs_and_validation(
         "adata = ad.read_h5ad('single cell matrix.h5ad', backed='r')\n"
         "adata.write_csvs('.', sep=\"\\t\", skip_data=False)\n"
         "PY\n"
-        "cd /work/anndata_export && python anndata_export.py"
+        "cd /work/anndata_export && PYTHONSAFEPATH=1 python anndata_export.py"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "anndata_export" / "X.csv",
@@ -158,7 +158,7 @@ def test_anndata_import_renders_tabular_csv_command_outputs_and_validation(tmp_p
         "adata.write('anndata.h5ad', compression='gzip')\n"
         "print(adata)\n"
         "PY\n"
-        "python anndata_import.py"
+        "PYTHONSAFEPATH=1 python anndata_import.py"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "anndata_import" / "anndata.h5ad"]
 
@@ -193,7 +193,7 @@ def test_anndata_import_renders_mtx_legacy_10x_and_umi_tools_commands() -> None:
         "adata.write('anndata.h5ad', compression='gzip')\n"
         "print(adata)\n"
         "PY\n"
-        "python anndata_import.py"
+        "PYTHONSAFEPATH=1 python anndata_import.py"
     )
     assert node_class.render_command(
         {
@@ -209,7 +209,7 @@ def test_anndata_import_renders_mtx_legacy_10x_and_umi_tools_commands() -> None:
         "adata.write('anndata.h5ad', compression='gzip')\n"
         "print(adata)\n"
         "PY\n"
-        "python anndata_import.py"
+        "PYTHONSAFEPATH=1 python anndata_import.py"
     )
 
     assert node_class.VALIDATE_INPUTS({"adata_format": "mtx"}) == "matrix is required when adata_format is mtx"
@@ -249,7 +249,7 @@ def test_anndata_import_renders_custom_annotated_matrix_command_and_validates() 
         "adata.write('anndata.h5ad', compression='gzip')\n"
         "print(adata)\n"
         "PY\n"
-        "python anndata_import.py"
+        "PYTHONSAFEPATH=1 python anndata_import.py"
     )
 
     assert node_class.VALIDATE_INPUTS({"adata_format": "custom", "mtx": "counts.mtx", "obs": "cells.tsv"}) == (
@@ -308,7 +308,7 @@ def test_celltypist_renders_cached_model_png_dotplot_command_and_outputs(tmp_pat
         }
     )
     assert command == (
-        "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist.py <<'PY'\n"
+        "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist_annotate.py <<'PY'\n"
         "import scanpy as sc\n"
         "import celltypist\n"
         "from celltypist import models\n"
@@ -326,7 +326,7 @@ def test_celltypist_renders_cached_model_png_dotplot_command_and_outputs(tmp_pat
         "celltypist.dotplot(predictions, use_as_reference='cell_type', use_as_prediction='majority_voting', "
         "save='.png', show=None)\n"
         "PY\n"
-        "python celltypist.py"
+        "PYTHONSAFEPATH=1 python celltypist_annotate.py"
     )
     assert node_class.PLAN_OUTPUTS({"dotplot_generate": "yes", "dotplot_prediction": "majority_voting"}, tmp_path) == [
         tmp_path / "celltypist" / "anndata.h5ad",
@@ -349,7 +349,7 @@ def test_celltypist_renders_history_model_without_dotplot_command(tmp_path: Path
             "output": "/work/celltypist",
         }
     ) == (
-        "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist.py <<'PY'\n"
+        "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist_annotate.py <<'PY'\n"
         "import scanpy as sc\n"
         "import celltypist\n"
         "from celltypist import models\n"
@@ -363,7 +363,7 @@ def test_celltypist_renders_history_model_without_dotplot_command(tmp_path: Path
         "adata = predictions.to_adata()\n"
         "adata.write_h5ad('/work/celltypist/anndata.h5ad', compression='gzip')\n"
         "PY\n"
-        "python celltypist.py"
+        "PYTHONSAFEPATH=1 python celltypist_annotate.py"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "celltypist" / "anndata.h5ad"]
 
@@ -393,7 +393,7 @@ def test_celltypist_renders_training_model_pdf_dotplot_command_and_validates(tmp
             "output": "/work/celltypist",
         }
     ) == (
-        "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist.py <<'PY'\n"
+        "mkdir -p /work/celltypist && cd /work/celltypist && cat > celltypist_annotate.py <<'PY'\n"
         "import scanpy as sc\n"
         "import celltypist\n"
         "from celltypist import models\n"
@@ -416,7 +416,7 @@ def test_celltypist_renders_training_model_pdf_dotplot_command_and_validates(tmp
         "celltypist.dotplot(predictions, use_as_reference='cell_type', use_as_prediction='predicted_labels', "
         "save='.pdf', show=None)\n"
         "PY\n"
-        "python celltypist.py"
+        "PYTHONSAFEPATH=1 python celltypist_annotate.py"
     )
     assert node_class.PLAN_OUTPUTS(
         {"dotplot_generate": "yes", "dotplot_prediction": "predicted_labels", "dotplot_format": "pdf"},
@@ -817,7 +817,7 @@ def test_anndata_inspect_renders_general_and_chunk_commands_outputs_and_validati
         "with open('/work/anndata_inspect/general.txt', 'w', encoding='utf-8') as f:\n"
         "    print(adata, file=f)\n"
         "PY\n"
-        "python anndata_inspect.py"
+        "PYTHONSAFEPATH=1 python anndata_inspect.py"
     )
     assert node_class.PLAN_OUTPUTS({"info": "general"}, tmp_path) == [
         tmp_path / "anndata_inspect" / "general.txt",
@@ -841,7 +841,7 @@ def test_anndata_inspect_renders_general_and_chunk_commands_outputs_and_validati
         "X = adata.chunk_X(select=[3, 5, 8])\n"
         "pd.DataFrame(X).to_csv('/work/anndata_inspect/chunk_X.tsv', sep='\\t')\n"
         "PY\n"
-        "python anndata_inspect.py"
+        "PYTHONSAFEPATH=1 python anndata_inspect.py"
     )
     assert node_class.PLAN_OUTPUTS({"info": "chunk_X"}, tmp_path) == [
         tmp_path / "anndata_inspect" / "chunk_X.tsv",
@@ -882,7 +882,7 @@ def test_anndata_inspect_renders_uns_obsm_and_varm_commands_and_outputs(tmp_path
         "pd.DataFrame(adata.uns['rank_genes_groups']['pvals_adj']).to_csv('/work/anndata_inspect/uns_rank_genes_groups_pvals_adj.tsv', sep='\\t', index=False)\n"
         "pd.DataFrame(adata.uns['rank_genes_groups']['scores']).to_csv('/work/anndata_inspect/uns_rank_genes_groups_scores.tsv', sep='\\t', index=False)\n"
         "PY\n"
-        "python anndata_inspect.py"
+        "PYTHONSAFEPATH=1 python anndata_inspect.py"
     )
     assert node_class.PLAN_OUTPUTS({"info": "uns", "uns_info": "rank_genes_groups"}, tmp_path) == [
         tmp_path / "anndata_inspect" / "uns_rank_genes_groups_names.tsv",
@@ -914,7 +914,7 @@ def test_anndata_inspect_renders_uns_obsm_and_varm_commands_and_outputs(tmp_path
         "    if key.startswith('X_draw_graph'):\n"
         "        pd.DataFrame(adata.obsm[key]).to_csv(f'/work/anndata_inspect/obsm_X_draw_graph/{key}.tsv', sep='\\t', index=False)\n"
         "PY\n"
-        "python anndata_inspect.py"
+        "PYTHONSAFEPATH=1 python anndata_inspect.py"
     )
     assert node_class.PLAN_OUTPUTS({"info": "obsm", "obsm_info": "X_draw_graph"}, tmp_path) == [
         tmp_path / "anndata_inspect" / "obsm_X_draw_graph",
@@ -982,7 +982,7 @@ def test_anndata_manipulate_renders_concatenate_and_annotation_commands_outputs_
     node_class = _node_class("anndata_manipulate")
     command = (
         "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && "
-        "python anndata_manipulate.py anndata_manipulate.json"
+        "PYTHONSAFEPATH=1 python anndata_manipulate.py anndata_manipulate.json"
     )
     header = (
         "import json\n"
@@ -1302,7 +1302,7 @@ def test_modify_loom_renders_import_commands_outputs_and_validation(tmp_path: Pa
         "adata = ad.read_h5ad('krumsiek11.h5ad')\n"
         "adata.write_loom('converted.loom')\n"
         "PY\n"
-        "python modify_loom_import.py"
+        "PYTHONSAFEPATH=1 python modify_loom_import.py"
     )
 
     assert node_class.render_command(
@@ -10269,6 +10269,7 @@ def test_amrfinderplus_renders_combined_mode_with_mutation_and_version_columns(t
         "--output",
         "/work/amrfinderplus/amrfinderplus_report.tsv",
         "&&",
+        "PYTHONSAFEPATH=1",
         "python",
         "-c",
         (
@@ -15886,8 +15887,8 @@ def test_amas_summary_renders_checked_multi_alignment_command_and_outputs(tmp_pa
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'alignments/gene one.fas' gene2.nex --format nexus) && "
         "mkdir -p amas_inputs && "
-        "ln -sf 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
-        "ln -sf gene2.nex amas_inputs/gene2.nex && "
+        "ln -sfn 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
+        "ln -sfn gene2.nex amas_inputs/gene2.nex && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS summary --by-taxon --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_summary/taxon_summaries && "
@@ -15929,7 +15930,7 @@ def test_amas_summary_renders_minimal_command_and_summary_output(
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "gene1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
-        "ln -sf gene1.fasta amas_inputs/gene1.fasta && "
+        "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS summary --in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}"'
     )
@@ -15967,8 +15968,8 @@ def test_amas_concat_renders_partitioned_concat_command_and_outputs(tmp_path: Pa
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'gene A.fasta' geneB.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
-        "ln -sf 'gene A.fasta' amas_inputs/gene_A.fasta && "
-        "ln -sf geneB.fasta amas_inputs/geneB.fasta && "
+        "ln -sfn 'gene A.fasta' amas_inputs/gene_A.fasta && "
+        "ln -sfn geneB.fasta amas_inputs/geneB.fasta && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS concat --concat-part partitions.txt --concat-out concatenated.out "
         "--part-format nexus --out-format phylip --in-files amas_inputs/gene_A.fasta amas_inputs/geneB.fasta "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align'
@@ -16018,7 +16019,7 @@ def test_amas_split_renders_checked_split_command_and_directory_output(tmp_path:
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'concat result.phy' --format phylip) && "
         "mkdir -p amas_inputs && "
-        "ln -sf 'concat result.phy' amas_inputs/concat_result.phy && "
+        "ln -sfn 'concat result.phy' amas_inputs/concat_result.phy && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS split --split-by partitions.txt --remove-empty "
         "--out-format fasta --in-files amas_inputs/concat_result.phy "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
@@ -16060,7 +16061,7 @@ def test_amas_split_renders_minimal_nexus_command(tmp_path: Path, monkeypatch: p
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "combined.nex --format nexus) && "
         "mkdir -p amas_inputs && "
-        "ln -sf combined.nex amas_inputs/combined.nex && "
+        "ln -sfn combined.nex amas_inputs/combined.nex && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS split --split-by parts.txt --out-format nexus-int "
         "--in-files amas_inputs/combined.nex "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
@@ -16101,8 +16102,8 @@ def test_amas_remove_renders_checked_multi_alignment_command_and_outputs(tmp_pat
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'alignments/gene one.fas' gene2.nex --format nexus) && "
         "mkdir -p amas_inputs && "
-        "ln -sf 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
-        "ln -sf gene2.nex amas_inputs/gene2.nex && "
+        "ln -sfn 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
+        "ln -sfn gene2.nex amas_inputs/gene2.nex && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS remove --taxa-to-remove OTU9 OTU10 Sample_A "
         "--out-format nexus-int --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
@@ -16144,7 +16145,7 @@ def test_amas_remove_renders_minimal_command(tmp_path: Path, monkeypatch: pytest
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "gene1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
-        "ln -sf gene1.fasta amas_inputs/gene1.fasta && "
+        "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS remove --taxa-to-remove BadTaxon --out-format fasta "
         "--in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
@@ -16186,8 +16187,8 @@ def test_amas_replicate_renders_checked_multi_alignment_command_and_outputs(tmp_
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "'alignments/locus one.fas' locus2.nex --format nexus) && "
         "mkdir -p amas_inputs && "
-        "ln -sf 'alignments/locus one.fas' amas_inputs/locus_one.fas && "
-        "ln -sf locus2.nex amas_inputs/locus2.nex && "
+        "ln -sfn 'alignments/locus one.fas' amas_inputs/locus_one.fas && "
+        "ln -sfn locus2.nex amas_inputs/locus2.nex && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS replicate --rep-aln 10 2 --out-format nexus "
         "--in-files amas_inputs/locus_one.fas amas_inputs/locus2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
@@ -16231,7 +16232,7 @@ def test_amas_replicate_renders_minimal_command(tmp_path: Path, monkeypatch: pyt
         f"IN_FORMAT=$(python {shlex.quote(str(tools / 'check_interleaved.py'))} "
         "locus1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
-        "ln -sf locus1.fasta amas_inputs/locus1.fasta && "
+        "ln -sfn locus1.fasta amas_inputs/locus1.fasta && "
         "PYTHONSAFEPATH=1 python -m amas.AMAS replicate --rep-aln 2 1 --out-format fasta "
         "--in-files amas_inputs/locus1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
@@ -28808,6 +28809,8 @@ def test_hyphy_absrel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> No
 
 
 def test_hyphy_absrel_renders_default_command_and_outputs(tmp_path: Path) -> None:
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
+
     node_class = _node_class("hyphy_absrel")
 
     assert node_class.render_command(
@@ -28818,10 +28821,11 @@ def test_hyphy_absrel_renders_default_command_and_outputs(tmp_path: Path) -> Non
             "output": "/work/hyphy_absrel",
         }
     ) == (
+        f"{HYPHY_LIBRARY} && "
         "ln -s absrel-in1.nhx input.nhx && "
         "ln -s absrel-in1.fa input.fasta && "
         "ln -s /work/hyphy_absrel/absrel_output.json input.fasta.aBSREL.json && "
-        "hyphy CPU=4 absrel --alignment ./input.fasta --tree input.nhx --code Universal "
+        'hyphy "LIBPATH=$hyphy_library/" CPU=4 absrel --alignment ./input.fasta --tree input.nhx --code Universal '
         "--branches All --output /work/hyphy_absrel/absrel_output.json --multiple-hits None "
         "--srv Yes --syn-rates 3 --blb 1.0 --kill-zero-lengths Yes > /work/hyphy_absrel/absrel_stdout.md"
     )
@@ -28833,6 +28837,8 @@ def test_hyphy_absrel_renders_default_command_and_outputs(tmp_path: Path) -> Non
 
 
 def test_hyphy_absrel_renders_custom_branch_command_without_tree_or_srv() -> None:
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
+
     node_class = _node_class("hyphy_absrel")
 
     command = node_class.render_command(
@@ -28852,9 +28858,10 @@ def test_hyphy_absrel_renders_custom_branch_command_without_tree_or_srv() -> Non
     )
 
     assert command == (
+        f"{HYPHY_LIBRARY} && "
         "ln -s 'codon alignment.nex' input.nex && "
         "ln -s /work/hyphy_absrel/absrel_output.json input.nex.aBSREL.json && "
-        "hyphy CPU=8 absrel --alignment ./input.nex --code Vertebrate-mtDNA "
+        'hyphy "LIBPATH=$hyphy_library/" CPU=8 absrel --alignment ./input.nex --code Vertebrate-mtDNA '
         "--branches 'Foreground clade' --output /work/hyphy_absrel/absrel_output.json "
         "--multiple-hits Double+Triple --blb 0.5 --kill-zero-lengths Constrain "
         "> /work/hyphy_absrel/absrel_stdout.md"
@@ -31260,17 +31267,27 @@ def test_hyphy_strike_ambigs_exposes_galaxy_aligned_inputs_outputs_and_citation(
     assert "Vertebrate-mtDNA" in info["input"]["optional"]["gencodeid"][1]["options"]
 
 
-def test_hyphy_strike_ambigs_renders_hyphy_command_and_outputs(tmp_path: Path) -> None:
-    node_class = _node_class("hyphy_strike_ambigs")
+def test_hyphy_strike_ambigs_renders_hyphy_command_and_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
 
-    assert node_class.render_command(
-        {
-            "alignment": "strike-ambigs-in1.fa",
-            "gencodeid": "Universal",
-            "output": "/work/hyphy_strike_ambigs",
-        }
-    ) == (
-        "hyphy ${HYPHY_STRIKE_AMBIGS_BF:-strike-ambigs.bf} --alignment strike-ambigs-in1.fa --code Universal "
+    node_class = _node_class("hyphy_strike_ambigs")
+    inputs = {
+        "alignment": "strike-ambigs-in1.fa",
+        "gencodeid": "Universal",
+        "output": "/work/hyphy_strike_ambigs",
+    }
+    monkeypatch.delenv("HYPHY_STRIKE_AMBIGS_BF", raising=False)
+    with pytest.raises(ValueError, match="needs the helper script strike-ambigs.bf"):
+        node_class.render_command(inputs)
+    batch_file = _galaxy_helper(tmp_path, "strike-ambigs.bf") / "strike-ambigs.bf"
+    monkeypatch.setenv("HYPHY_STRIKE_AMBIGS_BF", str(batch_file))
+
+    assert node_class.render_command(inputs) == (
+        f"{HYPHY_LIBRARY} && "
+        f'hyphy "LIBPATH=$hyphy_library/" {shlex.quote(str(batch_file))} --alignment strike-ambigs-in1.fa '
+        "--code Universal "
         "--output /work/hyphy_strike_ambigs/output.fasta > /work/hyphy_strike_ambigs/strike_ambigs_stdout.md"
     )
 
@@ -31280,18 +31297,23 @@ def test_hyphy_strike_ambigs_renders_hyphy_command_and_outputs(tmp_path: Path) -
     ]
 
 
-def test_hyphy_strike_ambigs_renders_advanced_hyphy_command() -> None:
+def test_hyphy_strike_ambigs_renders_advanced_hyphy_command(tmp_path: Path) -> None:
+    from bionodulo.nodes.builtin.hyphy_family.absrel import HYPHY_LIBRARY
+
     node_class = _node_class("hyphy_strike_ambigs")
+    batch_file = _galaxy_helper(tmp_path, "strike-ambigs.bf") / "strike-ambigs.bf"
 
     assert node_class.render_command(
         {
             "alignment": "codon alignment.fa",
             "gencodeid": "Vertebrate-mtDNA",
-            "batch_file": "/opt/hyphy/scripts/strike-ambigs.bf",
+            "batch_file": str(batch_file),
             "output": "/work/hyphy_strike_ambigs",
         }
     ) == (
-        "hyphy /opt/hyphy/scripts/strike-ambigs.bf --alignment 'codon alignment.fa' --code Vertebrate-mtDNA "
+        f"{HYPHY_LIBRARY} && "
+        f'hyphy "LIBPATH=$hyphy_library/" {shlex.quote(str(batch_file))} --alignment \'codon alignment.fa\' '
+        "--code Vertebrate-mtDNA "
         "--output /work/hyphy_strike_ambigs/output.fasta > /work/hyphy_strike_ambigs/strike_ambigs_stdout.md"
     )
 
@@ -34528,6 +34550,27 @@ def test_bellavista_prepare_exposes_galaxy_metadata_inputs_outputs_and_citation(
 
 def test_bellavista_prepare_renders_merscope_command_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("bellavista_prepare")
+    helper = _galaxy_helper(tmp_path, "bellavista.bash") / "bellavista.bash"
+    inputs = {
+        "technology": "MERSCOPE",
+        "images": ["mosaic PolyT z3.tif", "mosaic_PolyT_z4.ome.tiff"],
+        "plot_transcripts": True,
+        "transcript_filename": "detected transcripts.csv",
+        "plot_all_genes": "No",
+        "selected_genes": "Actb, Gapdh",
+        "plot_cell_seg": True,
+        "cell_segmentation": "cell boundaries.parquet",
+        "plot_nuclear_seg": False,
+        "um_to_px_transform": "micron transform.csv",
+        "z_plane": 3,
+        "transcript_point_size": 2,
+        "rotate_angle": -90,
+        "timeout": 42,
+        "script_path": "bellavista.bash",
+        "output": "/work/bellavista_prepare",
+    }
+    with pytest.raises(ValueError, match="needs the helper script bellavista.bash"):
+        node_class.render_command(inputs)
 
     assert node_class.render_command(
         {
@@ -34545,31 +34588,32 @@ def test_bellavista_prepare_renders_merscope_command_outputs_and_validates(tmp_p
             "transcript_point_size": 2,
             "rotate_angle": -90,
             "timeout": 42,
-            "script_path": "/tools/bellavista/bellavista.bash",
+            "script_path": str(helper),
             "output": "/work/bellavista_prepare",
         }
     ) == (
         "export TIME_LIMIT_SECONDS=42 && export BELLAVISTA_DIR=/work/bellavista_prepare/input/ && "
-        "mkdir -p /work/bellavista_prepare/input /work/bellavista_prepare/input/BellaVista_output && "
+        "mkdir -p /work/bellavista_prepare/input /work/bellavista_prepare/input/BellaVista_output "
+        "/work/bellavista_prepare/input/data && "
         "chmod -R 777 /work/bellavista_prepare/input/ && "
-        "cp 'detected transcripts.csv' /work/bellavista_prepare/input/detected_transcripts.csv && "
-        "cp 'mosaic PolyT z3.tif' /work/bellavista_prepare/input/mosaic_PolyT_z3.tif && "
-        "cp mosaic_PolyT_z4.ome.tiff /work/bellavista_prepare/input/mosaic_PolyT_z4.ome.tiff && "
-        "cp 'cell boundaries.parquet' /work/bellavista_prepare/input/cell_boundaries.parquet && "
-        "cp 'micron transform.csv' /work/bellavista_prepare/input/micron_to_mosaic_pixel_transform.csv && "
+        "cp 'detected transcripts.csv' /work/bellavista_prepare/input/data/transcripts.csv && "
+        "cp 'mosaic PolyT z3.tif' /work/bellavista_prepare/input/data/image_1.tif && "
+        "cp mosaic_PolyT_z4.ome.tiff /work/bellavista_prepare/input/data/image_2.ome.tiff && "
+        "cp 'cell boundaries.parquet' /work/bellavista_prepare/input/data/cell_segmentation.parquet && "
+        "cp 'micron transform.csv' /work/bellavista_prepare/input/data/micron_to_mosaic_pixel_transform.csv && "
         "printf %s '"
         '{"system":"MERSCOPE","data_folder":"./","create_bellavista_inputs":true,'
         '"visualization_parameters":{"plot_image":true,"plot_transcripts":true,"plot_cell_seg":true,'
         '"plot_nuclear_seg":false,"genes_visible_on_startup":false,"plot_allgenes":false,'
         '"selected_genes":["Actb","Gapdh"],"rotate_angle":-90,"transcript_point_size":2},'
-        '"input_files":{"images":["mosaic_PolyT_z3.tif","mosaic_PolyT_z4.ome.tiff"],'
-        '"cell_segmentation":"cell_boundaries.parquet",'
-        '"um_to_px_transform":"micron_to_mosaic_pixel_transform.csv",'
-        '"transcript_filename":"detected_transcripts.csv","z_plane":3}}'
+        '"input_files":{"images":["data/image_1.tif","data/image_2.ome.tiff"],'
+        '"cell_segmentation":"data/cell_segmentation.parquet",'
+        '"um_to_px_transform":"data/micron_to_mosaic_pixel_transform.csv",'
+        '"transcript_filename":"data/transcripts.csv","z_plane":3}}'
         "' > /work/bellavista_prepare/input/config.json && "
         "cat /work/bellavista_prepare/input/config.json && "
         "cp /work/bellavista_prepare/input/config.json /work/bellavista_prepare/input/config_orig.json && "
-        "cd /work/bellavista_prepare/input/ && bash /tools/bellavista/bellavista.bash && "
+        f"cd /work/bellavista_prepare/input/ && bash {shlex.quote(str(helper))} && "
         "cd /work/bellavista_prepare && tar -czf /work/bellavista_prepare/bellavista.tar.gz input/"
     )
     assert node_class.PLAN_OUTPUTS({"config": True}, tmp_path) == [
@@ -38193,6 +38237,8 @@ def test_ivar_complete_mask_expands_masked_primers_to_full_amplicons(tmp_path: P
 
 
 def test_ivar_removereads_renders_mask_and_remove_pipeline_and_output(tmp_path: Path) -> None:
+    from bionodulo.nodes.scripts import script_path
+
     node_class = _node_class("ivar_removereads")
     info = _registry().object_info()["ivar_removereads"]
 
@@ -38239,8 +38285,7 @@ def test_ivar_removereads_renders_mask_and_remove_pipeline_and_output(tmp_path: 
         "/work/ivar_removereads/masked_primers",
         "&&",
         "python",
-        "-m",
-        "bionodulo.nodes.scripts.ivar_complete_mask",
+        str(script_path("ivar_complete_mask.py")),
         "/work/ivar_removereads/masked_primers.txt",
         "/work/ivar_removereads/amplicon_info.tsv",
         "&&",

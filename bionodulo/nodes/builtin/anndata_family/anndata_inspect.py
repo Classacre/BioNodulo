@@ -204,7 +204,11 @@ class AnnDataInspectNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         commands = [f"mkdir -p {shlex.quote(out)}", f"cd {shlex.quote(out)}", *cls._pre_commands(inputs)]
-        commands.append(f"cat > anndata_inspect.py <<'PY'\n{cls._script_body(inputs)}\nPY\npython anndata_inspect.py")
+        # The written script lies in the step folder, which Python puts first on the
+        # module path; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+        commands.append(
+            f"cat > anndata_inspect.py <<'PY'\n{cls._script_body(inputs)}\nPY\nPYTHONSAFEPATH=1 python anndata_inspect.py"
+        )
         return " && ".join(commands)
 
     @classmethod

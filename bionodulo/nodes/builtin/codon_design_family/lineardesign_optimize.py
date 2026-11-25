@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
+import shlex
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
+
+from bionodulo.core.paths import installed_place_problem
+from bionodulo.execution.subprocess_runner import run_subprocess
+from bionodulo.nodes.command_node import NodeConfigError
 
 from .adapter import (
     DNA_ALPHABET,
@@ -28,6 +33,11 @@ DEFAULT_COMMIT = "f0126ca89a8b853088b4bccfd2cc8c378d3678be"
 BINARY_NAME = "lineardesign"
 ENV_CHECKOUT_DIR = "BIONODULO_LINEARDESIGN_DIR"
 FASTA_LINE_WIDTH = 60
+COMMIT_RE = re.compile(r"[0-9A-Fa-f]{7,40}")
+TRACKING_REFS = ("main", "HEAD")
+# Git runs only in the checkout this step has just made, with hooks switched
+# off, so that nothing another step left in a run folder decides what runs.
+GIT = ("git", "-c", f"core.hooksPath={os.devnull}")
 
 LICENSE_CONSTRAINT = (
     "LinearDesign is NOT redistributed with BioNodulo: its license permits academic and research "
@@ -171,7 +181,10 @@ class LinearDesignOptimizeNode(CodonDesignNode):
             validation = cls.validate_float(gc_target, "gc_target", minimum=0.0, maximum=1.0)
             if validation is not True:
                 return validation
-        if not str(inputs.get("commit", DEFAULT_COMMIT) or "").strip():
+        commit = str(inputs.get("commit", DEFAULT_COMMIT) or "").strip()
+        # The commit becomes an argument of git fetch, which reads a word
+        # starting with "-" as an option (--upload-pack runs a program).
+        if commit not in TRACKING_REFS and not COMMIT_RE.fullmatch(commit):
             return "Input 'commit' must be 'main' or a commit hash"
         return True
 
@@ -202,7 +215,7 @@ class LinearDesignOptimizeNode(CodonDesignNode):
             encoding="utf-8",
         )
 
-        checkout = self._resolve_checkout(node_dir, pinned_commit)
+        checkout = await self._resolve_checkout(context, node_dir, pinned_commit)
         binary = checkout / BINARY_NAME
         if not binary.is_file():
             if sys.platform != "linux":
@@ -216,19 +229,25 @@ class LinearDesignOptimizeNode(CodonDesignNode):
             )
 
         command = build_command(binary, lambda_param)
-        completed = subprocess.run(
-            command,
-            input=protein_fasta.read_text(encoding="utf-8"),
-            capture_output=True,
-            text=True,
-            cwd=str(checkout),
-            check=False,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                f"LinearDesign failed with exit code {completed.returncode}: {completed.stderr.strip()[:500]}"
+        # LinearDesign reads the protein on its standard input, which the
+        # engine's runner does not feed, so the shell redirects it.
+        shell_command = f"{shlex.join(command)} < {shlex.quote(str(protein_fasta.resolve()))}"
+        stdout_path = node_dir / "lineardesign_stdout.txt"
+        stderr_path = node_dir / "lineardesign_stderr.txt"
+        if context is not None and hasattr(context, "run_command"):
+            result = await context.run_command(
+                shell_command, cwd=checkout, stdout_path=stdout_path, stderr_path=stderr_path
             )
-        records = parse_lineardesign_stdout(completed.stdout)
+        else:
+            result = await run_subprocess(
+                shell_command, cwd=checkout, stdout_path=stdout_path, stderr_path=stderr_path
+            )
+        returncode = int(result.get("returncode", 0))
+        stdout = stdout_path.read_text(encoding="utf-8", errors="replace") if stdout_path.is_file() else ""
+        stderr = stderr_path.read_text(encoding="utf-8", errors="replace") if stderr_path.is_file() else ""
+        if returncode != 0:
+            raise RuntimeError(f"LinearDesign failed with exit code {returncode}: {stderr.strip()[:500]}")
+        records = parse_lineardesign_stdout(stdout)
 
         designed_records = [(record["id"], record["cds"]) for record in records]
         fasta_path = self.node_output_path(context, "designed_cds.fasta")
@@ -258,8 +277,8 @@ class LinearDesignOptimizeNode(CodonDesignNode):
                 }
                 for record in records
             ],
-            "raw_stdout": completed.stdout,
-            "raw_stderr": completed.stderr,
+            "raw_stdout": stdout,
+            "raw_stderr": stderr,
             "license_constraint": LICENSE_CONSTRAINT,
         }
         report_path = self.node_output_path(context, "lineardesign_report.json")
@@ -267,33 +286,49 @@ class LinearDesignOptimizeNode(CodonDesignNode):
         return (str(fasta_path), str(report_path))
 
     @staticmethod
-    def _resolve_checkout(node_dir: Path, pinned_commit: str) -> Path:
+    async def _git(context: Any, *arguments: str) -> str:
+        result = await run_subprocess(
+            [*GIT, *arguments],
+            emit=getattr(context, "emit", None),
+            node_id=getattr(context, "node_id", None),
+            cancel_event=getattr(context, "cancel_event", None),
+        )
+        return str(result.get("stdout", ""))
+
+    @classmethod
+    async def _resolve_checkout(cls, context: Any, node_dir: Path, pinned_commit: str) -> Path:
+        """The LinearDesign folder: the one the installation names, or a checkout made and checked now.
+
+        A folder under the step folder could have been put there by another
+        step, so none is reused: every run clones into a folder it has just
+        created, and a pinned commit must be what that clone holds before
+        anything in it runs.
+        """
         env_dir = os.environ.get(ENV_CHECKOUT_DIR, "").strip()
         if env_dir:
             candidate = Path(env_dir).expanduser()
-            if not candidate.is_dir():
-                raise ValueError(f"{ENV_CHECKOUT_DIR} does not point at a directory: {candidate}")
-            return candidate
-        checkout = node_dir / "lineardesign_optimize" / "LinearDesign"
-        if not checkout.is_dir():
-            checkout.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
-                ["git", "clone", "--depth", "1", REPO_URL, str(checkout)],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        if pinned_commit not in ("", "main", "HEAD"):
-            subprocess.run(
-                ["git", "-C", str(checkout), "fetch", "--depth", "1", "origin", pinned_commit],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            subprocess.run(
-                ["git", "-C", str(checkout), "checkout", "--detach", pinned_commit],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
+            problem = installed_place_problem(candidate, folder=True, output=node_dir)
+            binary = candidate / BINARY_NAME
+            if problem is None and binary.exists():
+                problem = installed_place_problem(binary, folder=False, output=node_dir)
+                problem = problem and f"{BINARY_NAME} there: {problem}"
+            if problem is not None:
+                raise NodeConfigError(
+                    f"lineardesign_optimize cannot use {env_dir!r} from the environment variable "
+                    f"{ENV_CHECKOUT_DIR} as the LinearDesign folder: {problem}. Give the absolute path "
+                    "of a LinearDesign checkout outside the BioNodulo workspace and its run folders, or "
+                    "leave the variable unset so that the step clones the pinned commit itself."
+                )
+            return candidate.resolve()
+        checkout = Path(tempfile.mkdtemp(prefix="LinearDesign-", dir=node_dir))
+        await cls._git(context, "clone", "--depth", "1", REPO_URL, str(checkout))
+        if pinned_commit not in TRACKING_REFS:
+            await cls._git(context, "-C", str(checkout), "fetch", "--depth", "1", "origin", pinned_commit)
+            await cls._git(context, "-C", str(checkout), "checkout", "--detach", pinned_commit)
+            head = (await cls._git(context, "-C", str(checkout), "rev-parse", "HEAD")).strip().lower()
+            if not head.startswith(pinned_commit.lower()):
+                raise RuntimeError(
+                    f"The LinearDesign checkout is at {head or 'no commit'}, not at the pinned commit "
+                    f"{pinned_commit}; nothing in it was run"
+                )
         return checkout

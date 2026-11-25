@@ -51,6 +51,9 @@ class NanoPlotQCNode(LongReadCommandNode):
     RETURN_NAMES = ("qc_report", "qc_stats")
     OUTPUT_FILENAMES = ("NanoPlot-report.html", "NanoStats.txt")
     REQUIRED_EXECUTABLES = ["NanoPlot"]
+    # "python -c" puts the working folder first on the module path, where another
+    # step can leave a module; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+    ENV_VARS = {"PYTHONSAFEPATH": "1"}
     # python-kaleido is pinned to 0.2.1 because nanoplotter imports
     # `kaleido.scopes.plotly`, which kaleido 1.x removed. bioconda's nanoplot
     # 1.44.1 does not declare that ceiling, so a free solver installs 1.3 and

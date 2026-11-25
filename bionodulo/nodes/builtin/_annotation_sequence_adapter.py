@@ -3399,6 +3399,9 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
         database_name = str(inputs.get("database_name", Path(database).name or "amrfinderplus_database"))
         cmd.extend([
             "&&",
+            # "python -c" puts the working folder first on the module path, where another
+            # step can leave a module; PYTHONSAFEPATH=1 (Python 3.11 and later) leaves it out.
+            "PYTHONSAFEPATH=1",
             "python",
             "-c",
             cls.VERSION_COLUMNS_SCRIPT,

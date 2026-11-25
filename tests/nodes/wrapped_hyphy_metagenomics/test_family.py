@@ -247,7 +247,11 @@ def test_conditional_contracts_fail_closed(node_id: str, inputs: dict[str, Any],
         (
             "hyphy_absrel",
             {"input_file": "/in.fa", "output": "/work/absrel"},
-            ("hyphy CPU=4 absrel", "--alignment ./input.fasta", "--output /work/absrel/absrel_output.json"),
+            (
+                'hyphy "LIBPATH=$hyphy_library/" CPU=4 absrel',
+                "--alignment ./input.fasta",
+                "--output /work/absrel/absrel_output.json",
+            ),
         ),
         (
             "merge_metaphlan_tables",
