@@ -77,11 +77,16 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     if (renaming) renameRef.current?.focus();
   }, [renaming]);
 
-  // Track left/right overflow so we know when to show the scroll arrows. A
-  // scroll button that appears takes its width from the strip: the open tab
-  // is brought back into what is left.
+  // Track left/right overflow so we know when to show the scroll arrows. The
+  // open tab is kept in view while the room of the strip or the width of its
+  // tabs changes (a scroll button appears, the web font arrives), until the
+  // person scrolls the strip themselves.
   const activeRef = useRef(active);
   activeRef.current = active;
+  const keepActiveInView = useRef(true);
+  const revealActive = (behavior: ScrollBehavior = 'auto') => {
+    itemRefs.current[activeRef.current]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior });
+  };
   useEffect(() => {
     const node = stripRef.current;
     if (!node) return;
@@ -92,35 +97,38 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     };
     update();
     node.addEventListener('scroll', update);
-    let width = node.clientWidth;
     const observer = new ResizeObserver(() => {
       update();
-      if (node.clientWidth === width) return;
-      width = node.clientWidth;
-      itemRefs.current[activeRef.current]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      if (keepActiveInView.current) revealActive();
     });
     observer.observe(node);
+    for (const item of node.children) observer.observe(item);
+    const letGo = () => { keepActiveInView.current = false; };
+    node.addEventListener('wheel', letGo, { passive: true });
+    node.addEventListener('touchstart', letGo, { passive: true });
     return () => {
       node.removeEventListener('scroll', update);
+      node.removeEventListener('wheel', letGo);
+      node.removeEventListener('touchstart', letGo);
       observer.disconnect();
     };
   }, [tabs.length]);
 
   // Bring the active tab into view when the active index changes; at once
-  // when the strip first shows, while the scroll buttons are still settling
-  // its width (a smooth scroll would aim at the width it had when it began).
-  // An effect run again for the same tab (React's development check does
-  // that) changes nothing.
+  // when the strip first shows (a smooth scroll would aim at the room the
+  // strip had when it began). An effect run again for the same tab (React's
+  // development check does that) changes nothing.
   const scrolledTo = useRef<number | null>(null);
   useEffect(() => {
     if (scrolledTo.current === active) return;
     const first = scrolledTo.current === null;
     scrolledTo.current = active;
-    const el = itemRefs.current[active];
-    if (el?.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: first ? 'auto' : 'smooth' });
+    keepActiveInView.current = true;
+    revealActive(first ? 'auto' : 'smooth');
   }, [active]);
 
   const scrollBy = (delta: number) => {
+    keepActiveInView.current = false;
     stripRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
