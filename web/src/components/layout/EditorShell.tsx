@@ -25,6 +25,7 @@ import { closeRightDock, hideConsole, rightDockOpener } from '../../features/lay
 import type { ShellLayout } from '../../features/layout/shellLayout';
 import { useShellLayout } from '../../features/layout/useShellLayout';
 import { useWindowTitle } from '../../features/layout/useWindowTitle';
+import { needsAttention } from '../../features/workflow/saveState';
 import { ModalHost, type ModalShell } from '../../features/modals/ModalHost';
 import PanelDock from '../../features/panels/PanelDock';
 import type { PanelHostContext } from '../../features/panels/panelRegistry';
@@ -243,7 +244,8 @@ export default function EditorShell({
   const { layout, className, style, canvasRef, aiDrawerRef } = useShellLayout({ canvasEmpty });
   const focusMode = useAtomValue(focusModeAtom);
   const activeTab = tabs.tabs[tabs.active];
-  useWindowTitle(activeTab?.name ?? t('common.untitled'), Boolean(activeTab?.dirty));
+  // The title's dot says what the tab's mark says: its work needs the person.
+  useWindowTitle(activeTab?.name ?? t('common.untitled'), Boolean(activeTab && needsAttention(activeTab.save.state)));
 
   return (
     <div className={className} style={style}>

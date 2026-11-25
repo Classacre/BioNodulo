@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkflowTabs, { type WorkflowTab } from '../components/layout/WorkflowTabs';
+import { SAVED } from '../features/workflow/saveState';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import type { Workflow } from '../types';
 
@@ -26,7 +27,7 @@ afterEach(() => {
 });
 
 describe('WorkflowTabs bulk close menu', () => {
-  const tabs: WorkflowTab[] = ['A', 'B', 'C', 'D'].map(id => ({ id, name: id, dirty: false }));
+  const tabs: WorkflowTab[] = ['A', 'B', 'C', 'D'].map(id => ({ id, name: id, save: SAVED }));
 
   function openMenuOn(name: string) {
     const onClose = vi.fn();

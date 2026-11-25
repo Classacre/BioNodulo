@@ -2318,7 +2318,7 @@ const es = {
   },
   localSave: {
     failedTitle: 'No se pudieron guardar tus flujos de trabajo en este navegador',
-    failedMessage: 'El navegador rechazó guardarlos (su almacenamiento está lleno o desactivado). Exporta un flujo de trabajo antes de cerrar esta ventana para conservarlo.',
+    failedMessage: 'El navegador rechazó guardarlos (su almacenamiento está lleno o desactivado). Guarda una copia (Ctrl+S) de cada pestaña marcada antes de cerrar esta ventana para conservarla.',
   },
   localDrafts: {
     offerTitle: 'Flujos de trabajo de antes de iniciar sesión',

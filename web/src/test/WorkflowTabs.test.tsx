@@ -1,75 +1,56 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import WorkflowTabs, { type WorkflowTab } from '../components/layout/WorkflowTabs';
+import { SAVED, SAVING_MARK_DELAY_MS, type TabSave } from '../features/workflow/saveState';
+import { setLanguage } from '../i18n';
+import { installTestCommands } from './helpers/commands';
+
+beforeEach(async () => {
+  vi.stubGlobal('ResizeObserver', class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  await setLanguage('en');
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const tab = (id: string, name = id, save: TabSave = SAVED): WorkflowTab => ({ id, name, save });
+
+function renderTabs(tabs: WorkflowTab[], active = 0) {
+  const handlers = {
+    onChange: vi.fn(), onClose: vi.fn(), onCloseMany: vi.fn(), onAdd: vi.fn(), onRename: vi.fn(), onDuplicate: vi.fn(),
+  };
+  const view = render(<WorkflowTabs tabs={tabs} active={active} {...handlers} />);
+  return { ...view, ...handlers };
+}
 
 describe('WorkflowTabs i18n', () => {
-  beforeEach(() => {
-    vi.stubGlobal('ResizeObserver', class ResizeObserver {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('renders fallback names, actions, and context menu labels from the active locale', async () => {
-    const { default: WorkflowTabs } = await import('../components/layout/WorkflowTabs');
-    const { setLanguage } = await import('../i18n');
-
     await setLanguage('es');
+    renderTabs([tab('wf-untitled', 'Untitled', { state: 'error', where: 'local' }), tab('wf-rna', 'RNA workflow')]);
 
-    render(
-      <WorkflowTabs
-        tabs={[
-          { id: 'wf-untitled', name: 'Untitled', dirty: true },
-          { id: 'wf-rna', name: 'RNA workflow', dirty: false },
-        ]}
-        active={0}
-        onChange={() => undefined}
-        onClose={() => undefined}
-        onCloseMany={() => undefined}
-        onAdd={() => undefined}
-        onRename={() => undefined}
-        onDuplicate={() => undefined}
-      />,
-    );
-
-    expect(screen.getByText('Sin título')).toBeInTheDocument();
-    expect(screen.getByTitle('Cambios sin guardar')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Sin título' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Sin título' })).toHaveAccessibleDescription(/^Sin guardar: este equipo no pudo almacenarlo/);
     expect(screen.getByRole('button', { name: 'Nueva pestaña de flujo de trabajo' })).toHaveAttribute('title', 'Nuevo flujo de trabajo');
-    expect(screen.queryByRole('button', { name: 'Nueva pestana de workflow' })).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Nuevo workflow')).not.toBeInTheDocument();
 
     fireEvent.contextMenu(screen.getByText('RNA workflow'));
-
-    expect(screen.getByText('Renombrar')).toBeInTheDocument();
-    expect(screen.getByText('Duplicar')).toBeInTheDocument();
-    expect(screen.getByText('Cerrar pestaña')).toBeInTheDocument();
-    expect(screen.getByText('Cerrar pestañas a la izquierda')).toBeInTheDocument();
-    expect(screen.getByText('Cerrar pestañas a la derecha')).toBeInTheDocument();
-    expect(screen.getByText('Cerrar otras pestañas')).toBeInTheDocument();
+    const menu = screen.getByRole('menu', { name: 'Acciones de RNA workflow' });
+    for (const name of ['Renombrar', 'Duplicar', 'Cerrar pestaña', 'Cerrar pestañas a la izquierda', 'Cerrar pestañas a la derecha', 'Cerrar otras pestañas']) {
+      expect(within(menu).getByRole('menuitem', { name: new RegExp(`^${name}($|F2)`) })).toBeInTheDocument();
+    }
   });
 
-  it('keeps the scroll buttons and "+" beside the scrolling strip, so they never cover a tab', async () => {
-    const { default: WorkflowTabs } = await import('../components/layout/WorkflowTabs');
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
+  it('keeps the scroll buttons and "+" beside the scrolling strip, so they never cover a tab', () => {
     // jsdom lays nothing out: the strip is told it has more tabs than it shows.
     const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(2000);
     const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
     try {
-      const { container } = render(
-        <WorkflowTabs
-          tabs={Array.from({ length: 12 }, (_, index) => ({ id: `wf-${index}`, name: `Workflow ${index}`, dirty: false }))}
-          active={0}
-          onChange={() => undefined}
-          onClose={() => undefined}
-          onCloseMany={() => undefined}
-          onAdd={() => undefined}
-        />,
-      );
+      const { container } = renderTabs(Array.from({ length: 12 }, (_, index) => tab(`wf-${index}`, `Workflow ${index}`)));
       const bar = container.querySelector('.workflow-tabs')!;
       const strip = bar.querySelector('.workflow-tabs-strip')!;
       // Only the tabs scroll.
@@ -85,6 +66,138 @@ describe('WorkflowTabs i18n', () => {
     } finally {
       scrollWidth.mockRestore();
       clientWidth.mockRestore();
+    }
+  });
+});
+
+describe('WorkflowTabs for the keyboard', () => {
+  it('is a tab list whose tabs have their close button beside them, not inside', () => {
+    renderTabs([tab('a', 'Alpha'), tab('b', 'Beta')], 1);
+    const list = screen.getByRole('tablist', { name: 'Open workflows' });
+    const tabs = within(list).getAllByRole('tab');
+    expect(tabs.map(element => element.textContent)).toEqual(['Alpha', 'Beta']);
+    expect(tabs.map(element => element.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+    // One stop of the Tab key: the open tab.
+    expect(tabs.map(element => element.tabIndex)).toEqual([-1, 0]);
+    const close = screen.getByRole('button', { name: 'Close Alpha' });
+    expect(tabs[0].contains(close)).toBe(false);
+    expect(close.parentElement).toBe(tabs[0].parentElement);
+  });
+
+  it('moves between tabs with the arrow keys, opens one with Enter or Space, renames with F2 and closes with Delete', () => {
+    const { onChange, onClose, onRename } = renderTabs([tab('a', 'Alpha'), tab('b', 'Beta'), tab('c', 'Gamma')]);
+    const [alpha, beta, gamma] = screen.getAllByRole('tab');
+    alpha.focus();
+    fireEvent.keyDown(alpha, { key: 'ArrowRight' });
+    expect(beta).toHaveFocus();
+    expect(beta.tabIndex).toBe(0);
+    fireEvent.keyDown(beta, { key: 'ArrowLeft' });
+    fireEvent.keyDown(alpha, { key: 'ArrowLeft' });
+    expect(gamma).toHaveFocus();
+    fireEvent.keyDown(gamma, { key: 'Enter' });
+    expect(onChange).toHaveBeenLastCalledWith(2);
+    fireEvent.keyDown(gamma, { key: ' ' });
+    expect(onChange).toHaveBeenCalledTimes(2);
+
+    // The keys are the tab's: they do not reach the editor's shortcuts.
+    const outside = vi.fn();
+    window.addEventListener('keydown', outside);
+    try {
+      fireEvent.keyDown(gamma, { key: 'Delete' });
+      expect(onClose).toHaveBeenCalledExactlyOnceWith(2);
+      fireEvent.keyDown(gamma, { key: 'F2' });
+      expect(outside).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', outside);
+    }
+    const input = screen.getByRole('textbox', { name: 'Rename' });
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: 'Renamed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onRename).toHaveBeenCalledExactlyOnceWith(2, 'Renamed');
+  });
+
+  it('closes with a middle click, and opens its menu below it from the menu key; Escape closes the menu', () => {
+    const { onClose } = renderTabs([tab('a', 'Alpha'), tab('b', 'Beta')]);
+    fireEvent.mouseDown(screen.getByText('Beta'), { button: 1 });
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(1);
+
+    const alpha = screen.getByRole('tab', { name: 'Alpha' });
+    fireEvent.keyDown(alpha, { key: 'ContextMenu' });
+    const menu = screen.getByRole('menu', { name: 'Actions for Alpha' });
+    // There is nothing to the left of the first tab.
+    expect(within(menu).getByRole('menuitem', { name: 'Close tabs to left' })).toBeDisabled();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+});
+
+describe('WorkflowTabs save marks', () => {
+  it('marks only a tab whose work needs the person, and says why', () => {
+    renderTabs([
+      tab('a', 'Stored'),
+      tab('b', 'Refused', { state: 'error', where: 'local' }),
+      tab('c', 'Overtaken', { state: 'conflict', where: 'cloud' }),
+      tab('d', 'Waiting', { state: 'pending', where: 'local' }),
+    ]);
+    const marked = (name: string) => screen.getByRole('tab', { name }).querySelector('.wf-tab-dirty');
+    expect(marked('Stored')).toBeNull();
+    expect(marked('Waiting')).toBeNull();
+    expect(marked('Refused')).not.toBeNull();
+    expect(marked('Overtaken')).not.toBeNull();
+    expect(screen.getByText('Refused').closest('.wf-tab')).toHaveAttribute('title', expect.stringContaining('this computer refused to store it'));
+    expect(screen.getByText('Overtaken').closest('.wf-tab')).toHaveAttribute('title', expect.stringContaining('someone else saved a newer version'));
+  });
+
+  it('says where a stored tab is and since when', () => {
+    const savedAt = new Date(2026, 10, 25, 14, 3).getTime();
+    vi.useFakeTimers({ now: savedAt + 60_000, toFake: ['Date'] });
+    renderTabs([tab('a', 'Local', { state: 'saved', where: 'local', savedAt }), tab('b', 'Cloud', { state: 'saved', where: 'cloud' })]);
+    expect(screen.getByText('Local').closest('.wf-tab')!.getAttribute('title')).toMatch(/^Local\nSaved on this computer · 2:03\sPM$/);
+    expect(screen.getByText('Cloud').closest('.wf-tab')).toHaveAttribute('title', 'Cloud\nSaved to cloud');
+  });
+
+  it('shows a quiet mark for a save only once it has taken longer than 400 ms', () => {
+    vi.useFakeTimers();
+    const tabs = [tab('a', 'Alpha', { state: 'saving', where: 'cloud' })];
+    const { rerender } = renderTabs(tabs);
+    const alpha = screen.getByRole('tab', { name: 'Alpha' });
+    expect(alpha.querySelector('.wf-tab-saving')).toBeNull();
+    act(() => { vi.advanceTimersByTime(SAVING_MARK_DELAY_MS - 1); });
+    expect(alpha.querySelector('.wf-tab-saving')).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(alpha.querySelector('.wf-tab-saving')).not.toBeNull();
+    rerender(<WorkflowTabs tabs={[tab('a', 'Alpha')]} active={0} onChange={vi.fn()} onClose={vi.fn()} onCloseMany={vi.fn()} onAdd={vi.fn()} />);
+    expect(screen.getByRole('tab', { name: 'Alpha' }).querySelector('.wf-tab-saving')).toBeNull();
+  });
+
+  it('offers the ways out of a cloud conflict and a deleted row in the tab menu, as commands for that tab', () => {
+    const commands = installTestCommands({ editorMode: true });
+    try {
+      renderTabs([tab('a', 'Overtaken', { state: 'conflict', where: 'cloud' }), tab('b', 'Deleted', { state: 'gone', where: 'cloud' })]);
+      fireEvent.contextMenu(screen.getByText('Overtaken'));
+      let menu = screen.getByRole('menu', { name: 'Actions for Overtaken' });
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Load latest' }));
+      expect(commands.services.loadLatest).toHaveBeenCalledExactlyOnceWith('a');
+      fireEvent.contextMenu(screen.getByText('Deleted'));
+      menu = screen.getByRole('menu', { name: 'Actions for Deleted' });
+      expect(within(menu).queryByRole('menuitem', { name: 'Load latest' })).not.toBeInTheDocument();
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Save mine as a copy' }));
+      expect(commands.services.saveMineAsCopy).toHaveBeenCalledExactlyOnceWith('b');
+    } finally {
+      commands.dispose();
+    }
+  });
+
+  it('offers a copy of a tab this computer could not store', () => {
+    const commands = installTestCommands();
+    try {
+      renderTabs([tab('a', 'Refused', { state: 'error', where: 'local' }), tab('b', 'Other')]);
+      fireEvent.contextMenu(screen.getByText('Refused'));
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Save a copy…/ }));
+      expect(commands.services.saveCopy).toHaveBeenCalledExactlyOnceWith('a');
+    } finally {
+      commands.dispose();
     }
   });
 });

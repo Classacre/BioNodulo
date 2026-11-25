@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import type { PanelId } from '../features/panels/panelRegistry';
+import type { ClosedTab } from '../features/workflow/closedTabs';
 import type { RecentWorkflow } from '../state/recentWorkflows';
 import type { WorkflowSnippet } from '../state/workflowSnippets';
 import type { NodeMetadata, ObjectInfo, Workflow } from '../types';
@@ -66,6 +67,18 @@ export interface CommandServices {
   nodeCatalog(): ObjectInfo;
   recentWorkflows(): RecentWorkflow[];
   openRecentWorkflow(entry: RecentWorkflow): void | Promise<void>;
+  /**
+   * Ctrl+S for tab `id`: in the local editor a JSON copy of it is downloaded
+   * (the same file as the export); in the cloud editor it is saved now.
+   */
+  saveCopy(id: string): void | Promise<void>;
+  /** The closed tabs that can be opened again, newest first. */
+  closedTabs(): readonly ClosedTab[];
+  /** Opens a closed tab again: the newest one, or the remembered entry with this key. */
+  reopenClosedTab(key?: string): void | Promise<void>;
+  /** The ways out of a cloud save that someone else overtook or whose row was deleted, for tab `id`. */
+  loadLatest(id: string): void | Promise<void>;
+  saveMineAsCopy(id: string): void | Promise<void>;
 }
 
 /**

@@ -2320,7 +2320,7 @@ const en = {
   },
   localSave: {
     failedTitle: 'Your workflows could not be saved in this browser',
-    failedMessage: 'The browser refused to store them (its storage is full or switched off). Export a workflow before closing this window to keep it.',
+    failedMessage: 'The browser refused to store them (its storage is full or switched off). Save a copy (Ctrl+S) of each marked tab before closing this window to keep it.',
   },
   localDrafts: {
     offerTitle: 'Workflows from before you signed in',

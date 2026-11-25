@@ -76,10 +76,11 @@
   font-size: 12px;
   text-align: center;
 }
+/* The whole image stays in sight above the buttons, also in a short window. */
 .export-image {
   align-self: flex-start;
-  width: 100%;
-  max-width: 640px;
+  max-width: 100%;
+  max-height: 40vh;
   border: 1px solid var(--border);
   border-radius: 6px;
 }

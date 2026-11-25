@@ -806,13 +806,11 @@ body {
 .wf-tab-close { opacity: 0.5; padding: 0 2px; }
 .wf-tab-close:hover { opacity: 1; color: var(--danger); }
 .wf-tab-dirty {
-  display: inline-block;
+  flex: 0 0 auto;
   width: 6px;
   height: 6px;
-  margin-right: 6px;
   border-radius: 50%;
   background: var(--warning, #f59e0b);
-  vertical-align: middle;
 }
 
 /* Left Rail */

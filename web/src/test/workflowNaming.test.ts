@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Workflow, WorkflowNode } from '../types';
-import { isUntitledWorkflowName, resolveWorkflowName, suggestWorkflowName } from '../utils/workflowNaming';
+import { distinctWorkflowName, isUntitledWorkflowName, resolveWorkflowName, suggestWorkflowName } from '../utils/workflowNaming';
 
 function node(id: string, category: string, tools: string[] = []): WorkflowNode {
   return {
@@ -66,5 +66,15 @@ describe('workflow naming i18n', () => {
     const imported = node('imported', 'Alignment');
     imported.node_info = { ...imported.node_info, requires_external_tools: requiresTools } as unknown as WorkflowNode['node_info'];
     expect(resolveWorkflowName(workflow({ name: 'Untitled', nodes: [imported] }))).toBe('alignment workflow');
+  });
+});
+
+describe('distinctWorkflowName', () => {
+  it('keeps a name no open tab has, and numbers one that is taken', () => {
+    expect(distinctWorkflowName('My QC flow', ['Other'])).toBe('My QC flow');
+    expect(distinctWorkflowName('My QC flow', ['my qc flow '])).toBe('My QC flow (2)');
+    expect(distinctWorkflowName('My QC flow', ['My QC flow', 'My QC flow (2)'])).toBe('My QC flow (3)');
+    // A copy of a numbered name counts on from its number.
+    expect(distinctWorkflowName('QC (2)', ['QC', 'QC (2)'])).toBe('QC (3)');
   });
 });

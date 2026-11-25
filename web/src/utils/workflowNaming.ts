@@ -15,6 +15,23 @@ export function isUntitledWorkflowName(name: string): boolean {
   return UNTITLED.has(name.trim().toLowerCase());
 }
 
+/**
+ * `name`, or "name (2)", "name (3)" and so on when an open tab already has
+ * it (case and surrounding spaces ignored). A name that already ends in a
+ * number in brackets counts on from there: a copy of "QC (2)" is "QC (3)".
+ */
+export function distinctWorkflowName(name: string, taken: Iterable<string>): string {
+  const names = new Set(Array.from(taken, existing => existing.trim().toLowerCase()));
+  const trimmed = name.trim();
+  if (!names.has(trimmed.toLowerCase())) return trimmed;
+  const numbered = /^(.*\S)\s+\((\d+)\)$/.exec(trimmed);
+  const base = numbered ? numbered[1] : trimmed;
+  for (let n = numbered ? Number(numbered[2]) + 1 : 2; ; n += 1) {
+    const candidate = `${base} (${n})`;
+    if (!names.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 function tally(nodes: WorkflowNode[]): { tools: Map<string, number>; categories: Map<string, number> } {
   const tools = new Map<string, number>();
   const categories = new Map<string, number>();

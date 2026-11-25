@@ -3,6 +3,7 @@ import { COMMAND_GROUPS, openCommandPalette } from '../../state/commandPalette';
 import { alertDialog } from '../../state/dialogs';
 import { toast } from '../../state/notifications';
 import { suggestWorkflowName } from '../../utils/workflowNaming';
+import { isDesktopApp } from '../../utils/appUpdate';
 import { buildShareUrl } from '../../utils/workflowShare';
 import type { Command } from '../registry';
 import { SNIPPET_PROVIDER_ID } from '../snippetPaletteProvider';
@@ -143,9 +144,14 @@ export const WORKFLOW_COMMANDS: Command[] = [
     run: ctx => ctx.services.openDialog('openWorkflow'),
   },
   {
+    // Browsers keep Ctrl+W for closing their own tab, so only the desktop app has the key.
     id: 'workflow.closeTab',
     titleKey: 'commandPalette.commands.workflow.closeTab',
     group: COMMAND_GROUPS.Workflow,
+    get defaultBinding() {
+      return isDesktopApp() ? 'Mod+W' : undefined;
+    },
+    allowRepeat: false,
     run: ctx => ctx.services.closeActiveWorkflow(),
   },
   {

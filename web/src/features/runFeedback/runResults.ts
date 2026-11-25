@@ -176,8 +176,8 @@ const resultAtoms = new Map<string, Atom<NodeResult | null>>();
 
 /**
  * The result of one node in the run the canvas shows, or null when that run
- * did not reach the node. One shared atom per node id; node ids are few
- * compared with the page, so the cache is not pruned.
+ * did not reach the node. One shared atom per node id, dropped when no open
+ * tab holds the node any more (forgetNodeResultAtoms).
  */
 export function nodeResultAtomFamily(nodeId: string): Atom<NodeResult | null> {
   let cached = resultAtoms.get(nodeId);
@@ -186,6 +186,11 @@ export function nodeResultAtomFamily(nodeId: string): Atom<NodeResult | null> {
     resultAtoms.set(nodeId, cached);
   }
   return cached;
+}
+
+/** Drops the cached result atoms of these nodes; a node shown again gets a fresh one from the run list. */
+export function forgetNodeResultAtoms(nodeIds: Iterable<string>): void {
+  for (const nodeId of nodeIds) resultAtoms.delete(nodeId);
 }
 
 /** The node whose log popover is open; set by the node menu and by a node's "View log". */

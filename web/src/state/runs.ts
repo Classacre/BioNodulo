@@ -297,28 +297,27 @@ export const nodeStatusMapAtom = selectAtom(
   sameStatusMap,
 );
 
-// One cached atom per node id, so every subscriber of a node shares it. Node
-// ids are few and short-lived compared with the page, so the cache is not
-// pruned.
-function nodeFamily<T>(create: (nodeId: string) => Atom<T>): (nodeId: string) => Atom<T> {
-  const atoms = new Map<string, Atom<T>>();
-  return nodeId => {
-    let cached = atoms.get(nodeId);
-    if (!cached) {
-      cached = create(nodeId);
-      atoms.set(nodeId, cached);
-    }
-    return cached;
-  };
-}
+// One cached atom per node id, so every subscriber of a node shares it. The
+// atoms of nodes that no open tab holds any more are dropped when their tab
+// closes (forgetNodeStatusAtoms).
+const nodeStatusAtoms = new Map<string, Atom<NodeStatus['status'] | null>>();
 
 // Read through the status map, which is built once per run update and only
 // republished when some status changed, so a canvas of N nodes costs one map
 // rather than N scans of the run's node list.
-export const nodeStatusAtomFamily = nodeFamily(nodeId => selectAtom(
-  nodeStatusMapAtom,
-  statuses => statuses.get(nodeId) ?? null,
-));
+export function nodeStatusAtomFamily(nodeId: string): Atom<NodeStatus['status'] | null> {
+  let cached = nodeStatusAtoms.get(nodeId);
+  if (!cached) {
+    cached = selectAtom(nodeStatusMapAtom, statuses => statuses.get(nodeId) ?? null);
+    nodeStatusAtoms.set(nodeId, cached);
+  }
+  return cached;
+}
+
+/** Drops the cached status atoms of these nodes; a node shown again gets a fresh one. */
+export function forgetNodeStatusAtoms(nodeIds: Iterable<string>): void {
+  for (const nodeId of nodeIds) nodeStatusAtoms.delete(nodeId);
+}
 
 export type ConnectionStatus = 'open' | 'reconnecting' | 'closed';
 

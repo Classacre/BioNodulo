@@ -239,6 +239,7 @@ export class WorkflowDocuments {
   private baselines = new Map<string, DocumentBaseline>();
   private statuses = new Map<string, SaveStatus>();
   private localStatus: SaveStatus = 'saved';
+  private localSavedAt: number | undefined;
   private sharedId: string | null = null;
   private roomFed = new Set<string>();
   // Draft ids whose row was created, to the row's id, oldest first.
@@ -249,6 +250,7 @@ export class WorkflowDocuments {
   private active: { history: DocumentHistory; viewport: ViewportReader } | null = null;
   private viewports: Map<string, DocumentViewport> | null = null;
   private version = 0;
+  private statusVersion = 0;
   private readonly listeners = new Set<() => void>();
   private readonly statusListeners = new Set<() => void>();
   private readonly flushers = new Set<() => void>();
@@ -263,6 +265,7 @@ export class WorkflowDocuments {
     this.baselines.clear();
     this.statuses.clear();
     this.localStatus = 'saved';
+    this.localSavedAt = undefined;
     this.sharedId = null;
     this.roomFed.clear();
     this.renamed.clear();
@@ -277,6 +280,7 @@ export class WorkflowDocuments {
   }
 
   private statusChanged(): void {
+    this.statusVersion += 1;
     for (const listener of this.statusListeners) listener();
   }
 
@@ -293,6 +297,9 @@ export class WorkflowDocuments {
     this.statusListeners.add(listener);
     return () => { this.statusListeners.delete(listener); };
   };
+
+  /** Changes with every save status, the time of the last local write included. */
+  getStatusVersion = (): number => this.statusVersion;
 
   // --- Saved state ---------------------------------------------------------
 
@@ -404,20 +411,44 @@ export class WorkflowDocuments {
     this.statusChanged();
   }
 
-  /** Local workflows are written to this browser together, so they share one status. */
-  setLocalSaveStatus(status: SaveStatus): void {
-    if (this.localStatus === status) return;
+  /**
+   * Local workflows are written to this browser together, so they share one
+   * status. `savedAt` is when they were last written (or, at start, when the
+   * stored record was).
+   */
+  setLocalSaveStatus(status: SaveStatus, savedAt?: number): void {
+    const at = savedAt ?? this.localSavedAt;
+    if (this.localStatus === status && this.localSavedAt === at) return;
     this.localStatus = status;
+    this.localSavedAt = at;
     this.statusChanged();
+  }
+
+  /** The status of the local save, which every local tab shares. */
+  localSaveStatus(): SaveStatus {
+    return this.localStatus;
   }
 
   saveStatus(id: string): SaveStatus {
     return this.statuses.get(id) ?? this.localStatus;
   }
 
+  /**
+   * When what the tab holds was last stored: the revision time of its cloud
+   * row, or the last write of the local workflows. Undefined when unknown.
+   */
+  savedAt(id: string): number | undefined {
+    const revision = this.baselines.get(id)?.updatedAt;
+    if (revision) {
+      const time = Date.parse(revision);
+      return Number.isFinite(time) ? time : undefined;
+    }
+    return this.statuses.has(id) ? undefined : this.localSavedAt;
+  }
+
   // --- Lifetime ------------------------------------------------------------
 
-  /** A draft's row was created: the tab goes on under the row's id with its undo steps. */
+  /** A draft's row was created: the tab goes on under the row's id with its undo steps and its camera. */
   rename(from: string, to: string): void {
     if (from === to) return;
     this.renamed.delete(from);
@@ -442,6 +473,12 @@ export class WorkflowDocuments {
       this.statuses.delete(from);
       this.statuses.set(to, status);
       this.statusChanged();
+    }
+    const viewports = this.storedViewports();
+    const viewport = viewports.get(from);
+    if (viewport) {
+      viewports.delete(from);
+      this.setViewport(to, viewport);
     }
     this.changed();
   }

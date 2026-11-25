@@ -4,6 +4,8 @@ import {
 import { useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
 import { persistRunOnCloudTarget, RUN_TARGETS_KEY } from '../../features/runs/cloudRunTarget';
+import { forgetNodeResultAtoms } from '../../features/runFeedback/runResults';
+import { releaseClosedTabStorage, type ClosedTab } from '../../features/workflow/closedTabs';
 import { storedContentId } from '../../features/workflow/cloudSaveQueue';
 import { workflowDocuments } from '../../features/workflow/documents';
 import { offerLocalDraftImport } from '../../features/workflow/importLocalDrafts';
@@ -11,15 +13,18 @@ import { loadLocalWorkflows, LocalWorkflowWriter } from '../../features/workflow
 import {
   createRequestId, emptyWorkflow, isHostedEditorBuild, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
 } from '../../features/workflow/openWorkflow';
+import { cloudSaveState, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
 import { useCloudSaveNotices } from '../../features/workflow/useCloudSaveNotices';
 import { useCloudWorkflows } from '../../features/workflow/useCloudWorkflows';
 import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { toast } from '../../state/notifications';
+import { forgetNodeStatusAtoms } from '../../state/runs';
 import type { Workflow } from '../../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { createWorkflowId } from '../../utils/workflowId';
+import { distinctWorkflowName } from '../../utils/workflowNaming';
 import { useWorkflowValidation } from './useWorkflowValidation';
 
 /**
@@ -37,8 +42,17 @@ export function useWorkflow() {
     const local = hosted || getMcpRuntime() ? null : loadLocalWorkflows();
     const tabs = local ?? { workflows: [emptyWorkflow()], activeIndex: 0 };
     for (const wf of tabs.workflows) workflowDocuments.markSaved(wf.id, workflowSaveKey(wf));
+    workflowDocuments.setLocalSaveStatus('saved', local?.savedAt);
     return { tabs, local, localKeys: new Map((local?.workflows ?? []).map(wf => [wf.id, workflowSaveKey(wf)])) };
   });
+  // A development build calls the initializer above twice and keeps the first
+  // result, while the documents heard of the second: they are told again
+  // which tabs the editor opened with, so those count as stored.
+  useLayoutEffect(() => {
+    for (const wf of boot.tabs.workflows) {
+      if (workflowDocuments.savedKey(wf.id) === undefined) workflowDocuments.markSaved(wf.id, workflowSaveKey(wf));
+    }
+  }, [boot]);
   const [workflows, setWorkflows] = useState<OpenWorkflow[]>(boot.tabs.workflows);
   const [activeIndex, setActiveIndexState] = useState(boot.tabs.activeIndex);
   const selectionEpoch = useRef(0);
@@ -83,15 +97,21 @@ export function useWorkflow() {
   });
 
   // Local persistence (never in a cloud editor): written once edits pause, and
-  // at once when the page is hidden or closed.
+  // at once when the page is hidden or closed. What a write stored is the
+  // saved state of those tabs: a local tab is saved as soon as it is stored.
+  // The remembered closed tabs give way when the browser is out of room.
   const [writer] = useState(() => {
     let warned = false;
-    return new LocalWorkflowWriter(ok => {
-      workflowDocuments.setLocalSaveStatus(ok ? 'saved' : 'error');
+    const localWriter: LocalWorkflowWriter = new LocalWorkflowWriter(ok => {
+      if (ok) {
+        for (const wf of localWriter.written?.workflows ?? []) workflowDocuments.markSaved(wf.id, workflowSaveKey(wf));
+      }
+      workflowDocuments.setLocalSaveStatus(ok ? 'saved' : 'error', ok ? Date.now() : undefined);
       if (ok || warned) return;
       warned = true;
       toast.warning(i18n.t('localSave.failedTitle'), { message: i18n.t('localSave.failedMessage'), duration: 0 });
-    }, boot.local);
+    }, boot.local, releaseClosedTabStorage);
+    return localWriter;
   });
   useEffect(() => {
     if (editorMode) {
@@ -99,7 +119,8 @@ export function useWorkflow() {
       return;
     }
     writer.schedule(workflows, activeIndex);
-    if (writer.hasPending) workflowDocuments.setLocalSaveStatus('saving');
+    // A refused write stays the status until a write goes through.
+    if (writer.hasPending && !writer.failed) workflowDocuments.setLocalSaveStatus('saving');
   }, [workflows, activeIndex, editorMode, writer]);
   useEffect(() => {
     const stopListening = writer.listen();
@@ -111,28 +132,63 @@ export function useWorkflow() {
     };
   }, [writer]);
 
-  // A document lives as long as its tab. A local tab seen for the first time
-  // (its id was changed by joining a room) is as saved as it will ever be.
+  // A document lives as long as its tab.
   useEffect(() => {
     if (cloud.scopeChanging) return;
     workflowDocuments.retain(new Set(workflows.map(wf => wf.id)));
-    if (editorMode) return;
-    for (const wf of workflows) {
-      if (workflowDocuments.savedKey(wf.id) === undefined) workflowDocuments.markSaved(wf.id, workflowSaveKey(wf));
-    }
-  }, [workflows, editorMode, cloud.scopeChanging]);
+  }, [workflows, cloud.scopeChanging]);
 
   // Unsaved tabs: a cloud tab while its row does not hold its content, a local
-  // tab while it differs from what was loaded, imported or last exported. In a
-  // cloud editor without a known account nothing can be saved, so every tab
-  // that holds work is unsaved.
+  // tab while this browser does not hold it (until the write that follows an
+  // edit, an import or a new tab) unless it was exported as it is. In a cloud
+  // editor without a known account nothing can be saved, so every tab that
+  // holds work is unsaved.
   useSyncExternalStore(workflowDocuments.subscribe, workflowDocuments.getVersion);
   const dirtyKey = (cloud.signedOutWork ? workflows.filter(cloud.signedOutWork).map(wf => wf.id)
-    : editorMode ? Object.keys(cloud.saveStates) : workflows.filter(wf => {
-      const saved = workflowDocuments.savedKey(wf.id);
-      return saved !== undefined && saved !== workflowSaveKey(wf);
-    }).map(wf => wf.id)).join('\n');
+    : editorMode ? Object.keys(cloud.saveStates)
+      : workflows.filter(wf => workflowDocuments.savedKey(wf.id) !== workflowSaveKey(wf)).map(wf => wf.id)).join('\n');
   const dirtyIds = useMemo<ReadonlySet<string>>(() => new Set(dirtyKey ? dirtyKey.split('\n') : []), [dirtyKey]);
+
+  // What each tab says about its work (see saveState.ts).
+  useSyncExternalStore(workflowDocuments.subscribeStatus, workflowDocuments.getStatusVersion);
+  const { signedOutWork, saveStates: cloudStates } = cloud;
+  // Built anew only when some tab's state changed, not on every edit.
+  const savesKey = JSON.stringify(workflows.map(wf => [
+    wf.id,
+    editorMode ? cloudSaveState(cloudStates[wf.id], Boolean(signedOutWork?.(wf)))
+      : localSaveState(dirtyIds.has(wf.id), workflowDocuments.localSaveStatus()),
+    workflowDocuments.savedAt(wf.id) ?? null,
+  ]));
+  const tabSaves = useMemo<ReadonlyMap<string, TabSave>>(() => new Map(
+    (JSON.parse(savesKey) as Array<[string, TabSaveState, number | null]>).map(([id, state, savedAt]) => [id, {
+      state, where: editorMode ? 'cloud' : 'local', savedAt: savedAt ?? undefined,
+    }]),
+  ), [savesKey, editorMode]);
+
+  // The save state of a tab as it is now, not as last rendered: what closing
+  // a tab and leaving the page read after a flush.
+  const live = useRef({ editorMode, queue: cloud.queue, signedOutWork });
+  live.current = { editorMode, queue: cloud.queue, signedOutWork };
+  const saveStateOf = useCallback((id: string): TabSaveState => {
+    const wf = current.current.find(item => item.id === id);
+    if (!wf) return 'saved';
+    const now = live.current;
+    if (now.editorMode) return cloudSaveState(now.queue.getStates()[id], Boolean(now.signedOutWork?.(wf)));
+    return localSaveState(workflowDocuments.savedKey(id) !== workflowSaveKey(wf), workflowDocuments.localSaveStatus());
+  }, []);
+
+  // Leaving the page asks only while some tab holds work that is not stored
+  // once the waiting local write is done.
+  useEffect(() => {
+    const handler = (event: BeforeUnloadEvent) => {
+      workflowDocuments.flush();
+      if (current.current.every(wf => saveStateOf(wf.id) === 'saved')) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [saveStateOf]);
 
   /** The workflow was exported whole: a local tab holding exactly that has nothing unsaved. */
   const markSaved = useCallback((wf: Workflow) => {
@@ -170,29 +226,81 @@ export function useWorkflow() {
   }, [updateWorkflow]);
 
   const appendTab = useCallback((added: OpenWorkflow) => {
-    if (!editorMode) workflowDocuments.markSaved(added.id, workflowSaveKey(added));
     workflowDocuments.announceLeave();
     setWorkflows(prev => {
       select(prev.length);
       return [...prev, added];
     });
-  }, [editorMode, select]);
+  }, [select]);
 
   const addTab = useCallback(() => appendTab(emptyWorkflow()), [appendTab]);
 
-  const addWorkflow = useCallback((wf: Workflow): string => {
-    // Imported JSON can carry an existing server id, while converters can
-    // assign the same placeholder id to repeated imports. Every cloud copy
-    // needs its own client tab id until POST returns its distinct server id.
-    // A local tab keeps its id (runs and recents refer to it) unless that id is
-    // already open: the same file opened twice, or two converter imports.
+  // Imported JSON can carry an existing server id, while converters can
+  // assign the same placeholder id to repeated imports. Every cloud copy
+  // needs its own client tab id until POST returns its distinct server id.
+  // A local tab keeps its id (runs and recents refer to it) unless that id is
+  // already open: the same file opened twice, or two converter imports.
+  const tabFor = useCallback((wf: Workflow): OpenWorkflow => {
     const taken = !wf.id || addedTabIds.current.has(wf.id) || current.current.some(open => open.id === wf.id);
     const added = normalizeWorkflow(editorMode ? { ...wf, id: createWorkflowId(),
       cloudPending: false, cloudRequestId: createRequestId() } : taken ? { ...wf, id: createWorkflowId() } : wf);
     addedTabIds.current.add(added.id);
+    return added;
+  }, [editorMode]);
+
+  /**
+   * Opens a workflow in a new tab and returns the tab's id. With
+   * `distinctName`, a name another open tab has gets " (2)", " (3)": an
+   * import of a file opened before, a duplicate.
+   */
+  const addWorkflow = useCallback((wf: Workflow, options: { distinctName?: boolean } = {}): string => {
+    const name = options.distinctName && wf.name
+      ? distinctWorkflowName(wf.name, current.current.map(open => open.name || '')) : wf.name;
+    const added = tabFor(name === wf.name ? wf : { ...wf, name });
     appendTab(added);
     return added.id;
-  }, [editorMode, appendTab]);
+  }, [tabFor, appendTab]);
+
+  /**
+   * Opens closed tabs again at the places they had, as far as the strip still
+   * reaches: content in a tab of its own, a cloud workflow from its row. One
+   * tab reopened is shown; a batch brought back by Undo leaves the open tab
+   * on screen. Each comes back at the camera it was left at.
+   */
+  const reopenTabs = useCallback(async (entries: readonly ClosedTab[]) => {
+    const keepId = entries.length > 1 ? activeId.current : undefined;
+    const ordered = [...entries].sort((a, b) => a.index - b.index);
+    const places = new Map<string, number>();
+    const added: OpenWorkflow[] = [];
+    for (const entry of ordered) {
+      let id = entry.id;
+      if (entry.workflow) {
+        const tab = tabFor(entry.workflow);
+        added.push(tab);
+        id = tab.id;
+      } else if (!await cloud.openCloudWorkflow(entry.id)) {
+        toast.error(i18n.t('workflowTabs.reopenFailed', { name: entry.name }));
+        continue;
+      }
+      if (entry.viewport) workflowDocuments.setViewport(id, entry.viewport);
+      places.set(id, entry.index);
+    }
+    if (places.size === 0) return;
+    const showId = keepId ?? [...places.keys()].pop();
+    workflowDocuments.announceLeave();
+    let shown = -1;
+    setWorkflows(prev => {
+      const placed = new Set(places.keys());
+      const next = [...prev, ...added].filter(wf => !placed.has(wf.id));
+      for (const [id, index] of places) {
+        const wf = [...prev, ...added].find(item => item.id === id);
+        if (wf) next.splice(Math.min(index, next.length), 0, wf);
+      }
+      shown = next.findIndex(wf => wf.id === showId);
+      return next;
+    });
+    select(prev => (shown >= 0 ? shown : prev));
+  }, [tabFor, cloud, activeId, select]);
 
   // Close several tabs in one update. Indices shift after every removal, so
   // tabs are identified by id, and the active workflow stays active unless it
@@ -226,6 +334,13 @@ export function useWorkflow() {
   const closeTabs = useCallback((ids: readonly string[]) => {
     const closing = new Set(ids.filter(Boolean));
     if (closing.size === 0) return;
+    // The run marks of nodes no open tab holds any more are dropped; a tab
+    // opened again gets its marks back from the run list.
+    const kept = new Set(current.current.filter(wf => !closing.has(wf.id)).flatMap(wf => wf.nodes.map(node => node.id)));
+    const gone = current.current.filter(wf => closing.has(wf.id))
+      .flatMap(wf => wf.nodes.map(node => node.id)).filter(nodeId => !kept.has(nodeId));
+    forgetNodeStatusAtoms(gone);
+    forgetNodeResultAtoms(gone);
     removeTabs(closing, wf => closing.has(wf.id));
   }, [removeTabs]);
 
@@ -286,9 +401,11 @@ export function useWorkflow() {
     workflows: masked ? [cloud.hiddenWorkflow] : workflows,
     activeIndex: masked ? 0 : activeIndex,
     activeWorkflow,
-    dirtyIds, markSaved,
+    dirtyIds, markSaved, tabSaves, saveStateOf,
     validation: masked ? { valid: true, errors: [] } : validation,
-    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, closeTab, closeTabs, reorderWorkflows, setActiveIndex,
+    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, closeTab, closeTabs, reopenTabs,
+    reorderWorkflows, setActiveIndex,
+    isCloudRow: queue.isServerBacked.bind(queue),
     addCloudWorkflow: cloud.addCloudWorkflow, openCloudWorkflow: cloud.openCloudWorkflow, newCloudWorkflow: cloud.newCloudWorkflow,
     saveCloudWorkflowNow: cloud.saveNow,
     cloudSaveStates: cloud.saveStates, retryCloudSave: cloud.retryCloudSave,

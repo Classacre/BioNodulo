@@ -1,15 +1,19 @@
 import '../../styles/ux/shell.css';
-import { useState, useEffect, useRef } from 'react';
+import '../../styles/ux/tabs.css';
+import { useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
-import ContextMenu from '../ui/ContextMenu';
+import { Menu, type MenuItem } from '../ui/Menu';
+import {
+  needsAttention, saveStateText, useSavingMark, type TabSave,
+} from '../../features/workflow/saveState';
 import { isUntitledWorkflowName } from '../../utils/workflowNaming';
 
 export interface WorkflowTab {
   id: string;
   name: string;
-  /** Unsaved changes; rendered with a small dot. */
-  dirty: boolean;
+  /** Where the tab's work is: stored, on its way, or in need of the person. */
+  save: TabSave;
 }
 
 interface WorkflowTabsProps {
@@ -25,17 +29,48 @@ interface WorkflowTabsProps {
   onReorder?: (from: number, to: number) => void;
 }
 
+// A transparent image hides the browser's drag ghost: the tabs show the drop place themselves.
+let dragImage: HTMLImageElement | null = null;
+function transparentDragImage(): HTMLImageElement {
+  if (!dragImage) {
+    dragImage = new Image();
+    dragImage.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  }
+  return dragImage;
+}
+
+/** The actions a tab's save state offers, by command, for that tab. */
+function saveActions(tab: WorkflowTab): MenuItem[] {
+  const args = { id: tab.id };
+  switch (tab.save.state) {
+    case 'conflict':
+      return [
+        { key: 'load-latest', commandId: 'workflow.loadLatest', args },
+        { key: 'save-mine', commandId: 'workflow.saveMineAsCopy', args },
+      ];
+    case 'gone':
+      return [{ key: 'save-mine', commandId: 'workflow.saveMineAsCopy', args }];
+    case 'error':
+      return tab.save.where === 'local' ? [{ key: 'save-copy', commandId: 'workflow.saveCopy', args }] : [];
+    default:
+      return [];
+  }
+}
+
 export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onRename, onDuplicate, onReorder }: WorkflowTabsProps) {
   const { t } = useTranslation();
-  // Menu and rename target are held by tab id: indices shift when tabs close,
-  // reorder, or arrive from a cloud restore while the menu is open.
-  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  // Menu, rename target and keyboard focus are held by tab id: indices shift
+  // when tabs close, reorder, or arrive from a cloud restore meanwhile.
+  const [menu, setMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const renameRef = useRef<HTMLInputElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const itemRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const tabRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const menuAnchor = useRef<HTMLElement | null>(null);
   const [overflow, setOverflow] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
 
   useEffect(() => {
@@ -62,7 +97,7 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
       update();
       if (node.clientWidth === width) return;
       width = node.clientWidth;
-      tabRefs.current[activeRef.current]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      itemRefs.current[activeRef.current]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     });
     observer.observe(node);
     return () => {
@@ -71,15 +106,21 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     };
   }, [tabs.length]);
 
-  // Bring the active tab into view when the active index changes.
+  // Bring the active tab into view when the active index changes; at once
+  // when the strip first shows, while the scroll buttons are still settling
+  // its width (a smooth scroll would aim at the width it had when it began).
+  const shownOnce = useRef(false);
   useEffect(() => {
-    const el = tabRefs.current[active];
-    if (el?.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    const el = itemRefs.current[active];
+    if (el?.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: shownOnce.current ? 'smooth' : 'auto' });
+    shownOnce.current = true;
   }, [active]);
 
   const scrollBy = (delta: number) => {
     stripRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
   };
+
+  const displayName = (name: string) => (isUntitledWorkflowName(name) ? t('common.untitled') : name);
 
   const handleRenameSubmit = () => {
     const index = renaming ? tabs.findIndex(tab => tab.id === renaming.id) : -1;
@@ -90,18 +131,59 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     setRenaming(null);
   };
 
-  const menuIndex = menu ? tabs.findIndex(tab => tab.id === menu.id) : -1;
+  const menuIndex = menu ? tabs.findIndex(tab => tab.id === menu) : -1;
   const closeMany = (ids: string[]) => {
     if (ids.length) onCloseMany(ids);
+  };
+  const openMenu = (index: number) => {
+    menuAnchor.current = itemRefs.current[index];
+    setMenu(tabs[index].id);
+  };
+
+  // The strip is one stop of the Tab key: the open tab, or the one the arrow
+  // keys moved to. The arrow keys move between tabs; Enter or Space opens one.
+  const focusedIndex = focused ? tabs.findIndex(tab => tab.id === focused) : -1;
+  const stopIndex = focusedIndex >= 0 ? focusedIndex : active;
+  const focusTab = (index: number) => {
+    const next = (index + tabs.length) % tabs.length;
+    setFocused(tabs[next].id);
+    tabRefs.current[next]?.focus();
+  };
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, index: number) => {
+    const handled = (() => {
+      switch (event.key) {
+        case 'ArrowRight': focusTab(index + 1); return true;
+        case 'ArrowLeft': focusTab(index - 1); return true;
+        case 'Home': focusTab(0); return true;
+        case 'End': focusTab(tabs.length - 1); return true;
+        case 'Enter':
+        case ' ': onChange(index); return true;
+        case 'F2':
+          if (!onRename) return false;
+          setRenaming({ id: tabs[index].id, name: displayName(tabs[index].name) });
+          return true;
+        case 'Delete':
+          if (tabs.length < 2) return false;
+          onClose(index);
+          return true;
+        case 'ContextMenu': openMenu(index); return true;
+        case 'F10':
+          if (!event.shiftKey) return false;
+          openMenu(index);
+          return true;
+        default: return false;
+      }
+    })();
+    if (!handled) return;
+    // The key was the tab's: no editor shortcut on it (F2 renames a node, Delete deletes one).
+    event.preventDefault();
+    event.stopPropagation();
   };
 
   const handleDragStart = (e: React.DragEvent, index: number) => {
     setDragIndex(index);
     e.dataTransfer.effectAllowed = 'move';
-    // Hide the default ghost image by using a transparent image
-    const img = new Image();
-    img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-    e.dataTransfer.setDragImage(img, 0, 0);
+    e.dataTransfer.setDragImage(transparentDragImage(), 0, 0);
   };
 
   const handleDragOver = (e: React.DragEvent, index: number) => {
@@ -112,14 +194,7 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
 
   const handleDrop = (e: React.DragEvent, index: number) => {
     e.preventDefault();
-    if (dragIndex === null || dragIndex === index) {
-      setDragIndex(null);
-      setDragOverIndex(null);
-      return;
-    }
-    if (onReorder) {
-      onReorder(dragIndex, index);
-    }
+    if (dragIndex !== null && dragIndex !== index) onReorder?.(dragIndex, index);
     setDragIndex(null);
     setDragOverIndex(null);
   };
@@ -129,7 +204,8 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     setDragOverIndex(null);
   };
 
-  const displayName = (name: string) => (isUntitledWorkflowName(name) ? t('common.untitled') : name);
+  const menuTab = menuIndex >= 0 ? tabs[menuIndex] : null;
+  const actions = menuTab ? saveActions(menuTab) : [];
 
   // The scroll buttons and "+" sit beside the scrolling strip, not in it:
   // they never cover a tab's name, and "+" is on screen however many tabs
@@ -146,52 +222,39 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
           <Icon name="chevronLeft" size={14} />
         </button>
       )}
-      <div className="workflow-tabs-strip" ref={stripRef}>
-      {tabs.map((tab, i) => (
-        <button
-          key={tab.id}
-          ref={el => { tabRefs.current[i] = el; }}
-          className={`wf-tab ${i === active ? 'active' : ''} ${dragOverIndex === i ? 'drag-over' : ''}`}
-          draggable={!!onReorder}
-          onDragStart={e => handleDragStart(e, i)}
-          onDragOver={e => handleDragOver(e, i)}
-          onDrop={e => handleDrop(e, i)}
-          onDragEnd={handleDragEnd}
-          onClick={() => onChange(i)}
-          onMouseDown={e => { if (e.button === 1) { e.preventDefault(); onClose(i); } }}
-          onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id: tab.id }); }}
-          style={{ opacity: dragIndex === i ? 0.4 : 1 }}
-        >
-          {renaming && renaming.id === tab.id ? (
-            <input
-              ref={renameRef}
-              className="text-input"
-              style={{ width: 120, fontSize: 12, padding: '2px 6px' }}
-              value={renaming.name}
-              onChange={e => setRenaming({ id: tab.id, name: e.target.value })}
-              onBlur={handleRenameSubmit}
-              onKeyDown={e => { if (e.key === 'Enter') handleRenameSubmit(); if (e.key === 'Escape') setRenaming(null); }}
-              onClick={e => e.stopPropagation()}
-            />
-          ) : (
-            <span onDoubleClick={() => setRenaming({ id: tab.id, name: displayName(tab.name) })}>
-              {tab.dirty && (
-                <span
-                  className="wf-tab-dirty"
-                  aria-label={t('dialogs.unsavedChangesTitle')}
-                  title={t('dialogs.unsavedChangesTitle')}
-                />
-              )}
-              {displayName(tab.name)}
-            </span>
-          )}
-          {tabs.length > 1 && (
-            <span className="wf-tab-close" onClick={e => { e.stopPropagation(); onClose(i); }}>
-              <Icon name="close" size={12} />
-            </span>
-          )}
-        </button>
-      ))}
+      <div className="workflow-tabs-strip" ref={stripRef} role="tablist" aria-label={t('workflowTabs.listLabel')}>
+        {tabs.map((tab, i) => (
+          <WorkflowTabItem
+            key={tab.id}
+            tab={tab}
+            name={displayName(tab.name)}
+            active={i === active}
+            tabStop={i === stopIndex}
+            closable={tabs.length > 1}
+            dragging={dragIndex === i}
+            dragOver={dragOverIndex === i}
+            draggable={Boolean(onReorder)}
+            itemRef={el => { itemRefs.current[i] = el; }}
+            tabRef={el => { tabRefs.current[i] = el; }}
+            rename={renaming?.id === tab.id ? {
+              ref: renameRef,
+              value: renaming.name,
+              onChange: name => setRenaming({ id: tab.id, name }),
+              onSubmit: handleRenameSubmit,
+              onCancel: () => setRenaming(null),
+            } : null}
+            onSelect={() => { setMenu(null); onChange(i); }}
+            onClose={() => onClose(i)}
+            onStartRename={() => setRenaming({ id: tab.id, name: displayName(tab.name) })}
+            onMenu={() => openMenu(i)}
+            onFocus={() => setFocused(tab.id)}
+            onKeyDown={event => onTabKeyDown(event, i)}
+            onDragStart={e => handleDragStart(e, i)}
+            onDragOver={e => handleDragOver(e, i)}
+            onDrop={e => handleDrop(e, i)}
+            onDragEnd={handleDragEnd}
+          />
+        ))}
       </div>
       {overflow.right && (
         <button
@@ -207,21 +270,134 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
         <Icon name="plus" size={14} />
       </button>
 
-      {menu && menuIndex >= 0 && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
+      {menuTab && (
+        <Menu
+          anchorRef={menuAnchor}
+          label={t('workflowTabs.menuLabel', { name: displayName(menuTab.name) })}
           onClose={() => setMenu(null)}
           items={[
-            { key: 'rename', label: t('workflowTabs.rename'), onClick: () => setRenaming({ id: menu.id, name: displayName(tabs[menuIndex].name) }) },
+            ...(actions.length ? [...actions, { key: 'sep-save', kind: 'separator' as const }] : []),
+            ...(onRename ? [{ key: 'rename', label: t('workflowTabs.rename'), hint: 'F2', onClick: () => setRenaming({ id: menuTab.id, name: displayName(menuTab.name) }) }] : []),
             ...(onDuplicate ? [{ key: 'duplicate', label: t('common.duplicate'), onClick: () => onDuplicate(menuIndex) }] : []),
             { key: 'sep', kind: 'separator' },
-            { key: 'close', label: t('topbar.closeTab'), onClick: () => onClose(menuIndex) },
-            { key: 'close-left', label: t('workflowTabs.closeTabsLeft'), onClick: () => closeMany(tabs.slice(0, menuIndex).map(tab => tab.id)) },
-            { key: 'close-right', label: t('workflowTabs.closeTabsRight'), onClick: () => closeMany(tabs.slice(menuIndex + 1).map(tab => tab.id)) },
-            { key: 'close-others', label: t('topbar.closeOtherTabs'), onClick: () => closeMany(tabs.filter(tab => tab.id !== menu.id).map(tab => tab.id)) },
+            { key: 'close', label: t('topbar.closeTab'), disabled: tabs.length < 2, onClick: () => onClose(menuIndex) },
+            { key: 'close-left', label: t('workflowTabs.closeTabsLeft'), disabled: menuIndex === 0, onClick: () => closeMany(tabs.slice(0, menuIndex).map(tab => tab.id)) },
+            { key: 'close-right', label: t('workflowTabs.closeTabsRight'), disabled: menuIndex === tabs.length - 1, onClick: () => closeMany(tabs.slice(menuIndex + 1).map(tab => tab.id)) },
+            { key: 'close-others', label: t('topbar.closeOtherTabs'), disabled: tabs.length < 2, onClick: () => closeMany(tabs.filter(tab => tab.id !== menuTab.id).map(tab => tab.id)) },
+            { key: 'sep-reopen', kind: 'separator' },
+            { key: 'reopen', commandId: 'tabs.reopenClosed' },
           ]}
         />
+      )}
+    </div>
+  );
+}
+
+interface TabItemProps {
+  tab: WorkflowTab;
+  name: string;
+  active: boolean;
+  /** The tab the Tab key stops at in the strip. */
+  tabStop: boolean;
+  closable: boolean;
+  dragging: boolean;
+  dragOver: boolean;
+  draggable: boolean;
+  itemRef: (el: HTMLDivElement | null) => void;
+  tabRef: (el: HTMLDivElement | null) => void;
+  rename: {
+    ref: React.RefObject<HTMLInputElement | null>;
+    value: string;
+    onChange: (name: string) => void;
+    onSubmit: () => void;
+    onCancel: () => void;
+  } | null;
+  onSelect: () => void;
+  onClose: () => void;
+  onStartRename: () => void;
+  onMenu: () => void;
+  onFocus: () => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+  onDragStart: (e: React.DragEvent) => void;
+  onDragOver: (e: React.DragEvent) => void;
+  onDrop: (e: React.DragEvent) => void;
+  onDragEnd: () => void;
+}
+
+/**
+ * One tab: the tab itself (its name, and the mark of its save state) and,
+ * beside it, its close button. A middle click closes it, a double click or F2
+ * renames it, the context menu opens below it.
+ */
+function WorkflowTabItem({
+  tab, name, active, tabStop, closable, dragging, dragOver, draggable, itemRef, tabRef, rename,
+  onSelect, onClose, onStartRename, onMenu, onFocus, onKeyDown, onDragStart, onDragOver, onDrop, onDragEnd,
+}: TabItemProps) {
+  const { t, i18n } = useTranslation();
+  const attention = needsAttention(tab.save.state);
+  const savingMark = useSavingMark(tab.save.state);
+  const stateText = saveStateText(tab.save, t, i18n.language);
+  const describedBy = `wf-tab-state-${tab.id}`;
+  return (
+    <div
+      ref={itemRef}
+      role="presentation"
+      className={`wf-tab${active ? ' active' : ''}${dragOver ? ' drag-over' : ''}${dragging ? ' dragging' : ''}${attention ? ' needs-attention' : ''}`}
+      title={`${name}\n${stateText}`}
+      draggable={draggable && !rename}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      onClick={onSelect}
+      onDoubleClick={onStartRename}
+      onMouseDown={e => { if (e.button === 1) { e.preventDefault(); if (closable) onClose(); } }}
+      onContextMenu={e => { e.preventDefault(); onMenu(); }}
+    >
+      {rename ? (
+        <input
+          ref={rename.ref}
+          className="text-input wf-tab-rename"
+          aria-label={t('workflowTabs.rename')}
+          value={rename.value}
+          onChange={e => rename.onChange(e.target.value)}
+          onBlur={rename.onSubmit}
+          onKeyDown={e => {
+            if (e.key === 'Enter') rename.onSubmit();
+            if (e.key === 'Escape') { e.preventDefault(); rename.onCancel(); }
+            e.stopPropagation();
+          }}
+          onClick={e => e.stopPropagation()}
+          onDoubleClick={e => e.stopPropagation()}
+        />
+      ) : (
+        <div
+          ref={tabRef}
+          role="tab"
+          className="wf-tab-label"
+          tabIndex={tabStop ? 0 : -1}
+          aria-selected={active}
+          aria-describedby={tab.save.state === 'saved' ? undefined : describedBy}
+          onFocus={onFocus}
+          onKeyDown={onKeyDown}
+        >
+          {attention && <span className="wf-tab-dirty" aria-hidden="true" />}
+          {!attention && savingMark && <span className="wf-tab-saving" aria-hidden="true" />}
+          <span>{name}</span>
+        </div>
+      )}
+      {tab.save.state !== 'saved' && <span id={describedBy} className="wf-tab-state">{stateText}</span>}
+      {closable && (
+        <button
+          type="button"
+          className="wf-tab-close"
+          tabIndex={-1}
+          aria-label={t('workflowTabs.closeNamed', { name })}
+          onClick={e => { e.stopPropagation(); onClose(); }}
+          onDoubleClick={e => e.stopPropagation()}
+        >
+          <Icon name="close" size={12} />
+        </button>
       )}
     </div>
   );

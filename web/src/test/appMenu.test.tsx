@@ -1,11 +1,10 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { APP_MENU, LATER_IDS, SEPARATOR, appMenuCommandIds, visibleEntries } from '../commands/appMenu';
-import { getCommand, registerCommands } from '../commands/registry';
+import { APP_MENU, SEPARATOR, appMenuCommandIds, visibleEntries } from '../commands/appMenu';
+import { getCommand } from '../commands/registry';
 import AppMenu from '../components/layout/AppMenu';
 import { setLanguage } from '../i18n';
 import { setKeybinding } from '../state/keybindings';
-import { COMMAND_GROUPS } from '../state/commandPalette';
 import { applyPalette, getActivePaletteId, setActivePaletteId } from '../state/palettes';
 import { setSetting } from '../settings/store';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -38,14 +37,10 @@ describe('the application menu structure', () => {
   beforeEach(() => { commands = installTestCommands(); });
   afterEach(() => { commands.dispose(); });
 
-  it('names only commands that are registered, or that a later part of the editor registers', () => {
+  it('names only commands that are registered', () => {
     const ids = appMenuCommandIds();
     expect(new Set(ids).size).toBe(ids.length);
-    const unknown = ids.filter(id => !getCommand(id) && !LATER_IDS.includes(id));
-    expect(unknown).toEqual([]);
-    // A later id that has been registered must leave the list, or the list hides typos.
-    expect(LATER_IDS.filter(id => getCommand(id))).toEqual([]);
-    expect(LATER_IDS.filter(id => !ids.includes(id))).toEqual([]);
+    expect(ids.filter(id => !getCommand(id))).toEqual([]);
   });
 
   it('has the five menus, with the features that used to live only in the palette', () => {
@@ -144,18 +139,19 @@ describe('AppMenu', () => {
     expect(commands.services.toggleSetting).toHaveBeenCalledExactlyOnceWith('bionodulo.showMinimap');
   });
 
-  it('skips a command that is not registered or is hidden here, with its separator', async () => {
+  it('skips a command that is hidden here, with its separator, and names Save after what it does', async () => {
     render(<AppMenu />);
     let file = await openSection('File');
-    // workflow.saveCopy and tabs.reopenClosed are not registered yet, and the
-    // workflow picker belongs to the cloud editor: the groups are shorter and
-    // no separator is doubled.
+    // The workflow picker belongs to the cloud editor; on this computer Save
+    // downloads a copy.
     expect(rowNames(file)).toEqual([
-      'New workflow tab', 'Import workflow', 'Export workflow', SEPARATOR,
-      'Duplicate current workflow tab', 'Close current workflow tab', SEPARATOR,
+      'New workflow tab', 'Import workflow', 'Export workflow', 'Save a copy…', SEPARATOR,
+      'Reopen closed tab', 'Duplicate current workflow tab', 'Close current workflow tab', SEPARATOR,
       'Suggest workflow name', 'Copy share URL', SEPARATOR,
       'Settings',
     ]);
+    // Nothing was closed yet, so there is nothing to reopen.
+    expect(within(file).getByRole('menuitem', { name: 'Reopen closed tab' })).toBeDisabled();
     const run = await openSection('Run');
     expect(within(run).getByRole('menuitem', { name: 'Run selected nodes' })).toBeInTheDocument();
     expect(within(run).getByRole('menuitem', { name: 'Run on cloud' })).toBeInTheDocument();
@@ -172,19 +168,11 @@ describe('AppMenu', () => {
     expect(within(view).getByRole('menuitem', { name: 'Open nodes' })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Tab' });
 
-    // A command registered later takes its place without a change to the menu.
-    const dispose = registerCommands([{
-      id: 'workflow.saveCopy', titleKey: 'common.save', group: COMMAND_GROUPS.Workflow, run: () => undefined,
-    }]);
-    try {
-      file = await openSection('File');
-      // The cloud editor also offers the picker of the account's workflows.
-      expect(rowNames(file).slice(0, 6)).toEqual([
-        'New workflow tab', 'Open workflow...', 'Import workflow', 'Export workflow', 'Save', SEPARATOR,
-      ]);
-    } finally {
-      act(() => dispose());
-    }
+    // The cloud editor also offers the picker of the account's workflows, and saves the row.
+    file = await openSection('File');
+    expect(rowNames(file).slice(0, 6)).toEqual([
+      'New workflow tab', 'Open workflow...', 'Import workflow', 'Export workflow', 'Save now', SEPARATOR,
+    ]);
   });
 
   it('disables a row whose command cannot run now', async () => {

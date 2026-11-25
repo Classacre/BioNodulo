@@ -2,7 +2,7 @@
 //
 // Three modes:
 //   - 'manual'  — user clicks Run. No auto-run.
-//   - 'change'  — re-runs 1.5s after the workflow becomes dirty (debounced).
+//   - 'change'  — runs 1.5s after the open workflow is edited (debounced).
 //   - 'instant' — re-runs 250ms after a run this person started for the open
 //                 workflow completes successfully.
 //
@@ -17,7 +17,11 @@ const QUEUE_MODE_KEY = 'bionodulo.queueMode';
 
 export interface UseQueueModeArgs {
   enabled?: boolean;
-  dirty: boolean;
+  /**
+   * What a run of the open workflow is made of: its steps, their values and
+   * links. A change of it while the same workflow stays open is an edit.
+   */
+  contentKey: string;
   /** A run submission request from this editor is in flight. */
   submitting: boolean;
   activeNodes: WorkflowNode[];
@@ -35,7 +39,7 @@ export interface UseQueueModeResult {
 
 export function useQueueMode({
   enabled = true,
-  dirty,
+  contentKey,
   submitting,
   activeNodes,
   latestRun,
@@ -69,21 +73,29 @@ export function useQueueMode({
     triggerRunRef.current = triggerRun;
   }, [triggerRun]);
 
-  // 'change' mode: debounce a run when the workflow becomes dirty. Skip if
-  // the workflow has no executable nodes — notes/reroutes alone shouldn't
-  // trigger a backend run.
+  // 'change' mode: debounce a run once the open workflow holds content that
+  // no run of this mode has started from, after an edit. Opening another
+  // workflow is no edit, and an edit made while a submission is in flight is
+  // run once it is done. Skip if the workflow has no executable nodes —
+  // notes/reroutes alone shouldn't trigger a backend run.
+  const ranFrom = useRef<{ workflowId: string | undefined; key: string }>({ workflowId: activeWorkflowId, key: contentKey });
   useEffect(() => {
+    if (ranFrom.current.workflowId !== activeWorkflowId) {
+      ranFrom.current = { workflowId: activeWorkflowId, key: contentKey };
+      return;
+    }
     if (!enabled || queueMode !== 'change') return;
-    if (!dirty || submitting) return;
+    if (ranFrom.current.key === contentKey || submitting) return;
     const realNodes = (activeNodes || []).filter(
       n => n.type !== 'note' && n.type !== 'reroute',
     );
     if (realNodes.length === 0) return;
     const timer = setTimeout(() => {
+      ranFrom.current = { workflowId: activeWorkflowId, key: contentKey };
       void triggerRunRef.current();
     }, 1500);
     return () => clearTimeout(timer);
-  }, [enabled, queueMode, dirty, submitting, activeNodes]);
+  }, [enabled, queueMode, contentKey, submitting, activeNodes, activeWorkflowId]);
 
   // 'instant' mode: re-run the open workflow as soon as a run this person
   // started for it finishes successfully, also one started before a reload.

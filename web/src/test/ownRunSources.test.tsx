@@ -121,11 +121,12 @@ const SOURCES: Source[] = [
   {
     name: 'the "On change" queue mode',
     start: async () => {
-      const view = renderHook(() => useQueueMode({
-        dirty: true, submitting: false, activeNodes: workflow.nodes, latestRun: undefined, activeWorkflowId: workflow.id,
+      const view = renderHook(({ contentKey }) => useQueueMode({
+        contentKey, submitting: false, activeNodes: workflow.nodes, latestRun: undefined, activeWorkflowId: workflow.id,
         triggerRun: () => submit('change', {}),
-      }));
+      }), { initialProps: { contentKey: 'opened' } });
       act(() => view.result.current.setQueueMode('change'));
+      view.rerender({ contentKey: 'edited' });
       await vi.waitFor(() => expect(getRuns().some(run => run.run_id === 'change-1')).toBe(true), { timeout: 4_000 });
       act(() => view.result.current.setQueueMode('manual'));
       view.unmount();
