@@ -10,8 +10,10 @@
   cursor: pointer; transition: all 0.15s;
 }
 .btn:hover { background: var(--surface-2); }
-.btn-primary { background: var(--accent); color: white; border-color: var(--accent-dark); }
-.btn-primary:hover { background: var(--accent-dark); }
+/* The label takes --accent-contrast, which keeps 4.5:1 on the accent in every
+   palette; under the pointer the fill moves away from it (--accent-hover). */
+.btn-primary { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent-dark); }
+.btn-primary:hover { background: var(--accent-hover); }
 .btn-ai {
   background: linear-gradient(135deg, #f472b6, #a855f7, #6366f1);
   color: white;

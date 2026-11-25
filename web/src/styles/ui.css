@@ -99,9 +99,9 @@
 .bn-ui-button-primary {
   background: var(--accent);
   border-color: var(--accent-dark);
-  color: #fff;
+  color: var(--accent-contrast);
 }
-.bn-ui-button-primary:hover { background: var(--accent-dark); }
+.bn-ui-button-primary:hover { background: var(--accent-hover); }
 .bn-ui-button-danger {
   background: var(--danger);
   border-color: var(--danger);
