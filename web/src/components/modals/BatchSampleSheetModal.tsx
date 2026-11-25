@@ -3,7 +3,8 @@ import type { ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Skeleton } from '../ui/Skeleton';
-import type { Workflow, WorkflowNode, WorkflowParameter } from '../../types';
+import { sheetBlockers, sheetSummary } from '../../features/issues/useRunGate';
+import type { ObjectInfo, Workflow, WorkflowNode, WorkflowParameter } from '../../types';
 import { coerceWorkflowParameterInput } from '../../utils/workflowParameters';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
@@ -13,12 +14,17 @@ export interface SampleSheetRun {
   name: string;
   workflow: Workflow;
   parameters?: Record<string, unknown>;
+  /** The column that set a node's parameter, by "<node id>::<parameter>": what a refusal names. */
+  columns?: Record<string, string>;
 }
 
 interface BatchSampleSheetModalProps {
   workflow: Workflow;
+  /** The node catalogue, to check each row as it will run before anything is sent. */
+  objectInfo?: ObjectInfo;
   onClose: () => void;
-  onSubmit: (runs: SampleSheetRun[]) => void | Promise<void>;
+  /** Resolves to the ids of the runs started; none keeps the dialog and its sheet open. */
+  onSubmit: (runs: SampleSheetRun[]) => Promise<readonly string[]>;
 }
 
 interface ParsedSheet {
@@ -108,7 +114,7 @@ function workflowParameterName(mapping: string): string | null {
   return mapping.slice(WORKFLOW_PARAMETER_PREFIX.length);
 }
 
-export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: BatchSampleSheetModalProps) {
+export default function BatchSampleSheetModal({ workflow, objectInfo = {}, onClose, onSubmit }: BatchSampleSheetModalProps) {
   const { t } = useTranslation();
   const [rawText, setRawText] = useState('');
   const [columnMap, setColumnMap] = useState<Record<number, string>>({});
@@ -199,8 +205,9 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
     parsed.rows.forEach((row, rowIndex) => {
       const overrides = new Map<string, Record<string, unknown>>();
       const workflowParameterOverrides: Record<string, unknown> = {};
+      const columns: Record<string, string> = {};
       let rowName = `${namePrefix} ${rowIndex + 1}`;
-      parsed.headers.forEach((_, columnIndex) => {
+      parsed.headers.forEach((header, columnIndex) => {
         const mapping = columnMap[columnIndex];
         const rawValue = row[columnIndex] ?? '';
         if (!mapping || mapping === SKIP_VALUE) return;
@@ -224,6 +231,7 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
         const existing = overrides.get(nodeId) ?? {};
         existing[paramKey] = coerceValue(rawValue, node.params?.[paramKey]);
         overrides.set(nodeId, existing);
+        columns[mapping] = header || t('batchSampleSheet.columnFallback', { index: columnIndex + 1 });
       });
 
       const nextNodes = workflow.nodes.map(node => {
@@ -236,6 +244,7 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
         name: rowName,
         workflow: { ...workflow, nodes: nextNodes, name: rowName },
         parameters: workflowParameterOverrides,
+        columns,
       });
     });
     return runs;
@@ -259,11 +268,19 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
       setError(t('batchSampleSheet.errors.noMapping'));
       return;
     }
+    const runs = buildRuns();
+    // A cell the sheet left empty is named here, where the sheet can be fixed.
+    const rows = sheetBlockers(runs, workflow, objectInfo).rows;
+    if (rows.length > 0) {
+      setError(sheetSummary(rows));
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
-      await onSubmit(buildRuns());
-      onClose();
+      const started = await onSubmit(runs);
+      if (started.length > 0) onClose();
+      else setError(t('batchSampleSheet.errors.notStarted'));
     } catch (err) {
       logError('batchSampleSheet.submit', err);
       setError(t('console.actions.sampleSheetBatchFailed'));
@@ -375,7 +392,7 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
             </ol>
           </div>
         )}
-        {error && <div style={{ color: 'var(--danger, #dc3545)', fontSize: 12 }}>{error}</div>}
+        {error && <div role="alert" style={{ color: 'var(--danger, #dc3545)', fontSize: 12, whiteSpace: 'pre-line' }}>{error}</div>}
       </div>
     </Dialog>
   );

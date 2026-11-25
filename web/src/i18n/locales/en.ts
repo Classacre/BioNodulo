@@ -398,7 +398,7 @@ const en = {
     queueModeInstant: 'Instant',
     queueModePaused: '{{mode}}, paused',
     queuePausedRoom: 'Paused while this workflow is shared: what others change is not run by itself. Press Run to run it.',
-    queuePausedForeign: 'Paused: this workflow holds changes that were not made here (in a shared session, by the assistant or from a link). Press Run once to run it; after that your own changes run it again.',
+    queuePausedForeign: 'Paused: this workflow holds changes that were not made here (in a shared session or by the assistant). Press Run once to run it; after that your own changes run it again.',
     batchFromSheet: 'Batch from sheet...',
     runOnCloud: 'Run on cloud',
     aiAssistant: 'AI Assistant',
@@ -2176,6 +2176,12 @@ const en = {
     gate: {
       fixToRun_one: 'Fix {{count}} issue before running',
       fixToRun_other: 'Fix {{count}} issues before running',
+      sheetRows_one: 'Fix {{count}} row of the sheet before running',
+      sheetRows_other: 'Fix {{count}} rows of the sheet before running',
+      sheetCell: 'Row {{row}} ({{name}}): column "{{column}}" is empty, and {{node}} needs it',
+      sheetRow: 'Row {{row}} ({{name}}): {{node}}: {{problem}}',
+      sheetMore_one: 'and {{count}} more',
+      sheetMore_other: 'and {{count}} more',
     },
     missingTools: {
       title_one: 'This workflow needs {{count}} tool that is not installed',
@@ -2279,6 +2285,7 @@ const en = {
       emptySheet: 'Paste or upload a CSV/TSV sample sheet first.',
       noRows: 'Sample sheet has no data rows.',
       noMapping: 'Map at least one column to a node parameter.',
+      notStarted: 'No run was started. The sheet is kept: fix what the message says and queue the runs again.',
     },
   },
   importModal: {

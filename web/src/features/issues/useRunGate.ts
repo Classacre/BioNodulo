@@ -8,7 +8,10 @@
 // sample sheet are not asked about tools. A run no one pressed (a queue mode
 // running after an edit or a finished run) is refused without a word: nothing
 // opens, nothing pulses and nothing is asked, since the person is busy editing;
-// the top bar and the Issues count already say the workflow cannot run.
+// the top bar and the Issues count already say the workflow cannot run. A
+// sample sheet is checked row by row: an input that a column of the sheet
+// leaves empty is named by its row and column, since Issues lists the open
+// workflow's problems, not the sheet's.
 
 import { getDefaultStore } from 'jotai';
 import { environmentInstallAtom, installWorkflowEnvironment } from '../../hooks/workflow/useDependencyInstall';
@@ -29,16 +32,28 @@ const store = getDefaultStore();
 /** The fixed id of the gate's message, so a second refused press updates it instead of stacking. */
 export const RUN_GATE_TOAST_ID = 'run-gate';
 
+/** A row of a sample sheet, as it will run. */
+export interface GatedSample {
+  workflow: Workflow;
+  /** Its place among the sheet's rows, from 0. */
+  rowIndex?: number;
+  name?: string;
+  /** The column of the sheet that set a node's parameter, by "<node id>::<parameter>". */
+  columns?: Readonly<Record<string, string>>;
+}
+
 /** What the gate needs to know about the press. */
 export interface GatedRun {
   workflow: Workflow;
   /** Run selected: only these nodes, and those they read from, have to be ready. */
   targetNodes?: string[];
   /** A sample sheet: each row's workflow is checked as it will run. */
-  samples?: { workflow: Workflow }[];
+  samples?: GatedSample[];
   /** 'auto' when a queue mode started the run rather than a press. */
   trigger?: 'auto';
 }
+
+const gated = (issues: Issue[]) => issues.filter(issue => GATED_KINDS.has(issue.kind) && issue.severity === 'blocker');
 
 /** The node ids the run executes: the targets and every node upstream of them. */
 function upstreamOf(workflow: Workflow, targets: readonly string[]): Set<string> {
@@ -58,7 +73,6 @@ function upstreamOf(workflow: Workflow, targets: readonly string[]): Set<string>
 
 /** The blockers that stop this press; the open workflow's are published for the panel and the canvas. */
 export function runBlockers(run: GatedRun, objectInfo: ObjectInfo): Issue[] {
-  const gated = (issues: Issue[]) => issues.filter(issue => GATED_KINDS.has(issue.kind) && issue.severity === 'blocker');
   const own = gated(recheckGraph(run.workflow, objectInfo));
   if (run.samples) {
     const seen = new Map<string, Issue>();
@@ -69,6 +83,50 @@ export function runBlockers(run: GatedRun, objectInfo: ObjectInfo): Issue[] {
   const scope = upstreamOf(run.workflow, run.targetNodes);
   // A node inside a subgraph runs when the subgraph does.
   return own.filter(issue => scope.has(issue.path?.[0] ?? issue.nodeId ?? ''));
+}
+
+/** What stops one row of a sample sheet and is the sheet's to fix. */
+export interface SheetRowProblem {
+  /** The row's number in the sheet, from 1. */
+  row: number;
+  name: string;
+  /** The column that left the input empty, when a column set it. */
+  column?: string;
+  issue: Issue;
+}
+
+/**
+ * The blockers of a sample sheet's rows, split by who fixes them: an input a
+ * column of the sheet sets, or that the open workflow fills and a row does
+ * not, is the sheet's (by row, in sheet order); an input the workflow leaves
+ * empty and no column sets is the workflow's, listed in Issues.
+ */
+export function sheetBlockers(samples: readonly GatedSample[], workflow: Workflow, objectInfo: ObjectInfo): {
+  rows: SheetRowProblem[];
+  workflow: Issue[];
+} {
+  const own = new Set(gated(checkGraph(workflow, objectInfo)).map(issue => issue.id));
+  const rows: SheetRowProblem[] = [];
+  const ofWorkflow = new Map<string, Issue>();
+  samples.forEach((sample, index) => {
+    for (const issue of gated(checkGraph(sample.workflow, objectInfo))) {
+      const column = !issue.path?.length && issue.nodeId && issue.input ? sample.columns?.[`${issue.nodeId}::${issue.input}`] : undefined;
+      if (column === undefined && own.has(issue.id)) ofWorkflow.set(issue.id, issue);
+      else rows.push({ row: (sample.rowIndex ?? index) + 1, name: sample.name ?? sample.workflow.name, column, issue });
+    }
+  });
+  return { rows, workflow: [...ofWorkflow.values()] };
+}
+
+/** One line that names a row's problem: the row, the column when one set the input, the node and the input. */
+export function sheetProblemText(problem: SheetRowProblem): string {
+  const values = {
+    row: problem.row, name: problem.name, node: problem.issue.title,
+    problem: i18n.t(problem.issue.message.key, problem.issue.message.values),
+  };
+  return problem.column === undefined
+    ? i18n.t('issues.gate.sheetRow', values)
+    : i18n.t('issues.gate.sheetCell', { ...values, column: problem.column });
 }
 
 /** Makes the ports that need a link pulse once, so the eye finds them. */
@@ -137,11 +195,30 @@ export function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): boolean 
     return true;
   }
   if (run.trigger === 'auto') return false;
+  if (run.samples) {
+    const sheet = sheetBlockers(run.samples, run.workflow, objectInfo);
+    if (sheet.workflow.length === 0) {
+      toast.warning(i18n.t('issues.gate.sheetRows', { count: new Set(sheet.rows.map(problem => problem.row)).size }), {
+        id: RUN_GATE_TOAST_ID, message: sheetSummary(sheet.rows),
+      });
+      return false;
+    }
+    blockers.splice(0, blockers.length, ...sheet.workflow);
+  }
   openPanel('issues');
   toast.warning(i18n.t('issues.gate.fixToRun', { count: blockers.length }), { id: RUN_GATE_TOAST_ID });
   pulseIssuePorts();
   revealFirstBlocker(blockers[0]);
   return false;
+}
+
+/** The rows' problems, a line each, as many as a message has room for. */
+export const SHEET_PROBLEMS_SHOWN = 3;
+
+export function sheetSummary(rows: readonly SheetRowProblem[]): string {
+  const lines = rows.slice(0, SHEET_PROBLEMS_SHOWN).map(sheetProblemText);
+  if (rows.length > SHEET_PROBLEMS_SHOWN) lines.push(i18n.t('issues.gate.sheetMore', { count: rows.length - SHEET_PROBLEMS_SHOWN }));
+  return lines.join('\n');
 }
 
 /** Workflows the person chose to run without their missing tools, until the page closes; by workflow and environment. */

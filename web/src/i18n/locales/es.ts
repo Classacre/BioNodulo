@@ -396,7 +396,7 @@ const es = {
     queueModeInstant: 'Instantáneo',
     queueModePaused: '{{mode}}, en pausa',
     queuePausedRoom: 'En pausa mientras este flujo de trabajo está compartido: lo que cambian otras personas no se ejecuta solo. Pulsa Ejecutar para ejecutarlo.',
-    queuePausedForeign: 'En pausa: este flujo de trabajo tiene cambios que no se hicieron aquí (en una sesión compartida, por el asistente o desde un enlace). Pulsa Ejecutar una vez para ejecutarlo; después, tus propios cambios lo vuelven a ejecutar.',
+    queuePausedForeign: 'En pausa: este flujo de trabajo tiene cambios que no se hicieron aquí (en una sesión compartida o por el asistente). Pulsa Ejecutar una vez para ejecutarlo; después, tus propios cambios lo vuelven a ejecutar.',
     batchFromSheet: 'Lote desde hoja...',
     runOnCloud: 'Ejecutar en la nube',
     aiAssistant: 'Asistente de IA',
@@ -2174,6 +2174,12 @@ const es = {
     gate: {
       fixToRun_one: 'Corrige {{count}} incidencia antes de ejecutar',
       fixToRun_other: 'Corrige {{count}} incidencias antes de ejecutar',
+      sheetRows_one: 'Corrige {{count}} fila de la hoja antes de ejecutar',
+      sheetRows_other: 'Corrige {{count}} filas de la hoja antes de ejecutar',
+      sheetCell: 'Fila {{row}} ({{name}}): la columna "{{column}}" está vacía y {{node}} la necesita',
+      sheetRow: 'Fila {{row}} ({{name}}): {{node}}: {{problem}}',
+      sheetMore_one: 'y {{count}} más',
+      sheetMore_other: 'y {{count}} más',
     },
     missingTools: {
       title_one: 'Este flujo de trabajo necesita {{count}} herramienta que no está instalada',
@@ -2277,6 +2283,7 @@ const es = {
       emptySheet: 'Pega o sube primero una hoja de muestras CSV/TSV.',
       noRows: 'La hoja de muestras no tiene filas de datos.',
       noMapping: 'Asigna al menos una columna a un parámetro de nodo.',
+      notStarted: 'No se inició ninguna ejecución. La hoja se conserva: corrige lo que dice el mensaje y vuelve a encolar las ejecuciones.',
     },
   },
   importModal: {
