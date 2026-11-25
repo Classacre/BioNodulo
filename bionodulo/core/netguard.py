@@ -103,6 +103,11 @@ def assert_safe_url(
 async def assert_safe_url_async(url: str, *, allow_private: bool | None = None) -> None:
     """:func:`assert_safe_url` with the name lookup done by the running loop."""
     host, port = _target(url)
+    await assert_safe_host_async(host, port, allow_private=allow_private)
+
+
+async def assert_safe_host_async(host: str, port: int, *, allow_private: bool | None = None) -> None:
+    """:func:`assert_safe_url_async` for a connection that has no URL, such as one to a mail server."""
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror:

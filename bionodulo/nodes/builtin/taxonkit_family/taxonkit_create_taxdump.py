@@ -61,12 +61,16 @@ class TaxonkitCreateTaxdumpNode(TaxonkitBase):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        # taxonkit writes the taxdump files into --out-dir and, with --force, removes an existing
-        # one first: it is a folder inside the step's own folder, never the folder itself.
-        value = inputs.get("out_dir")
-        if value in (None, ""):
-            return True
-        return step_path_refusal("out_dir", str(value)) or True
+        # The help says taxonkit writes a file or folder here: a name inside the step's
+        # own folder, never the folder itself.
+        for name in ('out_dir',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = step_path_refusal(name, str(value))
+            if refusal is not None:
+                return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

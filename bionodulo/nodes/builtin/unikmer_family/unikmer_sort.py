@@ -56,20 +56,24 @@ class UnikmerSortNode(UnikmerBase):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        tmp_dir = inputs.get("tmp_dir")
-        if tmp_dir in (None, ""):
-            return True
-        refusal = scratch_place_refusal("tmp_dir", str(tmp_dir), output=inputs.get("output"))
-        if refusal is not None:
-            return refusal
-        # unikmer keeps its chunk files in <tmp_dir>/stdout.tmp (the node writes
-        # to stdout), removes them and the folder when it is done, and with
-        # --force first deletes a stdout.tmp that is already there, whoever made it.
-        if is_absolute_name(str(tmp_dir)) and bool(inputs.get("force")):
-            return (
-                "Input 'force' cannot be used with a tmp_dir outside the step's own folder: unikmer would delete "
-                "stdout.tmp in that folder, which it may not have made"
-            )
+        # A scratch folder: inside the step's own folder, or an existing folder a person
+        # chose outside everything BioNodulo owns.
+        for name in ('tmp_dir',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = scratch_place_refusal(name, str(value), output=inputs.get("output"))
+            if refusal is not None:
+                return refusal
+            if not is_absolute_name(str(value)):
+                continue
+            # The help says force overwrites the scratch folder: unikmer first deletes
+            # what it finds there, whoever made it.
+            if bool(inputs.get('force')):
+                return (
+                    f"Input 'force' cannot be used with a {name} outside the step's own "
+                    "folder: unikmer would delete what it finds there, which it may not have made"
+                )
         return True
 
     @classmethod

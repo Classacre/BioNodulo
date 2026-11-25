@@ -80,20 +80,22 @@ class SeqfuTrimNode(SeqfuBase):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        # seqfu writes its statistics to this file: a name inside the step's own folder.
-        stats_json = inputs.get("stats_json")
-        if stats_json not in (None, ""):
-            refusal = step_path_refusal("stats_json", str(stats_json))
+        # The help says seqfu writes a file or folder here: a name inside the step's
+        # own folder, never the folder itself.
+        for name in ('stats_json',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = step_path_refusal(name, str(value))
             if refusal is not None:
                 return refusal
-        # The help calls these output suffixes: the end of a file name, which
-        # must not carry the name into another folder.
-        for name in ("r1_suffix", "r2_suffix"):
+        # The end of an output file name, which must not carry the name into another folder.
+        for name in ('r1_suffix', 'r2_suffix'):
             suffix = str(inputs.get(name) or "")
             if any(character in "/\\:" or not character.isprintable() for character in suffix):
                 return (
-                    f"Input '{name}' is the end of an output file name and must not hold a path separator, "
-                    "':' or a control character"
+                    f"Input '{name}' is the end of an output file name and must not hold a path "
+                    "separator, ':' or a control character"
                 )
         return True
 

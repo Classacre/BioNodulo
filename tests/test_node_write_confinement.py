@@ -3,7 +3,9 @@
 One section per row of the survey (findings/node-code-routes.md, writers):
 
 - W9, W10, W11: output folders, files and prefixes the generic seqkit,
-  taxonkit, csvtk, unikmer and seqfu nodes take from an input.
+  taxonkit, csvtk, unikmer and seqfu nodes take from an input (also the
+  reports and images their help pages name, which the node generator
+  checks the same way).
 - W12, W13, W14, W16, W22: sample names, labels and folder names that become
   file names (artic_minion, cat_prepare, pbsv, melt, smoove, mlst, amplican,
   compleasm).
@@ -192,6 +194,10 @@ elif tool == "unikmer" and sub == "tsplit":
     touch(Path(value("--out-dir")) / f"{value('--out-prefix', 'tsplit')}-1.unik")
 elif tool == "unikmer" and sub in ("sort", "merge"):
     touch(Path(value("--tmp-dir", ".")) / "stdout.tmp" / "chunk_1.unik")
+elif tool in ("seqkit", "csvtk", "seqfu") and sub in ("bam", "watch", "rmdup", "derep"):
+    for flag in ("--count", "--img", "--image", "--json", "--dup-num-file", "--dup-seqs-file"):
+        if value(flag):
+            touch(value(flag))
 elif tool == "seqfu" and value("--stats-json"):
     touch(value("--stats-json"))
 elif tool == "seqfu" and value("--report"):
@@ -411,8 +417,18 @@ GENERIC_ROWS: dict[str, tuple[dict[str, Any], str, str, str]] = {
     "csvtk_split": ({"table": "table.tsv"}, "out_prefix", "--out-prefix", "name"),
     "seqkit_split": ({"sequence": "reads.fa"}, "out_prefix", "--out-prefix", "name"),
     "unikmer_tsplit": ({"input": "kmers.unik"}, "out_prefix", "--out-prefix", "name"),
+    "seqkit_bam": ({"sequence": "reads.bam"}, "count", "--count", "place"),
+    "seqkit_rmdup": ({"sequence": "reads.fa"}, "dup_seqs_file", "--dup-seqs-file", "place"),
+    "seqkit_watch": ({"sequence": "reads.fq"}, "img", "--img", "place"),
+    "csvtk_watch": ({"table": "table.tsv"}, "image", "--image", "place"),
+    "seqfu_derep": ({"input": "reads.fa"}, "json", "--json", "place"),
 }
-SEQKIT_SPLIT_PREFIXES = ["out_prefix", "by_id_prefix", "by_part_prefix", "by_region_prefix", "by_size_prefix"]
+# Nodes with more than one such input: every one of them follows the rule.
+GENERIC_NAMES = {
+    "seqkit_split": ["out_prefix", "by_id_prefix", "by_part_prefix", "by_region_prefix", "by_size_prefix"],
+    "seqkit_bam": ["count", "img"],
+    "seqkit_rmdup": ["dup_num_file", "dup_seqs_file"],
+}
 HOSTILE_PLACES = ["../escaped", "../../../escaped", "sub/../../escaped", "/ABSOLUTE/escaped", "C:/escaped", "."]
 HONEST_PLACES = ["renamed2", "results/out.txt", "./report.json"]
 HOSTILE_NAMES = ["../escaped", "sub/part", "/ABSOLUTE/escaped", ".hidden", "-option", "two words", "a;b"]
@@ -432,7 +448,7 @@ def _generic_cases(hostile: bool) -> list[tuple[str, str, str]]:
     for node_id, (_base, name, _flag, kind) in GENERIC_ROWS.items():
         values = (HOSTILE_PLACES if kind == "place" else HOSTILE_NAMES) if hostile else (
             HONEST_PLACES if kind == "place" else HONEST_NAMES)
-        names = SEQKIT_SPLIT_PREFIXES if node_id == "seqkit_split" else [name]
+        names = GENERIC_NAMES.get(node_id, [name])
         cases += [(node_id, input_name, value) for input_name in names for value in values]
     return cases
 
@@ -455,7 +471,9 @@ def test_a_generic_output_flag_outside_the_step_folder_is_refused(
     ("taxonkit_create_taxdump", "out_dir", "../../escaped"), ("seqkit_fish", "out_bam", "../escaped.bam"),
     ("seqfu_trim", "stats_json", "/ABSOLUTE/stats.json"), ("seqfu_cat", "report", "../../report.txt"),
     ("csvtk_split", "out_prefix", "../../../escaped"), ("seqkit_split", "by_part_prefix", "../../escaped"),
-    ("unikmer_tsplit", "out_prefix", "../../escaped"),
+    ("unikmer_tsplit", "out_prefix", "../../escaped"), ("seqkit_bam", "img", "/ABSOLUTE/escaped.pdf"),
+    ("seqkit_rmdup", "dup_num_file", "../escaped.txt"), ("seqkit_watch", "img", "../../escaped.png"),
+    ("csvtk_watch", "image", "/ABSOLUTE/escaped.png"), ("seqfu_derep", "json", "../escaped.json"),
 ])
 def test_a_generic_hostile_flag_writes_nothing_outside_the_step_folder(
     registry: NodeRegistry, place: Place, node_id: str, name: str, value: str,
@@ -478,7 +496,7 @@ def test_an_honest_generic_flag_runs_as_before_inside_the_step_folder(
     registry: NodeRegistry, place: Place, node_id: str, name: str, value: str,
 ) -> None:
     _base, _input, flag, kind = GENERIC_ROWS[node_id]
-    flag = "--" + name.replace("_", "-") if node_id == "seqkit_split" else flag
+    flag = "--" + name.replace("_", "-") if node_id in GENERIC_NAMES else flag
     node_class = _node(registry, node_id)
     inputs = _generic_inputs(place, node_id, name, value)
     if kind == "place" and "/" in value:
@@ -494,18 +512,24 @@ def test_an_honest_generic_flag_runs_as_before_inside_the_step_folder(
     assert place.outside_the_step() == before
 
 
-@pytest.mark.parametrize(("name", "value", "accepted"), [
-    ("r1_suffix", "_R1.fastq", True), ("r2_suffix", ".R2.fq.gz", True),
-    ("r1_suffix", "/../../x", False), ("r2_suffix", "_R2\\..\\x", False), ("r1_suffix", "_R1\n.fq", False),
+@pytest.mark.parametrize(("node_id", "name", "value", "accepted"), [
+    ("seqfu_trim", "r1_suffix", "_R1.fastq", True), ("seqfu_trim", "r2_suffix", ".R2.fq.gz", True),
+    ("seqfu_trim", "r1_suffix", "/../../x", False), ("seqfu_trim", "r2_suffix", "_R2\\..\\x", False),
+    ("seqfu_trim", "r1_suffix", "_R1\n.fq", False),
+    ("unikmer_grep", "out_suffix", ".unik", True), ("unikmer_grep", "out_suffix", "/../../x", False),
+    ("seqkit_split", "extension", ".gz", True), ("seqkit_split", "extension", ".fa.zst", True),
+    ("seqkit_split", "extension", "/../../x", False), ("seqkit_split", "extension", ".gz/../../x", False),
 ])
-def test_the_seqfu_trim_output_suffixes_carry_no_folder(
-    registry: NodeRegistry, place: Place, name: str, value: str, accepted: bool,
+def test_the_end_of_a_generic_output_file_name_carries_no_folder(
+    registry: NodeRegistry, place: Place, node_id: str, name: str, value: str, accepted: bool,
 ) -> None:
-    inputs = {"input": place.data_file("reads.fq"), name: value}
+    port = {"seqfu_trim": "input", "unikmer_grep": "input", "seqkit_split": "sequence"}[node_id]
+    inputs = {port: place.data_file("reads.fq"), "query": "ACGT", name: value}
 
-    validation = _node(registry, "seqfu_trim").VALIDATE_INPUTS(inputs)
+    validation = _node(registry, node_id).VALIDATE_INPUTS(inputs)
 
     assert (validation is True) is accepted
+    assert accepted or f"Input '{name}'" in str(validation)
 
 
 # --- W12, W13, W14, W16, W22: names and labels that become file names -------------------------------
@@ -970,14 +994,29 @@ def test_honest_s3_extra_arguments_are_accepted(
     ) is True
 
 
+@pytest.mark.parametrize("node_id", ["s3_download", "s3_upload"])
+@pytest.mark.parametrize("extra_args", ["--debug", "--debu", "--deb", "--de", "--DEBUG", "--debug=true",
+                                        "--only-show-errors --debug", "--region eu-west-1 --deb"])
+def test_s3_extra_arguments_that_log_the_session_token_are_refused(
+    registry: NodeRegistry, place: Place, node_id: str, extra_args: str,
+) -> None:
+    local_path = place.data_file("upload.txt") if node_id == "s3_upload" else "download.txt"
+
+    validation = _node(registry, node_id).VALIDATE_INPUTS(
+        {"bucket": "lab-bucket", "key": "k", "local_path": local_path, "extra_args": extra_args}
+    )
+
+    assert isinstance(validation, str) and "session token" in validation
+
+
 def test_an_abbreviated_sensitive_aws_option_is_redacted_and_an_exact_shorter_option_is_not() -> None:
     from bionodulo.nodes.builtin.cloud_storage_family.adapter import redacted_command
 
     assert redacted_command(
         ["aws", "s3", "cp", "a", "b", "--sse-c-k", "secret", "--sse-c-copy-source-k=secret2", "--sse", "aws:kms",
-         "--sse-c", "AES256"]
+         "--sse-c", "AES256", "--sse-c-copy-source", "AES256"]
     ) == ["aws", "s3", "cp", "a", "b", "--sse-c-k", "[REDACTED]", "--sse-c-copy-source-k=[REDACTED]", "--sse",
-          "aws:kms", "--sse-c", "AES256"]
+          "aws:kms", "--sse-c", "AES256", "--sse-c-copy-source", "AES256"]
 
 
 @pytest.mark.parametrize("bucket", ["evil.example#", "evil.example?x=", "user@evil.example", "evil.example:80",
@@ -1254,6 +1293,18 @@ class _Proxy(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self) -> None:  # noqa: N802 - the name http.server calls
+        type(self).requested.append(self.path)
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path.endswith("/redirect-private"):
+            self.send_response(307)
+            self.send_header("Location", "http://private.test/hook")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(204)
+        self.end_headers()
+
     def log_message(self, *_args: Any) -> None:
         return None
 
@@ -1444,8 +1495,83 @@ def test_example_data_holds_only_what_the_manifest_names(place: Place, monkeypat
     again = input_adapter._resolve_example_data_fallback("examples/data/demo", context)
 
     assert again == first
-    assert sorted(path.name for path in again.iterdir() if not path.name.startswith(".")) == ["a.txt"]
+    assert sorted(path.name for path in again.iterdir()) == ["a.txt"]
     assert (again / "a.txt").read_text(encoding="utf-8") == "generated"
+
+
+def _demo_manifest(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A two-file example-data category ``demo`` (one file in a sub-folder); returns what each generation made."""
+    import bionodulo.manager.example_data as example_data
+
+    made: list[str] = []
+
+    def generator(name: str) -> Any:
+        def generate(dest: Path) -> None:
+            made.append(name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(f"generated {name}", encoding="utf-8")
+        return generate
+
+    monkeypatch.setattr(example_data, "EXAMPLE_DATA_MANIFEST", [
+        SimpleNamespace(category="demo", filename=name, url=None, generator=generator(name))
+        for name in ("a.txt", "pod5/b.pod5")
+    ])
+    return made
+
+
+def test_a_folder_of_example_data_copied_into_a_step_holds_no_download_record(
+    registry: NodeRegistry, place: Place, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _demo_manifest(monkeypatch)
+    run = _node(registry, "input_directory")().run
+
+    whole = asyncio.run(run(directory="examples/data/demo", context=_input_context(place, "whole")))
+    part = asyncio.run(run(directory="examples/data/demo/pod5", context=_input_context(place, "part")))
+
+    copied = Path(whole["outputs"]["directory"])
+    assert sorted(path.relative_to(copied).as_posix() for path in copied.rglob("*")) == [
+        "a.txt", "pod5", "pod5/b.pod5"]
+    assert sorted(path.name for path in Path(part["outputs"]["directory"]).rglob("*")) == ["b.pod5"]
+    records = place.workspace / ".bionodulo" / "url_cache" / "examples_data" / ".records" / "demo"
+    assert sorted(path.relative_to(records).as_posix() for path in records.rglob("*.json")) == [
+        ".a.txt.bionodulo-download.json", "pod5/.b.pod5.bionodulo-download.json"]
+
+
+def test_example_data_recorded_next_to_its_file_is_still_used_and_its_record_moved_out(
+    place: Place, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = _demo_manifest(monkeypatch)
+    context = SimpleNamespace(workspace_dir=place.workspace)
+    folder = input_adapter._resolve_example_data_fallback("examples/data/demo", context)
+    assert folder is not None and made == ["a.txt", "pod5/b.pod5"]
+    # The layout of the previous version: each record beside its file.
+    records = folder.parent / ".records" / "demo"
+    for name in ("a.txt", "pod5/b.pod5"):
+        moved = input_adapter._record_path(records / name)
+        moved.replace(input_adapter._record_path(folder / name))
+    shutil.rmtree(records)
+
+    again = input_adapter._resolve_example_data_fallback("examples/data/demo", context)
+
+    assert again == folder
+    assert made == ["a.txt", "pod5/b.pod5"]
+    assert sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*")) == ["a.txt", "pod5", "pod5/b.pod5"]
+    assert input_adapter._record_path(records / "a.txt").is_file()
+    assert input_adapter._record_path(records / "pod5" / "b.pod5").is_file()
+
+
+def test_example_data_changed_after_it_was_recorded_is_made_again(place: Place,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    made = _demo_manifest(monkeypatch)
+    context = SimpleNamespace(workspace_dir=place.workspace)
+    folder = input_adapter._resolve_example_data_fallback("examples/data/demo", context)
+    assert folder is not None
+    (folder / "a.txt").write_text("swapped", encoding="utf-8")
+
+    input_adapter._resolve_example_data_fallback("examples/data/demo", context)
+
+    assert made == ["a.txt", "pod5/b.pod5", "a.txt"]
+    assert (folder / "a.txt").read_text(encoding="utf-8") == "generated a.txt"
 
 
 def test_the_run_plumbing_output_dir_never_moves_an_input_node(place: Place) -> None:
@@ -1478,3 +1604,140 @@ def test_no_command_node_runs_when_a_name_is_refused(registry: NodeRegistry, pla
     with pytest.raises(ValueError, match="out_dir"):
         asyncio.run(node.run(sequence=place.data_file("reads.fa"), out_dir=place.home.as_posix(), context=context))
     assert started == []
+
+
+# --- Outbound addresses: Notification and Workflow Trigger ----------------------------------------
+
+
+WEBHOOKS_REFUSED = {
+    "a private address": "http://private.test/hook",
+    "a link-local metadata address": "http://metadata.test/latest/meta-data/",
+    "the metadata address itself": "http://169.254.169.254/latest/meta-data/",
+    "loopback": "http://127.0.0.1:9/hook",
+    "localhost": "http://localhost:9/hook",
+    "another scheme": "file:///etc/passwd",
+}
+INSIDE_THE_NETWORK = ("private.test", "metadata.test", "169.254.169.254", "127.0.0.1", "localhost")
+
+
+def _post(node_id: str, url: str, channel: str = "webhook", **extra: Any) -> tuple[bool, dict[str, Any]]:
+    """Run the node that posts to *url*; whether it delivered, and what it says about the delivery."""
+    node = NodeRegistry.create_isolated().get(node_id)
+    assert node is not None
+    if node_id == "notification":
+        success, info = asyncio.run(node().run(trigger="always", channel=channel, webhook_url=url, **extra))
+    else:
+        info, success = asyncio.run(node().run(trigger_type="webhook", webhook_url=url, payload="{}", **extra))
+    return success, json.loads(info)
+
+
+def _asked_inside_the_network(requested: list[str]) -> list[str]:
+    return [path for path in requested if urllib.parse.urlparse(path).hostname in INSIDE_THE_NETWORK]
+
+
+@pytest.mark.parametrize(("node_id", "channel"), [
+    ("notification", "webhook"), ("notification", "slack"), ("notification", "discord"), ("workflow_trigger", ""),
+])
+@pytest.mark.parametrize("case", sorted(WEBHOOKS_REFUSED))
+def test_a_webhook_inside_the_network_is_refused_before_any_request(
+    proxy: Any, node_id: str, channel: str, case: str,
+) -> None:
+    success, info = _post(node_id, WEBHOOKS_REFUSED[case], channel)
+
+    assert success is False
+    assert info["status"] == "failed" and "Refusing" in info["error"]
+    assert proxy.requested == []
+
+
+@pytest.mark.parametrize("node_id", ["notification", "workflow_trigger"])
+def test_a_webhook_that_redirects_inside_the_network_is_not_followed(proxy: Any, node_id: str) -> None:
+    success, info = _post(node_id, "http://public.test/hook/redirect-private")
+
+    assert success is False
+    assert info["status"] == "failed" and info["http_status"] == 307
+    assert proxy.requested == ["http://public.test/hook/redirect-private"]
+
+
+@pytest.mark.parametrize("node_id", ["notification", "workflow_trigger"])
+def test_an_honest_webhook_is_delivered(proxy: Any, node_id: str) -> None:
+    success, info = _post(node_id, "http://public.test/hooks/run")
+
+    assert success is True and info["http_status"] == 204
+    assert proxy.requested == ["http://public.test/hooks/run"]
+
+
+@pytest.mark.parametrize("node_id", ["notification", "workflow_trigger"])
+def test_a_lab_that_allows_private_addresses_can_post_to_its_own_server(
+    proxy: Any, monkeypatch: pytest.MonkeyPatch, node_id: str,
+) -> None:
+    monkeypatch.setenv("BIONODULO_ALLOW_PRIVATE_EGRESS", "1")
+
+    lab = _post(node_id, "http://private.test/hook")
+    metadata = _post(node_id, "http://169.254.169.254/latest/meta-data/")
+    loopback = _post(node_id, "http://127.0.0.1:9/hook")
+
+    assert lab[0] is True and proxy.requested == ["http://private.test/hook"]
+    assert metadata[0] is False and "Refusing" in metadata[1]["error"]
+    assert loopback[0] is False and "Refusing" in loopback[1]["error"]
+
+
+def test_a_webhook_address_kept_as_a_secret_is_checked_too(proxy: Any) -> None:
+    context = SimpleNamespace(resolve_secret=lambda key: "http://private.test/hook", run_id="run1", node_id="n")
+
+    success, info = _post("notification", "", secret_key="team-hook", context=context)
+
+    assert success is False and "Refusing" in info["error"]
+    assert proxy.requested == []
+
+
+@pytest.fixture
+def mail(proxy: Any, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Mail the Notification node would send, without a mail server; the proxy fixture supplies the addresses."""
+    sent: list[dict[str, Any]] = []
+    node = NodeRegistry.create_isolated().get("notification")
+
+    async def send_email(self: Any, settings: dict[str, Any], payload: dict[str, Any], timeout: float) -> Any:
+        sent.append(settings)
+        return {"message_id": "m1", "recipients": settings["to_addresses"]}
+
+    monkeypatch.setattr(node, "_send_email", send_email)
+    for name in tuple(os.environ):
+        if name.startswith("BIONODULO_SMTP_"):
+            monkeypatch.delenv(name)
+    return sent
+
+
+def _mail(**settings: Any) -> tuple[bool, dict[str, Any]]:
+    return _post("notification", "", channel="email", smtp_to="lab@public.test", smtp_from="bionodulo@public.test",
+                 **settings)
+
+
+@pytest.mark.parametrize("host", ["private.test", "metadata.test", "169.254.169.254", "127.0.0.1", "localhost"])
+def test_a_mail_server_inside_the_network_named_by_the_workflow_is_refused(
+    mail: list[dict[str, Any]], host: str,
+) -> None:
+    success, info = _mail(smtp_host=host, smtp_port=25)
+
+    assert success is False and info["status"] == "failed" and "Refusing" in info["error"]
+    assert mail == []
+
+
+def test_a_public_mail_server_and_the_operators_own_relay_are_used(
+    mail: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    public = _mail(smtp_host="public.test")
+    monkeypatch.setenv("BIONODULO_SMTP_HOST", "127.0.0.1")
+    relay = _mail()
+
+    assert public[0] is True and relay[0] is True
+    assert [settings["host"] for settings in mail] == ["public.test", "127.0.0.1"]
+
+
+def test_a_lab_that_allows_private_addresses_can_mail_through_its_own_server(
+    mail: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BIONODULO_ALLOW_PRIVATE_EGRESS", "1")
+
+    assert _mail(smtp_host="private.test")[0] is True
+    assert _mail(smtp_host="169.254.169.254")[0] is False
+    assert [settings["host"] for settings in mail] == ["private.test"]

@@ -66,7 +66,7 @@ class CsvtkSplitNode(CsvtkBase):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        # csvtk names each part file in its output folder after this prefix: it is part of one file name.
+        # csvtk names the files it makes after this prefix: it is part of one file name.
         for name in ('out_prefix',):
             value = inputs.get(name)
             if value in (None, ""):

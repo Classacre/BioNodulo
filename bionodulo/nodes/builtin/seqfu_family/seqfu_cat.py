@@ -87,11 +87,16 @@ class SeqfuCatNode(SeqfuBase):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        # seqfu writes its renaming report to this file: a name inside the step's own folder.
-        value = inputs.get("report")
-        if value in (None, ""):
-            return True
-        return step_path_refusal("report", str(value)) or True
+        # The help says seqfu writes a file or folder here: a name inside the step's
+        # own folder, never the folder itself.
+        for name in ('report',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = step_path_refusal(name, str(value))
+            if refusal is not None:
+                return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
