@@ -192,15 +192,14 @@ test.describe('issues inside subgraphs', () => {
 });
 
 test.describe('the inspector beside an open left panel', () => {
-  test.beforeEach(async ({ context }) => {
-    await context.addInitScript(() => localStorage.setItem('bionodulo.settings', JSON.stringify({ 'bionodulo.inspector.openOnSelection': true })));
-  });
-
   for (const size of [NARROW, WIDE]) {
     test(`a selection at ${size.width} px leaves the Nodes panel in sight`, async ({ editorHost, page }) => {
-      editorHost.api({ '/manager/resolve': READY });
+      // The setting as the backend keeps it: merged over the browser's copy once the editor has loaded.
+      editorHost.api({ '/manager/resolve': READY, '/settings': { 'bionodulo.inspector.openOnSelection': true } });
       await resizeTo(page, size);
       const ids = await openWorkflow(editorHost, page, 'tools');
+      await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('bionodulo.settings') ?? '{}')['bionodulo.inspector.openOnSelection']))
+        .toBe(true);
       await rail(page).getByRole('button', { name: /^Nodes/ }).click();
       const left = page.locator('.rail-panel-wrap.docked-left');
       await expect(left).toBeVisible();

@@ -349,7 +349,8 @@ test.describe('run feedback on the node', () => {
       const error = node(page, ids.math).locator('.node-run-error');
       await expect(error).toHaveText('float division by zero');
       const name = node(page, ids.up).locator('.node-run-output-name').first();
-      await expect(name).toHaveText('result');
+      // Named as the node names its output port.
+      await expect(name).toHaveText('Result');
       await expectContrast(error, 4.5);
       for (const outputName of await page.locator('.node-run-output-name').all()) await expectContrast(outputName, 4.5);
       await expectInside(error, bioNode(page, ids.math));
