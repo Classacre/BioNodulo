@@ -242,6 +242,9 @@ describe('an assistant draft the person applied', () => {
     host.validate.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ valid: true, errors: [] }); }));
     let press: Promise<string[]> = Promise.resolve([]);
     act(() => { press = submitWorkflowRun({ workflow: editor.hook.result.current.activeWorkflow, mode: 'local' }, host); });
+    // The press is with the engine's check when the second draft is applied.
+    await tick(0);
+    expect(host.validate).toHaveBeenCalledTimes(1);
     act(() => editor.apply(wf('draft', 'Draft', [shell('echo second')])));
     await act(async () => { release(); await press; });
     expect(host.submit).toHaveBeenCalledTimes(1);

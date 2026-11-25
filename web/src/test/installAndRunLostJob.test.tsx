@@ -5,7 +5,7 @@
 // person: Stop, or closing the progress message. The real run path and run
 // gate, the real install helper, and an engine answered through the API client.
 import { getDefaultStore } from 'jotai';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ apiPost: vi.fn(), apiGet: vi.fn() }));
 vi.mock('../api/client', async importOriginal => ({
@@ -74,6 +74,13 @@ function press(workflow: Workflow, h: Host) {
 
 /** Install jobs the engine started. */
 const installsStarted = () => api.apiPost.mock.calls.filter(([path]) => path === '/manager/ensure-workflow-env').length;
+
+// The install code and the tools question load when first needed: loaded here
+// once, so the timings below are the install's own.
+beforeAll(async () => {
+  await import('../hooks/workflow/environmentInstall');
+  await import('../features/issues/toolsGate');
+});
 
 beforeEach(async () => {
   vi.useFakeTimers();

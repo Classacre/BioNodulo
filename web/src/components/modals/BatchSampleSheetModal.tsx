@@ -3,7 +3,7 @@ import type { ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Skeleton } from '../ui/Skeleton';
-import { sheetBlockers, sheetSummary } from '../../features/issues/useRunGate';
+import { sheetBlockers, sheetSummary } from '../../features/issues/sheetGate';
 import type { ObjectInfo, Workflow, WorkflowNode, WorkflowParameter } from '../../types';
 import { coerceWorkflowParameterInput } from '../../utils/workflowParameters';
 import { logError } from '../../state/logging';

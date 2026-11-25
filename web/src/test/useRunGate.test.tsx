@@ -2,7 +2,8 @@ import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunOptions } from '../api/runs';
 import { graphIssuesAtom, issueSourcesAtom } from '../features/issues/issuesStore';
-import { RUN_GATE_TOAST_ID, passesIssueGate } from '../features/issues/useRunGate';
+import { passesSheetGate } from '../features/issues/sheetGate';
+import { RUN_GATE_TOAST_ID } from '../features/issues/useRunGate';
 import { activeModalAtom, type ModalArgs } from '../features/modals/modalRegistry';
 import { runFeedback } from '../features/runFeedback/runFeedback';
 import { submitWorkflowRun, type RunRequest, type RunSubmissionHost } from '../features/runs/runSubmission';
@@ -156,8 +157,8 @@ describe('the run gate', () => {
   it('checks each row of a sample sheet as it will run', () => {
     const base = flow({ linked: false });
     const filled = flow();
-    expect(passesIssueGate({ workflow: base, samples: [{ workflow: filled }] }, objectInfo)).toBe(true);
-    expect(passesIssueGate({ workflow: filled, samples: [{ workflow: filled }, { workflow: base }] }, objectInfo)).toBe(false);
+    expect(passesSheetGate({ workflow: base, samples: [{ workflow: filled }] }, objectInfo)).toBe(true);
+    expect(passesSheetGate({ workflow: filled, samples: [{ workflow: filled }, { workflow: base }] }, objectInfo)).toBe(false);
   });
 
   it('asks once about missing tools before a local run; Cancel sends nothing', async () => {

@@ -509,7 +509,9 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   // Set once a run exists on the server: what fails after that did not fail the run.
   let submitted = false;
   try {
-    if (!passesIssueGate(request, host.objectInfo)) return started;
+    if (request.samples
+      ? !(await import('../issues/sheetGate')).passesSheetGate({ workflow, samples: request.samples }, host.objectInfo)
+      : !await passesIssueGate(request, host.objectInfo)) return started;
     // Run and Run selected stop here at a workflow the engine says cannot
     // run (Run selected at the part that runs: the selection and what it reads
     // from); the runs of a sample sheet and Run on Cloud are checked where
