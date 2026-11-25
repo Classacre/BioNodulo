@@ -782,8 +782,7 @@
   margin-bottom: 4px;
 }
 .ai-run-proposal-header > svg,
-.ai-run-proposal-note > svg,
-.ai-run-proposal.is-settled > svg { flex: 0 0 auto; }
+.ai-run-proposal-note > svg { flex: 0 0 auto; }
 .ai-run-proposal-meta { margin: 0 0 6px; color: var(--text-2); }
 .ai-run-proposal-heading { margin: 6px 0 4px; font-weight: 600; }
 .ai-run-proposal-list {
@@ -832,13 +831,8 @@ button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent)
   white-space: nowrap;
 }
 .ai-run-proposal button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ai-run-proposal.is-settled {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.ai-run-proposal-line { flex: 1 1 12em; min-width: 0; }
+/* A decided card: its title, then where it stands on a line of its own. */
+.ai-run-proposal-status { margin: 0; }
 .ai-model-badge {
   font-size: 10px;
   opacity: 0.5;

@@ -38,18 +38,16 @@ function focusedNodeField(): HTMLElement | null {
 /**
  * Run the open workflow. A node field still being edited is blurred first,
  * which is when it hands its value to the workflow, and the run waits for the
- * editor to render that change so it submits what the person sees.
+ * editor to render that change so it submits what the person sees. Resolves
+ * to the ids of the runs this press started.
  */
-export async function runWorkflowCommittingFields(ctx: CommandContext): Promise<void> {
+export async function runWorkflowCommittingFields(ctx: CommandContext): Promise<string[]> {
   const field = focusedNodeField();
-  if (!field) {
-    await ctx.services.runWorkflow();
-    return;
-  }
+  if (!field) return (await ctx.services.runWorkflow()) ?? [];
   field.blur();
   await new Promise(resolve => setTimeout(resolve, 0));
   const latest = getCommandContext();
-  if (latest && canSubmitRun(latest)) await latest.services.runWorkflow();
+  return latest && canSubmitRun(latest) ? (await latest.services.runWorkflow()) ?? [] : [];
 }
 
 function runningLong(run: RunRecord, now: number): boolean {

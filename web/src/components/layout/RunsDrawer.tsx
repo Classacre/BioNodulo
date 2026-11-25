@@ -32,7 +32,8 @@ interface RunsDrawerProps {
   open: boolean;
   onClose: () => void;
   onCancelRun?: (run: RunRecord) => void;
-  onRetryRun?: (run: RunRecord) => void;
+  /** Resolves to the id of the run it started, when it started one. */
+  onRetryRun?: (run: RunRecord) => void | Promise<string | undefined>;
   onLoadRunWorkflow?: (run: RunRecord) => void;
   onDeleteHistoryEntry?: (run: RunRecord) => void;
   onMoveRun?: (run: RunRecord, direction: QueueMoveDirection) => void;

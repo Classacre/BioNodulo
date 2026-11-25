@@ -30,7 +30,7 @@ export interface UseQueueModeArgs {
   latestRun: Pick<RunRecord, 'run_id' | 'status' | 'options' | 'workflow_id'> | undefined;
   /** The workflow of the open tab, which `triggerRun` runs. */
   activeWorkflowId: string | undefined;
-  triggerRun: () => Promise<void> | void;
+  triggerRun: () => Promise<unknown> | void;
 }
 
 export interface UseQueueModeResult {
