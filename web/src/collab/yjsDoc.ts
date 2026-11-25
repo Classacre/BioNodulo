@@ -87,8 +87,11 @@ function deserializeEdge(data: unknown): WorkflowEdge {
   if (typeof data !== 'object' || data === null) {
     throw new Error('Invalid edge data');
   }
+  // In the stored order of its fields, like a node: a tab that takes its own
+  // content back from the room then holds it to the letter and saves nothing.
   const d = data as Record<string, unknown>;
   return {
+    ...d,
     id: String(d.id || ''),
     from: (typeof d.from === 'object' && d.from !== null ? d.from : { node: '', output: '' }) as WorkflowEdge['from'],
     to: (typeof d.to === 'object' && d.to !== null ? d.to : { node: '', input: '' }) as WorkflowEdge['to'],

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, apiPost } from '../api/client';
-import { setLanguage, supportedLanguages, type SupportedLanguage } from '../i18n';
+import { supportedLanguages, type SupportedLanguage } from '../i18n';
+import { switchLanguage } from '../i18n/switchLanguage';
 import { usePaletteTheme } from '../hooks/usePaletteTheme';
 import { addCustomPalette, completePalette, customPaletteId, paletteDisplayName, type PaletteMode, type PaletteToken, type PaletteTokens, type ThemePalette } from '../state/palettes';
 import { logError } from '../state/logging';
@@ -51,7 +52,7 @@ function LanguageRow({ row }: CustomRowProps) {
       <select
         className="select-input"
         value={i18n.language?.startsWith('es') ? 'es' : 'en'}
-        onChange={event => void setLanguage(event.target.value as SupportedLanguage)}
+        onChange={event => void switchLanguage(event.target.value as SupportedLanguage)}
         aria-labelledby={settingLabelId(row.key)}
       >
         {supportedLanguages.map(lang => (

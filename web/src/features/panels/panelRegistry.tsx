@@ -5,7 +5,7 @@
 
 import { lazy, type ReactNode } from 'react';
 import { getSetting } from '../../settings/store';
-import { hostOnly, type CommandContext } from '../../commands/context';
+import { hostOnly, notHostGuest, type CommandContext } from '../../commands/context';
 import { useIssuesBadge } from '../issues/issuesStore';
 import { captureNodeSearchTyping } from '../nodeSearch/typeahead';
 import type { UseClerkAuthResult } from '../../hooks/cloud';
@@ -179,6 +179,7 @@ export const PANELS: readonly PanelDescriptor[] = [
     order: 30,
     commandId: 'rail.workspace',
     defaultBinding: 'Mod+1',
+    when: notHostGuest,
     render: (host, frame) => (
       <WorkspacePanel onClose={frame.close} onOpenSettings={() => frame.open('settings')} onImportWorkflow={host.importWorkflow} />
     ),

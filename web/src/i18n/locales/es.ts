@@ -1124,6 +1124,7 @@ const es = {
   },
   settings: {
     title: 'Ajustes',
+    languageSwitchFailed: 'No se pudo cambiar el idioma',
     sectionsNav: 'Secciones de ajustes',
     searchPlaceholder: 'Buscar ajustes... (p. ej. tema, caché)',
     searchAria: 'Buscar ajustes',
@@ -1999,6 +2000,8 @@ const es = {
     commentsSend: 'Enviar',
     commentsNodePlaceholder: 'Comenta en este nodo... Usa @nombre para mencionar',
     commentsNewPlaceholder: 'Nuevo comentario... Usa @nombre para mencionar',
+    commentsDraftOnNode: 'En el nodo: {{name}}',
+    commentsDraftOnWorkflow: 'En el flujo de trabajo',
     reply: 'Responder',
     postComment: 'Publicar comentario',
     resolveComment: 'Resolver',

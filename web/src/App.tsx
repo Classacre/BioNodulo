@@ -78,12 +78,12 @@ import type { PanelHostContext } from './features/panels/panelRegistry';
 import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { setLogs } from './state/logs';
-import { nodeNamingKey, nodeNamingsOf } from './utils/runDisplay';
+import { nodeNamingKey, nodeNamingsOf, nodeTitle } from './utils/runDisplay';
 import { addRun, canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
 import { logTelemetry } from './state/telemetry';
 import { getToken } from './auth/authStorage';
-import { useEditorIdentity } from './auth/identity';
+import { isTunnelGuest, useEditorIdentity } from './auth/identity';
 import { cloudInviteSessionAtom } from './auth/inviteSession';
 import { apiGet, apiPost, ApiError } from './api/client';
 import { createCloudWorkflow, getCloudRun } from './api/website';
@@ -268,8 +268,11 @@ export default function App() {
   // endpoints (/host_status, /queue, /history, /system_stats) the Lambda can't
   // serve. `null` = not yet fetched.
   const configResolved = cloudConfig !== null;
-  // Host-only features run only in a resolved, non-editor config.
-  const hostFeaturesEnabled = configResolved && !editorMode;
+  // Host-only features run only in a resolved, non-editor config, and never
+  // for a guest of someone else's host: that host refuses its event stream,
+  // its queue and its status to them.
+  const hostGuest = useMemo(isTunnelGuest, []);
+  const hostFeaturesEnabled = configResolved && !editorMode && !hostGuest;
   // Optional Clerk sign-in for self-host when a publishable key is configured
   // and we are not in cloud auto-login mode. No-op otherwise.
   const clerk = useClerkAuth(syncClerkIdentity);
@@ -546,6 +549,11 @@ export default function App() {
   const handleDeleteComment = useCallback((id: string) => {
     applyComments((activeWorkflow.comments ?? []).filter(c => c.id !== id && c.parent_id !== id));
   }, [activeWorkflow.comments, applyComments]);
+
+  const commentNodeName = useCallback((nodeId: string) => {
+    const node = activeWorkflow.nodes.find(candidate => candidate.id === nodeId);
+    return node ? nodeTitle(nodeId, { naming: { title: node.ui?.title, type: node.type }, objectInfo }) : null;
+  }, [activeWorkflow.nodes, objectInfo]);
 
   const publishCollabSnapshot = useCallback(
     (workflow: Workflow) => collabRoom.current?.publishSnapshot(workflow) ?? Promise.resolve(),
@@ -1087,6 +1095,7 @@ export default function App() {
       focusMode,
       submittingRun: submitting,
       readOnlyViewer: collabViewerReadOnly,
+      hostGuest,
       activeWorkflowId: activeWorkflow.id ?? null,
       hasIssues,
       get hasSelection() { return (canvasRef.current?.getSelectedNodeIds().length ?? 0) > 0; },
@@ -1371,6 +1380,7 @@ export default function App() {
         comments: workflowComments,
         currentUser,
         focusNode: nodeId => { void locateNode({ nodeId }); },
+        nodeName: commentNodeName,
         onAddComment: handleAddComment,
         onResolveComment: handleResolveComment,
         onDeleteComment: handleDeleteComment,

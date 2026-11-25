@@ -46,6 +46,8 @@ export interface CommentsHost {
   comments: NonNullable<Workflow['comments']>;
   currentUser: { id: string; name: string; color: string };
   focusNode: (nodeId: string) => void;
+  /** The name of a node of the open workflow, or null when it has no such node. */
+  nodeName: (nodeId: string) => string | null;
   onAddComment: (content: string, nodeId: string | null, parentId: string | null) => void;
   onResolveComment: (id: string) => void;
   onDeleteComment: (id: string) => void;
@@ -220,6 +222,7 @@ export function RightDock({
                   setSelectedNodeId(nodeId);
                   comments.focusNode(nodeId);
                 }}
+                nodeName={comments.nodeName}
                 onAddComment={comments.onAddComment}
                 onResolveComment={comments.onResolveComment}
                 onDeleteComment={comments.onDeleteComment}

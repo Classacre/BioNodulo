@@ -8,6 +8,7 @@ import AppMenu from './AppMenu';
 import RunButton from './RunButton';
 import CollabBadge from '../../collab/CollabBadge';
 import { CommandButton } from '../../commands/CommandButton';
+import { useCommandContext } from '../../commands/context';
 import { useCommand } from '../../commands/useCommand';
 import { blockerCountAtom } from '../../features/issues/issuesStore';
 import { openPanel } from '../../features/layout/layoutActions';
@@ -145,12 +146,15 @@ const AI_BUTTON_LABEL_KEYS = {
 function AIButton() {
   const { t } = useTranslation();
   const command = useCommand('ai.open');
+  const hostGuest = Boolean(useCommandContext()?.hostGuest);
   const open = useAtomValue(aiDrawerOpenAtom);
   const layout = useAtomValue(shellLayoutAtom);
   const waiting = open && rightDockWaiting(layout, 'ai');
   const mark = useAtomValue(assistantMarkAtom);
   const name = withShortcut(t(mark ? AI_BUTTON_LABEL_KEYS[mark] : 'topbar.aiAssistant'), command.shortcut);
   const label = waiting ? `${name}. ${t('panels.waitingHint')}` : name;
+  // A guest of someone else's host has no assistant: it runs on the host's machine.
+  if (hostGuest) return null;
   return (
     <button
       className={`btn btn-ai btn-sm${waiting ? ' is-waiting' : ''}`}

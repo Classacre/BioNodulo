@@ -152,6 +152,64 @@ describe('CommentsPanel (Yjs-backed)', () => {
     expect(onAddComment).toHaveBeenCalledWith('A new note', null, null);
   });
 
+  describe('a comment that waits while something else is selected', () => {
+    async function panelWithSelection(nodeName?: (nodeId: string) => string | null) {
+      const { default: CommentsPanel } = await import('../collab/CommentsPanel');
+      await import('../i18n');
+      const store = createStore();
+      store.set(selectedNodeIdAtom, 'align');
+      const onAddComment = vi.fn();
+      const comments = [comment({ id: 'thread', node_id: 'trim' })];
+      const view = () => <Provider store={store}><CommentsPanel workflowId="wf" comments={comments}
+        currentUser={{ id: 'me', name: 'Me', color: '#000' }} isOpen onClose={() => undefined} nodeName={nodeName}
+        onAddComment={onAddComment} onResolveComment={() => undefined} onDeleteComment={() => undefined} /></Provider>;
+      const rendered = render(view());
+      return { store, onAddComment, rendered, view };
+    }
+    const field = () => screen.getByPlaceholderText(/comment/i);
+
+    it('is posted on the node it was written for and names that node beside the field', async () => {
+      const { store, onAddComment, rendered, view } = await panelWithSelection(id => (id === 'align' ? 'Align reads' : id === 'qc' ? 'Quality check' : null));
+      expect(screen.queryByText(/^On /)).not.toBeInTheDocument();
+      fireEvent.change(field(), { target: { value: 'threshold too strict' } });
+      expect(screen.getByText('On node: Align reads')).toBeInTheDocument();
+
+      // Another panel takes the side, another node is selected, the comments come back.
+      rendered.unmount();
+      act(() => store.set(selectedNodeIdAtom, 'qc'));
+      render(view());
+      expect(field()).toHaveValue('threshold too strict');
+      expect(screen.getByText('On node: Align reads')).toBeInTheDocument();
+      fireEvent.keyDown(field(), { key: 'Enter' });
+      expect(onAddComment).toHaveBeenCalledWith('threshold too strict', 'align', null);
+
+      // The next comment is for what is selected now.
+      fireEvent.change(field(), { target: { value: 'looks fine' } });
+      expect(screen.getByText('On node: Quality check')).toBeInTheDocument();
+      fireEvent.keyDown(field(), { key: 'Enter' });
+      expect(onAddComment).toHaveBeenLastCalledWith('looks fine', 'qc', null);
+    });
+
+    it('goes to the workflow when its node was deleted meanwhile, and says so', async () => {
+      const present = new Set(['align']);
+      const { onAddComment, rendered, view } = await panelWithSelection(id => (present.has(id) ? 'Align reads' : null));
+      fireEvent.change(field(), { target: { value: 'is this step needed?' } });
+      present.clear();
+      rendered.rerender(view());
+      expect(screen.getByText('On the workflow')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /post comment/i }));
+      expect(onAddComment).toHaveBeenCalledWith('is this step needed?', null, null);
+    });
+
+    it('sends a reply to the node of its thread, whatever is selected', async () => {
+      const { onAddComment } = await panelWithSelection();
+      fireEvent.click(screen.getByRole('button', { name: /^reply$/i }));
+      fireEvent.change(screen.getByPlaceholderText(/write.*reply/i), { target: { value: 'agreed' } });
+      fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+      expect(onAddComment).toHaveBeenCalledWith('agreed', 'trim', 'thread');
+    });
+  });
+
   it('resolves a comment via onResolveComment', async () => {
     const { onResolveComment } = await renderPanel({ comments: [comment({ id: 'res-1' })] });
     fireEvent.click(screen.getByTitle(/resolve/i));

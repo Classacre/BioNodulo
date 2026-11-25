@@ -1126,6 +1126,7 @@ const en = {
   },
   settings: {
     title: 'Settings',
+    languageSwitchFailed: 'Could not switch the language',
     sectionsNav: 'Settings sections',
     searchPlaceholder: 'Search settings... (e.g. theme, cache)',
     searchAria: 'Search settings',
@@ -2001,6 +2002,8 @@ const en = {
     commentsSend: 'Send',
     commentsNodePlaceholder: 'Comment on this node... Use @name to mention',
     commentsNewPlaceholder: 'New comment... Use @name to mention',
+    commentsDraftOnNode: 'On node: {{name}}',
+    commentsDraftOnWorkflow: 'On the workflow',
     reply: 'Reply',
     postComment: 'Post comment',
     resolveComment: 'Resolve',

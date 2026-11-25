@@ -69,6 +69,24 @@ describe('commands that submit a run', () => {
     expect(services.openDialog).not.toHaveBeenCalled();
   });
 
+  it("never submits for a guest of someone else's host, and keeps that host's files and assistant from them", async () => {
+    const { services } = install({ hostGuest: true });
+
+    press(RUN_KEY);
+    await expect(executeCommand('workflow.run')).resolves.toBe(false);
+    await expect(executeCommand('workflow.runSelected')).resolves.toBe(false);
+    await expect(executeCommand('queue.clear')).resolves.toBe(false);
+    await expect(executeCommand('rail.workspace')).resolves.toBe(false);
+    await expect(executeCommand('ai.open')).resolves.toBe(false);
+    expect(services.runWorkflow).not.toHaveBeenCalled();
+    expect(services.toggleAI).not.toHaveBeenCalled();
+
+    // The same person on their own machine has all of it.
+    act(() => commands!.setContext({ hostGuest: false }));
+    await expect(executeCommand('ai.open')).resolves.toBe(true);
+    await expect(executeCommand('workflow.run')).resolves.toBe(true);
+  });
+
   it('gives Run selected and the batch sheet the same guards as Run', async () => {
     const executeSelected = vi.fn();
     const { services } = install({ submittingRun: true, hasSelection: true, canvas: { executeSelected } as never });

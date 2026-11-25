@@ -19,14 +19,14 @@ import { gzipSync } from 'node:zlib';
 
 // Chunks named in vite.config.ts manualChunks (or after the package a dynamic
 // import loads) that must stay out of the start-up graph: zod comes only with
-// the MCP Apps SDK of an MCP-app page, clerk only with a cloud sign-in.
-// Add 'yjs' once the collaboration code is loaded when a session starts.
-export const FORBIDDEN_CHUNKS = ['zod', 'clerk'];
+// the MCP Apps SDK of an MCP-app page, clerk only with a cloud sign-in, yjs
+// only with a collaboration session.
+export const FORBIDDEN_CHUNKS = ['zod', 'clerk', 'yjs'];
 
 // The measured start-up graph after the start-up path was trimmed (about
-// 1,330 kB), rounded up to the next 50 kB. Raise it only for code the first
+// 1,195 kB), rounded up to the next 50 kB. Raise it only for code the first
 // paint really needs.
-export const BUDGET_BYTES = 1_350 * 1024;
+export const BUDGET_BYTES = 1_200 * 1024;
 
 // The web fonts' origins: index.html may hint a connection to them.
 export const ALLOWED_ORIGINS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];

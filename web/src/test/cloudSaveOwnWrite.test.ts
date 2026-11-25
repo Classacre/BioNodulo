@@ -931,22 +931,18 @@ describe('a tab alone in its collaboration room, in the editor', () => {
   it('is not fed by its room when the room hands it back its own content, and detects a write from elsewhere', async () => {
     const { result, room, connect } = await awayFromItsOwnRoom();
     const before = result.current.activeWorkflow;
-    connect(room);
-    // The room handed the tab its content: the same workflow, built anew from the room's document.
-    expect(result.current.activeWorkflow.nodes).not.toBe(before.nodes);
-    expect(result.current.activeWorkflow).toMatchObject({ name: 'Loaded', nodes: loaded.nodes, edges: [] });
-    expect(workflowDocuments.isRoomFed('wf')).toBe(false);
-    // The room's form of that content (its own order of a node's fields) is saved like any change of the tab's.
-    await waitFor(() => expect(result.current.cloudSaveStates).toEqual({}), { timeout: 4000 });
-    expect(site.puts.every(put => put.status === 200)).toBe(true);
-    // The next time the room hands it over, it is what the tab holds to the letter: nothing to save, and no mark.
-    connect(null);
-    const saved = workflowSaveKey(result.current.activeWorkflow);
+    const saved = workflowSaveKey(before);
     const sent = site.puts.length;
     connect(room);
+    // The room handed the tab its content: the same workflow, built anew from the room's document,
+    // with every field in the order the tab holds it. So there is nothing to save, and no mark.
+    expect(result.current.activeWorkflow.nodes).not.toBe(before.nodes);
+    expect(result.current.activeWorkflow).toMatchObject({ name: 'Loaded', nodes: loaded.nodes, edges: [] });
     expect(workflowSaveKey(result.current.activeWorkflow)).toBe(saved);
-    expect(result.current.cloudSaveStates).toEqual({});
     expect(workflowDocuments.isRoomFed('wf')).toBe(false);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1200)); });
+    expect(result.current.cloudSaveStates).toEqual({});
+    expect(site.puts.length).toBe(sent);
 
     // A teammate without collaboration, another browser tab or an MCP update saves the row.
     site.saveElsewhere({ ...loaded, name: 'Saved outside the room' });

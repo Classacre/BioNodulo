@@ -83,6 +83,11 @@ export interface CommandContext {
   submittingRun: boolean;
   /** A collaboration guest who may only view the open workflow. */
   readOnlyViewer: boolean;
+  /**
+   * A guest whose editor was served through a host's collaboration tunnel:
+   * they edit the shared workflow, and the host's machine is not theirs to use.
+   */
+  hostGuest?: boolean;
   activeWorkflowId: string | null;
   /** The open workflow has something in the Issues panel; absent reads as nothing. */
   hasIssues?: boolean;
@@ -93,19 +98,25 @@ export interface CommandContext {
 
 /**
  * `when` rule for commands that act on the machine BioNodulo runs on. The
- * cloud editor has no such host, so there they are hidden and their bindings
- * do nothing.
+ * cloud editor has no such host, and a guest of someone else's host may not
+ * use it, so there they are hidden and their bindings do nothing.
  */
 export function hostOnly(ctx: CommandContext): boolean {
-  return !ctx.editorMode;
+  return !ctx.editorMode && !ctx.hostGuest;
+}
+
+/** `when` rule for what the host of a room keeps to itself: its files and its assistant. */
+export function notHostGuest(ctx: CommandContext): boolean {
+  return !ctx.hostGuest;
 }
 
 /**
  * `enabled` rule of the commands that submit a run, the same as the Run
- * button's: not while a submission is in flight, never for a view-only guest.
+ * button's: not while a submission is in flight, never for a view-only guest
+ * or a guest of someone else's host.
  */
 export function canSubmitRun(ctx: CommandContext): boolean {
-  return !ctx.submittingRun && !ctx.readOnlyViewer;
+  return !ctx.submittingRun && !ctx.readOnlyViewer && !ctx.hostGuest;
 }
 
 // Notes, frames and reroute dots are drawings: they do not run.
@@ -134,6 +145,7 @@ function sameFlags(a: CommandContext, b: CommandContext): boolean {
     && a.focusMode === b.focusMode
     && a.submittingRun === b.submittingRun
     && a.readOnlyViewer === b.readOnlyViewer
+    && Boolean(a.hostGuest) === Boolean(b.hostGuest)
     && a.activeWorkflowId === b.activeWorkflowId
     && Boolean(a.hasIssues) === Boolean(b.hasIssues);
 }

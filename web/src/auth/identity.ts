@@ -32,3 +32,14 @@ export function useEditorIdentity(workflowId: string | null | undefined): Editor
     return { id: 'anonymous', name: anonymousName, color: getUserColor('anonymous') };
   }, [anonymousName, authUser, guestName]);
 }
+
+/**
+ * Whether this page was served to a guest through a host's collaboration
+ * tunnel. The host's own editor is always opened from the machine itself, so
+ * a page whose address is a quick tunnel belongs to someone the host invited.
+ * Through the tunnel the host's backend serves the editor, the node catalogue
+ * and the room, and nothing else: no files, settings, runs or assistant.
+ */
+export function isTunnelGuest(): boolean {
+  return window.location.hostname.endsWith('.trycloudflare.com');
+}

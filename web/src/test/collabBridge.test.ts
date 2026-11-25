@@ -202,6 +202,12 @@ describe('edits between two participants', () => {
     expect(JSON.stringify(guest.tab.nodes[0])).toBe(JSON.stringify(stored));
   });
 
+  it('hands a link back in the order of fields it was stored with', () => {
+    const stored = { from: { node: 'a', output: 'out' }, id: 'e1', to: { node: 'b', input: 'in' } } as WorkflowEdge;
+    const { guest } = pair(workflow([node('a'), node('b')], { edges: [stored] }));
+    expect(JSON.stringify(guest.tab.edges[0])).toBe(JSON.stringify(stored));
+  });
+
   it('stores a link without an id under its endpoints and does not choke on one without endpoints', () => {
     const { host, guest } = pair(workflow([node('a'), node('b')]));
     const link = { from: { node: 'a', output: 'out' }, to: { node: 'b', input: 'in' } } as WorkflowEdge;
