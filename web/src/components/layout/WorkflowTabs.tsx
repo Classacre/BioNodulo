@@ -29,6 +29,9 @@ interface WorkflowTabsProps {
   onReorder?: (from: number, to: number) => void;
 }
 
+// How long the strip keeps an opened tab in view while it settles.
+const SETTLE_MS = 2000;
+
 // A transparent image hides the browser's drag ghost: the tabs show the drop place themselves.
 let dragImage: HTMLImageElement | null = null;
 function transparentDragImage(): HTMLImageElement {
@@ -77,13 +80,15 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     if (renaming) renameRef.current?.focus();
   }, [renaming]);
 
-  // Track left/right overflow so we know when to show the scroll arrows. The
-  // open tab is kept in view while the room of the strip or the width of its
-  // tabs changes (a scroll button appears, the web font arrives), until the
-  // person scrolls the strip themselves.
+  // Track left/right overflow so we know when to show the scroll arrows. A
+  // scroll button that appears takes its width from the strip: the open tab
+  // is brought back into what is left. Right after a tab is opened the strip
+  // is still settling (the scroll buttons appear, the web font arrives and
+  // changes the tabs' widths), so for a moment the open tab is also kept in
+  // view when its tabs change size, unless the person moves the strip.
   const activeRef = useRef(active);
   activeRef.current = active;
-  const keepActiveInView = useRef(true);
+  const settlingUntil = useRef(0);
   const revealActive = (behavior: ScrollBehavior = 'auto') => {
     itemRefs.current[activeRef.current]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior });
   };
@@ -97,19 +102,21 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     };
     update();
     node.addEventListener('scroll', update);
+    let width = node.clientWidth;
     const observer = new ResizeObserver(() => {
       update();
-      if (keepActiveInView.current) revealActive();
+      const resized = node.clientWidth !== width;
+      width = node.clientWidth;
+      if (resized || Date.now() < settlingUntil.current) revealActive();
     });
     observer.observe(node);
     for (const item of node.children) observer.observe(item);
-    const letGo = () => { keepActiveInView.current = false; };
-    node.addEventListener('wheel', letGo, { passive: true });
-    node.addEventListener('touchstart', letGo, { passive: true });
+    const letGo = () => { settlingUntil.current = 0; };
+    const events = ['wheel', 'touchstart', 'pointerdown', 'focusin'] as const;
+    for (const type of events) node.addEventListener(type, letGo, { passive: true });
     return () => {
       node.removeEventListener('scroll', update);
-      node.removeEventListener('wheel', letGo);
-      node.removeEventListener('touchstart', letGo);
+      for (const type of events) node.removeEventListener(type, letGo);
       observer.disconnect();
     };
   }, [tabs.length]);
@@ -123,12 +130,12 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     if (scrolledTo.current === active) return;
     const first = scrolledTo.current === null;
     scrolledTo.current = active;
-    keepActiveInView.current = true;
+    settlingUntil.current = Date.now() + SETTLE_MS;
     revealActive(first ? 'auto' : 'smooth');
   }, [active]);
 
   const scrollBy = (delta: number) => {
-    keepActiveInView.current = false;
+    settlingUntil.current = 0;
     stripRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
