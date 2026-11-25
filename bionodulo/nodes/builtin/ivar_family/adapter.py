@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.scripts import script_path
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
@@ -371,8 +372,8 @@ class IVarRemoveReadsNode(CommandNode):
                 masked_primers,
                 "&&",
                 "python",
-                "-m",
-                "bionodulo.nodes.scripts.ivar_complete_mask",
+                # By its path: "python -m" would look for the module in the working folder first.
+                str(script_path("ivar_complete_mask.py")),
                 masked_primers_txt,
                 amplicon_info,
                 "&&",
