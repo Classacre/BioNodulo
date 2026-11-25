@@ -953,7 +953,7 @@ live in two places, and the editor is built for one of them
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
 | Versions | `/api/collab/workflows/{id}/versions`, restore, diff | Not offered |
 | Audit log | `/api/collab/workflows/{id}/audit`, export | Not offered |
-| Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot`, once, when the link is created | The room's own stored document |
+| Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot`, once, when the link is created, into an empty room | The room's own stored document |
 
 The hosted editor's backend serves no `/api/collab/*` route, and the website's
 editor proxy refuses them, so the cloud transport never calls one and the
@@ -1065,9 +1065,12 @@ Workflow parameters are one value of the room, `meta.parameters`, written by
 the bridge in both directions; of two people changing the list at the same
 moment the later write stands. Comments are the room's `comments` map. The
 host's snapshot at "Create link" carries both, and the app's backend stores
-them and replaces the comments of an earlier session
-(`workflow_payload_to_flat_snapshot`); a snapshot that names neither leaves
-what the room has. No whole-tab snapshot is posted into a room after that.
+them (`workflow_payload_to_flat_snapshot`); a snapshot that names neither
+leaves what the room has. That snapshot is a starting point: it is sent with
+`only_if_empty`, and the backend then fills a room that holds no workflow and
+leaves any other room as it is, so that a host who creates the link again
+does not replace what guests did meanwhile; the first sync decides. No
+whole-tab snapshot is posted into a room after that.
 
 The app's backend asks for a sign-in token on runs and on its event socket
 while the setting `bionodulo.collab.enabled` is on. The editor turns it on for

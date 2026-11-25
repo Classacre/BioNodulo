@@ -9,11 +9,14 @@ first sync, so anything the snapshot dropped was gone from the host's tab.
 from __future__ import annotations
 
 import asyncio
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pycrdt
 import pytest
+from fastapi.testclient import TestClient
 
 from bionodulo.api.collab_runtime_routes import workflow_payload_to_flat_snapshot
 from bionodulo.collab import doc_store, yjs_native_handler
@@ -197,3 +200,96 @@ def test_create_link_again_over_a_stored_room_keeps_the_host_s_parameters_and_co
     assert room["meta"]["parameters"] == [{"name": "threads", "type": "INT", "value": 8}]
     assert list(room["comments"]) == ["c-new"]
     assert room["comments"]["c-new"]["content"] == "day 3 comment"
+
+
+def test_a_starting_point_fills_an_empty_room(stored_rooms: Path) -> None:
+    async def scenario() -> dict[str, Any]:
+        published = await publish_flat_snapshot_to_room(
+            WORKFLOW_ID, workflow_payload_to_flat_snapshot(WORKFLOW_ID, {"workflow": _workflow()}), only_if_empty=True
+        )
+        assert published is not None
+        stored = await doc_store.load_doc_from_db_async(WORKFLOW_ID)
+        assert stored is not None
+        return _room(stored)
+
+    room = asyncio.run(scenario())
+    assert list(room["nodes"]) == ["trim"]
+    assert room["meta"]["parameters"] == [{"name": "threads", "type": "INT", "value": 8}]
+
+
+def test_a_starting_point_does_not_replace_a_stored_room_people_worked_in(stored_rooms: Path) -> None:
+    """Create link again after guests went on editing: their work is not replaced by the host's tab."""
+
+    async def scenario() -> tuple[Any, dict[str, Any]]:
+        await publish_flat_snapshot_to_room(
+            WORKFLOW_ID, workflow_payload_to_flat_snapshot(WORKFLOW_ID, {"workflow": _workflow()})
+        )
+        later = _workflow(name="Host's tab", nodes=[{"id": "host-only", "type": "fastqc"}], comments=[])
+        published = await publish_flat_snapshot_to_room(
+            WORKFLOW_ID, workflow_payload_to_flat_snapshot(WORKFLOW_ID, {"workflow": later}), only_if_empty=True
+        )
+        stored = await doc_store.load_doc_from_db_async(WORKFLOW_ID)
+        assert stored is not None
+        return published, _room(stored)
+
+    published, room = asyncio.run(scenario())
+    assert published is None
+    assert list(room["nodes"]) == ["trim"]
+    assert room["meta"]["name"] == "Trim and align"
+    assert sorted(room["comments"]) == ["c-1", "c-2"]
+
+
+def test_a_starting_point_does_not_replace_a_room_that_is_live(
+    stored_rooms: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = pycrdt.Doc()
+    live.get("nodes", type=pycrdt.Map)["guest-added"] = {"id": "guest-added", "type": "fastqc"}
+    monkeypatch.setattr(yjs_native_handler, "_room_cache", {WORKFLOW_ID: SimpleNamespace(ydoc=live)})
+
+    published = asyncio.run(
+        publish_flat_snapshot_to_room(
+            WORKFLOW_ID, workflow_payload_to_flat_snapshot(WORKFLOW_ID, {"workflow": _workflow()}), only_if_empty=True
+        )
+    )
+
+    assert published is None
+    assert list(_room(live)["nodes"]) == ["guest-added"]
+    # Without the condition a snapshot replaces the room, as a restored version does.
+    asyncio.run(
+        publish_flat_snapshot_to_room(
+            WORKFLOW_ID, workflow_payload_to_flat_snapshot(WORKFLOW_ID, {"workflow": _workflow()})
+        )
+    )
+    assert list(_room(live)["nodes"]) == ["trim"]
+
+
+def test_the_snapshot_route_says_whether_it_replaced_the_room(stored_rooms: Path) -> None:
+    from server import create_app
+
+    # The app keeps who owns a workflow between runs: a room nobody owns yet.
+    workflow_id = f"wf-snapshot-route-{uuid.uuid4().hex}"
+    with TestClient(create_app()) as client:
+        token = client.post("/api/auth/token", json={"name": "Host"}).json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        client.post("/api/collab/rooms", json={"workflow_id": workflow_id, "role": "editor"}, headers=headers)
+        first = client.post(
+            f"/api/collab/workflows/{workflow_id}/snapshot",
+            json={"workflow": _workflow(id=workflow_id), "only_if_empty": True},
+            headers=headers,
+        )
+        second = client.post(
+            f"/api/collab/workflows/{workflow_id}/snapshot",
+            json={"workflow": _workflow(id=workflow_id, nodes=[{"id": "other", "type": "fastqc"}]), "only_if_empty": True},
+            headers=headers,
+        )
+        held = client.get(f"/api/collab/workflows/{workflow_id}/snapshot", headers=headers)
+
+    assert first.status_code == 200
+    assert first.json()["replaced"] is True
+    assert first.json()["nodes"] == 1
+    assert second.status_code == 200
+    assert second.json()["replaced"] is False
+    assert list(second.json()["snapshot"]["nodes"]) == ["trim"]
+    assert list(held.json()["snapshot"]["nodes"]) == ["trim"]
+    assert held.json()["snapshot"]["meta"]["parameters"] == [{"name": "threads", "type": "INT", "value": 8}]
+    assert sorted(held.json()["snapshot"]["comments"]) == ["c-1", "c-2"]

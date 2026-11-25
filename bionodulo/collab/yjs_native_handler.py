@@ -414,16 +414,32 @@ def _replace_flat_snapshot(doc: pycrdt.Doc, snapshot: dict[str, Any]) -> None:
                 target[str(key)] = value
 
 
+def room_holds_workflow(doc: pycrdt.Doc) -> bool:
+    """Whether anybody has put a node, a link, a frame or a comment into the room."""
+    return any(len(doc.get(name, type=pycrdt.Map)) > 0 for name in ("nodes", "edges", "groups", "comments"))
+
+
 async def publish_flat_snapshot_to_room(
     workflow_id: str,
     snapshot: dict[str, Any],
-) -> dict[str, Any]:
+    *,
+    only_if_empty: bool = False,
+) -> dict[str, Any] | None:
     """Replace a room document with a flat snapshot.
 
     Active rooms broadcast through pycrdt-websocket's YRoom observer. Inactive
     rooms are persisted as a full update through pycrdt-store so the next
     collaborator hydrates the same instance.
+
+    With ``only_if_empty`` a room that already holds a workflow is left as it
+    is and None is returned: the snapshot is a starting point, and a room that
+    people worked in is not replaced by what one of them has open.
     """
+    if only_if_empty:
+        existing = await _active_room(workflow_id)
+        held = existing.ydoc if existing is not None else await load_doc_from_db_async(workflow_id)
+        if held is not None and room_holds_workflow(held):
+            return None
     snapshot = dict(snapshot)
     meta = dict(snapshot.get("meta") or {})
     meta["id"] = workflow_id

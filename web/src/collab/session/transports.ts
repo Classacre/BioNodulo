@@ -67,11 +67,15 @@ export const localRoomTransport: SessionTransport = {
       public_url?: string | null;
     }>('/api/collab/rooms', { workflow_id: workflow.id, role: 'editor' });
     const tunnelBase = await resolveTunnelBase(room.public_url);
-    // What a guest starts from before the room's document reaches them. The
-    // parameters and comments are named also when there are none, so that the
-    // room does not keep those of an earlier session.
+    // What a guest starts from before the room's document reaches them: a
+    // starting point for a room that holds nothing yet. A room people worked
+    // in keeps what it holds, and the first sync settles what this tab and
+    // that room do with each other. The parameters and comments are named
+    // also when there are none (a backend that replaces the room anyway must
+    // not keep those of an earlier session).
     await apiPost(`/api/collab/workflows/${encodeURIComponent(room.workflow_id)}/snapshot`, {
       workflow: { ...workflow, parameters: workflow.parameters ?? [], comments: workflow.comments ?? [] },
+      only_if_empty: true,
     });
     const url = tunnelBase
       ? buildCloudLandingUrl({ cloudHost: CLOUD_HOST, tunnelBase, workflowId: room.workflow_id, inviteToken: room.invite_token })

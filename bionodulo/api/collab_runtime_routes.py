@@ -508,21 +508,31 @@ async def collab_publish_workflow_snapshot(
     workflow_id: str,
     body: dict[str, Any],
 ) -> dict[str, Any]:
-    """Replace and broadcast the server-side CRDT workflow snapshot."""
+    """Replace and broadcast the server-side CRDT workflow snapshot.
+
+    With ``only_if_empty`` in the body (what a host sends when it creates a
+    link) the snapshot only fills a room that holds no workflow yet; the
+    answer then says ``replaced: false`` and carries what the room holds.
+    """
     payload = require_auth_payload(request)
     caller_id = payload["sub"]
     require_workflow_role(request, workflow_id, caller_id, "write")
 
-    from bionodulo.collab.yjs_native_handler import publish_flat_snapshot_to_room
+    from bionodulo.collab.doc_store import extract_flat_snapshot
+    from bionodulo.collab.yjs_native_handler import _get_doc, publish_flat_snapshot_to_room
 
     snapshot = workflow_payload_to_flat_snapshot(workflow_id, body)
-    published = await publish_flat_snapshot_to_room(workflow_id, snapshot)
+    published = await publish_flat_snapshot_to_room(
+        workflow_id, snapshot, only_if_empty=body.get("only_if_empty") is True
+    )
+    held = published if published is not None else extract_flat_snapshot(await _get_doc(workflow_id))
     return {
         "workflow_id": workflow_id,
-        "snapshot": published,
-        "nodes": len(published.get("nodes", {})),
-        "edges": len(published.get("edges", {})),
-        "groups": len(published.get("groups", {})),
+        "snapshot": held,
+        "replaced": published is not None,
+        "nodes": len(held.get("nodes", {})),
+        "edges": len(held.get("edges", {})),
+        "groups": len(held.get("groups", {})),
     }
 
 

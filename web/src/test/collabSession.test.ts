@@ -117,9 +117,9 @@ describe('the local transport', () => {
     const opened = await localRoomTransport.create(shell, t);
     expect(opened).toEqual({ invite: { workflowId: 'wf-open', inviteToken: 'inv-1' }, publicBaseUrl: 'https://calm-river.trycloudflare.com' });
     expect(api.apiPost.mock.calls.map(call => call[0])).toEqual(['/api/collab/rooms', '/api/collab/tunnel', '/api/collab/workflows/wf-open/snapshot']);
-    // The starting point names the parameters and the comments, also when there are none:
-    // a room that held some from an earlier session must not keep them.
-    expect(api.apiPost.mock.calls[2][1]).toEqual({ workflow: { ...workflow(), parameters: [], comments: [] } });
+    // The starting point fills an empty room only: a room people worked in is not replaced by the host's tab.
+    // It names the parameters and the comments, also when there are none.
+    expect(api.apiPost.mock.calls[2][1]).toEqual({ workflow: { ...workflow(), parameters: [], comments: [] }, only_if_empty: true });
     const copied = vi.mocked(navigator.clipboard.writeText).mock.calls[0][0];
     expect(copied).toContain('/j#h=https%3A%2F%2Fcalm-river.trycloudflare.com&w=wf-open&i=inv-1');
     expect(store.get(activeModalAtom)?.id).toBe('share');
