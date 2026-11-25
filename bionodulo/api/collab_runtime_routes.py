@@ -259,7 +259,7 @@ def workflow_payload_to_flat_snapshot(workflow_id: str, body: dict[str, Any]) ->
         "description": workflow.get("description") or "",
         "lastModified": datetime.now(timezone.utc).isoformat(),
     }
-    return {
+    flat = {
         "meta": meta,
         "nodes": keyed(workflow.get("nodes")),
         "edges": keyed(workflow.get("edges")),
@@ -268,6 +268,24 @@ def workflow_payload_to_flat_snapshot(workflow_id: str, body: dict[str, Any]) ->
         if isinstance(workflow.get("viewport"), dict)
         else {"x": 0, "y": 0, "scale": 1.0},
     }
+    # Parameters and comments are part of the workflow a room holds. A payload
+    # that does not name them says nothing about them (an editor that never
+    # sent them), so neither is written and the room keeps what it has.
+    parameters = workflow.get("parameters")
+    if isinstance(parameters, list):
+        meta["parameters"] = [
+            parameter
+            for parameter in parameters
+            if isinstance(parameter, dict) and str(parameter.get("name") or "").strip()
+        ]
+    comments = workflow.get("comments")
+    if isinstance(comments, list):
+        # The replies of a comment are drawn from the flat list; they are not stored.
+        flat["comments"] = {
+            comment_id: {key: value for key, value in comment.items() if key != "replies"}
+            for comment_id, comment in keyed(comments).items()
+        }
+    return flat
 
 
 async def close_yjs_user_sessions(request: Request, workflow_id: str, user_id: str) -> None:

@@ -56,7 +56,7 @@ class BioNoduloSQLiteYStore(SQLiteYStore):
         self.db_path = str(_ystore_db_path())
 
 
-CRDT_TOP_LEVEL_MAPS = ("meta", "nodes", "edges", "groups", "viewport")
+CRDT_TOP_LEVEL_MAPS = ("meta", "nodes", "edges", "groups", "comments", "viewport")
 
 
 def _jsonable_crdt_value(value: Any) -> Any:
@@ -74,7 +74,8 @@ def extract_flat_snapshot(doc: pycrdt.Doc) -> dict[str, Any]:
     """Extract the frontend CRDT schema as flat top-level maps.
 
     The collaborative document contract stores ``meta``, ``nodes``,
-    ``edges``, ``groups``, and ``viewport`` directly on the Y/CRDT doc.
+    ``edges``, ``groups``, ``comments`` and ``viewport`` directly on the Y/CRDT
+    doc. Workflow parameters are the list ``meta.parameters``.
     Snapshots intentionally do not read or write a nested ``workflow`` root.
     """
     snapshot: dict[str, Any] = {}
@@ -134,6 +135,7 @@ def _fresh_doc(workflow_id: str) -> pycrdt.Doc:
     doc.get("nodes", type=pycrdt.Map)
     doc.get("edges", type=pycrdt.Map)
     doc.get("groups", type=pycrdt.Map)
+    doc.get("comments", type=pycrdt.Map)
     viewport = doc.get("viewport", type=pycrdt.Map)
     viewport["x"] = 0
     viewport["y"] = 0
