@@ -39,10 +39,12 @@ tauri-plugin-updater = "2"
 nix = { version = "0.29", features = ["signal"] }
 
 # A Job Object ties the native backend and everything it starts to the shell's
-# lifetime. 0.61 is the windows-sys most of the tree already uses.
+# lifetime; the IP helper names the program that holds the home port. 0.61 is
+# the windows-sys most of the tree already uses.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
   "Win32_Security",
   "Win32_System_JobObjects",
   "Win32_System_Threading",

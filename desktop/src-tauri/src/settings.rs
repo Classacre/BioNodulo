@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_store::{Store, StoreExt};
 
+use crate::port;
 use crate::security::is_renderer_writable_setting;
 
 pub const STORE_FILE: &str = "bionodulo-settings.json";
@@ -42,11 +43,14 @@ pub fn recover_corrupt_store(app: &AppHandle) {
     };
     if let Some(moved) = quarantine_if_corrupt(&dir.join(STORE_FILE), unix_now()) {
         log::warn!("[settings] unreadable settings moved to {}", moved.display());
-        let had_local_execution = std::fs::read(&moved)
-            .map(|bytes| local_execution_was_on(&bytes))
-            .unwrap_or(false);
+        let bytes = std::fs::read(&moved).unwrap_or_default();
+        // The ports name the origins the editor's local data lives under;
+        // starting without them could open the editor on another one.
+        for (key, port) in ports_in(&bytes) {
+            set_internal(app, key, json!(port));
+        }
         app.state::<crate::supervisor::Supervisor>()
-            .add_notice(reset_notice(&moved, had_local_execution));
+            .add_notice(reset_notice(&moved, local_execution_was_on(&bytes)));
     }
 }
 
@@ -78,6 +82,27 @@ pub fn local_execution_was_on(bytes: &[u8]) -> bool {
         rest.strip_prefix(':')
             .is_some_and(|value| value.trim_start().starts_with("true"))
     })
+}
+
+/// The port keys an unreadable settings file still holds with a whole number.
+/// A number that runs into the end of the file may have been cut short, so it
+/// is not taken.
+pub fn ports_in(bytes: &[u8]) -> Vec<(&'static str, u64)> {
+    let text = String::from_utf8_lossy(bytes);
+    let keys = [port::NATIVE_KEYS, port::WSL_KEYS];
+    keys.iter()
+        .flat_map(|keys| [keys.home, keys.away])
+        .filter_map(|key| {
+            let quoted = format!("\"{key}\"");
+            text.match_indices(&quoted).find_map(|(at, _)| {
+                let value = text[at + quoted.len()..].trim_start().strip_prefix(':')?.trim_start();
+                let digits = value.len() - value.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                let after = value[digits..].chars().next()?;
+                let whole = digits > 0 && (after == ',' || after == '}' || after.is_whitespace());
+                whole.then(|| value[..digits].parse().ok()).flatten().map(|port| (key, port))
+            })
+        })
+        .collect()
 }
 
 /// Rename `path` to `<name>.corrupt-<timestamp>` when it exists and is not a
@@ -200,6 +225,20 @@ mod tests {
         assert!(on.contains("Local execution through WSL was switched on"), "{on}");
         assert!(!off.contains("Local execution"), "{off}");
         assert!(off.contains("bionodulo-settings.json.corrupt-1"), "{off}");
+    }
+
+    #[test]
+    fn a_reset_keeps_the_ports_that_are_still_whole() {
+        let cut = b"{\"backendPort\": 8189, \"backendPortAway\" :
+8188,\"backendPortWsl\":8300}";
+        assert_eq!(
+            ports_in(cut),
+            [("backendPort", 8189), ("backendPortAway", 8188), ("backendPortWsl", 8300)]
+        );
+        assert_eq!(ports_in(b"{\"firstRun\": false, \"backendPort\": 81"), [], "cut short");
+        assert_eq!(ports_in(b"{\"backendPortAwayWsl\": 8301 "), [("backendPortAwayWsl", 8301)]);
+        assert_eq!(ports_in(b"{\"backendPort\": \"8188\"}"), []);
+        assert_eq!(ports_in(&[0xff, 0xfe, 0x00]), []);
     }
 
     #[test]

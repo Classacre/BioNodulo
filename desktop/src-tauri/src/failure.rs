@@ -155,7 +155,8 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
             FailureKind::PortInUse,
             "The port BioNodulo picked was taken",
             "Another program started listening on the same port while the backend was \
-             starting. Retry picks a free port."
+             starting. Retry starts it again, and asks first if BioNodulo's usual port is \
+             still taken."
                 .into(),
             None,
         );

@@ -38,10 +38,19 @@ draft is promoted, and on macOS and Linux where a check says so.
 12. With the editor open, end the backend's `python.exe` in Task Manager: within
     a few seconds the window shows "BioNodulo's backend stopped" and Retry
     opens the editor again on the same address, with its drafts.
-13. Start a program on port 8188 (for example `python -m http.server 8188`),
-    then start the app twice: both starts use the same other port, and
-    `shell.log` warns once that the port changed. `backend.json` in the app
-    data folder names that port while the app runs and is gone after it quits.
+13. Home port. Over an installation of the previous release with a draft open
+    in the editor, start a program on port 8188 (for example
+    `python -m http.server 8188`) and install and start the new version: a
+    dialog says port 8188 is in use (naming `python.exe`) and offers "Try
+    again" and "Continue on a temporary address". Continue: the editor opens
+    empty on another port, `shell.log` has a warning naming home port 8188 and
+    the temporary port, and `backend.json` in the app data folder names the
+    temporary port while the app runs and is gone after it quits. Quit, start
+    again with 8188 still taken: the same dialog, the same temporary port.
+    Stop the program on 8188 and start again: no dialog, the editor is on
+    8188 with the old draft. Once more with the program on 8188, choose "Try
+    again", stop the program, choose "Try again" once more: the editor opens on
+    8188.
 14. With the editor open, end `BioNodulo.exe` in Task Manager: no `python.exe`
     of the backend is left (natively). With local execution on, quit normally
     and check `wsl -d BioNodulo -- pgrep -af main.py` prints nothing.

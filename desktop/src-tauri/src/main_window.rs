@@ -112,7 +112,7 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
 /// Show the window. The first time, maximize it first if it was maximized
 /// when it last closed: maximizing shows a window, so it waits until the page
 /// has painted.
-fn reveal(window: &WebviewWindow) {
+pub fn reveal(window: &WebviewWindow) {
     if !REVEALED.swap(true, Ordering::SeqCst) {
         let _ = window.restore_state(StateFlags::MAXIMIZED);
     }
