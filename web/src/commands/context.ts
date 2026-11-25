@@ -32,7 +32,8 @@ export type CommandSetting =
  * command definition never reaches into component state.
  */
 export interface CommandServices {
-  runWorkflow(): void | Promise<void>;
+  /** Run the open workflow; resolves to the ids of the runs it started (none when it started nothing). */
+  runWorkflow(): void | Promise<string[]>;
   /** Local editor only: run the open workflow on BioNodulo Cloud (asks for sign-in first). */
   runOnCloud(): void | Promise<void>;
   newWorkflow(): void;

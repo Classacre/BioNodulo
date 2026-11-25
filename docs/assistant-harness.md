@@ -68,8 +68,14 @@ comments indicate an open connection, not completed model or tool work.
   or the Runs panel's re-run), starts at most one press, and the run is listed
   as theirs. A card works only in the page it arrived in, and only on the
   workflow it was proposed for (it says so when that workflow changed since).
-  The next message to the model carries one line per proposal the person
-  started or put off, with the run id. What the assistant's check finds in the
+  A workflow (its tab, not its name) has at most one card that can start a
+  run: a newer proposal for it replaces the older one. The runs a press
+  started are the ones its own submission returned. The next message to the
+  model carries one line per proposal the person started or put off, naming
+  the tool and the quoted run ids, never the workflow's name (text someone
+  else may have chosen, read there as the assistant's own words); a decision
+  made while the chat was closed is kept and sent once it is shown again.
+  What the assistant's check finds in the
   workflow is what the card asks the person to look at; it is not a boundary
   (see "AI assistant" in [architecture](architecture.md)).
 - With the code tools on, `run_workflow` puts the workflow as the user applied

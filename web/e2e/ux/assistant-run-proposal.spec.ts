@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Page, Request } from '@playwright/test';
+import type { Locator, Page, Request } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
 import { expectContrast, expectInside, expectNoOverlap, resizeTo, VIEWPORTS } from './look';
 
@@ -34,8 +34,11 @@ const ready = {
 
 interface SentWorkflow { id: string; name: string; nodes: Array<{ id: string; type: string }> }
 
-/** What the engine streams when run_workflow proposes the run of the workflow the editor sent. */
-function proposalStream(request: Request): string {
+/**
+ * What the engine streams when run_workflow proposes the run of the workflow
+ * the editor sent, once or (the model calling it again in the same turn) more.
+ */
+function proposalStream(request: Request, calls = 1): string {
   const sent = (request.postDataJSON() as { workflow: SentWorkflow }).workflow;
   const byType = (type: string) => sent.nodes.find(node => node.type === type)!;
   const proposal = {
@@ -47,15 +50,17 @@ function proposalStream(request: Request): string {
     look_at_more: 0, unreadable: [], unreadable_more: 0,
   };
   const steps = [
-    { type: 'tool_call', content: '', name: 'run_workflow', id: 'call_run', arguments: {}, status: 'running' },
-    { type: 'tool_result', content: '', name: 'run_workflow', id: 'call_run', status: 'completed', duration_ms: 12,
-      result: { status: 'ok', mutates: false, result: { status: 'awaiting_user', proposal, message: 'Nothing was started.' } } },
+    ...Array.from({ length: calls }, (_, index) => [
+      { type: 'tool_call', content: '', name: 'run_workflow', id: `call_run_${index}`, arguments: {}, status: 'running' },
+      { type: 'tool_result', content: '', name: 'run_workflow', id: `call_run_${index}`, status: 'completed', duration_ms: 12,
+        result: { status: 'ok', mutates: false, result: { status: 'awaiting_user', proposal, message: 'Nothing was started.' } } },
+    ]).flat(),
     { type: 'reply', content: 'I proposed the run. Look at the two steps the card lists, then press Run to start it.' },
   ];
   return `${steps.map(step => `data: ${JSON.stringify(step)}\n\n`).join('')}data: [DONE]\n\n`;
 }
 
-async function openWorkflow(editorHost: EditorHost, page: Page, posted: string[]) {
+async function openWorkflow(editorHost: EditorHost, page: Page, posted: string[], calls = 1) {
   editorHost.api({
     '/object_info': smallCatalog,
     '/manager/resolve': ready,
@@ -75,7 +80,7 @@ async function openWorkflow(editorHost: EditorHost, page: Page, posted: string[]
   await editorHost.open('/?template=proposal');
   await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
   await page.route(url => url.pathname === '/api/ai/chat/stream', route => route.fulfill({
-    status: 200, headers: { 'content-type': 'text/event-stream' }, body: proposalStream(route.request()),
+    status: 200, headers: { 'content-type': 'text/event-stream' }, body: proposalStream(route.request(), calls),
   }));
 }
 
@@ -85,6 +90,12 @@ async function shoot(page: Page, state: string) {
   mkdirSync(OUT, { recursive: true });
   const size = page.viewportSize()!;
   await page.screenshot({ path: `${OUT}${state}-${size.width}x${size.height}.png` });
+}
+
+/** `lower` starts where `upper` ends or below it: a line of its own. */
+async function expectBelow(lower: Locator, upper: Locator) {
+  const [low, up] = [await lower.boundingBox(), await upper.boundingBox()];
+  expect(low && up ? low.y - (up.y + up.height) : -Infinity).toBeGreaterThanOrEqual(-1);
 }
 
 /** The state the run tool's row shows, beside the card that says the same. */
@@ -147,7 +158,9 @@ for (const palette of ['light', 'dark'] as const) {
 
     await page.keyboard.press('Enter');
     const settledCard = page.getByRole('group', { name: 'Proposed run: Proposal' });
-    await expect(settledCard).toContainText('You started run r-proposed.');
+    // Title and status on lines of their own; the run is shown in Runs, not named in the sentence.
+    await expect(settledCard.locator('.ai-run-proposal-status')).toHaveText('You started this run.');
+    await expectBelow(settledCard.locator('.ai-run-proposal-status'), settledCard.locator('strong'));
     expect(posted).toHaveLength(1);
     // The run is the person's own: the Run button stops it, and the Runs panel lists it.
     await expect(page.locator('button.run-split-main')).toHaveClass(/is-stop/);
@@ -170,7 +183,8 @@ for (const palette of ['light', 'dark'] as const) {
 
     await card(page).getByRole('button', { name: 'Not now' }).click();
     const settledCard = page.getByRole('group', { name: 'Proposed run: Proposal' });
-    await expect(settledCard).toContainText('Not started: you chose Not now.');
+    await expect(settledCard.locator('.ai-run-proposal-status')).toHaveText('Not started: you chose Not now.');
+    await expectBelow(settledCard.locator('.ai-run-proposal-status'), settledCard.locator('strong'));
     await expect(rowState(page)).toHaveText('Not now');
     await expect(page.getByText('Waiting for you')).toHaveCount(0);
     await shootEach(page, `notnow-${palette}`);
@@ -190,5 +204,35 @@ for (const palette of ['light', 'dark'] as const) {
     await expect(page.getByText('Waiting for you')).toHaveCount(0);
     await shootEach(page, `past-${palette}`);
     expect(posted).toEqual([]);
+  });
+}
+
+for (const palette of ['light', 'dark'] as const) {
+  test(`two proposals for one workflow in a turn leave one card that can start a run (${palette})`, async ({ editorHost, page }) => {
+    editorHost.beforeLoad(p => p.addInitScript(id => localStorage.setItem('bionodulo.palette', id), palette));
+    const posted: string[] = [];
+    await resizeTo(page, VIEWPORTS[0]);
+    await openWorkflow(editorHost, page, posted, 2);
+    await askForTheRun(page);
+
+    const drawer = page.locator('.ai-drawer');
+    await expect(drawer.getByRole('button', { name: 'Run', exact: true })).toHaveCount(1);
+    const replaced = page.getByRole('group', { name: 'Proposed run: Proposal' });
+    await expect(replaced.locator('.ai-run-proposal-status'))
+      .toHaveText('Replaced by a newer proposal for this workflow: it can no longer start a run.');
+    await expect(replaced.getByRole('button')).toHaveCount(0);
+    await expect(rowState(page)).toHaveText(['Replaced', 'Waiting for you']);
+    for (const size of VIEWPORTS) {
+      await resizeTo(page, size);
+      await replaced.scrollIntoViewIfNeeded();
+      await expectInside(replaced.locator('.ai-run-proposal-status'), replaced);
+      await expectContrast(replaced.locator('.ai-run-proposal-status'), 4.5);
+      await shoot(page, `replaced-${palette}`);
+    }
+
+    await card(page).getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(page.getByRole('group', { name: 'Proposed run: Proposal' }).locator('.ai-run-proposal-status'))
+      .toHaveText(['Replaced by a newer proposal for this workflow: it can no longer start a run.', 'You started this run.']);
+    expect(posted).toHaveLength(1);
   });
 }

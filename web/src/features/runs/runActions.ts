@@ -162,14 +162,16 @@ export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkf
   };
 }
 
-// Retry is a button of the Runs panel, so the panel is already open.
+// Retry is a button of the Runs panel, so the panel is already open. The
+// handler resolves to the id of the run it started, if it started one (a
+// cloud run's retry opens its workflow instead).
 export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, pollCloudRun, t }: {
   consoleActionCopy: ConsoleActionCopy;
   openCloudWorkflow: (id: string) => Promise<boolean>;
   pollCloudRun: PollCloudRun;
   t: TFunction;
 }) {
-  return async (run: RunRecord) => {
+  return async (run: RunRecord): Promise<string | undefined> => {
     try {
       if (run.options?.cloud === true) {
         if (!run.workflow_id) throw new Error(consoleActionCopy.error.noRunWorkflowSnapshot);
@@ -180,7 +182,7 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
         toast.info(t('console.actions.currentWorkflowOpened'), {
           message: t('console.actions.reviewCurrentWorkflow'),
         });
-        return;
+        return undefined;
       }
       const data = await apiPost<{ run_id: string; status?: string }>(
         `/api/runs/${encodeURIComponent(run.run_id)}/retry`,
@@ -194,9 +196,11 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
         execution_plan: run.execution_plan ?? [],
       }));
       toast.success(consoleActionCopy.toast.retryQueued, { message: data.run_id });
+      return data.run_id;
     } catch (err) {
       logError('app.run.retry', err);
       toast.error(consoleActionCopy.error.couldNotRetryRun, { message: err instanceof Error ? err.message : String(err) });
+      return undefined;
     }
   };
 }

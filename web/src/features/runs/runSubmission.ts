@@ -200,31 +200,10 @@ export function claimAssistantRun(step: Pick<AIChatStep, 'type' | 'status' | 'na
   if (typeof runId === 'string' && runId) void claimEngineRun(runId, step.name === 'run_workflow' ? workflowName : '');
 }
 
-const registrationWatchers = new Set<(runId: string) => void>();
-
 /** The one place a run this person just started enters the run list. */
 export function registerRun(run: RunRecord): void {
   claimRun(run.run_id, run.workflow_name);
   addRun(run);
-  for (const watch of registrationWatchers) watch(run.run_id);
-}
-
-/**
- * The ids of the runs this person started while `press` was pending: what a
- * control that hands its press to the person's own Run (or a re-run of the
- * Runs panel) learns about what that press started. None when the press
- * started nothing (a check failed, the parameters were cancelled, a dry run).
- */
-export async function runsStartedBy(press: () => Promise<unknown>): Promise<string[]> {
-  const started: string[] = [];
-  const watch = (runId: string) => { started.push(runId); };
-  registrationWatchers.add(watch);
-  try {
-    await press();
-  } finally {
-    registrationWatchers.delete(watch);
-  }
-  return started;
 }
 
 /**
@@ -374,8 +353,11 @@ function reportDryRun(result: RunRecord): DryRunSummary {
   return dryRunSummary(preview.nodes, executionOrder.length);
 }
 
-/** Lists a queued run as this person's; a cloud run is also followed until it ends. */
-function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunRequest, host: RunSubmissionHost): void {
+/**
+ * Lists a queued run as this person's; a cloud run is also followed until it
+ * ends. Returns the id it listed the run under, if any.
+ */
+function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunRequest, host: RunSubmissionHost): string | undefined {
   const { workflow } = planned;
   const name = result.workflow_name || planned.name;
   const cloud = result as RunRecord & { cloud?: boolean; dashboard_url?: string };
@@ -385,7 +367,7 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
       execution_plan: workflowExecutionPlan(workflow, request.targetNodes),
       node_params_hash: workflowParamsHashes(workflow),
     }));
-    return;
+    return result.run_id;
   }
   appendLog({
     run_id: result.run_id || 'cloud',
@@ -395,7 +377,7 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
     detail: cloud.dashboard_url || '',
     timestamp: new Date().toISOString(),
   });
-  if (!result.run_id) return;
+  if (!result.run_id) return undefined;
   const executionPlan = workflowExecutionPlan(workflow);
   host.cloudRuns.rememberSource(result.run_id, workflow);
   registerRun(pendingRunRecord({
@@ -405,6 +387,7 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
   }));
   // Its end is reported from the polled snapshot, as a local run's events report theirs.
   host.cloudRuns.poll(result.run_id, { workflow_id: workflow.id, workflow_name: workflow.name, execution_plan: executionPlan });
+  return result.run_id;
 }
 
 /**
@@ -473,8 +456,10 @@ export function haltSubmission(workflowId: string): Promise<void> | null {
   return sending.settled;
 }
 
-async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise<void> {
-  if (request.samples?.length === 0 || request.targetNodes?.length === 0) return;
+/** The ids of the runs this press listed as this person's, in the order they were sent. */
+async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise<string[]> {
+  const started: string[] = [];
+  if (request.samples?.length === 0 || request.targetNodes?.length === 0) return started;
   const kind = kindOf(request, host.editorMode);
   const { workflow } = request;
   let settle = () => {};
@@ -496,19 +481,19 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   // Set once a run exists on the server: what fails after that did not fail the run.
   let submitted = false;
   try {
-    if (!passesIssueGate(request, host.objectInfo)) return;
+    if (!passesIssueGate(request, host.objectInfo)) return started;
     // Run and Run selected stop here at a workflow the engine says cannot
     // run; the runs of a sample sheet and Run on Cloud are checked where they
     // are submitted.
-    if ((kind === 'run' || kind === 'selection') && !await validateOrToast(workflow, host)) return;
-    if (press.halted) return;
+    if ((kind === 'run' || kind === 'selection') && !await validateOrToast(workflow, host)) return started;
+    if (press.halted) return started;
     const parameters = request.samples ? {} : await promptParameters(workflow);
-    if (parameters === null || press.halted) return;
+    if (parameters === null || press.halted) return started;
     // The hosted editor's backend never runs workflows: the cloud runner
     // checks and prepares the environment when the run is submitted. A dry
     // run installs nothing.
-    if (kind === 'run' && request.mode === 'local' && !request.dryRun && !await confirmMissingTools(workflow, host, request.trigger)) return;
-    if (press.halted) return;
+    if (kind === 'run' && request.mode === 'local' && !request.dryRun && !await confirmMissingTools(workflow, host, request.trigger)) return started;
+    if (press.halted) return started;
     const inputs = (kind === 'run' || kind === 'runOnCloud') && request.mode === 'cloud' && !request.dryRun
       ? await stageCloudRunInputs(workflow, parameters, host)
       : undefined;
@@ -516,7 +501,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     const planned = plannedRuns(request, parameters);
     press.left = planned.length;
     for (const next of planned) {
-      if (press.halted) return;
+      if (press.halted) return started;
       const result = await host.submit(next.workflow, runOptions(request, kind, next, inputs));
       press.left -= 1;
       // Nothing is queued for a dry run, so a later failure is a failed request.
@@ -526,12 +511,13 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
       }
       submitted = true;
       // Listed even when Stop came while it was on its way, so Stop can cancel it.
-      registerSubmitted(result, next, request, host);
+      const runId = registerSubmitted(result, next, request, host);
+      if (runId) started.push(runId);
     }
-    if (press.halted) return;
+    if (press.halted) return started;
     if (dryRun) {
       runFeedback.onDryRun(dryRun);
-      return;
+      return started;
     }
     if (request.samples) toast.success(i18n.t('console.actions.sampleSheetRunsQueued', { count: request.samples.length }));
     revealRunsOnStart();
@@ -542,12 +528,19 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     settle();
     store.set(runSubmittingAtom, false);
   }
+  return started;
 }
 
 // A press that arrives while a submission is still out does nothing: the Run
 // button learns of the submission one render late, and a cloud run is billed.
 const submissionInFlight = { current: false };
+const submitOnceAtATime = oneSubmissionAtATime(submissionInFlight, submitOnce);
 
-/** Start the runs `request` asks for. Resolves once they are submitted or the attempt failed. */
-export const submitWorkflowRun: (request: RunRequest, host: RunSubmissionHost) => Promise<void> =
-  oneSubmissionAtATime(submissionInFlight, submitOnce);
+/**
+ * Start the runs `request` asks for. Resolves once they are submitted or the
+ * attempt failed, to the ids of the runs this press listed as this person's
+ * (none when it started nothing, or when another submission was still out).
+ */
+export async function submitWorkflowRun(request: RunRequest, host: RunSubmissionHost): Promise<string[]> {
+  return (await submitOnceAtATime(request, host)) ?? [];
+}

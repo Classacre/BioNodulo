@@ -61,7 +61,8 @@ export interface Command {
   when?(ctx: CommandContext): boolean;
   enabled?(ctx: CommandContext): boolean;
   checked?(ctx: CommandContext): boolean;
-  run(ctx: CommandContext, args?: unknown): void | Promise<void>;
+  /** What it resolves to reaches a caller of executeCommandForResult (workflow.run: the runs it started). */
+  run(ctx: CommandContext, args?: unknown): void | Promise<unknown>;
 }
 
 const commands = new Map<string, Command>();
@@ -147,14 +148,18 @@ export function commandDescription(command: Command, t: TFunction, ctx: CommandC
  * command may still use APIs that need the user gesture (clipboard, popups).
  */
 export async function executeCommand(id: string, args?: unknown): Promise<boolean> {
+  return (await executeCommandForResult(id, args)).ran;
+}
+
+/** executeCommand, also handing back what the command's run resolved to when it ran. */
+export async function executeCommandForResult(id: string, args?: unknown): Promise<{ ran: boolean; result?: unknown }> {
   const command = commands.get(id);
   const ctx = getCommandContext();
-  if (!command || !isCommandVisible(command, ctx) || !isCommandEnabled(command, ctx)) return false;
+  if (!command || !isCommandVisible(command, ctx) || !isCommandEnabled(command, ctx)) return { ran: false };
   try {
-    await command.run(ctx, args);
-    return true;
+    return { ran: true, result: await command.run(ctx, args) };
   } catch (err) {
     logError(`command.${id}`, err);
-    return false;
+    return { ran: false };
   }
 }

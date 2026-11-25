@@ -84,8 +84,8 @@ export interface RunProposal {
   targetNodes: string[];
 }
 
-/** What the person did with a proposal. */
-export type RunProposalOutcome = { choice: 'run'; runIds: string[] } | { choice: 'notNow' };
+/** What the person did with a proposal, or that a newer proposal for the same workflow replaced it. */
+export type RunProposalOutcome = { choice: 'run'; runIds: string[] } | { choice: 'notNow' } | { choice: 'replaced' };
 
 const RUN_PROPOSAL_TOOLS = new Set(['run_workflow', 'retry_run']);
 
@@ -131,19 +131,20 @@ export function runProposalOf(step: { type?: string; name?: string; result?: Rec
 /**
  * The line the next message to the model carries about a proposal the person
  * decided on, added to the assistant's turn that made it, so the model follows
- * the run it started instead of proposing it again. Written for the model, in
- * English whatever the editor's language.
+ * the run it started instead of proposing it again; none for a proposal a
+ * newer one replaced. Written for the model, in English whatever the editor's
+ * language. The workflow's name is left out: it is text a person or a shared
+ * workflow chose, and this line is read as the assistant's own words. The
+ * run ids are the engine's, quoted.
  */
-export function runProposalNote(proposal: RunProposal, outcome: RunProposalOutcome): string {
-  // The name comes with the workflow, which may be someone else's: one short line of it.
-  const flat = proposal.workflowName.split(/\s+/).join(' ').trim();
-  const name = flat.length > 80 ? `${flat.slice(0, 77)}...` : flat;
+export function runProposalNote(proposal: RunProposal, outcome: RunProposalOutcome): string | null {
+  if (outcome.choice === 'replaced') return null;
   const what = proposal.action === 'rerun'
-    ? `Proposed re-run of run ${proposal.runId ?? ''} ("${name}")`
-    : `Proposed run of "${name}"`;
+    ? `Your retry_run proposal for run ${JSON.stringify(proposal.runId ?? '')}`
+    : 'Your run_workflow proposal';
   if (outcome.choice === 'notNow') return `[${what}: the user chose Not now; nothing was started.]`;
-  const runs = outcome.runIds.length === 1 ? `run ${outcome.runIds[0]}` : `runs ${outcome.runIds.join(', ')}`;
-  return `[${what}: the user pressed Run; ${runs} started.]`;
+  const runs = outcome.runIds.map(id => JSON.stringify(id)).join(', ');
+  return `[${what}: the user pressed Run and started ${outcome.runIds.length === 1 ? 'run' : 'runs'} ${runs}.]`;
 }
 
 /** The lines for the decided proposals among a turn's steps, in their order. */
@@ -152,7 +153,8 @@ export function runProposalNotes(steps: ReadonlyArray<{
 }>): string[] {
   return steps.flatMap(step => {
     const proposal = step.runProposalOutcome ? runProposalOf(step) : null;
-    return proposal && step.runProposalOutcome ? [runProposalNote(proposal, step.runProposalOutcome)] : [];
+    const note = proposal && step.runProposalOutcome ? runProposalNote(proposal, step.runProposalOutcome) : null;
+    return note ? [note] : [];
   });
 }
 

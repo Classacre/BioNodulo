@@ -19,7 +19,6 @@ import { claimAssistantRun } from '../../features/runs/runSubmission';
 import { IDLE_ASSISTANT_REPLY, MIN_CANVAS_WIDTH, assistantReplyAtom } from '../../features/layout/dockLayout';
 import { RAIL_WIDTH } from '../../features/layout/shellLayout';
 import { workflowDocuments } from '../../features/workflow/documents';
-import type { RunRecord } from '../../types';
 import {
   AI_DRAWER_DEFAULT_WIDTH,
   clampDrawerWidth,
@@ -30,7 +29,16 @@ import {
   type RunProposalOutcome,
   type SkillSummary,
 } from '../../utils/aiAssistant';
-import { markRunProposalLive, RunProposalCard, runProposalState, type RunProposalState } from './AssistantRunProposal';
+import {
+  holdRunProposalDecisions,
+  markRunProposalLive,
+  RunProposalCard,
+  runProposalDecision,
+  runProposalState,
+  useRunProposals,
+  type RetryRun,
+  type RunProposalState,
+} from './AssistantRunProposal';
 
 /** An open workflow tab, as the assistant names it. */
 interface WorkflowTabRef {
@@ -51,7 +59,7 @@ interface AIWorkflowModalProps {
   onClose: () => void;
   onApplyWorkflow: (wf: Workflow) => void;
   /** The Runs panel's re-run: a re-run the assistant proposed is started through it. */
-  onRetryRun?: (run: RunRecord) => void | Promise<void>;
+  onRetryRun?: RetryRun;
 }
 
 interface ChatStep extends Omit<AIChatStep, 'workflow'> {
@@ -202,6 +210,50 @@ function saveSessions(key: string, sessions: ChatSession[]): boolean {
   } catch (error) {
     logError('aiWorkflow.sessions.save', error);
     return false;
+  }
+}
+
+/** `sessions` with the person's decision on the proposal `key` recorded on its step; the same array when no step takes it. */
+function withRunProposalOutcome(sessions: ChatSession[], key: string, outcome: RunProposalOutcome): ChatSession[] {
+  const takes = (step: ChatStep) => step.runProposalKey === key && !step.runProposalOutcome;
+  const holds = (turn: ChatTurn) => Boolean(turn.steps?.some(takes));
+  if (!sessions.some(session => session.turns.some(holds))) return sessions;
+  return sessions.map(session => !session.turns.some(holds) ? session : {
+    ...session,
+    turns: session.turns.map(turn => !holds(turn) ? turn : {
+      ...turn,
+      steps: turn.steps?.map(step => (takes(step) ? { ...step, runProposalOutcome: outcome } : step)),
+    }),
+  });
+}
+
+/** `sessions` with every decision this page holds for their proposals recorded (a press that ended while the chat was closed). */
+function withRunProposalDecisions(sessions: ChatSession[]): ChatSession[] {
+  let next = sessions;
+  for (const session of sessions) {
+    for (const turn of session.turns) {
+      for (const step of turn.steps ?? []) {
+        const decided = step.runProposalOutcome ? undefined : runProposalDecision(step.runProposalKey);
+        if (decided && step.runProposalKey) next = withRunProposalOutcome(next, step.runProposalKey, decided);
+      }
+    }
+  }
+  return next;
+}
+
+/**
+ * Records a decision in the saved copy of a chat that is not on screen, so
+ * the card shows it and the next message tells the model, also after a reload.
+ */
+function saveRunProposalOutcome(storageKey: string, key: string, outcome: RunProposalOutcome): void {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return;
+    const saved = JSON.parse(raw) as ChatSession[];
+    const next = withRunProposalOutcome(saved, key, outcome);
+    if (next !== saved) localStorage.setItem(storageKey, JSON.stringify(next));
+  } catch (error) {
+    logError('aiWorkflow.sessions.saveDecision', error);
   }
 }
 
@@ -386,7 +438,7 @@ function AIWorkflowSession({
   const { t } = useTranslation();
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
     if (mcpRuntime) return [createSession('Host AI', 'Send a prompt to your MCP host. Replies appear in the host chat.')];
-    const saved = loadSessions(storageKey, t('aiWorkflow.generation.interrupted'));
+    const saved = withRunProposalDecisions(loadSessions(storageKey, t('aiWorkflow.generation.interrupted')));
     return saved.length > 0 ? saved : [createSession(t('aiWorkflow.defaultSessionName'), t('aiWorkflow.greeting'))];
   });
   const [activeSessionId, setActiveSessionId] = useState<string>(sessions[0]?.id || '');
@@ -506,6 +558,14 @@ function AIWorkflowSession({
       flushSessions();
     };
   }, [flushSessions]);
+  // A decision on a proposal is kept with the step that carries it, so the
+  // card stays decided after a reload and the next message tells the model
+  // what the person did, whichever card or chat was on screen at the time.
+  useRunProposals();
+  useEffect(() => holdRunProposalDecisions((key, outcome) => {
+    setSessions(prev => withRunProposalOutcome(prev, key, outcome));
+    return withRunProposalOutcome(latestSessionsRef.current, key, outcome) !== latestSessionsRef.current;
+  }), []);
 
   // Persist the drawer width (clamped value, so a tiny viewport never stores a
   // width that would be off-screen on a larger display).
@@ -761,8 +821,14 @@ function AIWorkflowSession({
         claimAssistantRun(event, workflow.name);
         const proposedRun = runProposalOf(event);
         const runProposalKey = proposedRun ? makeId() : undefined;
-        // A proposed run is made for the workflow this message was sent with, as it was sent.
-        if (runProposalKey) markRunProposalLive(runProposalKey, workflow);
+        // A proposed run is made for the workflow this message was sent with,
+        // as it was sent; a re-run for the workflow of the run it starts again.
+        if (proposedRun && runProposalKey) {
+          markRunProposalLive(runProposalKey, workflow, {
+            target: (proposedRun.action === 'run' ? workflow.id : proposedRun.workflowId) || null,
+            save: storageKey ? outcome => saveRunProposalOutcome(storageKey, runProposalKey, outcome) : undefined,
+          });
+        }
         const madeForThisWorkflow = Boolean(event.workflow) || proposedRun?.action === 'run';
         const step: ChatStep = {
           ...event,
@@ -804,7 +870,7 @@ function AIWorkflowSession({
         setSending(false);
       }
     }
-  }, [activeSessionId, turns, workflow, t, mcpRuntime]);
+  }, [activeSessionId, turns, workflow, t, mcpRuntime, storageKey]);
 
   const send = useCallback(async () => {
     if ((!input.trim() && (!attachments.length || mcpRuntime)) || sending) return;
@@ -891,19 +957,6 @@ function AIWorkflowSession({
     [onApplyWorkflow, activeSessionId, sending, t, workflow.id]
   );
 
-  // Kept with the step, so the card stays decided after a reload and the
-  // next message tells the model what the person did.
-  const decideRunProposal = useCallback((key: string, outcome: RunProposalOutcome) => {
-    const holds = (turn: ChatTurn) => Boolean(turn.steps?.some(step => step.runProposalKey === key));
-    setSessions(prev => prev.map(session => !session.turns.some(holds) ? session : {
-      ...session,
-      turns: session.turns.map(turn => !holds(turn) ? turn : {
-        ...turn,
-        steps: turn.steps?.map(step => (step.runProposalKey === key ? { ...step, runProposalOutcome: outcome } : step)),
-      }),
-    }));
-  }, []);
-
   /** The card of a run the assistant proposed, for the workflow on screen now. */
   const renderRunProposal = (step: ChatStep, proposal: RunProposal, key: number) => {
     const elsewhere = proposal.action === 'run' ? proposalElsewhere(step, workflow.id, workflowTabs) : null;
@@ -921,7 +974,6 @@ function AIWorkflowSession({
         nodesOnScreen={nodesOnScreen}
         onShowWorkflow={onShowWorkflow}
         onRetryRun={onRetryRun}
-        onDecide={decideRunProposal}
       />
     );
   };
@@ -1404,6 +1456,7 @@ const PROPOSAL_ROW_TEXT: Record<RunProposalState, string> = {
   waiting: 'aiWorkflow.steps.proposed',
   started: 'aiWorkflow.steps.proposedStarted',
   notNow: 'aiWorkflow.steps.proposedNotNow',
+  replaced: 'aiWorkflow.steps.proposedReplaced',
   past: 'aiWorkflow.steps.proposedPast',
 };
 
