@@ -170,14 +170,16 @@ export const foreignContent = new ForeignContent();
 /**
  * `handed` takes the place of what the tab held, and this editor did not make
  * it (a room, the assistant): the tab is marked when a run of it would now do
- * something else than before.
+ * something else than before. A tab that is marked already is marked again
+ * without comparing (a room hands a tab every move of a participant): a press
+ * that began before it does not clear the mark.
  */
 export function noteForeignContent(
   held: Pick<Workflow, 'id' | 'nodes' | 'edges'> | null | undefined,
   handed: Pick<Workflow, 'id' | 'nodes' | 'edges'>,
 ): void {
   if (!handed.id) return;
-  if (held && runContentKey(held) === runContentKey(handed)) return;
+  if (!foreignContent.has(handed.id) && held && runContentKey(held) === runContentKey(handed)) return;
   foreignContent.mark(handed.id);
 }
 

@@ -226,12 +226,17 @@ export function useWorkflow() {
   const updateWorkflowFromRoom = useCallback((index: number, partial: Partial<Workflow>) => {
     const before = current.current[index];
     if (before) {
-      const next = normalizeWorkflow({ ...before, ...partial });
-      noteForeignContent(before, next);
-      if (!workflowDocuments.isRoomFed(before.id)) {
-        const held = workflowSaveKey(before);
-        const handed = workflowSaveKey(next);
-        if (handed !== held && storedContentId(handed) !== storedContentId(held)) workflowDocuments.noteRoomContent(before.id);
+      const roomFed = workflowDocuments.isRoomFed(before.id);
+      // Nothing is left to learn from comparing a tab that is fed and marked already.
+      if (roomFed && foreignContent.has(before.id)) foreignContent.mark(before.id);
+      else {
+        const next = normalizeWorkflow({ ...before, ...partial });
+        noteForeignContent(before, next);
+        if (!roomFed) {
+          const held = workflowSaveKey(before);
+          const handed = workflowSaveKey(next);
+          if (handed !== held && storedContentId(handed) !== storedContentId(held)) workflowDocuments.noteRoomContent(before.id);
+        }
       }
     }
     updateWorkflow(index, partial);
