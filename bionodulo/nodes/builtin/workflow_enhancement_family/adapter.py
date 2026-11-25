@@ -22,6 +22,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from bionodulo.ai.tools import _shape_problems
+from bionodulo.core.netguard import assert_safe_host_async, safe_request_event_hook
 from bionodulo.core.paths import file_name_problem, plain_name_problem, printable_name
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes.base import BaseNode
@@ -57,6 +58,24 @@ class WorkflowEnhancementContract(BaseNode):
 def _ctx_log(context: Any, level: str, message: str) -> None:
     if context is not None and hasattr(context, "log"):
         context.log(level, message)
+
+
+async def _post_json_to_a_reachable_address(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """POST *payload* as JSON to *url*, an address a workflow names.
+
+    Such an address may lie inside the person's network or be a cloud machine's
+    metadata address, so the address guard checks every request the client sends
+    before it connects (a lab allows its own network with
+    BIONODULO_ALLOW_PRIVATE_EGRESS=1; loopback and link-local stay refused).
+    Redirects are not followed: a reply that points elsewhere is a failed delivery.
+    """
+    import httpx
+
+    async with httpx.AsyncClient(
+        timeout=timeout, follow_redirects=False, event_hooks={"request": [safe_request_event_hook()]},
+    ) as client:
+        response = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
+    return {"status_code": response.status_code, "body": response.text}
 
 
 def _ctx_emit(context: Any, event: str, payload: dict[str, Any]) -> None:
@@ -1772,6 +1791,11 @@ class NotificationNode(WorkflowEnhancementContract):
                 _ctx_log(context, "warning", "Notification [email] skipped: no SMTP host or recipients configured")
                 return (False, _json_text(delivery_info))
             try:
+                # A mail server the workflow names gets the address guard; one the
+                # operator set in BIONODULO_SMTP_HOST (a relay on this machine, say)
+                # is the operator's choice.
+                if str(kwargs.get("smtp_host", "") or "").strip():
+                    await assert_safe_host_async(settings["host"], settings["port"])
                 email_result = await self._send_email(settings, payload, timeout)
             except Exception as exc:
                 delivery_info.update({"status": "failed", "error": str(exc)})
@@ -1919,11 +1943,7 @@ class NotificationNode(WorkflowEnhancementContract):
         return {"message_id": message.get("Message-ID", ""), "recipients": recipients}
 
     async def _post_json(self, url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        import httpx
-
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
-        return {"status_code": response.status_code, "body": response.text}
+        return await _post_json_to_a_reachable_address(url, payload, timeout)
 
 
 class RetryNode(WorkflowEnhancementContract):
@@ -2809,11 +2829,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
         return parsed.astimezone(dt_timezone.utc)
 
     async def _post_json(self, url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        import httpx
-
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
-        return {"status_code": response.status_code, "body": response.text}
+        return await _post_json_to_a_reachable_address(url, payload, timeout)
 
 
 class PauseResumeNode(WorkflowEnhancementContract):

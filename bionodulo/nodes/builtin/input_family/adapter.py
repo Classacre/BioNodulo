@@ -130,23 +130,29 @@ def _tree(folder: Path) -> list[Path]:
     return found
 
 
-def _record_download(entry: Path, source: str) -> None:
-    """Write the record of *entry*, which this downloader has just put in place from *source*."""
+def _record_download(entry: Path, source: str, record_path: Path | None = None) -> None:
+    """Write the record of *entry*, which this downloader has just put in place from *source*.
+
+    The record is kept at *record_path*, next to the entry unless the caller keeps
+    its records elsewhere.
+    """
+    record_path = record_path or _record_path(entry)
     record = {"source": source, "name": entry.name, "digest": _content_digest(entry)}
-    staged = _temporary_path(entry.parent, prefix=".record-", suffix=".part")
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    staged = _temporary_path(record_path.parent, prefix=".record-", suffix=".part")
     try:
         staged.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
-        os.replace(staged, _record_path(entry))
+        os.replace(staged, record_path)
     finally:
         staged.unlink(missing_ok=True)
 
 
-def _downloaded_here(entry: Path, source: str) -> bool:
-    """Whether *entry* is what this downloader fetched from *source* and recorded."""
+def _downloaded_here(entry: Path, source: str, record_path: Path | None = None) -> bool:
+    """Whether *entry* is what this downloader fetched from *source* and recorded (at *record_path*)."""
     if not (entry.exists() or entry.is_symlink()):
         return False
     try:
-        record = json.loads(_record_path(entry).read_text(encoding="utf-8"))
+        record = json.loads((record_path or _record_path(entry)).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         record = None
     usable = (
@@ -630,25 +636,54 @@ def _example_source(entry: Any) -> str:
     return str(getattr(entry, "url", None) or f"generated:{entry.category}/{entry.filename}")
 
 
-def _materialise_example_entry(entry: Any, dest: Path, context: Any) -> bool:
+# An example-data folder is handed to a tool whole, so the records of its
+# files are kept beside the category folders, not in them:
+# <cache>/examples_data/.records/<category>/<folders>/.<file>.bionodulo-download.json.
+_EXAMPLE_RECORDS = ".records"
+
+
+def _example_record_path(dest: Path, examples_root: Path) -> Path:
+    """Where the record of the example-data entry *dest*, below *examples_root*, is kept."""
+    return _record_path(examples_root / _EXAMPLE_RECORDS / dest.relative_to(examples_root))
+
+
+def _move_record_out(dest: Path, record_path: Path) -> None:
+    """Move a record an earlier version wrote next to *dest* to *record_path*.
+
+    A cache that version filled stays usable: the record is checked as before,
+    only from its new place.
+    """
+    beside = _record_path(dest)
+    if beside.is_symlink() or not beside.is_file():
+        return
+    if record_path.exists():
+        beside.unlink()
+        return
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(beside, record_path)
+
+
+def _materialise_example_entry(entry: Any, dest: Path, examples_root: Path) -> bool:
     """Download or generate a single manifest entry into *dest*, and record it."""
-    if _downloaded_here(dest, _example_source(entry)):
+    record_path = _example_record_path(dest, examples_root)
+    _move_record_out(dest, record_path)
+    if _downloaded_here(dest, _example_source(entry), record_path):
         return True
     stale = _set_aside(dest)
     made = _make_example_entry(entry, dest)
     _remove_entry(stale)
     if made:
-        _record_download(dest, _example_source(entry))
+        _record_download(dest, _example_source(entry), record_path)
     return made
 
 
 def _clear_strays(folder: Path, entries: list[Path]) -> None:
-    """Remove from *folder* all but *entries*, their records and the folders that hold them.
+    """Remove from *folder* all but *entries* and the folders that hold them.
 
     Such a folder is handed to a tool whole, so a file this downloader did not
     put there must not travel with it.
     """
-    keep = {path for entry in entries for path in (entry, _record_path(entry))}
+    keep = set(entries)
     for path in sorted(_tree(folder), key=lambda item: len(item.parts), reverse=True):
         if path in keep:
             continue
@@ -727,7 +762,8 @@ def _resolve_example_data_fallback(source: Any, context: Any) -> Path | None:
         from bionodulo.manager.example_data import EXAMPLE_DATA_MANIFEST
     except Exception:
         return None
-    cache_dir = _cache_root(context) / "examples_data" / category
+    examples_root = _cache_root(context) / "examples_data"
+    cache_dir = examples_root / category
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     if filename is None:
@@ -737,7 +773,7 @@ def _resolve_example_data_fallback(source: Any, context: Any) -> Path | None:
         complete = True
         for entry in entries:
             dest = cache_dir / entry.filename
-            if not _materialise_example_entry(entry, dest, context):
+            if not _materialise_example_entry(entry, dest, examples_root):
                 complete = False
         if not complete:
             return None
@@ -751,7 +787,7 @@ def _resolve_example_data_fallback(source: Any, context: Any) -> Path | None:
     if entry is not None:
         dest = cache_dir / filename
         logger.info("Materialising example data: %s/%s -> %s", category, filename, dest)
-        return dest if _materialise_example_entry(entry, dest, context) else None
+        return dest if _materialise_example_entry(entry, dest, examples_root) else None
 
     # Directory reference (e.g. long_read/pod5, spatial_transcriptomics/visium_outs):
     # materialise every manifest entry whose filename lives under that directory.
@@ -766,7 +802,7 @@ def _resolve_example_data_fallback(source: Any, context: Any) -> Path | None:
     for df in sub_entries:
         dest = cache_dir / df.filename
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not _materialise_example_entry(df, dest, context):
+        if not _materialise_example_entry(df, dest, examples_root):
             complete = False
     if not complete:
         return None

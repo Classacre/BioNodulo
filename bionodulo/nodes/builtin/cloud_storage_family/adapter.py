@@ -33,6 +33,11 @@ REDIRECTING_AWS_OPTIONS = {
     "--cli-input-json",
     "--cli-input-yaml",
 }
+# Options that write what the CLI sends into the run's log: --debug prints
+# every request with its headers, among them the session token.
+LOGGING_AWS_OPTIONS = {
+    "--debug",
+}
 # Options of aws s3 cp and of the aws command that take no value. Any other
 # option is read as taking the word after it, so a bare word anywhere else is
 # a second source or target.
@@ -60,7 +65,7 @@ FLAG_ONLY_AWS_OPTIONS = {
 # so it can never name another host.
 # Real aws s3 cp options that are also the start of a longer sensitive option:
 # argparse takes an exact name as itself, not as an abbreviation.
-EXACT_OPTIONS_SHADOWING_SENSITIVE = {"--sse", "--sse-c"}
+EXACT_OPTIONS_SHADOWING_SENSITIVE = {"--sse", "--sse-c", "--sse-c-copy-source"}
 _BUCKET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,254}")
 S3_STORAGE_CLASSES = (
     "STANDARD",
@@ -112,8 +117,8 @@ def may_name(option: str, names: set[str]) -> bool:
 def extra_args_refusal(display_name: str, arguments: list[str]) -> str | None:
     """Why ``aws s3 cp`` arguments would send the transfer elsewhere, or None.
 
-    Refused: an option of ``REDIRECTING_AWS_OPTIONS`` or any abbreviation of
-    one (also written ``--option=value``), an ``s3://`` location, ``-`` and
+    Refused: an option of ``REDIRECTING_AWS_OPTIONS`` or ``LOGGING_AWS_OPTIONS``
+    or any abbreviation of one (also written ``--option=value``), an ``s3://`` location, ``-`` and
     ``--``, and a bare word that is not the value of the option before it (a
     second source or target). An abbreviation of a flag-only option takes no
     value either.
@@ -126,6 +131,11 @@ def extra_args_refusal(display_name: str, arguments: list[str]) -> str | None:
                 return (
                     f"{display_name} extra_args may not use {option}: it sends the transfer to another server, "
                     "with other credentials or without checking the server's certificate"
+                )
+            if may_name(option, LOGGING_AWS_OPTIONS):
+                return (
+                    f"{display_name} extra_args may not use {option}: it writes every request, with the "
+                    "session token among its headers, into the run's log"
                 )
             value_expected = "=" not in argument and not may_name(option, FLAG_ONLY_AWS_OPTIONS)
             continue

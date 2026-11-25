@@ -372,9 +372,10 @@ command runs:
 - S3 Download and Upload refuse extra aws arguments that send the transfer
   elsewhere (`--endpoint-url`, `--profile`, `--ca-bundle`, `--no-verify-ssl`,
   `--cli-input-json/yaml`), also abbreviated (the AWS CLI reads `--endpoint`
-  or `--prof` as the full option), and any second source or target; a bucket
-  holds only what S3 allows, so the anonymous download's host is always the
-  bucket's.
+  or `--prof` as the full option), and any second source or target. They also
+  refuse `--debug` in any spelling: it writes every request into the run's
+  log, the session token among its headers. A bucket holds only what S3
+  allows, so the anonymous download's host is always the bucket's.
 - Memoize and Cache Control keep their stores in BioNodulo's own cache folder
   (the folder of the executor's result cache, `settings.cache_dir`);
   `cache_dir` is a plain name of a store there. A store is diskcache, which
@@ -411,10 +412,22 @@ every redirect is followed. ftp is checked the same way: Python's ftplib makes
 the data connection of a passive transfer to the address of the control
 connection. Nothing sets the variable; the cloud worker does not. A file or
 folder in the download cache (`<workspace>/.bionodulo/url_cache`) is used only
-with the record the downloader wrote next to it when it put it there, and only
-while its content has the recorded digest (a hit reads the file once more);
-anything else is fetched again. A folder handed to a tool holds only what the
-downloader put there.
+with the record the downloader wrote when it put it there, and only while its
+content has the recorded digest (a hit reads the file once more); anything else
+is fetched again. The record of a URL download lies next to it; the records of
+example data lie in `url_cache/examples_data/.records/<category>/`, beside the
+category folders, because such a folder is handed to a tool whole (a record an
+earlier version wrote next to its file is moved there on first use). A folder
+handed to a tool holds only what the downloader put there.
+
+A workflow also names the addresses the Notification node and Workflow Trigger
+post to (`webhook_url`, also when a secret holds it) and the mail server of an
+email notification (`smtp_host`). The same guard and setting apply: every
+request the webhook client sends is checked before it connects, redirects are
+not followed (a reply that points elsewhere is a failed delivery), and a mail
+server the workflow names is checked before the connection. A mail server set
+in `BIONODULO_SMTP_HOST` is the operator's choice and is not checked, so a
+relay on the machine itself stays usable.
 
 Known limits: the guard resolves a name before the request and the request
 resolves it again, so a name server that answers differently the second time
