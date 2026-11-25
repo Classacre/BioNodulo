@@ -183,7 +183,8 @@ describe('LeftRail', () => {
       }
     }
     await setLanguage('en');
-    act(() => commands.setContext({ signedIn: true }));
+    // Compute shows for an account, Issues while there is something to show.
+    act(() => commands.setContext({ signedIn: true, hasIssues: true }));
     render(<LeftRail />);
     const labels = [...document.querySelectorAll('nav.left-rail .rail-btn')].map(button => button.getAttribute('aria-label') ?? '');
     for (const panel of PANELS.filter(candidate => candidate.rail !== 'more')) {

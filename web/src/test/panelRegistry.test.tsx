@@ -55,7 +55,7 @@ describe('the panel table', () => {
   });
 
   it('registers each panel toggle command from its descriptor', async () => {
-    commands.setContext({ signedIn: true });
+    commands.setContext({ signedIn: true, hasIssues: true });
     for (const panel of PANELS) {
       const command = getCommand(panel.commandId);
       expect(command, panel.commandId).toBeDefined();
@@ -76,6 +76,7 @@ describe('the panel table', () => {
       'rail.compute': '',
       'rail.account': '',
       'settings.toggle': 'Ctrl+,',
+      'issues.toggle': '',
     });
   });
 
@@ -109,9 +110,10 @@ describe('the panel table', () => {
 
     act(() => commands.setContext({ editorMode: true }));
 
+    // Cloud compute needs an account, and Issues something to show.
     for (const panel of PANELS) {
       const visible = isCommandVisible(getCommand(panel.commandId)!, getCommandContext());
-      expect(visible, panel.id).toBe(!hostPanels.includes(panel.id) && panel.id !== 'compute');
+      expect(visible, panel.id).toBe(!hostPanels.includes(panel.id) && panel.id !== 'compute' && panel.id !== 'issues');
     }
     expect(screen.queryByRole('button', { name: /^Environment/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Runtime artifacts/ })).toBeNull();

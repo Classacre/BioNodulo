@@ -63,8 +63,8 @@ export function useCanvasCamera({
   const lockedRef = useRef(locked); lockedRef.current = locked;
 
   // What lies over the canvas: panels over its sides in a narrow window, the
-  // banners at the top, the status island at the bottom, and the zoom buttons
-  // and the minimap in its bottom corners. A frame keeps clear of them.
+  // status island at the bottom, and the zoom buttons and the minimap in its
+  // bottom corners. A frame keeps clear of them.
   const coverage = useCallback((): FrameCover => {
     const host = hostRef.current;
     const box = host?.getBoundingClientRect();
@@ -73,10 +73,10 @@ export function useCanvasCamera({
       const value = parseFloat(style?.getPropertyValue(name) ?? '');
       return Number.isFinite(value) && value > 0 ? value : 0;
     };
-    const clearance = (selector: string, edge: 'top' | 'bottom') => {
+    const clearance = (selector: string) => {
       const element = document.querySelector(selector)?.getBoundingClientRect();
       if (!box || !element || element.height <= 0) return 0;
-      return (edge === 'top' ? Math.max(0, element.bottom - box.top) : Math.max(0, box.bottom - element.top)) + 12;
+      return Math.max(0, box.bottom - element.top) + 12;
     };
     const corners = host && box
       ? Array.from(host.querySelectorAll('.react-flow__controls, .react-flow__minimap'), element => {
@@ -88,8 +88,8 @@ export function useCanvasCamera({
       width: box?.width || window.innerWidth,
       height: box?.height || window.innerHeight,
       edges: {
-        top: clearance('.banner-stack', 'top'),
-        bottom: clearance('.island', 'bottom'),
+        top: 0,
+        bottom: clearance('.island'),
         left: inset('--left-panel-inset'),
         right: inset('--right-panel-inset'),
       },

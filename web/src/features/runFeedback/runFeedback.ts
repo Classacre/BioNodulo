@@ -322,10 +322,13 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     const subject = state.failedNodeId ? nodeTitle(state, state.failedNodeId) : runName(state);
     const actions: NotificationOptions['actions'] = [];
     const nodeId = state.failedNodeId;
+    // Show node frames the node clear of the message, which stays.
     if (nodeId) actions.push({ label: t('runFeedback.showNode'), onClick: () => host.showNode(nodeId) });
     // The log is where the rest of the story is, and for a run that failed
-    // while setting up (no node to point at) the only place.
-    actions.push({ label: t('runFeedback.showLog'), onClick: () => host.showConsole(state.runId, nodeId) });
+    // while setting up (no node to point at) the only place. The console it
+    // opens makes the canvas shorter, and the message would then lie on the
+    // nodes: it closes.
+    actions.push({ label: t('runFeedback.showLog'), onClick: () => host.showConsole(state.runId, nodeId), dismiss: true });
     if (state.error) {
       const full = failureReason(state.error);
       actions.push({ label: t('runFeedback.copyError'), onClick: () => deps.copy(full) });

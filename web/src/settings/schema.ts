@@ -340,8 +340,8 @@ export const SETTINGS = [
     when: hostOnly,
   }),
 
-  // Execution: read by the local engine. The install prompt is the exception:
-  // it also decides whether the cloud editor shows the missing-dependencies banner.
+  // Execution: read by the local engine, except the last two, which the
+  // editor reads when a run starts.
   defineSetting({
     key: 'bionodulo.execution.maxWorkers', section: 'execution', type: 'number', default: 4, min: 1, max: 64,
     labelKey: 'settings.execution.maxWorkers', descriptionKey: 'settings.execution.maxWorkersDescription',
@@ -387,10 +387,15 @@ export const SETTINGS = [
     labelKey: 'settings.execution.openRunsOnRun', descriptionKey: 'settings.execution.openRunsOnRunDescription',
     aliases: ['runs', 'queue', 'history', 'drawer', 'panel', 'open', 'start'],
   }),
+  // Off, Run asks before it installs anything (Install and run, Run anyway,
+  // Cancel). A new key: the old "prompt before installing" switch only hid a
+  // banner, and its stored value (written with every other default) says
+  // nothing about whether a person wants installs without a question.
   defineSetting({
-    key: 'bionodulo.dependencies.promptBeforeInstall', section: 'execution', type: 'boolean', default: false,
-    labelKey: 'settings.execution.promptBeforeInstall', descriptionKey: 'settings.execution.promptBeforeInstallDescription',
-    aliases: ['dependencies', 'install', 'prompt', 'banner', 'deps'],
+    key: 'bionodulo.dependencies.installOnRun', section: 'execution', type: 'boolean', default: false,
+    labelKey: 'settings.execution.installOnRun', descriptionKey: 'settings.execution.installOnRunDescription',
+    aliases: ['dependencies', 'install', 'prompt', 'tools', 'deps', 'missing'],
+    when: hostOnly,
   }),
 
   // Files

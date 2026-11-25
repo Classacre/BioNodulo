@@ -8,6 +8,7 @@
 import { lazy } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import type { NodeMetadata } from '../../types';
+import type { MissingToolsChoice } from '../issues/MissingToolsDialog';
 
 export const MODALS = {
   export: { component: lazy(() => import('../../components/modals/ExportModal')) },
@@ -20,6 +21,7 @@ export const MODALS = {
   shortcuts: { component: lazy(() => import('../../components/ui/KeyboardShortcutsModal')) },
   openWorkflow: { component: lazy(() => import('../../components/modals/OpenWorkflowModal')) },
   toolAtlas: { component: lazy(() => import('../../components/modals/ToolAtlas')) },
+  missingTools: { component: lazy(() => import('../issues/MissingToolsDialog')) },
 } as const;
 
 export type ModalId = keyof typeof MODALS;
@@ -32,6 +34,8 @@ export interface ModalArgs {
   outputDiff: { leftRunId?: string; rightRunId?: string };
   /** How the Atlas adds a node; it shows the shell's catalogue. */
   toolAtlas: { onAddNode: (meta: NodeMetadata) => void };
+  /** The tools a run would need installed, and where the person's answer goes. */
+  missingTools: { tools: readonly string[]; installable: boolean; onChoice: (choice: MissingToolsChoice) => void };
 }
 
 type ArgsOf<Id extends ModalId> = Id extends keyof ModalArgs ? ModalArgs[Id] : undefined;

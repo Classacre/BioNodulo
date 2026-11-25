@@ -7,18 +7,8 @@ import { VIEWPORTS } from './look';
 const PKG = 'CP-13';
 const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
 
-// The host lacks a required tool, so the missing-prerequisites banner sits
-// over the top of the canvas the whole time.
-const hostNotReady = {
-  ready: false,
-  checks: { bwrap: { available: false, path: null, required: true, auto_installable: false, description: 'Linux sandbox' } },
-  missing_required: ['bwrap'],
-  missing_optional: [],
-  message: '',
-};
-
 // Three nodes in a row 380 px apart, the first at the flow origin: unframed,
-// the first one sits under the Nodes panel and all three under the banner.
+// the first one sits under the Nodes panel.
 const imported = {
   version: '2.0', app: 'bionodulo', name: 'Framed import', description: '',
   nodes: [
@@ -38,11 +28,9 @@ const box = async (page: Page, selector: string): Promise<Box> => {
 };
 
 for (const size of VIEWPORTS) {
-  test(`a workflow imported into a new tab opens framed beside the Nodes panel, below the banner, at ${size.width}x${size.height}`, async ({ page, editorHost }) => {
+  test(`a workflow imported into a new tab opens framed beside the Nodes panel at ${size.width}x${size.height}`, async ({ page, editorHost }) => {
     await page.setViewportSize(size);
-    editorHost.api({ '/host_status': hostNotReady });
     await editorHost.open();
-    await expect(page.locator('.banner-stack .dep-banner')).toHaveCount(1, { timeout: 15_000 });
 
     // The open tab has a node, so the import opens a tab of its own.
     await page.keyboard.press('Control+2');
@@ -64,16 +52,15 @@ for (const size of VIEWPORTS) {
 
     const canvas = await box(page, '.workflow-canvas-host');
     const panel = await box(page, '.rail-panel-wrap');
-    const banner = await box(page, '.banner-stack');
     await expect.poll(async () => {
       const nodes = await Promise.all(['a', 'b', 'c'].map(id => box(page, `.react-flow__node[data-id="${id}"]`)));
       return nodes.every(node => (
         node.x >= panel.x + panel.width
-        && node.y >= banner.y + banner.height
+        && node.y >= canvas.y
         && node.x + node.width <= canvas.x + canvas.width
         && node.y + node.height <= canvas.y + canvas.height
       ));
-    }, { message: 'every imported node inside the visible canvas, clear of the panel and the banner' }).toBe(true);
+    }, { message: 'every imported node inside the visible canvas, clear of the panel' }).toBe(true);
 
     mkdirSync(OUT, { recursive: true });
     await page.screenshot({ path: `${OUT}import-new-tab-${size.width}x${size.height}.png` });

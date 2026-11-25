@@ -4,11 +4,15 @@ import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import i18next from 'i18next';
+import { getDefaultStore } from 'jotai';
 import CanvasTooltip, { TOOLTIP_IDLE_MS, describeCanvasTarget, placeTooltip, type CanvasLookup } from '../components/canvas/CanvasTooltip';
 import type { GraphNode } from '../components/canvas/canvasModel';
+import { issueSourcesAtom } from '../features/issues/issuesStore';
 import { setSetting } from '../settings/store';
 import type { NodeMetadata } from '../types';
 import { typeColor } from '../utils/typeColors';
+
+const store = getDefaultStore();
 
 const meta: NodeMetadata = {
   id: 'fastp', display_name: 'fastp', category: 'qc',
@@ -82,7 +86,33 @@ describe('what the canvas tooltip says', () => {
     expect(tip).toHaveTextContent('Trim and filter reads.');
     expect(tip).not.toHaveTextContent('second line');
     expect(tip).toHaveTextContent('Needs: fastp, pigz');
-    expect(tip).toHaveTextContent('Not installed');
+    expect(tip).toHaveTextContent('Needs tools that are not installed');
+  });
+
+  it('names the tools a node lacks when the dependency report names them', () => {
+    store.set(issueSourcesAtom, {
+      workflow: {
+        id: 'wf', version: '2.0', app: 'bionodulo', name: 'QC', description: '', groups: [], outputs: {}, edges: [],
+        nodes: [{ id: 'qc', type: 'fastp', position: [0, 0], params: {} }],
+      },
+      objectInfo: { fastp: meta },
+      resolveReport: {
+        missing_nodes: [], missing_packages: [], missing_r_packages: [], required_packages: [], errors: [],
+        missing_executables: [
+          { name: 'fastp', conda_package: 'fastp', node_types: ['fastp'], message: '' },
+          { name: 'pigz', conda_package: 'pigz', node_types: ['fastp'], message: '' },
+        ],
+        env_id: 'env', env_ready: false, execution_ready: false, installable: true, has_issues: true, summary: '',
+      },
+      localHost: true,
+      hostChecks: true,
+    });
+    try {
+      expect(textOf(describeCanvasTarget(at('[data-node-title]'), lookup, t)))
+        .toHaveTextContent('Needs tools that are not installed: fastp, pigz');
+    } finally {
+      store.set(issueSourcesAtom, { workflow: null, objectInfo: {}, resolveReport: null, localHost: false, hostChecks: false });
+    }
   });
 
   it('gives a parameter its label, raw name, description, default, range and the link that sets it', () => {

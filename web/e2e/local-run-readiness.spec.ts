@@ -9,26 +9,27 @@ const objectInfo = {
   },
 };
 
+// What a press of Run does with the dependency report: a ready report runs at
+// once; one that is not ready asks once (Install and run, Run anyway, Cancel);
+// a report that could not be had runs nothing.
 const scenarios: Array<{
-  name: string; envReady: boolean; executionReady?: boolean; submit: boolean; resolveFails?: boolean;
+  name: string; envReady: boolean; executionReady?: boolean; answer?: 'Cancel' | 'Run anyway'; submit: boolean; resolveFails?: boolean;
 }> = [
   { name: 'backend permits host execution without an isolated environment', envReady: false, executionReady: true, submit: true },
-  { name: 'backend blocks execution even when an environment exists', envReady: true, executionReady: false, submit: false },
+  { name: 'backend blocks execution even when an environment exists: Run asks, Cancel runs nothing', envReady: true, executionReady: false, answer: 'Cancel', submit: false },
   { name: 'legacy ready environment remains supported', envReady: true, executionReady: undefined, submit: true },
-  { name: 'legacy unready environment remains blocked', envReady: false, executionReady: undefined, submit: false },
+  { name: 'legacy unready environment asks first, Cancel runs nothing', envReady: false, executionReady: undefined, answer: 'Cancel', submit: false },
+  { name: 'an unready environment runs anyway when the person says so', envReady: false, executionReady: false, answer: 'Run anyway', submit: true },
   { name: 'failed dependency check cannot submit a run', envReady: false, submit: false, resolveFails: true },
 ];
 for (const scenario of scenarios) {
   test(scenario.name, async ({ editorHost, page }) => {
     let submissions = 0;
-    const reason = scenario.resolveFails
-      ? 'Could not check workflow dependencies. Try again before running.'
-      : 'Install the required workflow environment before running.';
     const resolve = {
       missing_nodes: [], missing_executables: [], missing_packages: [], missing_r_packages: [],
       required_packages: [], env_id: 'fixture-env', env_ready: scenario.envReady,
       execution_ready: scenario.executionReady, installable: true, errors: [],
-      has_issues: !scenario.submit, summary: scenario.submit ? 'Ready.' : reason,
+      has_issues: false, summary: scenario.submit ? 'Ready.' : 'workflow environment is not installed',
     };
     editorHost.api({
       '/object_info': objectInfo,
@@ -52,10 +53,21 @@ for (const scenario of scenarios) {
     await expect(page.getByText('1 node available', { exact: true })).toBeVisible();
     await page.getByTitle('Close nodes').click();
     await page.getByRole('button', { name: /^Run workflow/ }).click();
+    if (scenario.answer) {
+      const question = page.getByRole('alertdialog', { name: "This workflow's environment is not installed" });
+      await expect(question).toBeVisible();
+      await expect(question.getByRole('button')).toHaveText(['Cancel', 'Run anyway', 'Install and run']);
+      await question.getByRole('button', { name: scenario.answer }).click();
+      await expect(question).toBeHidden();
+    }
     if (scenario.submit) {
       await expect.poll(() => submissions).toBe(1);
     } else {
-      await expect(page.getByText(reason, { exact: true }).first()).toBeVisible();
+      if (scenario.resolveFails) {
+        await expect(page.locator('.island-peek-title')).toContainText('Could not check workflow dependencies. Try again before running.');
+      }
+      // A moment for a run that should not start to show itself.
+      await page.waitForTimeout(300);
       expect(submissions).toBe(0);
     }
   });

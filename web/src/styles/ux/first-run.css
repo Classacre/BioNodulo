@@ -6,7 +6,7 @@
    Only the card's buttons take pointer events: a double-click, a drag, a
    wheel or a drop anywhere else, the card's own text included, reaches the
    canvas, so "double-click anywhere" holds on the card too. Above the canvas,
-   below the banners (40), the docked panels (42) and the status island (35). */
+   below the docked panels (42) and the status island (35). */
 .empty-canvas-layer {
   position: absolute;
   top: 0;

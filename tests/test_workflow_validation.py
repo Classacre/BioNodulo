@@ -34,6 +34,23 @@ class MigratableValidationNode(BaseNode):
         return ("",)
 
 
+class RequiredInputValidationNode(BaseNode):
+    NODE_ID = "required_input_validation"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("value",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+        return {
+            "required": {"label": ("STRING", {}), "mode": ("STRING", {"default": ""})},
+            "optional": {},
+            "hidden": {},
+        }
+
+    async def run(self, **kwargs: Any) -> tuple[str]:
+        return ("",)
+
+
 def test_validation_warns_when_saved_node_version_differs_from_registry() -> None:
     registry = NodeRegistry.create_isolated()
     registry.register(VersionedValidationNode)
@@ -269,3 +286,25 @@ def test_optional_parameter_without_a_value_is_fine() -> None:
     r = validate_workflow(workflow, registry=None)
     assert r.valid is True
     assert not any("optional_thing" in w for w in r.warnings)
+
+
+def test_required_input_is_set_by_a_stored_value_even_empty_text_or_by_a_default() -> None:
+    """Empty text a workflow stores in a required input is a value, as a default is.
+
+    Steps take "" on purpose (a filter whose operator needs no value, a model
+    input that means "none yet" in ROBUST Designer), so the check does not
+    refuse it; the editor's run gate applies the same rule to parameter fields.
+    """
+    registry = NodeRegistry.create_isolated()
+    registry.register(RequiredInputValidationNode)
+
+    def check(params: dict[str, Any]) -> Any:
+        node = {"id": "step", "type": "required_input_validation", "params": params}
+        return validate_workflow({"nodes": [node], "edges": []}, registry)
+
+    missing = check({})
+    assert missing.valid is False
+    assert any("missing required input 'label'" in error for error in missing.errors), missing.errors
+    assert not any("'mode'" in error for error in missing.errors), missing.errors
+    assert check({"label": ""}).valid is True
+    assert check({"label": "chr1"}).valid is True
