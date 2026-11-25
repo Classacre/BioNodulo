@@ -206,7 +206,7 @@ test.describe('run feedback on the node', () => {
     await expect(node(page, ids.idle).locator('.node-run-badge, .node-run-result')).toHaveCount(0);
 
     await expect(toastTitle(page)).toContainText(/Finished in (< )?\d/);
-    await expect(page.locator('.island-badge')).toHaveText('1');
+    await expect(page.locator('.island-badge')).toHaveText('1 notification');
     await expect(page.getByText('Run queued')).toHaveCount(0);
     await look(page, PKG, 'finished-run');
   });
@@ -384,7 +384,7 @@ test.describe('run feedback on the node', () => {
     await expect(live.locator('.island-peek-title')).toHaveText(/Math failed: float division by zero/);
     await expect(live.getByRole('button', { name: 'Show node' })).toBeVisible();
     // Still one message per run.
-    await expect(page.locator('.island-badge')).toHaveText('2');
+    await expect(page.locator('.island-badge')).toHaveText('2 notifications');
     await look(page, PKG, 'failure-behind-queued-run');
   });
 

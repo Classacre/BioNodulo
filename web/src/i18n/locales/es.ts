@@ -462,6 +462,8 @@ const es = {
       notificationsTitle: 'Notificaciones',
       showNotifications_one: 'Mostrar {{count}} notificación',
       showNotifications_other: 'Mostrar {{count}} notificaciones',
+      notificationCount_one: '{{count}} notificación',
+      notificationCount_other: '{{count}} notificaciones',
       dismissAria: 'Descartar',
     },
   workflowStats: {
@@ -1535,7 +1537,6 @@ const es = {
   },
   runsDrawer: {
     title: 'Ejecuciones',
-    subtitle: '{{active}} activas, {{history}} en historial',
     closeTitle: 'Cerrar ejecuciones',
     filterPlaceholder: 'Filtrar por nombre o ID de ejecución',
     filterLabel: 'Filtrar ejecuciones',
@@ -1703,6 +1704,7 @@ const es = {
       pasteWithLinksDescription: 'Pega y conecta la copia a los nodos que alimentaban al original',
       collapse: 'Contraer',
       collapseToggle: 'Contraer o expandir',
+      fitWidth: 'Ajustar el ancho a las etiquetas',
       expand: 'Expandir',
       color: 'Cambiar color',
       delete: 'Eliminar',

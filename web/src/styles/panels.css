@@ -406,13 +406,15 @@
   height: 100%;
   background: var(--surface);
   border-left: 1px solid var(--border);
+  /* Above the console the panel ends with an edge of its own, not a cut. */
+  border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
 }
 
 .runs-drawer-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
@@ -423,12 +425,6 @@
   color: var(--text);
   font-size: 13px;
   font-weight: 700;
-}
-
-.runs-drawer-subtitle {
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: 11px;
 }
 
 .runs-drawer-toolbar,
@@ -450,7 +446,9 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  padding: 12px 12px 24px;
+  /* The list fades out where it goes on below, so a row the edge cuts reads as one to scroll to. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
 }
 
 .runs-drawer-empty {

@@ -464,6 +464,8 @@ const en = {
       notificationsTitle: 'Notifications',
       showNotifications_one: 'Show {{count}} notification',
       showNotifications_other: 'Show {{count}} notifications',
+      notificationCount_one: '{{count}} notification',
+      notificationCount_other: '{{count}} notifications',
       dismissAria: 'Dismiss',
     },
   workflowStats: {
@@ -1537,7 +1539,6 @@ const en = {
   },
   runsDrawer: {
     title: 'Runs',
-    subtitle: '{{active}} active, {{history}} history',
     closeTitle: 'Close runs',
     filterPlaceholder: 'Filter by name or run ID',
     filterLabel: 'Filter runs',
@@ -1705,6 +1706,7 @@ const en = {
       pasteWithLinksDescription: 'Paste and connect the copy to the nodes the original was fed by',
       collapse: 'Collapse',
       collapseToggle: 'Collapse or expand',
+      fitWidth: 'Fit width to labels',
       expand: 'Expand',
       color: 'Change colour',
       delete: 'Delete',

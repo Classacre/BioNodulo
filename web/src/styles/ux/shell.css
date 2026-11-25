@@ -32,8 +32,8 @@
 
 /* Rail: the panels at the top carry their name under the icon, as wide as
    the rail; a longer name (Runtime artifacts, Cloud compute) takes a second
-   line, broken between words only ("Environment" is the longest word, 62 px
-   at this size). */
+   line, broken between words only. "Environment", the longest word, keeps a
+   few pixels of the button on each side at this size. */
 .left-rail .rail-btn { flex: 0 0 auto; }
 .left-rail .rail-btn.has-label {
   width: 64px;
@@ -49,7 +49,8 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: 10.5px;
+  font-size: 10px;
+  letter-spacing: -0.01em;
   line-height: 13px;
   text-align: center;
 }
@@ -138,6 +139,11 @@
   transform: scale(0.75);
   transform-origin: bottom right;
 }
+/* A low canvas (a tall console in a small window) keeps its nodes clear: no
+   minimap, and no node count in the status island, whose notifications and
+   messages stay. */
+.app-shell.canvas-low .react-flow__minimap,
+.app-shell.canvas-low .island-min .island-pill { display: none; }
 
 /* The AI button's mark: the assistant is out of sight and its reply is on its
    way (pulsing) or has arrived. */

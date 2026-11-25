@@ -1,24 +1,51 @@
-/** The characters of a long last folder that stay visible whatever the room: a run's short id, the part that tells two runs apart. */
-const KEPT_END = 6;
+import { useLayoutEffect, useRef, useState } from 'react';
+
+const ELLIPSIS = '…';
 
 /**
- * A file path on one line, shortened in the middle: the folders at the front
- * give way first, then the middle of the last folder (a run's own), whose end
- * stays. The whole path is the tooltip, and the text itself is whole in the
- * page, so a screen reader and a copy of the selection get the full path.
+ * `path` in at most `room` characters, cut in one place: the folders at the
+ * front give way first ("D:\AI\…\Run_20261124_192624_c9ff95"), and when the
+ * last folder alone does not fit, its end stays, the part that tells two runs
+ * apart ("…n_20261124_192624_c9ff95").
+ */
+export function shortenPath(path: string, room: number): string {
+  if (path.length <= room) return path;
+  if (room < 2) return ELLIPSIS;
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const tail = cut > 0 ? path.slice(cut) : '';
+  if (tail && tail.length + 2 <= room) return `${path.slice(0, room - tail.length - 1)}${ELLIPSIS}${tail}`;
+  return `${ELLIPSIS}${path.slice(path.length - (room - 1))}`;
+}
+
+/**
+ * A file path on one line, shortened to the room it has with a single
+ * ellipsis (see shortenPath). The path is drawn in a monospace font, so the
+ * room is a number of characters. The whole path is the tooltip, and the
+ * text itself is whole in the page (it sets the width and is what a screen
+ * reader and a copy of the selection get); the shortened text is drawn over
+ * it.
  */
 export default function MiddlePath({ path, className }: { path: string; className?: string }) {
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  const head = cut > 0 ? path.slice(0, cut) : '';
-  const tail = cut > 0 ? path.slice(cut) : path;
-  const splitAt = tail.length > 3 * KEPT_END ? tail.length - KEPT_END : tail.length;
+  const box = useRef<HTMLSpanElement>(null);
+  const [room, setRoom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    const full = element?.firstElementChild;
+    if (!element || !full || typeof ResizeObserver === 'undefined') return undefined;
+    const measure = () => {
+      const char = path.length > 0 ? full.getBoundingClientRect().width / path.length : 0;
+      // A hair of slack, so a width that is a whole number of characters is not one short.
+      setRoom(char > 0 ? Math.floor(element.clientWidth / char + 0.01) : null);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [path]);
   return (
-    <span className={className ? `middle-path ${className}` : 'middle-path'} title={path}>
-      {head && <span className="middle-path-head">{head}</span>}
-      <span className="middle-path-tail">
-        <span className="middle-path-tail-start">{tail.slice(0, splitAt)}</span>
-        {splitAt < tail.length && <span className="middle-path-tail-end">{tail.slice(splitAt)}</span>}
-      </span>
+    <span ref={box} className={className ? `middle-path ${className}` : 'middle-path'} title={path}>
+      <span className="middle-path-full">{path}</span>
+      <span className="middle-path-shown" aria-hidden="true">{room === null ? path : shortenPath(path, room)}</span>
     </span>
   );
 }

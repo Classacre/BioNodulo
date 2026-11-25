@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { htmlPreviewStateAtom, openLightboxAtom } from '../../state/lightboxAtoms';
 import { appPath } from '../../utils/appBase';
 import { previewKindForPath } from '../../utils/nodePreview';
+import { paramLabel } from '../../utils/paramLabels';
 import type { NodeOutputValue } from '../../types';
 import {
   classifyOutput,
@@ -23,6 +24,19 @@ import {
 
 /** Output rows shown on the node before "+N more". */
 export const VISIBLE_OUTPUTS = 3;
+
+/**
+ * A value as the row shows it: a number with a long fraction is rounded (to
+ * three decimals, or four significant digits below 1) in the language's own
+ * way; the hover and Copy keep it whole.
+ */
+export function shownOutputValue(value: NodeOutputValue, language: string): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || Number.isInteger(value)) return outputText(value);
+  const options: Intl.NumberFormatOptions = Math.abs(value) >= 1
+    ? { maximumFractionDigits: 3, useGrouping: false }
+    : { maximumSignificantDigits: 4, useGrouping: false };
+  return new Intl.NumberFormat(language, options).format(value);
+}
 
 function copyText(text: string): void {
   void navigator.clipboard?.writeText(text).catch(() => {});
@@ -47,13 +61,15 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
   copied: boolean;
   onCopy: (key: string, text: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const openLightbox = useSetAtom(openLightboxAtom);
   const setHtmlPreview = useSetAtom(htmlPreviewStateAtom);
   const text = outputText(value);
+  // Named as the node names its output port.
+  const label = paramLabel(name);
 
   if (classifyOutput(value) === 'path') {
-    const label = fileName(text);
+    const file = fileName(text);
     const preview = previewForOutput(text, result.previewPath, nodePaths);
     const open = () => {
       if (!preview) {
@@ -67,14 +83,14 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
     };
     return (
       <div className="node-run-output is-path">
-        <span className="node-run-output-name" title={name}>{name}</span>
+        <span className="node-run-output-name" title={label}>{label}</span>
         <button
           type="button"
           className="node-run-output-chip nodrag"
           title={preview ? t('runFeedback.openPreview', { path: text }) : t('runFeedback.copyPath', { path: text })}
           onClick={open}
         >
-          {copied ? t('runFeedback.copied') : label}
+          {copied ? t('runFeedback.copied') : file}
         </button>
       </div>
     );
@@ -85,11 +101,11 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
       type="button"
       className="node-run-output nodrag"
       title={text}
-      aria-label={t('runFeedback.copyNamedValue', { name })}
+      aria-label={t('runFeedback.copyNamedValue', { name: label })}
       onClick={() => onCopy(name, text)}
     >
-      <span className="node-run-output-name">{name}</span>
-      <span className="node-run-output-value">{copied ? t('runFeedback.copied') : text}</span>
+      <span className="node-run-output-name">{label}</span>
+      <span className="node-run-output-value">{copied ? t('runFeedback.copied') : shownOutputValue(value, i18n.language)}</span>
     </button>
   );
 }

@@ -3,8 +3,10 @@
 //
 // Three states (useIslandMode):
 //   min  — the pill. Node count (+ host load when the setting asks for it),
-//          the AI spinner, and a notification count that opens the
-//          notification list. Default.
+//          the AI spinner, and beside it the number of notifications, in
+//          words, which opens the notification list. Default. On a canvas
+//          too low to spare the room (a tall console in a small window) the
+//          pill steps aside and only the notifications stay.
 //   peek — a partial, event-driven expansion. Appears when something new
 //          happens (an AI build stage advances, a toast arrives or changes
 //          its kind), shows the newest content, and folds back to the pill
@@ -99,7 +101,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
               aria-label={t('island.showNotifications', { count: notifications.length })}
               title={t('island.showNotifications', { count: notifications.length })}
             >
-              {notifications.length > 9 ? '9+' : notifications.length}
+              {t('island.notificationCount', { count: notifications.length })}
             </button>
           )}
         </div>

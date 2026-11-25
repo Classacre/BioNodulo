@@ -11,6 +11,8 @@ const MINIMAP_MIN_WIDTH = 520;
 const MINIMAP_FULL_MIN_WIDTH = 1000;
 /** Below this the canvas is too low for the zoom buttons and the minimap. */
 const CHROME_MIN_HEIGHT = 200;
+/** Below this the minimap and the node count would lie on the nodes in view: they step aside. */
+const OVERLAYS_MIN_HEIGHT = 440;
 /** From this width on the status island sits in the middle of the canvas and still clears the minimap. */
 const ISLAND_CENTRED_MIN_WIDTH = 700;
 /** What the zoom buttons and the smaller minimap take of the canvas's bottom edge, with their margins. */
@@ -54,11 +56,12 @@ export function useShellLayout({ canvasEmpty }: { canvasEmpty: boolean }): Shell
   const free = Math.max(0, layout.bounds.width - insets.left - insets.right);
   const crowded = free < MINIMAP_MIN_WIDTH;
   const short = layout.bounds.height < CHROME_MIN_HEIGHT;
+  const low = layout.bounds.height < OVERLAYS_MIN_HEIGHT;
   // The status island keeps to the middle of the canvas while that leaves the
   // minimap alone; on a narrower canvas it takes the space between the zoom
   // buttons and the minimap.
   const tight = free < ISLAND_CENTRED_MIN_WIDTH;
-  const minimapShown = showMinimap && !canvasEmpty && !crowded && !short;
+  const minimapShown = showMinimap && !canvasEmpty && !crowded && !low;
   const islandLeft = insets.left + (tight ? CONTROLS_RESERVE : 0);
   const islandWidth = Math.max(0, free - (tight ? CONTROLS_RESERVE + (minimapShown ? MINIMAP_RESERVE : 0) : 0));
 
@@ -69,6 +72,7 @@ export function useShellLayout({ canvasEmpty }: { canvasEmpty: boolean }): Shell
     crowded ? 'canvas-crowded' : '',
     free < MINIMAP_FULL_MIN_WIDTH ? 'canvas-compact' : '',
     short ? 'canvas-short' : '',
+    low ? 'canvas-low' : '',
   ].filter(Boolean).join(' ');
   const style = {
     '--left-panel-inset': `${insets.left}px`,

@@ -645,6 +645,20 @@ describe('what the docks take from the canvas', () => {
     expect(empty.island()).toEqual(['352px', '608px']);
     expect(empty.shell).toHaveClass('canvas-short');
   });
+
+  it('keeps the minimap and the node count off the nodes of a low canvas (a tall console in a small window)', () => {
+    // 1024 x 700 with the console open: 345 px of canvas.
+    const low = renderShell(1024, { width: 960, height: 345 });
+    expect(low.shell).toHaveClass('canvas-low');
+    expect(low.shell).not.toHaveClass('canvas-short');
+    // The island has the width the minimap leaves no more.
+    expect(low.island()).toEqual(['480px', '960px']);
+  });
+
+  it('keeps both on a canvas that is tall enough', () => {
+    const tall = renderShell(1440, { width: 1376, height: 545 });
+    expect(tall.shell).not.toHaveClass('canvas-low');
+  });
 });
 
 describe('the panel dock', () => {

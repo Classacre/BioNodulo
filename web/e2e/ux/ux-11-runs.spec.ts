@@ -243,13 +243,16 @@ test.describe('runs read after the fact', () => {
       await expectNoOverlap(folder, console_.getByRole('button', { name: 'Report' }));
       await expectInside(folder, console_.locator('.console-tabs'));
       const path = folder.locator('.middle-path');
-      await expect(folder.locator('.middle-path-tail')).toBeVisible();
+      const shown = folder.locator('.middle-path-shown');
+      await expect(shown).toBeVisible();
       // The text itself, not just the group box, stays clear of the Copy button.
       await expectNoOverlap(path, folder.getByRole('button', { name: 'Copy output folder path' }));
-      await expectInside(folder.locator('.middle-path-tail'), path);
-      await expectInside(folder.locator('.middle-path-head'), path);
-      // Nothing paints past the path's box: its children together fit in it.
-      expect(await path.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await expectInside(shown, path);
+      // Cut in one place, the end of the run's folder kept, and nothing painted past the path's box.
+      const text = (await shown.textContent()) ?? '';
+      expect(text.split('…').length - 1).toBeLessThanOrEqual(1);
+      expect(text.endsWith('c9ff95')).toBe(true);
+      expect(await shown.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     });
 
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
