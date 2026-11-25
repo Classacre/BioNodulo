@@ -347,7 +347,7 @@ test.describe('the selection toolbar', () => {
     await clickNode(page, ids.up);
     await expect(toolbar(page)).toHaveCount(1);
     const names = await toolbar(page).getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('aria-label')));
-    expect(names).toEqual(['Run node', 'Rename', 'Duplicate', 'Collapse', 'Bypass', 'Delete', 'More']);
+    expect(names).toEqual(['Run node', 'Rename', 'Duplicate', 'Collapse', 'Bypass', 'Delete', 'Inspector', 'More']);
     for (const button of await toolbar(page).getByRole('button').all()) {
       await expect(button.locator('svg')).toHaveCount(1);
       await expect(button).toHaveAttribute('title', /.+/);
