@@ -29,11 +29,13 @@ export function templateReplaceScope({ collabSession, hostedEditor, nodeCount }:
  * that holds nothing of the person's (no nodes, links, frames or parameters,
  * no comments, environment, dependencies or outputs, the default name, nothing
  * unsaved). Anything else, a cloud workflow or unsaved work included, stays as
- * it is and the template opens in a new tab.
+ * it is and the template opens in a new tab. A blank tab that other people
+ * share is theirs too: with someone else in its room the link opens a new tab
+ * instead of filling the room for everyone.
  */
-export function templateLinkFillsOpenTab(workflow: Workflow, unsaved: boolean): boolean {
+export function templateLinkFillsOpenTab(workflow: Workflow, unsaved: boolean, othersInRoom = false): boolean {
   const holds = (value: object | undefined) => Boolean(value) && Object.keys(value!).length > 0;
-  return !unsaved && !isSubstantiveDraft(workflow) && !workflow.comments?.length
+  return !othersInRoom && !unsaved && !isSubstantiveDraft(workflow) && !workflow.comments?.length
     && !holds(workflow.environment) && !holds(workflow.dependencies) && !holds(workflow.outputs);
 }
 

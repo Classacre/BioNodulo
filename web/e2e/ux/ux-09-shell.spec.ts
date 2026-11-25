@@ -539,9 +539,10 @@ test.describe('docking', () => {
     await page.locator('.collab-badge').click();
     const dock = await boxOf(rightDock(page));
     // The collaboration menu opens under its button, over the dock's top edge.
+    await expect(page.getByRole('menu', { name: /^Collaboration/ })).toBeVisible();
     const onTop = await page.evaluate(({ x, y }) => {
       const hit = document.elementFromPoint(x, y);
-      return Boolean(hit && !hit.closest('.right-dock') && hit.closest('.topbar'));
+      return Boolean(hit && !hit.closest('.right-dock') && hit.closest('.collab-menu'));
     }, { x: dock.x + 40, y: dock.y + 20 });
     expect(onTop).toBe(true);
     await shoot(page, '2-collab-menu-over-runs');

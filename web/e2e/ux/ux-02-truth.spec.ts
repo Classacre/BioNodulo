@@ -272,9 +272,6 @@ test.describe('the editor does not lie or jump', () => {
       { id: 'right', type: 'sleep', position: [2600, 1500] },
     ]);
     await context.addInitScript(() => {
-      localStorage.setItem('bionodulo.settings', JSON.stringify({
-        'bionodulo.collab.enabled': true,
-      }));
       // A local session token: a JWT payload without expiry, checked against /auth/me below.
       localStorage.setItem('bionodulo_auth_token', `e30.${btoa(JSON.stringify({ sub: 'guest-1' }))}.sig`);
     });

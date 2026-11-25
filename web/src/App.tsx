@@ -891,10 +891,15 @@ export default function App() {
   // link is followed without the person having chosen the open tab: it fills
   // that tab only when the tab is blank and untouched, and otherwise opens a
   // new tab (in the hosted editor a new cloud workflow), so it never overwrites
-  // anything and needs no question.
+  // anything and needs no question. A blank tab whose room someone else is in
+  // is not filled either.
   const handleLoadTemplate = useCallback(async (template: TemplateInfo, source: 'gallery' | 'link' = 'gallery'): Promise<boolean> => {
     const intoOpenTab = source === 'link'
-      ? templateLinkFillsOpenTab(activeWorkflowRef.current, dirtyIdsRef.current.has(activeWorkflowRef.current.id))
+      ? templateLinkFillsOpenTab(
+        activeWorkflowRef.current,
+        dirtyIdsRef.current.has(activeWorkflowRef.current.id),
+        collabSessionActive && Boolean(collabRoom.current?.othersPresent()),
+      )
       : collabSessionActive || editorMode;
     if (source === 'gallery' && !await confirmTemplateReplace(template)) return false;
     logTelemetry('template.load', { id: template.id, name: template.name, category: template.category });

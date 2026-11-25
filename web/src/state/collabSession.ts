@@ -189,6 +189,8 @@ export interface CollabRoomSync {
   replaceWorkflow: (workflow: Workflow) => void;
   /** Stores the workflow as what a later participant starts from (local transport; a no-op elsewhere). */
   publishSnapshot: (workflow: Workflow) => Promise<void>;
+  /** Someone else is in the room right now. */
+  othersPresent: () => boolean;
 }
 
 /** The room bound to the open tab, or null. Set by the collaboration unit. */

@@ -174,11 +174,14 @@ describe('what the save queue is told about a live cloud room', () => {
   it('names the workflow while someone else is in the connected room, and nothing while alone', () => {
     const { props, awareness } = liveRoom();
     expect(told(props)).toBeNull();
+    expect(collabRoom.current?.othersPresent()).toBe(false);
     let other!: ReturnType<typeof peer>;
     act(() => { other = peer(awareness); });
     expect(told(props)).toBe('wf');
+    expect(collabRoom.current?.othersPresent()).toBe(true);
     act(() => other.leave());
     expect(told(props)).toBeNull();
+    expect(collabRoom.current?.othersPresent()).toBe(false);
   });
 
   it('names nothing while the room is disconnected, and again the workflow when it is back', () => {

@@ -20,7 +20,7 @@ import {
 import { logError } from '../state/logging';
 import type { Workflow } from '../types';
 import AuthDialog from './AuthDialog';
-import { useRoster } from './awarenessStore';
+import { getRoster, useRoster } from './awarenessStore';
 import { COLLAB_TRANSPORT } from './config';
 import { RoomSync } from './roomSync';
 import { useCollabSession } from './session/useCollabSession';
@@ -148,6 +148,7 @@ function CollabLayer({
         void publishSnapshot(workflow);
       },
       publishSnapshot,
+      othersPresent: () => getRoster().length > 0,
     };
     collabRoom.current = handle;
     return () => {
