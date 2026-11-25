@@ -84,6 +84,8 @@ export interface CommandContext {
   /** A collaboration guest who may only view the open workflow. */
   readOnlyViewer: boolean;
   activeWorkflowId: string | null;
+  /** The open workflow has something in the Issues panel; absent reads as nothing. */
+  hasIssues?: boolean;
   readonly hasSelection: boolean;
   readonly canvas: WorkflowCanvasRef | null;
   services: CommandServices;
@@ -116,7 +118,8 @@ function sameFlags(a: CommandContext, b: CommandContext): boolean {
     && a.focusMode === b.focusMode
     && a.submittingRun === b.submittingRun
     && a.readOnlyViewer === b.readOnlyViewer
-    && a.activeWorkflowId === b.activeWorkflowId;
+    && a.activeWorkflowId === b.activeWorkflowId
+    && Boolean(a.hasIssues) === Boolean(b.hasIssues);
 }
 
 // Descriptors, not values: `canvas` and `hasSelection` are usually getters and

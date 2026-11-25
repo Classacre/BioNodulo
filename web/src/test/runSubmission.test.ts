@@ -16,6 +16,7 @@ import { setSetting } from '../settings/store';
 import { consoleOpenAtom } from '../state/layoutAtoms';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { activeModalAtom, type ModalArgs } from '../features/modals/modalRegistry';
 import { runSubmittingAtom } from '../state/runAtoms';
 import { getRuns, setRuns } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
@@ -68,7 +69,6 @@ function host(patch: Partial<RunSubmissionHost> = {}) {
     resolve: vi.fn(async () => ({ execution_ready: true } as never)),
     submit,
     cloudRuns,
-    showNode: vi.fn(),
     ...patch,
   };
   return value as RunSubmissionHost & { submit: typeof submit; cloudRuns: typeof cloudRuns };
@@ -123,28 +123,36 @@ describe('Run', () => {
     expect(store.get(runSubmittingAtom)).toBe(false);
   });
 
-  it('stops at an invalid workflow with a message that shows the node it names', async () => {
-    const h = host({ validate: vi.fn(async () => ({ valid: false, errors: ['qc_00000002: input reads is not connected', 'second'] })) });
+  it('stops at a workflow the engine cannot run, with the first reason the engine gave', async () => {
+    const h = host({ validate: vi.fn(async () => ({ valid: false, errors: ['Cycle detected: a -> b -> a', 'second'] })) });
 
     await run({}, h);
 
     expect(h.submit).not.toHaveBeenCalled();
     const [message] = getNotificationsSnapshot();
-    expect(message).toMatchObject({ tone: 'error', title: 'Validation failed (2)', message: 'qc_00000002: input reads is not connected' });
-    message.actions?.[0].onClick();
-    expect(h.showNode).toHaveBeenCalledExactlyOnceWith('qc_00000002');
+    expect(message).toMatchObject({ tone: 'error', title: 'Validation failed (2)', message: 'Cycle detected: a -> b -> a', actions: [] });
     expect(store.get(consoleOpenAtom)).toBe(false);
     expect(store.get(runSubmittingAtom)).toBe(false);
   });
 
-  it('stops when tools are missing on this computer, and opens the console', async () => {
-    const h = host({ resolve: vi.fn(async () => ({ execution_ready: false, summary: 'samtools is missing' } as never)) });
+  it('asks about the tools this computer lacks, and sends nothing when the person cancels', async () => {
+    const h = host({
+      resolve: vi.fn(async () => ({
+        execution_ready: false, env_ready: false, has_issues: true, installable: true, env_id: 'env-1',
+        missing_nodes: [], missing_packages: [], missing_r_packages: [], required_packages: [], errors: [],
+        missing_executables: [{ name: 'samtools', conda_package: 'samtools', node_types: ['fastqc'], message: '' }],
+      } as never)),
+    });
 
-    await run({}, h);
+    const pressed = run({}, h);
+    await vi.waitFor(() => expect(store.get(activeModalAtom)?.id).toBe('missingTools'));
+    const question = store.get(activeModalAtom)?.args as ModalArgs['missingTools'];
+    expect(question).toMatchObject({ tools: ['samtools'], installable: true });
+    question.onChoice('cancel');
+    await pressed;
 
     expect(h.submit).not.toHaveBeenCalled();
-    expect(getNotificationsSnapshot()[0]).toMatchObject({ tone: 'error', message: 'samtools is missing' });
-    expect(store.get(consoleOpenAtom)).toBe(true);
+    expect(store.get(runSubmittingAtom)).toBe(false);
   });
 
   it('submits nothing when the person cancels the parameter prompt', async () => {

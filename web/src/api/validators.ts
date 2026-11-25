@@ -162,8 +162,8 @@ export const safeValidateObjectInfo = (value: unknown): ValidationResult<Record<
   safe(() => validateObjectInfo(value));
 
 // ---------------------------------------------------------------------------
-// Host-status validator. The HostPrerequisitesBanner trusts the shape pretty
-// directly; we only coerce missing booleans to false rather than crashing.
+// Host-status validator. The issue list trusts the shape pretty directly; we
+// only coerce missing booleans to false rather than crashing.
 // ---------------------------------------------------------------------------
 
 export interface ValidatedHostStatus {

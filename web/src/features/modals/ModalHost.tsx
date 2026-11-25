@@ -111,6 +111,11 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
       const args = open.args as ModalArgs['toolAtlas'];
       return <Modal objectInfo={shell.objectInfo} onAddNode={args.onAddNode} onClose={close} />;
     }
+    case 'missingTools': {
+      const Modal = MODALS.missingTools.component;
+      const args = open.args as ModalArgs['missingTools'];
+      return <Modal tools={args.tools} installable={args.installable} onChoice={args.onChoice} onClose={close} />;
+    }
   }
 }
 

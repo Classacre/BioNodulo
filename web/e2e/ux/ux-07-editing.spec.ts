@@ -622,17 +622,16 @@ test.describe('arrange, palette and snippets', () => {
           && b.top < overlay!.bottom && overlay!.top < b.bottom).map(b => b.id);
         expect(under, `nodes under ${selector}`).toEqual([]);
       }
-      // The block fills the canvas left between the banners, the status island
-      // and any panel over a side, in the direction that limits it. A fit keeps
+      // The block fills the canvas left above the status island and between
+      // any panels over a side, in the direction that limits it. A fit keeps
       // a twenty-second of the canvas free on each side, so at most about 91 %
       // is possible; the rest of the margin is for clearing the corners.
       const free = await pane(page).evaluate(el => {
         const canvas = el.getBoundingClientRect();
         const style = getComputedStyle(el);
         const inset = (name: string) => Math.max(0, parseFloat(style.getPropertyValue(name)) || 0);
-        const banners = document.querySelector('.banner-stack')?.getBoundingClientRect();
         const island = document.querySelector('.island')?.getBoundingClientRect();
-        const top = banners && banners.height > 0 ? Math.max(canvas.top, banners.bottom) : canvas.top;
+        const top = canvas.top;
         const bottom = island && island.height > 0 ? Math.min(canvas.bottom, island.top) : canvas.bottom;
         return { width: canvas.width - inset('--left-panel-inset') - inset('--right-panel-inset'), height: bottom - top };
       });

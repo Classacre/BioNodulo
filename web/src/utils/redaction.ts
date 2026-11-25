@@ -5,8 +5,9 @@ const REDACTED = '***';
 // out and contract/index.ts carries these lists, which src/test/redaction.test.ts
 // compares with the copy here, together with the contract's shared examples.
 // Names are split into words, so "keyword", "monkey" or "sort_keys" stay
-// visible while "api_keys", "credentials" or "refreshTokens" are masked; a
-// count such as "maxTokens" or "key_count" is not a secret.
+// visible while "api_keys", "aws_keys", "credentials" or "refreshTokens" are
+// masked; a count such as "maxTokens" or "key_count" is not a secret, nor is
+// a key that selects a column ("sort_key", "key_col").
 export const SECRET_KEY_WORDS = [
   'apikey',
   'api_key',
@@ -44,6 +45,25 @@ export const SECRET_KEY_ENDINGS = [
 // everyday data (the column names of a table, the words of a text).
 export const COUNT_NAME_ENDINGS = ['count', 'counts'] as const;
 
+// Providers and kinds of credential whose "key" or "keys" is a secret
+// (aws_keys, openai_keys, githubkeys); one of them anywhere in the name keeps
+// a key a secret next to a data word (aws_sort_key).
+export const KEY_OWNER_WORDS = [
+  'access', 'account', 'anthropic', 'api', 'auth', 'aws', 'azure', 'bearer', 'client', 'deploy', 'encryption', 'gcp',
+  'github', 'gitlab', 'google', 'gpg', 'hf', 'hmac', 'huggingface', 'jwt', 'license', 'llm', 'master', 'ncbi', 'nim',
+  'nvidia', 'oauth', 'openai', 'openrouter', 'pgp', 'private', 'refresh', 'secret', 'service', 'session', 'signing',
+  'slack', 'ssh', 'ssl', 'stripe', 'tls',
+] as const;
+
+// A "key" after a word of the first list or before a word of the second
+// names a column, a field or a name (sort_key, cell_type_key, key_col,
+// key_column_a), not a secret.
+export const KEY_DATA_WORDS = [
+  'accumulator', 'annotate', 'batch', 'cache', 'header', 'join', 'sort', 'target', 'type',
+] as const;
+
+export const KEY_DATA_FOLLOWERS = ['capt', 'col', 'column', 'miss', 'name'] as const;
+
 export const ORDINARY_PLURALS = ['keys', 'tokens'] as const;
 
 // A token count is not a secret: "token" or "tokens" with a word of the first
@@ -76,7 +96,11 @@ export const PASS_COUNT_WORDS = [
 const SECRET_KEY_WORD_SET: ReadonlySet<string> = new Set(SECRET_KEY_WORDS);
 const SECRET_WORDS: ReadonlySet<string> = new Set([...SECRET_KEY_WORDS, ...SECRET_KEY_PLURAL_WORDS]);
 const TOKEN_WORDS: ReadonlySet<string> = new Set(['token', 'tokens']);
-const SECRET_ENDINGS: readonly string[] = [...SECRET_KEY_ENDINGS, ...SECRET_KEY_ENDINGS.map(ending => `${ending}s`)];
+const SECRET_ENDINGS: readonly string[] = [...SECRET_KEY_ENDINGS, ...KEY_OWNER_WORDS.map(owner => `${owner}key`)]
+  .flatMap(ending => [ending, `${ending}s`]);
+const KEY_OWNERS: ReadonlySet<string> = new Set(KEY_OWNER_WORDS);
+const KEY_DATA_BEFORE: ReadonlySet<string> = new Set(KEY_DATA_WORDS);
+const KEY_DATA_AFTER: ReadonlySet<string> = new Set(KEY_DATA_FOLLOWERS);
 const NON_TOKEN_ENDINGS = SECRET_ENDINGS.filter(ending => !TOKEN_WORDS.has(ending));
 const COUNT_ENDINGS: ReadonlySet<string> = new Set(COUNT_NAME_ENDINGS);
 const PLURAL_DATA: ReadonlySet<string> = new Set(ORDINARY_PLURALS);
@@ -107,6 +131,12 @@ function endsLikeASecret(word: string): boolean {
   return !TOKEN_WORDS.has(word) && !RUN_TOGETHER_TOKEN_COUNTS.has(word) && endsLikeSecret(word);
 }
 
+// Whether the word "key" at index names a column, a field or a name (sort_key, key_col).
+function isDataKey(words: readonly string[], index: number): boolean {
+  if (!KEY_DATA_BEFORE.has(words[index - 1] ?? '') && !KEY_DATA_AFTER.has(words[index + 1] ?? '')) return false;
+  return !words.some(word => KEY_OWNERS.has(word) || endsLikeSecret(word));
+}
+
 function isTokenCount(words: readonly string[], compact: string): boolean {
   if (words.length === 1) return RUN_TOGETHER_TOKEN_COUNTS.has(compact);
   if (words.some(word => CREDENTIAL_WORDS.has(word) || endsLikeASecret(word))) return false;
@@ -130,7 +160,8 @@ function isSecretKey(key: unknown): boolean {
   const compact = words.join('');
   if (isTokenCount(words, compact)) return false;
   if (SECRET_KEY_WORD_SET.has(words.join('_')) || SECRET_KEY_WORD_SET.has(compact)) return true;
-  if (endsLikeSecret(compact) || words.some(word => SECRET_WORDS.has(word))) return true;
+  if (endsLikeSecret(compact)) return true;
+  if (words.some((word, index) => SECRET_WORDS.has(word) && !(word === 'key' && isDataKey(words, index)))) return true;
   // An owner word before "keys" or "tokens" inside the name: access_keys_file, refresh_tokens_used.
   return words.some((word, index) => index > 0 && index < words.length - 1 && PLURAL_DATA.has(word)
     && endsLikeSecret(words.slice(0, index + 1).join('')));

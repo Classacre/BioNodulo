@@ -137,6 +137,14 @@
   outline: 1px dashed var(--border-2);
   outline-offset: -3px;
 }
+/* The count sits on the button's corner, out of its layout: the button keeps
+   one width and its label the middle, whatever the count. The side padding
+   keeps the widest count ("99+") clear of the label. */
+.topbar .runs-button {
+  position: relative;
+  padding-left: 20px;
+  padding-right: 20px;
+}
 .runs-button-badge[data-idle] {
   visibility: hidden;
 }
@@ -144,15 +152,20 @@
   content: attr(data-count);
 }
 .runs-button-badge {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  box-shadow: 0 0 0 1.5px var(--surface);
+  pointer-events: none;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
   border-radius: 999px;
   background: var(--accent-light);
   color: var(--accent-dark);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  line-height: 16px;
+  line-height: 14px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }

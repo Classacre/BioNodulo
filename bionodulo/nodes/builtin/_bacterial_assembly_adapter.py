@@ -9,6 +9,27 @@ from bionodulo.nodes.builtin._assembly_typing_contracts import (
 )
 
 
+# Shovill and Snippy paste these values into shell command lines of their own
+# (Perl system() with one string), after our shell has passed them on intact:
+# a value may hold option words and plain values only, nothing that shell reads.
+_OPTION_WORDS_RE = re.compile(r"[A-Za-z0-9_.,:=/+ -]*")
+_OPTION_WORDS = "letters, digits, spaces and . , : = / + - _"
+# A read group ID is also one unquoted word of Snippy's bcftools command.
+_READ_GROUP_RE = re.compile(r"[A-Za-z0-9_.,:=/+][A-Za-z0-9_.,:=/+-]*")
+_KMERS_RE = re.compile(r"[0-9]+(?:,[0-9]+)*")
+
+
+def _pasted_value_problem(name: str, value: Any, pattern: re.Pattern[str], allowed: str, tool: str) -> str | None:
+    """Why ``value`` of input ``name`` cannot be pasted into ``tool``'s own shell command, or None."""
+    text = str(value if value is not None else "")
+    if not text.strip(" ") or pattern.fullmatch(text.strip(" ")):
+        return None
+    return (
+        f"Input '{name}' may hold only {allowed}, because {tool} passes it to a shell command of its own; "
+        f"got {text!r}"
+    )
+
+
 class RavenContractNode(ToolsIUCCommandContract):
     GIT_COMMIT = TOOLS_IUC_GIT_COMMIT
     SOURCE_URL = f"https://github.com/galaxyproject/tools-iuc/tree/{TOOLS_IUC_GIT_COMMIT}/tools/raven"
@@ -486,6 +507,13 @@ class _ShovillContract(ShovillContractNode):
                 return result
         if not str(inputs.get("namefmt", "contig%05d") or "").strip():
             return "namefmt is required"
+        for name, pattern, allowed in (
+            ("opts", _OPTION_WORDS_RE, _OPTION_WORDS),
+            ("kmers", _KMERS_RE, "whole numbers separated by commas, such as 31,51,71"),
+        ):
+            problem = _pasted_value_problem(name, inputs.get(name, ""), pattern, allowed, "Shovill")
+            if problem is not None:
+                return problem
         return True
 
     @classmethod
@@ -824,6 +852,13 @@ class _SnippyContract(SnippyContractNode):
         invalid_outputs = [selection for selection in cls._selected_outputs(inputs) if selection not in cls.OUTPUT_SELECTIONS]
         if invalid_outputs:
             return f"outputs values must be one of: {', '.join(cls.OUTPUT_SELECTIONS)}"
+        for name, pattern, allowed in (
+            ("rgid", _READ_GROUP_RE, "letters, digits and . , : = / + - _ (no space, not starting with '-')"),
+            ("bwaopt", _OPTION_WORDS_RE, _OPTION_WORDS),
+        ):
+            problem = _pasted_value_problem(name, inputs.get(name, ""), pattern, allowed, "Snippy")
+            if problem is not None:
+                return problem
         return True
 
     @classmethod

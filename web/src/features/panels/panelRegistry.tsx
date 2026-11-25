@@ -6,6 +6,7 @@
 import { lazy, type ReactNode } from 'react';
 import { getSetting } from '../../settings/store';
 import { hostOnly, type CommandContext } from '../../commands/context';
+import { useIssuesBadge } from '../issues/issuesStore';
 import { captureNodeSearchTyping } from '../nodeSearch/typeahead';
 import type { UseClerkAuthResult } from '../../hooks/cloud';
 import type { CheckpointRecord } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
@@ -20,6 +21,7 @@ const RuntimeArtifactsPanel = lazy(() => import('../../components/panels/Runtime
 const ComputePanel = lazy(() => import('../../components/panels/ComputePanel'));
 const UserPanel = lazy(() => import('../../components/panels/UserPanel'));
 const SettingsPanel = lazy(() => import('../../components/panels/SettingsPanel'));
+const IssuesPanel = lazy(() => import('../issues/IssuesPanel'));
 
 export type PanelId =
   | 'data'
@@ -29,10 +31,15 @@ export type PanelId =
   | 'runtimeArtifacts'
   | 'compute'
   | 'user'
-  | 'settings';
+  | 'settings'
+  | 'issues';
 
-/** Rail sections, top to bottom; a separator goes between two that have buttons. */
-export const PANEL_GROUPS = ['workspace', 'host', 'account'] as const;
+/**
+ * Rail sections, top to bottom; a separator goes between two that have
+ * buttons. 'status' and 'account' sit at the bottom of the rail, around Help
+ * and the console.
+ */
+export const PANEL_GROUPS = ['workspace', 'host', 'status', 'account'] as const;
 export type PanelGroup = (typeof PANEL_GROUPS)[number];
 
 /** What the panels show and act on. The app builds it in one place from its own state. */
@@ -54,6 +61,9 @@ export interface PanelHostContext {
   clerkAuth: UseClerkAuthResult;
   collab: CollabRowProps;
 }
+
+/** A rail badge: a count or a short mark, or one drawn in the colour of a problem that stops a run. */
+export type PanelBadge = number | string | { text: number | string; tone: 'danger' } | null;
 
 /** What the frame a panel is shown in lets the panel do. */
 export interface PanelFrame {
@@ -101,7 +111,7 @@ export interface PanelDescriptor {
    * hook on every render of the button, so it may subscribe to the atoms it
    * counts.
    */
-  useBadge?(): number | string | null;
+  useBadge?(): PanelBadge;
   /**
    * 'dock' (default): shown beside the canvas, docked left or right or
    * floating, several at once. 'dialog': the panel renders its own dialog;
@@ -220,6 +230,21 @@ export const PANELS: readonly PanelDescriptor[] = [
     render: (host, frame) => (
       <ComputePanel onClose={frame.close} nodes={host.workflow.nodes} edges={host.workflow.edges} objectInfo={host.objectInfo} />
     ),
+  },
+  {
+    // Only while there is something to show: what would stop a run, or what
+    // stopped the last one. Opened by the run gate when Run is refused.
+    id: 'issues',
+    titleKey: 'panels.issues',
+    commandTitleKey: 'commandPalette.commands.issues.toggle',
+    keywords: ['problems', 'errors', 'doctor', 'problemas', 'errores'],
+    icon: 'warning',
+    group: 'status',
+    order: 10,
+    commandId: 'issues.toggle',
+    when: ctx => Boolean(ctx.hasIssues),
+    useBadge: useIssuesBadge,
+    render: (_host, frame) => <IssuesPanel onClose={frame.close} />,
   },
   {
     // Always offered: this panel is where a local user signs in.

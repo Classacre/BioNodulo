@@ -6,7 +6,19 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_amplicon_trimming_family.evidence import pin_contract
 
-class Ampvis2BoxplotNode(CommandNode):
+from .io_adapter import (
+    Ampvis2Script,
+    _ggsave_options,
+    _given,
+    _metadata_name_problem,
+    _number,
+    _r_name,
+    _r_num,
+    _r_text,
+    _r_texts,
+)
+
+class Ampvis2BoxplotNode(Ampvis2Script, CommandNode):
     """Generate ampvis2 boxplots of abundant taxa."""
 
     LEGACY_NODE_ID = "ampvis2_boxplot"
@@ -33,6 +45,7 @@ class Ampvis2BoxplotNode(CommandNode):
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
     SHELL = True
+    SCRIPT_NAME = "boxplot.R"
 
     TAX_LEVELS = ["OTU", "Species", "Genus", "Family", "Order", "Class", "Phylum", "Kingdom"]
     SORT_OPTIONS = ["median", "mean", "sum"]
@@ -51,7 +64,7 @@ class Ampvis2BoxplotNode(CommandNode):
 
     @classmethod
     def _r_vector(cls, values: list[str]) -> str:
-        return "c(" + ", ".join(f'"{value}"' for value in values) + ")"
+        return _r_texts(values)
 
     @classmethod
     def _out_format(cls, inputs: dict[str, Any]) -> str:
@@ -62,59 +75,46 @@ class Ampvis2BoxplotNode(CommandNode):
     def _tax_show(cls, inputs: dict[str, Any]) -> str:
         if str(inputs.get("tax_show_mode", "number") or "number") == "explicit":
             return cls._r_vector(_as_list(inputs.get("tax_show")))
-        return str(inputs.get("tax_show", 20) or 20)
+        return _r_num(inputs.get("tax_show", 20) or 20, "tax_show")
 
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         out_format = cls._out_format(inputs)
         tax_add = _as_list(inputs.get("tax_add"))
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
         lines = [
             "library(ampvis2, quietly = TRUE)",
-            f'd <- readRDS("{inputs.get("data", "")}")',
+            f'd <- readRDS({_r_text(inputs.get("data", ""))})',
             "plot <- amp_boxplot(",
             "    d,",
         ]
         if str(inputs.get("group_by", "")).strip():
-            lines.append(f'    group_by = "{inputs.get("group_by")}",')
+            lines.append(f'    group_by = {_r_text(_r_name(inputs.get("group_by"), "group_by"))},')
         lines.extend(
             [
-                f'    sort_by = "{inputs.get("sort_by", "median") or "median"}",',
-                f'    plot_type = "{inputs.get("plot_type", "boxplot") or "boxplot"}",',
-                f"    point_size = {inputs.get('point_size', 1)},",
-                f'    tax_aggregate = "{inputs.get("tax_aggregate", "Genus") or "Genus"}",',
+                f'    sort_by = {_r_text(inputs.get("sort_by", "median") or "median")},',
+                f'    plot_type = {_r_text(inputs.get("plot_type", "boxplot") or "boxplot")},',
+                f"    point_size = {_r_num(_given(inputs, 'point_size', 1), 'point_size')},",
+                f'    tax_aggregate = {_r_text(inputs.get("tax_aggregate", "Genus") or "Genus")},',
                 f"    tax_add = {cls._r_vector(tax_add) if tax_add else 'NULL'},",
                 f"    tax_show = {cls._tax_show(inputs)},",
-                f'    tax_empty = "{inputs.get("tax_empty", "best") or "best"}",',
+                f'    tax_empty = {_r_text(inputs.get("tax_empty", "best") or "best")},',
                 f"    plot_flip = {cls._r_bool(inputs.get('plot_flip'), False)},",
                 f"    plot_log = {cls._r_bool(inputs.get('plot_log'), False)},",
             ]
         )
         if inputs.get("adjust_zero") not in (None, ""):
-            lines.append(f"    adjust_zero = {inputs.get('adjust_zero')},")
+            lines.append(f"    adjust_zero = {_r_num(inputs.get('adjust_zero'), 'adjust_zero')},")
         lines.extend(
             [
                 f"    normalise = {cls._r_bool(inputs.get('normalise'), False)}",
                 ")",
-                f'ggsave("{out}/plot.{out_format}",',
+                f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                 "    print(plot),",
-                ",\n".join(ggsave_options),
+                ",\n".join(_ggsave_options(inputs, out_format)),
                 ")",
             ]
         )
         return "\n".join(lines)
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/boxplot.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -135,7 +135,7 @@ class Ampvis2BoxplotNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum:
@@ -146,6 +146,9 @@ class Ampvis2BoxplotNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
+        name_problem = _metadata_name_problem(inputs, ("group_by",))
+        if name_problem is not None:
+            return name_problem
         for name, options, default in (
             ("sort_by", cls.SORT_OPTIONS, "median"),
             ("plot_type", cls.PLOT_TYPES, "boxplot"),
@@ -236,7 +239,7 @@ class Ampvis2BoxplotNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class Ampvis2FrequencyNode(CommandNode):
+class Ampvis2FrequencyNode(Ampvis2Script, CommandNode):
     """Generate ampvis2 frequency versus read-abundance plots."""
 
     LEGACY_NODE_ID = "ampvis2_frequency"
@@ -262,6 +265,7 @@ class Ampvis2FrequencyNode(CommandNode):
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
     SHELL = True
+    SCRIPT_NAME = "frequency.R"
 
     TAX_LEVELS = ["OTU", "Species", "Genus", "Family", "Order", "Class", "Phylum", "Kingdom"]
     TAX_EMPTY_OPTIONS = ["remove", "best", "OTU"]
@@ -283,42 +287,29 @@ class Ampvis2FrequencyNode(CommandNode):
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         out_format = cls._out_format(inputs)
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
         lines = [
             "library(ampvis2, quietly = TRUE)",
-            f'data <- readRDS("{inputs.get("data", "")}")',
+            f'data <- readRDS({_r_text(inputs.get("data", ""))})',
             "plot <- amp_frequency(",
             "    data,",
         ]
         if str(inputs.get("group_by", "")).strip():
-            lines.append(f'    group_by = "{inputs.get("group_by")}",')
+            lines.append(f'    group_by = {_r_text(_r_name(inputs.get("group_by"), "group_by"))},')
         lines.extend(
             [
-                f'    tax_empty = "{inputs.get("tax_empty", "best") or "best"}",',
-                f'    tax_aggregate = "{inputs.get("tax_aggregate", "OTU") or "OTU"}",',
+                f'    tax_empty = {_r_text(inputs.get("tax_empty", "best") or "best")},',
+                f'    tax_aggregate = {_r_text(inputs.get("tax_aggregate", "OTU") or "OTU")},',
                 f"    weight = {cls._r_bool(inputs.get('weight'), True)},",
                 f"    normalise = {cls._r_bool(inputs.get('normalise'), True)},",
                 "    detailed_output = FALSE",
                 ")",
-                f'ggsave("{out}/plot.{out_format}",',
+                f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                 "    print(plot),",
-                ",\n".join(ggsave_options),
+                ",\n".join(_ggsave_options(inputs, out_format)),
                 ")",
             ]
         )
         return "\n".join(lines)
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/frequency.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -339,7 +330,7 @@ class Ampvis2FrequencyNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum:
@@ -350,6 +341,9 @@ class Ampvis2FrequencyNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
+        name_problem = _metadata_name_problem(inputs, ("group_by",))
+        if name_problem is not None:
+            return name_problem
         for name, options, default in (
             ("tax_empty", cls.TAX_EMPTY_OPTIONS, "best"),
             ("tax_aggregate", cls.TAX_LEVELS, "OTU"),
@@ -393,7 +387,7 @@ class Ampvis2FrequencyNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class Ampvis2HeatmapNode(CommandNode):
+class Ampvis2HeatmapNode(Ampvis2Script, CommandNode):
     """Generate ampvis2 heatmaps from grouped metadata and taxonomy."""
 
     LEGACY_NODE_ID = "ampvis2_heatmap"
@@ -419,6 +413,7 @@ class Ampvis2HeatmapNode(CommandNode):
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
     SHELL = True
+    SCRIPT_NAME = "heatmap.R"
 
     TAX_LEVELS = ["OTU", "Species", "Genus", "Family", "Order", "Class", "Phylum", "Kingdom"]
     TAX_EMPTY_OPTIONS = ["remove", "best", "OTU"]
@@ -441,7 +436,7 @@ class Ampvis2HeatmapNode(CommandNode):
 
     @classmethod
     def _r_vector(cls, values: list[str]) -> str:
-        return "c(" + ", ".join(f'"{value}"' for value in values) + ")"
+        return _r_texts(values)
 
     @classmethod
     def _out_format(cls, inputs: dict[str, Any]) -> str:
@@ -452,7 +447,7 @@ class Ampvis2HeatmapNode(CommandNode):
     def _tax_show(cls, inputs: dict[str, Any]) -> str:
         if str(inputs.get("tax_show_mode", "number") or "number") == "explicit":
             return cls._r_vector(_as_list(inputs.get("tax_show")))
-        return str(inputs.get("tax_show", 10) or 10)
+        return _r_num(inputs.get("tax_show", 10) or 10, "tax_show")
 
     @classmethod
     def _plot_functions(cls, inputs: dict[str, Any]) -> list[str]:
@@ -468,32 +463,25 @@ class Ampvis2HeatmapNode(CommandNode):
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         out_format = cls._out_format(inputs)
         output_name = "raw" if out_format == "tabular" else "plot"
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
         lines = [
             "library(ampvis2, quietly = TRUE)",
-            f'd <- readRDS("{inputs.get("data", "")}")',
+            f'd <- readRDS({_r_text(inputs.get("data", ""))})',
             f"{output_name} <- amp_heatmap(",
             "    d,",
         ]
         if str(inputs.get("group_by", "")).strip():
-            lines.append(f'    group_by = "{inputs.get("group_by")}",')
+            lines.append(f'    group_by = {_r_text(_r_name(inputs.get("group_by"), "group_by"))},')
         if str(inputs.get("facet_by", "")).strip():
-            lines.append(f'    facet_by = "{inputs.get("facet_by")}",')
+            lines.append(f'    facet_by = {_r_text(_r_name(inputs.get("facet_by"), "facet_by"))},')
         tax_add = _as_list(inputs.get("tax_add"))
         lines.extend(
             [
                 f"    normalise = {cls._r_bool(inputs.get('normalise'), True)},",
-                f'    tax_aggregate = "{inputs.get("tax_aggregate", "Phylum") or "Phylum"}",',
+                f'    tax_aggregate = {_r_text(inputs.get("tax_aggregate", "Phylum") or "Phylum")},',
                 f"    tax_add = {cls._r_vector(tax_add) if tax_add else 'NULL'},",
                 f"    tax_show = {cls._tax_show(inputs)},",
                 f"    showRemainingTaxa = {cls._r_bool(inputs.get('showRemainingTaxa'), False)},",
-                f'    tax_empty = "{inputs.get("tax_empty", "best") or "best"}",',
+                f'    tax_empty = {_r_text(inputs.get("tax_empty", "best") or "best")},',
             ]
         )
         if inputs.get("order_x_by"):
@@ -503,31 +491,32 @@ class Ampvis2HeatmapNode(CommandNode):
         plot_values = cls._r_bool(inputs.get("plot_values"), True)
         lines.append(f"    plot_values = {plot_values},")
         if plot_values == "TRUE":
-            lines.append(f"    plot_values_size = {inputs.get('plot_values_size', 4) or 4},")
+            lines.append(f"    plot_values_size = {_r_num(inputs.get('plot_values_size', 4) or 4, 'plot_values_size')},")
         lines.extend(
             [
-                f'    plot_colorscale = "{inputs.get("plot_colorscale", "log10") or "log10"}",',
+                f'    plot_colorscale = {_r_text(inputs.get("plot_colorscale", "log10") or "log10")},',
                 f"    plot_na = {cls._r_bool(inputs.get('plot_na'), False)},",
-                f'    measure = "{inputs.get("measure", "mean") or "mean"}",',
+                f'    measure = {_r_text(inputs.get("measure", "mean") or "mean")},',
             ]
         )
         if inputs.get("min_abundance") not in (None, ""):
-            lines.append(f"    min_abundance = {inputs.get('min_abundance')},")
+            lines.append(f"    min_abundance = {_r_num(inputs.get('min_abundance'), 'min_abundance')},")
         else:
             lines.append("    min_abundance = 0.1,")
         if inputs.get("max_abundance") not in (None, ""):
-            lines.append(f"    max_abundance = {inputs.get('max_abundance')},")
+            lines.append(f"    max_abundance = {_r_num(inputs.get('max_abundance'), 'max_abundance')},")
         if str(inputs.get("sort_by_mode", "no") or "no") != "no" and str(inputs.get("sort_by", "")).strip():
-            lines.append(f'    sort_by = "{inputs.get("sort_by")}",')
+            lines.append(f'    sort_by = {_r_text(inputs.get("sort_by"))},')
         if str(inputs.get("normalise_by_mode", "no") or "no") == "no":
             lines.append("    normalise_by = NULL,")
         elif str(inputs.get("normalise_by", "")).strip():
-            lines.append(f'    normalise_by = "{inputs.get("normalise_by")}",')
+            lines.append(f'    normalise_by = {_r_text(inputs.get("normalise_by"))},')
         if str(inputs.get("scale_by", "")).strip():
-            lines.append(f'    scale_by = "{inputs.get("scale_by")}",')
+            lines.append(f'    scale_by = {_r_text(_r_name(inputs.get("scale_by"), "scale_by"))},')
+        colors = [inputs.get("color_palette_start", "") or "", inputs.get("color_palette_end", "") or ""]
         lines.extend(
             [
-                f'    color_vector = c("{inputs.get("color_palette_start", "") or ""}", "{inputs.get("color_palette_end", "") or ""}"),',
+                f"    color_vector = {_r_texts(colors)},",
                 f"    textmap = {'TRUE' if out_format == 'tabular' else 'FALSE'},",
             ]
         )
@@ -536,7 +525,7 @@ class Ampvis2HeatmapNode(CommandNode):
             lines.append("    plot_functions = TRUE,")
             if plot_functions_mode == "file":
                 lines.append(
-                    f'    function_data = read.table("{inputs.get("function_data", "")}", header = TRUE, sep = "\\t"),'
+                    f'    function_data = read.table({_r_text(inputs.get("function_data", ""))}, header = TRUE, sep = "\\t"),'
                 )
             lines.append(f"    functions = {cls._r_vector(cls._plot_functions(inputs))},")
         lines.extend(
@@ -546,23 +535,17 @@ class Ampvis2HeatmapNode(CommandNode):
             ]
         )
         if out_format == "tabular":
-            lines.append(f'write.table(raw, file = "{out}/plot_raw.tsv", sep = "\\t")')
+            lines.append(f'write.table(raw, file = {_r_text(f"{out}/plot_raw.tsv")}, sep = "\\t")')
         else:
             lines.extend(
                 [
-                    f'ggsave("{out}/plot.{out_format}",',
+                    f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                     "    print(plot),",
-                    ",\n".join(ggsave_options),
+                    ",\n".join(_ggsave_options(inputs, out_format)),
                     ")",
                 ]
             )
         return "\n".join(lines)
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/heatmap.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -591,7 +574,7 @@ class Ampvis2HeatmapNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum:
@@ -602,6 +585,9 @@ class Ampvis2HeatmapNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
+        name_problem = _metadata_name_problem(inputs, ("group_by", "facet_by", "scale_by"))
+        if name_problem is not None:
+            return name_problem
         for name, options, default in (
             ("normalise_by_mode", cls.NORMALISE_BY_MODES, "no"),
             ("tax_aggregate", cls.TAX_LEVELS, "Phylum"),
@@ -746,7 +732,7 @@ class Ampvis2HeatmapNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class Ampvis2OtuNetworkNode(CommandNode):
+class Ampvis2OtuNetworkNode(Ampvis2Script, CommandNode):
     """Generate ampvis2 OTU network plots connecting taxa and samples."""
 
     LEGACY_NODE_ID = "ampvis2_otu_network"
@@ -773,6 +759,7 @@ class Ampvis2OtuNetworkNode(CommandNode):
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
     SHELL = True
+    SCRIPT_NAME = "otu_network.R"
 
     TAX_LEVELS = ["OTU", "Species", "Genus", "Family", "Order", "Class", "Phylum", "Kingdom"]
     TAX_EMPTY_OPTIONS = ["remove", "best", "OTU"]
@@ -789,7 +776,7 @@ class Ampvis2OtuNetworkNode(CommandNode):
 
     @classmethod
     def _r_vector(cls, values: list[str]) -> str:
-        return "c(" + ", ".join(f'"{value}"' for value in values) + ")"
+        return _r_texts(values)
 
     @classmethod
     def _out_format(cls, inputs: dict[str, Any]) -> str:
@@ -800,50 +787,37 @@ class Ampvis2OtuNetworkNode(CommandNode):
     def _tax_show(cls, inputs: dict[str, Any]) -> str:
         if str(inputs.get("tax_show_mode", "number") or "number") == "explicit":
             return cls._r_vector(_as_list(inputs.get("tax_show")))
-        return str(inputs.get("tax_show", 10) or 10)
+        return _r_num(inputs.get("tax_show", 10) or 10, "tax_show")
 
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         out_format = cls._out_format(inputs)
         tax_add = _as_list(inputs.get("tax_add"))
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
         lines = [
             "library(ampvis2, quietly = TRUE)",
-            f'data <- readRDS("{inputs.get("data", "")}")',
+            f'data <- readRDS({_r_text(inputs.get("data", ""))})',
             "plot <- amp_otu_network(",
             "    data,",
-            f"    min_abundance = {inputs.get('min_abundance', 0) if inputs.get('min_abundance') not in (None, '') else 0},",
+            f"    min_abundance = {_r_num(_given(inputs, 'min_abundance', 0), 'min_abundance')},",
         ]
         if str(inputs.get("color_by", "") or "").strip():
-            lines.append(f'    color_by = "{inputs.get("color_by")}",')
+            lines.append(f'    color_by = {_r_text(_r_name(inputs.get("color_by"), "color_by"))},')
         lines.extend(
             [
-                f'    tax_aggregate = "{inputs.get("tax_aggregate", "Phylum") or "Phylum"}",',
+                f'    tax_aggregate = {_r_text(inputs.get("tax_aggregate", "Phylum") or "Phylum")},',
                 f"    tax_add = {cls._r_vector(tax_add) if tax_add else 'NULL'},",
                 f"    tax_show = {cls._tax_show(inputs)},",
                 "    tax_class = NULL,",
-                f'    tax_empty = "{inputs.get("tax_empty", "best") or "best"}",',
+                f'    tax_empty = {_r_text(inputs.get("tax_empty", "best") or "best")},',
                 f"    normalise = {cls._r_bool(inputs.get('normalise'), True)}",
                 ")",
-                f'ggsave("{out}/plot.{out_format}",',
+                f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                 "    print(plot),",
-                ",\n".join(ggsave_options),
+                ",\n".join(_ggsave_options(inputs, out_format)),
                 ")",
             ]
         )
         return "\n".join(lines)
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/otu_network.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -864,7 +838,7 @@ class Ampvis2OtuNetworkNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum:
@@ -875,6 +849,9 @@ class Ampvis2OtuNetworkNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
+        name_problem = _metadata_name_problem(inputs, ("color_by",))
+        if name_problem is not None:
+            return name_problem
         for name, options, default in (
             ("tax_aggregate", cls.TAX_LEVELS, "Phylum"),
             ("tax_show_mode", cls.TAX_SHOW_MODES, "number"),

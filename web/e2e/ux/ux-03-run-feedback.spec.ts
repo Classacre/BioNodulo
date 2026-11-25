@@ -250,15 +250,6 @@ test.describe('run feedback on the node', () => {
     await expect(toastTitle(page)).toHaveText(/Math failed/);
     await look(page, PKG, 'failed-branch');
 
-    // Show log opens the console on this run, with the failed node's lines open.
-    await expect(page.locator('.island > .island-peek').getByRole('button', { name: 'Copy error' })).toBeVisible();
-    await page.locator('.island > .island-peek').getByRole('button', { name: 'Show log' }).click();
-    const failedGroup = page.locator('.bottom-console .console-log-group').first();
-    await expect(failedGroup).toBeVisible();
-    await expect(failedGroup.locator('.console-log-node-group').filter({ hasText: 'Math' }).locator('.console-log-line.error').first())
-      .toContainText('float division by zero');
-    await page.locator('.bottom-console').getByRole('button', { name: 'Close console' }).click();
-
     // "Show node" selects the failed node and frames it clear of the toast,
     // which stays, and of the Runs panel, which no longer opens by itself.
     await page.getByRole('button', { name: /^Runs/ }).click();
@@ -272,6 +263,17 @@ test.describe('run feedback on the node', () => {
       await expectNoOverlap(page.locator('.island > .island-peek'), bioNode(page, ids.math));
       await expectNoOverlap(drawer(page), bioNode(page, ids.math));
     });
+
+    // Show log opens the console on this run, with the failed node's lines open,
+    // and closes the message, which would lie on the nodes of the shorter canvas.
+    await expect(page.locator('.island > .island-peek').getByRole('button', { name: 'Copy error' })).toBeVisible();
+    await page.locator('.island > .island-peek').getByRole('button', { name: 'Show log' }).click();
+    const failedGroup = page.locator('.bottom-console .console-log-group').first();
+    await expect(failedGroup).toBeVisible();
+    await expect(failedGroup.locator('.console-log-node-group').filter({ hasText: 'Math' }).locator('.console-log-line.error').first())
+      .toContainText('float division by zero');
+    await expect(toastTitle(page)).toHaveCount(0);
+    await page.locator('.bottom-console').getByRole('button', { name: 'Close console' }).click();
 
     // After a reload the stored run still names the reason on the node.
     expect(submission.workflowId()).toBeTruthy();

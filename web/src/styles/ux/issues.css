@@ -1,0 +1,166 @@
+/* The Issues panel, the marks it puts on the canvas and the question Run asks
+   about missing tools. The panel has to read at its narrowest dock width
+   (280 px): a row's text wraps inside it and its buttons wrap onto the next
+   line at the right, so nothing is cut. */
+
+.issues-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 12px 16px;
+}
+
+.issues-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.issues-empty > :first-child { color: var(--success); flex: none; }
+
+.issues-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.issues-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.issues-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issue-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.issue-row[data-severity='blocker'] { border-left-color: var(--danger); }
+.issues-section[data-kind='run'] .issue-row { border-left-color: var(--danger); }
+/* A failure of a node that was edited since: kept until the next run, dimmed. */
+.issues-section[data-kind='run'] .issue-row.is-stale { opacity: 0.6; border-left-color: var(--border-2); }
+
+.issue-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--text);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.issue-text > :first-child { flex: none; margin-top: 2px; color: var(--warning); }
+.issue-row[data-severity='blocker'] .issue-text > :first-child,
+.issues-section[data-kind='run'] .issue-text > :first-child { color: var(--danger); }
+.issue-title { font-weight: 700; }
+
+.issue-meta,
+.issue-detail {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* What a run said can be long: a few lines here, the whole of it in the log. */
+.issue-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  white-space: pre-wrap;
+}
+
+.issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.issue-actions:empty { display: none; }
+.issue-actions .btn { padding: 3px 8px; }
+
+.issues-optional {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* On the canvas: a port that needs a link before the workflow can run. */
+.workflow-canvas-host .react-flow__handle.bio-handle[data-issue] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.workflow-canvas-host .react-flow__handle.bio-handle[data-issue]:not(.connected):not(.connectingfrom) {
+  border-color: var(--danger);
+}
+
+/* The header mark of a node with such a port (or, on a subgraph node, inside
+   it): a light disc, so the warning reads on every header colour. */
+.bio-node-issue-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--danger);
+}
+
+.missing-tools-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.missing-tools-list code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.missing-tools-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
