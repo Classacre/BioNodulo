@@ -168,7 +168,9 @@ def env_with_binary(node_class: Any, base_env: dict[str, str] | None = None) -> 
 
     merged = dict(base_env or {})
     inherited = merged.get("PATH") or os.environ.get("PATH", "")
-    merged["PATH"] = f"{bin_dir}{os.pathsep}{inherited}"
+    # An empty entry means the working folder to a POSIX shell, and the
+    # working folder is the step's, which earlier steps write.
+    merged["PATH"] = os.pathsep.join(part for part in (str(bin_dir), inherited) if part)
     return merged
 
 
@@ -187,7 +189,10 @@ def provision(node_class: Any, executable: str) -> Path | None:
     # it by hand. Nothing to fetch and PATH needs no change.
     on_path = shutil.which(executable)
     if on_path:
-        return Path(on_path).parent
+        # On Windows which() looks in the server's working folder first and
+        # then answers .\tool.EXE: a relative folder would name the step's
+        # own folder once it is on the step's PATH.
+        return Path(on_path).absolute().parent
 
     # Tests and offline environments must never trigger a multi-GB vendor
     # download. Returning None leaves PATH untouched, which is exactly the
