@@ -136,7 +136,8 @@ function sameInstant(a: string | undefined, b: string | undefined): boolean {
   return Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
 }
 
-function stableJson(value: unknown): string {
+/** JSON with the fields of every object in one order, undefined ones left out. */
+export function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(item => stableJson(item)).join(',')}]`;
   if (value && typeof value === 'object') {
     const fields = value as Record<string, unknown>;
@@ -148,7 +149,7 @@ function stableJson(value: unknown): string {
 
 // Two independent 32-bit hashes and the length: enough to tell content apart,
 // not a defence against someone constructing a collision.
-function digest(text: string): string {
+export function digest(text: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (let index = 0; index < text.length; index += 1) {

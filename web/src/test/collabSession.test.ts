@@ -43,12 +43,9 @@ function workflow(id = 'wf-open'): Workflow {
 /** The editor around the session: one tab on screen. */
 function editor(openCloudWorkflow = vi.fn(async () => true)) {
   const state = { tab: workflow() };
-  const shell: SessionShell = {
-    getWorkflow: () => state.tab,
-    updateWorkflow: partial => { state.tab = { ...state.tab, ...partial }; },
-    openCloudWorkflow,
-  };
-  return { shell, state, openCloudWorkflow };
+  const openRoomTab = vi.fn<SessionShell['openRoomTab']>();
+  const shell: SessionShell = { getWorkflow: () => state.tab, openRoomTab, openCloudWorkflow };
+  return { shell, state, openCloudWorkflow, openRoomTab };
 }
 
 const signedIn = { id: 'user-1', name: 'Ada', color: '#123456' };
@@ -80,7 +77,9 @@ describe('the session reducer', () => {
     const joining = run([{ type: 'started' }], pending);
     expect(joining).toMatchObject({ status: 'joining', pending: null });
     const active = run([{ type: 'opened', invite: target, publicBaseUrl: 'https://a.trycloudflare.com' }], joining);
-    expect(active).toEqual({ status: 'active', pending: null, invite: target, publicBaseUrl: 'https://a.trycloudflare.com', cloudLink: null });
+    expect(active).toEqual({
+      status: 'active', pending: null, invite: target, joined: null, publicBaseUrl: 'https://a.trycloudflare.com', cloudLink: null,
+    });
     expect(run([{ type: 'left' }], active)).toEqual(IDLE_COLLAB_SESSION);
   });
 
@@ -90,10 +89,11 @@ describe('the session reducer', () => {
     expect(run([{ type: 'started' }, { type: 'cancelled' }])).toEqual(IDLE_COLLAB_SESSION);
   });
 
-  it('keeps an open session through a second link request, a join that is given up and a stray cancel', () => {
+  it('keeps an open session through a second link request, a join that is given up or refused and a stray cancel', () => {
     const active = run([{ type: 'started' }, { type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/1' } }]);
     expect(run([{ type: 'started' }], active)).toEqual(active);
     expect(run([{ type: 'started' }, { type: 'cancelled' }], active)).toEqual(active);
+    expect(run([{ type: 'started' }, { type: 'failed' }], active)).toEqual(active);
     expect(run([{ type: 'authCancelled' }], active)).toEqual(active);
     // A new link replaces the old one and keeps the rest.
     expect(run([{ type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/2' } }], active).cloudLink?.link).toBe('https://x/2');
@@ -118,21 +118,49 @@ describe('the local transport', () => {
     const opened = await localRoomTransport.create(shell, t);
     expect(opened).toEqual({ invite: { workflowId: 'wf-open', inviteToken: 'inv-1' }, publicBaseUrl: 'https://calm-river.trycloudflare.com' });
     expect(api.apiPost.mock.calls.map(call => call[0])).toEqual(['/api/collab/rooms', '/api/collab/tunnel', '/api/collab/workflows/wf-open/snapshot']);
+    // The starting point fills an empty room only: a room people worked in is not replaced by the host's tab.
+    // It names the parameters and the comments, also when there are none.
+    expect(api.apiPost.mock.calls[2][1]).toEqual({ workflow: { ...workflow(), parameters: [], comments: [] }, only_if_empty: true });
     const copied = vi.mocked(navigator.clipboard.writeText).mock.calls[0][0];
     expect(copied).toContain('/j#h=https%3A%2F%2Fcalm-river.trycloudflare.com&w=wf-open&i=inv-1');
     expect(store.get(activeModalAtom)?.id).toBe('share');
     expect(toasts()).toEqual([{ tone: 'success', title: 'Collaboration link copied', message: 'Share it with collaborators while this app is running.' }]);
   });
 
-  it('joins a room by making the tab on screen that workflow', async () => {
-    const { shell, state } = editor();
-    api.apiPost.mockResolvedValue({ workflow_id: 'wf-room', role: 'viewer' });
+  it('joins a room by asking the backend first, then bringing the room\'s workflow on screen in a tab of its own', async () => {
+    const { shell, state, openRoomTab } = editor();
+    api.apiPost.mockImplementation(async () => {
+      // Nothing on screen has changed while the backend is being asked.
+      expect(openRoomTab).not.toHaveBeenCalled();
+      return { workflow_id: 'wf-room', role: 'viewer' };
+    });
     const { t } = (await import('../i18n')).default;
     const opened = await localRoomTransport.join({ workflowId: 'wf-room', inviteToken: 'inv' }, shell, t);
-    expect(state.tab.id).toBe('wf-room');
     expect(api.apiPost).toHaveBeenCalledWith('/api/collab/rooms/join', { workflow_id: 'wf-room', invite_token: 'inv' });
-    expect(opened).toEqual({ invite: { workflowId: 'wf-room', inviteToken: 'inv' } });
+    expect(openRoomTab).toHaveBeenCalledWith('wf-room', { own: false });
+    // The tab on screen is not turned into the room's workflow.
+    expect(state.tab.id).toBe('wf-open');
+    expect(opened).toEqual({
+      invite: { workflowId: 'wf-room', inviteToken: 'inv' }, joined: { workflowId: 'wf-room', role: 'viewer' },
+    });
     expect(toasts()).toContainEqual(expect.objectContaining({ title: 'Joined collaboration', message: 'Connected as Viewer.' }));
+  });
+
+  it('opens no tab for a join the backend refuses', async () => {
+    const { shell, openRoomTab } = editor();
+    api.apiPost.mockRejectedValue(new Error('Invalid or expired collaboration invite'));
+    const { t } = (await import('../i18n')).default;
+    await expect(localRoomTransport.join({ workflowId: 'wf-room', inviteToken: 'bad' }, shell, t)).rejects.toThrow('Invalid or expired');
+    expect(openRoomTab).not.toHaveBeenCalled();
+  });
+
+  it('treats the owner of a workflow who follows a link to it as its host', async () => {
+    const { shell, openRoomTab } = editor();
+    api.apiPost.mockResolvedValue({ workflow_id: 'wf-open', role: 'owner' });
+    const { t } = (await import('../i18n')).default;
+    const opened = await localRoomTransport.join({ workflowId: 'wf-open', inviteToken: 'inv' }, shell, t);
+    expect(openRoomTab).toHaveBeenCalledWith('wf-open', { own: true });
+    expect(opened?.joined).toBeNull();
   });
 });
 
@@ -277,6 +305,8 @@ describe('a session in the editor', () => {
     await waitFor(() => expect(host.openCloudWorkflow).toHaveBeenCalledWith('wf-gone'));
     await act(async () => { await Promise.resolve(); });
     expect(session().status).toBe('active');
+    // The room of the workflow that is open is not left waiting for one that never comes.
+    expect(store.get(requestedWorkflowIdAtom)).toBe('wf-team');
   });
 });
 

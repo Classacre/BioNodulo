@@ -5,6 +5,7 @@ import type * as Y from 'yjs';
 import type { WebsocketProvider } from 'y-websocket';
 import { createWorkflowDoc } from './yjsDoc';
 import { attachAwareness, setLocalUser } from './awarenessStore';
+import type { RoomDocs } from './roomDocs';
 import { getToken } from '../auth/authStorage';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import { getCollabClientToken, WebsiteApiError } from '../api/website';
@@ -34,7 +35,7 @@ export interface CollabRoomState {
   localSessionId: string;
   connected: boolean;
   connecting: boolean;
-  /** The room's content has arrived at least once for this document. */
+  /** The room's content has arrived over the open connection. */
   synced: boolean;
   offline: boolean;
   error: string | null;
@@ -141,11 +142,16 @@ async function cloudRoomAccess(workflowId: string, sessionId: string): Promise<R
  * Opens the room of `workflowId` (null: no room) for `user`.
  *
  * Yjs, its socket provider and the awareness protocol are imported when the
- * first room opens. The document, its awareness and the provider are created
- * together once the connection target is known, and live until the workflow
- * or the person changes; reconnects reuse them.
+ * first room opens. One connection is open at a time, for the workflow on
+ * screen; it and its awareness live until the workflow or the person changes,
+ * and reconnects reuse them. The document belongs to `docs`: a workflow whose
+ * room was open before gets the connection attached to the document it had,
+ * so what that document holds and the room does not is sent, and the other
+ * way round. A room that refuses the person has its document dropped, and
+ * every document is dropped when `person` changes: whoever is signed in, as an
+ * account or as a share link's guest.
  */
-export function useCollab(workflowId: string | null, user: CollabUser): CollabRoomState {
+export function useCollab(workflowId: string | null, user: CollabUser, docs: RoomDocs, person: string = user.id): CollabRoomState {
   const { t } = useTranslation();
   const tRef = useRef(t);
   const [room, setRoom] = useState<CollabRoomState['room']>(null);
@@ -191,6 +197,7 @@ export function useCollab(workflowId: string | null, user: CollabUser): CollabRo
   const hasIdentity = COLLAB_TRANSPORT === 'cloud' || Boolean(workflowId && getToken());
 
   useEffect(() => {
+    docs.setOwner(person);
     setRoom(null);
     setConnected(false);
     setSynced(false);
@@ -222,6 +229,9 @@ export function useCollab(workflowId: string | null, user: CollabUser): CollabRo
       setConnected(false);
       setConnecting(false);
       setError(message);
+      // The room is no longer this person's: nothing kept for it may go out later.
+      docs.drop(workflowId);
+      setRoom(null);
     };
 
     const scheduleRenewal = (delay?: number) => {
@@ -270,6 +280,7 @@ export function useCollab(workflowId: string | null, user: CollabUser): CollabRo
         } catch (err) {
           logError('collab.token', err);
           if (cancelled) return;
+          if (isRefusal(err)) docs.drop(workflowId);
           setConnecting(false);
           setError(tRef.current(guestSessionFor(workflowId) ? 'collab.connectionSessionEnded' : 'collab.connectionUnauthorized'));
           return;
@@ -300,7 +311,7 @@ export function useCollab(workflowId: string | null, user: CollabUser): CollabRo
       if (cancelled) return;
       const [{ Doc }, { WebsocketProvider: Provider }, { Awareness }] = modules;
 
-      const ydoc = createWorkflowDoc(Doc);
+      const ydoc = docs.open(workflowId, () => createWorkflowDoc(Doc));
       const awareness = new Awareness(ydoc);
       detachAwareness = attachAwareness(awareness, awarenessUserRef.current);
       destroyAwareness = () => awareness.destroy();
@@ -369,7 +380,7 @@ export function useCollab(workflowId: string | null, user: CollabUser): CollabRo
       detachAwareness?.();
       destroyAwareness?.();
     };
-  }, [workflowId, user.id, hasIdentity]);
+  }, [workflowId, person, hasIdentity, docs]);
 
   return {
     room: room && room.workflowId === workflowId ? room : null,

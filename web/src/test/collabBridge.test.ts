@@ -5,9 +5,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { RoomSync, SEED_TIMEOUT_MS } from '../collab/roomSync';
-import { createWorkflowDoc, docToWorkflow, workflowToDoc } from '../collab/yjsDoc';
+import { RoomSync, type RoomHost } from '../collab/roomSync';
+import { createWorkflowDoc, docToWorkflow, roomContentId, workflowToDoc } from '../collab/yjsDoc';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
+import { roomHost } from './helpers/roomHost';
 
 const ROOM = 'wf-shared';
 
@@ -22,16 +23,20 @@ function workflow(nodes: WorkflowNode[] = [], extra: Partial<Workflow> = {}): Wo
   };
 }
 
-/** A participant: a tab that follows what its room hands it, and the edits it makes. */
-function participant(tab: Workflow, { adoptName = true }: { adoptName?: boolean } = {}) {
+/**
+ * A participant: a tab that follows what its room hands it, and the edits it
+ * makes. `known` says what the first sync is decided from where the case is
+ * about that; without it the participant hosts the room alone.
+ */
+function participant(tab: Workflow, known: Partial<RoomHost> = {}) {
   const doc = createWorkflowDoc(Y.Doc);
   const state = { tab, fills: 0 };
-  const sync = new RoomSync(doc, ROOM, {
+  const sync = new RoomSync(doc, ROOM, roomHost({ current: tab }, {
     getWorkflow: () => state.tab,
     applyRemote: partial => { state.tab = { ...state.tab, ...partial }; },
     onRemoteFill: () => { state.fills += 1; },
-    adoptName,
-  });
+    ...known,
+  }));
   return {
     doc, sync, state,
     get tab() { return state.tab; },
@@ -86,12 +91,13 @@ describe('who fills a room', () => {
     expect(host.sync.bridge).not.toBeNull();
   });
 
-  it('adopts a room that already holds a workflow instead of writing the tab over it', () => {
+  it('adopts a room that moved on while the tab stayed as it last shared it, instead of writing the tab over it', () => {
     const host = participant(workflow([node('a'), node('b')], { name: 'Hosted' }));
     host.sync.start(true);
 
-    // The joiner still shows an older copy with a node the room no longer has.
-    const guest = participant(workflow([node('a'), node('stale')], { name: 'Old copy' }));
+    // The joiner still shows the copy it left the room with, with a node the room no longer has.
+    const copy = workflow([node('a'), node('stale')], { name: 'Old copy' });
+    const guest = participant(copy, { role: () => 'localGuest', countOthers: () => 1, matched: () => roomContentId(copy) });
     guest.sync.start(false);
     expect(guest.doc.getMap('nodes').size).toBe(0);
     connect(host.doc, guest.doc);
@@ -109,7 +115,8 @@ describe('who fills a room', () => {
     host.setNodes([node('a')]);
     expect(host.doc.getMap('nodes').has('gone')).toBe(false);
 
-    const guest = participant(workflow([node('a'), node('gone')]));
+    const copy = workflow([node('a'), node('gone')]);
+    const guest = participant(copy, { role: () => 'localGuest', countOthers: () => 1, matched: () => roomContentId(copy) });
     guest.sync.start(false);
     connect(host.doc, guest.doc);
     guest.sync.markSynced();
@@ -119,13 +126,13 @@ describe('who fills a room', () => {
     expect(host.doc.getMap('nodes').has('gone')).toBe(false);
   });
 
-  it('lets a first participant who cannot reach the room work in it after a wait, and merges when the room answers', () => {
+  it('lets a first participant who cannot reach the room work on the tab, and fills the room with it when the room answers', () => {
     const host = participant(workflow([node('a')]));
     host.sync.start(false);
-    vi.advanceTimersByTime(SEED_TIMEOUT_MS - 1);
+    vi.advanceTimersByTime(60_000);
+    // However long it takes, nothing is written into a room that was not seen.
     expect(host.sync.bridge).toBeNull();
-    vi.advanceTimersByTime(1);
-    expect(host.doc.getMap('nodes').has('a')).toBe(true);
+    expect(host.doc.getMap('nodes').size).toBe(0);
 
     host.setNodes([node('a'), node('offline-edit')]);
     const other = participant(workflow());
@@ -133,6 +140,7 @@ describe('who fills a room', () => {
     connect(host.doc, other.doc);
     host.sync.markSynced();
     other.sync.markSynced();
+    expect([...host.doc.getMap('nodes').keys()].sort()).toEqual(['a', 'offline-edit']);
     expect(other.ids()).toEqual(['a', 'offline-edit']);
   });
 
@@ -288,9 +296,13 @@ describe('the name of a shared workflow', () => {
   });
 
   it('is not undone by a room that still holds the old name, where the tab was loaded from the saved workflow', () => {
-    // The room kept the name it was filled with; the workflow was renamed while nobody was in it.
+    // The room kept the name it was filled with; the workflow was renamed and saved while nobody was in it.
     const room = workflowToDoc(workflow([node('a')], { name: 'Old name' }), createWorkflowDoc(Y.Doc));
-    const tab = participant(workflow([node('a')], { name: 'New name' }), { adoptName: false });
+    const renamed = workflow([node('a')], { name: 'New name' });
+    const tab = participant(renamed, {
+      role: () => 'cloudMember',
+      savedBase: () => ({ content: renamed, revision: '2026-11-24T09:00:00.000Z', dirty: false }),
+    });
     tab.sync.start(false);
     connect(room, tab.doc);
     tab.sync.markSynced();
@@ -334,11 +346,13 @@ describe('framing a shared workflow when it arrives', () => {
     host.sync.start(true);
     const guest = participant(workflow());
     guest.sync.start(false);
-    vi.advanceTimersByTime(SEED_TIMEOUT_MS);
+    vi.advanceTimersByTime(60_000);
     connect(host.doc, guest.doc);
+    // The tab waits for the room's first sync.
+    expect(guest.ids()).toEqual([]);
+    guest.sync.markSynced();
     expect(guest.ids()).toEqual(['a']);
     expect(guest.state.fills).toBe(1);
-    guest.sync.markSynced();
     host.setNodes([...host.tab.nodes, node('b')]);
     expect(guest.state.fills).toBe(1);
   });
@@ -362,7 +376,6 @@ describe('leaving a room', () => {
     const late = participant(workflow([node('x')]));
     late.sync.start(false);
     late.sync.stop();
-    vi.advanceTimersByTime(SEED_TIMEOUT_MS);
     late.sync.markSynced();
     expect(late.sync.bridge).toBeNull();
     expect(late.doc.getMap('nodes').size).toBe(0);

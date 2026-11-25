@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Y from 'yjs';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import { getRoster } from '../collab/awarenessStore';
+import { RoomDocs } from '../collab/roomDocs';
 import type { CollabUser } from '../collab/types';
 import { MAX_REFUSED_RENEWALS, TOKEN_RENEW_BEFORE_MS, useCollab } from '../collab/useCollab';
 
@@ -86,16 +87,19 @@ vi.mock('react-i18next', () => ({
 const user: CollabUser = { id: 'user-1', name: 'Ada', color: '#cc3366', role: 'owner' };
 const store = getDefaultStore();
 const opened = () => sockets.FakeProvider.opened;
+// The room documents of the session, as the collaboration unit keeps them.
+let docs = new RoomDocs();
 const seconds = (ms: number) => Math.floor(ms / 1000);
 
 async function openRoom(workflowId = 'workflow-1') {
-  const hook = renderHook(({ id }: { id: string | null }) => useCollab(id, user), { initialProps: { id: workflowId as string | null } });
+  const hook = renderHook(({ id }: { id: string | null }) => useCollab(id, user, docs), { initialProps: { id: workflowId as string | null } });
   await waitFor(() => expect(hook.result.current.room).not.toBeNull());
   return { ...hook, provider: opened()[opened().length - 1] };
 }
 
 beforeEach(() => {
   sockets.FakeProvider.opened = [];
+  docs = new RoomDocs();
   roomCode.failure = null;
   logging.logError.mockClear();
   transport.COLLAB_TRANSPORT = 'local';
@@ -109,7 +113,7 @@ afterEach(() => vi.useRealTimers());
 describe('a room on the local transport', () => {
   it('stays closed without a sign-in token', () => {
     auth.getToken.mockReturnValue(null);
-    const { result } = renderHook(() => useCollab('workflow-1', user));
+    const { result } = renderHook(() => useCollab('workflow-1', user, docs));
     expect(opened()).toHaveLength(0);
     expect(result.current.room).toBeNull();
     expect(result.current.connecting).toBe(false);
@@ -149,6 +153,10 @@ describe('a room on the local transport', () => {
     act(() => provider.emit('connection-close', { code: 4403, reason: '' }));
     expect(result.current).toMatchObject({ connected: false, connecting: false, error: 'collab.connectionForbidden' });
     expect(provider.disconnect).toHaveBeenCalled();
+    // Nothing is kept for a room that is no longer this person's.
+    expect(result.current.room).toBeNull();
+    expect(docs.get('workflow-1')).toBeUndefined();
+    expect(provider.doc.isDestroyed).toBe(true);
   });
 
   it('never hands out the document of the workflow that was on screen before', async () => {
@@ -160,12 +168,48 @@ describe('a room on the local transport', () => {
     expect(provider.destroy).toHaveBeenCalled();
     expect(result.current.room?.doc).not.toBe(provider.doc);
   });
+
+  it('attaches the connection to the document it kept when the workflow is back on screen', async () => {
+    const { result, rerender, provider } = await openRoom('workflow-1');
+    act(() => provider.connect());
+    // What the person did while the connection was down is in that document only.
+    act(() => provider.fail());
+    provider.doc.getMap('nodes').set('offline', { id: 'offline' });
+
+    rerender({ id: 'workflow-2' });
+    await waitFor(() => expect(result.current.room?.workflowId).toBe('workflow-2'));
+    expect(provider.destroy).toHaveBeenCalled();
+    expect(docs.ids().sort()).toEqual(['workflow-1', 'workflow-2']);
+
+    rerender({ id: 'workflow-1' });
+    await waitFor(() => expect(result.current.room?.workflowId).toBe('workflow-1'));
+    const back = opened()[opened().length - 1];
+    expect(back).not.toBe(provider);
+    expect(back.doc).toBe(provider.doc);
+    expect(back.doc.getMap('nodes').has('offline')).toBe(true);
+    // The new connection has not heard from the room yet.
+    expect(result.current.synced).toBe(false);
+    act(() => back.connect());
+    expect(result.current.synced).toBe(true);
+  });
+
+  it('keeps no document of one person for the next', async () => {
+    const hook = renderHook(({ person }: { person: string }) => useCollab('workflow-1', user, docs, person), { initialProps: { person: 'ada' } });
+    await waitFor(() => expect(hook.result.current.room).not.toBeNull());
+    const first = hook.result.current.room!.doc;
+
+    hook.rerender({ person: 'grace' });
+    expect(hook.result.current.room).toBeNull();
+    await waitFor(() => expect(hook.result.current.room).not.toBeNull());
+    expect(hook.result.current.room!.doc).not.toBe(first);
+    expect(first.isDestroyed).toBe(true);
+  });
 });
 
 describe("a room whose code cannot be loaded", () => {
   it('is shown as not open, with the advice to reload, when a file of the editor could not be fetched', async () => {
     roomCode.failure = new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/yjs-4f2a.js');
-    const { result } = renderHook(() => useCollab('workflow-1', user));
+    const { result } = renderHook(() => useCollab('workflow-1', user, docs));
     expect(result.current.connecting).toBe(true);
 
     await waitFor(() => expect(result.current.connecting).toBe(false));
@@ -176,7 +220,7 @@ describe("a room whose code cannot be loaded", () => {
 
   it('says the connection failed when the code broke for another reason', async () => {
     roomCode.failure = new Error('Unexpected token');
-    const { result } = renderHook(() => useCollab('workflow-1', user));
+    const { result } = renderHook(() => useCollab('workflow-1', user, docs));
     await waitFor(() => expect(result.current.error).toBe('collab.connectionError'));
     expect(result.current).toMatchObject({ room: null, connecting: false });
   });
@@ -185,7 +229,7 @@ describe("a room whose code cannot be loaded", () => {
     transport.COLLAB_TRANSPORT = 'cloud';
     website.getCollabClientToken.mockResolvedValueOnce({ room: 'team:workflow-1', token: 'first', host: '', expiresAt: seconds(Date.now() + 3_600_000) });
     roomCode.failure = new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/yjs-4f2a.js');
-    const { result } = renderHook(() => useCollab('workflow-1', user));
+    const { result } = renderHook(() => useCollab('workflow-1', user, docs));
     await waitFor(() => expect(result.current.error).toBe('errorBoundary.loadFailedHint'));
     expect(result.current.connecting).toBe(false);
     expect(opened()).toHaveLength(0);
@@ -193,7 +237,7 @@ describe("a room whose code cannot be loaded", () => {
 
   it('says nothing about a room the person has left meanwhile', async () => {
     roomCode.failure = new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/yjs-4f2a.js');
-    const { result, rerender } = renderHook(({ id }: { id: string | null }) => useCollab(id, user), { initialProps: { id: 'workflow-1' as string | null } });
+    const { result, rerender } = renderHook(({ id }: { id: string | null }) => useCollab(id, user, docs), { initialProps: { id: 'workflow-1' as string | null } });
     rerender({ id: null });
     await waitFor(() => expect(logging.logError).toHaveBeenCalledWith('collab.load', roomCode.failure));
     expect(result.current).toMatchObject({ room: null, connecting: false, error: null });

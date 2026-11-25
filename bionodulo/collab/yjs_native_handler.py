@@ -210,6 +210,7 @@ async def _new_doc(workflow_id: str) -> pycrdt.Doc:
         doc.get("nodes", type=pycrdt.Map)
         doc.get("edges", type=pycrdt.Map)
         doc.get("groups", type=pycrdt.Map)
+        doc.get("comments", type=pycrdt.Map)
         viewport = doc.get("viewport", type=pycrdt.Map)
         viewport["x"] = 0
         viewport["y"] = 0
@@ -384,28 +385,61 @@ async def _get_doc(workflow_id: str) -> pycrdt.Doc:
     return await _new_doc(workflow_id)
 
 
+# What a snapshot from an editor that never sent them leaves out. Left out
+# means "not known", not "none": the room keeps what it holds.
+_KEPT_WHEN_LEFT_OUT_MAPS = frozenset({"comments"})
+_KEPT_WHEN_LEFT_OUT_META = ("parameters",)
+
+
 def _replace_flat_snapshot(doc: pycrdt.Doc, snapshot: dict[str, Any]) -> None:
+    """Make the room hold exactly the snapshot: entries it does not name are deleted."""
     with doc.transaction():
         for map_name in CRDT_TOP_LEVEL_MAPS:
+            if map_name in _KEPT_WHEN_LEFT_OUT_MAPS and map_name not in snapshot:
+                continue
             target = doc.get(map_name, type=pycrdt.Map)
-            for key in list(dict(target).keys()):
-                del target[key]
             values = snapshot.get(map_name, {})
-            if isinstance(values, dict):
-                for key, value in values.items():
-                    target[str(key)] = value
+            if not isinstance(values, dict):
+                values = {}
+            current = dict(target)
+            kept = (
+                {key: current[key] for key in _KEPT_WHEN_LEFT_OUT_META if key in current and key not in values}
+                if map_name == "meta"
+                else {}
+            )
+            for key in list(current.keys()):
+                if key not in kept:
+                    del target[key]
+            for key, value in values.items():
+                target[str(key)] = value
+
+
+def room_holds_workflow(doc: pycrdt.Doc) -> bool:
+    """Whether anybody has put a node, a link, a frame or a comment into the room."""
+    return any(len(doc.get(name, type=pycrdt.Map)) > 0 for name in ("nodes", "edges", "groups", "comments"))
 
 
 async def publish_flat_snapshot_to_room(
     workflow_id: str,
     snapshot: dict[str, Any],
-) -> dict[str, Any]:
+    *,
+    only_if_empty: bool = False,
+) -> dict[str, Any] | None:
     """Replace a room document with a flat snapshot.
 
     Active rooms broadcast through pycrdt-websocket's YRoom observer. Inactive
     rooms are persisted as a full update through pycrdt-store so the next
     collaborator hydrates the same instance.
+
+    With ``only_if_empty`` a room that already holds a workflow is left as it
+    is and None is returned: the snapshot is a starting point, and a room that
+    people worked in is not replaced by what one of them has open.
     """
+    if only_if_empty:
+        existing = await _active_room(workflow_id)
+        held = existing.ydoc if existing is not None else await load_doc_from_db_async(workflow_id)
+        if held is not None and room_holds_workflow(held):
+            return None
     snapshot = dict(snapshot)
     meta = dict(snapshot.get("meta") or {})
     meta["id"] = workflow_id

@@ -496,24 +496,15 @@ export default function App() {
   const dirtyIdsRef = useRef(dirtyIds);
   const activeIndexRef = useRef(activeIndex);
   activeIndexRef.current = activeIndex;
-  const updateWorkflowFromRoomRef = useRef(updateWorkflowFromRoom);
-  updateWorkflowFromRoomRef.current = updateWorkflowFromRoom;
 
   useEffect(() => { activeWorkflowRef.current = activeWorkflow; }, [activeWorkflow]);
   useEffect(() => { dirtyIdsRef.current = dirtyIds; }, [dirtyIds]);
 
-  // What the collaboration unit may read and change: a room is tied to its
-  // workflow, so both go by workflow id, never by the tab on screen.
-  const getOpenWorkflow = useCallback((workflowId: string) => (
-    workflowsStateRef.current.find(workflow => workflow.id === workflowId) ?? null
-  ), []);
-  const applyRoomWorkflow = useCallback((workflowId: string, partial: Partial<Workflow>) => {
-    const index = workflowsStateRef.current.findIndex(workflow => workflow.id === workflowId);
-    if (index >= 0) updateWorkflowFromRoomRef.current(index, partial);
-  }, []);
-  const updateOpenWorkflow = useCallback((partial: Partial<Workflow>) => {
-    updateWorkflow(activeIndexRef.current, partial);
-  }, [updateWorkflow]);
+  // What the collaboration unit reads of the tabs: a room is tied to its
+  // workflow, so it finds its tab by workflow id, never by what is on screen.
+  const getOpenTabs = useCallback(() => ({
+    workflows: workflowsStateRef.current, activeIndex: activeIndexRef.current, unsaved: dirtyIdsRef.current,
+  }), []);
   // A shared workflow that fills an empty tab is framed once its nodes are
   // measured; the canvas leaves an empty tab at 100 % and never fits on a
   // local first node.
@@ -561,11 +552,6 @@ export default function App() {
     const node = activeWorkflow.nodes.find(candidate => candidate.id === nodeId);
     return node ? nodeTitle(nodeId, { naming: { title: node.ui?.title, type: node.type }, objectInfo }) : null;
   }, [activeWorkflow.nodes, objectInfo]);
-
-  const publishCollabSnapshot = useCallback(
-    (workflow: Workflow) => collabRoom.current?.publishSnapshot(workflow) ?? Promise.resolve(),
-    [],
-  );
 
   // Host prerequisite status: listed in Issues, never announced at start.
   const setHostStatus = useSetAtom(hostStatusAtom);
@@ -615,6 +601,7 @@ export default function App() {
       collabRoom.current?.onNodesChanged(state.nodes);
       collabRoom.current?.onEdgesChanged(state.edges);
       collabRoom.current?.onGroupsChanged(state.groups);
+      collabRoom.current?.onParametersChanged(state.parameters);
       updateWorkflow(activeIndex, {
         nodes: state.nodes, edges: state.edges, groups: state.groups, parameters: state.parameters,
       });
@@ -1187,12 +1174,7 @@ export default function App() {
     latestWorkflowRef.current = activeWorkflow;
   }, [activeWorkflow]);
 
-  useWorkflowSnapshot({
-    workflow: activeWorkflow,
-    collabActive: collabSessionActive,
-    publishCollabSnapshot,
-    storageScope: browserStorageScope,
-  });
+  useWorkflowSnapshot({ workflow: activeWorkflow, storageScope: browserStorageScope });
 
   // What a run of the open workflow is made of: a note's text, a frame's
   // title and the places of nodes are not part of it.
@@ -1321,9 +1303,12 @@ export default function App() {
               <CollabLayer
                 workflowId={activeWorkflowId}
                 workflowName={activeWorkflow.name}
-                getWorkflow={getOpenWorkflow}
-                applyRemoteWorkflow={applyRoomWorkflow}
-                updateWorkflow={updateOpenWorkflow}
+                openWorkflowIds={workflows.map(workflow => workflow.id).join('\n')}
+                getTabs={getOpenTabs}
+                updateTab={updateWorkflow}
+                applyRemoteTab={updateWorkflowFromRoom}
+                addTab={addTab}
+                showTab={setActiveIndex}
                 openCloudWorkflow={openCloudWorkflow}
                 setSharedWorkflow={setSharedWorkflow}
                 frameWorkflow={frameRoomWorkflow}

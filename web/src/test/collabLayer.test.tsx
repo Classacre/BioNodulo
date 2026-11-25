@@ -45,6 +45,8 @@ vi.mock('../collab/useCollab', () => ({
   },
 }));
 vi.mock('../hooks/collab/useCollabPolling', () => ({ useCollabPolling: () => undefined }));
+// The hosted editor's rooms: who is in one is known from the room itself.
+vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
 vi.mock('../api/client', () => ({
   ApiError: class extends Error {},
   apiPost: vi.fn(async () => ({})), apiGet: vi.fn(async () => ({})), apiDelete: vi.fn(async () => ({})),
@@ -72,9 +74,12 @@ function shell(nodes: WorkflowNode[] = [node('a')]) {
   const props: CollabLayerProps = {
     workflowId: 'wf',
     workflowName: 'Shared',
-    getWorkflow: id => (id === tab.current.id ? tab.current : null),
-    applyRemoteWorkflow: vi.fn((_id: string, partial: Partial<Workflow>) => { tab.current = { ...tab.current, ...partial }; }),
-    updateWorkflow: partial => { tab.current = { ...tab.current, ...partial }; },
+    openWorkflowIds: 'wf',
+    getTabs: () => ({ workflows: [tab.current], activeIndex: 0, unsaved: new Set<string>() }),
+    updateTab: vi.fn(),
+    applyRemoteTab: vi.fn((_index: number, partial: Partial<Workflow>) => { tab.current = { ...tab.current, ...partial }; }),
+    addTab: vi.fn(),
+    showTab: vi.fn(),
     openCloudWorkflow: vi.fn(async () => true),
     setSharedWorkflow: vi.fn(),
     frameWorkflow: vi.fn(),
@@ -131,7 +136,7 @@ describe('the room of the open tab', () => {
 
     act(() => report({ connected: true, connecting: false, reconnectAttempt: 0 }));
     // Nothing put the room's older content back into the tab.
-    expect(props.applyRemoteWorkflow).not.toHaveBeenCalled();
+    expect(props.applyRemoteTab).not.toHaveBeenCalled();
     expect(tab.current.nodes.map(item => item.id)).toEqual(['a', 'b']);
     expect([...doc.getMap('nodes').keys()].sort()).toEqual(['a', 'b']);
   });

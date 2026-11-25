@@ -259,7 +259,7 @@ def workflow_payload_to_flat_snapshot(workflow_id: str, body: dict[str, Any]) ->
         "description": workflow.get("description") or "",
         "lastModified": datetime.now(timezone.utc).isoformat(),
     }
-    return {
+    flat = {
         "meta": meta,
         "nodes": keyed(workflow.get("nodes")),
         "edges": keyed(workflow.get("edges")),
@@ -268,6 +268,24 @@ def workflow_payload_to_flat_snapshot(workflow_id: str, body: dict[str, Any]) ->
         if isinstance(workflow.get("viewport"), dict)
         else {"x": 0, "y": 0, "scale": 1.0},
     }
+    # Parameters and comments are part of the workflow a room holds. A payload
+    # that does not name them says nothing about them (an editor that never
+    # sent them), so neither is written and the room keeps what it has.
+    parameters = workflow.get("parameters")
+    if isinstance(parameters, list):
+        meta["parameters"] = [
+            parameter
+            for parameter in parameters
+            if isinstance(parameter, dict) and str(parameter.get("name") or "").strip()
+        ]
+    comments = workflow.get("comments")
+    if isinstance(comments, list):
+        # The replies of a comment are drawn from the flat list; they are not stored.
+        flat["comments"] = {
+            comment_id: {key: value for key, value in comment.items() if key != "replies"}
+            for comment_id, comment in keyed(comments).items()
+        }
+    return flat
 
 
 async def close_yjs_user_sessions(request: Request, workflow_id: str, user_id: str) -> None:
@@ -490,21 +508,31 @@ async def collab_publish_workflow_snapshot(
     workflow_id: str,
     body: dict[str, Any],
 ) -> dict[str, Any]:
-    """Replace and broadcast the server-side CRDT workflow snapshot."""
+    """Replace and broadcast the server-side CRDT workflow snapshot.
+
+    With ``only_if_empty`` in the body (what a host sends when it creates a
+    link) the snapshot only fills a room that holds no workflow yet; the
+    answer then says ``replaced: false`` and carries what the room holds.
+    """
     payload = require_auth_payload(request)
     caller_id = payload["sub"]
     require_workflow_role(request, workflow_id, caller_id, "write")
 
-    from bionodulo.collab.yjs_native_handler import publish_flat_snapshot_to_room
+    from bionodulo.collab.doc_store import extract_flat_snapshot
+    from bionodulo.collab.yjs_native_handler import _get_doc, publish_flat_snapshot_to_room
 
     snapshot = workflow_payload_to_flat_snapshot(workflow_id, body)
-    published = await publish_flat_snapshot_to_room(workflow_id, snapshot)
+    published = await publish_flat_snapshot_to_room(
+        workflow_id, snapshot, only_if_empty=body.get("only_if_empty") is True
+    )
+    held = published if published is not None else extract_flat_snapshot(await _get_doc(workflow_id))
     return {
         "workflow_id": workflow_id,
-        "snapshot": published,
-        "nodes": len(published.get("nodes", {})),
-        "edges": len(published.get("edges", {})),
-        "groups": len(published.get("groups", {})),
+        "snapshot": held,
+        "replaced": published is not None,
+        "nodes": len(held.get("nodes", {})),
+        "edges": len(held.get("edges", {})),
+        "groups": len(held.get("groups", {})),
     }
 
 

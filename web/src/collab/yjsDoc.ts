@@ -1,6 +1,7 @@
 import type * as Y from 'yjs';
 import type { Workflow, WorkflowNode, WorkflowEdge, WorkflowGroup, WorkflowParameter } from '../types';
 import type { Comment } from './types';
+import { digest, stableJson } from '../features/workflow/cloudSaveQueue';
 import i18n from '../i18n';
 
 function fallbackWorkflowName(): string {
@@ -224,66 +225,183 @@ export function roomWorkflowName(doc: Y.Doc): string | null {
   return typeof name === 'string' && name ? name : null;
 }
 
+/** The maps of a room that hold a workflow's entries. */
+const ENTRY_MAPS = ['nodes', 'edges', 'groups', 'comments'] as const;
+type EntryMap = typeof ENTRY_MAPS[number];
+
+/** Whether the room holds no workflow yet: nobody has put a node, a link, a frame or a comment into it. */
+export function isRoomEmpty(doc: Y.Doc): boolean {
+  return ENTRY_MAPS.every(name => doc.getMap(name).size === 0);
+}
+
+/** What a room holds of a workflow: its name, its entries and its parameters. */
+export type RoomContent = Pick<Workflow, 'name' | 'nodes' | 'edges' | 'groups' | 'parameters' | 'comments'>;
+
+/**
+ * A stored comment as it is compared. A comment without a date is read with
+ * the time of reading (deserializeComment), which would make the same room
+ * differ from one reading to the next.
+ */
+function comparedComment(data: unknown): unknown {
+  const { replies: _replies, ...comment } = deserializeComment(data);
+  const stored = data as Record<string, unknown>;
+  const created = String(stored.created_at || '');
+  return { ...comment, created_at: created, updated_at: String(stored.updated_at || created) };
+}
+
+/** How a stored entry of each kind is read for a comparison: as the tab would get it back. */
+const COMPARED: Record<EntryMap, (stored: unknown) => unknown> = {
+  nodes: deserializeNode,
+  edges: deserializeEdge,
+  groups: deserializeGroup,
+  comments: comparedComment,
+};
+
+/** An entry of a room as two sides are compared by: equal texts hold the same entry. */
+export function comparedEntry(kind: EntryMap, stored: unknown): string | null {
+  try {
+    return stableJson(COMPARED[kind](stored));
+  } catch {
+    // An entry that cannot be read is in nobody's workflow.
+    return null;
+  }
+}
+
+export type StoredEntries = Array<[key: string, stored: unknown]>;
+
+function contentId(name: string, stored: Record<EntryMap, StoredEntries>, parameters: unknown): string {
+  const compared = (kind: EntryMap) => stored[kind]
+    .map(([key, value]) => [key, comparedEntry(kind, value)] as const)
+    .filter(([, text]) => text !== null)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return digest(stableJson([
+    name, compared('nodes'), compared('edges'), compared('groups'), compared('comments'),
+    deserializeParameters(parameters) ?? [],
+  ]));
+}
+
+/** A workflow's entries in the form a room stores them, by the key it stores them under. */
+export function storedEntries(workflow: Pick<Workflow, 'nodes' | 'edges' | 'groups' | 'comments'>): Record<EntryMap, StoredEntries> {
+  const stored: Record<EntryMap, StoredEntries> = { nodes: [], edges: [], groups: [], comments: [] };
+  for (const node of workflow.nodes ?? []) {
+    // An undefined or empty key throws deep inside the Yjs encoder.
+    if (validId(node?.id)) stored.nodes.push([node.id, serializeNode(node)]);
+  }
+  for (const edge of workflow.edges ?? []) {
+    const key = edgeKey(edge);
+    // An edge without an id is stored under its endpoints, with that key as
+    // its id: the canvas deletes, reconnects and keys edges by id.
+    if (key) stored.edges.push([key, serializeEdge(validId(edge.id) ? edge : { ...edge, id: key })]);
+  }
+  for (const group of workflow.groups ?? []) {
+    if (validId(group?.id)) stored.groups.push([group.id, serializeGroup(group)]);
+  }
+  for (const comment of workflow.comments ?? []) {
+    if (validId(comment?.id)) stored.comments.push([comment.id, serializeComment(comment)]);
+  }
+  return stored;
+}
+
+/** The entries a room holds, in the same form. */
+export function docEntries(doc: Y.Doc): Record<EntryMap, StoredEntries> {
+  const entries = (name: EntryMap) => Array.from(doc.getMap(name).entries()) as StoredEntries;
+  return { nodes: entries('nodes'), edges: entries('edges'), groups: entries('groups'), comments: entries('comments') };
+}
+
+/**
+ * Identifies exactly what a room holds of this workflow. Two workflows with
+ * the same id hold the same name, nodes, links, frames, comments and
+ * parameters, in whatever order and with whatever else around them (a
+ * description, the catalogue entry of a node).
+ */
+export function roomContentId(workflow: RoomContent): string {
+  return contentId(workflow.name || fallbackWorkflowName(), storedEntries(workflow), serializeParameters(workflow.parameters));
+}
+
+/**
+ * roomContentId of what the room holds. A room without a name or without
+ * parameters was written by something that never sent them (an older editor,
+ * a snapshot of the app's backend): that says nothing about them, so `unknown`
+ * stands in, and the room counts as holding what the tab holds there.
+ */
+export function docContentId(doc: Y.Doc, unknown: Pick<Workflow, 'name' | 'parameters'>): string {
+  const meta = doc.getMap('meta');
+  return contentId(
+    roomWorkflowName(doc) ?? (unknown.name || fallbackWorkflowName()),
+    docEntries(doc),
+    meta.has('parameters') ? meta.get('parameters') : serializeParameters(unknown.parameters),
+  );
+}
+
+/**
+ * What a participant wrote into the room after a save of theirs: the revision
+ * of the saved workflow and the id of its content. A room whose content has
+ * that id holds exactly that revision; a room that holds anything else was
+ * edited since without a save.
+ */
+export interface RoomStamp {
+  revision: string;
+  content: string;
+}
+
+export function readRoomStamp(doc: Y.Doc): RoomStamp | null {
+  const saved = doc.getMap('meta').get('saved');
+  if (!saved || typeof saved !== 'object') return null;
+  const { revision, content } = saved as Record<string, unknown>;
+  if (typeof revision !== 'string' || !Number.isFinite(Date.parse(revision))) return null;
+  return typeof content === 'string' && content ? { revision, content } : null;
+}
+
+export function writeRoomStamp(doc: Y.Doc, stamp: RoomStamp): void {
+  doc.transact(() => {
+    doc.getMap('meta').set('saved', { revision: stamp.revision, content: stamp.content });
+  }, 'local');
+}
+
+/**
+ * Makes the room hold exactly this workflow. Only what differs is written: an
+ * entry that is already there as given is not set again, an entry the workflow
+ * does not have is deleted. So a workflow written into a room that holds an
+ * older state of it changes just the entries that changed, and nothing is
+ * written over an entry that is the same on both sides.
+ */
 export function workflowToDoc(workflow: Workflow, ydoc: Y.Doc): Y.Doc {
-
   ydoc.transact(() => {
+    let changed = false;
     const meta = ydoc.getMap('meta');
-    meta.set('id', workflow.id || String(meta.get('id') || workflow.name || 'Untitled'));
-    meta.set('version', workflow.version || '2.0');
-    meta.set('name', workflow.name || fallbackWorkflowName());
-    meta.set('parameters', serializeParameters(workflow.parameters));
-    meta.set('lastModified', new Date().toISOString());
+    const setMeta = (key: string, value: unknown) => {
+      if (meta.has(key) && stableJson(meta.get(key)) === stableJson(value)) return;
+      meta.set(key, value);
+      changed = true;
+    };
+    setMeta('id', workflow.id || String(meta.get('id') || workflow.name || 'Untitled'));
+    setMeta('version', workflow.version || '2.0');
+    setMeta('name', workflow.name || fallbackWorkflowName());
+    setMeta('parameters', serializeParameters(workflow.parameters));
 
-    const yNodes = ydoc.getMap('nodes');
-    const currentNodeIds = new Set<string>();
-    for (const node of workflow.nodes ?? []) {
-      if (!validId(node?.id)) continue; // undefined key would crash the Yjs encoder
-      yNodes.set(node.id, serializeNode(node));
-      currentNodeIds.add(node.id);
+    const stored = storedEntries(workflow);
+    for (const name of ENTRY_MAPS) {
+      const map = ydoc.getMap(name);
+      const keys = new Set<string>();
+      for (const [key, value] of stored[name]) {
+        keys.add(key);
+        if (map.has(key) && stableJson(map.get(key)) === stableJson(value)) continue;
+        map.set(key, value);
+        changed = true;
+      }
+      for (const key of Array.from(map.keys())) {
+        if (keys.has(key)) continue;
+        map.delete(key);
+        changed = true;
+      }
     }
-    // Remove nodes that no longer exist
-    yNodes.forEach((_, key) => {
-      if (!currentNodeIds.has(key)) yNodes.delete(key);
-    });
-
-    const yEdges = ydoc.getMap('edges');
-    const currentEdgeIds = new Set<string>();
-    for (const edge of workflow.edges ?? []) {
-      const key = edgeKey(edge);
-      if (!key) continue;
-      // Persist the key as the edge id too, so docToWorkflow hands the canvas
-      // an id-keyed edge (delete/reconnect/React keys all rely on it).
-      yEdges.set(key, serializeEdge(validId(edge.id) ? edge : { ...edge, id: key }));
-      currentEdgeIds.add(key);
-    }
-    yEdges.forEach((_, key) => {
-      if (!currentEdgeIds.has(key)) yEdges.delete(key);
-    });
-
-    const yGroups = ydoc.getMap('groups');
-    const currentGroupIds = new Set<string>();
-    for (const group of workflow.groups ?? []) {
-      if (!validId(group?.id)) continue;
-      yGroups.set(group.id, serializeGroup(group));
-      currentGroupIds.add(group.id);
-    }
-    yGroups.forEach((_, key) => {
-      if (!currentGroupIds.has(key)) yGroups.delete(key);
-    });
-
-    const yComments = ydoc.getMap('comments');
-    const currentCommentIds = new Set<string>();
-    for (const comment of workflow.comments ?? []) {
-      if (!validId(comment?.id)) continue;
-      yComments.set(comment.id, serializeComment(comment));
-      currentCommentIds.add(comment.id);
-    }
-    yComments.forEach((_, key) => {
-      if (!currentCommentIds.has(key)) yComments.delete(key);
-    });
+    if (changed) meta.set('lastModified', new Date().toISOString());
   }, 'local');
 
   return ydoc;
 }
 
-export { serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup, serializeComment, deserializeComment, edgeKey, validId };
+export {
+  serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup,
+  serializeComment, deserializeComment, serializeParameters, deserializeParameters, edgeKey, validId,
+};

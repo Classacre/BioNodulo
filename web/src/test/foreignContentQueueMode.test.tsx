@@ -7,7 +7,8 @@ import { act, renderHook } from '@testing-library/react';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { RoomSync } from '../collab/roomSync';
+import { RoomSync, type RoomHost } from '../collab/roomSync';
+import { openRoomTab } from '../collab/roomTab';
 import { workflowToDoc } from '../collab/yjsDoc';
 import {
   FOREIGN_CONTENT_KEY, foreignContent, noteForeignContent, runContentKey, useQueuePause,
@@ -23,6 +24,7 @@ import { runSubmittingAtom } from '../state/runAtoms';
 import { runsAtom } from '../state/runs';
 import type { ResolveReport, RunRecord, Workflow, WorkflowNode } from '../types';
 import { withWorkflowId } from '../utils/workflowId';
+import { roomHost } from './helpers/roomHost';
 import '../i18n';
 
 const website = vi.hoisted(() => ({
@@ -91,11 +93,11 @@ function mountEditor(start: Workflow, triggerRun: () => void, latestRun?: () => 
     return { ...tabs, pause, queueMode: queue.queueMode };
   });
   // The room's side, as the collaboration unit binds it.
-  const bindRoom = (doc: Y.Doc, id: string) => new RoomSync(doc, id, {
+  const bindRoom = (doc: Y.Doc, id: string, known: Partial<RoomHost> = {}) => new RoomSync(doc, id, roomHost({ current: null }, {
     getWorkflow: () => rendered.current.find(item => item.id === id) ?? null,
     applyRemote: partial => hook.result.current.updateWorkflowFromRoom(rendered.current.findIndex(item => item.id === id), partial),
-    adoptName: true,
-  });
+    ...known,
+  }));
   // What the shell does with a draft the assistant made and the person applied.
   const apply = (draft: Workflow) => {
     const { activeWorkflow, activeIndex } = hook.result.current;
@@ -178,12 +180,18 @@ describe('content a room handed the tab', () => {
     const triggerRun = vi.fn();
     const editor = mountEditor(wf('mine', 'Mine', [fastqc()]), triggerRun);
     await tick(2000);
-    // The join names the tab after the room, then the room's content arrives.
-    act(() => editor.hook.result.current.updateWorkflow(0, { id: 'room-1' }));
+    // The join opens the room in a tab of its own, then the room's content arrives.
+    act(() => {
+      const tabs = editor.hook.result.current;
+      openRoomTab({
+        getTabs: () => ({ workflows: tabs.workflows, activeIndex: tabs.activeIndex, unsaved: tabs.dirtyIds }),
+        updateTab: tabs.updateWorkflow, addTab: tabs.addTab, showTab: tabs.setActiveIndex,
+      }, 'room-1', { isRoomsTab: () => false, othersWithTabOnScreen: false });
+    });
     const server = new Y.Doc();
     workflowToDoc(wf('room-1', 'Host', [shell('echo from-the-room')]), server);
     const doc = new Y.Doc();
-    const room = editor.bindRoom(doc, 'room-1');
+    const room = editor.bindRoom(doc, 'room-1', { role: () => 'localGuest', countOthers: () => 1 });
     act(() => { store.set(collabRoomIdAtom, 'room-1'); room.start(false); });
     act(() => { Y.applyUpdate(doc, Y.encodeStateAsUpdate(server), 'remote'); room.markSynced(); });
     await tick(2000);

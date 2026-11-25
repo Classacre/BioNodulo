@@ -10,7 +10,7 @@ import { getMcpRuntime } from '../mcp/runtime';
 import { getSetting, setSetting, useSettingsReady } from '../settings/store';
 import { cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom } from './appAtoms';
 import type { LivePresenceUser } from '../collab/types';
-import type { Workflow, WorkflowEdge, WorkflowGroup, WorkflowNode } from '../types';
+import type { Workflow, WorkflowEdge, WorkflowGroup, WorkflowNode, WorkflowParameter } from '../types';
 
 /** Something the person asked collaboration to do. */
 export type CollabRequest =
@@ -30,6 +30,8 @@ export interface CollabSessionState {
   pending: CollabAuthAction | null;
   /** The room this participant created or joined through an invitation (local transport). */
   invite: CollabLinkTarget | null;
+  /** The room this participant joined as someone else's guest, with the role it got there (local transport). */
+  joined: { workflowId: string; role: string } | null;
   /** The public address guests reach a locally hosted room through. */
   publicBaseUrl: string | null;
   /** The share link made for a cloud workflow, with the workflow it is for. */
@@ -37,7 +39,7 @@ export interface CollabSessionState {
 }
 
 export const IDLE_COLLAB_SESSION: CollabSessionState = {
-  status: 'idle', pending: null, invite: null, publicBaseUrl: null, cloudLink: null,
+  status: 'idle', pending: null, invite: null, joined: null, publicBaseUrl: null, cloudLink: null,
 };
 
 export const collabSessionAtom = atom<CollabSessionState>(IDLE_COLLAB_SESSION);
@@ -185,10 +187,9 @@ export interface CollabRoomSync {
   onEdgesChanged: (edges: WorkflowEdge[]) => void;
   onGroupsChanged: (groups: WorkflowGroup[]) => void;
   onCommentsChanged: (comments: NonNullable<Workflow['comments']>) => void;
+  onParametersChanged: (parameters: WorkflowParameter[] | undefined) => void;
   /** The whole workflow was replaced (a template, an import, the assistant, a restored version). */
   replaceWorkflow: (workflow: Workflow) => void;
-  /** Stores the workflow as what a later participant starts from (local transport; a no-op elsewhere). */
-  publishSnapshot: (workflow: Workflow) => Promise<void>;
   /** Someone else is in the room right now. */
   othersPresent: () => boolean;
 }

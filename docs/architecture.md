@@ -953,7 +953,7 @@ live in two places, and the editor is built for one of them
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
 | Versions | `/api/collab/workflows/{id}/versions`, restore, diff | Not offered |
 | Audit log | `/api/collab/workflows/{id}/audit`, export | Not offered |
-| Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot` | The room's own stored document |
+| Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot`, once, when the link is created, into an empty room | The room's own stored document |
 
 The hosted editor's backend serves no `/api/collab/*` route, and the website's
 editor proxy refuses them, so the cloud transport never calls one and the
@@ -970,15 +970,104 @@ the open tab's edits to `collabRoom`. Inside the unit:
   transports behind one interface (`create`, `join`, `leave`); retiring the
   local backend is the deletion of `localRoomTransport` and of the rows of the
   table above that only it has.
-- `useCollab.ts` opens the room's document, its awareness and the socket, and
+- `useCollab.ts` opens the socket and the awareness of the tab on screen and
   renews the room token before it expires or when a reconnect is refused.
-- `roomSync.ts` binds a tab to its room once per document: whether the tab
-  takes the room's content or fills an empty room is decided when the room's
-  content has arrived (or after five seconds for a first participant who is
-  offline), and the binding then stays through every reconnect.
+- `roomDocs.ts` keeps the room documents, one per open tab whose room was
+  opened, and `roomSync.ts` binds each to its tab (see "A room's first sync").
+- `firstSync.ts` is the decision a first sync makes, as one function over
+  facts, and the three-way merge.
 - `awarenessStore.ts` is the only reader of the room's awareness: pointers and
   selections re-render the cursors, the people list changes only when someone
   joins or leaves.
+
+### A room's first sync
+
+A room outlives its sessions: the Worker keeps a cloud room for the life of
+its workflow, and the app's backend keeps rooms in `crdt_ystore.db`. So the
+first time a room's content arrives in a tab, either side may be the newer
+one, and neither may simply win. The rule (`decideFirstSync` in
+`web/src/collab/firstSync.ts`, executed by `RoomSync`):
+
+- **Nothing is written before the room has been seen.** Until the first sync
+  the tab is not bound to the room document. The person works on the tab as
+  on any tab, however long the connection takes; there is no timer. What they
+  did meanwhile is settled by the decision.
+- **It is decided once per document.** A decided document stays bound to its
+  tab while the tab is open (`RoomDocs`): a reconnect, or coming back from
+  another tab, attaches a new connection to the same document, and Yjs
+  exchanges what each side is missing. Edits made while the connection was
+  down are in that document. A document is dropped when its tab closes, the
+  session ends, the room refuses the person, or the person changes. A session
+  keeps one document per tab that was on screen during it, about as large as
+  that workflow (110 kB encoded for the largest shipped template).
+- **Content is compared by `roomContentId`** (`yjsDoc.ts`): a digest of what a
+  room holds of a workflow (name, nodes, links, frames, comments, parameters),
+  whatever the order. A room without a name or without parameters was written
+  by something that never sent them; that counts as "not known", not "none".
+
+The outcomes are **bind** (both hold the same), **push** (the room takes the
+tab: entries that differ are set, entries the tab does not have are deleted),
+**adopt** (the tab takes the room, as one undo step unless the tab was empty),
+**merge** (what the tab changed since a state both shared is applied onto the
+room) and a **question**. By role:
+
+| Who | Facts | Outcome |
+|---|---|---|
+| anyone | the room is empty | push (an empty tab: bind) |
+| anyone | room and tab hold the same | bind |
+| a viewer | anything else | adopt |
+| team member (cloud) | the room is a saved revision older than the tab's row | push |
+| team member | the room is at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
+| team member | the room holds unsaved edits on an older revision, others are in it | adopt; with unsaved edits: merge |
+| team member | the same, nobody is in it | question: keep the saved version, use the session's, or keep both |
+| team member | the room has no stamp, others are in it | adopt; with unsaved edits: merge |
+| team member | the room has no stamp, nobody is in it | push (an empty tab: adopt) |
+| guest of a cloud room | the room is a saved revision, nobody is in it | push what the invitation handed over |
+| guest of a cloud room | any other room | adopt; edits typed before the sync: merge |
+| host or guest (app's backend) | the tab is empty, or still holds what it held when it last matched the room | adopt |
+| host or guest | the tab was edited since the room was opened on a tab the room shared | merge |
+| host | the tab was changed outside the room, nobody is in the room | push |
+| host or guest | the tab was changed outside the room, otherwise | question: put mine into the session, or take the session's (mine stays as a copy) |
+
+A merge that finds an entry changed on both sides, differently, asks "keep
+mine" or "keep theirs" for those entries; everything else is combined without
+a question. A question that is closed leaves the tab unbound and the room
+untouched, and is asked again when the tab comes back on screen.
+
+How "newer" is known. In a cloud room a team member writes a **stamp** into
+the room, `meta.saved = { revision, content }`, when a save of theirs is
+confirmed and the room holds exactly what was saved (`CollabLayer`): the row's
+revision and the `roomContentId` of the saved content. A room whose content
+has the stamp's id is exactly that saved revision; any other content is edits
+that were never saved. Revisions are compared as instants. The stamp is
+ordinary room data: the Worker and the website know nothing of it, and a room
+written by an editor that sets none takes the "no stamp" rows. On the app's
+backend there are no revisions: the editor remembers, per workflow, the
+content its tab and its room last agreed on (`RoomDocs.matched`, kept in this
+browser under `bionodulo.collab.roomMatch.v1` for the person signed in), and
+not at all when the tab left the room with edits the room may never have
+received. So a tab that comes back after a reload unchanged is still the
+room's tab. Who else is in a room comes from the room's awareness in the cloud
+(the Worker sends it before the content) and from `GET /api/collab/presence`
+on the app's backend (which sends a newcomer nobody until they move).
+
+Joining a room never changes a tab that holds work (`openRoomTab` in
+`web/src/collab/roomTab.ts`). The backend is asked first; a refusal changes
+nothing. Then the room's workflow is shown in the open tab of that id, or in
+the tab on screen when that is blank and untouched, or in a new tab with
+exactly the room's id. An open tab of that id that holds something else than
+the room keeps it under a new id.
+
+Workflow parameters are one value of the room, `meta.parameters`, written by
+the bridge in both directions; of two people changing the list at the same
+moment the later write stands. Comments are the room's `comments` map. The
+host's snapshot at "Create link" carries both, and the app's backend stores
+them (`workflow_payload_to_flat_snapshot`); a snapshot that names neither
+leaves what the room has. That snapshot is a starting point: it is sent with
+`only_if_empty`, and the backend then fills a room that holds no workflow and
+leaves any other room as it is, so that a host who creates the link again
+does not replace what guests did meanwhile; the first sync decides. No
+whole-tab snapshot is posted into a room after that.
 
 The app's backend asks for a sign-in token on runs and on its event socket
 while the setting `bionodulo.collab.enabled` is on. The editor turns it on for
