@@ -83,6 +83,28 @@ OUTPUT_OVERRIDES = {
 # Cobra writes `("-" for stdout)` in the flag description when a file flag accepts
 # the dash. That is what makes stdout capture legal instead of an invented path.
 STDOUT_MARKERS = ('"-" for stdout', "for stdout")
+
+# A flag the node exposes may still name something the tool writes: a report file,
+# a second output folder, a prefix or suffix of the files it makes, or a scratch
+# folder. Its help line says which, and the generated VALIDATE_INPUTS holds the
+# value to the matching rule of bionodulo/core/paths.py, so that a step writes only
+# inside its own folder (or in a scratch folder a person chose) and a node generated
+# again keeps that check. ``written_name_kind`` reads the help line.
+WRITTEN_FOLDER_FLAGS = frozenset({"out-dir", "outdir", "output-dir"})
+SCRATCH_FOLDER_FLAGS = frozenset({"tmp-dir", "tmpdir", "temp-dir"})
+WRITTEN_FILE_DESCRIPTION = re.compile(r"\b(?:save|write)\b.*\bto\b.*\bfile\b|\bfile to save\b", re.IGNORECASE)
+SCRATCH_FOLDER_DESCRIPTION = re.compile(r"\btmp directory\b|\bdirectory for intermediate files\b", re.IGNORECASE)
+# A switch whose help says it overwrites the scratch folder makes the tool delete
+# what it finds there first (unikmer sort and merge remove <tmp-dir>/stdout.tmp).
+SCRATCH_OVERWRITE_DESCRIPTION = re.compile(r"\boverwrite tmp dir\b", re.IGNORECASE)
+# Files a tool writes into its scratch folder without looking first and removes when
+# it is done, which the help does not name. seqkit 2.13.0 cmd/shuffle.go, two-pass
+# mode with an input that is not plain FASTA: <tmp-dir>/<input name>.fastx and its
+# index. In a scratch folder outside the step, files of those names are someone
+# else's, so the node refuses such a folder.
+SCRATCH_FILES = {
+    ("seqkit", "shuffle"): ("{name}.fastx", "{name}.fastx.seqkit.fai"),
+}
 TYPE_MAP = {
     "int": "INT", "int32": "INT", "int64": "INT",
     "INT": "INT", "INTEGER": "INT",
@@ -244,6 +266,143 @@ def detect_output(parsed: dict, fallback_flag: str, mode: str) -> dict:
     return {"kind": "none", "flag": ""}
 
 
+def written_name_kind(flag: dict, declared: str) -> str | None:
+    """What an exposed flag's value names that the tool writes, from its help line.
+
+    ``place``      a file or folder the tool writes (a relative name inside the
+                   step's folder)
+    ``name``       a prefix of the files the tool makes (one plain file name)
+    ``extension``  the extension of the files the tool makes
+    ``suffix``     the end of an output file name (no separator)
+    ``scratch``    a folder for the tool's temporary files
+    ``None``       anything else
+    """
+    if declared != "STRING":
+        return None
+    description = flag["description"]
+    lowered = description.lower()
+    if flag["long"] in SCRATCH_FOLDER_FLAGS or SCRATCH_FOLDER_DESCRIPTION.search(description):
+        return "scratch"
+    if flag["long"] in WRITTEN_FOLDER_FLAGS or lowered.startswith("output directory"):
+        return "place"
+    if WRITTEN_FILE_DESCRIPTION.search(description):
+        return "place"
+    if "file prefix" in lowered:
+        return "name"
+    if "output file extension" in lowered:
+        return "extension"
+    if "output suffix" in lowered:
+        return "suffix"
+    return None
+
+
+def _name_loop(names: list[str], call: str) -> str:
+    return (
+        f"        for name in {tuple(names)!r}:\n"
+        "            value = inputs.get(name)\n"
+        '            if value in (None, ""):\n'
+        "                continue\n"
+        f"            refusal = {call}\n"
+        "            if refusal is not None:\n"
+        "                return refusal\n"
+    )
+
+
+def render_written_name_checks(binary: str, sub: str, written: dict[str, list[str]],
+                               overwrite_switches: list[str], input_port: str) -> tuple[list[str], bool, str]:
+    """The VALIDATE_INPUTS that holds each written name to its rule, as source text.
+
+    Returns the names to import from bionodulo.core.paths, whether the module needs
+    ``os`` and ``Path``, and the method; an empty method when no flag names
+    anything the tool writes.
+    """
+    if not any(written.values()):
+        return [], False, ""
+    imports: set[str] = set()
+    body = ""
+    if written["place"]:
+        imports.add("step_path_refusal")
+        body += (
+            f"        # The help says {binary} writes a file or folder here: a name inside the step's\n"
+            "        # own folder, never the folder itself.\n"
+            + _name_loop(written["place"], "step_path_refusal(name, str(value))")
+        )
+    if written["name"]:
+        imports.add("file_name_refusal")
+        body += (
+            f"        # {binary} names the files it makes after this prefix: it is part of one file name.\n"
+            + _name_loop(written["name"], "file_name_refusal(name, str(value))")
+        )
+    if written["extension"]:
+        imports.add("extension_refusal")
+        body += (
+            f"        # {binary} ends the name of each file it makes with this extension.\n"
+            + _name_loop(written["extension"], "extension_refusal(name, str(value))")
+        )
+    if written["suffix"]:
+        body += (
+            "        # The end of an output file name, which must not carry the name into another folder.\n"
+            f"        for name in {tuple(written['suffix'])!r}:\n"
+            '            suffix = str(inputs.get(name) or "")\n'
+            '            if any(character in "/\\\\:" or not character.isprintable() for character in suffix):\n'
+            "                return (\n"
+            "                    f\"Input '{name}' is the end of an output file name and must not hold a path \"\n"
+            "                    \"separator, ':' or a control character\"\n"
+            "                )\n"
+        )
+    leftovers = SCRATCH_FILES.get((binary, sub), ())
+    if written["scratch"]:
+        imports.add("scratch_place_refusal")
+        body += (
+            "        # A scratch folder: inside the step's own folder, or an existing folder a person\n"
+            "        # chose outside everything BioNodulo owns.\n"
+            f"        for name in {tuple(written['scratch'])!r}:\n"
+            "            value = inputs.get(name)\n"
+            '            if value in (None, ""):\n'
+            "                continue\n"
+            '            refusal = scratch_place_refusal(name, str(value), output=inputs.get("output"))\n'
+            "            if refusal is not None:\n"
+            "                return refusal\n"
+        )
+        if overwrite_switches or leftovers:
+            imports.add("is_absolute_name")
+            body += "            if not is_absolute_name(str(value)):\n                continue\n"
+        for switch in overwrite_switches:
+            body += (
+                f"            # The help says {switch} overwrites the scratch folder: {binary} first deletes\n"
+                "            # what it finds there, whoever made it.\n"
+                f"            if bool(inputs.get({switch!r})):\n"
+                "                return (\n"
+                f"                    f\"Input {switch!r} cannot be used with a {{name}} outside the step's own \"\n"
+                f"                    \"folder: {binary} would delete what it finds there, which it may not have made\"\n"
+                "                )\n"
+            )
+        if leftovers:
+            body += (
+                f"            # {binary} writes these files there without looking first and removes them\n"
+                "            # when it is done: files of those names would be someone else's.\n"
+                f"            input_name = Path(str(inputs.get({input_port!r}) or \"\")).name\n"
+                f"            for pattern in {tuple(leftovers)!r}:\n"
+                "                leftover = pattern.format(name=input_name)\n"
+                "                if os.path.lexists(Path(str(value)) / leftover):\n"
+                "                    return (\n"
+                "                        f\"Input '{name}': {str(value)!r} already holds {leftover}, which \"\n"
+                f"                        \"{binary} would overwrite and then delete; choose another scratch folder\"\n"
+                "                    )\n"
+            )
+    method = (
+        "\n"
+        "    @classmethod\n"
+        "    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:\n"
+        "        validation = super().VALIDATE_INPUTS(inputs)\n"
+        "        if validation is not True:\n"
+        "            return validation\n"
+        f"{body}"
+        "        return True\n"
+    )
+    return sorted(imports), bool(leftovers and written["scratch"]), method
+
+
 def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str,
                family_module: str, required_longs: frozenset[str] = frozenset(),
                options: dict | None = None) -> tuple[str, dict]:
@@ -338,6 +497,8 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     # the tool's parameter and remember the token it maps back to.
     reserved_names = {"output", "output_dir", input_port}
     renamed: dict[str, str] = {}
+    written: dict[str, list[str]] = {kind: [] for kind in ("place", "name", "extension", "suffix", "scratch")}
+    overwrite_switches: list[str] = []
     for flag in usable:
         name = flag["long"].replace("-", "_")
         if flag.get("short_only"):
@@ -348,6 +509,11 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
             renamed[flag["long"]] = f"{name}_flag"
             name = f"{name}_flag"
         declared = TYPE_MAP.get(flag["type"], "STRING")
+        kind = written_name_kind(flag, declared)
+        if kind is not None:
+            written[kind].append(name)
+        if declared == "BOOLEAN" and SCRATCH_OVERWRITE_DESCRIPTION.search(flag["description"]):
+            overwrite_switches.append(name)
         meta: dict = {"description": flag["description"]}
         # This path is the pinned container's home directory, not a portable
         # project default. An explicit data_dir still renders --data-dir.
@@ -432,10 +598,15 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
         return_types, return_names = '("FILE",)', '("output",)'
         output_filenames = python_literal((f"{node_id}.out",))
 
-    path_import = "from pathlib import Path\n" if output_kind in ("dir", "file") else ""
+    check_imports, needs_os, validate_block = render_written_name_checks(
+        binary, sub, written, overwrite_switches, input_port)
+    os_import = "import os\n" if needs_os else ""
+    path_import = "from pathlib import Path\n" if output_kind in ("dir", "file") or needs_os else ""
+    paths_import = (f"from bionodulo.core.paths import {', '.join(check_imports)}\n\n"
+                    if check_imports else "")
     output_dir_line = (
         '        output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))\n'
-        if path_import else ""
+        if output_kind in ("dir", "file") else ""
     )
 
     # Flat families invoke the binary itself; subcommand families invoke
@@ -478,9 +649,9 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
-{path_import}from typing import Any
+{os_import}{path_import}from typing import Any
 
-from .adapter import {base_class}
+{paths_import}from .adapter import {base_class}
 
 
 class {class_name}({base_class}):
@@ -509,7 +680,7 @@ class {class_name}({base_class}):
             }},
             "hidden": {{"output": ("STRING", {{}})}},
         }}
-
+{validate_block}
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
 {output_dir_line}        command = {command_head}

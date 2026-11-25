@@ -56,24 +56,26 @@ class SeqkitShuffleNode(SeqkitBase):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        tmp_dir = inputs.get("tmp_dir")
-        if tmp_dir in (None, ""):
-            return True
-        tmp_dir = str(tmp_dir)
-        refusal = scratch_place_refusal("tmp_dir", tmp_dir, output=inputs.get("output"))
-        if refusal is not None:
-            return refusal
-        if is_absolute_name(tmp_dir):
-            # In two-pass mode seqkit 2.13 writes <tmp_dir>/<input name>.fastx
-            # and its .seqkit.fai without looking first, and removes both when
-            # it is done: in a folder outside the step, files of those names
-            # would be someone else's.
-            name = Path(str(inputs.get("sequence") or "")).name
-            for leftover in (f"{name}.fastx", f"{name}.fastx.seqkit.fai"):
-                if os.path.lexists(Path(tmp_dir) / leftover):
+        # A scratch folder: inside the step's own folder, or an existing folder a person
+        # chose outside everything BioNodulo owns.
+        for name in ('tmp_dir',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = scratch_place_refusal(name, str(value), output=inputs.get("output"))
+            if refusal is not None:
+                return refusal
+            if not is_absolute_name(str(value)):
+                continue
+            # seqkit writes these files there without looking first and removes them
+            # when it is done: files of those names would be someone else's.
+            input_name = Path(str(inputs.get('sequence') or "")).name
+            for pattern in ('{name}.fastx', '{name}.fastx.seqkit.fai'):
+                leftover = pattern.format(name=input_name)
+                if os.path.lexists(Path(str(value)) / leftover):
                     return (
-                        f"Input 'tmp_dir': {tmp_dir!r} already holds {leftover}, which seqkit would overwrite "
-                        "and then delete; choose another scratch folder"
+                        f"Input '{name}': {str(value)!r} already holds {leftover}, which "
+                        "seqkit would overwrite and then delete; choose another scratch folder"
                     )
         return True
 

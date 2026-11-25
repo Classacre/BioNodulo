@@ -54,6 +54,21 @@ class UnikmerGrepNode(UnikmerBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # The end of an output file name, which must not carry the name into another folder.
+        for name in ('out_suffix',):
+            suffix = str(inputs.get(name) or "")
+            if any(character in "/\\:" or not character.isprintable() for character in suffix):
+                return (
+                    f"Input '{name}' is the end of an output file name and must not hold a path "
+                    "separator, ':' or a control character"
+                )
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         command = ['unikmer', cls.SUBCOMMAND]

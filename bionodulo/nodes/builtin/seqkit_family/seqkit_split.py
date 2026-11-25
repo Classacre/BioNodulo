@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bionodulo.core.paths import file_name_refusal
+from bionodulo.core.paths import extension_refusal, file_name_refusal
 
 from .adapter import SeqkitBase
 
@@ -65,12 +65,20 @@ class SeqkitSplitNode(SeqkitBase):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        # seqkit names each part file in its output folder after these prefixes: each is part of one file name.
-        for name in ('out_prefix', 'by_id_prefix', 'by_part_prefix', 'by_region_prefix', 'by_size_prefix'):
+        # seqkit names the files it makes after this prefix: it is part of one file name.
+        for name in ('by_id_prefix', 'by_part_prefix', 'by_region_prefix', 'by_size_prefix', 'out_prefix'):
             value = inputs.get(name)
             if value in (None, ""):
                 continue
             refusal = file_name_refusal(name, str(value))
+            if refusal is not None:
+                return refusal
+        # seqkit ends the name of each file it makes with this extension.
+        for name in ('extension',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = extension_refusal(name, str(value))
             if refusal is not None:
                 return refusal
         return True

@@ -51,7 +51,7 @@ class UnikmerTsplitNode(UnikmerBase):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        # unikmer names each part file in its output folder after this prefix: it is part of one file name.
+        # unikmer names the files it makes after this prefix: it is part of one file name.
         for name in ('out_prefix',):
             value = inputs.get(name)
             if value in (None, ""):

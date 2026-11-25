@@ -345,14 +345,19 @@ command runs:
   `step_path`) is a relative name inside the step's folder: not empty, no
   absolute path, drive, UNC name, `~`, `..` part, colon or control character,
   and not the folder itself where a tool may clear it. S3 Download's
-  `local_path`, the `--out-dir`, `--out-bam`, `--stats-json` and `--report`
-  inputs of the generic seqkit, taxonkit and seqfu nodes, and a relative job
-  store of Minigraph-Cactus.
+  `local_path`, the inputs of the generic seqkit, csvtk, taxonkit and seqfu
+  nodes whose help names a file or folder the tool writes (`--out-dir`,
+  `--out-bam`, `--stats-json`, `--report`, `--json`, `--count`, `--img`,
+  `--image`, `--dup-num-file`, `--dup-seqs-file`), and a relative job store of
+  Minigraph-Cactus.
 - An input that becomes part of a file name (`file_name_problem`) is one plain
   file name: letters, digits, `.`, `-`, `_`, not starting with `.` or `-`, at
   most 128 bytes. Sample names and prefixes (artic_minion, pbsv, MELT, smoove,
   compleasm's lineage, ampliCan's FASTQ names, the split prefixes of seqkit,
-  csvtk and unikmer) and a named cache. Galaxy element identifiers and folder
+  csvtk and unikmer) and a named cache. An output suffix (seqfu trim, unikmer
+  grep) holds no separator, `:` or control character, and seqkit split's
+  output extension only letters, digits and dots (`extension_refusal`).
+  Galaxy element identifiers and folder
   names that honestly hold spaces (mlst labels, cat_prepare's folders) take
   the node-id rule instead (`label_refusal`). Two inputs staged under one name
   are refused.
@@ -386,6 +391,18 @@ command runs:
   triggers are submitted (Runtime artifacts, Submit due triggers, or
   `POST /api/workflow_triggers/evaluate` with `submit_runs`).
 
+The generic seqkit, csvtk, unikmer, seqfu and taxonkit nodes are written by
+`scripts/generate_subcommand_nodes.py` from each tool's own `--help` page. The
+help line of a flag decides its check (`written_name_kind`): a flag that saves
+or writes to a file, or names an output folder, gets `step_path_refusal`; a
+file prefix `file_name_refusal`; an output extension `extension_refusal`; an
+output suffix the separator check; a scratch folder `scratch_place_refusal`,
+with the tool-specific rules above. The generator writes these into
+`VALIDATE_INPUTS`, so generating the nodes again keeps them;
+`tests/test_node_generator_checks.py` generates every family again from the
+kept help pages (`reports/node-expansion/generator-inputs.zip`) and compares
+the result with the files in the repository.
+
 The input nodes fetch an address with the guard of the HTTP Request node
 (`bionodulo/core/netguard.py`): loopback, link-local (the cloud metadata
 address), multicast, reserved and, unless `BIONODULO_ALLOW_PRIVATE_EGRESS` is
@@ -404,9 +421,7 @@ resolves it again, so a name server that answers differently the second time
 is not caught (as for the HTTP Request node). A record is not signed: a writer
 that can put two chosen files into the workspace's cache folder can forge one;
 the tool steps the survey found no longer can, and a code step runs code
-anyway. The generic family nodes are written
-by `scripts/generate_subcommand_nodes.py`; generating them again would drop
-their checks.
+anyway.
 
 ### Secrets in what a run shows and stores
 

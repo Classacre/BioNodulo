@@ -3,7 +3,9 @@
 One section per row of the survey (findings/node-code-routes.md, writers):
 
 - W9, W10, W11: output folders, files and prefixes the generic seqkit,
-  taxonkit, csvtk, unikmer and seqfu nodes take from an input.
+  taxonkit, csvtk, unikmer and seqfu nodes take from an input (also the
+  reports and images their help pages name, which the node generator
+  checks the same way).
 - W12, W13, W14, W16, W22: sample names, labels and folder names that become
   file names (artic_minion, cat_prepare, pbsv, melt, smoove, mlst, amplican,
   compleasm).
@@ -192,6 +194,10 @@ elif tool == "unikmer" and sub == "tsplit":
     touch(Path(value("--out-dir")) / f"{value('--out-prefix', 'tsplit')}-1.unik")
 elif tool == "unikmer" and sub in ("sort", "merge"):
     touch(Path(value("--tmp-dir", ".")) / "stdout.tmp" / "chunk_1.unik")
+elif tool in ("seqkit", "csvtk", "seqfu") and sub in ("bam", "watch", "rmdup", "derep"):
+    for flag in ("--count", "--img", "--image", "--json", "--dup-num-file", "--dup-seqs-file"):
+        if value(flag):
+            touch(value(flag))
 elif tool == "seqfu" and value("--stats-json"):
     touch(value("--stats-json"))
 elif tool == "seqfu" and value("--report"):
@@ -411,8 +417,18 @@ GENERIC_ROWS: dict[str, tuple[dict[str, Any], str, str, str]] = {
     "csvtk_split": ({"table": "table.tsv"}, "out_prefix", "--out-prefix", "name"),
     "seqkit_split": ({"sequence": "reads.fa"}, "out_prefix", "--out-prefix", "name"),
     "unikmer_tsplit": ({"input": "kmers.unik"}, "out_prefix", "--out-prefix", "name"),
+    "seqkit_bam": ({"sequence": "reads.bam"}, "count", "--count", "place"),
+    "seqkit_rmdup": ({"sequence": "reads.fa"}, "dup_seqs_file", "--dup-seqs-file", "place"),
+    "seqkit_watch": ({"sequence": "reads.fq"}, "img", "--img", "place"),
+    "csvtk_watch": ({"table": "table.tsv"}, "image", "--image", "place"),
+    "seqfu_derep": ({"input": "reads.fa"}, "json", "--json", "place"),
 }
-SEQKIT_SPLIT_PREFIXES = ["out_prefix", "by_id_prefix", "by_part_prefix", "by_region_prefix", "by_size_prefix"]
+# Nodes with more than one such input: every one of them follows the rule.
+GENERIC_NAMES = {
+    "seqkit_split": ["out_prefix", "by_id_prefix", "by_part_prefix", "by_region_prefix", "by_size_prefix"],
+    "seqkit_bam": ["count", "img"],
+    "seqkit_rmdup": ["dup_num_file", "dup_seqs_file"],
+}
 HOSTILE_PLACES = ["../escaped", "../../../escaped", "sub/../../escaped", "/ABSOLUTE/escaped", "C:/escaped", "."]
 HONEST_PLACES = ["renamed2", "results/out.txt", "./report.json"]
 HOSTILE_NAMES = ["../escaped", "sub/part", "/ABSOLUTE/escaped", ".hidden", "-option", "two words", "a;b"]
@@ -432,7 +448,7 @@ def _generic_cases(hostile: bool) -> list[tuple[str, str, str]]:
     for node_id, (_base, name, _flag, kind) in GENERIC_ROWS.items():
         values = (HOSTILE_PLACES if kind == "place" else HOSTILE_NAMES) if hostile else (
             HONEST_PLACES if kind == "place" else HONEST_NAMES)
-        names = SEQKIT_SPLIT_PREFIXES if node_id == "seqkit_split" else [name]
+        names = GENERIC_NAMES.get(node_id, [name])
         cases += [(node_id, input_name, value) for input_name in names for value in values]
     return cases
 
@@ -455,7 +471,9 @@ def test_a_generic_output_flag_outside_the_step_folder_is_refused(
     ("taxonkit_create_taxdump", "out_dir", "../../escaped"), ("seqkit_fish", "out_bam", "../escaped.bam"),
     ("seqfu_trim", "stats_json", "/ABSOLUTE/stats.json"), ("seqfu_cat", "report", "../../report.txt"),
     ("csvtk_split", "out_prefix", "../../../escaped"), ("seqkit_split", "by_part_prefix", "../../escaped"),
-    ("unikmer_tsplit", "out_prefix", "../../escaped"),
+    ("unikmer_tsplit", "out_prefix", "../../escaped"), ("seqkit_bam", "img", "/ABSOLUTE/escaped.pdf"),
+    ("seqkit_rmdup", "dup_num_file", "../escaped.txt"), ("seqkit_watch", "img", "../../escaped.png"),
+    ("csvtk_watch", "image", "/ABSOLUTE/escaped.png"), ("seqfu_derep", "json", "../escaped.json"),
 ])
 def test_a_generic_hostile_flag_writes_nothing_outside_the_step_folder(
     registry: NodeRegistry, place: Place, node_id: str, name: str, value: str,
@@ -478,7 +496,7 @@ def test_an_honest_generic_flag_runs_as_before_inside_the_step_folder(
     registry: NodeRegistry, place: Place, node_id: str, name: str, value: str,
 ) -> None:
     _base, _input, flag, kind = GENERIC_ROWS[node_id]
-    flag = "--" + name.replace("_", "-") if node_id == "seqkit_split" else flag
+    flag = "--" + name.replace("_", "-") if node_id in GENERIC_NAMES else flag
     node_class = _node(registry, node_id)
     inputs = _generic_inputs(place, node_id, name, value)
     if kind == "place" and "/" in value:
@@ -494,18 +512,24 @@ def test_an_honest_generic_flag_runs_as_before_inside_the_step_folder(
     assert place.outside_the_step() == before
 
 
-@pytest.mark.parametrize(("name", "value", "accepted"), [
-    ("r1_suffix", "_R1.fastq", True), ("r2_suffix", ".R2.fq.gz", True),
-    ("r1_suffix", "/../../x", False), ("r2_suffix", "_R2\\..\\x", False), ("r1_suffix", "_R1\n.fq", False),
+@pytest.mark.parametrize(("node_id", "name", "value", "accepted"), [
+    ("seqfu_trim", "r1_suffix", "_R1.fastq", True), ("seqfu_trim", "r2_suffix", ".R2.fq.gz", True),
+    ("seqfu_trim", "r1_suffix", "/../../x", False), ("seqfu_trim", "r2_suffix", "_R2\\..\\x", False),
+    ("seqfu_trim", "r1_suffix", "_R1\n.fq", False),
+    ("unikmer_grep", "out_suffix", ".unik", True), ("unikmer_grep", "out_suffix", "/../../x", False),
+    ("seqkit_split", "extension", ".gz", True), ("seqkit_split", "extension", ".fa.zst", True),
+    ("seqkit_split", "extension", "/../../x", False), ("seqkit_split", "extension", ".gz/../../x", False),
 ])
-def test_the_seqfu_trim_output_suffixes_carry_no_folder(
-    registry: NodeRegistry, place: Place, name: str, value: str, accepted: bool,
+def test_the_end_of_a_generic_output_file_name_carries_no_folder(
+    registry: NodeRegistry, place: Place, node_id: str, name: str, value: str, accepted: bool,
 ) -> None:
-    inputs = {"input": place.data_file("reads.fq"), name: value}
+    port = {"seqfu_trim": "input", "unikmer_grep": "input", "seqkit_split": "sequence"}[node_id]
+    inputs = {port: place.data_file("reads.fq"), "query": "ACGT", name: value}
 
-    validation = _node(registry, "seqfu_trim").VALIDATE_INPUTS(inputs)
+    validation = _node(registry, node_id).VALIDATE_INPUTS(inputs)
 
     assert (validation is True) is accepted
+    assert accepted or f"Input '{name}'" in str(validation)
 
 
 # --- W12, W13, W14, W16, W22: names and labels that become file names -------------------------------

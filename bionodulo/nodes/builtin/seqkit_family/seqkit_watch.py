@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import step_path_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -54,6 +56,22 @@ class SeqkitWatchNode(SeqkitBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # The help says seqkit writes a file or folder here: a name inside the step's
+        # own folder, never the folder itself.
+        for name in ('img',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = step_path_refusal(name, str(value))
+            if refusal is not None:
+                return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
