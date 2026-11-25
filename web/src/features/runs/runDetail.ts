@@ -227,6 +227,20 @@ export function runNodeStateLabel(t: TFunction, state: RunNodeState): string {
   return t(NODE_STATE_KEYS[state]);
 }
 
+const SKIP_KEYS: Record<NodeSkipReason, string> = {
+  'upstream-failed': 'runDetail.skip.upstreamFailed',
+  cancelled: 'runDetail.skip.cancelled',
+  interrupted: 'runDetail.skip.interrupted',
+  'inactive-branch': 'runDetail.skip.inactiveBranch',
+  muted: 'runDetail.skip.muted',
+  bypassed: 'runDetail.skip.bypassed',
+};
+
+/** Why a node was skipped, in words, wherever a run's nodes are listed. */
+export function runSkipReasonLabel(t: TFunction, reason: NodeSkipReason): string {
+  return t(SKIP_KEYS[reason]);
+}
+
 export interface RunDetailNode {
   nodeId: string;
   type?: string;

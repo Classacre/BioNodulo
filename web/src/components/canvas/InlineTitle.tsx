@@ -3,43 +3,63 @@
 // field with the whole title selected. Enter or leaving the field keeps the
 // new title, Escape keeps the old one, and an empty title brings back the
 // default one. Which title is being edited is one atom; each title reads only
-// whether it is the one, so starting an edit re-renders two titles at most.
+// whether it is the one, so starting an edit re-renders two titles at most. A
+// node's title is drawn on the canvas and in the inspector's header; each is
+// renamed where the rename was asked for.
 import '../../styles/ux/selection.css';
 import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
 
-const editingTitleAtom = atom<string | null>(null);
+/** Where a title is drawn. */
+export type TitleSurface = 'canvas' | 'inspector';
 
-/** Turn the title of node (or group frame) `nodeId` into a field. */
-export function startTitleEdit(nodeId: string): void {
-  getDefaultStore().set(editingTitleAtom, nodeId);
+interface TitleEdit {
+  nodeId: string;
+  where: TitleSurface;
 }
 
-const someTitleEditedAtom = selectAtom(editingTitleAtom, id => id !== null);
+const editingTitleAtom = atom<TitleEdit | null>(null);
 
-/** Whether a title on the canvas is being edited (the selection toolbar steps aside meanwhile). */
-export function useTitleEditing(): boolean {
-  return useAtomValue(someTitleEditedAtom);
+/** Turn the title of node (or group frame) `nodeId` into a field, on the canvas or in the inspector. */
+export function startTitleEdit(nodeId: string, where: TitleSurface = 'canvas'): void {
+  getDefaultStore().set(editingTitleAtom, { nodeId, where });
 }
 
-function stopTitleEdit(nodeId: string): void {
+/**
+ * Whether the canvas title of one of `nodeIds` is being edited: the
+ * selection toolbar over them steps aside meanwhile, as it would lie over
+ * the field.
+ */
+export function useTitleEditing(nodeIds: readonly string[]): boolean {
+  // The ids as one string: the canvas hands a fresh list on every render.
+  const key = nodeIds.join('\n');
+  return useAtomValue(useMemo(() => {
+    const ids = new Set(key.split('\n'));
+    return selectAtom(editingTitleAtom, edit => edit !== null && edit.where === 'canvas' && ids.has(edit.nodeId));
+  }, [key]));
+}
+
+function stopTitleEdit(nodeId: string, where: TitleSurface): void {
   const store = getDefaultStore();
-  if (store.get(editingTitleAtom) === nodeId) store.set(editingTitleAtom, null);
+  const edit = store.get(editingTitleAtom);
+  if (edit?.nodeId === nodeId && edit.where === where) store.set(editingTitleAtom, null);
 }
 
 interface InlineTitleProps {
   nodeId: string;
   title: string;
   className: string;
+  /** Where this title is drawn (the canvas when left out). */
+  where?: TitleSurface;
   /** The canvas tooltip describes this title (data-node-title), so it has no native one. */
   canvasTooltip?: boolean;
   /** The new title, trimmed; '' asks for the default title. Called only when it changed. */
   onCommit: (title: string) => void;
 }
 
-function TitleField({ nodeId, title, onCommit }: Omit<InlineTitleProps, 'className' | 'canvasTooltip'>) {
+function TitleField({ nodeId, title, where = 'canvas', onCommit }: Omit<InlineTitleProps, 'className' | 'canvasTooltip'>) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const settled = useRef(false);
@@ -51,7 +71,7 @@ function TitleField({ nodeId, title, onCommit }: Omit<InlineTitleProps, 'classNa
     settled.current = true;
     const value = inputRef.current?.value.trim() ?? latest.current.title;
     if (keep && value !== latest.current.title) latest.current.onCommit(value);
-    stopTitleEdit(nodeId);
+    stopTitleEdit(nodeId, where);
   };
 
   useLayoutEffect(() => {
@@ -69,9 +89,9 @@ function TitleField({ nodeId, title, onCommit }: Omit<InlineTitleProps, 'classNa
     alive.current = true;
     return () => {
       alive.current = false;
-      queueMicrotask(() => { if (!alive.current) stopTitleEdit(nodeId); });
+      queueMicrotask(() => { if (!alive.current) stopTitleEdit(nodeId, where); });
     };
-  }, [nodeId]);
+  }, [nodeId, where]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
@@ -98,9 +118,12 @@ function TitleField({ nodeId, title, onCommit }: Omit<InlineTitleProps, 'classNa
   );
 }
 
-export default function InlineTitle({ nodeId, title, className, canvasTooltip = false, onCommit }: InlineTitleProps) {
-  const editing = useAtomValue(useMemo(() => selectAtom(editingTitleAtom, id => id === nodeId), [nodeId]));
-  if (editing) return <TitleField nodeId={nodeId} title={title} onCommit={onCommit} />;
+export default function InlineTitle({ nodeId, title, className, where = 'canvas', canvasTooltip = false, onCommit }: InlineTitleProps) {
+  const editing = useAtomValue(useMemo(
+    () => selectAtom(editingTitleAtom, edit => edit?.nodeId === nodeId && edit.where === where),
+    [nodeId, where],
+  ));
+  if (editing) return <TitleField nodeId={nodeId} title={title} where={where} onCommit={onCommit} />;
   return (
     <span
       className={className}
@@ -109,7 +132,7 @@ export default function InlineTitle({ nodeId, title, className, canvasTooltip = 
       onDoubleClick={event => {
         // The title's own gesture: not the node's (entering a subgraph) nor the canvas's.
         event.stopPropagation();
-        startTitleEdit(nodeId);
+        startTitleEdit(nodeId, where);
       }}
     >
       {title}

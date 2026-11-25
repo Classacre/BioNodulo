@@ -108,6 +108,22 @@ export function canSubmitRun(ctx: CommandContext): boolean {
   return !ctx.submittingRun && !ctx.readOnlyViewer;
 }
 
+// Notes, frames and reroute dots are drawings: they do not run.
+const DRAWING_ONLY = new Set(['note', 'group', 'reroute']);
+
+/**
+ * `enabled` rule of the commands that run the open workflow as a whole: it
+ * has a step that runs (an empty canvas, or one of notes only, has nothing).
+ */
+export function hasSteps(ctx: CommandContext): boolean {
+  return (ctx.services.getActiveWorkflow().nodes ?? []).some(node => !DRAWING_ONLY.has(node.type));
+}
+
+/** `enabled` rule of the commands that act on the whole canvas: it has a node. */
+export function hasNodes(ctx: CommandContext): boolean {
+  return (ctx.services.getActiveWorkflow().nodes ?? []).length > 0;
+}
+
 let current: CommandContext | null = null;
 const listeners = new Set<() => void>();
 

@@ -8,8 +8,9 @@
 // commits and gives the keyboard back to the canvas (leaveFieldForNode), so
 // a key pressed next is a canvas shortcut, never a character in a field the
 // user did not choose; Escape puts back what the field held when it was
-// focused and leaves it. In the dialog, Escape in a field with an edit puts
-// the stored value back and leaves the dialog open. A field that leaves the
+// focused and leaves it. In the inspector, Enter commits and keeps the field,
+// and Escape in a field with an edit puts the stored value back and leaves
+// the panel open. A field that leaves the
 // page while it has the focus (its node collapsed or deleted by someone
 // else, its parameter linked) drops what was typed and not yet committed, as
 // Escape does: whatever holds the node by then may not be the node it was
@@ -60,7 +61,8 @@ export function leaveFieldForNode(field: HTMLElement): void {
 /**
  * Whether ParamControl lays the parameter's label out on a row of its own,
  * above a control as wide as the node (JSON, text of several lines, a file
- * path), rather than in the node's label column.
+ * path), rather than in the node's label column. ParamControl decides its
+ * layout with this, so the node body's label column and the control agree.
  */
 export function labelOnOwnRow(pKey: string, spec: InputSpec): boolean {
   if (spec.type === 'BOOLEAN' || (Array.isArray(spec.options) && spec.options.length > 0)) return false;
@@ -85,7 +87,7 @@ export interface ParamFieldOptions {
   external: unknown;
   /** The field is a number typed as text, so its local state is a string. */
   isNumberField: boolean;
-  /** The field is on the node body (not in the dialog or inspector). */
+  /** The field is on the node body (not in the inspector). */
   onNode: boolean;
   onCommit: (value: unknown) => void;
 }
@@ -98,7 +100,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
   // marked, as a number's reason shows only once the user has left the field.
   const [settled, setSettled] = useState(false);
   const edited = useRef(false);
-  // The number or JSON field, whose own validity the dialog checks before it closes.
+  // The number or JSON field, whose reason is cleared when its value changes from outside.
   const checkedField = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   // What the field held when it was focused, which Escape on the node puts back.
   const onFocusState = useRef<{ local: unknown; edited: boolean; error: FieldError | null } | null>(null);
@@ -112,7 +114,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
     checkedField.current?.setCustomValidity('');
     edited.current = false;
     // A field that has the focus while its value changes from outside (a
-    // collaborator, a commit that keeps the dialog's field focused) holds
+    // collaborator, a commit that keeps the inspector's field focused) holds
     // the new value from then on.
     if (onFocusState.current) onFocusState.current = { local: next, edited: false, error: null };
   }, [external, value, isNumberField]);
@@ -140,8 +142,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
       default: return t('canvas.field.invalidJson');
     }
   };
-  // The dialog keeps itself open while a field reports an error, so the
-  // field's own validity says so too.
+  // The field's own validity says what the message under it says.
   const showError = (target: HTMLInputElement | HTMLTextAreaElement, kind: FieldError | null) => {
     setError(kind);
     target.setCustomValidity(kind ? errorMessage(kind) : '');
@@ -163,7 +164,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
       return;
     }
     if (!edited.current) return;
-    // Claimed, so the dialog's Escape leaves it open (see state/dialogStack).
+    // Claimed, so the panel's Escape leaves it open.
     event.preventDefault();
     edited.current = false;
     setLocal(isNumberField ? numberText(external) : external);

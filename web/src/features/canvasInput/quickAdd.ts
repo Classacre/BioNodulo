@@ -62,13 +62,16 @@ const intersects = (a: ScreenRect, b: ScreenRect) => a.left < b.right && b.left 
  * leave `area`; where it fits neither below nor above, on the side with more
  * room and only as tall as that room. Then it is moved off any of `covers`
  * (the minimap, the canvas controls) the least distance that keeps it inside
- * `area`. Returns its top-left corner and its height.
+ * `area`; a cover it would meet only as it grows to `tallest` (its height
+ * with a full list) is stepped round sideways at once.
+ * Returns its top-left corner and its height.
  */
 export function quickAddPosition(
   anchor: { x: number; y: number },
   size: { width: number; height: number },
   area: ScreenRect,
   covers: readonly ScreenRect[] = [],
+  tallest = size.height,
 ): { x: number; y: number; height: number } {
   const below = area.bottom - MARGIN - (anchor.y + OFFSET);
   const above = anchor.y - OFFSET - (area.top + MARGIN);
@@ -87,13 +90,22 @@ export function quickAddPosition(
   if (x + size.width > area.right - MARGIN) x = anchor.x - OFFSET - size.width;
   x = Math.max(area.left + MARGIN, Math.min(area.right - MARGIN - size.width, x));
   y = Math.max(area.top + MARGIN, Math.min(area.bottom - MARGIN - height, y));
+  // A search above the pointer grows upwards, one below it downwards.
+  const up = y + height <= anchor.y;
   for (const cover of covers) {
     const box = { left: x, top: y, right: x + size.width, bottom: y + height };
-    if (!intersects(box, cover)) continue;
+    const covered = intersects(box, cover);
+    const grown = Math.max(height, Math.min(tallest, up ? y + height - (area.top + MARGIN) : area.bottom - MARGIN - y));
+    const reach = up
+      ? { left: x, top: y + height - grown, right: x + size.width, bottom: y + height }
+      : { left: x, top: y, right: x + size.width, bottom: y + grown };
+    if (!covered && !intersects(reach, cover)) continue;
+    // A cover it would meet only once its list grows is stepped round sideways
+    // now, so the search does not jump aside when its results arrive.
     const moves = [
-      { x, y: cover.top - MARGIN - height },
+      ...(covered ? [{ x, y: cover.top - MARGIN - height }] : []),
       { x: cover.left - MARGIN - size.width, y },
-      { x, y: cover.bottom + MARGIN },
+      ...(covered ? [{ x, y: cover.bottom + MARGIN }] : []),
       { x: cover.right + MARGIN, y },
     ].filter(move => move.x >= area.left + MARGIN - 0.5 && move.x + size.width <= area.right - MARGIN + 0.5
       && move.y >= area.top + MARGIN - 0.5 && move.y + height <= area.bottom - MARGIN + 0.5);

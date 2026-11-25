@@ -1,16 +1,21 @@
 // The one way a node is made from the catalogue, whatever asked for it: the
 // Nodes panel, the command palette, Quick Add, a drop on the canvas, a pasted
-// file. It lands at the point asked for (the centre of the visible canvas when
-// none is), moved aside to the nearest free spot so it never covers another
-// node, and it can ask to become the selected node once the canvas shows it.
+// file. It is as wide as its labels need to be read whole (within a limit;
+// the width is stored, so it stays as made until resized), lands at the point
+// asked for (the centre of the visible canvas when none is), moved aside to
+// the nearest free spot so it never covers another node, and it can ask to
+// become the selected node once the canvas shows it.
 import { useLayoutEffect, type Dispatch, type SetStateAction } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import type { Node as RFNode } from '@xyflow/react';
 import type { FlowPoint } from '../../components/canvas/canvasModel';
 import { settleFrames } from '../../components/canvas/model/groups';
+import { contentNodeWidth, nodeTextMeasure } from '../../components/canvas/portLabels';
+import { getSetting } from '../../settings/store';
 import { getCanvasPlacementReader, newNodePosition } from '../../state/canvasViewport';
 import type { NodeMetadata, Workflow, WorkflowEdge, WorkflowNode } from '../../types';
 import { defaultsFor } from '../../utils';
+import { NODE_WIDTH } from '../../utils/nodeLayout';
 import { findFreePosition, linkedInputs, newNodeSize } from './placement';
 
 export interface CreateNodeOptions {
@@ -47,6 +52,9 @@ export function createNodeFromMeta(meta: NodeMetadata, options: CreateNodeOption
     node_info: meta,
     ui: { title: options.title ?? meta.display_name },
   };
+  const density = getSetting('bionodulo.canvas.paramDensity') === 'all' ? 'all' : 'compact';
+  const width = contentNodeWidth(meta, node.params, nodeTextMeasure(), density);
+  if (width > NODE_WIDTH) node.ui = { ...node.ui, width };
   const size = newNodeSize(node, meta);
   let desired = options.position;
   if (!desired) {

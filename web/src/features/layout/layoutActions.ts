@@ -16,9 +16,12 @@ import {
 } from '../../state/layoutAtoms';
 import { getPanel, isDialogPanel, type PanelId } from '../panels/panelRegistry';
 import {
+  INSPECTOR_MAX_WIDTH,
+  INSPECTOR_MIN_WIDTH,
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   assistantKeptAtom,
+  inspectorWidthAtom,
   rightDockAtom,
   type DockSideName,
   type RightDock,
@@ -194,6 +197,16 @@ export function setPanelWidth(id: PanelId, width: number): void {
   const shown = store.get(shellLayoutAtom).panels.find(panel => panel.id === id && !panel.collapsed);
   const max = Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, shown?.max ?? PANEL_MAX_WIDTH));
   store.set(panelWidthsAtom, widths => ({ ...widths, [id]: Math.max(PANEL_MIN_WIDTH, Math.min(max, Math.round(width))) }));
+}
+
+/**
+ * Sets the width the inspector asks for, within its limits, and no wider
+ * than the layout can show it beside the canvas's minimum.
+ */
+export function setInspectorWidth(width: number): void {
+  const shown = store.get(shellLayoutAtom).inspector;
+  const max = Math.max(INSPECTOR_MIN_WIDTH, Math.min(INSPECTOR_MAX_WIDTH, shown?.max ?? INSPECTOR_MAX_WIDTH));
+  store.set(inspectorWidthAtom, Math.max(INSPECTOR_MIN_WIDTH, Math.min(max, Math.round(width))));
 }
 
 /** Moves a floating panel, kept inside the window; null docks it again. */

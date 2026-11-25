@@ -64,13 +64,16 @@ test('node info shows the citation of a builtin added from the canvas menu', asy
   await quickAdd.getByRole('combobox', { name: 'Search for a node to add' }).fill('diamond blastx');
   await quickAdd.getByRole('option').filter({ has: page.locator('.quick-add-option-title', { hasText: /^DIAMOND Align$/ }) }).click();
   await page.locator('.bio-node[data-node-id^="diamond_align_"]').click({ button: 'right' });
+  // Node info opens the inspector on its Info tab.
   await page.getByRole('menuitem', { name: 'Node info', exact: true }).click();
-  const info = page.locator('.bio-props-dialog');
+  const info = page.locator('aside.inspector');
   const meta = catalog.diamond_align;
   const doiUrl = (meta.citation_urls as string[])[0];
-  await expect(info.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(meta.display_name);
+  const doi = doiUrl.replace('https://doi.org/', '');
+  await expect(info.getByRole('tab', { name: 'Info' })).toHaveAttribute('aria-selected', 'true');
+  await expect(info.locator('.inspector-title')).toHaveText(meta.display_name);
   await expect(info.getByText('DOI').first()).toBeVisible();
-  await expect(info.getByText(doiUrl.replace('https://doi.org/', '')).first()).toBeVisible();
-  await expect(info.getByRole('link', { name: doiUrl })).toBeVisible();
+  await expect(info.getByText(doi).first()).toBeVisible();
+  await expect(info.getByRole('link', { name: `${doi} (opens in your browser)` })).toHaveAttribute('href', doiUrl);
   await expect(info.getByText(meta.citation_text as string)).toBeVisible();
 });

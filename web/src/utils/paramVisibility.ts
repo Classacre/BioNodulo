@@ -44,22 +44,28 @@ export function isParamChanged(params: Record<string, unknown>, key: string, spe
   return !unset(stored) && !sameValue(stored, spec.default);
 }
 
-/**
- * A parameter that appears because the user changed another one: it is
- * visible now and would not be with its controllers back at their defaults.
- * Choosing "bearer" as the auth mode brings up the token field, and it should
- * come up where the choice was made.
- */
-function switchedOn(
+function controllersSwitchingOn(
   key: string, spec: InputSpec, meta: NodeMetadata | null | undefined, specs: Record<string, InputSpec>, params: Record<string, unknown>,
-): boolean {
+): string[] {
   const show = spec.displayOptions?.show;
-  if (!show) return false;
+  if (!show) return [];
   const changed = Object.keys(show).filter(controller => specs[controller] && isParamChanged(params, controller, specs[controller]));
-  if (!changed.length) return false;
+  if (!changed.length) return [];
   const atDefaults = { ...params };
   for (const controller of changed) delete atDefaults[controller];
-  return !isNodeInputVisible(key, spec, meta, atDefaults);
+  return isNodeInputVisible(key, spec, meta, atDefaults) ? [] : changed;
+}
+
+/**
+ * The changed parameters that make parameter `key` appear: it is visible now
+ * and would not be with them back at their defaults. Choosing "bearer" as the
+ * auth mode brings up the token field, and it should come up where the
+ * choice was made. Empty for a parameter no change switched on.
+ */
+export function switchedOnBy(
+  key: string, spec: InputSpec, meta: NodeMetadata | null | undefined, params: Record<string, unknown>,
+): string[] {
+  return controllersSwitchingOn(key, spec, meta, { ...meta?.input_types?.required, ...meta?.input_types?.optional }, params);
 }
 
 /**
@@ -83,7 +89,7 @@ export function partitionParams(
   for (const entry of entries) {
     const { key, spec } = entry;
     if (Object.prototype.hasOwnProperty.call(required, key) || isParamChanged(params, key, spec)
-      || linked.includes(key) || kept.includes(key) || switchedOn(key, spec, meta, specs, params)) {
+      || linked.includes(key) || kept.includes(key) || controllersSwitchingOn(key, spec, meta, specs, params).length > 0) {
       layers.shown.push(entry);
     } else if (spec.advanced) {
       layers.advanced.push(entry);

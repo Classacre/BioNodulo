@@ -1,6 +1,7 @@
 import i18n from '../../i18n';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { toast } from '../../state/notifications';
+import { hasNodes } from '../context';
 import type { Command } from '../registry';
 
 export const EDIT_COMMANDS: Command[] = [
@@ -54,6 +55,7 @@ export const EDIT_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.edit.autoLayout',
     descriptionKey: 'commandPalette.commands.edit.autoLayoutDescription',
     group: COMMAND_GROUPS.Edit,
+    enabled: hasNodes,
     run: ctx => { ctx.canvas?.autoLayout(); },
   },
 ];

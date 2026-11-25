@@ -3,8 +3,8 @@
 // background. This file composes the hooks that connect it to the workflow
 // (hooks/: settings, the subgraph level on screen, the reconciled React Flow
 // graph, links, edits, camera, placement and Quick Add, context menus),
-// exposes the imperative handle and draws the canvas chrome, the one
-// selection toolbar among it.
+// exposes the imperative handle, hands the level on screen to the inspector
+// and draws the canvas chrome, the one selection toolbar among it.
 import { useCallback, useRef, useState, forwardRef, useImperativeHandle, lazy, Suspense } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, MiniMap, SelectionMode,
@@ -19,6 +19,7 @@ import { setSetting } from '../../settings/store';
 import { logError } from '../../state/logging';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { useNodeSelectionRequest } from '../../features/canvasInput/createNode';
+import { usePublishCanvasLevel } from '../../features/inspector/inspectorState';
 import { DEFAULT_VIEWPORT } from '../../utils/cameraPolicy';
 import { isIOPanelNodeId, viewPrefix } from '../../utils/subgraphView';
 import type { CanvasHistoryCallbacks, GraphNode, WorkflowCanvasRef } from './canvasModel';
@@ -33,7 +34,7 @@ import CollabCursors from './CollabCursors';
 import NodeComments from './NodeComments';
 import SelectionToolbar from './SelectionToolbar';
 import ContextMenu from '../ui/ContextMenu';
-import ErrorBoundary, { LazySurface } from '../layout/ErrorBoundary';
+import ErrorBoundary from '../layout/ErrorBoundary';
 import { AnchoredNodeLogsPopover } from './NodeLogsPopover';
 import HelperLines from './HelperLines';
 import QuickAdd from './QuickAdd';
@@ -55,8 +56,6 @@ import { useFieldFocusGuard } from './hooks/useFieldFocusGuard';
 
 export type { WorkflowCanvasRef };
 
-// Loaded when a node's properties are first opened.
-const NodePropertiesDialog = lazy(() => import('./NodePropertiesDialog'));
 // Loaded when the Debug overlay setting is first switched on.
 const Devtools = lazy(() => import('./Devtools'));
 
@@ -153,7 +152,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   });
 
   const { menu, onNodeContextMenu, onEdgeContextMenu, onPaneContextMenu, openFor, close: closeMenu } = useCanvasMenu(graph.setNodes, graph.setEdges);
-  const [propsNodeId, setPropsNodeId] = useState<string | null>(null);
+  usePublishCanvasLevel(view.nodes, view.edges);
   const [commentOpenNodeId, setCommentOpenNodeId] = useState<string | null>(null);
   // Per-node log viewer, opened from the node context menu or a node's "View
   // log". It sits beside the node and follows it.
@@ -164,7 +163,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   const edits = useCanvasActions({
     view, hostRef, setRfNodes: graph.setNodes, selectedIdsRef, onExecuteSelected, onPushHistory, onBeginHistory, onEndHistory,
     onNodesChange, onEdgesChange, fitView, revealBox: camera.revealBox, frameAspect: camera.frameAspect, pastePoint: placement.pastePoint, menuOpen: menu !== null,
-    openProperties: setPropsNodeId, openComments: setCommentOpenNodeId, objectInfo,
+    openComments: setCommentOpenNodeId, objectInfo,
   });
   const { actions, executeSelected, createGroupFromSelection, ungroupSelection, autoLayout, exitSubgraph } = edits;
   // Route React Flow's internal warnings/errors into the app log instead of the
@@ -193,7 +192,6 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
 
   const menuTarget = menu?.target;
   const menuNode = menuTarget && 'nodeId' in menuTarget ? refs.nodes.current.find(n => n.id === menuTarget.nodeId) : undefined;
-  const propsNode = propsNodeId ? refs.nodes.current.find(n => n.id === propsNodeId) ?? null : null;
 
   return (
     <BioNodeActionsContext.Provider value={actions}>
@@ -320,17 +318,6 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
           }
           onClose={closeLogs}
         />
-      )}
-      {propsNode && (
-        <LazySurface name={t('canvas.props.title')} onClose={() => setPropsNodeId(null)}>
-        <NodePropertiesDialog
-          node={propsNode}
-          objectInfo={objectInfo}
-          onRename={(id, title) => actions.setTitle(id, title)}
-          onParamChange={(id, key, value) => actions.setParam(id, key, value)}
-          onClose={() => setPropsNodeId(null)}
-        />
-        </LazySurface>
       )}
       </div>
     </BioNodeActionsContext.Provider>

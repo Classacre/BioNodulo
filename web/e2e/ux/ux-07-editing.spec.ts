@@ -347,7 +347,7 @@ test.describe('the selection toolbar', () => {
     await clickNode(page, ids.up);
     await expect(toolbar(page)).toHaveCount(1);
     const names = await toolbar(page).getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('aria-label')));
-    expect(names).toEqual(['Run node', 'Rename', 'Duplicate', 'Collapse', 'Bypass', 'Delete', 'More']);
+    expect(names).toEqual(['Run node', 'Rename', 'Duplicate', 'Collapse', 'Bypass', 'Delete', 'Inspector', 'More']);
     for (const button of await toolbar(page).getByRole('button').all()) {
       await expect(button.locator('svg')).toHaveCount(1);
       await expect(button).toHaveAttribute('title', /.+/);
@@ -649,7 +649,7 @@ test.describe('arrange, palette and snippets', () => {
     await page.keyboard.press('Control+K');
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     await palette.getByRole('textbox', { name: 'Search commands' }).fill('viewport lock');
-    await palette.getByRole('option', { name: /^Toggle viewport lock/ }).first().click();
+    await palette.getByRole('option', { name: /^Viewport lock/ }).first().click();
     const before = await camera();
 
     const at = await spot(page, 0.5, 0.85);

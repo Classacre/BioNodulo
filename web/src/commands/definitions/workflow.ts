@@ -40,6 +40,8 @@ export const WORKFLOW_COMMANDS: Command[] = [
     titleKey: 'snippets.savePromptTitle',
     descriptionKey: 'snippets.saveCommandDescription',
     group: COMMAND_GROUPS.Workflow,
+    // A snippet is made of the selection, as Run selected runs it.
+    enabled: ctx => ctx.hasSelection,
     run: ctx => ctx.services.saveSnippet(),
   },
   {

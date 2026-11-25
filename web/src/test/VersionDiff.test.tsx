@@ -50,18 +50,18 @@ describe('VersionDiff i18n', () => {
     expect(screen.getByText('Diferencias de versiones')).toBeInTheDocument();
     expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
     expect(screen.getAllByText('(7 cambiados)')).toHaveLength(2);
-    expect(screen.getByText('+ Nodo agregado')).toBeInTheDocument();
+    expect(screen.getByText('+ Nodo añadido')).toBeInTheDocument();
     expect(screen.getByText('- Nodo eliminado')).toBeInTheDocument();
     expect(screen.getAllByText('~ Nodo modificado')).toHaveLength(2);
-    expect(screen.getByText('+ Enlace agregado')).toBeInTheDocument();
+    expect(screen.getByText('+ Enlace añadido')).toBeInTheDocument();
     expect(screen.getByText('- Enlace eliminado')).toBeInTheDocument();
     expect(screen.getAllByText('~ Enlace modificado')).toHaveLength(2);
-    expect(screen.getByText('+ Grupo agregado')).toBeInTheDocument();
+    expect(screen.getByText('+ Grupo añadido')).toBeInTheDocument();
     expect(screen.getByText('- Grupo eliminado')).toBeInTheDocument();
     expect(screen.getAllByText('~ Grupo modificado')).toHaveLength(2);
     expect(screen.getByText('~ Metadatos: name (antes)')).toBeInTheDocument();
     expect(screen.getByText('~ Metadatos: name (después)')).toBeInTheDocument();
-    expect(screen.getByText('3 agregados')).toBeInTheDocument();
+    expect(screen.getByText('3 añadidos')).toBeInTheDocument();
     expect(screen.getByText('3 eliminados')).toBeInTheDocument();
     expect(screen.getByText('4 modificados')).toBeInTheDocument();
 

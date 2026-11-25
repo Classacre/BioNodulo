@@ -6,6 +6,7 @@ import { registerAppearanceCommands } from './appearance';
 import { CANVAS_COMMANDS } from './canvas';
 import { EDIT_COMMANDS } from './edit';
 import { HELP_COMMANDS } from './help';
+import { INSPECTOR_COMMANDS } from './inspector';
 import { ISSUE_COMMANDS } from './issues';
 import { PANEL_COMMANDS } from './panels';
 import { ADD_NODE_PROVIDER, RECENT_WORKFLOWS_PROVIDER } from './providers';
@@ -32,6 +33,7 @@ export const APP_COMMANDS: readonly Command[] = [
   ...SELECTION_COMMANDS,
   ...QUICK_ADD_COMMANDS,
   ...VIEW_COMMANDS,
+  ...INSPECTOR_COMMANDS,
   ...PANEL_COMMANDS,
   ...ISSUE_COMMANDS,
   ...TOOL_COMMANDS,

@@ -2,14 +2,16 @@
 // several nodes or a group frame. Every button is a command, so its title,
 // shortcut, state and action are the ones the context menu and the palette
 // show; More opens the context menu itself. It steps aside while nodes are
-// dragged, a selection box is drawn or a title is being renamed in place
-// (it would lie over the title's field).
+// dragged, a selection box is drawn or the title of a selected node is being
+// renamed in place (it would lie over the title's field).
 import '../../styles/ux/selection.css';
 import { memo, useCallback, useRef, useState, type ReactNode } from 'react';
 import { NodeToolbar, Position, useStore, type ReactFlowState } from '@xyflow/react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { CommandButton } from '../../commands/CommandButton';
 import { useCommand } from '../../commands/useCommand';
+import { inspectorShownAtom } from '../../features/inspector/inspectorState';
 import { toHexColor } from '../../utils/nodeLayout';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import Icon from '../ui/Icon';
@@ -94,7 +96,8 @@ const selectionBoxDrawn = (state: ReactFlowState) => state.userSelectionActive;
 function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionToolbarProps) {
   const { t } = useTranslation();
   const boxDrawn = useStore(selectionBoxDrawn);
-  const renaming = useTitleEditing();
+  const renaming = useTitleEditing(selectedIds);
+  const inspectorShown = useAtomValue(inspectorShownAtom);
   // What the first selected node draws (its data keeps its identity while it
   // only moves), so the buttons follow its state.
   const firstId = selectedIds[0];
@@ -155,6 +158,7 @@ function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionT
       <ToolButton commandId="canvas.bypass" icon="bypass" pressed={g.bypassed} />
       {colourButton}
       <ToolButton commandId="canvas.delete" args={deleteArgs} icon="trash" danger disabled={g.pinned} />
+      <ToolButton commandId="inspector.toggle" icon="info" pressed={inspectorShown} />
       {more}
     </>;
   } else {

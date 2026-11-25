@@ -34,8 +34,7 @@
 .bio-widget-linked .bio-linked-pill { justify-self: start; }
 
 /* A field that does not parse keeps its text, with a red edge and the reason under it. */
-.bio-widget :is(input, textarea)[aria-invalid="true"],
-.bio-props-field :is(input, textarea)[aria-invalid="true"] {
+.bio-widget :is(input, textarea)[aria-invalid="true"] {
   border-color: var(--danger);
   box-shadow: 0 0 0 1px var(--danger);
 }
@@ -49,7 +48,6 @@
 /* On the node it is under the control, in the field column. */
 .bio-widget-wrap > .bio-field-error { grid-column: 2; margin: 0 0 3px; }
 .bio-widget-wrap > .bio-widget-block + .bio-field-error { grid-column: 1 / -1; }
-.bio-props-field + .bio-field-error { margin-top: -2px; font-size: 12px; }
 
 /* "N more" and "Advanced": a quiet row that opens the hidden parameters in
    place, after the gutter of the parameter rows. */

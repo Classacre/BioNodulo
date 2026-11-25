@@ -8,6 +8,7 @@
 // occupant replaced is kept the same way (assistantKeptAtom).
 
 import { atom } from 'jotai';
+import { atomWithStorage } from 'jotai/utils';
 
 /** What the right side holds besides a rail panel docked there. */
 export type RightDock = 'runs' | 'ai' | 'comments' | 'inspector';
@@ -58,6 +59,44 @@ export const PANEL_MAX_WIDTH = 620;
 /** The width of the Runs panel and of the comments. */
 export const RUNS_DOCK_WIDTH = 380;
 export const COMMENTS_DOCK_WIDTH = 320;
+/** The inspector's width until it is resized, and how far it can be resized. */
+export const INSPECTOR_WIDTH = 360;
+export const INSPECTOR_MIN_WIDTH = 300;
+export const INSPECTOR_MAX_WIDTH = 560;
+
+function storedInspectorWidth() {
+  return {
+    getItem(key: string, initialValue: number): number {
+      try {
+        const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+        return typeof value === 'number' && Number.isFinite(value)
+          ? Math.max(INSPECTOR_MIN_WIDTH, Math.min(INSPECTOR_MAX_WIDTH, value))
+          : initialValue;
+      } catch {
+        return initialValue;
+      }
+    },
+    setItem(key: string, value: number): void {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        /* storage unavailable: the width lasts for this session */
+      }
+    },
+    removeItem(key: string): void {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        /* storage unavailable */
+      }
+    },
+  };
+}
+
+/** The width the inspector was last given. Written only through features/layout/layoutActions. */
+export const inspectorWidthAtom = atomWithStorage<number>(
+  'bionodulo.inspector.width', INSPECTOR_WIDTH, storedInspectorWidth(), { getOnInit: true },
+);
 
 export type DockSideName = 'left' | 'right';
 
@@ -66,8 +105,9 @@ export interface DockRequest {
   width: number;
   /**
    * How narrow and how wide the layout may make it: a rail panel from
-   * PANEL_MIN_WIDTH to PANEL_MAX_WIDTH, the assistant from its least width
-   * on; Runs and the comments have one width (both are that width).
+   * PANEL_MIN_WIDTH to PANEL_MAX_WIDTH, the inspector from
+   * INSPECTOR_MIN_WIDTH to INSPECTOR_MAX_WIDTH, the assistant from its least
+   * width on; Runs and the comments have one width (both are that width).
    */
   min: number;
   max: number;

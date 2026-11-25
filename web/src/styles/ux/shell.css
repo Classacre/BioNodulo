@@ -30,21 +30,28 @@
 .app-menu .bio-context-menu { min-width: 250px; }
 .app-menu .bio-context-item-hint { margin-left: 16px; }
 
-/* Rail: the three panels a workflow is built with carry their name. */
+/* Rail: the panels at the top carry their name under the icon, as wide as
+   the rail; a longer name (Runtime artifacts, Cloud compute) takes a second
+   line, broken between words only ("Environment" is the longest word, 62 px
+   at this size). */
 .left-rail .rail-btn { flex: 0 0 auto; }
 .left-rail .rail-btn.has-label {
-  width: 58px;
-  height: 48px;
+  width: 64px;
+  height: auto;
+  min-height: 48px;
+  padding: 5px 0;
   flex-direction: column;
   gap: 3px;
 }
 .rail-btn-label {
+  display: -webkit-box;
   max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 10.5px;
   line-height: 13px;
+  text-align: center;
 }
 .rail-spacer { flex: 1 1 auto; min-height: 8px; }
 /* A panel that is open but waiting out of sight: not lit, and marked so it

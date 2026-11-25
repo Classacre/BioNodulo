@@ -92,7 +92,7 @@ describe('KeyboardShortcutsModal', () => {
     render(<KeyboardShortcutsModal onClose={() => undefined} />);
 
     // A command that ships without a binding can be given one here.
-    expect(within(shortcutRow('Toggle minimap')).getByText('No shortcut assigned')).toBeInTheDocument();
+    expect(within(shortcutRow('Minimap')).getByText('No shortcut assigned')).toBeInTheDocument();
     expect(shortcutRow('Fit view')).toHaveTextContent('Shift1');
     expect(shortcutRow('Group selection')).toHaveTextContent('CtrlG');
     expect(shortcutRow('Exit subgraph')).toHaveTextContent('Escape');

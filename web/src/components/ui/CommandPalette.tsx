@@ -150,7 +150,7 @@ function buildGroups(
   // the order the providers registered (the sort is stable). The node groups
   // come first only when the query is a node's name ("string"), or when it
   // names no command by its title or keywords: a command title with a word
-  // the query starts ("minimap" in Toggle minimap) keeps its command first, so
+  // the query starts ("minimap" in Minimap) keeps its command first, so
   // Enter runs it, even when a node's name starts with the query (Minimap2
   // Align).
   const stagedFirst = bestProvided < bestCommand
@@ -158,6 +158,19 @@ function buildGroups(
   return Array.from(groups.values()).sort((a, b) => (
     (stagedFirst ? Number(b.staged) - Number(a.staged) : 0) || groupRank(a.key) - groupRank(b.key)
   ));
+}
+
+/**
+ * The row Enter acts on: `index` when it can act, else the nearest row below
+ * it that can, else the nearest above; -1 when no row can. A greyed-out row
+ * is never the highlighted choice.
+ */
+function actionableIndex(items: readonly { disabled: boolean }[], index: number): number {
+  if (items.length === 0) return -1;
+  const start = Math.min(Math.max(index, 0), items.length - 1);
+  for (let at = start; at < items.length; at += 1) if (!items[at].disabled) return at;
+  for (let at = start - 1; at >= 0; at -= 1) if (!items[at].disabled) return at;
+  return -1;
 }
 
 function Shortcut({ binding }: { binding: string }) {
@@ -196,19 +209,20 @@ function CommandPaletteBody() {
     [commandRows, providers, deferredQuery, ctx, t],
   );
   const visibleItems = useMemo(() => groups.flatMap(group => group.items), [groups]);
+  const active = actionableIndex(visibleItems, activeIndex);
 
   useEffect(() => {
     setActiveIndex(index => Math.min(index, Math.max(0, visibleItems.length - 1)));
   }, [visibleItems.length]);
 
   useEffect(() => {
-    const active = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
-    active?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex]);
+    const row = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
+    row?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
 
   const moveActive = (direction: 1 | -1) => {
     if (!visibleItems.length) return;
-    let next = activeIndex;
+    let next = active < 0 ? activeIndex : active;
     for (let step = 0; step < visibleItems.length; step += 1) {
       next = (next + direction + visibleItems.length) % visibleItems.length;
       if (!visibleItems[next]?.disabled) break;
@@ -232,7 +246,7 @@ function CommandPaletteBody() {
       moveActive(-1);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      selectItem(visibleItems[activeIndex]);
+      selectItem(active < 0 ? undefined : visibleItems[active]);
     }
   };
 
@@ -269,13 +283,13 @@ function CommandPaletteBody() {
                 itemIndex += 1;
                 return (
                   <button
-                    aria-selected={activeIndex === currentIndex}
+                    aria-selected={active === currentIndex}
                     className="bn-ui-command-item"
-                    data-active={activeIndex === currentIndex}
+                    data-active={active === currentIndex}
                     disabled={item.disabled}
                     key={item.key}
                     onClick={() => selectItem(item)}
-                    onMouseEnter={() => setActiveIndex(currentIndex)}
+                    onMouseEnter={() => { if (!item.disabled) setActiveIndex(currentIndex); }}
                     role="option"
                     type="button"
                   >

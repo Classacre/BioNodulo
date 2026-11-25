@@ -203,6 +203,18 @@ describe('where Quick Add opens', () => {
     expect(box.top).toBeGreaterThanOrEqual(area.top);
   });
 
+  // At 1024 x 700 the empty search opened beside the zoom buttons and moved
+  // 16 px aside once its results made it reach down to them.
+  it('keeps one place while its list grows: it is kept off a cover for the height it can grow to', () => {
+    const canvas = { left: 64, top: 76, right: 1024, bottom: 700 };
+    const controls = { left: 78, top: 555, right: 106, bottom: 686 };
+    const empty = quickAddPosition({ x: 94, y: 264 }, { width: 358, height: 118 }, canvas, [controls], 420);
+    const full = quickAddPosition({ x: 94, y: 264 }, { width: 358, height: 420 }, canvas, [controls], 420);
+    expect(empty.x).toBe(full.x);
+    expect(empty.y).toBe(full.y);
+    expect(full.x).toBeGreaterThanOrEqual(controls.right);
+  });
+
   it('takes a double-click on the pane or inside a group frame, not on a node or a frame\'s title', () => {
     const pane = document.createElement('div');
     pane.className = 'react-flow__pane';
