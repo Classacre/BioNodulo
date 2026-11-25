@@ -972,64 +972,84 @@ def test_anndata_manipulate_exposes_galaxy_metadata_inputs_outputs_and_doi() -> 
 
 
 def test_anndata_manipulate_renders_concatenate_and_annotation_commands_outputs_and_validation(tmp_path: Path) -> None:
-    node_class = _node_class("anndata_manipulate")
+    import json
 
-    assert node_class.render_command(
-        {
-            "input": "base cells.h5ad",
-            "function": "concatenate",
-            "other_adatas": ["batch 2.h5ad", "batch3.h5ad"],
-            "join": "outer",
-            "index_unique": "",
-            "uns_merge": "same",
-            "batch_key": "sample_batch",
-            "output": "/work/anndata_manipulate",
-        }
-    ) == (
-        "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && cat > anndata_manipulate.py <<'PY'\n"
+    node_class = _node_class("anndata_manipulate")
+    command = (
+        "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && "
+        "python anndata_manipulate.py anndata_manipulate.json"
+    )
+    header = (
+        "import json\n"
+        "import sys\n"
+        "\n"
         "import anndata as ad\n"
-        "adata = ad.read_h5ad('base cells.h5ad', backed='r')\n"
+        "\n"
+        "with open(sys.argv[1], encoding='utf-8') as handle:\n"
+        "    params = json.load(handle)\n"
+        "adata = ad.read_h5ad(params['input'], backed='r')\n"
+    )
+
+    concatenate = {
+        "input": "base cells.h5ad",
+        "function": "concatenate",
+        "other_adatas": ["batch 2.h5ad", "batch3.h5ad"],
+        "join": "outer",
+        "index_unique": "",
+        "uns_merge": "same",
+        "batch_key": "sample_batch",
+        "output": "/work/anndata_manipulate",
+    }
+    assert node_class.render_command(concatenate) == command
+    assert node_class.build_script(concatenate) == header + (
         "adata = adata.to_memory()\n"
-        "adata_0 = ad.read_h5ad('batch 2.h5ad', backed='r').to_memory()\n"
-        "adata_1 = ad.read_h5ad('batch3.h5ad', backed='r').to_memory()\n"
+        "others = [ad.read_h5ad(path, backed='r').to_memory() for path in params['other_adatas']]\n"
         "adata = adata.concatenate(\n"
-        "    adata_0,\n"
-        "    adata_1,\n"
-        "    join='outer',\n"
-        "    index_unique=None,\n"
-        "    uns_merge='same',\n"
-        "    batch_key='sample_batch')\n"
+        "    *others,\n"
+        "    join=params['join'],\n"
+        "    index_unique=params['index_unique'],\n"
+        "    uns_merge=params['uns_merge'],\n"
+        "    batch_key=params['batch_key'])\n"
         "adata.write('anndata.h5ad', compression='gzip')\n"
         "print(adata)\n"
-        "PY\n"
-        "python anndata_manipulate.py"
     )
+    assert node_class.build_params(concatenate) == {
+        "input": "base cells.h5ad",
+        "other_adatas": ["batch 2.h5ad", "batch3.h5ad"],
+        "join": "outer",
+        "index_unique": None,
+        "uns_merge": "same",
+        "batch_key": "sample_batch",
+    }
     assert node_class.PLAN_OUTPUTS({"function": "concatenate"}, tmp_path) == [
         tmp_path / "anndata_manipulate" / "anndata.h5ad",
     ]
 
-    assert node_class.render_command(
-        {
-            "input": "cells.h5ad",
-            "function": "add_annotation",
-            "var_obs": "obs",
-            "new_annot": "obs_add_annotation.tabular",
-            "output": "/work/anndata_manipulate",
-        }
-    ) == (
-        "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && cat > anndata_manipulate.py <<'PY'\n"
-        "import anndata as ad\n"
-        "adata = ad.read_h5ad('cells.h5ad', backed='r')\n"
+    annotation = {
+        "input": "cells.h5ad",
+        "function": "add_annotation",
+        "var_obs": "obs",
+        "new_annot": "obs_add_annotation.tabular",
+        "output": "/work/anndata_manipulate",
+    }
+    assert node_class.render_command(annotation) == command
+    assert node_class.build_script(annotation) == header + (
         "import pandas as pd\n"
-        "extra_annot_t = pd.read_csv('obs_add_annotation.tabular', sep='\\t').reset_index(drop=True)\n"
+        "extra_annot_t = pd.read_csv(params['new_annot'], sep='\\t').reset_index(drop=True)\n"
         "obs_index = adata.obs.index\n"
         "obs = pd.concat([adata.obs.reset_index(drop=True), extra_annot_t], axis=1)\n"
         "obs.index = obs_index\n"
         "adata.obs = obs\n"
         "adata.write('anndata.h5ad', compression='gzip')\n"
         "print(adata)\n"
-        "PY\n"
-        "python anndata_manipulate.py"
+    )
+    assert node_class.build_params(annotation) == {"input": "cells.h5ad", "new_annot": "obs_add_annotation.tabular"}
+
+    # PREPARE_EXECUTION writes both files into the step folder; the run starts the script with the values file.
+    node_class.PREPARE_EXECUTION({**annotation, "output": str(tmp_path)}, [])
+    assert (tmp_path / "anndata_manipulate.py").read_text(encoding="utf-8") == node_class.build_script(annotation)
+    assert json.loads((tmp_path / "anndata_manipulate.json").read_text(encoding="utf-8")) == node_class.build_params(
+        annotation
     )
 
     assert node_class.VALIDATE_INPUTS({}) == "input is required"
@@ -1045,121 +1065,119 @@ def test_anndata_manipulate_renders_concatenate_and_annotation_commands_outputs_
 
 def test_anndata_manipulate_renders_rename_flag_copy_and_split_commands(tmp_path: Path) -> None:
     node_class = _node_class("anndata_manipulate")
-
-    assert node_class.render_command(
-        {
-            "input": "cells.h5ad",
-            "function": "rename_categories",
-            "key": "cell_type",
-            "categories": "ery, mk, mo, progenitor",
-            "new_key": "yes",
-            "key_name": "new_cell_type",
-            "output": "/work/anndata_manipulate",
-        }
-    ) == (
-        "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && cat > anndata_manipulate.py <<'PY'\n"
+    header = (
+        "import json\n"
+        "import sys\n"
+        "\n"
         "import anndata as ad\n"
-        "adata = ad.read_h5ad('cells.h5ad', backed='r')\n"
-        "categories = ['ery', 'mk', 'mo', 'progenitor']\n"
-        "if 'cell_type' in adata.obs:\n"
+        "\n"
+        "with open(sys.argv[1], encoding='utf-8') as handle:\n"
+        "    params = json.load(handle)\n"
+        "adata = ad.read_h5ad(params['input'], backed='r')\n"
+    )
+    footer = "adata.write('anndata.h5ad', compression='gzip')\nprint(adata)\n"
+
+    rename = {
+        "input": "cells.h5ad",
+        "function": "rename_categories",
+        "key": "cell_type",
+        "categories": "ery, mk, mo, progenitor",
+        "new_key": "yes",
+        "key_name": "new_cell_type",
+        "output": "/work/anndata_manipulate",
+    }
+    assert node_class.build_script(rename) == header + (
+        "categories = params['categories']\n"
+        "key = params['key']\n"
+        "key_name = params['key_name']\n"
+        "if key in adata.obs:\n"
         "    print('changing key in obs')\n"
-        "    adata.obs['new_cell_type'] = adata.obs['cell_type']\n"
-        "    adata.rename_categories(key='new_cell_type', categories=categories)\n"
-        "elif 'cell_type' in adata.var:\n"
+        "    adata.obs[key_name] = adata.obs[key]\n"
+        "    adata.rename_categories(key=key_name, categories=categories)\n"
+        "elif key in adata.var:\n"
         "    print('changing key in var')\n"
-        "    adata.var['new_cell_type'] = adata.var['cell_type']\n"
-        "    adata.rename_categories(key='new_cell_type', categories=categories)\n"
+        "    adata.var[key_name] = adata.var[key]\n"
+        "    adata.rename_categories(key=key_name, categories=categories)\n"
         "else:\n"
         "    print('changing key in uns')\n"
-        "    adata.uns['new_cell_type'] = adata.uns['cell_type']\n"
-        "    adata.rename_categories(key='new_cell_type', categories=categories)\n"
-        "adata.write('anndata.h5ad', compression='gzip')\n"
-        "print(adata)\n"
-        "PY\n"
-        "python anndata_manipulate.py"
-    )
+        "    adata.uns[key_name] = adata.uns[key]\n"
+        "    adata.rename_categories(key=key_name, categories=categories)\n"
+    ) + footer
+    assert node_class.build_params(rename) == {
+        "input": "cells.h5ad",
+        "key": "cell_type",
+        "key_name": "new_cell_type",
+        "categories": ["ery", "mk", "mo", "progenitor"],
+    }
 
-    assert node_class.render_command(
-        {
-            "input": "genes.h5ad",
-            "function": "flag_genes",
-            "gene_flags": [
-                {"startswith": "MT-", "col_out": "mito"},
-                {"startswith": "ENSG", "col_in": "gene_ids", "col_out": "ensembl"},
-            ],
-            "output": "/work/anndata_manipulate",
-        }
-    ) == (
-        "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && cat > anndata_manipulate.py <<'PY'\n"
-        "import anndata as ad\n"
-        "adata = ad.read_h5ad('genes.h5ad', backed='r')\n"
-        "k_cat = adata.var_names.str.startswith('MT-')\n"
-        "if k_cat.sum() > 0:\n"
-        "    adata.var['mito'] = k_cat\n"
-        "else:\n"
-        "    print(\"No genes starting with MT- found.\")\n"
-        "k_cat = adata.var['gene_ids'].str.startswith('ENSG')\n"
-        "if k_cat.sum() > 0:\n"
-        "    adata.var['ensembl'] = k_cat\n"
-        "else:\n"
-        "    print(\"No genes starting with ENSG found.\")\n"
-        "adata.write('anndata.h5ad', compression='gzip')\n"
-        "print(adata)\n"
-        "PY\n"
-        "python anndata_manipulate.py"
-    )
+    flags = {
+        "input": "genes.h5ad",
+        "function": "flag_genes",
+        "gene_flags": [
+            {"startswith": "MT-", "col_out": "mito"},
+            {"startswith": "ENSG", "col_in": "gene_ids", "col_out": "ensembl"},
+        ],
+        "output": "/work/anndata_manipulate",
+    }
+    assert node_class.build_script(flags) == header + (
+        "for flag in params['gene_flags']:\n"
+        "    if flag['col_in']:\n"
+        "        k_cat = adata.var[flag['col_in']].str.startswith(flag['startswith'])\n"
+        "    else:\n"
+        "        k_cat = adata.var_names.str.startswith(flag['startswith'])\n"
+        "    if k_cat.sum() > 0:\n"
+        "        adata.var[flag['col_out']] = k_cat\n"
+        "    else:\n"
+        "        print('No genes starting with', flag['startswith'], 'found.')\n"
+    ) + footer
+    assert node_class.build_params(flags)["gene_flags"] == [
+        {"startswith": "MT-", "col_in": "", "col_out": "mito"},
+        {"startswith": "ENSG", "col_in": "gene_ids", "col_out": "ensembl"},
+    ]
 
-    assert node_class.render_command(
-        {
-            "input": "target.h5ad",
-            "function": "copy_layers",
-            "source_adata": "source.h5ad",
-            "keys": [
-                {"source_key": "count", "target_key": "new_count"},
-                {"source_key": "lognorm", "target_key": ""},
-            ],
-            "output": "/work/anndata_manipulate",
-        }
-    ) == (
-        "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && cat > anndata_manipulate.py <<'PY'\n"
-        "import anndata as ad\n"
-        "adata = ad.read_h5ad('target.h5ad', backed='r')\n"
-        "source_adata = ad.read_h5ad('source.h5ad', backed='r')\n"
-        "if 'count' in source_adata.layers:\n"
-        "    adata.layers['new_count'] = source_adata.layers['count']\n"
-        "else:\n"
-        "    print(\"Layer count not found in source AnnData.\")\n"
-        "if 'lognorm' in source_adata.layers:\n"
-        "    adata.layers['lognorm'] = source_adata.layers['lognorm']\n"
-        "else:\n"
-        "    print(\"Layer lognorm not found in source AnnData.\")\n"
-        "adata.write('anndata.h5ad', compression='gzip')\n"
-        "print(adata)\n"
-        "PY\n"
-        "python anndata_manipulate.py"
-    )
+    layers = {
+        "input": "target.h5ad",
+        "function": "copy_layers",
+        "source_adata": "source.h5ad",
+        "keys": [
+            {"source_key": "count", "target_key": "new_count"},
+            {"source_key": "lognorm", "target_key": ""},
+        ],
+        "output": "/work/anndata_manipulate",
+    }
+    assert node_class.build_script(layers) == header + (
+        "source_adata = ad.read_h5ad(params['source_adata'], backed='r')\n"
+        "for row in params['keys']:\n"
+        "    if row['source_key'] in source_adata.layers:\n"
+        "        adata.layers[row['target_key']] = source_adata.layers[row['source_key']]\n"
+        "    else:\n"
+        "        print('Layer', row['source_key'], 'not found in source AnnData.')\n"
+    ) + footer
+    assert node_class.build_params(layers) == {
+        "input": "target.h5ad",
+        "source_adata": "source.h5ad",
+        "keys": [
+            {"source_key": "count", "target_key": "new_count"},
+            {"source_key": "lognorm", "target_key": "lognorm"},
+        ],
+    }
 
-    assert node_class.render_command(
-        {
-            "input": "cells.h5ad",
-            "function": "split_on_obs",
-            "key": "cell_type",
-            "output": "/work/anndata_manipulate",
-        }
-    ) == (
-        "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && cat > anndata_manipulate.py <<'PY'\n"
-        "import anndata as ad\n"
-        "adata = ad.read_h5ad('cells.h5ad', backed='r')\n"
+    split = {
+        "input": "cells.h5ad",
+        "function": "split_on_obs",
+        "key": "cell_type",
+        "output": "/work/anndata_manipulate",
+    }
+    assert node_class.build_script(split) == header + (
         "import os\n"
         "adata = adata.to_memory()\n"
         "res_dir = 'output_split'\n"
         "os.makedirs(res_dir, exist_ok=True)\n"
-        "for s, field_value in enumerate(adata.obs['cell_type'].unique()):\n"
-        "    ad_s = adata[adata.obs['cell_type'] == field_value].copy()\n"
-        "    ad_s.write(f\"{res_dir}/cell_type_{s}.h5ad\", compression='gzip')\n"
-        "PY\n"
-        "python anndata_manipulate.py"
+        "for s, field_value in enumerate(adata.obs[params['key']].unique()):\n"
+        "    ad_s = adata[adata.obs[params['key']] == field_value].copy()\n"
+        "    ad_s.write(os.path.join(res_dir, f\"{params['file_stem']}_{s}.h5ad\"), compression='gzip')\n"
     )
+    assert node_class.build_params(split) == {"input": "cells.h5ad", "key": "cell_type", "file_stem": "cell_type"}
     assert node_class.PLAN_OUTPUTS({"function": "split_on_obs"}, tmp_path) == [
         tmp_path / "anndata_manipulate" / "output_split",
     ]
@@ -10197,11 +10215,12 @@ def test_amrfinderplus_renders_combined_mode_with_mutation_and_version_columns(t
         "python",
         "-c",
         (
+            "import sys\n"
             "from pathlib import Path\n"
-            "tool_version = '4.2.7'\n"
-            "database = Path('/db/amrfinderplus/V4.2-2026-05-15.1')\n"
-            "database_version = (database / 'version.txt').read_text().strip() if (database / 'version.txt').is_file() else 'V4.2-2026-05-15.1'\n"
-            "for report in [Path('/work/amrfinderplus/amrfinderplus_report.tsv'), Path('/work/amrfinderplus/mutation_all_report.tsv')]:\n"
+            "tool_version, database, database_name, *reports = sys.argv[1:]\n"
+            "version_file = Path(database) / 'version.txt'\n"
+            "database_version = version_file.read_text().strip() if version_file.is_file() else database_name\n"
+            "for report in map(Path, reports):\n"
             "    if not report.is_file() or report.stat().st_size == 0:\n"
             "        continue\n"
             "    lines = report.read_text().splitlines()\n"
@@ -10211,6 +10230,11 @@ def test_amrfinderplus_renders_combined_mode_with_mutation_and_version_columns(t
             "    updated.extend(line + '\\t' + database_version + '\\t' + tool_version for line in lines[1:])\n"
             "    report.write_text('\\n'.join(updated) + '\\n')\n"
         ),
+        "4.2.7",
+        "/db/amrfinderplus/V4.2-2026-05-15.1",
+        "V4.2-2026-05-15.1",
+        "/work/amrfinderplus/amrfinderplus_report.tsv",
+        "/work/amrfinderplus/mutation_all_report.tsv",
     ]
     assert node_class.PLAN_OUTPUTS(
         {"input_select": "nucl_prot", "organism_select": "add_organism", "mutation_all": True},
@@ -19479,50 +19503,50 @@ def test_amplican_exposes_galaxy_metadata_and_citation() -> None:
 def test_amplican_renders_pipeline_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("amplican")
 
-    command = node_class.render_command(
-        {
-            "config_file": "config.csv",
-            "fastq_files": ["R1_001.fastq", "R2_001.fastq"],
-            "fastq_identifiers": ["R1_001.fastq", "R2_001.fastq"],
-            "average_quality": 5,
-            "min_quality": 25,
-            "gap_opening": 20,
-            "gap_extension": 1,
-            "primer_mismatch": 2,
-            "donor_mismatch": 4,
-            "match_scoring": 6,
-            "mismatch_scoring": -3,
-            "base_only": False,
-            "scoring_type": "RNA",
-            "fastq_use": "0.5",
-            "primer_dimer": 25,
-            "event_filter": False,
-            "cut_buffer": 6,
-            "promiscuous_consensus": False,
-            "write_alignment_format": "txt",
-            "outputs": ["config_summary", "knit_reports", "alignments_rds", "raw_events"],
-            "output": "/work/amplican",
-        }
-    )
+    inputs = {
+        "config_file": "config.csv",
+        "fastq_files": ["R1_001.fastq", "R2_001.fastq"],
+        "fastq_identifiers": ["R1_001.fastq", "R2_001.fastq"],
+        "average_quality": 5,
+        "min_quality": 25,
+        "gap_opening": 20,
+        "gap_extension": 1,
+        "primer_mismatch": 2,
+        "donor_mismatch": 4,
+        "match_scoring": 6,
+        "mismatch_scoring": -3,
+        "base_only": False,
+        "scoring_type": "RNA",
+        "fastq_use": "0.5",
+        "primer_dimer": 25,
+        "event_filter": False,
+        "cut_buffer": 6,
+        "promiscuous_consensus": False,
+        "write_alignment_format": "txt",
+        "outputs": ["config_summary", "knit_reports", "alignments_rds", "raw_events"],
+        "output": "/work/amplican",
+    }
+    command = node_class.render_command(inputs)
+    script = node_class.build_script(inputs)
     assert command.startswith("mkdir -p /work/amplican/fastq_folder /work/amplican/output_folder && ")
     assert "ln -s R1_001.fastq /work/amplican/fastq_folder/R1_001.fastq" in command
     assert "ln -s R2_001.fastq /work/amplican/fastq_folder/R2_001.fastq" in command
-    assert "cat > /work/amplican/amplican_script.R <<'RSCRIPT'" in command
-    assert "amplicanPipeline(" in command
-    assert "  config.csv," in command
-    assert "write_alignments_format = \"txt\"" in command
-    assert "average_quality = 5" in command
-    assert "min_quality = 25" in command
-    assert "match = 6" in command
-    assert "mismatch = -3" in command
-    assert "baseOnly = FALSE" in command
-    assert "type = \"RNA\"" in command
-    assert "fastqfiles = 0.5" in command
-    assert "primer_mismatch = 2" in command
-    assert "donor_mismatch = 4" in command
-    assert "event_filter = FALSE" in command
-    assert "cut_buffer = 6" in command
-    assert "promiscuous_consensus = FALSE" in command
+    assert "amplicanPipeline(" in script
+    assert '  "config.csv",' in script
+    assert '  "/work/amplican/fastq_folder",' in script
+    assert "write_alignments_format = \"txt\"" in script
+    assert "average_quality = 5" in script
+    assert "min_quality = 25" in script
+    assert "match = 6" in script
+    assert "mismatch = -3" in script
+    assert "baseOnly = FALSE" in script
+    assert "type = \"RNA\"" in script
+    assert "fastqfiles = 0.5" in script
+    assert "primer_mismatch = 2" in script
+    assert "donor_mismatch = 4" in script
+    assert "event_filter = FALSE" in script
+    assert "cut_buffer = 6" in script
+    assert "promiscuous_consensus = FALSE" in script
     assert "Rscript /work/amplican/amplican_script.R" in command
     assert "mv /work/amplican/output_folder/reports/amplicon_report.html /work/amplican/output_html_extra_files" in command
 
@@ -19617,7 +19641,7 @@ def test_ampvis2_alpha_diversity_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_alpha_diversity_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_alpha_diversity")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "measure": ["uniqueotus", "shannon"],
@@ -19632,7 +19656,7 @@ def test_ampvis2_alpha_diversity_renders_script_outputs_and_validates(tmp_path: 
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_alpha_diversity/alpha_diversity.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_alpha_diversity"}) == "Rscript /work/ampvis2_alpha_diversity/alpha_diversity.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'd <- readRDS("AalborgWWTPs.rds")' in command
     assert 'measure = c("uniqueotus", "shannon")' in command
@@ -19641,14 +19665,13 @@ def test_ampvis2_alpha_diversity_renders_script_outputs_and_validates(tmp_path: 
     assert "plot = TRUE" in command
     assert 'plot_group_by = "Plant"' in command
     assert "plot_scatter = TRUE" in command
-    assert "write.table(table, file='/work/ampvis2_alpha_diversity/alphadiv.tsv', quote=FALSE, sep='\\t', row.names=FALSE)" in command
+    assert "write.table(table, file=\"/work/ampvis2_alpha_diversity/alphadiv.tsv\", quote=FALSE, sep='\\t', row.names=FALSE)" in command
     assert 'ggsave("/work/ampvis2_alpha_diversity/alphadiv_plot.svg",' in command
     assert 'device = "svg"' in command
     assert "    width = 12.5," in command
     assert "    height = 8" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_alpha_diversity/alpha_diversity.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "group_by": "Plant",
@@ -19736,7 +19759,7 @@ def test_ampvis2_boxplot_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_boxplot_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_boxplot")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "group_by": "Plant",
@@ -19759,7 +19782,7 @@ def test_ampvis2_boxplot_renders_script_outputs_and_validates(tmp_path: Path) ->
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_boxplot/boxplot.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_boxplot"}) == "Rscript /work/ampvis2_boxplot/boxplot.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'd <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_boxplot(" in command
@@ -19780,9 +19803,8 @@ def test_ampvis2_boxplot_renders_script_outputs_and_validates(tmp_path: Path) ->
     assert 'device = "png"' in command
     assert "    width = 10," in command
     assert "    height = 6.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_boxplot/boxplot.R")
 
-    default_command = node_class.render_command({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_boxplot"})
+    default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_boxplot"})
     assert "group_by =" not in default_command
     assert 'sort_by = "median",' in default_command
     assert 'plot_type = "boxplot",' in default_command
@@ -19870,7 +19892,7 @@ def test_ampvis2_core_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_core_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_core")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "group_by": ["Plant", "Period"],
@@ -19886,7 +19908,7 @@ def test_ampvis2_core_renders_script_outputs_and_validates(tmp_path: Path) -> No
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_core/core.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_core"}) == "Rscript /work/ampvis2_core/core.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_core(" in command
@@ -19901,9 +19923,8 @@ def test_ampvis2_core_renders_script_outputs_and_validates(tmp_path: Path) -> No
     assert 'device = "svg"' in command
     assert "    width = 12," in command
     assert "    height = 8.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_core/core.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {"data": "AalborgWWTPs.rds", "group_by": ["Period"], "output": "/work/ampvis2_core"}
     )
     assert 'group_by = c("Period"),' in default_command
@@ -19979,7 +20000,7 @@ def test_ampvis2_export_fasta_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_export_fasta_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_export_fasta")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs-complete.rds",
             "tax": True,
@@ -19987,13 +20008,12 @@ def test_ampvis2_export_fasta_renders_script_outputs_and_validates(tmp_path: Pat
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_export_fasta/export_fasta.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_export_fasta"}) == "Rscript /work/ampvis2_export_fasta/export_fasta.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs-complete.rds")' in command
     assert 'amp_export_fasta(data, filename = "/work/ampvis2_export_fasta/output.fasta", tax = TRUE)' in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_export_fasta/export_fasta.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {
             "data": "AalborgWWTPs-complete.rds",
             "output": "/work/ampvis2_export_fasta",
@@ -20042,7 +20062,7 @@ def test_ampvis2_export_otu_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_export_otu_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_export_otu")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs-complete.rds",
             "norm": True,
@@ -20051,7 +20071,9 @@ def test_ampvis2_export_otu_renders_script_outputs_and_validates(tmp_path: Path)
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_export_otu/export_otu.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_export_otu"}) == (
+        "Rscript /work/ampvis2_export_otu/export_otu.R && mv tmp_otu.tsv /work/ampvis2_export_otu/otu_long.tsv"
+    )
     assert "library(ampvis2, quietly = TRUE)" in command
     assert "library(phyloseq)" in command
     assert "library(tibble)" in command
@@ -20062,12 +20084,8 @@ def test_ampvis2_export_otu_renders_script_outputs_and_validates(tmp_path: Path)
     assert 'write.table(otu_table, "/work/ampvis2_export_otu/otu_short.tsv", sep = "\\t", row.names=FALSE, quote = FALSE)' in command
     assert 'write.table(meta_data, "/work/ampvis2_export_otu/meta.tsv", sep = "\\t", row.names = FALSE, quote = FALSE)' in command
     assert 'saveRDS(physeq, "/work/ampvis2_export_otu/phyloseq.rds")' in command
-    assert command.endswith(
-        "\nRSCRIPT && Rscript /work/ampvis2_export_otu/export_otu.R && "
-        "mv tmp_otu.tsv /work/ampvis2_export_otu/otu_long.tsv"
-    )
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {"data": "AalborgWWTPs-complete.rds", "output": "/work/ampvis2_export_otu"}
     )
     assert "normalise = FALSE" in default_command
@@ -20141,7 +20159,7 @@ def test_ampvis2_frequency_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_frequency_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_frequency")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "group_by": "Period",
@@ -20156,7 +20174,7 @@ def test_ampvis2_frequency_renders_script_outputs_and_validates(tmp_path: Path) 
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_frequency/frequency.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_frequency"}) == "Rscript /work/ampvis2_frequency/frequency.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_frequency(" in command
@@ -20171,9 +20189,8 @@ def test_ampvis2_frequency_renders_script_outputs_and_validates(tmp_path: Path) 
     assert 'device = "svg"' in command
     assert "    width = 11," in command
     assert "    height = 7.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_frequency/frequency.R")
 
-    default_command = node_class.render_command({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_frequency"})
+    default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_frequency"})
     assert "group_by =" not in default_command
     assert 'tax_empty = "best",' in default_command
     assert 'tax_aggregate = "OTU",' in default_command
@@ -20250,7 +20267,7 @@ def test_ampvis2_heatmap_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_heatmap_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_heatmap")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "group_by": "Plant",
@@ -20288,7 +20305,7 @@ def test_ampvis2_heatmap_renders_script_outputs_and_validates(tmp_path: Path) ->
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_heatmap/heatmap.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_heatmap"}) == "Rscript /work/ampvis2_heatmap/heatmap.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'd <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_heatmap(" in command
@@ -20322,9 +20339,8 @@ def test_ampvis2_heatmap_renders_script_outputs_and_validates(tmp_path: Path) ->
     assert 'device = "svg"' in command
     assert "    width = 14," in command
     assert "    height = 9.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_heatmap/heatmap.R")
 
-    raw_command = node_class.render_command(
+    raw_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "out_format": "tabular",
@@ -20343,7 +20359,7 @@ def test_ampvis2_heatmap_renders_script_outputs_and_validates(tmp_path: Path) ->
     assert 'write.table(raw, file = "/work/ampvis2_heatmap/plot_raw.tsv", sep = "\\t")' in raw_command
     assert "ggsave(" not in raw_command
 
-    default_command = node_class.render_command({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_heatmap"})
+    default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_heatmap"})
     assert "group_by =" not in default_command
     assert "facet_by =" not in default_command
     assert "normalise = TRUE," in default_command
@@ -20459,29 +20475,28 @@ def test_ampvis2_load_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_load_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_load")
 
-    command = node_class.render_command(
-        {
-            "otutable": "dada2 table.tsv",
-            "otutable_type": "dada2_sequencetable",
-            "asv_sequences": True,
-            "metadata": "metadata.tsv",
-            "guess_column_types": True,
-            "taxonomy": "taxonomy.tsv",
-            "fasta": "sequences.fa",
-            "tree": "tree.nwk",
-            "pruneSingletons": True,
-            "write_lists": ["metadata", "tax"],
-            "asv_otu_col_empty": True,
-            "otutable_OTUcolname": "custom",
-            "taxonomy_OTUcolname": "custom2",
-            "output": "/work/ampvis2_load",
-        }
-    )
+    inputs = {
+        "otutable": "dada2 table.tsv",
+        "otutable_type": "dada2_sequencetable",
+        "asv_sequences": True,
+        "metadata": "metadata.tsv",
+        "guess_column_types": True,
+        "taxonomy": "taxonomy.tsv",
+        "fasta": "sequences.fa",
+        "tree": "tree.nwk",
+        "pruneSingletons": True,
+        "write_lists": ["metadata", "tax"],
+        "asv_otu_col_empty": True,
+        "otutable_OTUcolname": "custom",
+        "taxonomy_OTUcolname": "custom2",
+        "output": "/work/ampvis2_load",
+    }
+    command = node_class.build_script(inputs)
 
-    assert command.startswith(
+    assert node_class.render_command(inputs) == (
         "sed -e '1 s/^\\t/ASV\\t/' 'dada2 table.tsv' > otutable.tsv && "
         "sed -e '1 s/^\\t/ASV\\t/' taxonomy.tsv > taxonomy.tsv && "
-        "cat > /work/ampvis2_load/load.R <<'RSCRIPT'\n"
+        "Rscript /work/ampvis2_load/load.R"
     )
     assert "library(ampvis2, quietly = TRUE)" in command
     assert "library(readr, quietly = TRUE)" in command
@@ -20503,19 +20518,17 @@ def test_ampvis2_load_renders_script_outputs_and_validates(tmp_path: Path) -> No
     assert 'saveRDS(data, "/work/ampvis2_load/ampvis.rds")' in command
     assert 'file="/work/ampvis2_load/metadata_list.tsv"' in command
     assert 'file="/work/ampvis2_load/taxonomy_list.tsv"' in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_load/load.R")
 
-    biom_command = node_class.render_command(
-        {
-            "otutable": "rich dense.biom",
-            "otutable_type": "biom1",
-            "guess_column_types": False,
-            "write_lists": [],
-            "output": "/work/ampvis2_load",
-        }
-    )
-    assert biom_command.startswith(
-        "ln -s 'rich dense.biom' otutable.biom && cat > /work/ampvis2_load/load.R <<'RSCRIPT'\n"
+    biom_inputs = {
+        "otutable": "rich dense.biom",
+        "otutable_type": "biom1",
+        "guess_column_types": False,
+        "write_lists": [],
+        "output": "/work/ampvis2_load",
+    }
+    biom_command = node_class.build_script(biom_inputs)
+    assert node_class.render_command(biom_inputs) == (
+        "ln -s 'rich dense.biom' otutable.biom && Rscript /work/ampvis2_load/load.R"
     )
     assert 'otutable = "otutable.biom",' in biom_command
     assert "metadata = metadata" not in biom_command
@@ -20524,18 +20537,16 @@ def test_ampvis2_load_renders_script_outputs_and_validates(tmp_path: Path) -> No
     assert "taxonomy_list.tsv" not in biom_command
     assert "library(ape" not in biom_command
 
-    phyloseq_command = node_class.render_command(
-        {
-            "otutable": "output.phyloseq",
-            "otutable_type": "phyloseq",
-            "output": "/work/ampvis2_load",
-        }
-    )
-    assert phyloseq_command.startswith("cat > /work/ampvis2_load/load.R <<'RSCRIPT'\n")
+    phyloseq_inputs = {
+        "otutable": "output.phyloseq",
+        "otutable_type": "phyloseq",
+        "output": "/work/ampvis2_load",
+    }
+    phyloseq_command = node_class.build_script(phyloseq_inputs)
+    assert node_class.render_command(phyloseq_inputs) == "Rscript /work/ampvis2_load/load.R"
     assert 'otutable <- readRDS("output.phyloseq")' in phyloseq_command
     assert "print(class(otutable))" in phyloseq_command
     assert "otutable = otutable," in phyloseq_command
-    assert "ln -s" not in phyloseq_command
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "ampvis2_load" / "ampvis.rds",
@@ -20589,7 +20600,7 @@ def test_ampvis2_merge_ampvis2_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_merge_ampvis2_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_merge_ampvis2")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": ["AalborgWWTPs.2010.rds", "Aalborg WWTPs 2011.rds"],
             "by_refseq": False,
@@ -20597,16 +20608,15 @@ def test_ampvis2_merge_ampvis2_renders_script_outputs_and_validates(tmp_path: Pa
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_merge_ampvis2/merge_ampvis2.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_merge_ampvis2"}) == "Rscript /work/ampvis2_merge_ampvis2/merge_ampvis2.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert "merged <- amp_merge_ampvis2(" in command
     assert '    readRDS("AalborgWWTPs.2010.rds"),' in command
     assert '    readRDS("Aalborg WWTPs 2011.rds"),' in command
     assert "    by_refseq = FALSE" in command
     assert 'saveRDS(merged, "/work/ampvis2_merge_ampvis2/output.rds")' in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_merge_ampvis2/merge_ampvis2.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {
             "data": ["AalborgWWTPs.2010.rds", "AalborgWWTPs.2011.rds"],
             "output": "/work/ampvis2_merge_ampvis2",
@@ -20650,7 +20660,7 @@ def test_ampvis2_mergereplicates_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_mergereplicates_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_mergereplicates")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -20660,7 +20670,7 @@ def test_ampvis2_mergereplicates_renders_script_outputs_and_validates(tmp_path: 
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_mergereplicates/mergereplicates.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_mergereplicates"}) == "Rscript /work/ampvis2_mergereplicates/mergereplicates.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "data <- amp_mergereplicates(" in command
@@ -20668,9 +20678,8 @@ def test_ampvis2_mergereplicates_renders_script_outputs_and_validates(tmp_path: 
     assert 'round = "up"' in command
     assert 'saveRDS(data, "/work/ampvis2_mergereplicates/ampvis.rds")' in command
     assert 'file="/work/ampvis2_mergereplicates/metadata_list.tsv"' in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_mergereplicates/mergereplicates.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -20743,7 +20752,7 @@ def test_ampvis2_octave_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_octave_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_octave")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -20757,7 +20766,7 @@ def test_ampvis2_octave_renders_script_outputs_and_validates(tmp_path: Path) -> 
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_octave/octave.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_octave"}) == "Rscript /work/ampvis2_octave/octave.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'd <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_octave(" in command
@@ -20769,9 +20778,8 @@ def test_ampvis2_octave_renders_script_outputs_and_validates(tmp_path: Path) -> 
     assert 'device = "svg"' in command
     assert "    width = 12," in command
     assert "    height = 8.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_octave/octave.R")
 
-    default_command = node_class.render_command({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_octave"})
+    default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_octave"})
     assert 'tax_aggregate = "OTU",' in default_command
     assert "group_by =" not in default_command
     assert "scales =" not in default_command
@@ -20853,7 +20861,7 @@ def test_ampvis2_ordinate_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_ordinate_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_ordinate")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -20887,7 +20895,7 @@ def test_ampvis2_ordinate_renders_script_outputs_and_validates(tmp_path: Path) -
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_ordinate/ordinate.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_ordinate"}) == "Rscript /work/ampvis2_ordinate/ordinate.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "details <- amp_ordinate(" in command
@@ -20921,9 +20929,8 @@ def test_ampvis2_ordinate_renders_script_outputs_and_validates(tmp_path: Path) -
     assert "    width = 14," in command
     assert "    height = 9.5" in command
     assert 'ggsave("/work/ampvis2_ordinate/screeplot.svg", print(details$screeplot), device = "svg")' in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_ordinate/ordinate.R")
 
-    nmds_command = node_class.render_command(
+    nmds_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "type": "NMDS",
@@ -20940,7 +20947,7 @@ def test_ampvis2_ordinate_renders_script_outputs_and_validates(tmp_path: Path) -
     assert "species_plot =" not in nmds_command
     assert "screeplot" not in nmds_command
 
-    default_command = node_class.render_command({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_ordinate"})
+    default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_ordinate"})
     assert 'type = "PCA",' in default_command
     assert 'transform = "hellinger",' in default_command
     assert "distmeasure =" not in default_command
@@ -21040,7 +21047,7 @@ def test_ampvis2_otu_network_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_otu_network_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_otu_network")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21060,7 +21067,7 @@ def test_ampvis2_otu_network_renders_script_outputs_and_validates(tmp_path: Path
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_otu_network/otu_network.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_otu_network"}) == "Rscript /work/ampvis2_otu_network/otu_network.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_otu_network(" in command
@@ -21076,9 +21083,8 @@ def test_ampvis2_otu_network_renders_script_outputs_and_validates(tmp_path: Path
     assert 'device = "svg"' in command
     assert "    width = 12," in command
     assert "    height = 8.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_otu_network/otu_network.R")
 
-    default_command = node_class.render_command({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_otu_network"})
+    default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_otu_network"})
     assert "min_abundance = 0," in default_command
     assert "color_by =" not in default_command
     assert 'tax_aggregate = "Phylum",' in default_command
@@ -21152,7 +21158,7 @@ def test_ampvis2_rankabundance_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_rankabundance_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_rankabundance")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21166,7 +21172,7 @@ def test_ampvis2_rankabundance_renders_script_outputs_and_validates(tmp_path: Pa
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_rankabundance/rankabundance.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_rankabundance"}) == "Rscript /work/ampvis2_rankabundance/rankabundance.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_rankabundance(" in command
@@ -21177,9 +21183,8 @@ def test_ampvis2_rankabundance_renders_script_outputs_and_validates(tmp_path: Pa
     assert 'device = "svg"' in command
     assert "    width = 11," in command
     assert "    height = 7.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_rankabundance/rankabundance.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21252,7 +21257,7 @@ def test_ampvis2_rarecurve_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_rarecurve_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_rarecurve")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21267,7 +21272,7 @@ def test_ampvis2_rarecurve_renders_script_outputs_and_validates(tmp_path: Path) 
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_rarecurve/rarecurve.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_rarecurve"}) == "Rscript /work/ampvis2_rarecurve/rarecurve.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_rarecurve(" in command
@@ -21281,9 +21286,8 @@ def test_ampvis2_rarecurve_renders_script_outputs_and_validates(tmp_path: Path) 
     assert 'device = "svg"' in command
     assert "    width = 10," in command
     assert "    height = 6.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_rarecurve/rarecurve.R")
 
-    default_command = node_class.render_command({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_rarecurve"})
+    default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_rarecurve"})
     assert "stepsize = 1000" in default_command
     assert "color_by =" not in default_command
     assert "facet_by =" not in default_command
@@ -21341,7 +21345,7 @@ def test_ampvis2_setmetadata_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_setmetadata_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_setmetadata")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21353,19 +21357,18 @@ def test_ampvis2_setmetadata_renders_script_outputs_and_validates(tmp_path: Path
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_setmetadata/setmetadata.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_setmetadata"}) == "Rscript /work/ampvis2_setmetadata/setmetadata.R"
     assert "library(lubridate, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
-    assert "data$metadata$Year <- as.numeric(data$metadata$Year)" in command
-    assert "data$metadata$Temperature <- as.numeric(data$metadata$Temperature)" in command
-    assert "data$metadata$Replicate <- as.integer(data$metadata$Replicate)" in command
-    assert "data$metadata$Date <- as_date(data$metadata$Date)" in command
-    assert "data$metadata$Plant <- as.character(data$metadata$Plant)" in command
+    assert 'data$metadata[["Year"]] <- as.numeric(data$metadata[["Year"]])' in command
+    assert 'data$metadata[["Temperature"]] <- as.numeric(data$metadata[["Temperature"]])' in command
+    assert 'data$metadata[["Replicate"]] <- as.integer(data$metadata[["Replicate"]])' in command
+    assert 'data$metadata[["Date"]] <- as_date(data$metadata[["Date"]])' in command
+    assert 'data$metadata[["Plant"]] <- as.character(data$metadata[["Plant"]])' in command
     assert 'saveRDS(data, "/work/ampvis2_setmetadata/ampvis.rds")' in command
     assert 'file="/work/ampvis2_setmetadata/metadata_list.tsv"' in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_setmetadata/setmetadata.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21427,7 +21430,7 @@ def test_ampvis2_subset_samples_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_subset_samples_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_subset_samples")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21442,7 +21445,7 @@ def test_ampvis2_subset_samples_renders_script_outputs_and_validates(tmp_path: P
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_subset_samples/subset_samples.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_subset_samples"}) == "Rscript /work/ampvis2_subset_samples/subset_samples.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "data <- amp_subset_samples(" in command
@@ -21453,9 +21456,8 @@ def test_ampvis2_subset_samples_renders_script_outputs_and_validates(tmp_path: P
     assert "    removeAbsents = FALSE" in command
     assert 'saveRDS(data, "/work/ampvis2_subset_samples/ampvis.rds")' in command
     assert 'file="/work/ampvis2_subset_samples/metadata_list.tsv"' in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_subset_samples/subset_samples.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21534,7 +21536,7 @@ def test_ampvis2_subset_taxa_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_subset_taxa_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_subset_taxa")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "select_param": "option_input_file",
@@ -21546,7 +21548,7 @@ def test_ampvis2_subset_taxa_renders_script_outputs_and_validates(tmp_path: Path
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_subset_taxa/subset_taxa.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_subset_taxa"}) == "Rscript /work/ampvis2_subset_taxa/subset_taxa.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert 'tax_vector <- c("f__Caldilineaceae", "p__Elusimicrobia")' in command
@@ -21556,9 +21558,8 @@ def test_ampvis2_subset_taxa_renders_script_outputs_and_validates(tmp_path: Path
     assert "    remove = TRUE" in command
     assert 'saveRDS(data, "/work/ampvis2_subset_taxa/ampvis.rds")' in command
     assert 'file="/work/ampvis2_subset_taxa/taxonomy_list.tsv"' in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_subset_taxa/subset_taxa.R")
 
-    file_command = node_class.render_command(
+    file_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "select_param": "option_input_selected_file",
@@ -21636,7 +21637,7 @@ def test_ampvis2_timeseries_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_timeseries_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_timeseries")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21658,7 +21659,7 @@ def test_ampvis2_timeseries_renders_script_outputs_and_validates(tmp_path: Path)
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_timeseries/timeseries.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_timeseries"}) == "Rscript /work/ampvis2_timeseries/timeseries.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_timeseries(" in command
@@ -21678,9 +21679,8 @@ def test_ampvis2_timeseries_renders_script_outputs_and_validates(tmp_path: Path)
     assert 'device = "svg"' in command
     assert "    width = 13," in command
     assert "    height = 7.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_timeseries/timeseries.R")
 
-    default_command = node_class.render_command(
+    default_command = node_class.build_script(
         {"data": "AalborgWWTPs.rds", "time_variable": "Date", "output": "/work/ampvis2_timeseries"}
     )
     assert "group_by =" not in default_command
@@ -21763,7 +21763,7 @@ def test_ampvis2_venn_exposes_galaxy_metadata_and_citation() -> None:
 def test_ampvis2_venn_renders_script_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("ampvis2_venn")
 
-    command = node_class.render_command(
+    command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
             "metadata_list": "AalborgWWTPs-metadata.list",
@@ -21779,7 +21779,7 @@ def test_ampvis2_venn_renders_script_outputs_and_validates(tmp_path: Path) -> No
         }
     )
 
-    assert command.startswith("cat > /work/ampvis2_venn/venn.R <<'RSCRIPT'\n")
+    assert node_class.render_command({"output": "/work/ampvis2_venn"}) == "Rscript /work/ampvis2_venn/venn.R"
     assert "library(ampvis2, quietly = TRUE)" in command
     assert 'data <- readRDS("AalborgWWTPs.rds")' in command
     assert "plot <- amp_venn(" in command
@@ -21792,9 +21792,8 @@ def test_ampvis2_venn_renders_script_outputs_and_validates(tmp_path: Path) -> No
     assert 'device = "svg"' in command
     assert "    width = 13," in command
     assert "    height = 7.5" in command
-    assert command.endswith("\nRSCRIPT && Rscript /work/ampvis2_venn/venn.R")
 
-    default_command = node_class.render_command({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_venn"})
+    default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_venn"})
     assert "group_by =" not in default_command
     assert "cut_a = 0.1," in default_command
     assert "cut_f = 80," in default_command
@@ -22026,29 +22025,26 @@ def test_allegro_exposes_galaxy_metadata_and_citation() -> None:
 def test_allegro_renders_config_command_outputs_and_validates(tmp_path: Path) -> None:
     node_class = _node_class("allegro")
 
-    haplotype_command = node_class.render_command(
-        {
-            "inp_ped": "pedin.21",
-            "inp_dat": "datain.21",
-            "inp_map": "map.21",
-            "analysis_mode": "haplotypes",
-            "crossover": True,
-            "entropy": True,
-            "nplexactp": False,
-            "sexspecific": True,
-            "unit": "centimorgan",
-            "output": "/work/allegro",
-        }
-    )
-    assert haplotype_command.startswith("mkdir -p /work/allegro && ")
-    assert "cat > /work/allegro/allegro.conf <<'EOF'\n" in haplotype_command
-    assert "PREFILE pedin.21\nDATFILE datain.21\nMAPFILE map.21\n" in haplotype_command
+    haplotype_inputs = {
+        "inp_ped": "pedin.21",
+        "inp_dat": "datain.21",
+        "inp_map": "map.21",
+        "analysis_mode": "haplotypes",
+        "crossover": True,
+        "entropy": True,
+        "nplexactp": False,
+        "sexspecific": True,
+        "unit": "centimorgan",
+        "output": "/work/allegro",
+    }
+    assert node_class.render_command(haplotype_inputs) == "mkdir -p /work/allegro && allegro /work/allegro/allegro.conf"
+    haplotype_command = node_class.build_config(haplotype_inputs)
+    assert haplotype_command.startswith("PREFILE pedin.21\nDATFILE datain.21\nMAPFILE map.21\n")
     assert "HAPLOTYPE haplo.out /work/allegro/haplotypes.ihaplo /work/allegro/descent.out inher.out\n" in haplotype_command
     assert "CROSSOVERRATE combined.out /work/allegro/combined_crossovers.txt\n" in haplotype_command
-    assert "SEXSPECIFIC on\nENTROPY on\nNPLEXACTP off\nMAXMEMORY 102400\nUNIT centimorgan\nUNINFORMATIVE\nEOF\n" in haplotype_command
-    assert haplotype_command.endswith("allegro /work/allegro/allegro.conf")
+    assert haplotype_command.endswith("SEXSPECIFIC on\nENTROPY on\nNPLEXACTP off\nMAXMEMORY 102400\nUNIT centimorgan\nUNINFORMATIVE\n")
 
-    linkage_command = node_class.render_command(
+    linkage_command = node_class.build_config(
         {
             "inp_ped": "pedin.21",
             "inp_dat": "datain.21",
@@ -38500,26 +38496,29 @@ def test_bcftools_annotate_renders_tabular_annotation_command_and_output(tmp_pat
 def test_bcftools_annotate_renders_vcf_annotation_and_removal_modes(tmp_path: Path) -> None:
     node_class = _node_class("bcftools_annotate")
 
-    assert node_class.render_command(
-        {
-            "input_file": "calls.bcf",
-            "annotation_format": "vcf",
-            "annotations": "annots.vcf",
-            "columns": "ID,QUAL,FILTER,INFO,FMT",
-            "header_lines": '##INFO=<ID=SCORE,Number=1,Type=Float,Description="Score">',
-            "output_type": "b",
-            "output": "/work/bcftools_annotate",
-        }
-    ) == (
-        "cat > /work/bcftools_annotate/annotation.hdr <<'EOF'\n"
-        "##INFO=<ID=SCORE,Number=1,Type=Float,Description=\"Score\">\n"
-        "EOF\n"
+    from bionodulo.nodes.command_node import _shell_join
+
+    header_inputs = {
+        "input_file": "calls.bcf",
+        "annotation_format": "vcf",
+        "annotations": "annots.vcf",
+        "columns": "ID,QUAL,FILTER,INFO,FMT",
+        "header_lines": '##INFO=<ID=SCORE,Number=1,Type=Float,Description="Score">',
+        "output_type": "b",
+        "output": "/work/bcftools_annotate",
+    }
+    assert _shell_join(node_class.render_command(header_inputs)) == (
         "bgzip -c annots.vcf > /work/bcftools_annotate/annotations.vcf.gz && "
         "bcftools index /work/bcftools_annotate/annotations.vcf.gz && "
         "bcftools annotate --columns ID,QUAL,FILTER,INFO,FMT --annotations "
         "/work/bcftools_annotate/annotations.vcf.gz --header-lines "
         "/work/bcftools_annotate/annotation.hdr --output-type b calls.bcf > "
         "/work/bcftools_annotate/annotated.bcf"
+    )
+    # The inline header text is written by PREPARE_EXECUTION, not by the shell.
+    node_class.PREPARE_EXECUTION({**header_inputs, "output": str(tmp_path)}, [])
+    assert (tmp_path / "annotation.hdr").read_text(encoding="utf-8") == (
+        "##INFO=<ID=SCORE,Number=1,Type=Float,Description=\"Score\">\n"
     )
 
     assert node_class.render_command(

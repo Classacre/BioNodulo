@@ -6,9 +6,9 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_amplicon_trimming_family.evidence import pin_contract
 
-from .io_adapter import Ampvis2LoadNode
+from .io_adapter import Ampvis2LoadNode, Ampvis2Script, _metadata_name_problem, _number, _r_name, _r_num, _r_text, _r_texts
 
-class Ampvis2SubsetSamplesNode(CommandNode):
+class Ampvis2SubsetSamplesNode(Ampvis2Script, CommandNode):
     """Subset ampvis2 samples by metadata variable values."""
 
     LEGACY_NODE_ID = "ampvis2_subset_samples"
@@ -36,6 +36,7 @@ class Ampvis2SubsetSamplesNode(CommandNode):
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
     SHELL = True
+    SCRIPT_NAME = "subset_samples.R"
 
     @classmethod
     def _r_bool(cls, value: Any, default: bool = False) -> str:
@@ -62,7 +63,7 @@ class Ampvis2SubsetSamplesNode(CommandNode):
 
     @classmethod
     def _r_vector(cls, values: list[str]) -> str:
-        return "c(" + ", ".join(f'"{value}"' for value in values) + ")"
+        return _r_texts(values)
 
     @classmethod
     def _validate_number(cls, inputs: dict[str, Any], name: str, minimum: int | float, default: Any = None) -> bool | str:
@@ -70,7 +71,7 @@ class Ampvis2SubsetSamplesNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum:
@@ -83,31 +84,25 @@ class Ampvis2SubsetSamplesNode(CommandNode):
         invert = "! " if inputs.get("invert") else ""
         lines = [
             "library(ampvis2, quietly = TRUE)",
-            f'data <- readRDS("{inputs.get("data", "")}")',
+            f'data <- readRDS({_r_text(inputs.get("data", ""))})',
             "data <- amp_subset_samples(",
             "    data,",
-            f'    {invert}{inputs.get("var", "")} %in% {cls._r_vector(values)},',
-            f"    minreads = {inputs.get('minreads', 0) if inputs.get('minreads') not in (None, '') else 0},",
+            f'    {invert}{_r_name(inputs.get("var", ""), "var")} %in% {cls._r_vector(values)},',
+            f"    minreads = {_r_num(inputs.get('minreads') if inputs.get('minreads') not in (None, '') else 0, 'minreads')},",
         ]
         if inputs.get("rarefy") not in (None, ""):
-            lines.append(f"    rarefy = {inputs.get('rarefy')},")
+            lines.append(f"    rarefy = {_r_num(inputs.get('rarefy'), 'rarefy')},")
         lines.extend(
             [
                 f"    normalise = {cls._r_bool(inputs.get('normalise'), False)},",
                 f"    removeAbsents = {cls._r_bool(inputs.get('removeAbsents'), True)}",
                 ")",
-                f'saveRDS(data, "{out}/ampvis.rds")',
+                f'saveRDS(data, {_r_text(f"{out}/ampvis.rds")})',
                 *Ampvis2LoadNode._metadata_list_lines(out),
                 "data",
             ]
         )
         return "\n".join(lines)
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/subset_samples.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -123,6 +118,9 @@ class Ampvis2SubsetSamplesNode(CommandNode):
             return "metadata_list is required"
         if not str(inputs.get("var", "")).strip():
             return "var is required"
+        name_problem = _metadata_name_problem(inputs, ("var",))
+        if name_problem is not None:
+            return name_problem
         raw_values = cls._raw_values(inputs.get("vals"))
         if not raw_values:
             return "vals must include at least one metadata value"
@@ -162,7 +160,7 @@ class Ampvis2SubsetSamplesNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class Ampvis2SubsetTaxaNode(CommandNode):
+class Ampvis2SubsetTaxaNode(Ampvis2Script, CommandNode):
     """Subset ampvis2 data by taxonomy vector or selected taxa file."""
 
     LEGACY_NODE_ID = "ampvis2_subset_taxa"
@@ -190,6 +188,7 @@ class Ampvis2SubsetTaxaNode(CommandNode):
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
     SHELL = True
+    SCRIPT_NAME = "subset_taxa.R"
 
     SELECT_OPTIONS = ["option_input_file", "option_input_selected_file"]
 
@@ -214,7 +213,7 @@ class Ampvis2SubsetTaxaNode(CommandNode):
 
     @classmethod
     def _r_vector(cls, values: list[str]) -> str:
-        return "c(" + ", ".join(f'"{value}"' for value in values if value) + ")"
+        return _r_texts(value for value in values if value)
 
     @classmethod
     def _select_param(cls, inputs: dict[str, Any]) -> str:
@@ -224,7 +223,7 @@ class Ampvis2SubsetTaxaNode(CommandNode):
     def _tax_vector_lines(cls, inputs: dict[str, Any]) -> list[str]:
         if cls._select_param(inputs) == "option_input_selected_file":
             return [
-                f'file_path <- "{inputs.get("selected_taxonomy_list", "")}"',
+                f'file_path <- {_r_text(inputs.get("selected_taxonomy_list", ""))}',
                 "lines <- readLines(file_path)",
                 "tax_vector <- trimws(lines)",
             ]
@@ -234,7 +233,7 @@ class Ampvis2SubsetTaxaNode(CommandNode):
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         lines = [
             "library(ampvis2, quietly = TRUE)",
-            f'data <- readRDS("{inputs.get("data", "")}")',
+            f'data <- readRDS({_r_text(inputs.get("data", ""))})',
             "",
             *cls._tax_vector_lines(inputs),
             "data <- amp_subset_taxa(",
@@ -244,17 +243,11 @@ class Ampvis2SubsetTaxaNode(CommandNode):
             f"    remove = {cls._r_bool(inputs.get('remove'), False)}",
             ")",
             "",
-            f'saveRDS(data, "{out}/ampvis.rds")',
+            f'saveRDS(data, {_r_text(f"{out}/ampvis.rds")})',
             *Ampvis2LoadNode._taxonomy_list_lines(out),
             "data",
         ]
         return "\n".join(lines)
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/subset_taxa.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
