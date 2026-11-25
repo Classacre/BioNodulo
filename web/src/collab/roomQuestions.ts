@@ -3,7 +3,7 @@
 // Each has an answer that loses nothing; that one is the primary button.
 
 import i18n from '../i18n';
-import { choiceDialog } from '../state/dialogs';
+import { choiceDialog, type DialogChoice } from '../state/dialogs';
 import type { RoomAnswer, RoomQuestion } from './firstSync';
 
 type Answer = Exclude<RoomAnswer, null>;
@@ -11,33 +11,28 @@ type Answer = Exclude<RoomAnswer, null>;
 export async function askRoomQuestion(question: RoomQuestion): Promise<RoomAnswer> {
   const t = i18n.t.bind(i18n);
   const name = question.workflowName || t('common.untitled');
+  const mine: DialogChoice<Answer> = { value: 'mine', label: t('collab.firstSync.keepMine') };
+  const theirs: DialogChoice<Answer> = { value: 'theirs', label: t('collab.firstSync.useSession') };
+  const title = t('collab.firstSync.title');
   if (question.kind === 'saved') {
+    // The tab shows the saved version: that one is "mine".
     return choiceDialog<Answer>({
-      title: t('collab.firstSync.savedTitle'),
+      title,
       message: t('collab.firstSync.savedMessage', { name }),
-      choices: [
-        { value: 'theirs', label: t('collab.firstSync.useSession') },
-        { value: 'mine', label: t('collab.firstSync.keepSaved') },
-        { value: 'both', label: t('collab.firstSync.keepBoth'), primary: true },
-      ],
+      choices: [theirs, mine, { value: 'both', label: t('collab.firstSync.keepBoth'), primary: true }],
     });
   }
   if (question.kind === 'overlap') {
     return choiceDialog<Answer>({
-      title: t('collab.firstSync.overlapTitle'),
-      message: t('collab.firstSync.overlapMessage', { name, count: question.count }),
-      choices: [
-        { value: 'theirs', label: t('collab.firstSync.keepTheirs') },
-        { value: 'mine', label: t('collab.firstSync.keepMine'), primary: true },
-      ],
+      title,
+      message: t('collab.firstSync.overlapMessage', { name }),
+      choices: [theirs, { ...mine, primary: true }],
     });
   }
+  // Taking the session's version keeps the person's own as a copy, and changes nothing for the others.
   return choiceDialog<Answer>({
-    title: t('collab.firstSync.sessionTitle'),
+    title,
     message: t('collab.firstSync.sessionMessage', { name }),
-    choices: [
-      { value: 'mine', label: t('collab.firstSync.putMine') },
-      { value: 'theirs', label: t('collab.firstSync.takeSession'), primary: true },
-    ],
+    choices: [mine, { ...theirs, primary: true }],
   });
 }

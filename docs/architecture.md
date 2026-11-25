@@ -1044,14 +1044,18 @@ that were never saved. Revisions are compared as instants. The stamp is
 ordinary room data: the Worker and the website know nothing of it, and a room
 written by an editor that sets none takes the "no stamp" rows. On the app's
 backend there are no revisions: the editor remembers, per workflow, the
-content its tab and its room last agreed on (`RoomDocs.matched`, in memory),
-and not at all when the tab left the room with edits the room may never have
-received. Who else is in a room comes from the room's awareness in the cloud
+content its tab and its room last agreed on (`RoomDocs.matched`, kept in this
+browser under `bionodulo.collab.roomMatch.v1` for the person signed in), and
+not at all when the tab left the room with edits the room may never have
+received. So a tab that comes back after a reload unchanged is still the
+room's tab. Who else is in a room comes from the room's awareness in the cloud
+
 (the Worker sends it before the content) and from `GET /api/collab/presence`
 on the app's backend (which sends a newcomer nobody until they move).
 
-Joining a room never changes a tab that holds work
-(`SessionShell.openRoomTab`). The backend is asked first; a refusal changes
+Joining a room never changes a tab that holds work (`openRoomTab` in
+`web/src/collab/roomTab.ts`). The backend is asked first; a refusal changes
+
 nothing. Then the room's workflow is shown in the open tab of that id, or in
 the tab on screen when that is blank and untouched, or in a new tab with
 exactly the room's id. An open tab of that id that holds something else than

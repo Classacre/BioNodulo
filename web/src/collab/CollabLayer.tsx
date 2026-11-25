@@ -9,8 +9,8 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { apiGet } from '../api/client';
 import { isTunnelGuest, useEditorIdentity } from '../auth/identity';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
+import { foreignContent, noteForeignContent } from '../features/runs/foreignContent';
 import { workflowDocuments } from '../features/workflow/documents';
-import { workflowOfSaveKey } from '../features/workflow/openWorkflow';
 import { useCollabPolling } from '../hooks/collab/useCollabPolling';
 import i18n from '../i18n';
 import { getMcpRuntime } from '../mcp/runtime';
@@ -21,6 +21,7 @@ import {
 } from '../state/collabSession';
 import { logError } from '../state/logging';
 import type { Workflow } from '../types';
+import { createWorkflowId } from '../utils/workflowId';
 import AuthDialog from './AuthDialog';
 import { getRoster, useRoster } from './awarenessStore';
 import type { WorkflowYjsBridge } from './bridge';
@@ -28,7 +29,9 @@ import { COLLAB_TRANSPORT } from './config';
 import type { RoomRole } from './firstSync';
 import { RoomDocs } from './roomDocs';
 import { askRoomQuestion } from './roomQuestions';
-import { isBlank, RoomSync, rowBase, type RoomHost } from './roomSync';
+import { isBlank, RoomSync, rowBase, workflowOfSaveKey, type RoomHost } from './roomSync';
+import { openCopyTab, openRoomTab, type TabShell } from './roomTab';
+
 
 import { useCollabSession } from './session/useCollabSession';
 import type { SessionShell } from './session/transports';
@@ -42,19 +45,15 @@ export interface CollabLayerProps {
   workflowName: string;
   /** The ids of the open tabs, one per line: a room's document lives as long as its tab. */
   openWorkflowIds: string;
-  /** An open tab's workflow as last rendered, by id; null when no tab holds it. */
-  getWorkflow: (workflowId: string) => Workflow | null;
-  /** Puts what a room holds into the tab of that workflow. */
-  applyRemoteWorkflow: (workflowId: string, partial: Partial<Workflow>) => void;
-  /**
-   * Brings a joined room's workflow on screen under the room's id: its open
-   * tab, the tab on screen when that is blank and untouched, or a tab of its
-   * own. With `aside` the open tab of that id keeps what it holds under a new
-   * id first. `content`: what the room's tab starts with.
-   */
-  openRoomTab: (workflowId: string, room: { content?: Workflow; aside: boolean }) => void;
-  /** Opens a workflow as one of its own, in a tab that does not come on screen. */
-  openWorkflowCopy: (workflow: Workflow) => void;
+  /** The open tabs as last rendered, the place of the one on screen, and which hold work not stored yet. */
+  getTabs: TabShell['getTabs'];
+  /** Changes the tab at a place. */
+  updateTab: TabShell['updateTab'];
+  /** Puts what a room holds into the tab at a place: not an edit of this person's. */
+  applyRemoteTab: (index: number, partial: Partial<Workflow>) => void;
+  /** Adds a blank tab after the last one and shows it. */
+  addTab: () => void;
+  showTab: (index: number) => void;
   openCloudWorkflow: (id: string) => Promise<boolean>;
   /** Tells the save queue which workflow a live room of several people is writing (null: none). */
   setSharedWorkflow: (workflowId: string | null) => void;
@@ -68,43 +67,58 @@ export interface CollabLayerProps {
 const LOCAL_WRITE_ROLES = new Set(['owner', 'editor']);
 
 function CollabLayer({
-  workflowId, workflowName, openWorkflowIds, getWorkflow, applyRemoteWorkflow, openRoomTab, openWorkflowCopy,
+  workflowId, workflowName, openWorkflowIds, getTabs, updateTab, applyRemoteTab, addTab, showTab,
   openCloudWorkflow, setSharedWorkflow, frameWorkflow, accountSignIn,
 }: CollabLayerProps) {
-  const shellRef = useRef({ getWorkflow, applyRemoteWorkflow, openRoomTab, openWorkflowCopy, openCloudWorkflow, frameWorkflow });
-  shellRef.current = { getWorkflow, applyRemoteWorkflow, openRoomTab, openWorkflowCopy, openCloudWorkflow, frameWorkflow };
+  const shellRef = useRef({ getTabs, updateTab, applyRemoteTab, addTab, showTab, openCloudWorkflow, frameWorkflow });
+  shellRef.current = { getTabs, updateTab, applyRemoteTab, addTab, showTab, openCloudWorkflow, frameWorkflow };
+  // A room is tied to its workflow: its tab is found by workflow id, never by what is on screen.
+  const [tabOf] = useState(() => (id: string): Workflow | null => (
+    shellRef.current.getTabs().workflows.find(tab => tab.id === id) ?? null
+  ));
   const workflowIdRef = useRef(workflowId);
   workflowIdRef.current = workflowId;
   // The room documents of this session, one per open tab whose room was opened.
-  const [docs] = useState(() => new RoomDocs());
+  // A room of the app's backend has no revisions to tell a tab's age by, so
+  // what each tab last shared with its room is remembered in this browser.
+  const [docs] = useState(() => new RoomDocs(COLLAB_TRANSPORT === 'local'));
+  // A document holds what one person has not sent yet, and what is remembered
+  // is that person's: neither outlives them. This is the first effect of the
+  // unit, so nothing reads the documents of whoever was here before.
+  const authUser = useAtomValue(authUserAtom);
+  const invite = useAtomValue(cloudInviteSessionAtom);
+  const guest = invite && !invite.member ? invite : null;
+  const person = `${authUser?.id ?? ''}\n${guest ? `${guest.workflowId}\n${guest.name}` : ''}`;
+  useEffect(() => {
+    docs.setOwner(person);
+  }, [docs, person]);
 
   const shell = useMemo<SessionShell>(() => ({
-    getWorkflow: () => shellRef.current.getWorkflow(workflowIdRef.current)!,
+    getWorkflow: () => tabOf(workflowIdRef.current)!,
     openRoomTab: (id, room = {}) => {
-      // An open tab of that id is the room's tab only when it holds nothing,
-      // what the invitation hands over, or what it held when it last matched
-      // the room. Anything else is the person's own and stays theirs.
-      const open = shellRef.current.getWorkflow(id);
-      const roomsTab = !open || room.own || isBlank(open) || docs.get(id)?.sync?.bound
-        || roomContentId(open) === (room.content ? roomContentId(room.content) : docs.matchedContent(id));
-      shellRef.current.openRoomTab(id, { content: room.content, aside: !roomsTab });
+      openRoomTab(shellRef.current, id, {
+        content: room.content,
+        // An open tab of that id is the room's tab only when it holds nothing,
+        // what the invitation hands over, or what it held when it last matched
+        // the room. Anything else is the person's own and stays theirs.
+        isRoomsTab: open => Boolean(room.own || isBlank(open) || docs.get(id)?.sync?.bound)
+          || roomContentId(open) === (room.content ? roomContentId(room.content) : docs.matchedContent(id)),
+        othersWithTabOnScreen: getRoster().length > 0,
+      });
+      // Opening a whole workflow into a tab ends with the canvas framing it.
+      if (room.content) shellRef.current.frameWorkflow(id);
     },
     openCloudWorkflow: id => shellRef.current.openCloudWorkflow(id),
-  }), [docs]);
+  }), [docs, tabOf]);
   const { session, ready, authDialog } = useCollabSession({ shell, accountSignIn });
 
   const editorMode = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
-  const authUser = useAtomValue(authUserAtom);
-  const invite = useAtomValue(cloudInviteSessionAtom);
   const requestedWorkflowId = useAtomValue(requestedWorkflowIdAtom);
   const identity = useEditorIdentity(workflowId);
   const who = useRef({ session, invite });
   who.current = { session, invite };
 
-  // A document holds what one person has not sent yet: it never outlives that
-  // person, the session or its tab.
-  const guest = invite && !invite.member ? invite : null;
-  const person = `${authUser?.id ?? ''}\n${guest ? `${guest.workflowId}\n${guest.name}` : ''}`;
+  // Nor does a document outlive the session or its tab.
   const sessionActive = session.status === 'active';
   useEffect(() => {
     if (!sessionActive) docs.dropAll();
@@ -113,6 +127,16 @@ function CollabLayer({
     docs.retain(new Set(openWorkflowIds.split('\n')));
   }, [docs, openWorkflowIds]);
   useEffect(() => () => docs.dropAll(), [docs]);
+  useEffect(() => {
+    const remember = () => docs.rememberAll();
+    const whenHidden = () => { if (document.visibilityState === 'hidden') remember(); };
+    window.addEventListener('pagehide', remember);
+    document.addEventListener('visibilitychange', whenHidden);
+    return () => {
+      window.removeEventListener('pagehide', remember);
+      document.removeEventListener('visibilitychange', whenHidden);
+    };
+  }, [docs]);
 
   // A room is open for the workflow on screen while the session is active and
   // the person has an identity in it: an account, or the guest session a share
@@ -126,7 +150,6 @@ function CollabLayer({
   const {
     room, localSessionId, connected, connecting, synced, offline, error, reconnectAttempt,
   } = useCollab(roomId, identity, docs, person);
-
 
   const setRoomId = useSetAtom(collabRoomIdAtom);
   useEffect(() => {
@@ -151,8 +174,11 @@ function CollabLayer({
       return who.current.session.joined?.workflowId === id || isTunnelGuest() ? 'localGuest' : 'localHost';
     };
     return {
-      getWorkflow: () => shellRef.current.getWorkflow(id),
-      applyRemote: partial => shellRef.current.applyRemoteWorkflow(id, partial),
+      getWorkflow: () => tabOf(id),
+      applyRemote: partial => {
+        const index = shellRef.current.getTabs().workflows.findIndex(tab => tab.id === id);
+        if (index >= 0) shellRef.current.applyRemoteTab(index, partial);
+      },
       onRemoteFill: () => shellRef.current.frameWorkflow(id),
       role,
       canWrite: () => {
@@ -174,18 +200,22 @@ function CollabLayer({
         });
       },
 
-      savedBase: () => rowBase(workflowDocuments, id, shellRef.current.getWorkflow(id)),
+      savedBase: () => rowBase(workflowDocuments, id, tabOf(id)),
       matched: () => docs.matchedContent(id),
       noteMatched: content => docs.noteMatched(id, content),
-      beforeReplace: () => workflowDocuments.contentReplaced(id, shellRef.current.getWorkflow(id) ?? undefined),
+      beforeReplace: () => workflowDocuments.contentReplaced(id, tabOf(id) ?? undefined),
       ask: askRoomQuestion,
       keepCopy: (workflow, of) => {
         const name = workflow.name || i18n.t('common.untitled');
-        shellRef.current.openWorkflowCopy({
+        const copy = {
           ...workflow,
+          id: createWorkflowId(),
           name: of === 'mine' ? i18n.t('cloudSave.copyName', { name }) : i18n.t('collab.firstSync.sessionCopyName', { name }),
-        });
-
+        };
+        // The session's version was not made here; a copy of the tab is what the tab was.
+        if (of === 'mine') foreignContent.copy(id, copy.id);
+        else noteForeignContent(null, copy);
+        openCopyTab(shellRef.current, copy);
       },
       onBound: () => stampRef.current(id),
     };

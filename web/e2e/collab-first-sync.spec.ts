@@ -1,0 +1,230 @@
+import { test, expect, type Browser, type BrowserContext, type Page, type WebSocketRoute } from '@playwright/test';
+
+// Two people on the app's own backend, each in a browser profile of their own:
+// real sign-in, real rooms, the real collaboration socket. Nothing is stubbed,
+// so these need the backend the suite is started with.
+
+interface StoredWorkflow {
+  id: string;
+  name: string;
+  nodes: Array<{ id: string }>;
+  parameters?: Array<{ name: string; value?: unknown }>;
+  comments?: Array<{ id: string; content: string }>;
+}
+
+const text = (id: string, y: number, value: string) => ({ id, type: 'string_primitive', position: [80, y], params: { value } });
+
+/** A workflow of the person's own, as a desktop or self-hosted editor restores it from this browser. */
+function workflow(id: string, name: string, nodes: object[], more: object = {}) {
+  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [], ...more };
+}
+
+const hostWorkflow = (id: string) => workflow(id, 'Trim and QC', [text(`string_primitive_${id}_1`, 120, 'reads_R1.fastq.gz')], {
+  parameters: [{ name: 'threads', type: 'INT', value: 8 }],
+  comments: [{
+    id: `comment-${id}`, workflow_id: id, node_id: null, parent_id: null, user_id: 'host', user_name: 'Ada Host',
+    user_color: '#3b82f6', content: 'check adapter content before the run', resolved: false,
+    created_at: '2026-11-26T08:00:00.000Z', updated_at: '2026-11-26T08:00:00.000Z', replies: [],
+  }],
+});
+
+async function person(browser: Browser, baseURL: string | undefined, tabs: object[]): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } });
+  await context.addInitScript(stored => {
+    localStorage.setItem('bionodulo.language', 'en');
+    // Once: a reload or a link opened later must find what the editor stored since.
+    if (stored.length === 0 || localStorage.getItem('e2e.seeded')) return;
+    localStorage.setItem('e2e.seeded', '1');
+    localStorage.setItem('bionodulo.local.workflows', JSON.stringify({ workflows: stored, activeIndex: 0 }));
+  }, tabs);
+  return { context, page: await context.newPage() };
+}
+
+async function open(page: Page, path: string) {
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
+  await page.locator('#bn-boot').waitFor({ state: 'detached' });
+  await page.locator('.react-flow__pane').first().waitFor();
+}
+
+async function signIn(page: Page, name: string) {
+  const dialog = page.getByRole('dialog').first();
+  await dialog.locator('input[type="text"]').first().fill(name);
+  await dialog.locator('.btn-primary').first().click();
+}
+
+/** Creates a room for the workflow on screen and returns its invitation. */
+async function createLink(page: Page, name: string): Promise<{ workflow_id: string; invite_token: string }> {
+  const answered = page.waitForResponse(response => /\/api\/collab\/rooms$/.test(new URL(response.url()).pathname)
+    && response.request().method() === 'POST');
+  await page.locator('.collab-badge').click();
+  await page.getByRole('menuitem', { name: 'Create collaboration link' }).click();
+  await signIn(page, name);
+  const room = await (await answered).json() as { workflow_id: string; invite_token: string };
+  await expect(page.getByRole('dialog', { name: 'Share workflow' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.collab-badge')).toContainText('Live');
+  return room;
+}
+
+/** The tabs as this browser stores them, once the write that follows a change has been made. */
+function storedTabs(page: Page): Promise<StoredWorkflow[]> {
+  return page.evaluate(() => (JSON.parse(localStorage.getItem('bionodulo.local.workflows') || '{"workflows":[]}') as {
+    workflows: StoredWorkflow[];
+  }).workflows);
+}
+
+/** What the backend's room holds, read with this person's sign-in. */
+function roomOf(page: Page, workflowId: string) {
+  return page.evaluate(async id => {
+    const token = localStorage.getItem('bionodulo_auth_token');
+    const response = await fetch(`/api/collab/workflows/${encodeURIComponent(id)}/snapshot`, { headers: { Authorization: `Bearer ${token}` } });
+    return (await response.json() as { snapshot: { meta: { parameters?: unknown[] }; nodes: object; comments?: object } }).snapshot;
+  }, workflowId);
+}
+
+/** Adds a node the way a person does: a double-click on an empty spot of the canvas, a search, Enter. */
+async function addNode(page: Page, search: string) {
+  const nodes = page.locator('.react-flow__node');
+  const before = await nodes.count();
+  const spot = await page.evaluate(() => {
+    const pane = document.querySelector('.react-flow__pane')!;
+    const rect = pane.getBoundingClientRect();
+    for (const [fx, fy] of [[0.55, 0.8], [0.7, 0.6], [0.3, 0.85], [0.8, 0.75], [0.5, 0.15]]) {
+      const x = rect.left + rect.width * fx;
+      const y = rect.top + rect.height * fy;
+      if (document.elementFromPoint(x, y) === pane) return { x, y };
+    }
+    return null;
+  });
+  expect(spot, 'an empty spot on the canvas').not.toBeNull();
+  await page.mouse.dblclick(spot!.x, spot!.y);
+  await page.locator('.quick-add-input').waitFor();
+  await page.keyboard.type(search);
+  await page.locator('.quick-add-list [role="option"]').first().waitFor();
+  await page.keyboard.press('Enter');
+  await expect(nodes).toHaveCount(before + 1);
+}
+
+/** Ends the session, so the backend stops asking the next spec's editor for a sign-in. */
+async function stopSession(page: Page) {
+  await page.locator('.collab-badge').click();
+  await page.getByRole('menuitem', { name: 'Stop collaboration' }).click();
+  await expect(page.locator('.collab-badge')).not.toContainText('Live');
+}
+
+test.describe('a collaboration room on the app\'s own backend', () => {
+  test.describe.configure({ mode: 'serial', timeout: 90_000 });
+
+  test('a host keeps the parameters and comments of its workflow through Create link, and the room gets them', async ({ browser, baseURL }) => {
+    const host = await person(browser, baseURL, [hostWorkflow('e2e-host-keeps')]);
+    await open(host.page, '/');
+    await createLink(host.page, 'Ada Host');
+
+    await expect.poll(async () => (await storedTabs(host.page))[0]?.parameters).toEqual([{ name: 'threads', type: 'INT', value: 8 }]);
+    // Longer than the write that follows a change of the tab: nothing takes them away after the first sync either.
+    await host.page.waitForTimeout(1500);
+    const [tab] = await storedTabs(host.page);
+    expect(tab.id).toBe('e2e-host-keeps');
+    expect(tab.parameters).toEqual([{ name: 'threads', type: 'INT', value: 8 }]);
+    expect(tab.comments?.map(comment => comment.content)).toEqual(['check adapter content before the run']);
+    expect(tab.nodes).toHaveLength(1);
+
+    const room = await roomOf(host.page, 'e2e-host-keeps');
+    expect(room.meta.parameters).toEqual([{ name: 'threads', type: 'INT', value: 8 }]);
+    expect(Object.keys(room.comments ?? {})).toEqual(['comment-e2e-host-keeps']);
+    await stopSession(host.page);
+    await host.context.close();
+  });
+
+  test('a guest with a workflow of their own joins into a tab of its own, and a refused join changes nothing', async ({ browser, baseURL }) => {
+    const host = await person(browser, baseURL, [hostWorkflow('e2e-host-joined')]);
+    await open(host.page, '/');
+    const room = await createLink(host.page, 'Ada Host');
+
+    const mine = workflow('e2e-guest-own', 'My analysis', [text('string_primitive_own_1', 100, 'mine 1'), text('string_primitive_own_2', 300, 'mine 2')]);
+    const guest = await person(browser, baseURL, [mine]);
+    await open(guest.page, `/?workflow=${encodeURIComponent(room.workflow_id)}&invite=${encodeURIComponent(room.invite_token)}`);
+    await signIn(guest.page, 'Grace Guest');
+    await expect(guest.page.locator('.collab-badge')).toContainText('Live');
+    await expect(guest.page.getByRole('tab')).toHaveText([/My analysis/, /Trim and QC/]);
+    // The room's workflow fills the room's tab.
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(1);
+    await expect.poll(async () => (await storedTabs(guest.page)).map(tab => [tab.id, tab.name, tab.nodes.length])).toEqual([
+      ['e2e-guest-own', 'My analysis', 2], ['e2e-host-joined', 'Trim and QC', 1],
+    ]);
+    const roomTab = (await storedTabs(guest.page))[1];
+    expect(roomTab.parameters).toEqual([{ name: 'threads', type: 'INT', value: 8 }]);
+    expect(roomTab.comments?.map(comment => comment.content)).toEqual(['check adapter content before the run']);
+    await guest.page.getByRole('tab', { name: /My analysis/ }).click();
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(2);
+
+    // Someone with an invitation the host never made: nothing on their screen changes.
+    const stranger = await person(browser, baseURL, [mine]);
+    await open(stranger.page, `/?workflow=${encodeURIComponent(room.workflow_id)}&invite=not-an-invitation`);
+    await signIn(stranger.page, 'Mallory');
+    await expect(stranger.page.getByText('Could not join collaboration').first()).toBeVisible();
+    await expect(stranger.page.getByRole('tab')).toHaveText([/My analysis/]);
+    await expect(stranger.page.locator('.react-flow__node')).toHaveCount(2);
+    expect((await storedTabs(stranger.page)).map(tab => tab.id)).toEqual(['e2e-guest-own']);
+
+    await stranger.context.close();
+    await guest.context.close();
+    await stopSession(host.page);
+    await host.context.close();
+  });
+
+  test('an edit made while the connection is down survives a look at another tab and reaches the room', async ({ browser, baseURL }) => {
+    const host = await person(browser, baseURL, [
+      hostWorkflow('e2e-host-offline'), workflow('e2e-host-other', 'Other work', [text('string_primitive_other_1', 150, 'something else')]),
+    ]);
+    // The host's collaboration socket goes through a switch that takes the connection away.
+    const line = { down: false, open: new Set<{ ws: WebSocketRoute; server: WebSocketRoute }>() };
+    await host.page.routeWebSocket(/\/ws\/collab\//, ws => {
+      if (line.down) {
+        void ws.close({ code: 3001, reason: 'offline' });
+        return;
+      }
+      const entry = { ws, server: ws.connectToServer() };
+      line.open.add(entry);
+      ws.onClose(() => { line.open.delete(entry); void entry.server.close(); });
+    });
+    await open(host.page, '/');
+    const room = await createLink(host.page, 'Ada Host');
+    const guest = await person(browser, baseURL, []);
+    await open(guest.page, `/?workflow=${encodeURIComponent(room.workflow_id)}&invite=${encodeURIComponent(room.invite_token)}`);
+    await signIn(guest.page, 'Grace Guest');
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(1);
+    await expect(host.page.locator('.collab-badge')).toContainText('2');
+
+    line.down = true;
+    for (const entry of [...line.open]) {
+      void entry.ws.close({ code: 3001, reason: 'offline' });
+      void entry.server.close();
+    }
+    await expect(host.page.locator('.collab-badge')).not.toContainText('Live');
+    await addNode(host.page, 'sleep');
+    await expect(host.page.locator('.react-flow__node')).toHaveCount(2);
+
+    await host.page.getByRole('tab', { name: /Other work/ }).click();
+    await expect(host.page.locator('.react-flow__node')).toHaveCount(1);
+    // The room goes on without the host meanwhile.
+    await addNode(guest.page, 'debug');
+    await host.page.getByRole('tab', { name: /Trim and QC/ }).click();
+    await expect(host.page.locator('.react-flow__node')).toHaveCount(2);
+    // The guest has not got the host's edit: it exists in the host's editor only.
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(2);
+
+    line.down = false;
+    await expect(host.page.locator('.collab-badge')).toContainText('Live', { timeout: 60_000 });
+    // Both edits on both sides: the host's own from while it was away, and the guest's.
+    await expect(host.page.locator('.react-flow__node')).toHaveCount(3);
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(3);
+    await expect(host.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
+    await expect(guest.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
+    expect(Object.keys((await roomOf(host.page, 'e2e-host-offline')).nodes)).toHaveLength(3);
+
+    await guest.context.close();
+    await stopSession(host.page);
+    await host.context.close();
+  });
+});

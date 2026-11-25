@@ -12,9 +12,7 @@ import { workflowDocuments } from '../../features/workflow/documents';
 import { offerLocalDraftImport } from '../../features/workflow/importLocalDrafts';
 import { loadLocalWorkflows, LocalWorkflowWriter } from '../../features/workflow/localWorkflowStore';
 import {
-  createRequestId, emptyWorkflow, isHostedEditorBuild, isSubstantiveDraft, normalizeWorkflow, workflowSaveKey,
-  type OpenWorkflow,
-
+  createRequestId, emptyWorkflow, isHostedEditorBuild, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
 } from '../../features/workflow/openWorkflow';
 import { cloudSaveState, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
 import { useCloudSaveNotices } from '../../features/workflow/useCloudSaveNotices';
@@ -244,10 +242,10 @@ export function useWorkflow() {
     updateWorkflow(index, partial);
   }, [updateWorkflow]);
 
-  const appendTab = useCallback((added: OpenWorkflow, show = true) => {
-    if (show) workflowDocuments.announceLeave();
+  const appendTab = useCallback((added: OpenWorkflow) => {
+    workflowDocuments.announceLeave();
     setWorkflows(prev => {
-      if (show) select(prev.length);
+      select(prev.length);
       return [...prev, added];
     });
   }, [select]);
@@ -270,65 +268,15 @@ export function useWorkflow() {
   /**
    * Opens a workflow in a new tab and returns the tab's id. With
    * `distinctName`, a name another open tab has gets " (2)", " (3)": an
-   * import of a file opened before, a duplicate. With `background` the tab on
-   * screen stays on screen.
+   * import of a file opened before, a duplicate.
    */
-  const addWorkflow = useCallback((wf: Workflow, options: { distinctName?: boolean; background?: boolean } = {}): string => {
+  const addWorkflow = useCallback((wf: Workflow, options: { distinctName?: boolean } = {}): string => {
     const name = options.distinctName && wf.name
       ? distinctWorkflowName(wf.name, current.current.map(open => open.name || '')) : wf.name;
     const added = tabFor(name === wf.name ? wf : { ...wf, name });
-    appendTab(added, !options.background);
+    appendTab(added);
     return added.id;
   }, [tabFor, appendTab]);
-
-  /**
-   * Brings the workflow of a collaboration room on screen under exactly the
-   * room's id: a room is named by its workflow's id, so no other id will do.
-   * - A tab with that id is open: it is shown as it is (a blank one takes
-   *   `content`). With `aside` it first goes on under a new id, with its undo
-   *   steps, its saved state and its camera, and the room gets a tab of its own.
-   * - Else, with `fillActive`, the tab on screen takes the id: the caller says
-   *   so only for a blank tab that holds nothing of the person's.
-   * - Else a new tab.
-   * `content` is what the room's tab starts with; without it the tab is blank
-   * until the room fills it. Either way it was not made here.
-   */
-  const openRoomTab = useCallback((id: string, options: { content?: Workflow; aside?: boolean; fillActive?: boolean } = {}) => {
-    workflowDocuments.announceLeave();
-    const tabs = current.current;
-    const blank = (wf: OpenWorkflow) => !isSubstantiveDraft(wf) && !wf.comments?.length;
-    const filled = (from: OpenWorkflow): OpenWorkflow => {
-      const tab = normalizeWorkflow({ ...from, ...options.content, id });
-      if (options.content) noteForeignContent(null, tab);
-      return tab;
-    };
-    let openAt = tabs.findIndex(wf => wf.id === id);
-    // A row of this account is never the copy of a room: it is the workflow.
-    const asideId = openAt >= 0 && options.aside && !queue.isServerBacked(id) ? createWorkflowId() : null;
-    if (asideId) {
-      workflowDocuments.rename(id, asideId);
-      openAt = -1;
-    }
-    if (openAt >= 0) {
-      const open = tabs[openAt];
-      if (options.content && blank(open)) setWorkflows(prev => prev.map(wf => (wf.id === id ? filled(wf) : wf)));
-      select(openAt);
-      return;
-    }
-    const activeTab = tabs.find(wf => wf.id === activeId.current);
-    const fillId = options.fillActive && activeTab && activeTab.id !== id ? activeTab.id : null;
-    if (fillId) workflowDocuments.rename(fillId, id);
-    addedTabIds.current.add(id);
-    const aside = (list: OpenWorkflow[]) => list.map(wf => (asideId && wf.id === id ? { ...wf, id: asideId } : wf));
-    if (fillId) {
-      setWorkflows(prev => aside(prev).map(wf => (wf.id === fillId ? filled(wf) : wf)));
-      return;
-    }
-    setWorkflows(prev => {
-      select(prev.length);
-      return [...aside(prev), filled(emptyWorkflow())];
-    });
-  }, [queue, select]);
 
   /**
    * Opens closed tabs again at the places they had, as far as the strip still
@@ -473,7 +421,7 @@ export function useWorkflow() {
     activeWorkflow,
     dirtyIds, markSaved, tabSaves, saveStateOf,
     validation: masked ? { valid: true, errors: [] } : validation,
-    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, openRoomTab, closeTab, closeTabs, reopenTabs,
+    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, closeTab, closeTabs, reopenTabs,
     reorderWorkflows, setActiveIndex,
     isCloudRow: queue.isServerBacked.bind(queue),
     addCloudWorkflow: cloud.addCloudWorkflow, openCloudWorkflow: cloud.openCloudWorkflow, newCloudWorkflow: cloud.newCloudWorkflow,

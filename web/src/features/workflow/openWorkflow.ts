@@ -1,5 +1,5 @@
 import type { Workflow } from '../../types';
-import { rowToWorkflow, workflowDefinition, type WorkflowRow } from '../../api/website';
+import { workflowDefinition } from '../../api/website';
 import i18n from '../../i18n';
 import { usableEdges, withEdgeIds } from '../../utils/workflowEdges';
 import { createWorkflowId } from '../../utils/workflowId';
@@ -66,14 +66,7 @@ export function workflowSaveKey(wf: Workflow): string {
   return key;
 }
 
-/** The workflow a save key was made of, as a row holding it would be read. It has no id. */
-export function workflowOfSaveKey(saveKey: string): Workflow {
-  const saved = JSON.parse(saveKey) as { name: string; description: string | null; definition: WorkflowRow['definition'] };
-  return rowToWorkflow({ id: '', name: saved.name, description: saved.description, definition: saved.definition });
-}
-
 /** A draft worth keeping: anything but an untouched blank workflow. */
-
 export function isSubstantiveDraft(wf: Workflow): boolean {
   return Boolean(wf.cloudPending || wf.nodes?.length || wf.edges?.length || wf.groups?.length
     || wf.parameters?.length || wf.description?.trim() || wf.name !== i18n.t('common.untitled'));

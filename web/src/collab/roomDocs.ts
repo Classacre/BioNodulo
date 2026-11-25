@@ -10,6 +10,21 @@ export interface RoomDoc {
 /** How many workflows this editor remembers the last room content of. */
 const MAX_MATCHED = 200;
 
+/** Where the last room content of each workflow is kept in this browser. */
+export const ROOM_MATCH_KEY = 'bionodulo.collab.roomMatch.v1';
+
+function readMatched(owner: string | null): Map<string, string> {
+  try {
+    const stored = JSON.parse(localStorage.getItem(ROOM_MATCH_KEY) ?? 'null') as { owner?: unknown; matched?: unknown } | null;
+    if (!stored || stored.owner !== owner || !Array.isArray(stored.matched)) return new Map();
+    return new Map(stored.matched.filter((entry): entry is [string, string] => (
+      Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'string'
+    )));
+  } catch {
+    return new Map();
+  }
+}
+
 /**
  * The room documents of one person's session, one per workflow whose room was
  * opened, kept for as long as that workflow's tab is open.
@@ -30,22 +45,29 @@ const MAX_MATCHED = 200;
  * shipped template, 305 kB as a file, is a document of 110 kB when encoded),
  * and growing little with edits, since a replaced value is collected. Plus
  * one short text per workflow for `matched`.
-
  */
 export class RoomDocs {
   private docs = new Map<string, RoomDoc>();
   private owner: string | null = null;
   // Per workflow, the id of the content its tab and its room last agreed on
-  // (roomContentId), oldest first. It outlives the document: the next session
-  // reads from it whether the tab was changed since.
+  // (roomContentId), oldest first. It outlives the document, and with
+  // `remember` the page: a later session reads from it whether the tab was
+  // changed since, and a tab that was not is the room's tab still.
   private matched = new Map<string, string>();
 
-  /** Whose documents these are. Another person starts with none. */
+  /**
+   * `remember`: keep `matched` in this browser, for rooms without revisions
+   * (the app's own backend), where nothing else says whether a tab that comes
+   * back after a reload still holds what its room held.
+   */
+  constructor(private readonly remember = false) {}
+
+  /** Whose documents these are. Another person starts with none, and with what this browser remembers for them. */
   setOwner(owner: string | null): void {
     if (owner === this.owner) return;
     this.dropAll();
-    this.matched.clear();
     this.owner = owner;
+    this.matched = this.remember ? readMatched(owner) : new Map();
   }
 
   get(workflowId: string | null | undefined): RoomDoc | undefined {
@@ -91,19 +113,29 @@ export class RoomDocs {
     return Array.from(this.docs.keys());
   }
 
-  matchedContent
-(workflowId: string): string | undefined {
+  /** The page is going away: what every bound tab and its room agree on now is what a reload finds. */
+  rememberAll(): void {
+    for (const entry of this.docs.values()) entry.sync?.remember();
+  }
+
+  matchedContent(workflowId: string): string | undefined {
     return this.matched.get(workflowId);
   }
 
   /** The tab left its room holding this content; null when it may hold more than the room got. */
   noteMatched(workflowId: string, content: string | null): void {
+    if (this.matched.get(workflowId) === (content ?? undefined)) return;
     this.matched.delete(workflowId);
-    if (content === null) return;
-    this.matched.set(workflowId, content);
+    if (content !== null) this.matched.set(workflowId, content);
     for (const oldest of this.matched.keys()) {
       if (this.matched.size <= MAX_MATCHED) break;
       this.matched.delete(oldest);
+    }
+    if (!this.remember) return;
+    try {
+      localStorage.setItem(ROOM_MATCH_KEY, JSON.stringify({ owner: this.owner, matched: Array.from(this.matched) }));
+    } catch {
+      /* storage blocked or full: remembered for this page only */
     }
   }
 }

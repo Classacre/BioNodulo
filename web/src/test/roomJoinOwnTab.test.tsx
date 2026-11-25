@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import type { RoomDocs } from '../collab/roomDocs';
+import { openRoomTab, type JoinedRoom } from '../collab/roomTab';
 import type { CollabRoomState } from '../collab/useCollab';
 import { roomContentId, workflowToDoc } from '../collab/yjsDoc';
 import { foreignContent } from '../features/runs/foreignContent';
@@ -169,34 +170,50 @@ afterEach(() => {
 describe('a tab for a joined room', () => {
   function editor(open: Workflow[]) {
     localStorage.setItem('bionodulo.local.workflows', JSON.stringify({ workflows: open, activeIndex: 0 }));
-    return renderHook(() => useWorkflow());
+    const hook = renderHook(() => useWorkflow());
+    /** The join, as the collaboration unit makes it on the editor's tabs. */
+    const join = (id: string, room: Partial<JoinedRoom> = {}) => act(() => {
+      const now = hook.result.current;
+      openRoomTab({
+        getTabs: () => ({ workflows: now.workflows, activeIndex: now.activeIndex, unsaved: now.dirtyIds }),
+        updateTab: now.updateWorkflow, addTab: now.addTab, showTab: now.setActiveIndex,
+      }, id, { isRoomsTab: () => true, othersWithTabOnScreen: false, ...room });
+    });
+    return { ...hook, join };
   }
 
-  it('is a new tab with exactly the room\'s id when the tab on screen holds work', () => {
-    const { result } = editor([mine()]);
-    act(() => result.current.openRoomTab('room-1'));
+  it("is a new tab with exactly the room's id when the tab on screen holds work", () => {
+    const { result, join } = editor([mine()]);
+    join('room-1');
     expect(tabs(result.current as Editor)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']], ['room-1', 'Untitled', []]]);
     expect(result.current.activeWorkflow.id).toBe('room-1');
   });
 
-  it('is the tab on screen when the caller found that one blank and untouched', () => {
-    const { result } = editor([workflow('blank', 'Untitled', [])]);
-    act(() => result.current.openRoomTab('room-1', { fillActive: true }));
+  it('is the tab on screen when that one is blank and untouched', () => {
+    const { result, join } = editor([workflow('blank', 'Untitled', [])]);
+    join('room-1');
     expect(tabs(result.current as Editor)).toEqual([['room-1', 'Untitled', []]]);
   });
 
+  it('is not a blank tab that other people share: their room keeps its tab', () => {
+    const { result, join } = editor([workflow('blank', 'Untitled', [])]);
+    join('room-1', { othersWithTabOnScreen: true });
+    expect(tabs(result.current as Editor)).toEqual([['blank', 'Untitled', []], ['room-1', 'Untitled', []]]);
+    expect(result.current.activeWorkflow.id).toBe('room-1');
+  });
+
   it('is the open tab of that id, as it is', () => {
-    const { result } = editor([mine(), workflow('room-1', 'Their workflow', [node('h1')])]);
-    act(() => result.current.openRoomTab('room-1', { fillActive: true }));
+    const { result, join } = editor([mine(), workflow('room-1', 'Their workflow', [node('h1')])]);
+    join('room-1');
     expect(tabs(result.current as Editor)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']], ['room-1', 'Their workflow', ['h1']]]);
     expect(result.current.activeIndex).toBe(1);
   });
 
   it('leaves an open tab of that id that holds something else under a new id, with its saved state', () => {
-    const { result } = editor([workflow('room-1', 'My own', [node('own')]), mine()]);
+    const { result, join } = editor([workflow('room-1', 'My own', [node('own')]), mine()]);
     const savedKey = workflowSaveKey(result.current.workflows[0]);
     expect(workflowDocuments.savedKey('room-1')).toBe(savedKey);
-    act(() => result.current.openRoomTab('room-1', { aside: true }));
+    join('room-1', { isRoomsTab: () => false });
 
     const now = result.current.workflows;
     expect(now.map(open => [open.name, open.nodes.map(item => item.id)])).toEqual([
@@ -212,11 +229,18 @@ describe('a tab for a joined room', () => {
   });
 
   it('starts with what an invitation handed over, which no queue mode runs before the person has', () => {
-    const { result } = editor([mine()]);
-    act(() => result.current.openRoomTab('room-1', { content: hostWorkflow() }));
+    const { result, join } = editor([mine()]);
+    join('room-1', { content: hostWorkflow() });
     expect(tabs(result.current as Editor)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']], ['room-1', 'Host workflow', ['h1']]]);
     expect(foreignContent.has('room-1')).toBe(true);
     expect(foreignContent.has('mine')).toBe(false);
+  });
+
+  it("fills a blank open tab of that id with what the invitation handed over, under the room's id whatever the content says", () => {
+    const { result, join } = editor([mine(), workflow('room-1', 'Untitled', [])]);
+    join('room-1', { content: { ...hostWorkflow(), id: 'another-id' } });
+    expect(tabs(result.current as Editor)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']], ['room-1', 'Host workflow', ['h1']]]);
+    expect(result.current.activeIndex).toBe(1);
   });
 });
 
@@ -308,6 +332,34 @@ describe('joining a room on the app\'s own backend', () => {
     act(() => { connection.state = connection.closed; requestCollab({ type: 'join', target: ROOM }); });
     await joined();
     expect(tabs(api.current)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']], ['room-1', 'Host workflow', ['h1']]]);
+    view.unmount();
+  });
+
+  it("gives a guest who reloads the page and follows the link again the room's tab back, not a copy of it", async () => {
+    const first = editorWith([mine()]);
+    act(() => requestCollab({ type: 'join', target: ROOM }));
+    await joined();
+    roomArrives(hostWorkflow());
+    await waitFor(() => expect(tabNodes(first.api.current.activeWorkflow)).toEqual([['h1', {}]]));
+    // The page goes away: the tabs are stored, and what the room's tab shared with its room is remembered.
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    first.view.unmount();
+    act(() => dismissCollab());
+    connection.state = connection.closed;
+
+    const api: { current: Editor | null } = { current: null };
+    const view = render(<EditorWithRoom api={api} />);
+    expect(tabs(api.current!)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']], ['room-1', 'Host workflow', ['h1']]]);
+    act(() => requestCollab({ type: 'join', target: ROOM }));
+    await joined();
+    expect(tabs(api.current!)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']], ['room-1', 'Host workflow', ['h1']]]);
+    expect(api.current!.activeWorkflow.id).toBe('room-1');
+
+    // The room moved on meanwhile: the tab, unchanged since, takes it without a question.
+    backend.presence = [{ workflow_id: 'room-1', session_id: 'session-host' }];
+    roomArrives(workflow('room-1', 'Host workflow', [node('h1'), node('h2')]));
+    await waitFor(() => expect(tabNodes(api.current!.activeWorkflow)).toEqual([['h1', {}], ['h2', {}]]));
+    expect(getDialogSnapshot()).toEqual([]);
     view.unmount();
   });
 

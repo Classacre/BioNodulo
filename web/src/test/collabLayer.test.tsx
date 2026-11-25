@@ -75,10 +75,11 @@ function shell(nodes: WorkflowNode[] = [node('a')]) {
     workflowId: 'wf',
     workflowName: 'Shared',
     openWorkflowIds: 'wf',
-    getWorkflow: id => (id === tab.current.id ? tab.current : null),
-    applyRemoteWorkflow: vi.fn((_id: string, partial: Partial<Workflow>) => { tab.current = { ...tab.current, ...partial }; }),
-    openRoomTab: vi.fn(),
-    openWorkflowCopy: vi.fn(),
+    getTabs: () => ({ workflows: [tab.current], activeIndex: 0, unsaved: new Set<string>() }),
+    updateTab: vi.fn(),
+    applyRemoteTab: vi.fn((_index: number, partial: Partial<Workflow>) => { tab.current = { ...tab.current, ...partial }; }),
+    addTab: vi.fn(),
+    showTab: vi.fn(),
     openCloudWorkflow: vi.fn(async () => true),
 
     setSharedWorkflow: vi.fn(),
@@ -136,7 +137,7 @@ describe('the room of the open tab', () => {
 
     act(() => report({ connected: true, connecting: false, reconnectAttempt: 0 }));
     // Nothing put the room's older content back into the tab.
-    expect(props.applyRemoteWorkflow).not.toHaveBeenCalled();
+    expect(props.applyRemoteTab).not.toHaveBeenCalled();
     expect(tab.current.nodes.map(item => item.id)).toEqual(['a', 'b']);
     expect([...doc.getMap('nodes').keys()].sort()).toEqual(['a', 'b']);
   });

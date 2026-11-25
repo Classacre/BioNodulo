@@ -433,7 +433,7 @@ describe('the questions', () => {
   it('asks only about entries both sides changed, and "Keep mine" keeps the tab\'s', async () => {
     const { tab, doc, sync, asked } = sameNodeChanged('mine');
     await waitFor(() => expect(sync.bound).toBe(true));
-    expect(asked).toEqual([{ kind: 'overlap', workflowName: 'Shared', count: 1 }]);
+    expect(asked).toEqual([{ kind: 'overlap', workflowName: 'Shared' }]);
     const merged = [['a', { x: 'mine' }], ['added-here', {}], ['added-there', {}], ['b', {}]];
     expect(tabNodes(tab.current)).toEqual(merged);
     expect(roomNodes(doc)).toEqual(merged);
@@ -739,7 +739,8 @@ describe('a team member whose saved workflow is newer than its room', () => {
 
     await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
     const dialog = getDialogSnapshot()[0];
-    expect(dialog.choices?.map(choice => choice.label)).toEqual(['Use the session\'s version', 'Keep the saved version', 'Keep both']);
+    expect(dialog.title).toBe('Two versions of this workflow');
+    expect(dialog.choices?.map(choice => choice.label)).toEqual(['Use the session\'s version', 'Keep mine', 'Keep both']);
     expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 2 }], ['b', {}], ['c', {}]]);
     expect(roomNodes(doc)).toEqual([['a', { x: 1 }], ['unsaved', {}], ['z', {}]]);
 
@@ -879,6 +880,29 @@ describe('the room document of a tab', () => {
     expect(docs.get('wf')).toBeUndefined();
     expect(docs.matchedContent('wf')).toBeUndefined();
     expect(doc.isDestroyed).toBe(true);
+  });
+
+  it("remembers in this browser what a tab last shared with a room of the app's backend, for the same person only", () => {
+    const before = new RoomDocs(true);
+    before.setOwner('ada');
+    before.noteMatched('wf', 'content');
+    before.noteMatched('gone', 'other');
+    before.noteMatched('gone', null);
+
+    const reloaded = new RoomDocs(true);
+    reloaded.setOwner('ada');
+    expect(reloaded.matchedContent('wf')).toBe('content');
+    expect(reloaded.matchedContent('gone')).toBeUndefined();
+    const someoneElse = new RoomDocs(true);
+    someoneElse.setOwner('grace');
+    expect(someoneElse.matchedContent('wf')).toBeUndefined();
+
+    // Cloud rooms carry their own stamp: nothing of them is kept in the browser.
+    localStorage.clear();
+    const cloud = new RoomDocs();
+    cloud.setOwner('ada');
+    cloud.noteMatched('wf', 'content');
+    expect(localStorage.length).toBe(0);
   });
 
   it('takes what was done to its tab while the tab was away, like an edit made offline', async () => {

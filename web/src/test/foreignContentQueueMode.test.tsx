@@ -8,6 +8,7 @@ import { getDefaultStore, useAtomValue } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { RoomSync, type RoomHost } from '../collab/roomSync';
+import { openRoomTab } from '../collab/roomTab';
 
 import { workflowToDoc } from '../collab/yjsDoc';
 import {
@@ -181,7 +182,13 @@ describe('content a room handed the tab', () => {
     const editor = mountEditor(wf('mine', 'Mine', [fastqc()]), triggerRun);
     await tick(2000);
     // The join opens the room in a tab of its own, then the room's content arrives.
-    act(() => editor.hook.result.current.openRoomTab('room-1'));
+    act(() => {
+      const tabs = editor.hook.result.current;
+      openRoomTab({
+        getTabs: () => ({ workflows: tabs.workflows, activeIndex: tabs.activeIndex, unsaved: tabs.dirtyIds }),
+        updateTab: tabs.updateWorkflow, addTab: tabs.addTab, showTab: tabs.setActiveIndex,
+      }, 'room-1', { isRoomsTab: () => false, othersWithTabOnScreen: false });
+    });
     const server = new Y.Doc();
     workflowToDoc(wf('room-1', 'Host', [shell('echo from-the-room')]), server);
     const doc = new Y.Doc();

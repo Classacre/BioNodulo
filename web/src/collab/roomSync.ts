@@ -1,6 +1,7 @@
 import type * as Y from 'yjs';
+import { rowToWorkflow, type WorkflowRow } from '../api/website';
 import type { WorkflowDocuments } from '../features/workflow/documents';
-import { workflowOfSaveKey, workflowSaveKey } from '../features/workflow/openWorkflow';
+import { workflowSaveKey } from '../features/workflow/openWorkflow';
 import { logError } from '../state/logging';
 import type { Workflow, WorkflowNode } from '../types';
 import { createRemoteFillFit } from '../utils/cameraPolicy';
@@ -47,8 +48,15 @@ export interface RoomHost {
   onBound?: () => void;
 }
 
+/** The workflow a save key (workflowSaveKey) was made of, as a row holding it would be read. It has no id. */
+export function workflowOfSaveKey(saveKey: string): Workflow {
+  const saved = JSON.parse(saveKey) as { name: string; description: string | null; definition: WorkflowRow['definition'] };
+  return rowToWorkflow({ id: '', name: saved.name, description: saved.description, definition: saved.definition });
+}
+
 /**
- * A tab against the saved state of its cloud row, as `documents` keeps it:
+ * A tab against the saved state of its cloud row
+, as `documents` keeps it:
  * what the row holds, at which revision, and whether the tab holds anything
  * unsaved (a tab in conflict does). Null for a tab without a row.
  */
@@ -128,7 +136,6 @@ export class RoomSync {
     this.noteLocalEdit();
   }
 
-
   /** Whether the room's socket is open. Edits handed over while it is not are in the document only. */
   noteConnection(connected: boolean): void {
     this.connected = connected;
@@ -140,11 +147,19 @@ export class RoomSync {
     if (!this.connected) this.unsent = true;
   }
 
+  /**
+   * Notes what the tab and the room agree on now, for the next time they
+   * meet: when the document is dropped, and when the page goes away. Nothing
+   * is agreed while the document holds edits the room may never have got.
+   */
+  remember(): void {
+    if (this.state !== 'bound') return;
+    this.host.noteMatched(this.unsent ? null : docContentId(this.doc, this.host.getWorkflow() ?? { name: '', parameters: [] }));
+  }
+
   stop(): void {
     if (this.state === 'stopped') return;
-    if (this.state === 'bound') {
-      this.host.noteMatched(this.unsent ? null : docContentId(this.doc, this.host.getWorkflow() ?? { name: '', parameters: [] }));
-    }
+    this.remember();
     this.state = 'stopped';
     this.bridge?.unbind();
     this.bridge = null;
@@ -170,11 +185,9 @@ export class RoomSync {
     });
   }
 
-
   private async decideWith(others: number | null): Promise<void> {
     if (this.stopped) return;
     const tab = this.host.getWorkflow();
-
     if (!tab) {
       // The tab was closed while the room was on its way.
       this.state = 'waiting';
@@ -294,7 +307,7 @@ export class RoomSync {
     if (!base) return this.adopt(tab);
     let result = mergeRoomContent(base, tab, this.roomContent(tab));
     if (result.overlaps > 0) {
-      const answer = await this.ask({ kind: 'overlap', workflowName: tab.name, count: result.overlaps });
+      const answer = await this.ask({ kind: 'overlap', workflowName: tab.name });
       if (this.stopped || !answer) return;
       // Both sides may have moved while the question was open.
       const now = this.host.getWorkflow();

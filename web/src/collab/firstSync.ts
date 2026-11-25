@@ -122,7 +122,7 @@ export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
 export type RoomQuestion =
   | { kind: 'saved'; workflowName: string }
   | { kind: 'session'; workflowName: string }
-  | { kind: 'overlap'; workflowName: string; count: number };
+  | { kind: 'overlap'; workflowName: string };
 
 /**
  * The answer.

@@ -113,7 +113,6 @@ export const localRoomTransport: SessionTransport = {
 
   },
 
-
   leave() {
     // A tunnel address adopted from a link is dead once the room is left: the
     // next room on this machine talks to its own backend again.
