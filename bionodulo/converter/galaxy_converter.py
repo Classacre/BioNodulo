@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.converter.edge_utils import (
-    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes, node_outputs, validate_edge_ports,
+    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes, node_outputs,
+    refuse_unsupported_steps, validate_edge_ports,
 )
-from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_input_ports, node_parameters
+from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_input_ports, node_parameters, with_catalogue_ports
 from bionodulo.converter.roundtrip import restore_workflow_document, stamp_workflow_document
 from bionodulo.core.paths import plain_name_problem
 
@@ -23,17 +24,22 @@ from bionodulo.core.paths import plain_name_problem
 def export_to_galaxy(
     workflow: dict[str, Any],
     output_path: str | Path | None = None,
+    catalogue: dict[str, Any] | None = None,
 ) -> str:
     """Convert a BioNodulo workflow to Galaxy workflow JSON (.ga format).
 
     Args:
         workflow: BioNodulo workflow dict with ``nodes`` and ``edges``.
         output_path: If given, write the JSON to this path.
+        catalogue: The node catalogue (``NodeRegistry.object_info()``): a node
+            that carries no ports of its own (a template, an imported or saved
+            workflow) is converted with the ports of its type.
 
     Returns:
         The Galaxy workflow JSON as a string.
     """
-    nodes = executable_nodes(workflow)
+    nodes = executable_nodes(with_catalogue_ports(workflow, catalogue or {}))
+    refuse_unsupported_steps(nodes, _GALAXY_TOOLS, "Galaxy", "steps with a Galaxy Tool Shed counterpart (FastQC, MultiQC, fastp, BWA, STAR and a few more)")
     edges = executable_edges(workflow, nodes)
     validate_edge_ports(nodes, edges)
 
@@ -68,7 +74,7 @@ def export_to_galaxy(
             "uuid": str(_uuid.uuid4()),
             "label": node_id,
             "annotation": "BioNodulo node: " + node_type,
-            "tool_id": _node_type_to_galaxy_tool(node_type),
+            "tool_id": _GALAXY_TOOLS[node_type],
             "tool_version": widgets.get("tool_version", "1.0.0"),
             "name": node_type,
             "type": "tool",
@@ -245,29 +251,26 @@ def import_from_galaxy(
     })
 
 
-def _node_type_to_galaxy_tool(node_type: str) -> str:
-    mapping = {
-        "fastqc": "toolshed.g2.bx.psu.edu/repos/devteam/fastqc/fastqc/0.74+galaxy0",
-        "multiqc": "toolshed.g2.bx.psu.edu/repos/iuc/multiqc/multiqc/1.11+galaxy0",
-        "fastp": "toolshed.g2.bx.psu.edu/repos/iuc/fastp/fastp/0.23.2+galaxy0",
-        "trimmomatic": "toolshed.g2.bx.psu.edu/repos/pjbriggs/trimmomatic/trimmomatic/0.39",
-        "bowtie2": "toolshed.g2.bx.psu.edu/repos/devteam/bowtie2/bowtie2/2.4.5+galaxy0",
-        "bwa_mem": "toolshed.g2.bx.psu.edu/repos/devteam/bwa/bwa_mem/0.7.17.2",
-        "samtools_sort": "toolshed.g2.bx.psu.edu/repos/devteam/samtools_sort/samtools_sort/2.0.5",
-        "samtools_index": "toolshed.g2.bx.psu.edu/repos/devteam/samtools_index/samtools_index/2.0.5",
-        "bcftools_mpileup": "toolshed.g2.bx.psu.edu/repos/iuc/bcftools_mpileup/bcftools_mpileup/1.15.1+galaxy0",
-        "spades": "toolshed.g2.bx.psu.edu/repos/nml/spades/spades/3.15.5+galaxy0",
-        "prokka": "toolshed.g2.bx.psu.edu/repos/crs4/prokka/prokka/1.14.6+galaxy0",
-        "star_align": "toolshed.g2.bx.psu.edu/repos/iuc/rgrnastar/rna_star/2.7.10b+galaxy3",
-        "hisat2": "toolshed.g2.bx.psu.edu/repos/iuc/hisat2/hisat2/2.2.1+galaxy1",
-        "salmon_quant": "toolshed.g2.bx.psu.edu/repos/iuc/salmon/salmon/1.10.1+galaxy0",
-        "featurecounts": "toolshed.g2.bx.psu.edu/repos/iuc/featurecounts/featurecounts/2.0.3+galaxy0",
-        "kraken2": "toolshed.g2.bx.psu.edu/repos/iuc/kraken2/kraken2/2.1.2+galaxy0",
-        "iqtree": "toolshed.g2.bx.psu.edu/repos/iuc/iqtree/iqtree/2.2.2.7+galaxy0",
-    }
-    if node_type not in mapping:
-        raise ValueError(f"Cannot export unsupported node type '{node_type}' to Galaxy")
-    return mapping[node_type]
+# The node types a Galaxy step can stand for, and the Tool Shed tool of each.
+_GALAXY_TOOLS = {
+    "fastqc": "toolshed.g2.bx.psu.edu/repos/devteam/fastqc/fastqc/0.74+galaxy0",
+    "multiqc": "toolshed.g2.bx.psu.edu/repos/iuc/multiqc/multiqc/1.11+galaxy0",
+    "fastp": "toolshed.g2.bx.psu.edu/repos/iuc/fastp/fastp/0.23.2+galaxy0",
+    "trimmomatic": "toolshed.g2.bx.psu.edu/repos/pjbriggs/trimmomatic/trimmomatic/0.39",
+    "bowtie2": "toolshed.g2.bx.psu.edu/repos/devteam/bowtie2/bowtie2/2.4.5+galaxy0",
+    "bwa_mem": "toolshed.g2.bx.psu.edu/repos/devteam/bwa/bwa_mem/0.7.17.2",
+    "samtools_sort": "toolshed.g2.bx.psu.edu/repos/devteam/samtools_sort/samtools_sort/2.0.5",
+    "samtools_index": "toolshed.g2.bx.psu.edu/repos/devteam/samtools_index/samtools_index/2.0.5",
+    "bcftools_mpileup": "toolshed.g2.bx.psu.edu/repos/iuc/bcftools_mpileup/bcftools_mpileup/1.15.1+galaxy0",
+    "spades": "toolshed.g2.bx.psu.edu/repos/nml/spades/spades/3.15.5+galaxy0",
+    "prokka": "toolshed.g2.bx.psu.edu/repos/crs4/prokka/prokka/1.14.6+galaxy0",
+    "star_align": "toolshed.g2.bx.psu.edu/repos/iuc/rgrnastar/rna_star/2.7.10b+galaxy3",
+    "hisat2": "toolshed.g2.bx.psu.edu/repos/iuc/hisat2/hisat2/2.2.1+galaxy1",
+    "salmon_quant": "toolshed.g2.bx.psu.edu/repos/iuc/salmon/salmon/1.10.1+galaxy0",
+    "featurecounts": "toolshed.g2.bx.psu.edu/repos/iuc/featurecounts/featurecounts/2.0.3+galaxy0",
+    "kraken2": "toolshed.g2.bx.psu.edu/repos/iuc/kraken2/kraken2/2.1.2+galaxy0",
+    "iqtree": "toolshed.g2.bx.psu.edu/repos/iuc/iqtree/iqtree/2.2.2.7+galaxy0",
+}
 
 
 def _galaxy_tool_to_node_type(tool_id: str) -> str:

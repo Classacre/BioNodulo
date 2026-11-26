@@ -178,7 +178,7 @@ test('shows a converter rejection and offers no mislabeled CWL download', async 
   await page.getByRole('button', { name: /Export workflow/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Export workflow' });
   await dialog.getByRole('tab', { name: 'CWL', exact: true }).click();
-  await expect(dialog).toContainText("Cannot export unsupported node type 'fastqc' to CWL");
+  await expect(dialog).toContainText("Cannot export to CWL: unsupported node type for 'FastQC' (fastqc), 'MultiQC' (multiqc).");
   await expect(dialog.getByRole('button', { name: 'Download .cwl-bundle.json' })).toBeDisabled();
 });
 

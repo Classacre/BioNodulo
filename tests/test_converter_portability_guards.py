@@ -11,15 +11,25 @@ from bionodulo.converter.nextflow_converter import export_to_nextflow, import_fr
 from bionodulo.converter.snakemake_converter import export_to_snakemake, import_from_snakemake
 
 
+# Two node types each format can express: the graph checks run only on steps
+# the format supports (an unsupported one is refused first, by name).
+_TYPES = {
+    export_to_cwl: ("filter_rows", "merge_tables"),
+    export_to_galaxy: ("fastqc", "multiqc"),
+    export_to_nextflow: ("fastqc", "multiqc"),
+    export_to_snakemake: ("fastqc", "multiqc"),
+}
+
+
 @pytest.mark.parametrize("exporter", [
     export_to_cwl, export_to_galaxy, export_to_nextflow, export_to_snakemake,
 ])
 def test_export_rejects_dangling_executable_edge(exporter) -> None:
     workflow = {
-        "nodes": [{"id": "qc", "type": "fastqc", "outputs": {"html": {}}}],
+        "nodes": [{"id": "qc", "type": _TYPES[exporter][0], "outputs": {"html": {}}}],
         "edges": [{"id": "broken", "source": "missing", "target": "qc"}],
     }
-    with pytest.raises(ValueError, match="unknown executable node"):
+    with pytest.raises(ValueError, match="'missing': no step with that id is in the workflow"):
         exporter(workflow)
 
 
@@ -27,9 +37,10 @@ def test_export_rejects_dangling_executable_edge(exporter) -> None:
     export_to_cwl, export_to_galaxy, export_to_nextflow, export_to_snakemake,
 ])
 def test_export_rejects_duplicate_nodes_cycles_and_wrong_ports(exporter) -> None:
+    first, second = _TYPES[exporter]
     nodes = [
-        {"id": "a", "type": "fastqc", "inputs": {"reads": {}}, "outputs": {"report_dir": {}}},
-        {"id": "b", "type": "multiqc", "inputs": {"reports": {}},
+        {"id": "a", "type": first, "inputs": {"reads": {}}, "outputs": {"report_dir": {}}},
+        {"id": "b", "type": second, "inputs": {"reports": {}},
          "outputs": {"report": {}, "data_dir": {}}},
     ]
     with pytest.raises(ValueError, match="Duplicate workflow node id"):

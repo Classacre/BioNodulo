@@ -13,26 +13,35 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.converter.edge_utils import (
-    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes, node_outputs, validate_edge_ports,
+    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes,
+    refuse_unsupported_steps, step_name, node_outputs, validate_edge_ports,
 )
-from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_option_widgets
+from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_option_widgets, with_catalogue_ports
 from bionodulo.converter.roundtrip import restore_workflow_source, stamp_workflow_source
+
+
+_SUPPORTED_TYPES = frozenset({"fastqc", "multiqc"})
 
 
 def export_to_nextflow(
     workflow: dict[str, Any],
     output_path: str | Path | None = None,
+    catalogue: dict[str, Any] | None = None,
 ) -> str:
     """Convert a BioNodulo workflow to a NextFlow main.nf script.
 
     Args:
         workflow: BioNodulo workflow dict with ``nodes`` and ``edges``.
         output_path: If given, write the script to this path.
+        catalogue: The node catalogue (``NodeRegistry.object_info()``): a node
+            that carries no ports of its own (a template, an imported or saved
+            workflow) is converted with the ports of its type.
 
     Returns:
         The NextFlow script content as a string.
     """
-    nodes = executable_nodes(workflow)
+    nodes = executable_nodes(with_catalogue_ports(workflow, catalogue or {}))
+    refuse_unsupported_steps(nodes, _SUPPORTED_TYPES, "Nextflow", "FastQC and MultiQC steps")
     edges = executable_edges(workflow, nodes)
     validate_edge_ports(nodes, edges)
 
@@ -44,10 +53,16 @@ def export_to_nextflow(
         if src in nodes and tgt in nodes:
             required_input = "reads" if nodes[tgt].get("type") == "fastqc" else "reports"
             if edge_target_port(edge) != required_input:
-                raise ValueError(f"Nextflow export cannot bind {required_input!r} from edge {edge.get('id', '')!r}")
+                raise ValueError(
+                    f"Nextflow export cannot bind the link into '{step_name(nodes[tgt])}' through "
+                    f"{edge_target_port(edge)!r}: it takes a link into {required_input!r} only"
+                )
             if (nodes[tgt].get("type") != "multiqc" or
                     nodes[src].get("type") != "fastqc" or edge_source_port(edge) != "report_dir"):
-                raise ValueError("Nextflow export supports only FastQC.report_dir to MultiQC.reports edges")
+                raise ValueError(
+                    f"Nextflow export cannot carry the link from '{step_name(nodes[src])}' to "
+                    f"'{step_name(nodes[tgt])}': it supports only a FastQC report folder into the reports of MultiQC"
+                )
             incoming[tgt].append(edge)
             outgoing[src].append(edge)
 
@@ -55,18 +70,21 @@ def export_to_nextflow(
     if len(set(process_names.values())) != len(process_names):
         raise ValueError("Nextflow export has colliding process names after sanitization")
     for node_id, node in nodes.items():
-        outputs = node_outputs(node)
-        if node.get("type") not in {"fastqc", "multiqc"}:
-            raise ValueError(f"Cannot export unsupported node type '{node.get('type')}' to NextFlow")
-        ports = set(outputs)
+        ports = set(node_outputs(node))
         required_ports = {"report_dir"} if node.get("type") == "fastqc" else {"report", "data_dir"}
         if ports != required_ports or len(incoming[node_id]) > 1:
-            raise ValueError("Nextflow export requires supported FastQC/MultiQC output ports and at most one incoming edge")
+            raise ValueError(
+                f"Nextflow export cannot carry '{step_name(node)}': it needs the standard FastQC or MultiQC "
+                "outputs and at most one link into the step"
+            )
         supported_widgets = ({"input_path", "threads", "kmers", "nogroup", "extract", "format", "contaminants", "adapters", "limits"} if node.get("type") == "fastqc" else {"input_path", "title", "comment", "filename", "force"})
         options = node_option_widgets(node, connected_inputs={edge_target_port(e) for e in incoming[node_id]})
         ignored = set(options) - supported_widgets
         if ignored:
-            raise ValueError(f"Nextflow export cannot preserve widgets: {', '.join(sorted(ignored))}")
+            raise ValueError(
+                f"Nextflow export cannot preserve widgets of '{step_name(node)}': {', '.join(sorted(ignored))}. "
+                "Clear them, or export the workflow as JSON"
+            )
         if node.get("type") == "fastqc" and any(
             options.get(name) for name in ("contaminants", "adapters", "limits")
         ):

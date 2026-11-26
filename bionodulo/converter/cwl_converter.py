@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.converter.edge_utils import (
-    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes, node_outputs, validate_edge_ports,
+    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes, node_outputs,
+    refuse_unsupported_steps, step_name, validate_edge_ports,
 )
-from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_input_ports, node_option_widgets
+from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_input_ports, node_option_widgets, with_catalogue_ports
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.converter.roundtrip import restore_workflow_bundle, stamp_workflow_bundle
 
@@ -47,12 +48,19 @@ def export_to_cwl(
         Dictionary mapping file names to their content strings.
     """
     registry = registry if registry is not None else NodeRegistry.create_isolated()
-    nodes = executable_nodes(workflow)
+    # A node with no ports of its own (a template, a saved workflow) is converted with those of its type.
+    nodes = executable_nodes(with_catalogue_ports(workflow, registry.object_info()))
+    refuse_unsupported_steps(
+        nodes, _CWL_NODE_RUNNER_TYPES, "CWL", "the table steps " + ", ".join(sorted(_CWL_NODE_RUNNER_TYPES)),
+    )
     edges = executable_edges(workflow, nodes)
     validate_edge_ports(nodes, edges)
     for node_id in nodes:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", node_id) or ".." in node_id:
-            raise ValueError(f"CWL node id {node_id!r} cannot be used as a safe tool filename")
+            raise ValueError(
+                f"CWL export cannot name a tool file after the id {node_id!r} of '{step_name(nodes[node_id])}': "
+                "use letters, digits, '_', '-' and '.' in step ids"
+            )
 
     output_dir = Path(output_dir) if output_dir else None
 
@@ -68,7 +76,7 @@ def export_to_cwl(
     files: dict[str, str] = {}
 
     for node_id, node in nodes.items():
-        tool_cwl = _node_to_command_line_tool(
+        tool_cwl = _node_to_builtin_runner_tool(
             node_id, node, {edge_target_port(edge) for edge in incoming[node_id]}, registry,
         )
         tool_filename = "tools/" + node_id + ".cwl"
@@ -263,15 +271,6 @@ def import_from_cwl(
     })
 
 
-def _node_to_command_line_tool(
-    node_id: str, node: dict[str, Any], connected_inputs: set[str], registry: NodeRegistry,
-) -> dict[str, Any]:
-    node_type = node.get("type", "unknown")
-    if node_type in _CWL_NODE_RUNNER_TYPES:
-        return _node_to_builtin_runner_tool(node_id, node, connected_inputs, registry)
-    raise ValueError(f"Cannot export unsupported node type '{node_type}' to CWL")
-
-
 def _node_to_builtin_runner_tool(
     node_id: str, node: dict[str, Any], connected_inputs: set[str], registry: NodeRegistry,
 ) -> dict[str, Any]:
@@ -285,22 +284,22 @@ def _node_to_builtin_runner_tool(
     unknown_inputs = set(input_ports) - set(specs)
     if unknown_widgets or unknown_inputs:
         raise ValueError(
-            f"CWL node {node_id!r} has unsupported widget/input ports: "
+            f"CWL export cannot carry these settings or inputs of '{step_name(node)}': "
             + ", ".join(sorted(unknown_widgets | unknown_inputs))
         )
     for name in input_ports:
         spec = specs[name]
         kind = spec[0] if isinstance(spec, (list, tuple)) else spec
         if kind != "FILE":
-            raise ValueError(f"CWL node {node_id!r} cannot bind scalar widget {name!r} as a file port")
+            raise ValueError(f"CWL export cannot bind scalar widget {name!r} of '{step_name(node)}' as a file port")
     return_names = set(getattr(node_class, "RETURN_NAMES", ()))
     output_names = set(node_outputs(node))
     if not output_names or not output_names <= return_names:
-        raise ValueError(f"CWL node {node_id!r} has unsupported output ports")
+        raise ValueError(f"CWL export cannot carry the outputs of '{step_name(node)}': connect only its own outputs")
     for name, spec in input_types.get("required", {}).items():
         options = spec[1] if isinstance(spec, (list, tuple)) and len(spec) > 1 and isinstance(spec[1], dict) else {}
         if name not in input_ports and name not in widgets and "default" not in options:
-            raise ValueError(f"CWL node {node_id!r} lacks required input {name!r}")
+            raise ValueError(f"'{step_name(node)}' lacks required input {name!r}: connect or set it before a CWL export")
     cwl_inputs: dict[str, Any] = {}
     arguments = [
         "--node-type",

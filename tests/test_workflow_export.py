@@ -292,17 +292,17 @@ def test_export_workflow_rejects_unavailable_converter_instead_of_placeholder(
 
 
 def test_snakemake_export_rejects_unsupported_node_types_instead_of_placeholder_commands() -> None:
-    with pytest.raises(ValueError, match="Cannot export unsupported node type 'custom_python' to SnakeMake"):
+    with pytest.raises(ValueError, match=r"\ACannot export to Snakemake: unsupported node type for 'qc' \(custom_python\)\. "):
         export_to_snakemake(_workflow("custom_python"))
 
 
 def test_nextflow_export_rejects_unsupported_node_types_instead_of_placeholder_commands() -> None:
-    with pytest.raises(ValueError, match="Cannot export unsupported node type 'custom_python' to NextFlow"):
+    with pytest.raises(ValueError, match=r"\ACannot export to Nextflow: unsupported node type for 'qc' \(custom_python\)\. "):
         export_to_nextflow(_workflow("custom_python"))
 
 
 def test_cwl_export_rejects_unsupported_node_types_instead_of_placeholder_commands() -> None:
-    with pytest.raises(ValueError, match="Cannot export unsupported node type 'custom_python' to CWL"):
+    with pytest.raises(ValueError, match=r"\ACannot export to CWL: unsupported node type for 'qc' \(custom_python\)\. "):
         export_to_cwl(_workflow("custom_python"))
 
 
@@ -644,7 +644,7 @@ def test_cwl_node_runner_rejects_unmapped_builtin_nodes(tmp_path: Path) -> None:
 
 
 def test_galaxy_export_rejects_unsupported_node_types_instead_of_placeholder_tools() -> None:
-    with pytest.raises(ValueError, match="Cannot export unsupported node type 'custom_python' to Galaxy"):
+    with pytest.raises(ValueError, match=r"\ACannot export to Galaxy: unsupported node type for 'qc' \(custom_python\)\. "):
         export_to_galaxy(_workflow("custom_python"))
 
 
@@ -669,7 +669,7 @@ def test_nextflow_export_preserves_frontend_shaped_edges() -> None:
 
 
 def test_cwl_export_preserves_frontend_shaped_edges() -> None:
-    with pytest.raises(ValueError, match="unsupported node type 'fastqc'"):
+    with pytest.raises(ValueError, match=r"unsupported node type for '[^']+' \(fastqc\)"):
         export_to_cwl(_frontend_connected_workflow())
 
 
@@ -706,7 +706,7 @@ def test_nextflow_export_derives_outputs_from_frontend_node_info() -> None:
 
 
 def test_cwl_export_derives_outputs_from_frontend_node_info() -> None:
-    with pytest.raises(ValueError, match="unsupported node type 'fastqc'"):
+    with pytest.raises(ValueError, match=r"unsupported node type for '[^']+' \(fastqc\)"):
         export_to_cwl(_frontend_node_info_output_workflow())
 
 
