@@ -11,11 +11,16 @@
 .workflow-canvas-host canvas { display: block; position: relative; z-index: 1; }
 
 /* React Flow theming (recommended approach): map React Flow's native --xy-*
-   variables onto the app's palette tokens, which already flip with the .dark
-   class. Every piece of canvas chrome — nodes, handles, edges, the connection
-   line, the selection box, Controls, MiniMap and Background — then follows the
-   active theme with no bespoke per-element CSS. */
-.workflow-canvas-host .react-flow {
+   variables onto the app's palette tokens. The tokens flip on the root (the
+   palette's light or dark set); React Flow's own `.react-flow.dark` defaults
+   (#141414 canvas and minimap, grey controls) are overridden here, so the
+   selector names `.dark` too: it must win over React Flow's stylesheet
+   whatever order the two load in. Every piece of canvas chrome — nodes,
+   handles, edges, the connection line, the selection box, Controls, MiniMap
+   and Background — then follows the active palette with no bespoke
+   per-element CSS. */
+.workflow-canvas-host .react-flow,
+.workflow-canvas-host .react-flow.dark {
   --xy-background-color-default: var(--canvas);
   --xy-background-pattern-dots-color-default: color-mix(in srgb, var(--muted) 45%, transparent);
   --xy-background-pattern-lines-color-default: color-mix(in srgb, var(--muted) 30%, transparent);
