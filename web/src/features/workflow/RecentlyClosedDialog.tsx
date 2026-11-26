@@ -1,21 +1,18 @@
 // "Recently closed": every closed workflow this browser keeps, with how many
-// there are. Each one can be opened again or removed; Remove offers Undo for a
-// moment, and Remove all asks first. A closed workflow that holds work stays
-// here until the person removes it. Loaded the first time it opens.
+// there are. Each one can be opened again or removed; the last removal can be
+// undone in the dialog while it is open, and Remove all asks first. A closed
+// workflow that holds work stays here until the person removes it. Loaded the
+// first time it opens.
 
 import '../../styles/ux/recently-closed.css';
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import Dialog from '../../components/ui/Dialog';
 import { confirmDialog } from '../../state/dialogs';
-import { toast } from '../../state/notifications';
 import type { BrowserStorageScope } from '../../utils/browserStorageScope';
 import { getClosedTabs, subscribeClosedTabs, type ClosedTab } from './closedTabs';
 import { rememberClosedTabs, removeClosedTabs, takeClosedTabs } from './closedTabWrites';
 import '../../i18n/locales/en-surfaces/workflowTabs';
-
-/** How long Remove offers Undo. */
-export const REMOVE_UNDO_MS = 10_000;
 
 interface RecentlyClosedDialogProps {
   /** The account whose closed workflows are listed. */
@@ -28,17 +25,18 @@ interface RecentlyClosedDialogProps {
 export default function RecentlyClosedDialog({ scope, onReopen, onClose }: RecentlyClosedDialogProps) {
   const { t, i18n } = useTranslation();
   const entries = useSyncExternalStore(subscribeClosedTabs, () => getClosedTabs(scope));
+  // The entry removed last, with its workflow, while it can still be put back.
+  const [removed, setRemoved] = useState<ClosedTab | null>(null);
   const when = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' });
   const name = (entry: ClosedTab) => entry.name || t('common.untitled');
 
   const remove = (entry: ClosedTab) => {
     const [taken] = takeClosedTabs([entry.key], scope);
-    if (!taken) return;
-    toast.info(t('workflowTabs.recentlyClosed.removed', { name: name(entry) }), {
-      id: `closed-removed-${entry.key}`,
-      duration: REMOVE_UNDO_MS,
-      actions: [{ label: t('common.undo'), dismiss: true, onClick: () => { rememberClosedTabs([taken], scope); } }],
-    });
+    setRemoved(taken ?? null);
+  };
+  const undoRemove = () => {
+    if (removed) rememberClosedTabs([removed], scope);
+    setRemoved(null);
   };
 
   const removeAll = async () => {
@@ -50,7 +48,9 @@ export default function RecentlyClosedDialog({ scope, onReopen, onClose }: Recen
       confirmLabel: t('workflowTabs.recentlyClosed.removeAll'),
       tone: 'danger',
     });
-    if (ok) removeClosedTabs(all.map(entry => entry.key), scope);
+    if (!ok) return;
+    removeClosedTabs(all.map(entry => entry.key), scope);
+    setRemoved(null);
   };
 
   return (
@@ -75,6 +75,12 @@ export default function RecentlyClosedDialog({ scope, onReopen, onClose }: Recen
         </>
       )}
     >
+      {removed && (
+        <p className="recently-closed-removed" role="status">
+          <span>{t('workflowTabs.recentlyClosed.removed', { name: name(removed) })}</span>
+          <button type="button" className="btn btn-sm" onClick={undoRemove}>{t('common.undo')}</button>
+        </p>
+      )}
       {entries.length > 0 && (
         <ul className="recently-closed-list" aria-label={t('workflowTabs.recentlyClosed.title')}>
           {entries.map(entry => (

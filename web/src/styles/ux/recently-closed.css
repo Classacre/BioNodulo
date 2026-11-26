@@ -37,5 +37,18 @@
   font-size: 11px;
 }
 .recently-closed-row > .btn { flex: none; }
+.recently-closed-removed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.recently-closed-removed > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.recently-closed-removed > .btn { flex: none; }
 /* Remove all sits apart from Close, at the start of the footer. */
 .recently-closed-remove-all { margin-right: auto; }

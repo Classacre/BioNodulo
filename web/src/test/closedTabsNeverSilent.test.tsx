@@ -16,7 +16,7 @@ import {
 } from '../features/workflow/closedTabs';
 import { rememberClosedTabs, takeClosedTabs } from '../features/workflow/closedTabWrites';
 import { LOCAL_WORKFLOWS_KEY } from '../features/workflow/localWorkflowStore';
-import RecentlyClosedDialog, { REMOVE_UNDO_MS } from '../features/workflow/RecentlyClosedDialog';
+import RecentlyClosedDialog from '../features/workflow/RecentlyClosedDialog';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import ConfirmDialogHost from '../components/ui/ConfirmDialogHost';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
@@ -313,7 +313,7 @@ describe('Recently closed', () => {
     })), scope);
   }
 
-  it('says how many there are, reopens one, and removes one with Undo', async () => {
+  it('says how many there are, reopens one, and removes one with Undo in the dialog', async () => {
     vi.useRealTimers();
     const scope = freshScope();
     closedEntries(scope, 25);
@@ -331,9 +331,11 @@ describe('Recently closed', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Workflow 3' }));
     expect(within(dialog).getByText(/^24 closed workflows\./)).toBeInTheDocument();
     expect(storedClosed(scope)).not.toContain('Workflow 3');
-    const notice = getNotificationsSnapshot().find(item => item.title === 'Removed “Workflow 3” from Recently closed')!;
-    expect(notice.duration).toBe(REMOVE_UNDO_MS);
-    act(() => notice.actions[0].onClick(notice.id));
+    // The removal is said in the dialog, which covers the page, with Undo.
+    const said = within(dialog).getByRole('status');
+    expect(said).toHaveTextContent('Removed “Workflow 3” from Recently closed');
+    fireEvent.click(within(said).getByRole('button', { name: 'Undo' }));
+    expect(within(dialog).queryByRole('status')).not.toBeInTheDocument();
     expect(within(dialog).getByText(/^25 closed workflows\./)).toBeInTheDocument();
     expect(takeClosedTabs(['w2'], scope)[0].workflow?.name).toBe('Workflow 3');
   });
