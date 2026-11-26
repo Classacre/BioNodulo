@@ -89,15 +89,15 @@
    missing-dep (amber) < error (solid) < running (animated) < selected. A
    finished node is marked by the check in its header, not by an outline, so
    it cannot be mistaken for a selected one. */
-.bio-node.missing-dep { border-color: #f59e0b; box-shadow: 0 0 0 2px color-mix(in srgb, #f59e0b 45%, transparent); }
-.bio-node[data-status="error"] { border-color: #ef4444; box-shadow: 0 0 0 2px color-mix(in srgb, #ef4444 55%, transparent); }
+.bio-node.missing-dep { border-color: var(--warning); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 45%, transparent); }
+.bio-node[data-status="error"] { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 55%, transparent); }
 .bio-node.running {
-  border-color: #22c55e;
+  border-color: var(--success);
   animation: bioNodeRunning 1.2s ease-in-out infinite;
 }
 @keyframes bioNodeRunning {
-  0%,100% { box-shadow: 0 0 0 2px color-mix(in srgb, #22c55e 30%, transparent); }
-  50%     { box-shadow: 0 0 0 5px color-mix(in srgb, #22c55e 55%, transparent); }
+  0%,100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 30%, transparent); }
+  50%     { box-shadow: 0 0 0 5px color-mix(in srgb, var(--success) 55%, transparent); }
 }
 /* Selection uses an OUTLINE (not border/box-shadow) so a node's state highlight
    — missing-dep / running / done / error — stays visible while it's selected. */
@@ -644,10 +644,11 @@
   text-align: left;
   cursor: copy;
 }
-.node-run-output-name { flex: none; max-width: 40%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name keeps what it needs (up to two thirds of the row), the value the rest. */
+.node-run-output-name { flex: 0 1 auto; min-width: 0; max-width: 66%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-run-output-value {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 34%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

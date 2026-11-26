@@ -40,12 +40,12 @@ function setup(node: NodeStatus, outputs?: Record<string, NodeOutputValue>, opti
 }
 
 describe('NodeRunResult', () => {
-  it('shows short outputs as name and value rows, one line each, full value on hover', () => {
+  it('shows short outputs as name and value rows, one line each, full value on hover of the value', () => {
     const { container } = setup({ node_id: 'a', status: 'completed' }, { value: 'HELLO BIONODULO\nLINE2X' });
     const row = screen.getByRole('button', { name: 'Copy Value' });
     expect(row.textContent).toContain('Value');
     expect(container.querySelector('.node-run-output-value')?.textContent).toBe('HELLO BIONODULO\nLINE2X');
-    expect(row.getAttribute('title')).toBe('HELLO BIONODULO\nLINE2X');
+    expect(container.querySelector('.node-run-output-value')?.getAttribute('title')).toBe('HELLO BIONODULO\nLINE2X');
     fireEvent.click(row);
     expect(writeText).toHaveBeenCalledWith('HELLO BIONODULO\nLINE2X');
     expect(row.textContent).toContain('Copied');
@@ -56,7 +56,10 @@ describe('NodeRunResult', () => {
     const row = screen.getByRole('button', { name: 'Copy Actual wait seconds' });
     expect(row.querySelector('.node-run-output-name')?.textContent).toBe('Actual wait seconds');
     expect(row.querySelector('.node-run-output-value')?.textContent).toBe('5.009');
-    expect(row.getAttribute('title')).toBe('5.008884099996');
+    // Under the pointer the name says the name, the value the whole value.
+    expect(row.querySelector('.node-run-output-name')?.getAttribute('title')).toBe('Actual wait seconds');
+    expect(row.querySelector('.node-run-output-value')?.getAttribute('title')).toBe('5.008884099996');
+    expect(row).not.toHaveAttribute('title');
     fireEvent.click(row);
     expect(writeText).toHaveBeenCalledWith('5.008884099996');
     const values = [...container.querySelectorAll('.node-run-output-value')].map(value => value.textContent);
