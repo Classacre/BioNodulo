@@ -146,6 +146,10 @@ const ALL_ENDINGS = [...contract.SECRET_KEY_ENDINGS, ...OWNER_KEY_ENDINGS, ...SE
 const KEY_OWNERS: ReadonlySet<string> = new Set(contract.KEY_OWNER_WORDS);
 const KEY_DATA_BEFORE: ReadonlySet<string> = new Set(contract.KEY_DATA_WORDS);
 const KEY_DATA_AFTER: ReadonlySet<string> = new Set(contract.KEY_DATA_FOLLOWERS);
+const KIND_AFTER: ReadonlySet<string> = new Set(contract.SECRET_KIND_FOLLOWERS);
+// The secret words that are no key (contract rule 8 leaves key, apikey and passkey to rule 7).
+const KIND_WORDS: ReadonlySet<string> = new Set([...contract.SECRET_KEY_WORDS, ...contract.SECRET_KEY_PLURAL_WORDS]
+  .filter(word => !word.endsWith('key') && !word.endsWith('keys')));
 
 // Exemption 1, token counts: max_tokens, prompt_tokens, max_token, maxTokens. The old rule took the word "tokens"
 // for the plural of a secret word, so it masked every count of tokens of the AI settings. Round 1 accepted these as
@@ -208,11 +212,27 @@ function exemptDataKey(name: string): boolean {
     .join('_'));
 }
 
+// Exemption 5, the kind or the name of a secret: auth_mode (none, bearer or basic), token_type ("Bearer"),
+// secret_name and credential_name (the name a secret is stored under). The old rule masked every name with a secret
+// word, so HTTP Request's auth_mode was masked. Contract rule 8 reads the word after a secret word that is no key: a
+// kind word (SECRET_KIND_FOLLOWERS). Narrow: no other word of the name may end like a secret (x_accesstoken_auth_mode),
+// and the old rule must show the name once each such secret word is replaced by a neutral word, so a name with a
+// second reason (auth_mode_password, auth_token_type, token_type_secret) is not exempt.
+function exemptSecretKind(name: string): boolean {
+  const parts = words(name);
+  const kinds = new Set(parts.flatMap((part, index) => (KIND_WORDS.has(part) && KIND_AFTER.has(parts[index + 1] ?? '')
+    ? [index] : [])));
+  if (kinds.size === 0) return false;
+  if (parts.some((part, index) => !kinds.has(index) && ALL_ENDINGS.some(ending => part.endsWith(ending)))) return false;
+  return !maskedBefore(parts.map((part, index) => (kinds.has(index) ? 'x' : part)).join('_'));
+}
+
 const EXEMPTIONS: ReadonlyArray<readonly [string, (name: string) => boolean]> = [
   ['token count', exemptTokenCount],
   ['count name', exemptCountName],
   ['plain list of keys or tokens', exemptPlainList],
   ['data key', exemptDataKey],
+  ['kind of a secret', exemptSecretKind],
 ];
 const exemption = (name: string) => EXEMPTIONS.find(([, rule]) => rule(name))?.[0];
 
@@ -266,9 +286,12 @@ describe('the editor rule against the rule it had before SM-08, over a generated
     }
     for (const name of [
       'sort_key', 'batchKey', 'CELL_TYPE_KEY', 'key_col', 'key-column-a', 'key_name', 'key_capt_idx', 'json_sort_key',
-      'key_col_list', 'join_key_sort_key', 'batch_key_keys', 'key_name_keys',
+      'key_col_list', 'join_key_sort_key', 'batch_key_keys', 'key_name_keys', 'labels_key', 'key_field',
     ]) {
       expect(maskedBefore(name) && !maskedNow(name) && exemptDataKey(name), name).toBe(true);
+    }
+    for (const name of ['auth_mode', 'authMode', 'token_type', 'secret_name', 'credential_name', 'passwords_kind']) {
+      expect(maskedBefore(name) && !maskedNow(name) && exemptSecretKind(name), name).toBe(true);
     }
     // Not exempt: a credential word, an owner word in front, or a second reason of the old rule.
     for (const name of [
@@ -277,7 +300,8 @@ describe('the editor rule against the rule it had before SM-08, over a generated
       'api_tokens_json', 'max_client_tokens_maxtoken', 'refresh_tokens_usedtoken', 'max_tokens_maxtoken_password',
       'aws_keys', 'openai_keys', 'github_keys_file', 'key', 'license_key', 'new_key', 'database_key', 'key_sort',
       'aws_sort_key', 'api_key_column', 'sort_key_password', 'key_col_tokens', 'x_accesskey_sort_key',
-      'sort_key_githubkey', 'key_sort_key', 'openai_sort_key',
+      'sort_key_githubkey', 'key_sort_key', 'openai_sort_key', 'auth_mode_password', 'auth_token_type',
+      'token_type_secret', 'x_accesstoken_auth_mode', 'apikey_name', 'passkey_type', 'secret_names',
     ]) {
       expect(exemption(name), name).toBeUndefined();
       expect(maskedNow(name), name).toBe(true);
@@ -295,7 +319,11 @@ describe('the editor rule against the rule it had before SM-08, over a generated
     expect(unexplained.slice(0, 60), `${unexplained.length} names the old rule masked are shown now`).toEqual([]);
   });
 
-  it('reports the names masked now that the old rule showed, and masks no shipped parameter it showed', () => {
+  // The shipped parameters the old rule showed and the current rule masks, reviewed one by one: a webhook address
+  // is itself the credential (Notification, Workflow Trigger).
+  const BECOME_MASKED = ['webhook_url (STRING)', 'webhook_url (STRING)'];
+
+  it('reports the names masked now that the old rule showed, and masks only the reviewed shipped parameters', () => {
     const bySource: Record<string, number> = {};
     for (const name of gained) bySource[corpus.get(name) ?? '?'] = (bySource[corpus.get(name) ?? '?'] ?? 0) + 1;
     console.info(`current masks and old rule shows ${gained.length}: ${JSON.stringify(bySource)}`);
@@ -306,6 +334,6 @@ describe('the editor rule against the rule it had before SM-08, over a generated
     const newlyMasked = catalogueParameters()
       .filter(([name, kind]) => shown(redactBeforeSm08, name, sample(kind)) && !shown(redactSecrets, name, sample(kind)))
       .map(([name, kind]) => `${name} (${kind})`);
-    expect(newlyMasked).toEqual([]);
+    expect(newlyMasked).toEqual(BECOME_MASKED);
   });
 });

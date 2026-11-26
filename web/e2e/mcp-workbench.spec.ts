@@ -119,7 +119,8 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
       return { key: args.key, status: 'ready' };
     }
     if (name === 'cloud_editor_request') return handle(args as CloudCall);
-    if (name === 'get_workflow') return args.workflow_id === row.id ? row : priorRows.get(args.workflow_id) ?? row;
+    // No get_workflow: the server's answers the definition with its secrets masked, and the editor must never take
+    // that as the saved row. The editor reads rows through cloud_editor_request.
     throw new Error(`Unexpected MCP tool ${name}`);
   });
   await page.exposeFunction('fixtureTransport', (method: string, params: Json) => protocol.push({ method, params }));
@@ -229,19 +230,21 @@ test('a clean tab adopts a newer host workflow revision', async ({ page }) => {
   f.externalEdit('Host revised counts');
   await expect(f.app.locator('.workflow-tabs')).toContainText('Host revised counts', { timeout: 13_000 });
   expect(f.requests.filter(request => request.method === 'PUT' && request.path === `/api/workflows/${workflowId}`)).toEqual([]);
+  expect(f.calls.map(call => call.name)).not.toContain('get_workflow');
   expect(f.browserApi).toEqual([]);
   expect(f.unknown).toEqual([]);
 });
 
 test('a dirty tab offers Load latest after host revision changes', async ({ page }) => {
   const f = await fixture(page);
-  const initialReads = f.calls.filter(call => call.name === 'get_workflow').length;
+  const rowReads = () => f.requests.filter(request => request.method === 'GET' && request.path === `/api/workflows/${workflowId}`).length;
+  const initialReads = rowReads();
   await f.app.locator('.workflow-tabs .wf-tab.active').dblclick();
   const name = f.app.locator('.workflow-tabs .wf-tab.active input');
   await name.fill('Local draft');
   await name.press('Enter');
   f.externalEdit('Remote saved version');
-  await expect.poll(() => f.calls.filter(call => call.name === 'get_workflow').length, { timeout: 13_000 }).toBeGreaterThan(initialReads);
+  await expect.poll(rowReads, { timeout: 13_000 }).toBeGreaterThan(initialReads);
   await expect(f.app.locator('.workflow-tabs')).toContainText('Local draft');
   await f.app.locator('.island-pill').click();
   await expect(f.app.getByRole('button', { name: 'Load latest' })).toBeVisible({ timeout: 13_000 });

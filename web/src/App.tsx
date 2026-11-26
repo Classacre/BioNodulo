@@ -106,7 +106,6 @@ import { landingViewport } from './features/templates/templateLanding';
 import { remapTemplateWorkflow } from './features/templates/templateIds';
 import { useTemplateDeepLink } from './features/templates/templateDeepLink';
 import { getMcpRuntime } from './mcp/runtime';
-import { contextDraft } from './mcp/context';
 import { record } from './mcp/hostUtils';
 import type { Workflow, WorkflowNode, TemplateInfo, HostStatus } from './types';
 
@@ -747,8 +746,11 @@ export default function App() {
   useEffect(() => {
     if (!mcp) return;
     const timer = window.setTimeout(() => {
-      void mcp.host.context(record(contextDraft({ workflow: activeWorkflow, team_id: mcp.teamId,
-        run_id: hostRun?.id, save_pending: Boolean(cloudSaveStates[activeWorkflow.id || '']) }))).catch(error => {
+      // The masking rule loads on first use: only an MCP host page needs it.
+      void import('./mcp/context').then(({ contextDraft }) => mcp.host.context(record(contextDraft({
+        workflow: activeWorkflow, team_id: mcp.teamId, run_id: hostRun?.id,
+        save_pending: Boolean(cloudSaveStates[activeWorkflow.id || '']),
+      })))).catch(error => {
         logError('mcp.context', error);
       });
     }, 350);

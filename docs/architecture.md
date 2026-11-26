@@ -916,8 +916,13 @@ follows a word such as api, access, private, refresh, session or a provider
 words; `token_counts` is a count). A `key` next to a word that makes it a
 column, a field or a name (`sort_key`, `batch_key`, `key_col`, `key_name`) is
 not a secret, unless a provider or credential word is in the name too
-(`aws_sort_key`). The word lists are in `bionodulo/contract/secret_keys.py`,
-shared with the editor. A true or false
+(`aws_sort_key`). A webhook address, a database URL or connection string, a
+signed URL, a cookie, `pwd`, `dsn` and `passkey` are secrets too
+(`webhook_url`, `database_url`, `sas_url`, `session_cookie`, `db_pwd`); a
+secret word before a word that names a kind or a name is not (`auth_mode`,
+`token_type`, `secret_name`). The word lists are in
+`bionodulo/contract/secret_keys.py`, shared with the editor and the website.
+A true or false
 under such a name is shown, as it says only whether there is a secret
 (`inherit_secrets: true`). In other text a name counts when its last word is
 a secret word (`db_password`, `GITHUB_TOKEN`, `api_key`, but not `sort_key`
@@ -926,14 +931,40 @@ or `token_count`); in a file that is a configuration (`.env`, `.ini`, `.cfg`,
 code and reports do not read that way (`secrets: set[str]`, `pass: 12`). The
 run log mask follows. A hard link to a key or `.env` file under an ordinary
 name is read like any file: its private-key markers are refused and the
-values after secret names are masked, but a secret under a neutral name
-(`DATABASE_URL`'s user info apart) is shown. A value that goes on below
+values after secret names are masked, but a secret under a neutral name is
+shown. A value that goes on below
 its key (a YAML block, brackets left open, a triple-quoted string) is masked
 there too, also in a head the read cut short. A file holding a private key,
 one the file routes refuse (dot-files, `*.pem`, `*.key`, SSH `id_*` keys,
 `*.p12`, `*.pfx`, `*.ppk`, `*.kdbx`, `*credentials*`, `netrc`, `kubeconfig`,
 `*.tfvars`, the settings files) and one whose path names a login (`token`,
 `secret`, `password`, `api_key` as a word) is not read at all.
+
+The model never reads a secret of a workflow. Every tool answer that carries
+workflow or run content (`get_workflow_summary` with and without `full`, the
+graph tools' drafts, run status, events, logs, history, validation) goes
+through `tool_result_for_model` (`bionodulo/ai/tools.py`) before the model
+reads it: `redact_tree` with the one name rule, where a secret that is set
+reads as `***` and an empty one as empty, the members of request headers and
+query parameters are masked one by one, and the Notification node's
+`secret_key` shows the name of the stored secret it refers to. A secret of
+the open workflow is hidden too where it turns up elsewhere in an answer (a
+log line, an error): a value of 8 characters or more inside any text, a
+shorter one where it is a whole value. The answers that only describe the
+catalogue, the literature, skills or this computer are read as they are
+(`TOOL_RESULTS_READ_AS_IS`). The chat's own steps and the draft the person
+applies keep the real values, and a mask the model writes back is no value:
+`add_node` and `update_node` go through `restore_masked`
+(`bionodulo/core/credentials.py`), which keeps the stored value where the
+model wrote `***` (and leaves the parameter out where there is none). A new
+value the model writes is written; the model has it only from the person.
+
+The website's MCP server applies the same rule (its copy is
+`apps/web/lib/mcp/secret-masking.ts`, over the vendored contract lists):
+`get_workflow` and `open_bionodulo` answer a masked definition, and
+`update_workflow` and `create_workflow` read a mask in a definition the host
+writes back as "unchanged" against the stored one. The editor masks the
+context it hands an MCP host itself (`web/src/mcp/context.ts`).
 
 ## Collaboration transports
 

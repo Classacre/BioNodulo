@@ -14,11 +14,15 @@ from bionodulo.contract.secret_keys import (
     KEY_DATA_FOLLOWERS,
     KEY_DATA_WORDS,
     KEY_OWNER_WORDS,
+    MEMBER_LIST_NAMES,
     ORDINARY_PLURALS,
     PASS_COUNT_WORDS,
     SECRET_KEY_ENDINGS,
     SECRET_KEY_PLURAL_WORDS,
     SECRET_KEY_WORDS,
+    SECRET_KIND_FOLLOWERS,
+    STORED_SECRET_NAME_PARAMETERS,
+    STORED_SECRET_NAME_PATTERN,
     TOKEN_COUNT_WORDS,
     TOKEN_CREDENTIAL_WORDS,
     TOKENS_COUNT_WORDS,
@@ -43,6 +47,12 @@ _TOKEN_CREDENTIAL_WORDS = (
 _KEY_OWNER_WORDS = frozenset(KEY_OWNER_WORDS)
 _KEY_DATA_WORDS = frozenset(KEY_DATA_WORDS)
 _KEY_DATA_FOLLOWERS = frozenset(KEY_DATA_FOLLOWERS)
+_SECRET_KIND_FOLLOWERS = frozenset(SECRET_KIND_FOLLOWERS)
+_MEMBER_LIST_WORDS = tuple(tuple(name.split("_")) for name in MEMBER_LIST_NAMES)
+_STORED_SECRET_NAME_PARAMETERS = {
+    node_type: frozenset(names) for node_type, names in STORED_SECRET_NAME_PARAMETERS.items()
+}
+_STORED_SECRET_NAME_RE = re.compile(STORED_SECRET_NAME_PATTERN)
 _SECRET_ENDINGS = tuple(
     ending + plural
     for ending in (*SECRET_KEY_ENDINGS, *(owner + "key" for owner in KEY_OWNER_WORDS))
@@ -113,7 +123,8 @@ def is_secret_key(key: Any) -> bool:
     if "_".join(words) in _SECRET_KEY_WORDS or compact in _SECRET_KEY_WORDS:
         return True
     if compact.endswith(_SECRET_ENDINGS) or any(
-        word in _SECRET_WORDS and not (word == "key" and _is_data_key(words, index))
+        word in _SECRET_WORDS
+        and not (_is_data_key(words, index) if word == "key" else _is_secret_kind(words, index))
         for index, word in enumerate(words)
     ):
         return True
@@ -132,6 +143,16 @@ def _is_data_key(words: list[str], index: int) -> bool:
     if before not in _KEY_DATA_WORDS and after not in _KEY_DATA_FOLLOWERS:
         return False
     return not any(word in _KEY_OWNER_WORDS or word.endswith(_SECRET_ENDINGS) for word in words)
+
+
+def _is_secret_kind(words: list[str], index: int) -> bool:
+    """Whether the secret word at ``index`` names a kind of secret or a stored secret's name (``auth_mode``).
+
+    A key (``apikey_name``, ``passkey_type``) is read by rule 7 alone, as ``key`` is.
+    """
+    if words[index].endswith(("key", "keys")) or index + 1 >= len(words) or words[index + 1] not in _SECRET_KIND_FOLLOWERS:
+        return False
+    return not any(_ends_like_a_secret(word) for other, word in enumerate(words) if other != index)
 
 
 def _is_token_count(words: list[str], compact: str) -> bool:
@@ -162,28 +183,200 @@ def _names_a_secret(mapping: dict[Any, Any]) -> bool:
     )
 
 
-def redact_tree(value: Any, *, parent_key: Any = "") -> Any:
+def holds_members(key: Any) -> bool:
+    """Whether a name holds name-value members (``headers``, ``query_params``): contract rule 9."""
+    words = tuple(_name_words(key))
+    return any(words[-len(ending):] == ending for ending in _MEMBER_LIST_WORDS)
+
+
+# The name of a member in text that is not JSON: "Authorization: Bearer x",
+# "api_key=x&q=1", "?key=x". A name starts the text or follows a separator.
+_MEMBER_NAME_RE = re.compile(r"""(?:^|[\s,;&?{\[(])["']?([A-Za-z0-9_.\-]+)["']?[ \t]*[:=]""")
+_NOT_JSON = object()
+
+
+def _parse_members(text: str) -> Any:
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return _NOT_JSON
+    return parsed if isinstance(parsed, (dict, list)) else _NOT_JSON
+
+
+def _redact_member_text(text: str, keep_empty: bool) -> str:
+    """Headers or query parameters written as text, with their secret members masked (contract rule 9)."""
+    parsed = _parse_members(text)
+    if parsed is _NOT_JSON:
+        names_a_secret = any(is_secret_key(match.group(1)) for match in _MEMBER_NAME_RE.finditer(text))
+        return REDACTED if names_a_secret else text
+    masked = redact_tree(parsed, keep_empty=keep_empty)
+    return text if masked == parsed else json.dumps(masked, ensure_ascii=False)
+
+
+def _stored_secret_names(node: dict[Any, Any]) -> frozenset[str]:
+    """The parameters of a workflow node that hold a stored secret's name (contract rule 10)."""
+    node_type = node.get("type")
+    if not isinstance(node_type, str) or not isinstance(node.get("params"), dict):
+        return frozenset()
+    return _STORED_SECRET_NAME_PARAMETERS.get(node_type, frozenset())
+
+
+def _is_stored_secret_name(value: Any) -> bool:
+    return value == "" or (isinstance(value, str) and _STORED_SECRET_NAME_RE.fullmatch(value) is not None)
+
+
+def redact_tree(
+    value: Any, *, parent_key: Any = "", keep_empty: bool = False, schema_keys: frozenset[str] = frozenset(),
+) -> Any:
     """Recursively mask values under secret-like keys.
 
     The ``value`` of a name/value pair whose name is secret-like is masked too.
     A true or false stays: it says whether there is a secret, as a switch named
-    ``inherit_secrets`` or ``pass`` does, and is none itself.
+    ``inherit_secrets`` or ``pass`` does, and is none itself. The secret
+    members of headers and query parameters are masked one by one, and a
+    node's parameter that names a stored secret shows that name (contract
+    rules 9 and 10).
+
+    ``keep_empty`` shows an empty string or None under a secret name, so a
+    reader can tell a secret that is set from one that is not. A value under a
+    key of ``schema_keys`` (the catalogue schema a workflow node carries as
+    ``node_info``) is a description of parameters, not their values, and is
+    left as it is.
     """
     if is_secret_key(parent_key) and not isinstance(value, bool):
-        return REDACTED
+        return value if keep_empty and value in ("", None) else REDACTED
+    if isinstance(value, str):
+        return _redact_member_text(value, keep_empty) if value and holds_members(parent_key) else value
     if isinstance(value, dict):
         names_secret = _names_a_secret(value)
-        return {
-            key: REDACTED
-            if names_secret and str(key).lower() == _PAIR_VALUE_KEY
-            else redact_tree(item, parent_key=key)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [redact_tree(item, parent_key=parent_key) for item in value]
-    if isinstance(value, tuple):
-        return [redact_tree(item, parent_key=parent_key) for item in value]
+        stored_names = _stored_secret_names(value)
+        masked: dict[Any, Any] = {}
+        for key, item in value.items():
+            if names_secret and str(key).lower() == _PAIR_VALUE_KEY:
+                masked[key] = REDACTED
+            elif key in schema_keys:
+                masked[key] = item
+            elif stored_names and key == "params":
+                masked[key] = {
+                    name: param if name in stored_names and _is_stored_secret_name(param)
+                    else redact_tree(param, parent_key=name, keep_empty=keep_empty, schema_keys=schema_keys)
+                    for name, param in item.items()
+                }
+            else:
+                masked[key] = redact_tree(item, parent_key=key, keep_empty=keep_empty, schema_keys=schema_keys)
+        return masked
+    if isinstance(value, (list, tuple)):
+        return [
+            redact_tree(item, parent_key=parent_key, keep_empty=keep_empty, schema_keys=schema_keys)
+            for item in value
+        ]
     return value
+
+
+_ABSENT = object()
+
+
+def restore_masked(written: Any, stored: Any) -> Any:
+    """A value written back after a masked read, with each mask replaced by what it stands for.
+
+    The inverse of :func:`redact_tree` for an editor of the masked view (the
+    assistant's model, an MCP host): ``***`` where the rule masks (under a
+    secret name, as the value of a secret name/value pair, as a secret member
+    of headers or query parameters) means "unchanged", and the value at the
+    same place in ``stored`` is kept. With nothing stored there, the entry is
+    left out, so a node falls back to its default rather than to the text
+    ``***``. Nodes and other list items with an ``id`` are matched by id, and
+    name/value pairs by their name (any case), never by position: a masked
+    pair value comes only from the stored pair of the same name. An item whose
+    ``type`` differs from the stored item's is new: no mask in it is restored.
+    Any other value, a new secret or an empty one included, is written as
+    given.
+    """
+    return _restore(written, stored, "")
+
+
+def _restore(written: Any, stored: Any, key: Any) -> Any:
+    if written == REDACTED and (is_secret_key(key) or holds_members(key)):
+        return stored
+    if isinstance(written, str) and holds_members(key) and written:
+        return _restore_member_text(written, stored)
+    if isinstance(written, dict):
+        old = stored if isinstance(stored, dict) else {}
+        names_secret = _names_a_secret(written)
+        result: dict[Any, Any] = {}
+        for name, item in written.items():
+            if names_secret and str(name).lower() == _PAIR_VALUE_KEY and item == REDACTED:
+                same_pair = _names_a_secret(old) and _pair_name(old) == _pair_name(written)
+                value = old.get(name, _ABSENT) if same_pair else _ABSENT
+            else:
+                value = _restore(item, old.get(name, _ABSENT), name)
+            if value is not _ABSENT:
+                result[name] = value
+        return result
+    if isinstance(written, list):
+        old_items = stored if isinstance(stored, list) else []
+        by_id = {item["id"]: item for item in old_items if _item_id(item) is not None}
+        by_name: dict[str, list[Any]] = {}
+        for item in old_items:
+            if (pair := _pair_name(item)) is not None:
+                by_name.setdefault(pair, []).append(item)
+        items = []
+        for index, item in enumerate(written):
+            match: Any = _ABSENT
+            if (item_id := _item_id(item)) is not None:
+                match = by_id.get(item_id, _ABSENT)
+            elif (pair := _pair_name(item)) is not None:
+                # The n-th pair of a name stands for the n-th stored pair of that name.
+                same = by_name.get(pair)
+                match = same.pop(0) if same else _ABSENT
+            elif index < len(old_items) and _item_id(old_items[index]) is None and _pair_name(old_items[index]) is None:
+                # Any other item stands for the stored item at its place, unless that one goes by an id or a name.
+                match = old_items[index]
+            if _retyped(item, match):
+                match = _ABSENT
+            value = _restore(item, match, key)
+            if value is not _ABSENT:
+                items.append(value)
+        return items
+    return written
+
+
+def _item_id(item: Any) -> str | None:
+    """The ``id`` a list item (a node, an edge) is matched by, or None."""
+    return item["id"] if isinstance(item, dict) and isinstance(item.get("id"), str) else None
+
+
+def _pair_name(item: Any) -> str | None:
+    """The name a name/value pair goes by, in lower case: its ``name`` member, else its ``key`` member.
+
+    None for an item with neither.
+    """
+    if not isinstance(item, dict):
+        return None
+    names = {
+        str(key).lower(): value for key, value in item.items()
+        if str(key).lower() in _PAIR_NAME_KEYS and isinstance(value, str)
+    }
+    name = names.get("name", names.get("key"))
+    return name.lower() if name is not None else None
+
+
+def _retyped(written: Any, stored: Any) -> bool:
+    """Whether a list item was written with another ``type`` than its stored match: a node made anew."""
+    return (
+        isinstance(written, dict) and isinstance(stored, dict)
+        and isinstance(written.get("type"), str) and isinstance(stored.get("type"), str)
+        and written["type"] != stored["type"]
+    )
+
+
+def _restore_member_text(written: str, stored: Any) -> Any:
+    parsed = _parse_members(written)
+    if parsed is _NOT_JSON:
+        return written
+    old = _parse_members(stored) if isinstance(stored, str) else _NOT_JSON
+    restored = _restore(parsed, {} if old is _NOT_JSON else old, "")
+    return written if restored == parsed else json.dumps(restored, ensure_ascii=False)
 
 
 # Secrets that give themselves away by their shape, whatever name they sit

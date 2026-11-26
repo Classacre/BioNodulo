@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import * as contract from '../../../contract/index';
+import { contextDraft } from '../mcp/context';
 import {
   COUNT_NAME_ENDINGS,
   KEY_DATA_FOLLOWERS,
   KEY_DATA_WORDS,
   KEY_OWNER_WORDS,
+  MEMBER_LIST_NAMES,
   ORDINARY_PLURALS,
   PASS_COUNT_WORDS,
   redactSecrets,
   SECRET_KEY_ENDINGS,
   SECRET_KEY_PLURAL_WORDS,
   SECRET_KEY_WORDS,
+  SECRET_KIND_FOLLOWERS,
+  STORED_SECRET_NAME_PARAMETERS,
+  STORED_SECRET_NAME_PATTERN,
   TOKEN_COUNT_WORDS,
   TOKEN_CREDENTIAL_WORDS,
   TOKENS_COUNT_WORDS,
@@ -130,6 +135,97 @@ describe('the contract secret-key rule', () => {
     expect(KEY_OWNER_WORDS).toEqual(contract.KEY_OWNER_WORDS);
     expect(KEY_DATA_WORDS).toEqual(contract.KEY_DATA_WORDS);
     expect(KEY_DATA_FOLLOWERS).toEqual(contract.KEY_DATA_FOLLOWERS);
+    expect(SECRET_KIND_FOLLOWERS).toEqual(contract.SECRET_KIND_FOLLOWERS);
+    expect(MEMBER_LIST_NAMES).toEqual(contract.MEMBER_LIST_NAMES);
+    expect(STORED_SECRET_NAME_PARAMETERS).toEqual(contract.STORED_SECRET_NAME_PARAMETERS);
+    expect(STORED_SECRET_NAME_PATTERN).toEqual(contract.STORED_SECRET_NAME_PATTERN);
+  });
+
+  it('masks addresses that carry their own login and the credential words of common tools', () => {
+    for (const key of [
+      'webhook_url', 'webhookUrl', 'slack_webhook', 'pwd', 'db_pwd', 'dsn', 'database_url', 'connection_string',
+      'conn_str', 'sas_url', 'presigned_url', 'cookie', 'session_cookie', 'passkey',
+    ]) {
+      expect(masked(key), key).toBe(true);
+    }
+    for (const key of ['webhook_timeout', 'url', 'base_url', 'pwdnamatrix', 'cookiecutter']) {
+      expect(masked(key), key).toBe(false);
+    }
+  });
+
+  it('reads a secret word before a kind word as the kind or the name of a secret', () => {
+    for (const follower of SECRET_KIND_FOLLOWERS) {
+      for (const word of ['auth', 'token', 'secret', 'password', 'credential']) {
+        expect(masked(`${word}_${follower}`), `${word}_${follower}`).toBe(false);
+        expect(masked(`${word}_${follower}_password`), `${word}_${follower}_password`).toBe(true);
+        expect(masked(`x_accesstoken_${word}_${follower}`), `x_accesstoken_${word}_${follower}`).toBe(true);
+      }
+      for (const key of [`apikey_${follower}`, `passkey_${follower}`, `key_${follower}_secret`]) {
+        expect(masked(key), key).toBe(true);
+      }
+    }
+    expect(masked('auth_token_type')).toBe(true);
+    expect(redactSecrets({ auth_mode: 'bearer', token_type: 'Bearer', secret_name: 'SLACK' })).toEqual({
+      auth_mode: 'bearer', token_type: 'Bearer', secret_name: 'SLACK',
+    });
+  });
+
+  it('masks the secret members of headers and query parameters and keeps the others', () => {
+    const headers = JSON.stringify({ 'X-API-Key': 'hidden-1', Accept: 'text/csv', Cookie: 'hidden-2' });
+    expect(JSON.parse(String((redactSecrets({ headers }) as Record<string, unknown>).headers))).toEqual({
+      'X-API-Key': '***', Accept: 'text/csv', Cookie: '***',
+    });
+    expect(redactSecrets({ query_params: '{"q": "BRCA1"}' })).toEqual({ query_params: '{"q": "BRCA1"}' });
+    expect(redactSecrets({ requestHeaders: { Authorization: 'hidden-3', Accept: 'x' } })).toEqual({
+      requestHeaders: { Authorization: '***', Accept: 'x' },
+    });
+    // Text that is not JSON is masked whole when it names a secret member, and shown when it names none.
+    expect(redactSecrets({
+      headers: 'Authorization: Bearer hidden-4', query_string: 'q=1&api_key=hidden-5', query_params: 'sample=1',
+    })).toEqual({ headers: '***', query_string: '***', query_params: 'sample=1' });
+    expect(redactSecrets({ headers: 'sample_a,sample_b' })).toEqual({ headers: 'sample_a,sample_b' });
+    // A list of name-value pairs (a HAR header list, a container's env) masks the value of a secret name, as the
+    // backend does.
+    expect(redactSecrets({ headers: [{ name: 'Cookie', value: 'hidden-10' }, { name: 'Accept', value: 'x' }] })).toEqual({
+      headers: [{ name: 'Cookie', value: '***' }, { name: 'Accept', value: 'x' }],
+    });
+    expect(redactSecrets({ env: [{ name: 'OPENAI_API_KEY', value: 'hidden-11' }] })).toEqual({
+      env: [{ name: 'OPENAI_API_KEY', value: '***' }],
+    });
+  });
+
+  it('shows the stored secret a Notification node names, never a value that is no name', () => {
+    const node = (secretKey: string) => ({ id: 'n', type: 'notification',
+      params: { secret_key: secretKey, webhook_url: 'https://hooks.slack.com/services/T/B/hidden-6' } });
+    expect(redactSecrets(node('SLACK_TEAM_HOOK'))).toEqual({ id: 'n', type: 'notification',
+      params: { secret_key: 'SLACK_TEAM_HOOK', webhook_url: '***' } });
+    expect(redactSecrets(node('https://hooks.slack.com/services/T/B/hidden-7'))).toMatchObject({
+      params: { secret_key: '***' } });
+    // Anywhere else the name is a secret's as the rule reads it.
+    expect(redactSecrets({ secret_key: 'SLACK_TEAM_HOOK' })).toEqual({ secret_key: '***' });
+    expect(redactSecrets({ id: 'x', type: 'other', params: { secret_key: 'SLACK_TEAM_HOOK' } })).toMatchObject({
+      params: { secret_key: '***' } });
+  });
+
+  it.each(['constructor', 'hasOwnProperty', 'isPrototypeOf', '__proto__', 'toString'])(
+    'masks a node whose type is %s by the rule alone', type => {
+      const node = { id: 'n', type, params: { api_key: 'hidden-10', secret_key: 'SOME_NAME', model: 'small' } };
+      expect(redactSecrets(node)).toEqual({ id: 'n', type, params: { api_key: '***', secret_key: '***', model: 'small' } });
+      expect(JSON.stringify(contextDraft({ workflow: { nodes: [node] } }))).not.toContain('hidden-');
+    });
+
+  it('hands an MCP host a workflow with its secrets masked and its addresses readable', () => {
+    const draft = contextDraft({ workflow: { nodes: [
+      { id: 'n', type: 'notification', params: { webhook_url: 'https://hooks.slack.com/services/T/B/hidden-8',
+        secret_key: 'SLACK_TEAM_HOOK' } },
+      { id: 'h', type: 'http_request', params: { url: 'https://api.example.org/v1/items?page=2', auth_mode: 'bearer',
+        headers: JSON.stringify({ 'X-API-Key': 'hidden-9' }) } },
+    ] } });
+    expect(JSON.stringify(draft)).not.toContain('hidden-');
+    expect(draft).toMatchObject({ workflow: { nodes: [
+      { params: { webhook_url: '***', secret_key: 'SLACK_TEAM_HOOK' } },
+      { params: { url: 'https://api.example.org/v1/items [URL credentials/query omitted]', auth_mode: 'bearer' } },
+    ] } });
   });
 
   it.each(contract.KEY_OWNER_WORDS)('masks the key or keys of %s in every spelling', owner => {

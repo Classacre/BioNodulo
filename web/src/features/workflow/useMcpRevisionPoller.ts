@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from 'react';
-import { rowToWorkflow, type WorkflowRow } from '../../api/website';
+import { rowToWorkflow } from '../../api/website';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { logError } from '../../state/logging';
 import type { CloudSaveQueue } from './cloudSaveQueue';
@@ -35,7 +35,8 @@ export function useMcpRevisionPoller({ activeId, enabled, queue, current, adopt 
       if (!baseline) return;
       pending = true;
       try {
-        const row = await runtime.host.tool<WorkflowRow>('get_workflow', { workflow_id: id, team_id: teamId });
+        // Not the host's get_workflow: it masks the secrets, and the tab would save the masks over them.
+        const row = await runtime.readWorkflow(id);
         if (stopped || !queue.alive() || runtime.teamId !== teamId || runtime.revisions.get(id) !== baseline
           || row.updatedAt === baseline || Date.parse(row.updatedAt || '') < Date.parse(baseline)) return;
         const open = current.current.find(wf => wf.id === id);

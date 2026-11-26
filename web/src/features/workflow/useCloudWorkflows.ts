@@ -10,7 +10,7 @@ import {
 import { useAtomValue } from 'jotai';
 import {
   cloudWorkflowRevision, createCloudWorkflow, getCloudWorkflow, listCloudWorkflows, rowToWorkflow,
-  type CloudWriteContext, type WorkflowRow,
+  type CloudWriteContext,
 } from '../../api/website';
 import type { CloudRunTarget } from '../../api/runs';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
@@ -511,7 +511,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       let row: Workflow;
       if (runtime) {
         const teamId = runtime.teamId;
-        const hostRow = await runtime.host.tool<WorkflowRow>('get_workflow', { workflow_id: id, team_id: teamId });
+        // Not the host's get_workflow: it masks the secrets, and the tab would save the masks over them.
+        const hostRow = await runtime.readWorkflow(id);
         if (!queue.alive() || runtime.teamId !== teamId) return false;
         if (!hostRow.updatedAt || hostRow.id !== id) throw new Error('Invalid cloud workflow revision');
         runtime.acceptRevision(id, hostRow.updatedAt);

@@ -39,7 +39,6 @@ import { parseCloudPreviewGraph } from '../../utils/cloudPreview';
 import { maybeSuggestCloud } from '../../utils/cloudSuggestion';
 import { specToRunBody } from '../../utils/computeSpec';
 import { isDrawingOnly } from '../../utils/drawingOnly';
-import { redactSecrets } from '../../utils/redaction';
 import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
@@ -333,7 +332,9 @@ function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inp
 }
 
 /** Logs the plan of a dry run and says what it would do; a plan the engine could not make is a failure. */
-function reportDryRun(result: RunRecord): DryRunSummary {
+async function reportDryRun(result: RunRecord): Promise<DryRunSummary> {
+  // The secret-name rule loads on first use: it is not needed before the first paint.
+  const { redactSecrets } = await import('../../utils/redaction');
   const preview = result as Omit<RunRecord, 'status'> & {
     status: string;
     execution_order?: string[];
@@ -538,7 +539,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
       press.left -= 1;
       // Nothing is queued for a dry run, so a later failure is a failed request.
       if (request.dryRun || result.status === 'dry_run') {
-        dryRun = reportDryRun(result);
+        dryRun = await reportDryRun(result);
         continue;
       }
       submitted = true;
