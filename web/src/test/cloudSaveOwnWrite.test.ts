@@ -30,6 +30,7 @@ import { installMcpRuntime, McpCloudRuntime } from '../mcp/runtime';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { dismissAllNotifications, dismissNotification, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';
+import { redactSecrets } from '../utils/redaction';
 import { roomHost } from './helpers/roomHost';
 
 const CONTEXT = { expectedUserId: 'user-a', expectedTeamId: 'team-a' };
@@ -181,6 +182,32 @@ function cloudEditor() {
 }
 
 const notice = (id: string) => getNotificationsSnapshot().find(notification => notification.id === `cloud-save-${id}`);
+
+/**
+ * An MCP host in front of the fake website: the server's get_workflow answers the row with its secrets masked, as the
+ * website's MCP server does, and the app-only cloud_editor_request answers it as stored.
+ */
+function mcpHost(site: ReturnType<typeof fakeWebsite>, calls: string[] = []): WorkbenchHost {
+  return {
+    connect: async () => undefined, onOpen: () => () => undefined, message: async () => undefined,
+    context: async () => undefined, openLink: async () => undefined,
+    tool: (async (name: string, args: Record<string, unknown> = {}) => {
+      calls.push(name);
+      const row = structuredClone(site.row());
+      if (name === 'get_workflow') return { ...row, definition: redactSecrets(row.definition) };
+      if (name === 'cloud_editor_request' && args.surface === 'website' && args.method === 'GET'
+        && args.path === `/api/workflows/${row.id}`) {
+        return { status: 200, body: { success: true, data: row }, content_type: 'application/json' };
+      }
+      throw new Error(`Unexpected tool ${name}`);
+    }) as WorkbenchHost['tool'],
+  };
+}
+
+/** The workflow with a secret in a node's parameters. */
+function withSecret(wf: OpenWorkflow, name: string, apiKey: string): OpenWorkflow {
+  return { ...wf, name, nodes: wf.nodes.map(item => ({ ...item, params: { ...item.params, api_key: apiKey } })) };
+}
 
 describe('a cloud save conflicts only with a write that is not the tab\'s own', () => {
   const loaded = workflow('wf', 'Loaded');
@@ -623,20 +650,14 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
   const loaded = workflow('wf', 'Loaded');
   let site: ReturnType<typeof fakeWebsite>;
   let runtime: McpCloudRuntime;
+  let calls: string[];
 
   beforeEach(() => {
     vi.useFakeTimers();
     vi.resetAllMocks();
     site = fakeWebsite(loaded);
-    const host: WorkbenchHost = {
-      connect: async () => undefined, onOpen: () => () => undefined, message: async () => undefined,
-      context: async () => undefined, openLink: async () => undefined,
-      tool: (async (name: string) => {
-        if (name !== 'get_workflow') throw new Error(`Unexpected tool ${name}`);
-        return structuredClone(site.row());
-      }) as WorkbenchHost['tool'],
-    };
-    runtime = new McpCloudRuntime(host);
+    calls = [];
+    runtime = new McpCloudRuntime(mcpHost(site, calls));
     runtime.teamId = 'team-a';
     runtime.acceptRevision('wf', START);
     installMcpRuntime(runtime);
@@ -695,6 +716,36 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
     expect(adopt).not.toHaveBeenCalled();
     expect(documents.updatedAt('wf')).toBe(START);
     stop();
+  });
+
+  it('takes the newer row as stored, never with the masks of the host get_workflow', async () => {
+    const { queue } = editor();
+    const open = withSecret(loaded, 'Loaded', 'real-key-1');
+    site.saveElsewhere(open);
+    const first = site.revision();
+    queue.trackServerRow(open, first);
+    runtime.acceptRevision('wf', first);
+    // The host's model saves a change (update_workflow keeps the stored key), and the clean tab takes it.
+    site.saveElsewhere(withSecret(loaded, 'Renamed by the host', 'real-key-1'));
+    const { adopt, stop } = polled(queue, open);
+    await settle(8000);
+    expect(adopt).toHaveBeenCalledTimes(1);
+    const [taken, revision] = adopt.mock.calls[0] as [OpenWorkflow, string];
+    expect(taken.name).toBe('Renamed by the host');
+    expect(taken.nodes[0].params).toMatchObject({ api_key: 'real-key-1' });
+    expect(JSON.stringify(taken)).not.toContain('***');
+    expect(revision).toBe(site.revision());
+    expect(runtime.revisions.get('wf')).toBe(site.revision());
+    expect(calls).not.toContain('get_workflow');
+    stop();
+  });
+
+  it('reads the row without moving the revision the poll compares with', async () => {
+    runtime.acceptRevision('wf', START);
+    site.saveElsewhere({ ...loaded, name: 'Theirs' });
+    const row = await runtime.readWorkflow('wf');
+    expect(row).toMatchObject({ id: 'wf', name: 'Theirs', updatedAt: site.revision() });
+    expect(runtime.revisions.get('wf')).toBe(START);
   });
 });
 
@@ -854,6 +905,35 @@ describe('the ways out of a conflict, in the editor', () => {
     expect([...result.current.dirtyIds]).toEqual([]);
     expect(notice('wf')).toBeUndefined();
     expect(typeof result.current.saveAsCopy).toBe('function');
+  }, 15000);
+
+  it('loads the latest revision inside an MCP host with the stored secrets, and saves them on', async () => {
+    site.saveElsewhere(withSecret(loaded, 'Loaded', 'real-key-2'));
+    const hook = cloudEditor();
+    await waitFor(() => expect(hook.result.current.activeWorkflow.name).toBe('Loaded'));
+    site.saveElsewhere(withSecret(loaded, 'Theirs', 'real-key-2'));
+    act(() => hook.result.current.updateWorkflow(0, { name: 'Mine' }));
+    await waitFor(() => expect(notice('wf')).toBeDefined(), { timeout: 4000 });
+
+    const calls: string[] = [];
+    const runtime = new McpCloudRuntime(mcpHost(site, calls));
+    runtime.teamId = 'team-a';
+    installMcpRuntime(runtime);
+    try {
+      await act(async () => { await hook.result.current.loadLatest('wf'); });
+      expect(hook.result.current.activeWorkflow.name).toBe('Theirs');
+      expect(hook.result.current.activeWorkflow.nodes[0].params).toMatchObject({ api_key: 'real-key-2' });
+      expect(runtime.revisions.get('wf')).toBe(site.revision());
+      expect(calls).toEqual(['cloud_editor_request']);
+
+      // The next edit saves the stored key, not a mask.
+      act(() => hook.result.current.updateWorkflow(0, { name: 'Ours' }));
+      await waitFor(() => expect(site.row().name).toBe('Ours'), { timeout: 4000 });
+      expect(JSON.stringify(site.row().definition)).toContain('real-key-2');
+      expect(JSON.stringify(site.row().definition)).not.toContain('***');
+    } finally {
+      installMcpRuntime(undefined);
+    }
   }, 15000);
 
   it('saves a further edit after a save whose answer was lost, with no conflict message', async () => {

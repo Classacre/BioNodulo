@@ -285,8 +285,12 @@ def restore_masked(written: Any, stored: Any) -> Any:
     of headers or query parameters) means "unchanged", and the value at the
     same place in ``stored`` is kept. With nothing stored there, the entry is
     left out, so a node falls back to its default rather than to the text
-    ``***``. Nodes and other list items with an ``id`` are matched by id. Any
-    other value, a new secret or an empty one included, is written as given.
+    ``***``. Nodes and other list items with an ``id`` are matched by id, and
+    name/value pairs by their name (any case), never by position: a masked
+    pair value comes only from the stored pair of the same name. An item whose
+    ``type`` differs from the stored item's is new: no mask in it is restored.
+    Any other value, a new secret or an empty one included, is written as
+    given.
     """
     return _restore(written, stored, "")
 
@@ -302,7 +306,8 @@ def _restore(written: Any, stored: Any, key: Any) -> Any:
         result: dict[Any, Any] = {}
         for name, item in written.items():
             if names_secret and str(name).lower() == _PAIR_VALUE_KEY and item == REDACTED:
-                value = old.get(name, _ABSENT) if _names_a_secret(old) else _ABSENT
+                same_pair = _names_a_secret(old) and _pair_name(old) == _pair_name(written)
+                value = old.get(name, _ABSENT) if same_pair else _ABSENT
             else:
                 value = _restore(item, old.get(name, _ABSENT), name)
             if value is not _ABSENT:
@@ -310,18 +315,59 @@ def _restore(written: Any, stored: Any, key: Any) -> Any:
         return result
     if isinstance(written, list):
         old_items = stored if isinstance(stored, list) else []
-        by_id = {item["id"]: item for item in old_items if isinstance(item, dict) and isinstance(item.get("id"), str)}
+        by_id = {item["id"]: item for item in old_items if _item_id(item) is not None}
+        by_name: dict[str, list[Any]] = {}
+        for item in old_items:
+            if (pair := _pair_name(item)) is not None:
+                by_name.setdefault(pair, []).append(item)
         items = []
         for index, item in enumerate(written):
-            if isinstance(item, dict) and isinstance(item.get("id"), str):
-                match = by_id.get(item["id"], _ABSENT)
-            else:
-                match = old_items[index] if index < len(old_items) else _ABSENT
+            match: Any = _ABSENT
+            if (item_id := _item_id(item)) is not None:
+                match = by_id.get(item_id, _ABSENT)
+            elif (pair := _pair_name(item)) is not None:
+                # The n-th pair of a name stands for the n-th stored pair of that name.
+                same = by_name.get(pair)
+                match = same.pop(0) if same else _ABSENT
+            elif index < len(old_items) and _item_id(old_items[index]) is None and _pair_name(old_items[index]) is None:
+                # Any other item stands for the stored item at its place, unless that one goes by an id or a name.
+                match = old_items[index]
+            if _retyped(item, match):
+                match = _ABSENT
             value = _restore(item, match, key)
             if value is not _ABSENT:
                 items.append(value)
         return items
     return written
+
+
+def _item_id(item: Any) -> str | None:
+    """The ``id`` a list item (a node, an edge) is matched by, or None."""
+    return item["id"] if isinstance(item, dict) and isinstance(item.get("id"), str) else None
+
+
+def _pair_name(item: Any) -> str | None:
+    """The name a name/value pair goes by, in lower case: its ``name`` member, else its ``key`` member.
+
+    None for an item with neither.
+    """
+    if not isinstance(item, dict):
+        return None
+    names = {
+        str(key).lower(): value for key, value in item.items()
+        if str(key).lower() in _PAIR_NAME_KEYS and isinstance(value, str)
+    }
+    name = names.get("name", names.get("key"))
+    return name.lower() if name is not None else None
+
+
+def _retyped(written: Any, stored: Any) -> bool:
+    """Whether a list item was written with another ``type`` than its stored match: a node made anew."""
+    return (
+        isinstance(written, dict) and isinstance(stored, dict)
+        and isinstance(written.get("type"), str) and isinstance(stored.get("type"), str)
+        and written["type"] != stored["type"]
+    )
 
 
 def _restore_member_text(written: str, stored: Any) -> Any:

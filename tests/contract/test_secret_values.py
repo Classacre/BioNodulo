@@ -190,6 +190,45 @@ def test_a_mask_with_nothing_stored_is_left_out_and_an_empty_value_is_written() 
         "message": REDACTED, "pattern": REDACTED}
 
 
+def test_a_masked_pair_value_comes_from_the_stored_pair_of_the_same_name() -> None:
+    stored = {"env": [{"name": "API_KEY", "value": "S1"}, {"name": "DB_PASSWORD", "value": "S2"}]}
+    # A pair put in front, the stored ones moved and one written in another case.
+    written = {"env": [
+        {"name": "NEW_TOKEN", "value": REDACTED},
+        {"name": "db_password", "value": REDACTED},
+        {"name": "API_KEY", "value": REDACTED},
+    ]}
+    assert restore_masked(written, stored) == {"env": [
+        {"name": "NEW_TOKEN"}, {"name": "db_password", "value": "S2"}, {"name": "API_KEY", "value": "S1"}]}
+    # A pair renamed in place is a new pair: the value stored under the old name is not moved to it.
+    renamed = {"env": [{"name": "OTHER_KEY", "value": REDACTED}, {"name": "DB_PASSWORD", "value": REDACTED}]}
+    assert restore_masked(renamed, stored) == {"env": [{"name": "OTHER_KEY"}, {"name": "DB_PASSWORD", "value": "S2"}]}
+    assert restore_masked({"credential": {"key": "OTHER_KEY", "value": REDACTED}},
+                          {"credential": {"key": "API_KEY", "value": "S1"}}) == {"credential": {"key": "OTHER_KEY"}}
+    # Pairs of one name stand for the stored pairs of that name in their order.
+    twice = {"env": [{"name": "API_KEY", "value": "S1"}, {"name": "API_KEY", "value": "S3"}]}
+    assert restore_masked(json.loads(json.dumps(redact_tree(twice))), twice) == twice
+    # A header list in JSON text is read the same way.
+    headers = json.dumps([{"key": "Authorization", "value": "Bearer abc"}, {"key": "X-API-Key", "value": "k1"}])
+    written_headers = json.dumps([{"key": "X-API-Key", "value": REDACTED}, {"key": "Authorization", "value": REDACTED}])
+    assert json.loads(restore_masked({"headers": written_headers}, {"headers": headers})["headers"]) == [
+        {"key": "X-API-Key", "value": "k1"}, {"key": "Authorization", "value": "Bearer abc"}]
+
+
+def test_a_node_written_with_another_type_restores_no_mask() -> None:
+    stored = {"nodes": [{"id": "s3", "type": "custom_s3_upload", "params": {
+        "secret_key": "ghp_" + "a" * 36, "bucket": "b"}}]}
+    read = json.loads(json.dumps(redact_tree(stored)))
+    assert read["nodes"][0]["params"]["secret_key"] == REDACTED
+    # The same id under another type, whose rule 10 would show a name-shaped secret_key.
+    written = {"nodes": [{"id": "s3", "type": "notification", "params": {"secret_key": REDACTED, "bucket": "b"}}]}
+    restored = restore_masked(written, stored)
+    assert restored == {"nodes": [{"id": "s3", "type": "notification", "params": {"bucket": "b"}}]}
+    assert "ghp_" not in json.dumps(redact_tree(restored))
+    # The same type keeps its stored value.
+    assert restore_masked(read, stored) == stored
+
+
 def test_every_kind_word_and_follower_pair_is_in_the_corpus() -> None:
     corpus_words = set(_corpus_words())
     for word, follower in itertools.product(KIND_WORDS, SECRET_KIND_FOLLOWERS):

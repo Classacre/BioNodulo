@@ -1,3 +1,4 @@
+import type { WorkflowRow } from '../api/website';
 import type { CloudConfig } from '../state/appAtoms';
 import type { Workflow } from '../types';
 import { record, type OpenContext, type WorkbenchHost } from './hostUtils';
@@ -96,6 +97,20 @@ export class McpCloudRuntime {
   }
 
   acceptRevision(id: string, revision: string): void { this.revisions.set(id, revision); }
+
+  /**
+   * A saved workflow row as it is stored, read through the app-only transport. The host's get_workflow answers the
+   * definition with its secrets masked, and a tab that took that row as saved would write the masks over them. The
+   * row's revision is not recorded: whoever reads it decides whether the tab takes it (acceptRevision).
+   */
+  async readWorkflow(id: string): Promise<WorkflowRow> {
+    const reply = await this.call('website', apiPath(`/api/workflows/${encodeURIComponent(id)}`), 'GET');
+    const envelope = record(reply.body);
+    if (reply.status !== 200 || envelope.success !== true)
+      throw new Error(typeof envelope.error === 'string' && envelope.error
+        ? envelope.error : `Could not read the saved workflow (${reply.status}).`);
+    return record(envelope.data) as unknown as WorkflowRow;
+  }
 
   private async call(surface: CloudSurface, path: string, method: string, body?: unknown): Promise<CloudReply> {
     const reply = await this.host.tool<CloudReply>('cloud_editor_request', {

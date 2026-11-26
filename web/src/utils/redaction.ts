@@ -250,8 +250,10 @@ export function redactSecrets(value: unknown, parentKey: unknown = ''): unknown 
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>;
     const params = record.params;
+    // An own entry only: a type such as "constructor" must not read a member of Object.prototype.
     const stored = typeof record.type === 'string' && params && typeof params === 'object' && !Array.isArray(params)
-      ? STORED_SECRET_NAME_PARAMETERS[record.type] ?? [] : [];
+      && Object.prototype.hasOwnProperty.call(STORED_SECRET_NAME_PARAMETERS, record.type)
+      ? STORED_SECRET_NAME_PARAMETERS[record.type] : [];
     const redactParams = (entries: Record<string, unknown>) => Object.fromEntries(Object.entries(entries).map(
       ([name, param]) => [name, stored.includes(name) && isStoredSecretName(param) ? param : redactSecrets(param, name)],
     ));

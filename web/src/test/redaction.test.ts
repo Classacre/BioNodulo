@@ -207,6 +207,13 @@ describe('the contract secret-key rule', () => {
       params: { secret_key: '***' } });
   });
 
+  it.each(['constructor', 'hasOwnProperty', 'isPrototypeOf', '__proto__', 'toString'])(
+    'masks a node whose type is %s by the rule alone', type => {
+      const node = { id: 'n', type, params: { api_key: 'hidden-10', secret_key: 'SOME_NAME', model: 'small' } };
+      expect(redactSecrets(node)).toEqual({ id: 'n', type, params: { api_key: '***', secret_key: '***', model: 'small' } });
+      expect(JSON.stringify(contextDraft({ workflow: { nodes: [node] } }))).not.toContain('hidden-');
+    });
+
   it('hands an MCP host a workflow with its secrets masked and its addresses readable', () => {
     const draft = contextDraft({ workflow: { nodes: [
       { id: 'n', type: 'notification', params: { webhook_url: 'https://hooks.slack.com/services/T/B/hidden-8',
