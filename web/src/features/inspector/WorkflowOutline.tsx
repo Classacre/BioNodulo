@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import Icon from '../../components/ui/Icon';
 import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
 import { isDrawingOnly } from '../../utils/drawingOnly';
+import { redactSecrets } from '../../utils/redaction';
 import { isIOPanelNode } from '../../utils/subgraphView';
 import { nodeResultAtomFamily } from '../runFeedback/runResults';
 import { runNodeStateLabel } from '../runs/runDetail';
@@ -70,11 +71,15 @@ const PATH = /^\S*[\\/]\S+$/;
  */
 export function valuePreview(node: WorkflowNode, objectInfo: ObjectInfo): string {
   const params = node.params ?? {};
+  // What the one secret rule masks (a password, a token, a header that
+  // carries one) is never previewed, not even its start.
+  const masked = redactSecrets(params) as Record<string, unknown>;
   const meta = objectInfo[node.type] ?? node.node_info;
   const specs = { ...meta?.input_types?.required, ...meta?.input_types?.optional };
   for (const key of new Set([...Object.keys(specs), ...Object.keys(params)])) {
     const value = params[key];
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue;
+    if (masked[key] !== value) continue;
     let text = String(value).replace(/\s+/g, ' ').trim();
     if (!text) continue;
     const type = specs[key]?.type;

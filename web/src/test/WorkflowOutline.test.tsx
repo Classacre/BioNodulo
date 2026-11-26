@@ -135,4 +135,16 @@ describe('the outline', () => {
     expect(valuePreview(node('w', { type: 'input_file', params: { file: 'C:\\reads\\a.fq' } }), info)).toBe('a.fq');
     expect(valuePreview(node('n', { type: 'step', params: { count: 13 } }), info)).toBe('13');
   });
+
+  it('shows nothing of a value the secret rule masks, not even its start', () => {
+    const info = {
+      http: { id: 'http', display_name: 'HTTP Request', category: 'io', input_types: { required: { api_key: { type: 'STRING' }, headers: { type: 'STRING' }, region: { type: 'STRING' } } } },
+    } as unknown as ObjectInfo;
+    // The first parameter is a secret, the second carries one: the preview is the third.
+    const request = node('h', { type: 'http', params: { api_key: 'sk-live-0123456789', headers: 'Authorization: Bearer abc', region: 'eu-west-1' } });
+    expect(valuePreview(request, info)).toBe('eu-west-1');
+    expect(valuePreview(node('t', { type: 'step', params: { password: 'hunter2' } }), info)).toBe('');
+    // A word that only looks like one is shown.
+    expect(valuePreview(node('k', { type: 'step', params: { keyword: 'kinase' } }), info)).toBe('kinase');
+  });
 });
