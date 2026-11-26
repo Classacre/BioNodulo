@@ -62,6 +62,32 @@ describe('Ctrl+S', () => {
     expect(commandTitle(getCommand('workflow.saveCopy')!, t)).toBe('Save now');
   });
 
+  it.each([
+    ['a node', 'react-flow__node'],
+    ['the Inspector', 'right-dock'],
+  ])('from a field of %s, commits what is typed there before it saves', async (_where, holder) => {
+    commands = installTestCommands({ activeWorkflowId: 'wf-open' });
+    const order: string[] = [];
+    commands.services.saveCopy.mockImplementation(() => { order.push('save'); });
+    const host = document.createElement('div');
+    host.className = holder;
+    if (holder === 'right-dock') host.dataset.dock = 'inspector';
+    const field = document.createElement('input');
+    // A field hands its value to the workflow when it is left.
+    field.addEventListener('blur', () => order.push('commit'));
+    host.appendChild(field);
+    document.body.appendChild(host);
+    try {
+      field.focus();
+      press(SAVE, field);
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(order).toEqual(['commit', 'save']);
+      expect(commands.services.saveCopy).toHaveBeenCalledExactlyOnceWith('wf-open');
+    } finally {
+      host.remove();
+    }
+  });
+
   it('saves the tab a menu names', async () => {
     commands = installTestCommands({ activeWorkflowId: 'wf-open' });
     await getCommand('workflow.saveCopy')!.run(getCommandContext()!, { id: 'wf-other' });
