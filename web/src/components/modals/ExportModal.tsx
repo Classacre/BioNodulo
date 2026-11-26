@@ -1,7 +1,7 @@
 import '../../styles/ux/export.css';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Workflow } from '../../types';
+import type { ObjectInfo, Workflow } from '../../types';
 import {
   DEFAULT_EXPORT_OPTIONS, downloadExport, EXPORT_SPECS, exportSpec,
   type ExportFormatId, type ExportOptions, type ReferenceFormat,
@@ -14,6 +14,8 @@ import '../../i18n/locales/en-surfaces/exportModal';
 
 interface ExportModalProps {
   workflow: Workflow;
+  /** The node catalogue: the picture names and sizes the nodes as the canvas does. */
+  objectInfo?: ObjectInfo;
   /** The workflow was downloaded whole (as JSON, or inside the PNG), so the file can be imported again. */
   onExported?: (workflow: Workflow) => void;
   onClose: () => void;
@@ -30,13 +32,13 @@ const REFERENCE_FORMATS: { id: ReferenceFormat; labelKey: string }[] = [
  * inside the dialog, and saved by the one primary button, named after the
  * file it downloads.
  */
-export default function ExportModal({ workflow, onExported, onClose }: ExportModalProps) {
+export default function ExportModal({ workflow, objectInfo, onExported, onClose }: ExportModalProps) {
   const { t } = useTranslation();
   const [format, setFormat] = useState<ExportFormatId>('image');
   const [options, setOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const spec = exportSpec(format);
-  const preview = useExportPreview(spec, workflow, options);
+  const preview = useExportPreview(spec, workflow, options, { objectInfo });
   const { content, generating } = preview;
   const error = downloadError ?? preview.error;
   const extension = spec.extension(options);

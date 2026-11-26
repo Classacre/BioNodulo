@@ -7,6 +7,7 @@ const ONE_PIXEL_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAY
 
 const thumbnailMocks = vi.hoisted(() => ({
   renderWorkflowThumbnailPng: vi.fn(),
+  appThumbnailTheme: vi.fn(() => ({ canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' })),
 }));
 vi.mock('../utils/workflowThumbnail', () => thumbnailMocks);
 
@@ -121,7 +122,7 @@ describe('PNG export', () => {
     // The last image stays on screen while the new one is made, but cannot be downloaded.
     expect(screen.getByRole('img', { name: 'Workflow thumbnail preview' })).toBeInTheDocument();
     expect(download).toBeDisabled();
-    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenLastCalledWith(workflow, { transparent: true, quality: 0.92 });
+    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenLastCalledWith(workflow, expect.objectContaining({ transparent: true, quality: 0.92 }));
     await act(async () => { finishRender(ONE_PIXEL_PNG); });
     expect(download).toBeEnabled();
   });

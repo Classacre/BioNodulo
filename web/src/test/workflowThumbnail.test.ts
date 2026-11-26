@@ -88,6 +88,35 @@ describe('workflow thumbnails drawn with the node catalogue', () => {
   });
 });
 
+describe('the names and colours of a workflow picture', () => {
+  it('names a node by its title, else its catalogue name, not by its type id', () => {
+    const svg = svgOf([
+      { id: 'a', type: 'string_primitive', position: [0, 0], params: {} },
+      { id: 'b', type: 'fastqc', position: [400, 0], params: {}, ui: { title: 'QC of the March reads' } },
+    ], {
+      string_primitive: { id: 'string_primitive', display_name: 'String', category: 'utility' },
+      fastqc: { id: 'fastqc', display_name: 'FastQC', category: 'Alignment' },
+    });
+    expect(svg).toMatch(/>String<\/text>/);
+    expect(svg).toContain('QC of the March');
+    expect(svg).not.toContain('string_primitive');
+    expect(svg).not.toContain('>FastQC<');
+  });
+
+  it('is drawn in the colours it is given: a light palette gives a light picture', () => {
+    const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Thumb', edges: [],
+      nodes: [{ id: 'a', type: 'string_primitive', position: [0, 0], params: {} }] } as unknown as Workflow;
+    const theme = { canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' };
+    const svg = decodeURIComponent(renderWorkflowThumbnail(workflow, { theme }).split(',')[1]);
+    expect(svg).toContain('fill="#eef3f4"');
+    expect(svg).toContain('fill="#ffffff"');
+    expect(svg).toContain('stroke="#d9e1e5"');
+    expect(svg).not.toContain('#0f172a');
+    // Without colours it keeps the dark look of the recents and template cards.
+    expect(decodeURIComponent(renderWorkflowThumbnail(workflow).split(',')[1])).toContain('fill="#0f172a"');
+  });
+});
+
 describe('workflow thumbnails of notes and frames', () => {
   const rects = (svg: string) => [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"[^>]*\/>/g)]
     .map(match => ({ tag: match[0], x: Number(match[1]), y: Number(match[2]), w: Number(match[3]), h: Number(match[4]) }));
