@@ -30,6 +30,10 @@ const MAX_HISTORIES = 20;
 const MAX_VIEWPORTS = 200;
 const MAX_RENAMES = 200;
 const VIEWPORT_STORE_KEY = 'bionodulo.viewport.byWorkflow';
+// What refers to a tab by its id outlives a reload (an assistant's proposal is
+// kept with its chat), so the ids drafts had before they got their rows are
+// kept in this browser too.
+const RENAMES_STORE_KEY = 'bionodulo.workflow.renamedDrafts';
 
 function snapshot(workflow: Workflow): WorkflowHistorySnapshot {
   return { nodes: workflow.nodes, edges: workflow.edges, groups: workflow.groups, parameters: workflow.parameters };
@@ -179,6 +183,31 @@ export class DocumentHistory {
   }
 
   /**
+   * Takes in content that reached the document on screen without this history:
+   * a collaborator's edit through the room, or any other change that was not
+   * one of the person's own steps. It becomes a step of its own, so the next
+   * undo takes back only the person's own edit. An edit still waiting for its
+   * step gets it first. A document that has no step to go back to takes it as
+   * its first step. While a group is open the change joins the group.
+   */
+  takeOutside(workflow: Workflow, viewport: ViewportReader): void {
+    if (this.depth > 0) return;
+    const shown = snapshot(workflow);
+    const known = this.latest();
+    if (known.nodes === shown.nodes && known.edges === shown.edges && known.groups === shown.groups
+      && known.parameters === shown.parameters) return;
+    if (signature(known) === signature(shown)) return;
+    this.push(viewport);
+    this.workflow = workflow;
+    if (this.sameGraph(this.snapshots[this.index], shown)) return;
+    if (this.snapshots.length === 1) {
+      this.snapshots[0] = shown;
+      return;
+    }
+    this.append({ ...shown, viewport: viewport() });
+  }
+
+  /**
    * The document is about to be replaced from outside. What it holds becomes
    * the step the history stands on: what was queued, and also content that
    * reached the document without a canvas edit (an applied assistant change,
@@ -243,8 +272,9 @@ export class WorkflowDocuments {
   private localSavedAt: number | undefined;
   private sharedId: string | null = null;
   private roomFed = new Set<string>();
-  // Draft ids whose row was created, to the row's id, oldest first.
-  private renamed = new Map<string, string>();
+  // Draft ids whose row was created, to the row's id, oldest first; read from
+  // storage when first needed.
+  private renamed: Map<string, string> | null = null;
   // Least recently opened first.
   private histories = new Map<string, DocumentHistory>();
   private historyOwner: unknown;
@@ -269,7 +299,7 @@ export class WorkflowDocuments {
     this.localSavedAt = undefined;
     this.sharedId = null;
     this.roomFed.clear();
-    this.renamed.clear();
+    this.renamed = null;
     this.viewports = null;
     this.changed();
     this.statusChanged();
@@ -457,12 +487,16 @@ export class WorkflowDocuments {
   /** A draft's row was created: the tab goes on under the row's id with its undo steps and its camera. */
   rename(from: string, to: string): void {
     if (from === to) return;
-    this.renamed.delete(from);
-    this.renamed.set(from, to);
-    for (const oldest of this.renamed.keys()) {
-      if (this.renamed.size <= MAX_RENAMES) break;
-      this.renamed.delete(oldest);
+    const renamed = this.storedRenames();
+    renamed.delete(from);
+    renamed.set(from, to);
+    for (const oldest of renamed.keys()) {
+      if (renamed.size <= MAX_RENAMES) break;
+      renamed.delete(oldest);
     }
+    try {
+      localStorage.setItem(RENAMES_STORE_KEY, JSON.stringify([...renamed]));
+    } catch { /* followed for this page only */ }
     const history = this.histories.get(from);
     if (history) {
       this.histories.delete(from);
@@ -493,12 +527,28 @@ export class WorkflowDocuments {
   /**
    * The id the document that had `id` goes by now: a draft that got its row
    * since is the row. What refers to a tab by its id (an assistant's
-   * proposal) still finds it after that.
+   * proposal) still finds it after that, also after a reload.
    */
   currentId(id: string): string {
     let current = id;
-    for (let hops = 0; hops < MAX_RENAMES && this.renamed.has(current); hops += 1) current = this.renamed.get(current)!;
+    const renamed = this.storedRenames();
+    for (let hops = 0; hops < MAX_RENAMES && renamed.has(current); hops += 1) current = renamed.get(current)!;
     return current;
+  }
+
+  private storedRenames(): Map<string, string> {
+    if (this.renamed) return this.renamed;
+    const renamed = new Map<string, string>();
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem(RENAMES_STORE_KEY) || '[]');
+      if (Array.isArray(parsed)) {
+        for (const pair of parsed) {
+          if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') renamed.set(pair[0], pair[1]);
+        }
+      }
+    } catch { /* an unreadable record names no draft */ }
+    this.renamed = renamed;
+    return renamed;
   }
 
   /** Forgets every document that is no longer open in a tab. */
