@@ -3,6 +3,7 @@ import {
 } from 'react';
 import { useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
+import { CloudRunSubmissionError } from '../../api/website';
 import { persistRunOnCloudTarget, RUN_TARGETS_KEY } from '../../features/runs/cloudRunTarget';
 import { forgetNodeResultAtoms } from '../../features/runFeedback/runResults';
 import { foreignContent, noteForeignContent } from '../../features/runs/foreignContent';
@@ -430,6 +431,13 @@ export function useWorkflow() {
     // The cloud editor's Run and the desktop's Run on Cloud go to the cloud
     // runner; dry-run previews are refused there, not sent to the local host.
     if (!editorMode && !options?.forceCloud) return submitLocalRun(wf, options);
+    // A run refused because the row is gone makes the tab a draft that says
+    // so and offers to save it as a copy.
+    const noteGone = (err: unknown) => {
+      const tab = current.current.find(open => open.id === wf.id);
+      if (editorMode && tab && err instanceof CloudRunSubmissionError && err.status === 404) void queue.noteMissingRow(tab);
+      throw err;
+    };
     return submitCloudRun(wf, options, {
       ensureOwner: () => {
         if (editorMode && !queue.alive()) {
@@ -441,7 +449,7 @@ export function useWorkflow() {
       persist: editorMode ? persistForRun : async target => ({ id: await persistRunOnCloudTarget(
         target, accountId && teamId ? { expectedUserId: accountId, expectedTeamId: teamId } : null, runTargetsKey) }),
       currentRevision: editorMode ? revisionForRun : undefined,
-    });
+    }).catch(noteGone);
   }, [editorMode, queue, persistForRun, revisionForRun, accountId, teamId, runTargetsKey]);
 
   // Workflows a signed-out visitor left in this browser are offered to the

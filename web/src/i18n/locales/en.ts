@@ -1248,6 +1248,7 @@ const en = {
     runStaleMessage: 'This workflow was changed elsewhere after this tab loaded it. Load the latest version, then run again.',
     deletedTitle: 'This workflow was deleted',
     deletedMessage: 'Someone deleted this workflow while you had it open, so this tab is no longer being saved. Save yours as a copy to keep it.',
+    runDeletedMessage: 'This workflow was deleted from the cloud, so it cannot run. Save yours as a copy to run it.',
   },
   localSave: {
     failedTitle: 'Your workflows could not be saved in this browser',

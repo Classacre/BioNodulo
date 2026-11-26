@@ -572,6 +572,18 @@ export class CloudSaveQueue {
   }
 
   /**
+   * Something else about the tab's row (a run) was answered "not found". When
+   * the team's list confirms that the row is gone, the tab is a draft from
+   * here on, as after a save that met a deleted row.
+   */
+  async noteMissingRow(wf: OpenWorkflow): Promise<void> {
+    if (!this.alive() || !this.serverIds.has(wf.id) || !await this.rowIsGone(wf.id) || !this.alive()) return;
+    const key = workflowSaveKey(wf);
+    this.latestKeys.set(wf.id, key);
+    this.release(wf.id, key);
+  }
+
+  /**
    * The tab's row was deleted. The tab is a draft from here on: it is kept in
    * this browser like any draft, nothing more is sent for the old row, and it
    * gets a new row when the user asks for one.
@@ -797,7 +809,8 @@ export class CloudSaveQueue {
     const stored = readCloudDrafts(this.draftKey).filter(item => item.id !== draftId);
     if (!writeCloudDrafts(this.draftKey, [...stored, draft])) {
       this.createFailed.add(draftId);
-      this.setState(draftId, { key, phase: 'error' });
+      // A deleted workflow stays one, also when its copy could not start.
+      this.setState(draftId, this.failed(draftId, key));
       return undefined;
     }
     if (!wf.cloudRequestId) this.host.setRequestId(draftId, draft.cloudRequestId);

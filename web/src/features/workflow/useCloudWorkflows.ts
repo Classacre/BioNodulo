@@ -85,9 +85,12 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   scopeRef.current = scope;
   // The tab in which a share-link guest follows a room holds the inviting
   // team's workflow, which that team's editors save: it is not work of this
-  // visitor that would be lost.
+  // visitor that would be lost, and never this visitor's draft. No row is
+  // created for it in the visitor's own team and it is not stored as a draft.
   const inviteSession = useAtomValue(cloudInviteSessionAtom);
   const guestRoomId = inviteSession && !inviteSession.member ? inviteSession.workflowId : null;
+  const ownTabs = useCallback((tabs: readonly OpenWorkflow[]) => (guestRoomId ? tabs.filter(wf => wf.id !== guestRoomId) : tabs),
+    [guestRoomId]);
   /** A tab holding work that cannot be saved anywhere while no account is known. */
   const isSignedOutWork = useCallback((wf: OpenWorkflow) => isSubstantiveDraft(wf) && !isLocalHistory(wf)
     && wf.id !== guestRoomId, [isLocalHistory, guestRoomId]);
@@ -159,7 +162,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       return;
     }
     const previousScope = queue.scope;
-    const drafts = workflows.filter(wf => !queue.isServerBacked(wf.id) && isSubstantiveDraft(wf)
+    const drafts = ownTabs(workflows).filter(wf => !queue.isServerBacked(wf.id) && isSubstantiveDraft(wf)
       && (previousScope || !isLocalHistory(wf)));
     const parkedQueue = queue.park();
     // Persistence is best effort. Its failure must never expose the old graph
@@ -192,7 +195,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     const next = new CloudSaveQueue(scope, writeContext, host);
     // What a returning session left unsaved waits for a retry; what arrives
     // with it gets its row like any new draft.
-    next.restore(returning?.queue, returning?.workflows ?? recovered);
+    next.restore(returning?.queue, ownTabs(returning?.workflows ?? recovered));
     loadStarted.current = Boolean(returning?.restored);
     tabRecordReady.current = Boolean(returning?.tabRecordReady);
     setQueue(next);
@@ -202,7 +205,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     setWorkflows(recovered);
     setActiveIndexState(Math.max(0, Math.min(returning?.activeIndex ?? 0, recovered.length - 1)));
   }, [scopeChanging, editorMode, scope, queue, writeContext, host, workflows, activeIndex, restored, loadError,
-    isLocalHistory, onOwnerChange, setWorkflows, setActiveIndexState]);
+    isLocalHistory, ownTabs, onOwnerChange, setWorkflows, setActiveIndexState]);
 
   // Cloud load: on first entry to editor mode, open the tabs that were open
   // last time (the deep-linked one focused first).
@@ -310,11 +313,17 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
             new Error(`Requested workflow ${requested} could not be opened`),
           );
         }
+        // A row that is open already as a row of this account keeps what its
+        // tab holds: it was opened while the restore was under way, or it is
+        // the tab of a session that left before its restore finished and came
+        // back, whose unsaved edits wait for a retry. Its saved state stays.
+        const openRows = new Set(current.current.filter(wf => queue.isServerBacked(wf.id)).map(wf => wf.id));
         setWorkflows(prev => {
           // A new tab may have been created while the async restore fetched
           // rows. Preserve it rather than replacing it with the old snapshot.
           const { added: addedDuringRestore, drafts } = draftTabs(prev, new Set(opened.map(wf => wf.id)));
-          const next = [...opened, ...addedDuringRestore, ...drafts];
+          const live = new Map(prev.filter(wf => openRows.has(wf.id)).map(wf => [wf.id, wf]));
+          const next = [...opened.map(wf => live.get(wf.id) ?? wf), ...addedDuringRestore, ...drafts];
           const newerSelection = selectionEpoch.current !== selectionAtRestoreStart
             ? next.findIndex(wf => wf.id === activeId.current) : -1;
           // A newer explicit action wins over the initial URL; the URL still
@@ -326,7 +335,9 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
                   : rememberedIndex >= 0 ? rememberedIndex : 0);
           return next;
         });
-        for (const row of rows) queue.trackServerRow(row.wf, row.revision);
+        for (const row of rows) {
+          if (!openRows.has(row.wf.id)) queue.trackServerRow(row.wf, row.revision);
+        }
         tabRecordReady.current = opened.length === ids.length;
         setLoadError(opened.length !== ids.length);
         setRestored(true);
@@ -340,7 +351,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         setRestored(true);
       }
     })();
-  }, [editorMode, workflows, cloudScope, scopeChanging, queue, selectionEpoch, activeId, isLocalHistory, setWorkflows,
+  }, [editorMode, workflows, cloudScope, scopeChanging, queue, selectionEpoch, activeId, current, isLocalHistory, setWorkflows,
     setActiveIndexState]);
 
   // Remember which tabs are open, so the next visit restores this set and not
@@ -366,7 +377,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   // so a reload in that window loses nothing and creates no row twice.
   useEffect(() => {
     if (!editorMode || scopeChanging) return;
-    const drafts = workflows.filter(wf => !queue.isServerBacked(wf.id) && isSubstantiveDraft(wf));
+    const drafts = ownTabs(workflows).filter(wf => !queue.isServerBacked(wf.id) && isSubstantiveDraft(wf));
     if (restored) {
       writeCloudDrafts(queue.draftKey, drafts);
       return;
@@ -383,7 +394,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         return wf.cloudRequestId || !key ? wf : { ...wf, cloudRequestId: key };
       }),
     ]);
-  }, [workflows, editorMode, restored, scopeChanging, saveStates, queue, isLocalHistory]);
+  }, [workflows, editorMode, restored, scopeChanging, saveStates, queue, isLocalHistory, ownTabs]);
 
   // Without a known account nothing can be saved to the cloud. What is made
   // then is kept in this browser under a scope of its own, opened again after
@@ -410,8 +421,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   }, [workflows, editorMode, scope, scopeChanging, queue, isSignedOutWork, setWorkflows]);
 
   useEffect(() => {
-    if (editorMode && !scopeChanging) queue.sync(workflows, restored);
-  }, [workflows, editorMode, scopeChanging, restored, saveStates, queue]);
+    if (editorMode && !scopeChanging) queue.sync(ownTabs(workflows), restored);
+  }, [workflows, editorMode, scopeChanging, restored, saveStates, queue, ownTabs]);
 
   const retryCloudSave = useCallback((id: string) => {
     if (!queue.alive()) return;

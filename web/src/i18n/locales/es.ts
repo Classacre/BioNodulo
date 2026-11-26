@@ -2383,6 +2383,7 @@ const es = {
     runStaleMessage: 'Este flujo de trabajo se cambió en otro lugar después de que esta pestaña lo cargara. Carga la última versión y vuelve a ejecutarlo.',
     deletedTitle: 'Este flujo de trabajo se eliminó',
     deletedMessage: 'Alguien eliminó este flujo de trabajo mientras lo tenías abierto, así que esta pestaña ya no se está guardando. Guarda el tuyo como copia para conservarlo.',
+    runDeletedMessage: 'Este flujo de trabajo se eliminó de la nube, así que no se puede ejecutar. Guarda el tuyo como copia para ejecutarlo.',
   },
   localSave: {
     failedTitle: 'No se pudieron guardar tus flujos de trabajo en este navegador',

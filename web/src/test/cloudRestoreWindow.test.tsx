@@ -22,13 +22,15 @@ vi.mock('../api/website', async importOriginal => ({
 }));
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
-import { rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow } from '../api/website';
+import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow } from '../api/website';
 import { cloudDraftsKey, CloudSaveQueue, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
-import { WorkflowDocuments } from '../features/workflow/documents';
+import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, type OpenWorkflow } from '../features/workflow/openWorkflow';
+import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
+import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { cloudConfigAtom } from '../state/appAtoms';
-import { dismissAllNotifications } from '../state/notifications';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';
 
 const SCOPE = 'user-a.team-a';
@@ -88,6 +90,10 @@ function fakeWebsite(initial: OpenWorkflow | null) {
     if (!row) throw new WebsiteApiError('Workflow not found', 404);
     rows.set(row.id, stored(wf, row.id));
     return structuredClone(rows.get(row.id)!);
+  });
+  website.submitCloudRun.mockImplementation(async (id: string) => {
+    if (!rows.has(id)) throw new CloudRunSubmissionError('Workflow not found', false, id, 404);
+    return { runId: 'run-1' };
   });
   return {
     rows: () => [...rows.values()],
@@ -196,6 +202,41 @@ describe('edits made while the account\'s tabs are restored after sign-in', () =
   });
 });
 
+describe('a row that is open already when the restore answers', () => {
+  it('keeps what its tab holds instead of the row as the restore read it', async () => {
+    const site = fakeWebsite(workflow('wf', 'Team workflow', ['a']));
+    writeOpenWorkflows(['wf'], SCOPE, 'wf');
+    const answerList = site.holdList();
+    const { result } = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    await act(async () => { await result.current.openCloudWorkflow('wf'); });
+    act(() => result.current.updateWorkflow(result.current.activeIndex, { name: 'Edited while the tabs were restored' }));
+    await act(async () => { answerList(); });
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Edited while the tabs were restored']);
+    await waitFor(() => expect(site.rows()[0].name).toBe('Edited while the tabs were restored'), { timeout: 4000 });
+  });
+
+  it('keeps the unsaved edit of a session that left before its restore finished and came back', async () => {
+    const site = fakeWebsite(workflow('wf', 'Team workflow', ['a']));
+    writeOpenWorkflows(['wf'], SCOPE, 'wf');
+    const { store, wrapper } = editorStore(true);
+    const answerList = site.holdList();
+    const { result } = renderHook(() => useWorkflow(), { wrapper });
+    await act(async () => { await result.current.openCloudWorkflow('wf'); });
+    act(() => result.current.updateWorkflow(result.current.activeIndex, { name: 'Unsaved when the team changed' }));
+    const teamA = store.get(cloudConfigAtom)!;
+    act(() => store.set(cloudConfigAtom, { ...teamA, team: { id: 'team-b', name: 'B' } }));
+    act(() => store.set(cloudConfigAtom, teamA));
+    expect(result.current.cloudRestored).toBe(false);
+    await act(async () => { answerList(); });
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Unsaved when the team changed']);
+    // It waits for a retry, as what a session leaves unsaved does.
+    expect(result.current.saveStateOf('wf')).toBe('error');
+    expect(site.rows()[0].name).toBe('Team workflow');
+  });
+});
+
 describe('a tab whose row a teammate deleted', () => {
   it('is kept over a reload when it holds nothing but a comment', async () => {
     const site = fakeWebsite(workflow('wf', 'Untitled'));
@@ -227,6 +268,116 @@ describe('a tab whose row a teammate deleted', () => {
     const second = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
     await waitFor(() => expect(second.result.current.cloudRestored).toBe(true));
     expect(second.result.current.workflows.map(wf => wf.environment)).toEqual([{ channels: ['bioconda'] }]);
+  });
+});
+
+describe('a deleted workflow whose copy cannot be stored in this browser', () => {
+  it('never shows the plain "could not be saved" state in between', async () => {
+    vi.useFakeTimers();
+    const site = fakeWebsite(workflow('wf', 'Loaded', ['a']));
+    const host: CloudSaveHost = {
+      documents: new WorkflowDocuments(), isMounted: () => true, currentScope: () => SCOPE, setRequestId: vi.fn(), onCreated: vi.fn(),
+    };
+    const queue = new CloudSaveQueue(SCOPE, { expectedUserId: 'user-a', expectedTeamId: 'team-a' }, host);
+    const loaded = workflow('wf', 'Loaded', ['a']);
+    queue.trackServerRow(loaded);
+    site.deleteRow('wf');
+    const mine = { ...loaded, name: 'Mine' };
+    queue.sync([mine], true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(queue.getStates().wf).toMatchObject({ phase: 'error', gone: true });
+    const seen: unknown[] = [];
+    queue.subscribe(() => seen.push(queue.getStates().wf));
+    const realSet = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === ACCOUNT_DRAFTS) throw new DOMException('quota', 'QuotaExceededError');
+      return realSet.call(this, key, value);
+    });
+    // Save mine as a copy.
+    queue.retry(mine);
+    queue.sync([mine], true);
+    vi.restoreAllMocks();
+    expect(seen.every(state => (state as { gone?: boolean } | undefined)?.gone === true)).toBe(true);
+    expect(queue.getStates().wf).toMatchObject({ phase: 'error', gone: true });
+    expect(website.createCloudWorkflow).not.toHaveBeenCalled();
+  });
+});
+
+describe('a run of a clean tab whose row a teammate deleted', () => {
+  it('says that the workflow was deleted, and the tab offers to save it as a copy', async () => {
+    const site = fakeWebsite(workflow('wf', 'Team workflow', ['a']));
+    writeOpenWorkflows(['wf'], SCOPE, 'wf');
+    const { result } = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    await waitFor(() => expect(result.current.activeWorkflow.id).toBe('wf'));
+    expect(result.current.saveStateOf('wf')).toBe('saved');
+    site.deleteRow('wf');
+    let refusal: unknown;
+    await act(async () => { await result.current.submitRun(result.current.activeWorkflow).catch(err => { refusal = err; }); });
+    expect((refusal as Error).message).toBe('This workflow was deleted from the cloud, so it cannot run. Save yours as a copy to run it.');
+    await waitFor(() => expect(result.current.saveStateOf('wf')).toBe('gone'));
+    expect(getNotificationsSnapshot().find(notice => notice.id === 'cloud-save-wf')?.actions.map(action => action.label))
+      .toEqual(['Save mine as a copy']);
+  });
+});
+
+describe('the workflow a signed-in share-link guest follows', () => {
+  it('has a tab of its own that is never made a row or a draft of the guest\'s own team', async () => {
+    fakeWebsite(null);
+    const { store, wrapper } = editorStore(true);
+    const invite: CloudInviteSession = {
+      workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, runToken: null, name: 'Guest',
+    };
+    store.set(cloudInviteSessionAtom, invite);
+    const { result } = renderHook(() => useWorkflow(), { wrapper });
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    // The join puts the shared workflow into the blank tab on screen, under the room's id.
+    act(() => result.current.updateWorkflow(0, { ...workflow('shared-by-another-team', 'Their workflow', ['a']) }));
+    act(() => result.current.updateWorkflow(0, { description: 'edited in the room' }));
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    expect(website.createCloudWorkflow).not.toHaveBeenCalled();
+    expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
+    expect(result.current.activeWorkflow.id).toBe('shared-by-another-team');
+    expect(result.current.saveStateOf('shared-by-another-team')).toBe('saved');
+    expect(localStorage.getItem(ACCOUNT_DRAFTS) ?? '[]').toBe('[]');
+    // The guest's own work in another tab is saved as usual.
+    act(() => { result.current.addWorkflow(workflow('mine', 'My own workflow', ['m'])); });
+    await waitFor(() => expect(website.createCloudWorkflow).toHaveBeenCalledOnce());
+    expect(website.createCloudWorkflow.mock.calls[0][1].workflow.name).toBe('My own workflow');
+  });
+});
+
+describe('an assistant change applied to a hosted tab', () => {
+  it('is one undo step, and what the undo brings back is saved to the row', async () => {
+    const site = fakeWebsite(workflow('wf', 'Team workflow', ['qc']));
+    writeOpenWorkflows(['wf'], SCOPE, 'wf');
+    const { result } = renderHook(() => {
+      const tabs = useWorkflow();
+      // App's history: undo and redo hand their state to the tab.
+      const history = useOwnedWorkflowHistory({
+        owner: 'team-a', documentId: tabs.activeWorkflow.id, workflow: tabs.activeWorkflow, getViewport: () => undefined,
+        apply: value => tabs.updateWorkflow(tabs.activeIndex, {
+          nodes: value.nodes, edges: value.edges, groups: value.groups, parameters: value.parameters,
+        }),
+      });
+      return { ...tabs, history };
+    }, { wrapper: editorStore(true).wrapper });
+    await waitFor(() => expect(result.current.activeWorkflow.id).toBe('wf'));
+    const rowNodes = () => (site.rows()[0].definition.nodes as Array<{ id: string }>).map(item => item.id);
+    // App.handleApplyWorkflow.
+    act(() => {
+      workflowDocuments.contentReplaced('wf');
+      result.current.setWorkflow(result.current.activeIndex, wf => ({ ...wf, nodes: [...wf.nodes, workflow('x', 'x', ['trim']).nodes[0]] }));
+    });
+    await waitFor(() => expect(rowNodes()).toEqual(['qc', 'trim']), { timeout: 4000 });
+    act(() => result.current.history.undo());
+    expect(result.current.activeWorkflow.nodes.map(item => item.id)).toEqual(['qc']);
+    await waitFor(() => expect(rowNodes()).toEqual(['qc']), { timeout: 4000 });
+    await waitFor(() => expect(result.current.saveStateOf('wf')).toBe('saved'));
+    act(() => result.current.history.undo());
+    expect(result.current.activeWorkflow.nodes.map(item => item.id)).toEqual(['qc']);
+    act(() => result.current.history.redo());
+    expect(result.current.activeWorkflow.nodes.map(item => item.id)).toEqual(['qc', 'trim']);
   });
 });
 
