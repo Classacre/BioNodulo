@@ -8,6 +8,7 @@ import {
   marksTab, saveStateText, useSavingMark, type TabSave,
 } from '../../features/workflow/saveState';
 import { isUntitledWorkflowName } from '../../utils/workflowNaming';
+import { cutAtStart, wholeTabScroll } from './tabStrip';
 
 export interface WorkflowTab {
   id: string;
@@ -76,6 +77,9 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
   const tabRefs = useRef<Array<HTMLDivElement | null>>([]);
   const menuAnchor = useRef<HTMLElement | null>(null);
   const [overflow, setOverflow] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+  // The places in the strip whose tab is cut at its start: its close button
+  // would show without its name.
+  const [cut, setCut] = useState<readonly boolean[]>([]);
 
   useEffect(() => {
     if (renaming) renameRef.current?.focus();
@@ -100,6 +104,8 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
       const left = node.scrollLeft > 2;
       const right = node.scrollWidth - node.clientWidth - node.scrollLeft > 2;
       setOverflow(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
+      const next = cutAtStart(node.getBoundingClientRect(), [...node.children].map(item => item.getBoundingClientRect()));
+      setCut(prev => (prev.length === next.length && prev.every((value, index) => value === next[index]) ? prev : next));
     };
     update();
     node.addEventListener('scroll', update);
@@ -135,9 +141,12 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     revealActive(first ? 'auto' : 'smooth');
   }, [active]);
 
-  const scrollBy = (delta: number) => {
+  const scrollByTab = (direction: -1 | 1) => {
+    const node = stripRef.current;
+    if (!node) return;
     settlingUntil.current = 0;
-    stripRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
+    const delta = wholeTabScroll(node.getBoundingClientRect(), [...node.children].map(item => item.getBoundingClientRect()), direction);
+    if (delta) node.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
   const displayName = (name: string) => (isUntitledWorkflowName(name) ? t('common.untitled') : name);
@@ -228,20 +237,25 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
 
   // The scroll buttons and "+" sit beside the scrolling strip, not in it:
   // they never cover a tab's name, and "+" is on screen however many tabs
-  // are open.
+  // are open. Both scroll buttons stay while the strip overflows, the one
+  // with nothing more on its side disabled: a button that came and went
+  // would change the strip's width, and with it what the strip shows.
+  const scrolling = overflow.left || overflow.right;
+  const fade = overflow.left && overflow.right ? 'both' : overflow.left ? 'start' : overflow.right ? 'end' : undefined;
   return (
     <div className="workflow-tabs">
-      {overflow.left && (
+      {scrolling && (
         <button
           className="wf-tab wf-tab-scroll"
-          onClick={() => scrollBy(-160)}
+          onClick={() => scrollByTab(-1)}
+          disabled={!overflow.left}
           title={t('workflowTabs.scrollLeft')}
           aria-label={t('workflowTabs.scrollLeft')}
         >
           <Icon name="chevronLeft" size={14} />
         </button>
       )}
-      <div className="workflow-tabs-strip" ref={stripRef} role="tablist" aria-label={t('workflowTabs.listLabel')}>
+      <div className="workflow-tabs-strip" ref={stripRef} role="tablist" aria-label={t('workflowTabs.listLabel')} data-fade={fade}>
         {tabs.map((tab, i) => (
           <WorkflowTabItem
             key={tab.id}
@@ -250,6 +264,7 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
             active={i === active}
             tabStop={i === stopIndex}
             closable={tabs.length > 1}
+            cutAtStart={cut[i] === true}
             dragging={dragIndex === i}
             dragOver={dragOverIndex === i}
             draggable={Boolean(onReorder)}
@@ -275,10 +290,11 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
           />
         ))}
       </div>
-      {overflow.right && (
+      {scrolling && (
         <button
           className="wf-tab wf-tab-scroll"
-          onClick={() => scrollBy(160)}
+          onClick={() => scrollByTab(1)}
+          disabled={!overflow.right}
           title={t('workflowTabs.scrollRight')}
           aria-label={t('workflowTabs.scrollRight')}
         >
@@ -320,6 +336,8 @@ interface TabItemProps {
   /** The tab the Tab key stops at in the strip. */
   tabStop: boolean;
   closable: boolean;
+  /** Part of the tab is before the start of what the strip shows: its close button cannot be pressed. */
+  cutAtStart: boolean;
   dragging: boolean;
   dragOver: boolean;
   draggable: boolean;
@@ -350,7 +368,7 @@ interface TabItemProps {
  * renames it, the context menu opens below it.
  */
 function WorkflowTabItem({
-  tab, name, active, tabStop, closable, dragging, dragOver, draggable, itemRef, tabRef, rename,
+  tab, name, active, tabStop, closable, cutAtStart, dragging, dragOver, draggable, itemRef, tabRef, rename,
   onSelect, onClose, onStartRename, onMenu, onFocus, onKeyDown, onDragStart, onDragOver, onDrop, onDragEnd,
 }: TabItemProps) {
   const { t, i18n } = useTranslation();
@@ -363,6 +381,7 @@ function WorkflowTabItem({
       ref={itemRef}
       role="presentation"
       className={`wf-tab${active ? ' active' : ''}${dragOver ? ' drag-over' : ''}${dragging ? ' dragging' : ''}${attention ? ' needs-attention' : ''}`}
+      data-cut={cutAtStart ? 'start' : undefined}
       title={`${name}\n${stateText}`}
       draggable={draggable && !rename}
       onDragStart={onDragStart}
@@ -371,7 +390,7 @@ function WorkflowTabItem({
       onDragEnd={onDragEnd}
       onClick={onSelect}
       onDoubleClick={onStartRename}
-      onMouseDown={e => { if (e.button === 1) { e.preventDefault(); if (closable) onClose(); } }}
+      onMouseDown={e => { if (e.button === 1) { e.preventDefault(); if (closable && !cutAtStart) onClose(); } }}
       onContextMenu={e => { e.preventDefault(); onMenu(); }}
     >
       {rename ? (
@@ -412,6 +431,7 @@ function WorkflowTabItem({
           type="button"
           className="wf-tab-close"
           tabIndex={-1}
+          disabled={cutAtStart}
           aria-label={t('workflowTabs.closeNamed', { name })}
           onClick={e => { e.stopPropagation(); onClose(); }}
           onDoubleClick={e => e.stopPropagation()}

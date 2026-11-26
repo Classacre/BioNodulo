@@ -14,7 +14,7 @@ import type { ThemePalette } from '../state/palettes';
 import { contrastRatio } from '../utils/typeColors';
 
 describe('palettes.completePalette', () => {
-  it('fills missing tokens from the base palette in both modes', () => {
+  it('fills missing tokens from the built-in palette of each mode', () => {
     const partial: ThemePalette = {
       id: 'partial',
       name: 'Partial',
@@ -26,10 +26,11 @@ describe('palettes.completePalette', () => {
     const completed = completePalette(partial);
     expect(completed.light.accent).toBe('#abc123');
     expect(completed.dark.canvas).toBe('#0a0a0a');
-    // Tokens NOT specified should fall back to the first built-in
-    const base = BUILT_IN_PALETTES[0]!;
-    expect(completed.light.canvas).toBe(base.light.canvas);
-    expect(completed.dark.accent).toBe(base.dark.accent);
+    // Tokens NOT specified come from Light in light mode and Dark in dark mode.
+    const light = BUILT_IN_PALETTES.find(palette => palette.id === 'light')!;
+    const dark = BUILT_IN_PALETTES.find(palette => palette.id === 'dark')!;
+    expect(completed.light.canvas).toBe(light.light.canvas);
+    expect(completed.dark.accent).toBe(dark.dark.accent);
   });
 
   it('returns the input unchanged when there is no base palette', () => {

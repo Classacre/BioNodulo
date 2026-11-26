@@ -43,17 +43,20 @@ def export_workflow(
         from bionodulo.converter.references import export_references
         return export_references(workflow, registry, fmt)
 
+    # A template or a saved workflow stores no ports: the converters take them from the catalogue.
+    catalogue = registry.object_info() if registry is not None else None
+
     if fmt == "snakemake":
         try:
             from bionodulo.converter.snakemake_converter import export_to_snakemake as snakemake_export
-            return snakemake_export(workflow)
+            return snakemake_export(workflow, catalogue=catalogue)
         except ImportError as exc:
             raise _converter_unavailable(fmt) from exc
 
     if fmt == "nextflow":
         try:
             from bionodulo.converter.nextflow_converter import export_to_nextflow as nextflow_export
-            return nextflow_export(workflow)
+            return nextflow_export(workflow, catalogue=catalogue)
         except ImportError as exc:
             raise _converter_unavailable(fmt) from exc
 
@@ -68,7 +71,7 @@ def export_workflow(
     if fmt == "galaxy":
         try:
             from bionodulo.converter.galaxy_converter import export_to_galaxy as galaxy_export
-            return galaxy_export(workflow)
+            return galaxy_export(workflow, catalogue=catalogue)
         except ImportError as exc:
             raise _converter_unavailable(fmt) from exc
 

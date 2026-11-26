@@ -26,10 +26,13 @@
   outline-offset: -2px;
 }
 
+/* Every format's panel has the same height, so the dialog does not change
+   size, and the tab row does not move under the pointer, from tab to tab. */
 .export-panel {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  height: clamp(240px, calc(80vh - 190px), 440px);
   min-height: 0;
 }
 .export-help {
@@ -65,6 +68,7 @@
 }
 .export-placeholder {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -76,13 +80,17 @@
   font-size: 12px;
   text-align: center;
 }
-/* The whole image stays in sight above the buttons, also in a short window. */
+/* The whole image stays in sight above the buttons, also in a short window:
+   it fills what the panel has left, centred on the canvas colour. */
 .export-image {
-  align-self: flex-start;
-  max-width: 100%;
-  max-height: 40vh;
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  object-fit: contain;
   border: 1px solid var(--border);
   border-radius: 6px;
+  background-color: var(--canvas);
 }
 /* A checkerboard shows which parts of a transparent image are see-through. */
 .export-image.transparent {
@@ -95,8 +103,9 @@
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 .export-text {
+  flex: 1 1 auto;
   width: 100%;
-  min-height: 280px;
+  min-height: 0;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -104,6 +113,6 @@
   color: var(--text);
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
-  resize: vertical;
+  resize: none;
 }
 .export-dialog .export-copy { margin-right: auto; }

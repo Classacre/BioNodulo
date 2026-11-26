@@ -32,7 +32,7 @@ import { bootProgress, bootDone } from './state/bootLoader';
 import { getRecentWorkflows, rememberRecentWorkflow, type RecentWorkflow } from './state/recentWorkflows';
 import { getClosedTabs } from './features/workflow/closedTabs';
 import type { TabCloseHost } from './features/workflow/closeTabs';
-import { SAVED } from './features/workflow/saveState';
+import { SAVED, type TabSaveState } from './features/workflow/saveState';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
 import { renderRecentThumbnail } from './utils/workflowThumbnail';
 import { duplicateWorkflow } from './utils/duplicateWorkflow';
@@ -1032,6 +1032,13 @@ export default function App() {
     markSaved(wf);
     toast.success(t('workflowTabs.savedCopy', { name: filename }));
   }, [markSaved, t]);
+  const saveLocalCopies = useCallback(async (wfs: readonly Workflow[]) => {
+    workflowDocuments.flush();
+    const { downloadWorkflowsArchive } = await import('./features/export/exportSpecs');
+    const filename = downloadWorkflowsArchive(wfs);
+    wfs.forEach(markSaved);
+    toast.success(t('workflowTabs.savedCopy', { name: filename }));
+  }, [markSaved, t]);
   const saveTab = useCallback(async (id: string) => {
     const wf = workflowsStateRef.current.find(open => open.id === id);
     if (!wf) return;
@@ -1063,6 +1070,9 @@ export default function App() {
   // Every way of closing tabs (tab strip, its context menu, the palette and
   // the keys) closes a tab whose work is stored without a question, asks once
   // per batch about the others, and remembers what it closed.
+  // A local tab that waits for its write is written; anything this browser
+  // cannot keep once closed is kept as a downloaded copy.
+  const keptAsDownload = (state: TabSaveState, unkept: boolean) => (editorMode ? unkept && state === 'saved' : state !== 'pending');
   const tabCloseHost = (): TabCloseHost => ({
     workflows: workflowsStateRef.current,
     scope: browserStorageScope,
@@ -1071,19 +1081,13 @@ export default function App() {
     saveStateOf,
     isCloudRow,
     save: async (wf, state, unkept) => {
-      // A local tab that waits for its write is written; anything this
-      // browser cannot keep once closed is kept as a downloaded copy.
-      if (!editorMode) {
-        if (state === 'pending') workflowDocuments.flush();
-        else await saveLocalCopy(wf);
-      } else if (state === 'conflict' || state === 'gone') {
-        await saveAsCopy(wf.id);
-      } else if (unkept && state === 'saved') {
-        await saveLocalCopy(wf);
-      } else if (state !== 'signedOut') {
-        await saveCloudWorkflowNow(wf);
-      }
+      if (keptAsDownload(state, unkept)) await saveLocalCopy(wf);
+      else if (!editorMode) workflowDocuments.flush();
+      else if (state === 'conflict' || state === 'gone') await saveAsCopy(wf.id);
+      else if (state !== 'signedOut') await saveCloudWorkflowNow(wf);
     },
+    keptAsDownload,
+    saveCopies: saveLocalCopies,
     close: closeTabs,
     reopen: reopenTabs,
   });

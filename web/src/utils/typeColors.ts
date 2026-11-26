@@ -215,6 +215,19 @@ export function portRingColor(color: string, mode: 'light' | 'dark'): string {
 /** The contrast text keeps with what is behind it (WCAG AA for normal text). */
 export const TEXT_CONTRAST = 4.5;
 
+/**
+ * The accent tint of a dark palette and the accent text drawn on it (a
+ * selected rail button, a selected row): the accent darkened to a tint, and
+ * the accent lightened only as far as it takes to read at 4.5:1 on that
+ * tint. Null for a colour parseColor cannot read.
+ */
+export function darkAccentTints(accent: string): { tint: string; text: string } | null {
+  const rgb = parseColor(accent);
+  if (!rgb) return null;
+  const tint = hexOf(mixRgb([0, 0, 0], rgb, 35));
+  return { tint, text: untilContrast(hexOf(rgb), '#ffffff', tint, TEXT_CONTRAST) };
+}
+
 // A frame's body is its colour at 9 % over the canvas (.bio-group-node in
 // styles/canvas.css). Its title is hardest to read there on the darkest light canvas
 // and the lightest dark canvas of the built-in palettes (typeColors.test.ts

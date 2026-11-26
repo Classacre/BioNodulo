@@ -83,7 +83,7 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
   switch (open.id) {
     case 'export': {
       const Modal = MODALS.export.component;
-      return <Modal workflow={shell.workflow} onExported={shell.markExported} onClose={close} />;
+      return <Modal workflow={shell.workflow} objectInfo={shell.objectInfo} onExported={shell.markExported} onClose={close} />;
     }
     case 'import': {
       const Modal = MODALS.import.component;

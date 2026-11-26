@@ -28,8 +28,9 @@ export interface GraphNode {
   category: string;
   width: number;
   height: number;
-  inputs: { name: string; type: string; connected: boolean }[];
-  outputs: { name: string; type: string; connected: boolean }[];
+  /** `label`: what a subgraph node's port is called (the inner port it leads to); others are named from the catalogue. */
+  inputs: { name: string; type: string; connected: boolean; label?: string }[];
+  outputs: { name: string; type: string; connected: boolean; label?: string }[];
   // Connected engine-only ports anchor to the fixed header without new rows.
   headerInputs?: { name: string; type: string; connected: boolean }[];
   headerOutputs?: { name: string; type: string; connected: boolean }[];

@@ -6,6 +6,30 @@ from typing import Any
 
 
 _SCALAR_TYPES = {"STRING", "INT", "FLOAT", "BOOLEAN", "JSON"}
+# What a converter reads of a node's catalogue entry: its inputs, its outputs
+# and the name a person knows it by.
+_CATALOGUE_KEYS = ("input", "output", "output_name", "display_name")
+
+
+def with_catalogue_ports(workflow: dict[str, Any], catalogue: dict[str, Any]) -> dict[str, Any]:
+    """The workflow with the catalogue's ports on each node that carries none of its own.
+
+    A node added on the canvas carries its node_info; a saved workflow, an
+    import and the shipped templates store only the node's type and
+    parameters. Without its outputs such a node cannot be converted, so its
+    ports come from the catalogue entry of its type. The workflow given is
+    not changed.
+    """
+    nodes = workflow.get("nodes")
+    if not isinstance(nodes, list):
+        return workflow
+    filled: list[Any] = []
+    for node in nodes:
+        entry = catalogue.get(node.get("type")) if isinstance(node, dict) else None
+        if isinstance(entry, dict) and not node.get("node_info") and not node.get("outputs"):
+            node = {**node, "node_info": {key: entry[key] for key in _CATALOGUE_KEYS if key in entry}}
+        filled.append(node)
+    return {**workflow, "nodes": filled}
 
 
 def node_parameters(node: dict[str, Any]) -> dict[str, Any]:

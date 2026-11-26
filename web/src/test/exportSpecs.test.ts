@@ -7,7 +7,10 @@ vi.mock('../api/client', async importOriginal => ({
   apiPost: apiMocks.apiPost,
 }));
 
-const thumbnailMocks = vi.hoisted(() => ({ renderWorkflowThumbnailPng: vi.fn() }));
+const thumbnailMocks = vi.hoisted(() => ({
+  renderWorkflowThumbnailPng: vi.fn(),
+  appThumbnailTheme: vi.fn(() => ({ canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' })),
+}));
 vi.mock('../utils/workflowThumbnail', () => thumbnailMocks);
 
 const utilsMocks = vi.hoisted(() => ({ saveToFile: vi.fn() }));
@@ -57,7 +60,7 @@ describe('export formats', () => {
 
   it('render the image with its options', async () => {
     await exportSpec('image').generate(fixture, { ...DEFAULT_EXPORT_OPTIONS, transparent: true, quality: 0.5 });
-    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalledWith(fixture, { transparent: true, quality: 0.5 });
+    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalledWith(fixture, expect.objectContaining({ transparent: true, quality: 0.5 }));
   });
 
   it('mark the image and the JSON as the whole workflow, which can be opened again, and nothing else', () => {

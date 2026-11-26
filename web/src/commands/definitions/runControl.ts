@@ -28,25 +28,40 @@ export function isNodeField(field: HTMLElement): boolean {
   return field.closest('.react-flow__node') !== null;
 }
 
-function focusedNodeField(): HTMLElement | null {
+/** A parameter field of the Inspector, which hands its value to the workflow when it is left, as a node's does. */
+export function isInspectorField(field: HTMLElement): boolean {
+  return field.closest('.right-dock[data-dock="inspector"]') !== null;
+}
+
+function focusedField(accept: (field: HTMLElement) => boolean): HTMLElement | null {
   const active = typeof document === 'undefined' ? null : document.activeElement;
-  if (!(active instanceof HTMLElement) || !isNodeField(active)) return null;
+  if (!(active instanceof HTMLElement) || !accept(active)) return null;
   const tag = active.tagName.toLowerCase();
   const editable = tag === 'input' || tag === 'textarea' || tag === 'select' || active.isContentEditable;
   return editable ? active : null;
 }
 
 /**
- * Run the open workflow. A node field still being edited is blurred first,
- * which is when it hands its value to the workflow, and the run waits for the
- * editor to render that change so it submits what the person sees. Resolves
- * to the ids of the runs this press started.
+ * Blurs a field `accept` takes that is still being edited, which is when it
+ * hands its value to the workflow, and resolves once the editor has rendered
+ * that change. Null, at once, when no such field has the focus.
+ */
+export function commitFocusedField(accept: (field: HTMLElement) => boolean): Promise<void> | null {
+  const field = focusedField(accept);
+  if (!field) return null;
+  field.blur();
+  return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+/**
+ * Run the open workflow. A node field still being edited is committed first,
+ * so the run submits what the person sees. Resolves to the ids of the runs
+ * this press started.
  */
 export async function runWorkflowCommittingFields(ctx: CommandContext): Promise<string[]> {
-  const field = focusedNodeField();
-  if (!field) return (await ctx.services.runWorkflow()) ?? [];
-  field.blur();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  const committing = commitFocusedField(isNodeField);
+  if (!committing) return (await ctx.services.runWorkflow()) ?? [];
+  await committing;
   const latest = getCommandContext();
   return latest && canSubmitRun(latest) ? (await latest.services.runWorkflow()) ?? [] : [];
 }

@@ -609,7 +609,7 @@
 }
 .ai-msg.user {
   background: var(--accent);
-  color: white;
+  color: var(--accent-contrast);
   align-self: flex-end;
 }
 

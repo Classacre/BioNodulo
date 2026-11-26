@@ -100,12 +100,12 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
     <button
       type="button"
       className="node-run-output nodrag"
-      title={text}
       aria-label={t('runFeedback.copyNamedValue', { name: label })}
       onClick={() => onCopy(name, text)}
     >
-      <span className="node-run-output-name">{label}</span>
-      <span className="node-run-output-value">{copied ? t('runFeedback.copied') : shownOutputValue(value, i18n.language)}</span>
+      {/* Each part says itself in full under the pointer: a cut name its name, a cut value its value. */}
+      <span className="node-run-output-name" title={label}>{label}</span>
+      <span className="node-run-output-value" title={text}>{copied ? t('runFeedback.copied') : shownOutputValue(value, i18n.language)}</span>
     </button>
   );
 }

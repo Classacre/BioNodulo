@@ -11,11 +11,16 @@
 .workflow-canvas-host canvas { display: block; position: relative; z-index: 1; }
 
 /* React Flow theming (recommended approach): map React Flow's native --xy-*
-   variables onto the app's palette tokens, which already flip with the .dark
-   class. Every piece of canvas chrome — nodes, handles, edges, the connection
-   line, the selection box, Controls, MiniMap and Background — then follows the
-   active theme with no bespoke per-element CSS. */
-.workflow-canvas-host .react-flow {
+   variables onto the app's palette tokens. The tokens flip on the root (the
+   palette's light or dark set); React Flow's own `.react-flow.dark` defaults
+   (#141414 canvas and minimap, grey controls) are overridden here, so the
+   selector names `.dark` too: it must win over React Flow's stylesheet
+   whatever order the two load in. Every piece of canvas chrome — nodes,
+   handles, edges, the connection line, the selection box, Controls, MiniMap
+   and Background — then follows the active palette with no bespoke
+   per-element CSS. */
+.workflow-canvas-host .react-flow,
+.workflow-canvas-host .react-flow.dark {
   --xy-background-color-default: var(--canvas);
   --xy-background-pattern-dots-color-default: color-mix(in srgb, var(--muted) 45%, transparent);
   --xy-background-pattern-lines-color-default: color-mix(in srgb, var(--muted) 30%, transparent);
@@ -89,15 +94,15 @@
    missing-dep (amber) < error (solid) < running (animated) < selected. A
    finished node is marked by the check in its header, not by an outline, so
    it cannot be mistaken for a selected one. */
-.bio-node.missing-dep { border-color: #f59e0b; box-shadow: 0 0 0 2px color-mix(in srgb, #f59e0b 45%, transparent); }
-.bio-node[data-status="error"] { border-color: #ef4444; box-shadow: 0 0 0 2px color-mix(in srgb, #ef4444 55%, transparent); }
+.bio-node.missing-dep { border-color: var(--warning); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 45%, transparent); }
+.bio-node[data-status="error"] { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 55%, transparent); }
 .bio-node.running {
-  border-color: #22c55e;
+  border-color: var(--success);
   animation: bioNodeRunning 1.2s ease-in-out infinite;
 }
 @keyframes bioNodeRunning {
-  0%,100% { box-shadow: 0 0 0 2px color-mix(in srgb, #22c55e 30%, transparent); }
-  50%     { box-shadow: 0 0 0 5px color-mix(in srgb, #22c55e 55%, transparent); }
+  0%,100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 30%, transparent); }
+  50%     { box-shadow: 0 0 0 5px color-mix(in srgb, var(--success) 55%, transparent); }
 }
 /* Selection uses an OUTLINE (not border/box-shadow) so a node's state highlight
    — missing-dep / running / done / error — stays visible while it's selected. */
@@ -644,10 +649,11 @@
   text-align: left;
   cursor: copy;
 }
-.node-run-output-name { flex: none; max-width: 40%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name keeps what it needs (up to two thirds of the row), the value the rest. */
+.node-run-output-name { flex: 0 1 auto; min-width: 0; max-width: 66%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-run-output-value {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 34%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

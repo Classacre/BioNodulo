@@ -10,6 +10,7 @@ import { isDesktopApp } from '../../utils/appUpdate';
 import { getCommandContext, type CommandContext } from '../context';
 import type { PaletteProvider, PaletteRow } from '../paletteProviders';
 import type { Command } from '../registry';
+import { commitFocusedField, isInspectorField, isNodeField } from './runControl';
 
 /** The tab a command was opened for (a tab's menu passes `{ id }`), else the open one. */
 function targetId(ctx: CommandContext, args: unknown): string | null {
@@ -31,12 +32,16 @@ export const DOCUMENT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Workflow,
     keywords: ['save', 'download', 'json'],
     defaultBinding: 'Mod+S',
-    // Also from a node's field: the field's edit is part of what is saved.
+    // Also from a field: what is still being typed in a node's or the
+    // Inspector's field is committed first, so the file holds what is on screen.
     allowInInputs: true,
     allowRepeat: false,
     run: (ctx, args) => {
       const id = targetId(ctx, args);
-      if (id) return ctx.services.saveCopy(id);
+      if (!id) return;
+      const committing = commitFocusedField(field => isNodeField(field) || isInspectorField(field));
+      if (!committing) return ctx.services.saveCopy(id);
+      return committing.then(() => (getCommandContext() ?? ctx).services.saveCopy(id));
     },
   },
   {

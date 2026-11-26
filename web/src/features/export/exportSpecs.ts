@@ -5,10 +5,11 @@
 
 import { apiPost, ApiError } from '../../api/client';
 import i18n from '../../i18n';
-import type { Workflow } from '../../types';
+import type { ObjectInfo, Workflow } from '../../types';
 import { saveToFile } from '../../utils';
 import { embedWorkflowInPngDataUrl } from '../../utils/pngMetadata';
-import { renderWorkflowThumbnailPng } from '../../utils/workflowThumbnail';
+import { appThumbnailTheme, renderWorkflowThumbnailPng } from '../../utils/workflowThumbnail';
+import { zipArchive } from '../../utils/zipArchive';
 import '../../i18n/locales/en-surfaces/exportModal';
 
 export type ExportFormatId = 'image' | 'json' | 'snakemake' | 'nextflow' | 'cwl' | 'galaxy' | 'references';
@@ -23,6 +24,11 @@ export interface ExportOptions {
 }
 
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = Object.freeze({ transparent: false, quality: 0.92, references: 'ris' });
+
+/** What the editor knows besides the workflow: the node catalogue, which names and sizes the nodes in the picture. */
+export interface ExportContext {
+  objectInfo?: ObjectInfo;
+}
 
 /** What a format made of the workflow: an image (a PNG data URL) or text. */
 export type ExportContent = { kind: 'image'; dataUrl: string } | { kind: 'text'; text: string };
@@ -39,7 +45,12 @@ export interface ExportSpec {
   dependsOn: ReadonlyArray<keyof ExportOptions>;
   /** The whole workflow is in the file, so it can be opened again. */
   wholeWorkflow: boolean;
-  generate(workflow: Workflow, options: ExportOptions): Promise<ExportContent>;
+  generate(workflow: Workflow, options: ExportOptions, context?: ExportContext): Promise<ExportContent>;
+}
+
+/** The server refused the conversion for a reason it gave (a 4xx answer): an answer, not a fault. */
+export function isRefusedConversion(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
 /** The server's reason for a refused conversion, else the error's own message. */
@@ -89,9 +100,12 @@ export const EXPORT_SPECS: readonly ExportSpec[] = [
     mime: () => 'image/png',
     dependsOn: ['transparent', 'quality'],
     wholeWorkflow: true,
-    generate: async (workflow, options) => ({
+    // Drawn in the palette the editor shows, so the picture looks like the canvas.
+    generate: async (workflow, options, context) => ({
       kind: 'image',
-      dataUrl: await renderWorkflowThumbnailPng(workflow, { transparent: options.transparent, quality: options.quality }),
+      dataUrl: await renderWorkflowThumbnailPng(workflow, {
+        transparent: options.transparent, quality: options.quality, objectInfo: context?.objectInfo, theme: appThumbnailTheme(),
+      }),
     }),
   },
   {
@@ -156,5 +170,25 @@ export function downloadExport(spec: ExportSpec, content: ExportContent, workflo
 export function downloadWorkflowJson(workflow: Workflow): string {
   const filename = `${exportBaseName(workflow)}.json`;
   saveToFile(workflowJson(workflow), filename, 'application/json');
+  return filename;
+}
+
+/**
+ * Downloads several workflows as one ZIP of their JSON files (each named as
+ * its own download would be; a name used twice gets a number) and returns
+ * the archive's name.
+ */
+export function downloadWorkflowsArchive(workflows: readonly Workflow[]): string {
+  const encoder = new TextEncoder();
+  const used = new Set<string>();
+  const files = workflows.map(workflow => {
+    const base = exportBaseName(workflow);
+    let name = `${base}.json`;
+    for (let copy = 2; used.has(name.toLowerCase()); copy += 1) name = `${base} (${copy}).json`;
+    used.add(name.toLowerCase());
+    return { name, data: encoder.encode(workflowJson(workflow)) };
+  });
+  const filename = `${i18n.t('exportModal.archiveFilename')}.zip`;
+  downloadBlob(new Blob([zipArchive(files)], { type: 'application/zip' }), filename);
   return filename;
 }

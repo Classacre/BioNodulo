@@ -32,6 +32,10 @@ const en = {
     Escape: 'Escape',
   },
   common: {
+    sizeBytes: '{{size}} B',
+    sizeKB: '{{size}} KB',
+    sizeMB: '{{size}} MB',
+    sizeGB: '{{size}} GB',
     cancel: 'Cancel',
     close: 'Close',
     confirm: 'Confirm',
@@ -347,6 +351,7 @@ const en = {
     runStep: 'Running {{index}} of {{total}}',
     runRunning: 'Running',
     runWaiting: 'Waiting to start',
+    runWaitingForTools: 'Waiting for its tools to be installed',
     clickToStop: '{{status}}. Click to stop.',
     runQueued_one: '{{count}} queued',
     runQueued_other: '{{count}} queued',
@@ -458,8 +463,6 @@ const en = {
     gpuLabel: 'GPU',
     vramLabel: 'VRAM',
     tempLabel: 'Temp',
-    sizeMB: '{{size}} MB',
-    sizeGB: '{{size}} GB',
   },
   helpMenu: {
     label: 'Help',
@@ -1252,7 +1255,7 @@ const en = {
   },
   localSave: {
     failedTitle: 'Your workflows could not be saved in this browser',
-    failedMessage: 'The browser refused to store them (its storage is full or switched off). Save a copy (Ctrl+S) of each marked tab before closing this window to keep it.',
+    failedMessage: 'The browser refused to store them (its storage is full or switched off). Removing workflows you no longer need from Recently closed (File menu) makes room. Until then, save a copy (Ctrl+S) of each marked tab before closing this window to keep it.',
   },
   localDrafts: {
     offerTitle: 'Workflows from before you signed in',

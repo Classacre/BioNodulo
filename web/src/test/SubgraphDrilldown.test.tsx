@@ -86,11 +86,13 @@ describe('subgraph drill-down (canvas)', () => {
     onTestFinished(commands.dispose);
     render(<CanvasHarness canvasRef={canvasRef} />);
 
-    // Parent view: the subgraph node's handles come from its port entries.
+    // Parent view: the subgraph node's handles come from its port entries,
+    // named after the inner ports they lead to, not by their stored names.
     const subNode = await screen.findByText('My Sub');
     expect(subNode).toBeInTheDocument();
-    expect(screen.getByText('in__innerX__data')).toBeInTheDocument();
-    expect(screen.getByText('out__innerY__result')).toBeInTheDocument();
+    const subgraph = subNode.closest('.bio-node')!;
+    expect([...subgraph.querySelectorAll('.bio-node-port-label')].map(label => label.textContent)).toEqual(['Data', 'Result']);
+    expect(screen.queryByText('in__innerX__data')).toBeNull();
 
     // Double-click the subgraph node body to enter it (a double-click on the
     // title renames it instead).

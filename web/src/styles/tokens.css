@@ -1,7 +1,10 @@
-/* Design tokens: the light values on :root and the dark ones on .dark. The
-   active palette (state/palettes.ts) overrides the palette tokens at run time;
-   the others (--muted, --radius, --shadow*, --font-mono, the z-index scale)
-   are only defined here. docs/DESIGN_TOKENS.md lists them. */
+/* Design tokens: the light values on :root and the dark ones on :root.dark.
+   The active palette (state/palettes.ts) overrides the palette tokens at run
+   time on the root element; the others (--muted, --radius, --shadow*,
+   --font-mono, the z-index scale) are only defined here. docs/DESIGN_TOKENS.md
+   lists them. The dark values sit on the root element only: an element
+   inside the page that also carries the class dark (body, React Flow's
+   wrapper) would otherwise declare them again and hide the palette's. */
 
 :root {
   --canvas: #eef3f4;
@@ -30,7 +33,7 @@
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   /* A bypassed node: its dashed outline, its tint and its header chip (with
      --bypass-contrast on it). At least 4.5:1 against the surfaces of every
-     light palette here and every dark one under .dark. */
+     light palette here and every dark one under :root.dark. */
   --bypass: #7c3aed;
   --bypass-contrast: #ffffff;
   /* Stacking order of the surfaces that float over the editor. Dialogs ladder
@@ -43,7 +46,7 @@
   --z-tooltip: 1600;
 }
 
-.dark {
+:root.dark {
   --canvas: #0f172a;
   --surface: #1e293b;
   --surface-2: #334155;

@@ -4,7 +4,7 @@ import { CLOSE_UNDO_MS, closeWorkflowTabs, type TabCloseHost } from '../features
 import {
   CLOSED_ROW_MAX_AGE_MS, CLOSED_TAB_CONTENT_KEY, CLOSED_TABS_KEY, MAX_CLOSED_ROWS, getClosedTabs, type ClosedTab,
 } from '../features/workflow/closedTabs';
-import { rememberClosedTabs, takeClosedTabs } from '../features/workflow/closedTabWrites';
+import { ORPHAN_CONTENT_AGE_MS, rememberClosedTabs, takeClosedTabs } from '../features/workflow/closedTabWrites';
 import { workflowDocuments } from '../features/workflow/documents';
 import type { OpenWorkflow } from '../features/workflow/openWorkflow';
 import type { TabSaveState } from '../features/workflow/saveState';
@@ -49,10 +49,11 @@ function refuseClosedWorkflows() {
 function host(tabs: OpenWorkflow[], scope: BrowserStorageScope, states: Record<string, TabSaveState> = {}, cloud = false) {
   const open = [...tabs];
   const reopened: ClosedTab[][] = [];
-  const value: TabCloseHost & { open: OpenWorkflow[]; reopened: ClosedTab[][]; saved: string[] } = {
+  const value: TabCloseHost & { open: OpenWorkflow[]; reopened: ClosedTab[][]; saved: string[]; archives: string[][] } = {
     open,
     reopened,
     saved: [],
+    archives: [],
     get workflows() { return open; },
     scope,
     t: i18n.t.bind(i18n),
@@ -62,6 +63,11 @@ function host(tabs: OpenWorkflow[], scope: BrowserStorageScope, states: Record<s
     save: async wf => {
       value.saved.push(wf.id);
       states[wf.id] = 'saved';
+    },
+    // A local tab is kept as a downloaded copy, as App.tsx does.
+    keptAsDownload: state => !cloud && state !== 'pending',
+    saveCopies: async workflows => {
+      value.archives.push(workflows.map(wf => wf.id));
     },
     close: ids => {
       for (const id of ids) open.splice(open.findIndex(wf => wf.id === id), 1);
@@ -83,6 +89,31 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   for (const request of getDialogSnapshot()) resolveDialog(request.id, null);
+});
+
+describe('stored workflows the list does not name', () => {
+  it('are removed once they are old enough that no other window is still writing them', () => {
+    const scope = freshScope();
+    const prefix = `${CLOSED_TAB_CONTENT_KEY}${scope.storageSuffix}:`;
+    const now = Date.now();
+    // A page died between writing an entry's workflow and writing the index.
+    localStorage.setItem(`${prefix}wf-old:${now - ORPHAN_CONTENT_AGE_MS - 1000}:1`, JSON.stringify(workflow('wf-old')));
+    // Another window is between those two writes now.
+    localStorage.setItem(`${prefix}wf-new:${now - 1000}:1`, JSON.stringify(workflow('wf-new')));
+    // Another account's leftovers are not this one's to remove.
+    const other = freshScope();
+    localStorage.setItem(`${CLOSED_TAB_CONTENT_KEY}${other.storageSuffix}:wf-x:${now - ORPHAN_CONTENT_AGE_MS - 1000}:1`, '{}');
+
+    const entry: ClosedTab = { key: `a:${now}:9`, id: 'a', name: 'Flow a', index: 0, viewport: null, closedAt: now, content: true, workflow: workflow('a') };
+    rememberClosedTabs([entry], scope);
+
+    const stored = Object.keys(localStorage).filter(key => key.startsWith(CLOSED_TAB_CONTENT_KEY));
+    expect(stored.sort()).toEqual([
+      `${CLOSED_TAB_CONTENT_KEY}${other.storageSuffix}:wf-x:${now - ORPHAN_CONTENT_AGE_MS - 1000}:1`,
+      `${prefix}a:${now}:9`,
+      `${prefix}wf-new:${now - 1000}:1`,
+    ].sort());
+  });
 });
 
 describe('the list of closed tabs', () => {
@@ -178,6 +209,18 @@ describe('closing tabs', () => {
     expect(getClosedTabs(scope)).toEqual([]);
   });
 
+  it('takes the Undo of a batch away once one of its tabs is reopened on its own', async () => {
+    const scope = freshScope();
+    const tabs = ['a', 'b', 'c', 'd'].map(id => workflow(id));
+    const editor = host(tabs, scope);
+    await closeWorkflowTabs(['a', 'b', 'c'], editor);
+    expect(getNotificationsSnapshot().map(item => item.title)).toEqual(['Closed 3 tabs']);
+    // Reopened from the File menu, the palette or Recently closed.
+    const [entry] = getClosedTabs(scope).filter(item => item.id === 'b');
+    takeClosedTabs([entry.key], scope);
+    expect(getNotificationsSnapshot()).toEqual([]);
+  });
+
   it('closes a single tab without a toast', async () => {
     const editor = host([workflow('a'), workflow('b')], freshScope());
     await closeWorkflowTabs(['a'], editor);
@@ -230,6 +273,31 @@ describe('closing tabs', () => {
     expect(editor.open.map(wf => wf.id)).toEqual(['b']);
   });
 
+  it('saves the copies of several tabs as one download, then closes them', async () => {
+    const editor = host([workflow('a'), workflow('b'), workflow('c'), workflow('d')], freshScope(), { a: 'error', b: 'error', c: 'error' });
+    refuseClosedWorkflows();
+    const closing = closeWorkflowTabs(['a', 'b', 'c'], editor);
+    await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    expect(getDialogSnapshot()[0].title).toBe('Close 3 workflows?');
+    resolveDialog(getDialogSnapshot()[0].id, 'save');
+    await closing;
+    // One file for the three, not three downloads at once.
+    expect(editor.archives).toEqual([['a', 'b', 'c']]);
+    expect(editor.saved).toEqual([]);
+    expect(editor.open.map(wf => wf.id)).toEqual(['d']);
+  });
+
+  it('keeps every tab of a batch open when its one download could not be made', async () => {
+    const editor = host([workflow('a'), workflow('b'), workflow('c')], freshScope(), { a: 'error', b: 'error' });
+    editor.saveCopies = async () => { throw new Error('download refused'); };
+    refuseClosedWorkflows();
+    const closing = closeWorkflowTabs(['a', 'b'], editor);
+    await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    resolveDialog(getDialogSnapshot()[0].id, 'save');
+    await closing;
+    expect(editor.open.map(wf => wf.id)).toEqual(['a', 'b', 'c']);
+  });
+
   it('keeps open a cloud tab whose save did not go through', async () => {
     const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'conflict' }, true);
     editor.save = async () => { /* the copy could not be made */ };
@@ -239,6 +307,18 @@ describe('closing tabs', () => {
     resolveDialog(getDialogSnapshot()[0].id, 'save');
     await closing;
     expect(editor.open.map(wf => wf.id)).toEqual(['a']);
+  });
+
+  it('keeps open a cloud draft this browser cannot keep once closed when its save stored nothing', async () => {
+    const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'pending' }, true);
+    // The save queue is not running: the save returns without storing the draft.
+    editor.save = async () => undefined;
+    refuseClosedWorkflows();
+    const closing = closeWorkflowTabs(['a'], editor);
+    await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    resolveDialog(getDialogSnapshot()[0].id, 'save');
+    await closing;
+    expect(editor.open.map(wf => wf.id)).toEqual(['a', 'b']);
   });
 
   it('discards when asked to', async () => {

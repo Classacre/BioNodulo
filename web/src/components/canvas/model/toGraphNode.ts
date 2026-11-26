@@ -12,7 +12,7 @@ import {
 } from '../../../utils/nodeLayout';
 import { resolveNodeOutputs } from '../../../utils/nodeOutputs';
 import { partitionParams, type ParamDensity, type ParamsExpanded } from '../../../utils/paramVisibility';
-import { IO_INPUTS_TYPE, getSubgraphPorts } from '../../../utils/subgraphView';
+import { IO_INPUTS_TYPE, getSubgraphPorts, subgraphPortLabels } from '../../../utils/subgraphView';
 import { parseColor } from '../../../utils/typeColors';
 import { isFlagOn } from './nodeFlags';
 
@@ -104,6 +104,8 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
   const isSubgraph = wn.type === 'subgraph';
   const subgraphInputs = isSubgraph ? getSubgraphPorts(wn, 'input_ports') : null;
   const subgraphOutputs = isSubgraph ? getSubgraphPorts(wn, 'output_ports') : null;
+  const subgraphInputLabels = isSubgraph ? subgraphPortLabels(wn, 'input_ports', options.objectInfo) : null;
+  const subgraphOutputLabels = isSubgraph ? subgraphPortLabels(wn, 'output_ports', options.objectInfo) : null;
 
   // Every parameter drawn as a field has a connection point, so a link into
   // one needs nothing stored on the node; `ui.promotedInputs`, which older
@@ -145,14 +147,14 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
     // A reroute's one input takes any link (its catalogue entry calls it a STRING).
     inputs: isReroute ? [{ name: 'input', type: 'ANY', connected: connectedIn.has(`${wn.id}:input`) }]
       : subgraphInputs ? subgraphInputs.map(p => ({
-      name: p.name, type: p.type, connected: connectedIn.has(`${wn.id}:${p.name}`),
+      name: p.name, type: p.type, connected: connectedIn.has(`${wn.id}:${p.name}`), label: subgraphInputLabels?.get(p.name),
     })) : (meta && !visualOnly) ? visibleEntries.filter(([name, spec]) =>
       !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, name, spec)
     ).map(([name, spec]) => ({
       name, type: spec.type || 'STRING', connected: connectedIn.has(`${wn.id}:${name}`),
     })) : [],
     outputs: subgraphOutputs ? subgraphOutputs.map(p => ({
-      name: p.name, type: p.type, connected: connectedOut.has(`${wn.id}:${p.name}`),
+      name: p.name, type: p.type, connected: connectedOut.has(`${wn.id}:${p.name}`), label: subgraphOutputLabels?.get(p.name),
     })) : (meta && !visualOnly) ? outputs.map(output => ({
       name: output.name, type: output.type,
       connected: connectedOut.has(`${wn.id}:${output.name}`),

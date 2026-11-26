@@ -465,6 +465,10 @@
 .run-split-toggle.is-open {
   background: var(--accent-dark);
 }
+/* The plain chevron (beside Stop, or beside a Run that cannot be pressed). */
+.run-split-toggle.is-open:not(.btn-primary) {
+  background: var(--surface-3);
+}
 
 /* Batch stepper inside the run-split menu — `-` value `+` row. Same look
    and feel as other in-menu controls, just laid out horizontally. */
@@ -539,10 +543,10 @@
 .cloud-account-credits {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 9px; border-radius: 999px;
-  background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe;
+  background: var(--info-soft); color: var(--text); border: 1px solid var(--info-border);
   text-decoration: none; cursor: pointer;
 }
-.cloud-account-credits:hover { background: #e0e7ff; }
+.cloud-account-credits:hover { background: color-mix(in srgb, var(--info) 24%, transparent); }
 
 /* Tabs */
 .wf-tab {

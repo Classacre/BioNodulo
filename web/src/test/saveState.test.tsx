@@ -86,6 +86,8 @@ describe('a local tab and its close question', () => {
       saveStateOf: result.current.saveStateOf,
       isCloudRow: () => false,
       save: async () => undefined,
+      keptAsDownload: () => false,
+      saveCopies: async () => undefined,
       close: ids => act(() => result.current.closeTabs(ids)),
       reopen: () => undefined,
     };

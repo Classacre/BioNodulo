@@ -28,9 +28,5 @@ export default addSurfaceStrings({
     fileLoadError: 'Error loading file: {{status}}',
     invalidWorkflowJson: 'Invalid workflow JSON',
     loadAsWorkflow: 'Load as Workflow',
-    sizeBytes: '{{size}} B',
-    sizeKB: '{{size}} KB',
-    sizeMB: '{{size}} MB',
-    sizeGB: '{{size}} GB',
   },
 });

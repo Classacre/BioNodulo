@@ -28,6 +28,10 @@ const es = {
     Escape: 'Esc',
   },
   common: {
+    sizeBytes: '{{size}} B',
+    sizeKB: '{{size}} KB',
+    sizeMB: '{{size}} MB',
+    sizeGB: '{{size}} GB',
     cancel: 'Cancelar',
     close: 'Cerrar',
     confirm: 'Confirmar',
@@ -362,6 +366,7 @@ const es = {
     runStep: 'Ejecutando {{index}} de {{total}}',
     runRunning: 'Ejecutando',
     runWaiting: 'Esperando para empezar',
+    runWaitingForTools: 'Esperando a que se instalen sus herramientas',
     clickToStop: '{{status}}. Haz clic para detener.',
     runQueued_one: '{{count}} en cola',
     runQueued_other: '{{count}} en cola',
@@ -511,8 +516,6 @@ const es = {
     gpuLabel: 'GPU',
     vramLabel: 'VRAM',
     tempLabel: 'Temp',
-    sizeMB: '{{size}} MB',
-    sizeGB: '{{size}} GB',
   },
   helpMenu: {
     label: 'Ayuda',
@@ -1036,10 +1039,6 @@ const es = {
     uploadResponseMissingPath: 'La respuesta de subida no incluyó ruta',
     missingInputFileForDrop: 'No hay nodo input_file registrado; no se puede crear un nodo para el archivo soltado',
     fileTypeFallback: 'archivo',
-    sizeBytes: '{{size}} B',
-    sizeKB: '{{size}} KB',
-    sizeMB: '{{size}} MB',
-    sizeGB: '{{size}} GB',
   },
   snippets: {
     selectAtLeastOne: 'Selecciona al menos un nodo para guardarlo como fragmento',
@@ -2387,7 +2386,7 @@ const es = {
   },
   localSave: {
     failedTitle: 'No se pudieron guardar tus flujos de trabajo en este navegador',
-    failedMessage: 'El navegador rechazó guardarlos (su almacenamiento está lleno o desactivado). Guarda una copia (Ctrl+S) de cada pestaña marcada antes de cerrar esta ventana para conservarla.',
+    failedMessage: 'El navegador rechazó guardarlos (su almacenamiento está lleno o desactivado). Quitar de Cerrados recientemente (menú Archivo) los flujos de trabajo que ya no necesites libera espacio. Mientras tanto, guarda una copia (Ctrl+S) de cada pestaña marcada antes de cerrar esta ventana para conservarla.',
   },
   localDrafts: {
     offerTitle: 'Flujos de trabajo de antes de iniciar sesión',
@@ -2419,6 +2418,7 @@ const es = {
     resolution: 'Resolución',
     generating: 'Generando...',
     defaultFilename: 'workflow-sin-titulo',
+    archiveFilename: 'flujos-de-trabajo',
     thumbnailAlt: 'Vista previa de miniatura del flujo de trabajo',
     thumbnailRenderFailed: 'No se pudo renderizar la miniatura del flujo de trabajo',
     pngMetadataEmbedFailed: 'No se pudieron incrustar los metadatos del flujo de trabajo en el PNG',

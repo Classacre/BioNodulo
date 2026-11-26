@@ -15,14 +15,16 @@ follow the selected theme.
 
 Every palette token becomes a root CSS custom property with a `--` prefix.
 Palette definitions may provide only the core anchors; `completePalette()`
-derives the rest with `color-mix()` and alpha blends. Palette authors can still
-override any derived token explicitly when a theme needs tighter control.
+derives the rest with `color-mix()` and alpha blends; an anchor a palette leaves
+out comes from the built-in palette of the same mode (Light or Dark). Palette
+authors can still override any derived token explicitly when a theme needs
+tighter control.
 
 | Token | Purpose | Derivation notes |
 |---|---|---|
 | `--canvas` | Infinite workflow background | Core palette anchor |
 | `--surface` | Default panel, modal, menu, and card fill | Core palette anchor |
-| `--surface-2` | Subtle alternate fill for inputs, hovers, and group bodies | Derived one step from `--surface` when omitted |
+| `--surface-2` | Subtle alternate fill for inputs, hovers, and group bodies | Derived one step from `--surface` when omitted: darker in light mode, lighter in dark mode |
 | `--surface-3` | Tertiary fill for recessed controls and progress tracks | Derived further from `--surface` when omitted |
 | `--surface-overlay` | Translucent overlay surfaces | Alpha blend from `--surface` |
 | `--surface-elevated` | Raised popover or floating-panel surface | Slightly lifted from `--surface` |
@@ -40,8 +42,8 @@ override any derived token explicitly when a theme needs tighter control.
 | `--border-subtle` | Low-emphasis divider or hairline | Alpha blend from `--text` |
 | `--divider` | Standard section divider | Alpha blend from `--text` |
 | `--accent` | Primary brand/action color | Core palette anchor |
-| `--accent-light` | Light accent tint | Core palette anchor or mixed from `--accent` |
-| `--accent-dark` | Dark accent shade | Core palette anchor or mixed from `--accent` |
+| `--accent-light` | Accent tint behind accent text | Core palette anchor or mixed from `--accent`: toward white in light mode, toward black in dark mode |
+| `--accent-dark` | Accent text on `--accent-light` | Core palette anchor or mixed from `--accent`: toward black in light mode, toward white in dark mode |
 | `--accent-hover` | Hover color for accent actions | Mixed from `--accent`, away from `--accent-contrast` so the text stays readable |
 | `--accent-active` | Pressed/active color for accent actions | Mixed from `--accent` |
 | `--accent-soft` | Soft accent background | Alpha blend from `--accent` |
@@ -193,8 +195,11 @@ Palette as JSON matching this shape.
 ## Stylesheet Tokens
 
 `web/src/styles/tokens.css` defines the light values of the palette anchors on
-`:root` and the dark ones on `.dark` (what the editor shows before a palette
-is applied), plus tokens that no palette sets:
+`:root` and the dark ones on `:root.dark` (what the editor shows before a
+palette is applied), plus tokens that no palette sets. The dark values are on
+the root element only: the palette sets its tokens there, and an element inside
+the page that carries the class `dark` (body, React Flow's wrapper) must
+inherit them rather than declare the defaults again.
 
 | Token | Purpose |
 |---|---|

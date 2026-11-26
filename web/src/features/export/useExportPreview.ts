@@ -7,7 +7,9 @@ import { useEffect, useRef, useState } from 'react';
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
-import { exportErrorMessage, type ExportContent, type ExportOptions, type ExportSpec } from './exportSpecs';
+import {
+  exportErrorMessage, isRefusedConversion, type ExportContent, type ExportContext, type ExportOptions, type ExportSpec,
+} from './exportSpecs';
 import '../../i18n/locales/en-surfaces/exportModal';
 
 export interface ExportPreview {
@@ -18,13 +20,16 @@ export interface ExportPreview {
   error: string | null;
 }
 
-export function useExportPreview(spec: ExportSpec, workflow: Workflow, options: ExportOptions): ExportPreview {
+export function useExportPreview(spec: ExportSpec, workflow: Workflow, options: ExportOptions, context: ExportContext = {}): ExportPreview {
   const [preview, setPreview] = useState<ExportPreview & { format: string }>({
     format: spec.id, content: null, generating: true, error: null,
   });
   const generation = useRef(0);
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  // The catalogue arriving later does not make the content again.
+  const contextRef = useRef(context);
+  contextRef.current = context;
   const optionsKey = spec.dependsOn.map(key => String(options[key])).join('\u0000');
 
   useEffect(() => {
@@ -37,12 +42,13 @@ export function useExportPreview(spec: ExportSpec, workflow: Workflow, options: 
       generating: true,
       error: null,
     }));
-    spec.generate(workflow, optionsRef.current).then(content => {
+    spec.generate(workflow, optionsRef.current, contextRef.current).then(content => {
       if (run !== generation.current) return;
       setPreview({ format: spec.id, content, generating: false, error: null });
     }, (error: unknown) => {
       if (run !== generation.current) return;
-      logError('exportModal.generate', error);
+      // A refusal is shown in the dialog with its reason; only a fault is logged.
+      if (!isRefusedConversion(error)) logError('exportModal.generate', error);
       setPreview({
         format: spec.id,
         content: null,

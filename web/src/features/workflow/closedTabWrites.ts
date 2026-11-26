@@ -144,10 +144,43 @@ function moveLegacy(scope: BrowserStorageScope): void {
   state.list = null;
 }
 
+/**
+ * How old a stored workflow that the index does not name must be before it is
+ * removed: a page that died between writing it and writing the index left
+ * it, while another window may be between those two writes right now.
+ */
+export const ORPHAN_CONTENT_AGE_MS = 60_000;
+const swept = new Set<string>();
+
+/**
+ * Removes, once per account and page, the stored workflows of entries the
+ * index never came to name. An entry's key ends in the time it was closed and
+ * a count (closeTabs.ts), which tells how old such a leftover is.
+ */
+function sweepOrphanContent(scope: BrowserStorageScope, now = Date.now()): void {
+  const prefix = contentKey(scope, '');
+  const indexKey = browserStorageKey(CLOSED_TABS_KEY, scope);
+  if (!prefix || !indexKey || swept.has(prefix)) return;
+  swept.add(prefix);
+  const named = new Set(readClosedIndex(indexKey).map(entry => entry.key));
+  try {
+    const leftovers: string[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(prefix) || named.has(key.slice(prefix.length))) continue;
+      const parts = key.split(':');
+      const closedAt = Number(parts[parts.length - 2]);
+      if (Number.isFinite(closedAt) && now - closedAt > ORPHAN_CONTENT_AGE_MS) leftovers.push(key);
+    }
+    for (const key of leftovers) localStorage.removeItem(key);
+  } catch { /* tried again on the next page */ }
+}
+
 /** Brings the account's list up to date before it is changed. */
 function prepare(scope: BrowserStorageScope): void {
   getClosedTabs(scope);
   moveLegacy(scope);
+  sweepOrphanContent(scope);
 }
 
 /**

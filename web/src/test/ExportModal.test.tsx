@@ -33,6 +33,7 @@ const utilsMocks = vi.hoisted(() => ({
 
 const thumbnailMocks = vi.hoisted(() => ({
   renderWorkflowThumbnailPng: vi.fn(async () => 'data:image/png;base64,dGh1bWI='),
+  appThumbnailTheme: vi.fn(() => ({ canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' })),
 }));
 
 const pngMetadataMocks = vi.hoisted(() => ({
@@ -208,6 +209,33 @@ describe('ExportModal', () => {
     expect(screen.getByRole('button', { name: 'Download .smk' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Copy to Clipboard' })).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue(/"version": "2.0"/)).not.toBeInTheDocument();
+  });
+
+  it('shows a conversion the server refuses with its reason and logs no error for it', async () => {
+    const { default: ExportModal } = await import('../components/modals/ExportModal');
+    const refusal = new apiMocks.ApiError('HTTP 400 Bad Request (/api/workflow/export)', 400, 'Bad Request', {
+      detail: "Cannot export to CWL: unsupported node type for 'FastQC' (fastqc).",
+    });
+    apiMocks.apiPost.mockRejectedValueOnce(refusal);
+
+    render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'CWL' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent("Cannot export to CWL: unsupported node type for 'FastQC' (fastqc).");
+    });
+    expect(loggingMock.logError).not.toHaveBeenCalled();
+  });
+
+  it('draws the picture in the colours of the palette shown, with the catalogue that names the nodes', async () => {
+    const { default: ExportModal } = await import('../components/modals/ExportModal');
+    const objectInfo = { string_primitive: { id: 'string_primitive', display_name: 'String', category: 'utility' } };
+    render(<ExportModal workflow={workflow()} objectInfo={objectInfo as never} onClose={() => undefined} />);
+    await waitFor(() => expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalled());
+    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      objectInfo,
+      theme: { canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' },
+    }));
   });
 
   it('downloads CWL as the JSON file bundle returned by the converter', async () => {

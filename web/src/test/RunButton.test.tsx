@@ -8,6 +8,8 @@ import { runFeedback } from '../features/runFeedback/runFeedback';
 import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import { setLanguage } from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import * as runSubmission from '../features/runs/runSubmission';
+import { environmentInstallAtom } from '../hooks/workflow/useDependencyInstall';
 import { runQuestionOpenAtom, runSubmittingAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, setRuns } from '../state/runs';
 import type { NodeStatus, RunRecord, Workflow } from '../types';
@@ -96,6 +98,46 @@ describe('RunButton', () => {
     expect(main().querySelector('svg.spin')).toBeNull();
     act(() => store.set(runQuestionOpenAtom, false));
     expect(main().querySelector('svg.spin')).not.toBeNull();
+  });
+
+  it('offers Stop while a press waits for the tools of its workflow to be installed', async () => {
+    render(<RunButton menuItems={[]} menuTitle="Run options" />);
+    act(() => {
+      store.set(runSubmittingAtom, true);
+      commands.setContext({ submittingRun: true });
+      store.set(environmentInstallAtom, { workflowId: 'wf-test', status: null });
+    });
+    expect(main()).toBeEnabled();
+    expect(main()).toHaveTextContent(/^Stop$/);
+    expect(main()).toHaveAccessibleName('Waiting for its tools to be installed. Click to stop. (Ctrl+Alt+Enter)');
+    expect(main().closest('.run-split-button')).toHaveClass('is-running');
+    const halt = vi.spyOn(runSubmission, 'haltSubmission');
+    try {
+      fireEvent.click(main());
+      await vi.waitFor(() => expect(halt).toHaveBeenCalledWith('wf-test'));
+    } finally {
+      halt.mockRestore();
+      act(() => store.set(environmentInstallAtom, null));
+    }
+    // The install of another workflow is not this press's: the button only waits.
+    act(() => store.set(environmentInstallAtom, { workflowId: 'wf-other', status: null }));
+    expect(main()).toBeDisabled();
+    expect(main()).toHaveAccessibleName('Sending the run...');
+    act(() => store.set(environmentInstallAtom, null));
+  });
+
+  it('draws the chevron as a plain button while Run cannot be pressed', () => {
+    const toggle = () => screen.getByRole('button', { name: 'Run options' });
+    const view = render(<RunButton menuItems={[]} menuTitle="Run options" />);
+    expect(toggle()).toHaveClass('btn-primary');
+    view.unmount();
+    // An empty canvas: nothing to run.
+    commands.services.getActiveWorkflow.mockReturnValue({ ...workflow, nodes: [] });
+    render(<RunButton menuItems={[]} menuTitle="Run options" />);
+    expect(main()).toBeDisabled();
+    expect(toggle()).not.toHaveClass('btn-primary');
+    // Its menu still opens.
+    expect(toggle()).toBeEnabled();
   });
 
   it('is Stop with the progress while the open workflow has a run, and Run again when it ends', () => {

@@ -8,9 +8,9 @@
 
 import type { TFunction } from 'i18next';
 import { choiceDialog, confirmDialog } from '../../state/dialogs';
-import { toast } from '../../state/notifications';
+import { dismissNotification, toast } from '../../state/notifications';
 import type { BrowserStorageScope } from '../../utils/browserStorageScope';
-import type { ClosedTab } from './closedTabs';
+import { getClosedTabs, subscribeClosedTabs, type ClosedTab } from './closedTabs';
 import { rememberClosedTabs, removeClosedTabs } from './closedTabWrites';
 import { workflowDocuments } from './documents';
 import { isSubstantiveDraft, type OpenWorkflow } from './openWorkflow';
@@ -93,6 +93,10 @@ export interface TabCloseHost {
    * closed), the cloud row, or a cloud copy.
    */
   save(wf: OpenWorkflow, state: TabSaveState, unkept: boolean): Promise<void>;
+  /** Whether `save` keeps a tab in this state as a copy downloaded to this computer. */
+  keptAsDownload(state: TabSaveState, unkept: boolean): boolean;
+  /** Downloads several tabs as one file, as `save` would download each of them. */
+  saveCopies(workflows: readonly OpenWorkflow[]): Promise<void>;
   /** Removes the tabs from the strip. */
   close(ids: readonly string[]): void;
   /** Opens remembered tabs again at their places. */
@@ -152,12 +156,19 @@ export async function closeWorkflowTabs(ids: readonly string[], host: TabCloseHo
       return;
     }
     if (answer === 'save') {
+      // Several copies for this computer are one download: a browser asks
+      // about, or blocks, several downloads started at once.
+      const downloads = new Set(asking.filter(wf => host.keptAsDownload(host.saveStateOf(wf.id), unkept.has(wf.id))));
+      const archive = downloads.size > 1 ? host.saveCopies([...downloads]) : null;
       const outcomes = await Promise.allSettled(
-        asking.map(wf => host.save(wf, host.saveStateOf(wf.id), unkept.has(wf.id))),
+        asking.map(wf => (archive && downloads.has(wf) ? archive : host.save(wf, host.saveStateOf(wf.id), unkept.has(wf.id)))),
       );
-      // A tab whose save did not go through stays open, with its message.
+      // A tab whose save did not go through stays open, with its message:
+      // a copy that could not be made, or a save that left its work
+      // unstored (a cloud save that did not run), also for a tab whose entry
+      // this browser cannot keep, which would otherwise be gone for good.
       const kept = new Set(asking.filter((wf, index) => outcomes[index].status === 'rejected'
-        || (!unkept.has(wf.id) && !isStored(host.saveStateOf(wf.id)))).map(wf => wf.id));
+        || (!downloads.has(wf) && !isStored(host.saveStateOf(wf.id)))).map(wf => wf.id));
       forget(tabs.filter(wf => kept.has(wf.id)));
       tabs = tabs.filter(wf => !kept.has(wf.id));
     }
@@ -166,8 +177,9 @@ export async function closeWorkflowTabs(ids: readonly string[], host: TabCloseHo
   host.close(tabs.map(wf => wf.id));
   if (tabs.length < 2) return;
   const batch = tabs.map(wf => entries.get(wf.id)!);
+  const toastId = `tabs-closed-${now}`;
   toast.info(host.t('workflowTabs.closedMany', { count: tabs.length }), {
-    id: `tabs-closed-${now}`,
+    id: toastId,
     duration: CLOSE_UNDO_MS,
     actions: [{
       label: host.t('common.undo'),
@@ -178,4 +190,18 @@ export async function closeWorkflowTabs(ids: readonly string[], host: TabCloseHo
       },
     }],
   });
+  // Undo brings back the whole batch. Once one of its tabs is reopened (or
+  // removed) on its own, that is no longer what Undo would do: the message goes.
+  const listedKeys = () => new Set(getClosedTabs(host.scope).map(entry => entry.key));
+  const listedNow = listedKeys();
+  const watched = batch.filter(entry => listedNow.has(entry.key));
+  if (watched.length === 0) return;
+  const stopWatching = subscribeClosedTabs(() => {
+    const listed = listedKeys();
+    if (watched.every(entry => listed.has(entry.key))) return;
+    stopWatching();
+    clearTimeout(expiry);
+    dismissNotification(toastId);
+  });
+  const expiry = setTimeout(stopWatching, CLOSE_UNDO_MS);
 }

@@ -110,6 +110,40 @@ function esc(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** The colours a thumbnail is drawn in. */
+export interface ThumbnailTheme {
+  /** Behind the graph, unless the image is transparent. */
+  canvas: string;
+  /** A node's body. */
+  surface: string;
+  /** A note's title. */
+  text: string;
+  /** Links, and the text of an empty workflow. */
+  muted: string;
+  /** The image's outline. */
+  border: string;
+}
+
+// What a thumbnail looked like before it could take the app's colours: the
+// recents and template cards keep it.
+const DEFAULT_THEME: ThumbnailTheme = {
+  canvas: '#0f172a', surface: 'rgba(30,41,59,0.9)', text: '#ffffff', muted: '#94a3b8', border: 'rgba(45,212,191,0.35)',
+};
+
+/** The colours of the palette the editor shows now, for a picture that should look like the canvas. */
+export function appThumbnailTheme(): ThumbnailTheme {
+  if (typeof document === 'undefined') return DEFAULT_THEME;
+  const style = getComputedStyle(document.documentElement);
+  const token = (name: string, fallback: string) => style.getPropertyValue(`--${name}`).trim() || fallback;
+  return {
+    canvas: token('canvas', DEFAULT_THEME.canvas),
+    surface: token('surface', DEFAULT_THEME.surface),
+    text: token('text', DEFAULT_THEME.text),
+    muted: token('muted', DEFAULT_THEME.muted),
+    border: token('border', DEFAULT_THEME.border),
+  };
+}
+
 export interface RenderOptions {
   width?: number;
   height?: number;
@@ -131,6 +165,8 @@ export interface RenderOptions {
    * its height is guessed; with it, nodes have the colour and size of the canvas.
    */
   objectInfo?: ObjectInfo;
+  /** The colours to draw in; the dark look of the recents and template cards when left out. */
+  theme?: ThumbnailTheme;
 }
 
 // Compact SVG thumbnail used to stamp recents in localStorage. SVG is plain
@@ -153,7 +189,8 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   const width = Math.max(64, options.width ?? 640);
   const height = Math.max(64, options.height ?? 400);
   const transparent = options.transparent === true;
-  const background = transparent ? null : (options.background ?? '#0f172a');
+  const theme = options.theme ?? DEFAULT_THEME;
+  const background = transparent ? null : (options.background ?? theme.canvas);
   // Frame titles are tuned for the background the image will have. A
   // transparent image usually lands on a light page (a figure, a slide).
   const titleMode = background === null || textColorOn(background) !== '#ffffff' ? 'light' : 'dark';
@@ -166,7 +203,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   const nodes = workflow.nodes || [];
   if (nodes.length === 0) {
     body.push(
-      `<text x="16" y="24" font-family="Inter, sans-serif" font-size="14" fill="#94a3b8">` +
+      `<text x="16" y="24" font-family="Inter, sans-serif" font-size="14" fill="${esc(theme.muted)}">` +
       `${esc(i18n.t('workflowThumbnail.emptyWorkflow'))}</text>`,
     );
     return svgDataUrl(width, height, body.join(''));
@@ -240,7 +277,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     body.push(
       `<path d="M${x1.toFixed(1)},${y1.toFixed(1)} C${(x1 + cd).toFixed(1)},${y1.toFixed(1)} ` +
       `${(x2 - cd).toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}" ` +
-      `fill="none" stroke="#94a3b8" stroke-width="1.4"/>`,
+      `fill="none" stroke="${esc(theme.muted)}" stroke-width="1.4"/>`,
     );
   }
 
@@ -270,19 +307,20 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
       const headerH = Math.max(6, NODE_HEADER_H * scale);
       body.push(
         `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" ` +
-        `rx="${radius.toFixed(1)}" fill="rgba(30,41,59,0.9)" stroke="${esc(color)}" stroke-width="1.2"/>`,
+        `rx="${radius.toFixed(1)}" fill="${esc(theme.surface)}" stroke="${esc(color)}" stroke-width="1.2"/>`,
         `<path d="M${x0.toFixed(1)},${(y0 + radius).toFixed(1)} q0,${(-radius).toFixed(1)} ${radius.toFixed(1)},${(-radius).toFixed(1)} ` +
         `h${(w - 2 * radius).toFixed(1)} q${radius.toFixed(1)},0 ${radius.toFixed(1)},${radius.toFixed(1)} ` +
         `v${(headerH - radius).toFixed(1)} h${(-w).toFixed(1)} Z" fill="${esc(color)}"/>`,
       );
     }
-    const label = ui.title || node.type || i18n.t('workflowThumbnail.nodeFallback');
+    // As on the canvas: the node's own title, else its catalogue name, never its type id when there is one.
+    const label = ui.title || metaOf(node)?.display_name || node.type || i18n.t('workflowThumbnail.nodeFallback');
     const maxChars = Math.max(6, Math.floor((drawnWidth(node) - 12) * scale / 6));
     const text = label.length > maxChars ? label.slice(0, maxChars - 1) + '…' : label;
     const fontSize = Math.max(9, 11 * scale);
     // As on the canvas: dark on a light header, white on a dark one; a note's
-    // title sits on its pale tint over the dark card background.
-    const fill = isNote(node) ? '#ffffff' : textColorOn(color);
+    // title sits on its pale tint over the background, in the theme's text colour.
+    const fill = isNote(node) ? esc(theme.text) : textColorOn(color);
     body.push(
       `<text x="${(x0 + 6).toFixed(1)}" y="${(y0 + Math.max(10, NODE_HEADER_H * scale * 0.65)).toFixed(1)}" ` +
       `font-family="Inter, sans-serif" font-weight="600" font-size="${fontSize.toFixed(1)}" fill="${fill}">` +
@@ -293,7 +331,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   // Subtle border.
   body.push(
     `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="8" ` +
-    `fill="none" stroke="rgba(45,212,191,0.35)" stroke-width="1"/>`,
+    `fill="none" stroke="${esc(theme.border)}" stroke-width="1"/>`,
   );
 
   return svgDataUrl(width, height, body.join(''));
@@ -357,6 +395,6 @@ export async function renderWorkflowThumbnailPng(workflow: Workflow, options: Re
   return rasterizeSvgToPng(svg, {
     width: Math.round((options.width ?? 640) * scale),
     height: Math.round((options.height ?? 400) * scale),
-    background: options.transparent ? undefined : (options.background ?? '#0f172a'),
+    background: options.transparent ? undefined : (options.background ?? (options.theme ?? DEFAULT_THEME).canvas),
   });
 }

@@ -56,6 +56,8 @@ function closeHost(result: { current: ReturnType<typeof useWorkflow> }, scope: B
       if (state === 'pending') (await import('../features/workflow/documents')).workflowDocuments.flush();
       else copies.push(workflow.name);
     },
+    keptAsDownload: state => state !== 'pending',
+    saveCopies: async workflows => { copies.push(workflows.map(workflow => workflow.name).join(' + ')); },
     close: result.current.closeTabs,
     reopen: result.current.reopenTabs,
   };

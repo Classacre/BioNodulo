@@ -2,10 +2,46 @@
 
 from __future__ import annotations
 
+from collections.abc import Container
 from typing import Any
 
 from bionodulo.converter.node_adapter import node_input_ports
 from bionodulo.workflow.ui_nodes import is_ui_only
+
+# How many unsupported steps a refusal names before it counts the rest.
+_NAMED_STEPS = 6
+
+
+def step_name(node: dict[str, Any]) -> str:
+    """How a person knows a step: its title on the canvas, else its catalogue name, else its id."""
+    ui = node.get("ui")
+    info = node.get("node_info")
+    for name in (ui.get("title") if isinstance(ui, dict) else None,
+                 info.get("display_name") if isinstance(info, dict) else None):
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    return str(node.get("id", ""))
+
+
+def refuse_unsupported_steps(
+    nodes: dict[str, dict[str, Any]], supported: Container[str], target: str, handles: str,
+) -> None:
+    """Refuse, naming them, the steps a format cannot express, before anything else is checked.
+
+    What a person can do about it is the same for each: take the step out, or
+    keep the workflow whole as JSON.
+    """
+    unsupported = [node for node in nodes.values() if node.get("type") not in supported]
+    if not unsupported:
+        return
+    named = [f"'{step_name(node)}' ({node.get('type')})" for node in unsupported[:_NAMED_STEPS]]
+    if len(unsupported) > _NAMED_STEPS:
+        named.append(f"{len(unsupported) - _NAMED_STEPS} more")
+    raise ValueError(
+        f"Cannot export to {target}: unsupported node type for {', '.join(named)}. "
+        f"The {target} export handles {handles} only: remove those steps, "
+        "or export the workflow as JSON to keep every step."
+    )
 
 
 def executable_nodes(workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -49,7 +85,8 @@ def executable_edges(
         if source in ui_only_ids or target in ui_only_ids:
             continue
         if source not in nodes or target not in nodes:
-            raise ValueError(f"Cannot export edge {edge.get('id', '')!r}: unknown executable node")
+            missing = target if source in nodes else source
+            raise ValueError(f"Cannot export a link to or from {missing!r}: no step with that id is in the workflow")
         result.append(edge)
     return result
 
@@ -62,14 +99,18 @@ def validate_edge_ports(
     for edge in edges:
         source, target = str(edge_source(edge)), str(edge_target(edge))
         source_port, target_port = edge_source_port(edge), edge_target_port(edge)
+        link = f"The link from '{step_name(nodes[source])}' to '{step_name(nodes[target])}'"
         if source_port not in node_outputs(nodes[source]):
-            raise ValueError(f"Edge {edge.get('id', '')!r} references an unknown output port")
+            raise ValueError(f"{link} leaves from an unknown output port {source_port!r}: connect it again on the canvas")
         target_inputs = node_input_ports(nodes[target])
         if target_inputs and target_port not in target_inputs:
-            raise ValueError(f"Edge {edge.get('id', '')!r} references an unknown input port")
+            raise ValueError(f"{link} goes into an unknown input port {target_port!r}: connect it again on the canvas")
         binding = (target, target_port)
         if binding in bound_inputs:
-            raise ValueError(f"Edge {edge.get('id', '')!r} binds an input port more than once")
+            raise ValueError(
+                f"'{step_name(nodes[target])}' has more than one link into {target_port!r}, "
+                "and the export binds an input port only once: keep one link there, or export as JSON"
+            )
         bound_inputs.add(binding)
 
     indegree = {node_id: 0 for node_id in nodes}
