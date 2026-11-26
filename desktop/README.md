@@ -25,7 +25,7 @@ desktop/
       provision.rs     First-run venv creation + dependency install via bundled uv
       wsl.rs           Private WSL2 distribution for local execution on Windows
       paths.rs         Dev vs. bundled asset/data path resolution
-      port.rs          The backend's port: the one used last time, else 8188 (8300 under WSL)
+      port.rs          The backend's port: the home port, or a temporary one while it is taken
       discovery.rs     backend.json, where other programs find the running backend
       settings.rs      Persisted app settings (firstRun, localExecution, the backend ports)
       deeplink.rs      bionodulo:// deep-link handling
@@ -126,17 +126,45 @@ under WSL2 the loopback names plus the distribution's address when it is known.
 ### Port
 
 The editor's origin is `http://127.0.0.1:<port>`, and the webview keeps local
-storage (drafts, preferences, the cloud sign-in) per origin, so the port stays
-the same from one launch to the next. The shell uses the port of the last
-successful start if it is free (waiting up to 3 s for it to be released after a
-stop), else 8188 (8300 under WSL2, where lower ports have a history of not
-being forwarded), else the first free port of the 50 after that, else any free
-port. The port is stored once the backend answers, under the internal settings
-keys `backendPort` (native) and `backendPortWsl`, kept apart so that switching
-local execution on or off moves neither. A start on a different port than last
-time is logged as a warning in `shell.log`: the editor then starts without the
-local data of the old origin. The cloud sign-in redirect is
-`http://127.0.0.1:<port>/api/desktop/callback` for whatever port is in use.
+storage (drafts, open tabs, preferences, the cloud sign-in) per origin. A page
+can read only its own origin's storage, so nothing can carry that data to
+another port. The shell therefore gives each launch mode a **home port** that
+never moves:
+
+- The home is stored under the internal settings keys `backendPort` (native)
+  and `backendPortWsl`, kept apart so that switching local execution on or off
+  moves neither. It is written once and never replaced by a fallback.
+- An installation that an earlier version used (setup was completed when the
+  shell started, read before the wizard can change it) gets the port that
+  version used: 8188, or 8300 under WSL2 when local execution was on. This is
+  stored before the first choice, even when that port is taken at the time.
+  A fresh installation keeps the port of its first successful start: 8188
+  (8300 under WSL2, where lower ports have a history of not being forwarded),
+  else the first free port of the 50 after it, else any free port.
+- Every launch uses the home port when it is free, after waiting up to 3 s for
+  it to be released after a stop.
+- When the home port is taken, the shell asks before it starts the backend,
+  in a native dialog that names the port and, on Windows, the program holding
+  it: **Try again** (after the person has closed that program) or **Continue
+  on a temporary address**. Closing the dialog continues. The temporary port is
+  stored under `backendPortAway` / `backendPortAwayWsl` so that the temporary
+  address is the same each time: the stored one when it is free, else the
+  first free port from the base on that is not the home. The usual workflows,
+  preferences and sign-in stay with the home address and are there again at
+  the next launch with the home port free; work done on the temporary address
+  stays with it. Every launch away from home logs a warning in `shell.log`
+  naming both ports.
+- The startup state (`get_startup_state`, and the diagnostics) carries
+  `address: {port, home_port}`; they differ while the editor runs on a
+  temporary address.
+- A settings file that cannot be read is moved aside as
+  `bionodulo-settings.json.corrupt-<time>` and the app says so once; the port
+  keys it still holds whole are copied into the new settings, so the home
+  survives the reset. A file that held no home port (one written before this
+  version) counts as a fresh installation.
+
+The cloud sign-in redirect is `http://127.0.0.1:<port>/api/desktop/callback`
+for whatever port is in use.
 
 ### Discovery file
 

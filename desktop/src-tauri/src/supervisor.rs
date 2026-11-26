@@ -25,14 +25,10 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 /// The native backend's preferred port, the one every earlier version used
 /// when it was free.
 const NATIVE_BASE_PORT: u16 = 8188;
-/// How long the stored port may stay busy after a stop before another is
-/// chosen: under WSL the Windows side of the port forwarding lets go of a port
+/// How long a stored port may stay busy after a stop before it counts as
+/// taken: under WSL the Windows side of the port forwarding lets go of a port
 /// a moment after the backend inside the distribution has.
 const PORT_RELEASE_WAIT: Duration = Duration::from_secs(3);
-/// Settings keys of the port each launch mode used last. Separate, so that
-/// switching local execution on and off does not move either origin.
-const PORT_KEY_NATIVE: &str = "backendPort";
-const PORT_KEY_WSL: &str = "backendPortWsl";
 /// Inside the distribution the backend listens on every interface, so the
 /// shell can fall back to the distribution's own address when loopback
 /// forwarding is broken.
@@ -106,6 +102,9 @@ pub struct StartupState {
     pub rev: u64,
     /// The backend's last lines; filled only in [`Supervisor::startup_state`].
     pub recent_log: Vec<String>,
+    /// Where this attempt's backend listens and where the editor's local data
+    /// lives; they differ while it runs on a temporary address.
+    pub address: Option<port::BackendAddress>,
 }
 
 impl StartupState {
@@ -142,6 +141,9 @@ struct Inner {
     generation: u64,
     /// The discovery file, while it exists.
     discovery: Option<PathBuf>,
+    /// Which launch modes ran before this shell started, for the home port of
+    /// an installation that an earlier version used.
+    earlier_use: port::EarlierUse,
 }
 
 pub struct Supervisor {
@@ -172,6 +174,7 @@ impl Default for Supervisor {
                 via_wsl: false,
                 generation: 0,
                 discovery: None,
+                earlier_use: port::EarlierUse::default(),
             })),
             child: Arc::new(tokio::sync::Mutex::new(None)),
             #[cfg(windows)]
@@ -351,6 +354,12 @@ impl Supervisor {
         self.handles().update(app, |state| *state = state.fresh());
     }
 
+    /// Remember what the settings said at shell start, before the first-run
+    /// wizard of this launch can change them. Call once, before any start.
+    pub fn remember_earlier_use(&self, earlier_use: port::EarlierUse) {
+        self.inner.lock().unwrap().earlier_use = earlier_use;
+    }
+
     pub fn add_notice(&self, notice: String) {
         let mut inner = self.inner.lock().unwrap();
         inner.startup.notices.push(notice);
@@ -462,20 +471,21 @@ impl Supervisor {
         // Left behind by a shell that did not get to clean up.
         discovery::remove(&discovery::file_in(&data_root));
 
-        let port_key = if via_wsl { PORT_KEY_WSL } else { PORT_KEY_NATIVE };
+        let keys = port::keys(via_wsl);
         let base_port = if via_wsl { wsl::MIN_FORWARDED_PORT } else { NATIVE_BASE_PORT };
-        let stored = port::stored_port(&settings::get(app, port_key), base_port);
-        if let Some(stored) = stored {
-            wait_until_free(stored, PORT_RELEASE_WAIT).await;
+        let mut stored = port::StoredPorts {
+            home: port::stored_port(&settings::get(app, keys.home), base_port),
+            away: port::stored_port(&settings::get(app, keys.away), base_port),
+        };
+        let earlier_use = self.inner.lock().unwrap().earlier_use;
+        if let Some(home) = port::seed_home(stored.home, earlier_use.used_base(via_wsl), base_port) {
+            log::info!("[supervisor] port {home} is the home port: earlier versions kept the editor's data there");
+            settings::set_internal(app, keys.home, serde_json::json!(home));
+            stored.home = Some(home);
         }
-        let (free, changed) = port::choose_port(stored, base_port).map_err(|e| e.to_string())?;
-        if changed {
-            log::warn!(
-                "[supervisor] port {} is in use, so the backend uses {free}: the editor opens on a \
-                 new address and starts without the drafts, preferences and sign-in kept for the old one",
-                stored.unwrap_or_default()
-            );
-        }
+        let choice = self.settle_port(app, stored, base_port).await?;
+        let free = choice.port;
+        self.handles().update(app, |state| state.address = Some(choice.address()));
 
         let starting = if via_wsl {
             "Starting backend inside WSL2…"
@@ -600,8 +610,13 @@ impl Supervisor {
                 // Adopt whichever address answered: under WSL that may be the
                 // distribution's own IP rather than loopback.
                 self.inner.lock().unwrap().server_url = reachable;
-                if stored != Some(free) {
-                    settings::set_internal(app, port_key, serde_json::json!(free));
+                let keep = choice.to_store(stored);
+                if keep.home != stored.home {
+                    log::info!("[supervisor] port {free} is the home port from now on");
+                    settings::set_internal(app, keys.home, serde_json::json!(free));
+                }
+                if keep.away != stored.away {
+                    settings::set_internal(app, keys.away, serde_json::json!(free));
                 }
                 self.publish(&data_root, free);
                 self.set_status(app, PythonStatus::Running);
@@ -615,6 +630,41 @@ impl Supervisor {
                 Err(e)
             }
         }
+    }
+
+    /// The port for this start. When the home port is taken, the person is
+    /// asked first: wait for it, or run on the temporary address. A launch
+    /// away from home is always logged.
+    async fn settle_port(
+        &self,
+        app: &AppHandle,
+        stored: port::StoredPorts,
+        base: u16,
+    ) -> Result<port::Choice, String> {
+        let choose = || port::choose_port(stored, base).map_err(|e| e.to_string());
+        if let Some(home) = stored.home {
+            wait_until_free(home, PORT_RELEASE_WAIT).await;
+        }
+        let mut choice = choose()?;
+        let mut holder = None;
+        while let port::Place::Away { home } = choice.place {
+            holder = port::holder_of(home);
+            self.progress(app, "start_process", &format!("Port {home} is in use by another program"), false);
+            if !ask_to_wait_for_home(app, port::away_question(home, holder.as_ref())).await {
+                log::info!("[supervisor] continuing on a temporary address, as chosen");
+                if let Some(away) = stored.away.filter(|&away| away != home) {
+                    wait_until_free(away, PORT_RELEASE_WAIT).await;
+                }
+                choice = choose()?;
+                break;
+            }
+            wait_until_free(home, PORT_RELEASE_WAIT).await;
+            choice = choose()?;
+        }
+        if let port::Place::Away { .. } = choice.place {
+            log::warn!("[supervisor] {}", port::away_log_line(&choice, holder.as_ref()));
+        }
+        Ok(choice)
     }
 
     /// Write the discovery file for the backend that just became ready.
@@ -829,6 +879,32 @@ impl Supervisor {
             log_order: self.log_order.clone(),
         }
     }
+}
+
+/// Ask whether to wait for the home port ("Try again") or to continue on a
+/// temporary address. Closing the dialog continues: the app should start.
+async fn ask_to_wait_for_home(app: &AppHandle, question: String) -> bool {
+    use tauri::Manager;
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let mut dialog = app
+        .dialog()
+        .message(question)
+        .title("BioNodulo")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            port::TRY_AGAIN.into(),
+            port::CONTINUE_AWAY.into(),
+        ));
+    if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
+        // A dialog over a window that is not shown yet would be hidden too.
+        crate::main_window::reveal(&window);
+        dialog = dialog.parent(&window);
+    }
+    dialog.show(move |try_again| {
+        let _ = answer.send(try_again);
+    });
+    answered.await.unwrap_or(false)
 }
 
 /// Wait, briefly, for a port we used last time to be released.
@@ -1132,9 +1208,18 @@ mod tests {
     fn startup_state_serialises_for_the_pages() {
         let state = StartupState { stage: "health_wait".into(), rev: 3, ..Default::default() };
         let json = serde_json::to_value(&state).unwrap();
-        for key in ["stage", "label", "done", "elapsed_secs", "error", "notices", "rev", "recent_log"] {
+        for key in ["stage", "label", "done", "elapsed_secs", "error", "notices", "rev", "recent_log", "address"] {
             assert!(json.get(key).is_some(), "{key} missing from {json}");
         }
+    }
+
+    #[test]
+    fn the_startup_state_says_when_the_editor_is_away_from_home() {
+        let away = port::Choice { port: 8189, place: port::Place::Away { home: 8188 } };
+        let state = StartupState { address: Some(away.address()), ..Default::default() };
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["address"], serde_json::json!({ "port": 8189, "home_port": 8188 }));
+        assert_eq!(state.fresh().address, None, "a new attempt chooses again");
     }
 
     fn env_value<'a>(envs: &'a [(String, String)], key: &str) -> Option<&'a str> {

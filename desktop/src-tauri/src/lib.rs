@@ -153,10 +153,18 @@ pub fn run() {
 
             settings::recover_corrupt_store(&handle);
 
+            // Read before the first-run wizard can change it in this launch:
+            // the home port of an installation an earlier version used is the
+            // port that version used.
+            let first_run = settings::get_first_run(&handle);
+            handle
+                .state::<Supervisor>()
+                .remember_earlier_use(port::EarlierUse::from_settings(first_run, wsl_mode_enabled(&handle)));
+
             // Decided from a flag and a file check only: this runs on the main
             // thread before the window exists.
             let page = main_window::initial_page(
-                settings::get_first_run(&handle),
+                first_run,
                 paths::venv_python(&paths::venv_path(&handle)).exists(),
             );
             main_window::build(app, page)?;
