@@ -50,7 +50,7 @@ import { LOCAL_WORKFLOWS_KEY } from '../features/workflow/localWorkflowStore';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { setLanguage } from '../i18n';
-import en from '../i18n/locales/en';
+import en from './englishStrings';
 import es from '../i18n/locales/es';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import {

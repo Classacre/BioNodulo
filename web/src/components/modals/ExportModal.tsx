@@ -10,6 +10,7 @@ import { useExportPreview } from '../../features/export/useExportPreview';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
 import { Spinner } from '../ui/Spinner';
+import '../../i18n/locales/en-surfaces/exportModal';
 
 interface ExportModalProps {
   workflow: Workflow;

@@ -13,6 +13,7 @@ import { shellLayoutAtom } from '../layout/shellLayout';
 import { issueSubgraphTitles, issueViewId, type Issue } from './issuesStore';
 import { locateNode } from './locateNode';
 import { RUN_GATE_TOAST_ID } from './useRunGate';
+import '../../i18n/locales/en-surfaces/issues';
 
 const store = getDefaultStore();
 

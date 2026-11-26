@@ -16,6 +16,7 @@ import { isChunkLoadError } from '../utils/chunkLoad';
 import { renewGuestRoom, roomExpiryMs } from './cloudInvite';
 import { CLOUD_COLLAB_HOST, COLLAB_TRANSPORT } from './config';
 import type { CollabUser } from './types';
+import '../i18n/locales/en-surfaces/collab';
 
 /** The app's own collaboration socket closes with these when it refuses a participant. */
 const AUTH_CLOSE_CODES = new Set([4401, 4403]);

@@ -21,6 +21,8 @@ import { logError } from '../../state/logging';
 import { getNotificationsSnapshot, subscribeNotifications, toast } from '../../state/notifications';
 import type { InstallJobStatus, Workflow } from '../../types';
 import { environmentInstallAtom } from './useDependencyInstall';
+import '../../i18n/locales/en-surfaces/issues';
+import '../../i18n/locales/en-surfaces/resolveReport';
 
 const INSTALL_PROGRESS_MESSAGE_KEYS: Record<string, string> = {
   'Generating pixi.toml manifest...': 'resolveReport.installMessages.generatingManifest',

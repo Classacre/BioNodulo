@@ -7,6 +7,7 @@ import { appPath } from '../../../utils/appBase';
 import { runDisplayStatus, runStatusLabel } from '../../../utils/runDisplay';
 import type { RunRecord } from '../../../types';
 import { openInWindow } from './openInWindow';
+import '../../../i18n/locales/en-surfaces/console';
 
 /**
  * The provenance report of a finished local run, rendered by the host: the

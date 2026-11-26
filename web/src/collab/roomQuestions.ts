@@ -5,6 +5,7 @@
 import i18n from '../i18n';
 import { choiceDialog, type DialogChoice } from '../state/dialogs';
 import type { RoomAnswer, RoomQuestion } from './firstSync';
+import '../i18n/locales/en-surfaces/collab';
 
 type Answer = Exclude<RoomAnswer, null>;
 

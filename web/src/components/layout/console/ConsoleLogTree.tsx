@@ -9,6 +9,7 @@ import {
   nodeTitle, runDisplayStatus, runDurationMs, runStartTime, runStatusIcon, runStatusLabel, runTitle, type NodeNaming,
 } from '../../../utils/runDisplay';
 import { formatClock, formatDuration } from '../../../utils/runTime';
+import '../../../i18n/locales/en-surfaces/console';
 
 /** Newest lines shown for an open node before "Show earlier lines". */
 const LOG_RENDER_CAP = 250;

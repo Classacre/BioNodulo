@@ -12,6 +12,7 @@ import { forgetClosedTabs, rememberClosedTabs, type ClosedTab } from './closedTa
 import { workflowDocuments } from './documents';
 import type { OpenWorkflow } from './openWorkflow';
 import { needsAttention, type TabSaveState } from './saveState';
+import '../../i18n/locales/en-surfaces/workflowTabs';
 
 /** How long the Undo of a batch close is offered. */
 export const CLOSE_UNDO_MS = 10_000;

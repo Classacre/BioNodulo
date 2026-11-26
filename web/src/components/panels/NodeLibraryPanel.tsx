@@ -23,6 +23,9 @@ import { Spinner } from '../ui';
 import { Menu, type MenuItem } from '../ui/Menu';
 import { openModal } from '../../features/modals/modalRegistry';
 import { nodeSearchFocusAtom } from '../../state/uiAtoms';
+import '../../i18n/locales/en-surfaces/nodeLibrary';
+import '../../i18n/locales/en-surfaces/registry';
+import '../../i18n/locales/en-surfaces/toolAtlas';
 
 const BiotoolsRegistryPanel = lazy(() => import('./BiotoolsRegistryPanel'));
 

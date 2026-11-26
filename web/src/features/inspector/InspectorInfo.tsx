@@ -16,6 +16,7 @@ import { resolveNodeOutputs } from '../../utils/nodeOutputs';
 import { paramLabel } from '../../utils/paramLabels';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import { typeColor } from '../../utils/typeColors';
+import '../../i18n/locales/en-surfaces/inspector';
 
 export interface InspectorInfoProps {
   node: WorkflowNode;

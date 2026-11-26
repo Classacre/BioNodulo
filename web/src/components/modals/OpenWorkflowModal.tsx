@@ -4,6 +4,7 @@ import Dialog from '../ui/Dialog';
 import Icon from '../ui/Icon';
 import { listCloudWorkflows, type CloudWorkflowSummary } from '../../api/website';
 import { logError } from '../../state/logging';
+import '../../i18n/locales/en-surfaces/openWorkflow';
 
 interface OpenWorkflowModalProps {
   /** Open an existing cloud workflow as a tab (focus if already open). */

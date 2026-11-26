@@ -27,6 +27,7 @@ import { joinCloudInvite } from '../cloudInvite';
 import { collabErrorMessage, recoverAndReprompt } from '../collabAuthRecovery';
 import { clearCollabLinkParams, parseCollabLinkTarget, type CollabLinkTarget } from '../shareLinks';
 import { sessionTransport, type OpenedRoom, type SessionShell, type SessionTransport } from './transports';
+import '../../i18n/locales/en-surfaces/collab';
 
 export type CollabSessionEvent =
   /** A create or join needs the person to sign in first. */

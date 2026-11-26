@@ -4,6 +4,7 @@ import Icon from '../../ui/Icon';
 import { copyText } from '../../../features/runs/runDetail';
 import MiddlePath from '../runs/MiddlePath';
 import '../../../styles/ux/runs.css';
+import '../../../i18n/locales/en-surfaces/console';
 
 export type ConsoleTab = 'logs' | 'outputs' | 'report';
 

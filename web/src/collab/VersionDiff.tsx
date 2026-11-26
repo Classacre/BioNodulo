@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { VersionDiffResult } from './types';
 import Dialog from '../components/ui/Dialog';
+import '../i18n/locales/en-surfaces/collab';
 
 interface VersionDiffProps {
   versionA: { id: string; name: string };

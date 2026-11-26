@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { FullscreenOverlay } from '../ui/FullscreenOverlay';
+import '../../i18n/locales/en-surfaces/imageLightbox';
 
 export interface LightboxImage {
   src: string;

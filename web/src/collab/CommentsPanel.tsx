@@ -10,6 +10,7 @@ import { cloudConfigAtom } from '../state/appAtoms';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import { resolveBrowserStorageScope } from '../utils/browserStorageScope';
 import { getMcpRuntime } from '../mcp/runtime';
+import '../i18n/locales/en-surfaces/collab';
 
 interface CommentsPanelProps {
   workflowId?: string;

@@ -23,6 +23,7 @@ import {
   type RecommenderNode,
 } from '../../utils/computeSpec';
 import type { NodeMetadata } from '../../types';
+import '../../i18n/locales/en-surfaces/compute';
 
 interface ComputePanelProps {
   onClose: () => void;

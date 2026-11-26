@@ -2,6 +2,7 @@ import i18n, { setLanguage, type SupportedLanguage } from './index';
 import { logError } from '../state/logging';
 import { toast } from '../state/notifications';
 import { isChunkLoadError } from '../utils/chunkLoad';
+import './locales/en-surfaces/settings';
 
 /**
  * Switches the editor's language for a control. A language other than English

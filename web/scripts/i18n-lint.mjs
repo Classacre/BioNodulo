@@ -1,19 +1,38 @@
 #!/usr/bin/env node
 // Checks the locale files against each other and against the source that uses them.
 //
-//   node scripts/i18n-lint.mjs            fails on (a) to (d)
+//   node scripts/i18n-lint.mjs            fails on (a) to (d) and (f) to (j)
 //   node scripts/i18n-lint.mjs --unused   prints (e) and always exits 0
 //
-// (a) a key present in only one locale
+// English comes in parts: locales/en.ts holds what the start-up path shows, and
+// locales/en-surfaces/<group>.ts the strings of the group <group> that only surfaces
+// loaded on first use show. A module that shows such strings imports their part, so the
+// part travels in the module's chunk and is registered before it renders. es.ts is one
+// file with every key.
+//
+// (a) a key present in only one locale (English counted over all its parts)
 // (b) a key ending in _plural (i18next 21+ ignores that suffix; use _one / _other)
 // (c) a static key used in source (t('a.b'), i18nKey / *Key: 'a.b') that en does not define
 // (d) a t() call (also i18n.t, tRef.current, translate) that carries its own English, as a defaultValue option or a string second argument
 //     (a defaultValue computed from data, such as a custom palette's name, is allowed)
 // (e) en keys that no source file names and that sit under no dynamic prefix
 //
+// (f) start-up code that uses a key of a surface part (the first paint would show the key)
+// (g) a surface part imported on the start-up path (its strings would be start-up bytes again)
+// (h) a module off the start-up path that uses a key of a part it does not import, or imports a
+//     part it uses no key of
+// (i) a key in en.ts that only surfaces loaded on first use show (it belongs in their part),
+//     except for SHARED_GROUPS
+// (j) a part that holds another group than its name, or a key defined twice
+//
+// "Uses" is generous on purpose: a string literal equal to a key, a literal ending in a dot and the
+// head of a template literal (all keys below it) count wherever they appear, since a key passed
+// around as data is shown by whoever receives it. The start-up path is the static import closure
+// of START_UP_ROOTS (scripts/check-bundle-size.mjs measures the same graph in the build).
+//
 // Dynamic prefixes are the static heads of template-literal keys and string literals ending in
 // a dot, plus scripts/i18n-dynamic-prefixes.json for keys built in ways a parser cannot follow.
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,19 +44,59 @@ const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcRoot = join(webRoot, 'src');
 const localeDir = join(srcRoot, 'i18n', 'locales');
 
+// The entry and the App chunk it loads: everything they import statically is fetched before the first paint.
+export const START_UP_ROOTS = ['main.tsx', 'App.tsx'].map(file => join(srcRoot, file));
+// Groups that nearly every surface shows a word of: they stay whole in en.ts.
+export const SHARED_GROUPS = new Set(['common', 'errors']);
+
 const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
 const KEY_SHAPE = /^[A-Za-z][\w-]*(\.[\w-]+)+$/;
 // translate is the name helpers give a t they receive as a parameter (timeAgo in the collab panels).
 const TRANSLATE_CALLEES = new Set(['t', 'tr', 'translate']);
 
-export function loadLocale(file) {
+// A surface part registers itself through addSurfaceStrings; read here, it only hands its strings back.
+function partRequire(specifier) {
+  return specifier.endsWith('/surfaceStrings') ? { addSurfaceStrings: strings => strings } : require(specifier);
+}
+
+export function loadLocale(file, load = require) {
   const source = readFileSync(file, 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   });
   const module = { exports: {} };
-  new Function('exports', 'module', 'require', outputText)(module.exports, module, require);
+  new Function('exports', 'module', 'require', outputText)(module.exports, module, load);
   return module.exports.default;
+}
+
+/** The English parts: start-up keys, the keys of each surface part, all keys, and (j) problems. */
+export function loadEnglish(dir = localeDir) {
+  const startUp = flatten(loadLocale(join(dir, 'en.ts')));
+  const all = new Map(startUp);
+  const partOf = new Map();
+  const parts = new Map();
+  const problems = [];
+  const partsDir = join(dir, 'en-surfaces');
+  const names = readdirSync(partsDir).filter(name => name.endsWith('.ts')).sort();
+  for (const name of names) {
+    const file = join(partsDir, name);
+    const group = name.slice(0, -'.ts'.length);
+    const tree = loadLocale(file, partRequire) ?? {};
+    const groups = Object.keys(tree);
+    if (groups.length !== 1 || groups[0] !== group) {
+      problems.push(`en-surfaces/${name} must hold the group ${group} only; it holds ${groups.join(', ') || 'nothing'}`);
+    }
+    const keys = flatten(tree);
+    parts.set(file, keys);
+    for (const [key, value] of keys) {
+      if (all.has(key)) problems.push(`${key} is defined in ${partOf.has(key) ? `en-surfaces/${partOf.get(key)}` : 'en.ts'} and en-surfaces/${name}`);
+      else {
+        all.set(key, value);
+        partOf.set(key, name);
+      }
+    }
+  }
+  return { startUp, parts, partOf, all, problems };
 }
 
 export function flatten(tree, prefix = '', into = new Map()) {
@@ -106,11 +165,31 @@ function propertyName(node) {
   return undefined;
 }
 
+// The module a relative import names, if it is a source file: './x' is x.ts, x.tsx or x/index.ts(x).
+export function resolveImport(from, specifier) {
+  if (!specifier.startsWith('.')) return undefined;
+  const base = join(dirname(from), specifier);
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')]) {
+    if (/\.tsx?$/.test(candidate) && existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return undefined;
+}
+
+// import x from, import './x', export ... from: everything but `import type` / `export type`, which
+// the build erases (an import whose names are all inline `type` ones still loads the module).
+function staticSpecifier(node) {
+  if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) return node.moduleSpecifier;
+  if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier) return node.moduleSpecifier;
+  return undefined;
+}
+
 export function scanSource(files) {
   const staticKeys = [];
   const inlineDefaults = [];
   const literals = new Set();
   const prefixes = new Set();
+  // Per file: the literals and prefixes it names and the modules it imports statically.
+  const modules = new Map();
 
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
@@ -118,15 +197,28 @@ export function scanSource(files) {
     const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
     const rel = relative(webRoot, file).split(sep).join('/');
     const where = node => `${rel}:${sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1}`;
+    const record = { literals: new Set(), prefixes: new Set(), imports: new Set() };
+    modules.set(file, record);
 
     const visit = node => {
       const literal = literalText(node);
       if (literal !== undefined) {
         literals.add(literal);
-        if (/^[A-Za-z][\w-]*(\.[\w-]+)*\.$/.test(literal)) prefixes.add(literal);
+        record.literals.add(literal);
+        if (/^[A-Za-z][\w-]*(\.[\w-]+)*\.$/.test(literal)) {
+          prefixes.add(literal);
+          record.prefixes.add(literal);
+        }
       }
       if (ts.isTemplateExpression(node) && /^[A-Za-z][\w-]*\./.test(node.head.text)) {
-        prefixes.add(node.head.text.slice(0, node.head.text.lastIndexOf('.') + 1));
+        const head = node.head.text.slice(0, node.head.text.lastIndexOf('.') + 1);
+        prefixes.add(head);
+        record.prefixes.add(head);
+      }
+      const specifier = staticSpecifier(node);
+      if (specifier && ts.isStringLiteral(specifier)) {
+        const target = resolveImport(file, specifier.text);
+        if (target) record.imports.add(target);
       }
       if (ts.isCallExpression(node) && isTranslateCall(node) && node.arguments.length > 0) {
         for (const key of literalKeys(node.arguments[0])) staticKeys.push({ key, at: where(node) });
@@ -151,19 +243,113 @@ export function scanSource(files) {
     };
     visit(sourceFile);
   }
-  return { staticKeys, inlineDefaults, literals, prefixes };
+  return { staticKeys, inlineDefaults, literals, prefixes, modules };
 }
 
 function baseKey(key) {
   return key.replace(PLURAL_SUFFIX, '');
 }
 
+/** Every module reachable from `roots` through static imports. */
+function staticClosure(roots, modules) {
+  const seen = new Set();
+  const stack = roots.filter(root => modules.has(root));
+  while (stack.length > 0) {
+    const file = stack.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const next of modules.get(file).imports) if (modules.has(next)) stack.push(next);
+  }
+  return seen;
+}
+
+/**
+ * Checks (f) to (i): which keys the start-up path and the modules off it show, and whether the
+ * English part that holds each of them comes with the module that shows it. `english` comes from
+ * loadEnglish, `modules` from scanSource; `always` lists keys and prefixes that code a parser
+ * cannot follow uses, counted as start-up uses.
+ */
+export function checkPlacement(english, modules, { roots = START_UP_ROOTS, always = [], relativeTo = webRoot } = {}) {
+  const keys = [...english.all.keys()];
+  const byBase = new Map();
+  for (const key of keys) byBase.set(baseKey(key), [...(byBase.get(baseKey(key)) ?? []), key]);
+  const under = new Map();
+  const keysUnder = prefix => {
+    if (!under.has(prefix)) under.set(prefix, keys.filter(key => key.startsWith(prefix)));
+    return under.get(prefix);
+  };
+  const usedBy = new Map();
+  // A literal names a key, or the base of its plural forms; a prefix names every key below it.
+  const keysUsedBy = file => {
+    if (usedBy.has(file)) return usedBy.get(file);
+    const record = modules.get(file);
+    const found = new Set();
+    for (const literal of record.literals) {
+      for (const key of byBase.get(literal) ?? []) found.add(key);
+      if (english.all.has(literal)) found.add(literal);
+    }
+    for (const prefix of record.prefixes) for (const key of keysUnder(prefix)) found.add(key);
+    usedBy.set(file, found);
+    return found;
+  };
+  const rel = file => relative(relativeTo, file).split(sep).join('/');
+  const partName = file => file.split(sep).join('/').split('/').pop();
+
+  const startUp = staticClosure(roots, modules);
+  const startUpKeys = new Set();
+  for (const entry of always) for (const key of keysUnder(entry)) startUpKeys.add(key);
+  for (const file of startUp) for (const key of keysUsedBy(file)) startUpKeys.add(key);
+
+  const startUpUsesPart = [];
+  const partOnStartUp = [];
+  for (const file of [...startUp].sort()) {
+    for (const key of keysUsedBy(file)) {
+      if (english.partOf.has(key)) startUpUsesPart.push(`${rel(file)}  ${key} (en-surfaces/${english.partOf.get(key)})`);
+    }
+    for (const target of modules.get(file).imports) {
+      if (english.parts.has(target)) partOnStartUp.push(`${rel(file)} imports en-surfaces/${partName(target)}`);
+    }
+  }
+
+  const partImports = [];
+  const shownLate = new Map();
+  for (const [file, record] of [...modules].sort(([x], [y]) => x.localeCompare(y))) {
+    if (startUp.has(file)) continue;
+    const imported = new Set([...record.imports].filter(target => english.parts.has(target)).map(partName));
+    const used = new Map();
+    for (const key of keysUsedBy(file)) {
+      if (!shownLate.has(key)) shownLate.set(key, file);
+      const part = english.partOf.get(key);
+      if (part && !used.has(part)) used.set(part, key);
+    }
+    for (const [part, key] of used) {
+      if (!imported.has(part)) partImports.push(`${rel(file)} uses ${key} but does not import en-surfaces/${part}`);
+    }
+    for (const part of imported) {
+      if (!used.has(part)) partImports.push(`${rel(file)} imports en-surfaces/${part} but uses none of its keys`);
+    }
+  }
+
+  const startUpKeyOnlyLate = [];
+  for (const key of english.startUp.keys()) {
+    const group = key.split('.')[0];
+    if (startUpKeys.has(key) || SHARED_GROUPS.has(group) || !shownLate.has(key)) continue;
+    startUpKeyOnlyLate.push(`${key} (shown by ${rel(shownLate.get(key))}): move it to en-surfaces/${group}.ts`);
+  }
+  return { startUpUsesPart, partOnStartUp, partImports, startUpKeyOnlyLate };
+}
+
 export function lint() {
-  const en = flatten(loadLocale(join(localeDir, 'en.ts')));
+  const english = loadEnglish();
+  const en = english.all;
   const es = flatten(loadLocale(join(localeDir, 'es.ts')));
   const enBases = new Set([...en.keys()].map(baseKey));
   const sections = new Set([...en.keys()].map(key => key.split('.')[0]));
   const scan = scanSource(sourceFiles());
+  const configured = JSON.parse(readFileSync(join(webRoot, 'scripts', 'i18n-dynamic-prefixes.json'), 'utf8'));
+  const { startUpUsesPart, partOnStartUp, partImports, startUpKeyOnlyLate } = checkPlacement(
+    english, scan.modules, { always: configured.prefixes },
+  );
 
   const onlyIn = (from, to) => [...from.keys()].filter(key => !to.has(key));
   const problems = {
@@ -177,9 +363,13 @@ export function lint() {
       return !en.has(key) && !enBases.has(key);
     }),
     inlineDefaults: scan.inlineDefaults,
+    startUpUsesPart,
+    partOnStartUp,
+    partImports,
+    startUpKeyOnlyLate,
+    partLayout: english.problems,
   };
 
-  const configured = JSON.parse(readFileSync(join(webRoot, 'scripts', 'i18n-dynamic-prefixes.json'), 'utf8'));
   const prefixes = [...scan.prefixes, ...configured.prefixes];
   const unused = [...en.keys()].filter(key => {
     if (scan.literals.has(key) || scan.literals.has(baseKey(key))) return false;
@@ -196,11 +386,16 @@ function main() {
     return 0;
   }
   const sectionsOut = [
-    ['(a) keys only in en.ts', problems.onlyInEn],
+    ['(a) keys only in English', problems.onlyInEn],
     ['(a) keys only in es.ts', problems.onlyInEs],
     ['(b) keys with the _plural suffix (use _one / _other)', problems.legacyPlural],
-    ['(c) keys used in source but not defined in en.ts', problems.missing.map(({ key, at }) => `${at}  ${key}`)],
+    ['(c) keys used in source but not defined in English', problems.missing.map(({ key, at }) => `${at}  ${key}`)],
     ['(d) t() calls with inline English', problems.inlineDefaults.map(({ at, why }) => `${at}  ${why}`)],
+    ['(f) start-up code uses a key of a surface part (move the key to en.ts)', problems.startUpUsesPart],
+    ['(g) a surface part is imported on the start-up path', problems.partOnStartUp],
+    ['(h) part imports that do not match the keys a module uses (a module imports the parts it shows)', problems.partImports],
+    ['(i) start-up keys that only surfaces loaded on first use show', problems.startUpKeyOnlyLate],
+    ['(j) English parts', problems.partLayout],
   ];
   let failures = 0;
   for (const [title, items] of sectionsOut) {

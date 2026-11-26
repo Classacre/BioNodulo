@@ -5,6 +5,7 @@ import { htmlPreviewStateAtom, openLightboxAtom } from '../../../state/lightboxA
 import { appPath } from '../../../utils/appBase';
 import type { RunRecord } from '../../../types';
 import { openInWindow } from './openInWindow';
+import '../../../i18n/locales/en-surfaces/console';
 
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp'];
 const HTML_EXTS = ['.html', '.htm'];

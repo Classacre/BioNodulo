@@ -1,6 +1,6 @@
 import { createInstance } from 'i18next';
 import { describe, expect, it } from 'vitest';
-import en from '../i18n/locales/en';
+import en from './englishStrings';
 import es from '../i18n/locales/es';
 
 type LocaleTree = { readonly [key: string]: string | LocaleTree };

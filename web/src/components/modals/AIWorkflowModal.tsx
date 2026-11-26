@@ -39,6 +39,7 @@ import {
   type RetryRun,
   type RunProposalState,
 } from './AssistantRunProposal';
+import '../../i18n/locales/en-surfaces/aiWorkflow';
 
 /** An open workflow tab, as the assistant names it. */
 interface WorkflowTabRef {

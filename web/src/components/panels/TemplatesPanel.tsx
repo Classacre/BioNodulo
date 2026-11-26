@@ -16,6 +16,7 @@ import { logError } from '../../state/logging';
 import { missingTemplateAtom } from '../../features/templates/templateDeepLink';
 import { fetchTemplateList, type TemplateCardInfo } from '../../features/templates/templateList';
 import { templateNeeds, templateNeedsLabel, templateTagLabel, type TemplateNeeds } from '../../features/templates/templateRequirements';
+import '../../i18n/locales/en-surfaces/templates';
 
 export type TemplateSortMode = 'ranked' | 'name' | 'category' | 'node_count' | 'recent';
 

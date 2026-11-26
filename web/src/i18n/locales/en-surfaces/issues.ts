@@ -1,0 +1,62 @@
+// The issues strings that only surfaces loaded on first use show. The
+// modules that show them import this file, so the strings arrive in their
+// chunk, before they first render. The issues strings of the start-up path
+// are in ../en.ts.
+import { addSurfaceStrings } from '../../surfaceStrings';
+
+export default addSurfaceStrings({
+  issues: {
+    sections: {
+      connection: 'Connections',
+      value: 'Values',
+      tools: 'Missing tools',
+      host: 'This computer',
+      run: 'Last run',
+    },
+    empty: 'No issues. Ready to run.',
+    locateTitle: 'Select {{node}} and bring it into view',
+    viewLog: 'View log',
+    copy: 'Copy',
+    installing: 'Installing...',
+    neededBy: 'Needed by {{nodes}}',
+    inSubgraph: 'In {{path}}',
+    host: {
+      optional: 'Optional, not found: {{tools}}',
+    },
+    run: {
+      stale: 'Edited since this run',
+    },
+    gate: {
+      fixToRun_one: 'Fix {{count}} issue before running',
+      fixToRun_other: 'Fix {{count}} issues before running',
+      sheetRows_one: 'Fix {{count}} row of the sheet before running',
+      sheetRows_other: 'Fix {{count}} rows of the sheet before running',
+      sheetCell: 'Row {{row}} ({{name}}): column "{{column}}" is empty, and {{node}} needs it',
+      sheetRow: 'Row {{row}} ({{name}}): {{node}}: {{problem}}',
+      more_one: 'and {{count}} more',
+      more_other: 'and {{count}} more',
+    },
+    missingTools: {
+      title_one: 'This workflow needs {{count}} tool that is not installed',
+      title_other: 'This workflow needs {{count}} tools that are not installed',
+      titleEnvironment: "This workflow's environment is not installed",
+      titleNotReady: "This workflow's environment is not ready to run in",
+      body_one: 'Install it now and the run starts when it is ready, or run anyway: the steps that need it will fail.',
+      body_other: 'Install them now and the run starts when they are ready, or run anyway: the steps that need them will fail.',
+      bodyNotInstallable_one: 'It cannot be installed from here. Run anyway and the steps that need it will fail.',
+      bodyNotInstallable_other: 'They cannot be installed from here. Run anyway and the steps that need them will fail.',
+      installAndRun: 'Install and run',
+      runAnyway: 'Run anyway',
+    },
+    install: {
+      environmentRunning: 'Installing the tools of this workflow',
+      environmentDone: 'Tools installed',
+      environmentLost: 'The install was lost',
+      environmentLostMessage: "The app's engine no longer knows this install, for example because it restarted. Press Run or Install environment to start it again.",
+      toolRunning: 'Installing {{tool}}',
+      toolDone: '{{tool}} installed. Reload the page to use it.',
+      toolAlreadyThere: '{{tool}} is already installed',
+      showLog: 'Show log',
+    },
+  },
+});

@@ -1,4 +1,5 @@
-// Spanish locale, edited by hand. It has the same keys as en.ts (npm run
+// Spanish locale, edited by hand, in one file loaded when Spanish is used. It
+// has the same keys as English, en.ts and en-surfaces/ together (npm run
 // lint:i18n checks that); i18next falls back to en for anything missing.
 const es = {
   boot: {
