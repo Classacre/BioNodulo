@@ -201,6 +201,8 @@ const en = {
       tabs: {
         reopenClosed: 'Reopen closed tab',
         reopenClosedDescription: 'Open the workflow closed last again, where it was. Ctrl+Shift+T in the desktop app; a browser keeps that key for its own tabs',
+        recentlyClosed: 'Recently closed…',
+        recentlyClosedDescription: 'Every closed workflow this browser keeps: reopen one, or remove it',
       },
     },
     groups: {
@@ -406,6 +408,9 @@ const en = {
     reopenFailed: '{{name}} could not be opened again',
     savedCopy: 'Saved a copy: {{name}}',
     savedToCloud: 'Saved to cloud',
+    loadOtherWindow: 'Load the other window’s version',
+    keepMineAsCopy: 'Keep mine as a copy',
+    otherWindowClosed: 'The other window closed this workflow, so this version is kept',
     save: {
       saving: 'Saving…',
       savedLocal: 'Saved on this computer',
@@ -415,6 +420,8 @@ const en = {
       localError: 'Not saved: this computer refused to store it (its browser storage is full or blocked). Save a copy from the tab’s menu',
       cloudError: 'Not saved: the save to the cloud failed',
       conflict: 'Not saved: someone else saved a newer version. Load latest or save yours as a copy from the tab’s menu',
+      localConflict: 'Not saved: another window of the editor saved a newer version. Load that version or keep yours as a copy from the tab’s menu',
+      stale: 'Another window of the editor saved a newer version: this tab shows an older one. Load the other window’s version from the tab’s menu',
       gone: 'Not saved: someone deleted it from the cloud. Save yours as a copy from the tab’s menu',
       signedOut: 'Not saved to the cloud: kept in this browser until you sign in',
     },

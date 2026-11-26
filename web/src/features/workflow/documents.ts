@@ -313,7 +313,12 @@ export class WorkflowDocuments {
     return this.baselines.get(id)?.updatedAt;
   }
 
-  /** Someone else saved a newer revision of the row: this tab's saves are held back until it loads that revision. */
+  /**
+   * Someone else saved a newer revision of the row: this tab's saves are held
+   * back until it loads that revision. For a local tab: another window of the
+   * editor stored a newer version of the workflow, which this one does not
+   * write over.
+   */
   isConflicted(id: string): boolean {
     return this.baselines.get(id)?.conflict === true;
   }

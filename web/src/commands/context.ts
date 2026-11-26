@@ -16,7 +16,8 @@ export type CommandDialog =
   | 'shortcuts'
   | 'openWorkflow'
   | 'batchSheet'
-  | 'gettingStarted';
+  | 'gettingStarted'
+  | 'recentlyClosed';
 
 
 /** Boolean settings a command can flip. */

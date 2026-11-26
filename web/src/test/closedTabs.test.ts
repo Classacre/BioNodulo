@@ -2,9 +2,9 @@ import i18n from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLOSE_UNDO_MS, closeWorkflowTabs, type TabCloseHost } from '../features/workflow/closeTabs';
 import {
-  CLOSED_TAB_MAX_AGE_MS, CLOSED_TABS_KEY, MAX_CLOSED_TABS,
-  forgetClosedTabs, getClosedTabs, rememberClosedTabs, releaseClosedTabStorage, type ClosedTab,
+  CLOSED_ROW_MAX_AGE_MS, CLOSED_TAB_CONTENT_KEY, CLOSED_TABS_KEY, MAX_CLOSED_ROWS, getClosedTabs, type ClosedTab,
 } from '../features/workflow/closedTabs';
+import { rememberClosedTabs, takeClosedTabs } from '../features/workflow/closedTabWrites';
 import { workflowDocuments } from '../features/workflow/documents';
 import type { OpenWorkflow } from '../features/workflow/openWorkflow';
 import type { TabSaveState } from '../features/workflow/saveState';
@@ -28,11 +28,25 @@ function workflow(id: string, nodes = 1): OpenWorkflow {
 }
 
 function entry(id: string, closedAt: number, index = 0): ClosedTab {
-  return { key: `${id}:${closedAt}`, id, name: `Flow ${id}`, index, viewport: null, closedAt, workflow: workflow(id) };
+  return { key: `${id}:${closedAt}`, id, name: `Flow ${id}`, index, viewport: null, closedAt, content: true, workflow: workflow(id) };
+}
+
+/** A cloud workflow, remembered by its row's id. */
+function rowEntry(id: string, closedAt: number): ClosedTab {
+  return { key: `${id}:${closedAt}`, id, name: `Flow ${id}`, index: 0, viewport: null, closedAt, content: false };
+}
+
+/** The browser refuses to store a closed workflow, as a full storage does. */
+function refuseClosedWorkflows() {
+  const realSet = Storage.prototype.setItem;
+  return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key.startsWith(CLOSED_TAB_CONTENT_KEY)) throw new DOMException('quota', 'QuotaExceededError');
+    return realSet.call(this, key, value);
+  });
 }
 
 /** An editor with these tabs, whose stored state each test chooses. */
-function host(tabs: OpenWorkflow[], scope: BrowserStorageScope, states: Record<string, TabSaveState> = {}) {
+function host(tabs: OpenWorkflow[], scope: BrowserStorageScope, states: Record<string, TabSaveState> = {}, cloud = false) {
   const open = [...tabs];
   const reopened: ClosedTab[][] = [];
   const value: TabCloseHost & { open: OpenWorkflow[]; reopened: ClosedTab[][]; saved: string[] } = {
@@ -42,6 +56,7 @@ function host(tabs: OpenWorkflow[], scope: BrowserStorageScope, states: Record<s
     get workflows() { return open; },
     scope,
     t: i18n.t.bind(i18n),
+    cloud,
     saveStateOf: id => states[id] ?? 'saved',
     isCloudRow: id => id.startsWith('row-'),
     save: async wf => {
@@ -66,70 +81,85 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const request of getDialogSnapshot()) resolveDialog(request.id, null);
 });
 
 describe('the list of closed tabs', () => {
-  it('keeps the newest first, at most 20, per account, also after a reload', () => {
+  it('keeps every closed workflow, newest first, per account, also after a reload; cloud rows only the newest 20', () => {
     const scope = freshScope();
     const other = freshScope();
     const now = Date.now();
-    for (let index = 0; index < MAX_CLOSED_TABS + 5; index += 1) rememberClosedTabs([entry(`w${index}`, now + index)], scope);
+    for (let index = 0; index < 30; index += 1) rememberClosedTabs([entry(`w${index}`, now + index)], scope);
+    for (let index = 0; index < MAX_CLOSED_ROWS + 5; index += 1) rememberClosedTabs([rowEntry(`row-${index}`, now - 1000 + index)], scope);
     const list = getClosedTabs(scope);
-    expect(list).toHaveLength(MAX_CLOSED_TABS);
-    expect(list[0].id).toBe(`w${MAX_CLOSED_TABS + 4}`);
-    expect(list[MAX_CLOSED_TABS - 1].id).toBe('w5');
+    expect(list.filter(item => item.content).map(item => item.id)).toEqual(Array.from({ length: 30 }, (_, index) => `w${29 - index}`));
+    expect(list.filter(item => !item.content)).toHaveLength(MAX_CLOSED_ROWS);
+    expect(list.filter(item => !item.content).at(-1)?.id).toBe('row-5');
     expect(getClosedTabs(other)).toEqual([]);
-    // What a reload reads.
+    // What a reload reads: the index, and each workflow under a key of its own.
     const stored = JSON.parse(localStorage.getItem(`${CLOSED_TABS_KEY}${scope.storageSuffix}`) || '[]') as ClosedTab[];
     expect(stored.map(item => item.id)).toEqual(list.map(item => item.id));
+    expect(stored.some(item => 'workflow' in item)).toBe(false);
+    expect(JSON.parse(localStorage.getItem(`${CLOSED_TAB_CONTENT_KEY}${scope.storageSuffix}:${list[0].key}`)!).id).toBe('w29');
   });
 
-  it('drops entries older than 30 days when it is read', () => {
+  it('ends a cloud row after 30 days when it is read, and never a closed workflow', () => {
     const scope = freshScope();
     const now = Date.now();
+    rememberClosedTabs([entry('old-work', now - CLOSED_ROW_MAX_AGE_MS - 60_000)], scope);
     localStorage.setItem(`${CLOSED_TABS_KEY}${scope.storageSuffix}`, JSON.stringify([
-      entry('recent', now - 1000),
-      entry('old', now - CLOSED_TAB_MAX_AGE_MS - 1000),
+      ...JSON.parse(localStorage.getItem(`${CLOSED_TABS_KEY}${scope.storageSuffix}`)!),
+      rowEntry('recent', now - 1000),
+      rowEntry('old', now - CLOSED_ROW_MAX_AGE_MS - 1000),
       { broken: true },
     ]));
-    expect(getClosedTabs(scope).map(item => item.id)).toEqual(['recent']);
+    const fresh = freshScope();
+    localStorage.setItem(`${CLOSED_TABS_KEY}${fresh.storageSuffix}`, localStorage.getItem(`${CLOSED_TABS_KEY}${scope.storageSuffix}`)!);
+    expect(getClosedTabs(fresh).map(item => item.id)).toEqual(['recent', 'old-work']);
   });
 
-  it('forgets the entries that are opened again', () => {
+  it('gives an entry back with its workflow when it is taken to be opened again', () => {
     const scope = freshScope();
     const now = Date.now();
     rememberClosedTabs([entry('a', now), entry('b', now + 1)], scope);
-    forgetClosedTabs([`a:${now}`], scope);
+    const [taken] = takeClosedTabs([`a:${now}`], scope);
+    expect(taken.workflow?.id).toBe('a');
     expect(getClosedTabs(scope).map(item => item.id)).toEqual(['b']);
+    expect(localStorage.getItem(`${CLOSED_TAB_CONTENT_KEY}${scope.storageSuffix}:a:${now}`)).toBeNull();
   });
 
-  it('keeps them for this page when nothing can be stored, and gives its storage up to the open tabs', () => {
+  it('keeps for this page what cannot be stored, and says which', () => {
     const blocked: BrowserStorageScope = { mode: 'blocked', storageSuffix: null, identity: 'blocked.test' };
-    rememberClosedTabs([entry('a', Date.now())], blocked);
-    expect(getClosedTabs(blocked).map(item => item.id)).toEqual(['a']);
+    const at = Date.now();
+    expect([...rememberClosedTabs([entry('a', at), rowEntry('row-a', at)], blocked)]).toEqual([`a:${at}`]);
+    expect(getClosedTabs(blocked).map(item => item.id).sort()).toEqual(['a', 'row-a']);
 
     const scope = freshScope();
-    rememberClosedTabs([entry('b', Date.now())], scope);
-    expect(releaseClosedTabStorage()).toBe(true);
-    expect(localStorage.getItem(`${CLOSED_TABS_KEY}${scope.storageSuffix}`)).toBeNull();
+    const refusing = refuseClosedWorkflows();
+    const now = Date.now();
+    expect([...rememberClosedTabs([entry('b', now)], scope)]).toEqual([`b:${now}`]);
+    refusing.mockRestore();
     expect(getClosedTabs(scope).map(item => item.id)).toEqual(['b']);
+    expect(takeClosedTabs([`b:${now}`], scope)[0].workflow?.id).toBe('b');
   });
 });
 
 describe('closing tabs', () => {
-  it('closes stored tabs without a question, remembers those with a node at their places, and a cloud row by its id', async () => {
+  it('closes stored tabs without a question, remembers those with work at their places, and a cloud row by its id', async () => {
     const scope = freshScope();
     workflowDocuments.setViewport('b', { x: 10, y: 20, scale: 0.5 });
-    const editor = host([workflow('a'), workflow('b'), workflow('empty', 0), workflow('row-1')], scope);
+    // An untouched blank tab: no node, the default name.
+    const blank = { ...workflow('empty', 0), name: 'Untitled' };
+    const editor = host([workflow('a'), workflow('b'), blank, workflow('row-1')], scope);
     await closeWorkflowTabs(['b', 'empty', 'row-1'], editor);
     expect(getDialogSnapshot()).toEqual([]);
     expect(editor.open.map(wf => wf.id)).toEqual(['a']);
     const list = getClosedTabs(scope);
     expect(list.map(item => [item.id, item.index])).toEqual([['b', 1], ['row-1', 3]]);
     expect(list[0].viewport).toEqual({ x: 10, y: 20, scale: 0.5 });
-    expect(list[0].workflow?.id).toBe('b');
-    expect(list[1].workflow).toBeUndefined();
+    expect(list.map(item => item.content)).toEqual([true, false]);
+    expect(takeClosedTabs([list[0].key], scope)[0].workflow?.id).toBe('b');
   });
 
   it('shows "Closed N tabs" with an Undo that brings every one back at its place, for ten seconds', async () => {
@@ -163,8 +193,19 @@ describe('closing tabs', () => {
     expect(editor.open.map(wf => wf.id)).toEqual(['b']);
   });
 
-  it('asks once, naming the tab, about a tab this computer could not store, and Cancel keeps it', async () => {
-    const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'error' });
+  it('closes a local tab whose last write was refused without a question once Recently closed keeps it', async () => {
+    const scope = freshScope();
+    const editor = host([workflow('a'), workflow('b')], scope, { a: 'error' });
+    await closeWorkflowTabs(['a'], editor);
+    expect(getDialogSnapshot()).toEqual([]);
+    expect(editor.open.map(wf => wf.id)).toEqual(['b']);
+    expect(getClosedTabs(scope).map(item => item.id)).toEqual(['a']);
+  });
+
+  it('asks once, naming the tab, about a tab this computer could not store nor keep, and Cancel keeps it', async () => {
+    const scope = freshScope();
+    const editor = host([workflow('a'), workflow('b')], scope, { a: 'error' });
+    refuseClosedWorkflows();
     const closing = closeWorkflowTabs(['a'], editor);
     await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
     const [dialog] = getDialogSnapshot();
@@ -174,10 +215,13 @@ describe('closing tabs', () => {
     resolveDialog(dialog.id, 'cancel');
     await closing;
     expect(editor.open.map(wf => wf.id)).toEqual(['a', 'b']);
+    // A tab that stays open is no closed tab.
+    expect(getClosedTabs(scope)).toEqual([]);
   });
 
   it('saves a copy and then closes when that is the answer', async () => {
     const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'error' });
+    refuseClosedWorkflows();
     const closing = closeWorkflowTabs(['a'], editor);
     await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
     resolveDialog(getDialogSnapshot()[0].id, 'save');
@@ -186,8 +230,8 @@ describe('closing tabs', () => {
     expect(editor.open.map(wf => wf.id)).toEqual(['b']);
   });
 
-  it('keeps open a tab whose save did not go through', async () => {
-    const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'conflict' });
+  it('keeps open a cloud tab whose save did not go through', async () => {
+    const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'conflict' }, true);
     editor.save = async () => { /* the copy could not be made */ };
     const closing = closeWorkflowTabs(['a', 'b'], editor);
     await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
@@ -198,7 +242,7 @@ describe('closing tabs', () => {
   });
 
   it('discards when asked to', async () => {
-    const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'gone' });
+    const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'gone' }, true);
     const closing = closeWorkflowTabs(['a'], editor);
     await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
     resolveDialog(getDialogSnapshot()[0].id, 'discard');

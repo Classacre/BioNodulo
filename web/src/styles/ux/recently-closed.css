@@ -1,0 +1,41 @@
+/* Recently closed: the closed workflows this browser keeps, each with Reopen and Remove. */
+.recently-closed-summary {
+  margin: 0;
+  line-height: 1.5;
+}
+.recently-closed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recently-closed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.recently-closed-row:hover { background: var(--surface-2); }
+.recently-closed-name {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.recently-closed-name > span {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recently-closed-name > time {
+  color: var(--muted);
+  font-size: 11px;
+}
+.recently-closed-row > .btn { flex: none; }
+/* Remove all sits apart from Close, at the start of the footer. */
+.recently-closed-remove-all { margin-right: auto; }

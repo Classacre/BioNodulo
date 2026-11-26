@@ -1,6 +1,8 @@
 // Commands about the open workflows as documents: save a copy (Ctrl+S),
-// reopen what was closed, and the two ways out of a cloud save that someone
-// else overtook. The tab strip and the File menu name them by id.
+// reopen what was closed and list it, and the two ways out of a save that
+// someone else overtook (a newer cloud revision, or a newer version another
+// window of the local editor stored). The tab strip and the File menu name
+// them by id.
 
 import i18n from '../../i18n';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
@@ -52,12 +54,23 @@ export const DOCUMENT_COMMANDS: Command[] = [
     run: ctx => ctx.services.reopenClosedTab(),
   },
   {
+    // Every closed workflow, how many there are, Reopen and Remove each.
+    id: 'tabs.recentlyClosed',
+    titleKey: 'commandPalette.commands.tabs.recentlyClosed',
+    descriptionKey: 'commandPalette.commands.tabs.recentlyClosedDescription',
+    group: COMMAND_GROUPS.Workflow,
+    keywords: ['closed', 'reopen', 'remove'],
+    enabled: ctx => ctx.services.closedTabs().length > 0,
+    run: ctx => ctx.services.openDialog('recentlyClosed'),
+  },
+  {
     id: 'workflow.loadLatest',
-    titleKey: 'cloudSave.loadLatest',
+    get titleKey() {
+      return getCommandContext()?.editorMode === false ? 'workflowTabs.loadOtherWindow' : 'cloudSave.loadLatest';
+    },
     group: COMMAND_GROUPS.Workflow,
     palette: false,
     bindable: false,
-    when: ctx => ctx.editorMode,
     run: (ctx, args) => {
       const id = targetId(ctx, args);
       if (id) return ctx.services.loadLatest(id);
@@ -65,11 +78,12 @@ export const DOCUMENT_COMMANDS: Command[] = [
   },
   {
     id: 'workflow.saveMineAsCopy',
-    titleKey: 'cloudSave.saveAsCopy',
+    get titleKey() {
+      return getCommandContext()?.editorMode === false ? 'workflowTabs.keepMineAsCopy' : 'cloudSave.saveAsCopy';
+    },
     group: COMMAND_GROUPS.Workflow,
     palette: false,
     bindable: false,
-    when: ctx => ctx.editorMode,
     run: (ctx, args) => {
       const id = targetId(ctx, args);
       if (id) return ctx.services.saveMineAsCopy(id);
@@ -77,7 +91,7 @@ export const DOCUMENT_COMMANDS: Command[] = [
   },
 ];
 
-const MAX_CLOSED_ROWS = 20;
+const MAX_PALETTE_ROWS = 20;
 
 /** "Reopen" rows, one per remembered closed tab, newest first; they list with the workflows. */
 export const RECENTLY_CLOSED_PROVIDER: PaletteProvider = {
@@ -86,7 +100,7 @@ export const RECENTLY_CLOSED_PROVIDER: PaletteProvider = {
   search(query, ctx, t) {
     const needle = query.trim().toLowerCase();
     const rows: PaletteRow[] = [];
-    for (const entry of ctx.services.closedTabs().slice(0, MAX_CLOSED_ROWS)) {
+    for (const entry of ctx.services.closedTabs().slice(0, MAX_PALETTE_ROWS)) {
       const label = t('commandPalette.reopenClosedWorkflow', { name: entry.name });
       const description = t('commandPalette.closedAt', {
         time: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }).format(entry.closedAt),

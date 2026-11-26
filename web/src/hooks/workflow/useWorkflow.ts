@@ -6,7 +6,7 @@ import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs'
 import { persistRunOnCloudTarget, RUN_TARGETS_KEY } from '../../features/runs/cloudRunTarget';
 import { forgetNodeResultAtoms } from '../../features/runFeedback/runResults';
 import { foreignContent, noteForeignContent } from '../../features/runs/foreignContent';
-import { releaseClosedTabStorage, type ClosedTab } from '../../features/workflow/closedTabs';
+import type { ClosedTab } from '../../features/workflow/closedTabs';
 import { storedContentId } from '../../features/workflow/cloudSaveQueue';
 import { workflowDocuments } from '../../features/workflow/documents';
 import { offerLocalDraftImport } from '../../features/workflow/importLocalDrafts';
@@ -14,7 +14,7 @@ import { loadLocalWorkflows, LocalWorkflowWriter } from '../../features/workflow
 import {
   createRequestId, emptyWorkflow, isHostedEditorBuild, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
 } from '../../features/workflow/openWorkflow';
-import { cloudSaveState, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
+import { cloudSaveState, isStored, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
 import { useCloudSaveNotices } from '../../features/workflow/useCloudSaveNotices';
 import { useCloudWorkflows } from '../../features/workflow/useCloudWorkflows';
 import i18n from '../../i18n';
@@ -102,7 +102,10 @@ export function useWorkflow() {
   // Local persistence (never in a cloud editor): written once edits pause, and
   // at once when the page is hidden or closed. What a write stored is the
   // saved state of those tabs: a local tab is saved as soon as it is stored.
-  // The remembered closed tabs give way when the browser is out of room.
+  // A tab whose workflow another window of the editor stored a newer version
+  // of is marked (the documents' conflict flag) until it takes that version
+  // or writes its own as a copy; one that is no longer behind holds what the
+  // record holds.
   const [writer] = useState(() => {
     let warned = false;
     const localWriter: LocalWorkflowWriter = new LocalWorkflowWriter(ok => {
@@ -113,7 +116,16 @@ export function useWorkflow() {
       if (ok || warned) return;
       warned = true;
       toast.warning(i18n.t('localSave.failedTitle'), { message: i18n.t('localSave.failedMessage'), duration: 0 });
-    }, boot.local, releaseClosedTabStorage);
+    }, boot.local, behind => {
+      for (const wf of current.current) {
+        if (behind.has(wf.id)) {
+          workflowDocuments.setConflicted(wf.id);
+          continue;
+        }
+        const held = localWriter.heldKey(wf.id);
+        if (workflowDocuments.isConflicted(wf.id) && held !== undefined) workflowDocuments.markSaved(wf.id, held);
+      }
+    });
     return localWriter;
   });
   useEffect(() => {
@@ -159,7 +171,7 @@ export function useWorkflow() {
   const savesKey = JSON.stringify(workflows.map(wf => [
     wf.id,
     editorMode ? cloudSaveState(cloudStates[wf.id], Boolean(signedOutWork?.(wf)))
-      : localSaveState(dirtyIds.has(wf.id), workflowDocuments.localSaveStatus()),
+      : localSaveState(dirtyIds.has(wf.id), workflowDocuments.localSaveStatus(), workflowDocuments.isConflicted(wf.id)),
     workflowDocuments.savedAt(wf.id) ?? null,
   ]));
   const tabSaves = useMemo<ReadonlyMap<string, TabSave>>(() => new Map(
@@ -177,7 +189,8 @@ export function useWorkflow() {
     if (!wf) return 'saved';
     const now = live.current;
     if (now.editorMode) return cloudSaveState(now.queue.getStates()[id], Boolean(now.signedOutWork?.(wf)));
-    return localSaveState(workflowDocuments.savedKey(id) !== workflowSaveKey(wf), workflowDocuments.localSaveStatus());
+    return localSaveState(workflowDocuments.savedKey(id) !== workflowSaveKey(wf), workflowDocuments.localSaveStatus(),
+      workflowDocuments.isConflicted(id));
   }, []);
 
   // Leaving the page asks only while some tab holds work that is not stored
@@ -185,7 +198,7 @@ export function useWorkflow() {
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
       workflowDocuments.flush();
-      if (current.current.every(wf => saveStateOf(wf.id) === 'saved')) return;
+      if (current.current.every(wf => isStored(saveStateOf(wf.id)))) return;
       event.preventDefault();
       event.returnValue = '';
     };
@@ -282,7 +295,8 @@ export function useWorkflow() {
    * Opens closed tabs again at the places they had, as far as the strip still
    * reaches: content in a tab of its own, a cloud workflow from its row. One
    * tab reopened is shown; a batch brought back by Undo leaves the open tab
-   * on screen. Each comes back at the camera it was left at.
+   * on screen. Each comes back at the camera it was left at. An entry whose
+   * workflow could not be read back is named in a message.
    */
   const reopenTabs = useCallback(async (entries: readonly ClosedTab[]) => {
     const keepId = entries.length > 1 ? activeId.current : undefined;
@@ -296,7 +310,7 @@ export function useWorkflow() {
         added.push(tab);
         id = tab.id;
         foreignContent.copy(entry.id, id);
-      } else if (!await cloud.openCloudWorkflow(entry.id)) {
+      } else if (entry.content || !await cloud.openCloudWorkflow(entry.id)) {
         toast.error(i18n.t('workflowTabs.reopenFailed', { name: entry.name }));
         continue;
       }
@@ -361,6 +375,35 @@ export function useWorkflow() {
     forgetNodeResultAtoms(gone);
     removeTabs(closing, wf => closing.has(wf.id));
   }, [removeTabs]);
+
+  /**
+   * A local tab whose workflow another window of the editor stored a newer
+   * version of takes that version; what the tab held is one Undo away. False
+   * when the other window closed it meanwhile: then this tab's own content is
+   * stored again.
+   */
+  const loadFromOtherWindow = useCallback(async (id: string): Promise<boolean> => {
+    const theirs = writer.takeElsewhere(id);
+    if (!theirs) {
+      toast.info(i18n.t('workflowTabs.otherWindowClosed'));
+      return false;
+    }
+    workflowDocuments.contentReplaced(id, current.current.find(wf => wf.id === id));
+    workflowDocuments.markSaved(id, workflowSaveKey(theirs));
+    setWorkflows(prev => prev.map(wf => (wf.id === id ? theirs : wf)));
+    return true;
+  }, [writer]);
+
+  /** The local way out of another window's newer version that keeps this tab's content: a new tab with it, and this tab takes that version. */
+  const keepMineAsCopy = useCallback(async (id: string) => {
+    const mine = current.current.find(wf => wf.id === id);
+    if (!mine) return;
+    const copyId = addWorkflow({
+      ...mine, id: createWorkflowId(), name: i18n.t('cloudSave.copyName', { name: mine.name || i18n.t('common.untitled') }),
+    });
+    foreignContent.copy(id, copyId);
+    await loadFromOtherWindow(id);
+  }, [addWorkflow, loadFromOtherWindow]);
 
   const closeTab = useCallback((index: number) => {
     const closingId = workflows[index]?.id;
@@ -427,8 +470,11 @@ export function useWorkflow() {
     addCloudWorkflow: cloud.addCloudWorkflow, openCloudWorkflow: cloud.openCloudWorkflow, newCloudWorkflow: cloud.newCloudWorkflow,
     saveCloudWorkflowNow: cloud.saveNow,
     cloudSaveStates: cloud.saveStates, retryCloudSave: cloud.retryCloudSave,
-    // The two ways out of a save conflict, for whatever shows a tab's save status.
-    loadLatest: cloud.loadLatest, saveAsCopy: cloud.saveAsCopy,
+    // The two ways out of a save conflict, for whatever shows a tab's save
+    // status: in the cloud, a newer revision of the row; on this computer, a
+    // newer version another window of the editor stored.
+    loadLatest: editorMode ? cloud.loadLatest : loadFromOtherWindow,
+    saveAsCopy: editorMode ? cloud.saveAsCopy : keepMineAsCopy,
     setSharedWorkflow: cloud.setShared,
     validate, resolve, resolveReport: masked ? null : resolveReport, clearResolveReport, submitRun,
     cloudRestored: cloud.restored,
