@@ -465,6 +465,10 @@
 .run-split-toggle.is-open {
   background: var(--accent-dark);
 }
+/* The plain chevron (beside Stop, or beside a Run that cannot be pressed). */
+.run-split-toggle.is-open:not(.btn-primary) {
+  background: var(--surface-3);
+}
 
 /* Batch stepper inside the run-split menu — `-` value `+` row. Same look
    and feel as other in-menu controls, just laid out horizontally. */

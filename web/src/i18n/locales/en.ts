@@ -347,6 +347,7 @@ const en = {
     runStep: 'Running {{index}} of {{total}}',
     runRunning: 'Running',
     runWaiting: 'Waiting to start',
+    runWaitingForTools: 'Waiting for its tools to be installed',
     clickToStop: '{{status}}. Click to stop.',
     runQueued_one: '{{count}} queued',
     runQueued_other: '{{count}} queued',

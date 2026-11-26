@@ -45,6 +45,27 @@
 }
 .text-input:focus, .select-input:focus, textarea.text-input:focus { border-color: var(--accent); }
 
+/* One select everywhere, as the node body draws it: no system chrome, a
+   chevron of the theme's colour. Specific enough to keep its chevron and
+   room for it under a rule that sets background or padding as a whole; a
+   select styled inline keeps its own look. */
+select:not([multiple]):not([size]):not([style]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 22px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 12px) 50%, calc(100% - 8px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+select:not([multiple]):not([size]):not([style]):disabled { cursor: not-allowed; opacity: 0.6; }
+/* Check boxes and radio buttons in the theme's accent, as on the node. */
+input[type="checkbox"],
+input[type="radio"] { accent-color: var(--accent); }
+
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;

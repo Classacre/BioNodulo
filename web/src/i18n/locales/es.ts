@@ -362,6 +362,7 @@ const es = {
     runStep: 'Ejecutando {{index}} de {{total}}',
     runRunning: 'Ejecutando',
     runWaiting: 'Esperando para empezar',
+    runWaitingForTools: 'Esperando a que se instalen sus herramientas',
     clickToStop: '{{status}}. Haz clic para detener.',
     runQueued_one: '{{count}} en cola',
     runQueued_other: '{{count}} en cola',

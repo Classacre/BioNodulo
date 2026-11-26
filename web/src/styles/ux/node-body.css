@@ -12,20 +12,8 @@
 .bio-widget.bio-widget-block > :not(.bio-widget-label),
 .bio-widget.bio-widget-file > :not(.bio-widget-label) { grid-column: 1; }
 
-/* A select looks like the other fields: no system chrome, a chevron of the theme's colour. */
-.bio-widget select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 20px;
-  text-overflow: ellipsis;
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
-  background-size: 4px 4px, 4px 4px;
-  background-repeat: no-repeat;
-  cursor: pointer;
-}
+/* A select looks like the other fields (its chevron is in controls.css). */
+.bio-widget select { text-overflow: ellipsis; }
 .bio-widget :is(input[type="text"], textarea, select):focus { outline: none; border-color: var(--accent); }
 
 .bio-widget-slider-control { display: flex; align-items: center; gap: 6px; }

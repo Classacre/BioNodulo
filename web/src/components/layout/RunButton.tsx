@@ -7,6 +7,7 @@ import Icon from '../ui/Icon';
 import { Menu, type MenuItem } from '../ui/Menu';
 import { useCommandContext } from '../../commands/context';
 import { useCommand } from '../../commands/useCommand';
+import { environmentInstallAtom } from '../../hooks/workflow/useDependencyInstall';
 import {
   activeRunProgressAtom, otherActiveRunsAtom, progressPercent, type OtherActiveRuns, type RunProgress,
 } from '../../features/runs/runProgress';
@@ -60,6 +61,8 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
   const answering = useAtomValue(runQuestionOpenAtom);
   const progress = useAtomValue(activeRunProgressAtom);
   const others = useAtomValue(otherActiveRunsAtom);
+  // Read so the button follows an install that a press of Run waits for.
+  const install = useAtomValue(environmentInstallAtom);
   const readOnly = Boolean(useCommandContext()?.readOnlyViewer);
   const runCommand = useCommand('workflow.run');
   const stopCommand = useCommand('run.stop');
@@ -71,9 +74,14 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
 
   const state: RunButtonState = progress ? 'running' : submitting ? 'submitting' : 'idle';
   const blocked = state === 'idle' && blockedCount > 0;
+  // A press that waits for its workflow's tools to be installed has no run
+  // yet, and can still be stopped: the button offers Stop for it.
+  const waitingForTools = !progress && submitting && !answering && install !== null && stopCommand.enabled;
+  const stoppable = Boolean(progress) || waitingForTools;
 
   let tooltip: string;
   if (progress) tooltip = withShortcut(stopTooltip(progress, others, t), stopCommand.shortcut);
+  else if (waitingForTools) tooltip = withShortcut(t('topbar.clickToStop', { status: t('topbar.runWaitingForTools') }), stopCommand.shortcut);
   else if (submitting) tooltip = t('topbar.runSubmitting');
   else {
     const label = blocked
@@ -91,20 +99,20 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
   const percent = progress ? progressPercent(progress) : 0;
 
   return (
-    <div className={`run-split-button${progress ? ' is-running' : ''}`} data-state={state}>
+    <div className={`run-split-button${stoppable ? ' is-running' : ''}`} data-state={state}>
       <button
         type="button"
-        className={`btn btn-sm run-split-main${progress ? ' is-stop' : ' btn-primary'}`}
-        onClick={() => { void (progress ? stopCommand.run() : runCommand.run()); }}
-        disabled={progress ? readOnly : !runCommand.enabled}
+        className={`btn btn-sm run-split-main${stoppable ? ' is-stop' : ' btn-primary'}`}
+        onClick={() => { void (stoppable ? stopCommand.run() : runCommand.run()); }}
+        disabled={stoppable ? readOnly : !runCommand.enabled}
         title={tooltip}
         aria-label={tooltip}
       >
-        {progress
+        {stoppable
           ? <Icon name="stop" size={14} />
           : submitting && !answering ? <Icon name="spinner" size={14} /> : <Icon name="play" size={14} />}
-        <span className="run-split-label" data-sizer={progress ? t('topbar.run') : t('topbar.stop')}>
-          {progress ? t('topbar.stop') : t('topbar.run')}
+        <span className="run-split-label" data-sizer={stoppable ? t('topbar.run') : t('topbar.stop')}>
+          {stoppable ? t('topbar.stop') : t('topbar.run')}
         </span>
         {blocked && (
           <span className="run-blocked-mark" aria-hidden>
@@ -137,11 +145,13 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
         </button>
       )}
       {/* Always rendered: without it the Run half keeps its flat inner edge
-          and reads as a button that has been cut off. */}
+          and reads as a button that has been cut off. Its menu stays
+          available while Run cannot be pressed, and then it is drawn as a
+          plain button, not as the accent half of a Run that is enabled. */}
       <button
         ref={toggleRef}
         type="button"
-        className={`btn btn-sm run-split-toggle${progress ? '' : ' btn-primary'}${menu ? ' is-open' : ''}`}
+        className={`btn btn-sm run-split-toggle${stoppable || !runCommand.enabled ? '' : ' btn-primary'}${menu ? ' is-open' : ''}`}
         onClick={() => setMenu(open => (open ? null : { focus: 'first' }))}
         onKeyDown={onToggleKeyDown}
         aria-haspopup="menu"
