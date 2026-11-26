@@ -9,6 +9,7 @@ import type { Workflow } from '../../types';
 import { saveToFile } from '../../utils';
 import { embedWorkflowInPngDataUrl } from '../../utils/pngMetadata';
 import { renderWorkflowThumbnailPng } from '../../utils/workflowThumbnail';
+import '../../i18n/locales/en-surfaces/exportModal';
 
 export type ExportFormatId = 'image' | 'json' | 'snakemake' | 'nextflow' | 'cwl' | 'galaxy' | 'references';
 export type ReferenceFormat = 'ris' | 'bibtex' | 'csv';

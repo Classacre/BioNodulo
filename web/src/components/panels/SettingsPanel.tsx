@@ -7,6 +7,7 @@ import SettingControl from '../../settings/SettingControl';
 import { CUSTOM_ROWS, type CollabRowProps } from '../../settings/customRows';
 import { useSettingsEditorMode } from '../../settings/store';
 import { collabConnectionAtom, requestCollab, useCollabShare } from '../../state/collabSession';
+import '../../i18n/locales/en-surfaces/settings';
 
 interface SettingsPanelProps {
   onClose: () => void;

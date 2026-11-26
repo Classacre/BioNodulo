@@ -15,6 +15,7 @@ import { call, listCloudFiles, type CloudFile } from '../../api/website';
 import { startCloudDownload, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud } from '../../api/cloudFiles';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
+import '../../i18n/locales/en-surfaces/workspace';
 
 interface FileEntry {
   name: string;

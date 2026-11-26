@@ -103,6 +103,34 @@ describe('undo history per open document', () => {
     expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second']);
   });
 
+  it('makes a change that reached the tab on screen from outside a step of its own: undo takes back only the person\'s edit', () => {
+    const { result } = editor(new WorkflowDocuments(), ['a']);
+    const fromRoom = (id: string) => act(() => result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [...tab.nodes, node(id)] }))));
+    act(() => { result.current.add('mine-1'); });
+    act(() => { result.current.history.pushHistory(); });
+    fromRoom('theirs');
+    act(() => { result.current.add('mine-2'); });
+    act(() => { result.current.history.pushHistory(); });
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'mine-1', 'theirs']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'mine-1']);
+  });
+
+  it('gives an edit still waiting for its step that step before an outside change, and takes a first outside change as the first step', () => {
+    const { result } = editor(new WorkflowDocuments(), ['a']);
+    const fromRoom = (id: string) => act(() => result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [...tab.nodes, node(id)] }))));
+    fromRoom('theirs-first');
+    expect(result.current.history.canUndo()).toBe(false);
+    act(() => { result.current.add('mine'); });
+    fromRoom('theirs');
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'theirs-first', 'mine']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'theirs-first']);
+    expect(result.current.history.canUndo()).toBe(false);
+  });
+
   it('makes a newer revision that replaces the content a step: undo goes back to what was there, and no further', () => {
     const documents = new WorkflowDocuments();
     const { result } = editor(documents, ['a']);
@@ -125,6 +153,31 @@ describe('undo history per open document', () => {
     expect(nodeIds(result.current.open)).toEqual(['a-first', 'mine-saved']);
     act(() => { result.current.history.redo(); result.current.history.redo(); });
     expect(nodeIds(result.current.open)).toEqual(['theirs']);
+  });
+
+  it('takes the same graph in other arrays without a step, and compares arrays again on the next render', () => {
+    const start = workflow('a', [{ ...node('n'), ui: { paramsExpanded: false } }]);
+    const history = new DocumentHistory(start);
+    const opened = { ...start, nodes: [{ ...start.nodes[0], ui: { paramsExpanded: true } }] };
+    history.takeOutside(opened, () => VIEW);
+    expect(history.canUndo).toBe(false);
+    expect(history.latest().nodes).toBe(opened.nodes);
+  });
+
+  it('never goes back past the content a tab opened with to the blank it showed before, also after a newer revision', () => {
+    const documents = new WorkflowDocuments();
+    const { result } = editor(documents, ['a']);
+    // The tab showed a blank placeholder under its id until its content arrived.
+    act(() => result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [] }))));
+    act(() => result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [node('loaded')] }))));
+    expect(result.current.history.canUndo()).toBe(false);
+    act(() => {
+      documents.contentReplaced('a');
+      result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [node('newer')] })));
+    });
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.open)).toEqual(['loaded']);
+    expect(result.current.history.canUndo()).toBe(false);
   });
 
   it('drops every history when the owner changes', () => {

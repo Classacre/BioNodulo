@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
+import { flatten, loadEnglish, loadLocale } from '../../scripts/i18n-lint.mjs';
 import { expect, test } from '../fixtures';
 import { expectInside, expectNoOverlap, expectTextNotClipped, look, resizeTo, VIEWPORTS } from './look';
 
@@ -357,3 +358,111 @@ test('?template= with an unknown id warns and opens the gallery', async ({ edito
   await expect(page.getByRole('dialog', { name: 'Templates' })).toBeVisible();
   await expect.poll(() => new URL(page.url()).search).toBe('');
 });
+
+// The English strings of surfaces that load on first use come with those
+// surfaces (src/i18n/locales/en-surfaces/). A string that is not there when its
+// surface renders shows as its key, which is what i18next prints for a key it
+// cannot find: every English key, and the base of each plural, is looked for in
+// the visible text and the labels.
+const english = loadEnglish().all as Map<string, string>;
+const spanish = flatten(loadLocale(fileURLToPath(new URL('../../src/i18n/locales/es.ts', import.meta.url)))) as Map<string, string>;
+const KEYS = new Set([...english.keys()].flatMap(key => [key, key.replace(/_(zero|one|two|few|many|other)$/, '')]));
+
+async function shownKeys(page: Page): Promise<string[]> {
+  const texts = await page.evaluate(() => {
+    const out = [document.body.innerText];
+    for (const element of document.querySelectorAll('[aria-label], [title], [placeholder]')) {
+      for (const name of ['aria-label', 'title', 'placeholder']) out.push(element.getAttribute(name) ?? '');
+    }
+    return out;
+  });
+  const tokens = texts.flatMap(text => text.match(/[A-Za-z][\w-]*(?:\.[\w-]+)+/g) ?? []);
+  return [...new Set(tokens.filter(token => KEYS.has(token)))];
+}
+
+async function expectNoKeyText(page: Page, where: string) {
+  // Long enough for a surface's chunk to arrive from the dev server and render.
+  await page.waitForTimeout(400);
+  expect(await shownKeys(page), where).toEqual([]);
+}
+
+// What the application menu opens, by section: the dialogs, Settings and the panels.
+const MENU_SURFACES: ReadonlyArray<readonly [string, string]> = [
+  ['appMenu.file', 'topbar.openWorkflow'],
+  ['appMenu.file', 'commandPalette.commands.workflow.import'],
+  ['appMenu.file', 'commandPalette.commands.workflow.export'],
+  ['appMenu.file', 'commandPalette.commands.settings.toggle'],
+  ['appMenu.view', 'commandPalette.commands.rail.workspace'],
+  ['appMenu.view', 'commandPalette.commands.rail.nodes'],
+  ['appMenu.view', 'commandPalette.commands.rail.templates'],
+  ['appMenu.view', 'commandPalette.commands.rail.environment'],
+  ['appMenu.view', 'commandPalette.commands.rail.runtimeArtifacts'],
+  ['appMenu.view', 'commandPalette.commands.rail.compute'],
+  ['appMenu.view', 'commandPalette.commands.console.toggle'],
+  ['appMenu.view', 'commandPalette.commands.runs.toggle'],
+  ['appMenu.view', 'commandPalette.commands.ai.open'],
+  ['appMenu.view', 'commandPalette.commands.inspector.toggle'],
+  ['appMenu.view', 'commandPalette.commands.issues.toggle'],
+  ['appMenu.run', 'commandPalette.commands.workflow.batchSheet'],
+  ['appMenu.run', 'commandPalette.commands.workflow.doctor'],
+  ['appMenu.help', 'commandPalette.commands.help.gettingStarted'],
+  ['appMenu.help', 'commandPalette.commands.help.shortcuts'],
+];
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+for (const [language, strings] of [['en', english], ['es', spanish]] as const) {
+  test(`${language}: no text shows as its key at start, in a rail panel, a dialog of the application menu or Settings`, async ({ context, editorHost, page }) => {
+    test.setTimeout(120_000);
+    // After the fixture's own script, which starts every spec in English.
+    if (language === 'es') await context.addInitScript(() => localStorage.setItem('bionodulo.language', 'es'));
+    await editorHost.open();
+    await expect(page.locator('.app-menu-button')).toHaveAttribute('aria-label', strings.get('appMenu.label')!);
+    await expectNoKeyText(page, 'start');
+
+    const rail = page.locator('nav.left-rail button[aria-pressed]');
+    const railCount = await rail.count();
+    expect(railCount).toBeGreaterThan(4);
+    for (let index = 0; index < railCount; index += 1) {
+      const button = rail.nth(index);
+      const name = await button.getAttribute('aria-label');
+      await button.click();
+      await expectNoKeyText(page, `rail panel ${name}`);
+      // A dialog-framed panel closes with Escape, a docked one with its button.
+      await page.keyboard.press('Escape');
+      if (await button.getAttribute('aria-pressed') === 'true') await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'false');
+    }
+
+    // A selected node, so the Inspector and the run surfaces have something to show.
+    await card(page).getByRole('button', { name: new RegExp(escapeRegExp(strings.get('emptyCanvas.addNode')!)) }).click();
+    await page.keyboard.type('string');
+    await expect(page.getByRole('dialog').getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(nodes(page)).toHaveCount(1);
+    await expectNoKeyText(page, 'a node on the canvas');
+
+    const skipped: string[] = [];
+    for (const [section, item] of MENU_SURFACES) {
+      await page.locator('.app-menu-button').click();
+      const menu = page.getByRole('menu', { name: strings.get('appMenu.label') });
+      await menu.getByRole('menuitem', { name: strings.get(section), exact: true }).hover();
+      const name = new RegExp(`^${escapeRegExp(strings.get(item)!)}`);
+      // A toggle (the Inspector) is a checkbox row.
+      const row = page.getByRole('menuitem', { name }).or(page.getByRole('menuitemcheckbox', { name }));
+      // A row this host hides is skipped (and listed below).
+      if (await row.count() === 0 || await row.isDisabled()) {
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        skipped.push(item);
+        continue;
+      }
+      await row.click();
+      await expectNoKeyText(page, `${section} > ${item}`);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+    }
+    // Open a workflow is a hosted-editor command, Cloud compute a hosted panel.
+    expect(skipped).toEqual(['topbar.openWorkflow', 'commandPalette.commands.rail.compute']);
+  });
+}

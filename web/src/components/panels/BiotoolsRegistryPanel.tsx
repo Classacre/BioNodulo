@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { apiGet } from '../../api/client';
 import type { NodeMetadata, ObjectInfo } from '../../types';
 import './BiotoolsRegistryPanel.css';
+import '../../i18n/locales/en-surfaces/registry';
 
 interface RegistryEntry {
   node_id: string;

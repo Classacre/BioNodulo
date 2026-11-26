@@ -148,7 +148,7 @@ function fakeWebsite(initial: OpenWorkflow) {
 
 function editor() {
   const documents = new WorkflowDocuments();
-  const host: CloudSaveHost = { documents, isMounted: () => true, setRequestId: vi.fn(), onCreated: vi.fn() };
+  const host: CloudSaveHost = { documents, isMounted: () => true, currentScope: () => 'user-a.team-a', setRequestId: vi.fn(), onCreated: vi.fn() };
   const queue = new CloudSaveQueue('user-a.team-a', CONTEXT, host);
   /** What the editor hands a run: the row it saved to and the revision it holds it at. */
   const runHost: CloudRunHost = {

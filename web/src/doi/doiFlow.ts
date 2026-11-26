@@ -5,6 +5,7 @@
 // flow unit-testable with mocked fetches.
 import type { ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { matchToolToNodeType, slugify, wireSuggestion, type PlacedNode, type SuggestedConnection, type SuggestedNode } from './nodeMatching';
+import '../i18n/locales/en-surfaces/doiFlow';
 
 export interface DoiAnalysisPaper {
   title: string;

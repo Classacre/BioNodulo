@@ -478,7 +478,7 @@ describe('the run proposal helpers', () => {
   });
 
   it('have every text in both languages', async () => {
-    const { default: en } = await import('../i18n/locales/en');
+    const { default: en } = await import('../i18n/locales/en-surfaces/aiWorkflow');
     const { default: es } = await import('../i18n/locales/es');
     const keys = (tree: unknown, prefix = ''): string[] => Object.entries(tree as Record<string, unknown>)
       .flatMap(([key, value]) => (typeof value === 'string' ? [`${prefix}${key}`] : keys(value, `${prefix}${key}.`)));

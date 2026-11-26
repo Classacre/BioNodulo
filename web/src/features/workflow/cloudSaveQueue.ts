@@ -1,6 +1,7 @@
 // Saving the hosted editor's tabs to their cloud rows. One queue serves one
-// account and team; a change of either retires it, and nothing it still has in
-// flight can touch the tabs or the rows of whoever comes next.
+// account and team; while the editor is at another account or team (also in a
+// render that is not committed yet), nothing it still has in flight can touch
+// the tabs or the rows of whoever comes next.
 //
 // Each tab is debounced on its own and its writes reach the server in edit
 // order. A draft gets its row once, under a creation key stored before the
@@ -23,7 +24,8 @@
 //              asks for it
 //   parked     the account or team changed: nothing is sent, and what was
 //              unsaved comes back as failed when they return
-//   retired    the queue of an account that left: its answers change nothing
+//   retired    the editor is at another account or team, or the queue was
+//              disposed: its answers change nothing
 // A refused save is a conflict only when the row holds content that is neither
 // what this tab saved or sent itself nor a save from the tab's live room.
 //
@@ -190,6 +192,12 @@ export interface CloudSaveHost {
   documents: WorkflowDocuments;
   /** False once that editor is gone. */
   isMounted(): boolean;
+  /**
+   * The account and team the editor is at now, as its newest render says,
+   * committed or not. A queue of any other scope acts on nothing, and acts
+   * again when a change that was never committed is undone.
+   */
+  currentScope(): string | null;
   /** Gives an open draft the key its creation request is sent under. */
   setRequestId(draftId: string, requestId: string): void;
   /** The draft's row exists: its tab goes on under the row's id. `closed` when the user closed the draft meanwhile. */
@@ -246,14 +254,13 @@ export class CloudSaveQueue {
     return this.host.documents;
   }
 
-  /** False once the account or team changed or the editor is gone: nothing may be written or shown for this queue any more. */
+  /**
+   * False while the editor is at another account or team, once the queue was
+   * disposed, or once the editor is gone: nothing may be written or shown for
+   * this queue then.
+   */
   alive(): boolean {
-    return !this.retired && this.host.isMounted();
-  }
-
-  /** Stops accepting work at once; timers are cleared by dispose. */
-  retire(): void {
-    this.retired = true;
+    return !this.retired && this.host.isMounted() && this.host.currentScope() === this.scope;
   }
 
   dispose(): void {
@@ -565,6 +572,18 @@ export class CloudSaveQueue {
   }
 
   /**
+   * Something else about the tab's row (a run) was answered "not found". When
+   * the team's list confirms that the row is gone, the tab is a draft from
+   * here on, as after a save that met a deleted row.
+   */
+  async noteMissingRow(wf: OpenWorkflow): Promise<void> {
+    if (!this.alive() || !this.serverIds.has(wf.id) || !await this.rowIsGone(wf.id) || !this.alive()) return;
+    const key = workflowSaveKey(wf);
+    this.latestKeys.set(wf.id, key);
+    this.release(wf.id, key);
+  }
+
+  /**
    * The tab's row was deleted. The tab is a draft from here on: it is kept in
    * this browser like any draft, nothing more is sent for the old row, and it
    * gets a new row when the user asks for one.
@@ -790,7 +809,8 @@ export class CloudSaveQueue {
     const stored = readCloudDrafts(this.draftKey).filter(item => item.id !== draftId);
     if (!writeCloudDrafts(this.draftKey, [...stored, draft])) {
       this.createFailed.add(draftId);
-      this.setState(draftId, { key, phase: 'error' });
+      // A deleted workflow stays one, also when its copy could not start.
+      this.setState(draftId, this.failed(draftId, key));
       return undefined;
     }
     if (!wf.cloudRequestId) this.host.setRequestId(draftId, draft.cloudRequestId);

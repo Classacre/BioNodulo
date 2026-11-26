@@ -2,7 +2,9 @@
 // nothing; one whose save is slow on its way shows a quiet mark; one whose
 // work needs the person (the save failed, someone else saved a newer version,
 // its cloud row was deleted, nobody is signed in to save it) shows the orange
-// mark with the reason, and only such a tab asks before it closes.
+// mark with the reason. So does a local tab whose workflow another window of
+// the editor changed since this one read it: what the tab shows is not what
+// this browser holds.
 //
 // The state is derived from what decides whether a tab is unsaved (dirtyIds:
 // the stored content compared with the tab's) and from the save that is
@@ -18,11 +20,15 @@ import type { SaveStatus } from './documents';
  * - pending: an edit waits for its save, which starts by itself
  * - saving: a cloud save is on its way
  * - error: the save failed (this browser refused it, or the cloud did)
- * - conflict: someone else saved a newer version of the cloud row
+ * - conflict: someone else saved a newer version of the cloud row, or another
+ *   window of the editor stored a newer version of the local workflow while
+ *   this tab has changes of its own, which are not stored
+ * - stale: another window of the editor stored a newer version of the local
+ *   workflow; this tab has no change of its own, so nothing would be lost
  * - gone: the cloud row was deleted by someone else
  * - signedOut: a cloud editor without an account: kept in this browser only
  */
-export type TabSaveState = 'saved' | 'pending' | 'saving' | 'error' | 'conflict' | 'gone' | 'signedOut';
+export type TabSaveState = 'saved' | 'pending' | 'saving' | 'error' | 'conflict' | 'stale' | 'gone' | 'signedOut';
 
 export interface TabSave {
   state: TabSaveState;
@@ -34,8 +40,12 @@ export interface TabSave {
 
 export const SAVED: TabSave = Object.freeze({ state: 'saved', where: 'local' });
 
-/** A local tab: stored once the write that follows an edit went through. */
-export function localSaveState(unsaved: boolean, status: SaveStatus): TabSaveState {
+/**
+ * A local tab: stored once the write that follows an edit went through.
+ * `elsewhere` when another window stored a newer version of the workflow.
+ */
+export function localSaveState(unsaved: boolean, status: SaveStatus, elsewhere = false): TabSaveState {
+  if (elsewhere) return unsaved ? 'conflict' : 'stale';
   if (!unsaved) return 'saved';
   return status === 'error' ? 'error' : 'pending';
 }
@@ -52,6 +62,16 @@ export function cloudSaveState(state: CloudSaveState | undefined, signedOut: boo
 /** The person has to act before this tab's work is safe: the orange mark, the question on close. */
 export function needsAttention(state: TabSaveState): boolean {
   return state === 'error' || state === 'conflict' || state === 'gone' || state === 'signedOut';
+}
+
+/** Nothing of the tab's own would be lost: it is stored, or it only lags behind what another window stored. */
+export function isStored(state: TabSaveState): boolean {
+  return state === 'saved' || state === 'stale';
+}
+
+/** The tab carries the orange mark: its work needs the person, or it does not show what is stored. */
+export function marksTab(state: TabSaveState): boolean {
+  return needsAttention(state) || state === 'stale';
 }
 
 /** A save shorter than this shows no mark at all. */
@@ -88,7 +108,9 @@ export function saveStateText(save: TabSave, t: TFunction, language: string, now
     case 'error':
       return t(save.where === 'local' ? 'workflowTabs.save.localError' : 'workflowTabs.save.cloudError');
     case 'conflict':
-      return t('workflowTabs.save.conflict');
+      return t(save.where === 'local' ? 'workflowTabs.save.localConflict' : 'workflowTabs.save.conflict');
+    case 'stale':
+      return t('workflowTabs.save.stale');
     case 'gone':
       return t('workflowTabs.save.gone');
     case 'signedOut':

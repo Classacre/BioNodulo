@@ -34,9 +34,7 @@ export function templateReplaceScope({ collabSession, hostedEditor, nodeCount }:
  * instead of filling the room for everyone.
  */
 export function templateLinkFillsOpenTab(workflow: Workflow, unsaved: boolean, othersInRoom = false): boolean {
-  const holds = (value: object | undefined) => Boolean(value) && Object.keys(value!).length > 0;
-  return !othersInRoom && !unsaved && !isSubstantiveDraft(workflow) && !workflow.comments?.length
-    && !holds(workflow.environment) && !holds(workflow.dependencies) && !holds(workflow.outputs);
+  return !othersInRoom && !unsaved && !isSubstantiveDraft(workflow);
 }
 
 /**

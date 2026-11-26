@@ -50,6 +50,8 @@ The [Makefile](../Makefile) provides equivalent commands for a POSIX shell:
 | Frontend tests | `npm test` | `web/` |
 | Frontend lint | `npm run lint` | `web/` |
 | Frontend types and build | `npm run build` | `web/` |
+| Frontend strings (both locales, where each English string lives) | `npm run lint:i18n` | `web/` |
+| Editor start-up budget (builds first) | `npm run build:check` | `web/` |
 | Browser tests | `npm run test:e2e` | `web/` |
 | Desktop packaging inputs | `node --test desktop/scripts/backend-files.test.mjs` | repository root |
 
@@ -57,6 +59,23 @@ The type-check ratchet updates `.mypy-baseline` when the error count decreases.
 CI pins lint/type-check tool versions in
 [its workflow](../.github/workflows/ci.yml); use those versions when reproducing
 a CI failure. Limit pytest workers on machines with little available memory.
+
+### Editor start-up budget
+
+The JavaScript the editor fetches before its first paint (the entry, the App
+chunk and everything they import statically) has a budget, `BUDGET_BYTES` in
+[web/scripts/check-bundle-size.mjs](../web/scripts/check-bundle-size.mjs).
+Do not raise it to make a change fit. A panel, dialog or other surface that is
+not needed for the first paint loads on first use: a dynamic `import()`, mounted
+through `LazySurface`, the modal registry or the panel registry. Its English
+strings go with it: put them in `web/src/i18n/locales/en-surfaces/<group>.ts`
+(one file per top-level group of keys), not in `locales/en.ts`, which holds
+only what the start-up path shows, and import that file in each module that
+shows its strings.
+Spanish stays one file, `locales/es.ts`, with every key. `npm run lint:i18n`
+fails when start-up code uses a key of a surface file, when a module does not
+import the file whose keys it uses, or when a key in `en.ts` is shown only by
+surfaces that load on first use.
 
 For a node change, run the affected node-family tests and follow the
 [verification guide](testing/node-verification.md). A unit-test pass alone does

@@ -21,6 +21,7 @@ import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue } from '../../utils/paramValidation';
 import { isParamChanged, partitionParams, switchedOnBy } from '../../utils/paramVisibility';
 import { inspectorSectionsAtom, type ParamSection } from './inspectorState';
+import '../../i18n/locales/en-surfaces/inspector';
 
 const SECTIONS: readonly ParamSection[] = ['required', 'optional', 'advanced'];
 

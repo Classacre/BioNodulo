@@ -8,6 +8,7 @@ import type { ObjectInfo, Workflow, WorkflowNode, WorkflowParameter } from '../.
 import { coerceWorkflowParameterInput } from '../../utils/workflowParameters';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
+import '../../i18n/locales/en-surfaces/batchSampleSheet';
 
 export interface SampleSheetRun {
   rowIndex: number;

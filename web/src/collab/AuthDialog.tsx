@@ -5,6 +5,7 @@ import { setAuthSession } from '../auth/authStorage';
 import { fetchToken, generateGuestName, isAuthTokenError } from '../auth/guestAuth';
 import { logError } from '../state/logging';
 import Dialog from '../components/ui/Dialog';
+import '../i18n/locales/en-surfaces/collab';
 
 interface AuthDialogProps {
   isOpen: boolean;

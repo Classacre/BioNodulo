@@ -18,6 +18,8 @@ import { isActiveRun, useRuns } from '../../state/runs';
 import { formatDateClock } from '../../utils/runTime';
 import RunFilters, { matchesRunFilter, type RunFilter } from './runs/RunFilters';
 import RunRow, { type QueueMoveDirection, type RunRowActions } from './runs/RunRow';
+import '../../i18n/locales/en-surfaces/console';
+import '../../i18n/locales/en-surfaces/runsDrawer';
 
 export type { QueueMoveDirection } from './runs/RunRow';
 

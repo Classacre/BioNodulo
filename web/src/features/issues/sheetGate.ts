@@ -12,6 +12,7 @@ import { checkGraph } from './graphChecks';
 import { recheckGraph, type Issue } from './issuesStore';
 import { refuseAtBlockers } from './gateRefusal';
 import { gatedBlockers, RUN_GATE_TOAST_ID } from './useRunGate';
+import '../../i18n/locales/en-surfaces/issues';
 
 /** A row of a sample sheet, as it will run. */
 export interface GatedSample {

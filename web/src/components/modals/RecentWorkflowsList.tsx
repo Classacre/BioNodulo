@@ -6,6 +6,7 @@ import {
   forgetRecentWorkflow, getRecentWorkflows, setRecentTags, subscribeRecentWorkflows, type RecentWorkflow,
 } from '../../state/recentWorkflows';
 import type { BrowserStorageScope } from '../../utils/browserStorageScope';
+import '../../i18n/locales/en-surfaces/gettingStarted';
 
 /** How many recent workflows the list shows. */
 const SHOWN = 8;

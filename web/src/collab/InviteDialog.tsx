@@ -4,6 +4,7 @@ import Dialog from '../components/ui/Dialog';
 import { toast } from '../components/ui';
 import { inviteCollaborator } from '../api/website';
 import { logError } from '../state/logging';
+import '../i18n/locales/en-surfaces/collab';
 
 /**
  * Invite a collaborator to the team by email. The website calls Clerk

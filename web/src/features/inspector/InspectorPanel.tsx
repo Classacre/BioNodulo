@@ -39,6 +39,7 @@ import WorkflowOutline, { nodeTitle } from './WorkflowOutline';
 import {
   INSPECTOR_TABS, canvasLevelAtom, inspectorFocusRequestAtom, inspectorTabAtom, selectedNodeIdsAtom, type InspectorTab,
 } from './inspectorState';
+import '../../i18n/locales/en-surfaces/inspector';
 
 /** What the inspector reads and does beyond the canvas. */
 export interface InspectorHost {

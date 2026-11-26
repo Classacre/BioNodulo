@@ -7,6 +7,7 @@ import Dialog from '../components/ui/Dialog';
 import { logError } from '../state/logging';
 import { collabSessionAtom, requestCollab, useCollabShare } from '../state/collabSession';
 import { COLLAB_TRANSPORT } from './config';
+import '../i18n/locales/en-surfaces/collab';
 
 interface ShareDialogProps {
   workflowId: string | null;

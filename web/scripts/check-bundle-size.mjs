@@ -23,10 +23,12 @@ import { gzipSync } from 'node:zlib';
 // only with a collaboration session.
 export const FORBIDDEN_CHUNKS = ['zod', 'clerk', 'yjs'];
 
-// The measured start-up graph after the start-up path was trimmed (about
-// 1,195 kB), rounded up to the next 50 kB. Raise it only for code the first
-// paint really needs.
-export const BUDGET_BYTES = 1_200 * 1024;
+// The measured start-up graph after the English strings of surfaces loaded on
+// first use left it (1,151.1 kB), rounded up to the next 10 kB, plus 10 kB.
+// Raise it only for code the first paint really needs. A new surface keeps its
+// code (dynamic import) and its English strings (i18n/locales/en-surfaces/, see
+// docs/development.md) off this graph.
+export const BUDGET_BYTES = 1_170 * 1024;
 
 // The web fonts' origins: index.html may hint a connection to them.
 export const ALLOWED_ORIGINS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];

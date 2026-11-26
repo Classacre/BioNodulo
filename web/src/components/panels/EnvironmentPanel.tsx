@@ -5,6 +5,7 @@ import { Menu } from '../ui/Menu';
 import { confirmDialog } from '../ui';
 import { ApiError, apiDelete, apiGet, apiPost } from '../../api/client';
 import { logError } from '../../state/logging';
+import '../../i18n/locales/en-surfaces/environment';
 
 interface PackageInfo {
   name: string;

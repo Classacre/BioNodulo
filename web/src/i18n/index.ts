@@ -11,8 +11,10 @@ export const supportedLanguages = [
 
 export type SupportedLanguage = typeof supportedLanguages[number]['code'];
 
-// English ships with the entry: it is the fallback for every missing key. The
-// other locales are chunks of their own, loaded when someone uses them.
+// English is the fallback for every missing key. Its start-up strings ship with
+// the entry; those of surfaces that load on first use come with those surfaces
+// (surfaceStrings.ts). The other locales are chunks of their own, loaded whole
+// when someone uses them.
 const lazyLocales: Record<Exclude<SupportedLanguage, 'en'>, () => Promise<{ default: object }>> = {
   es: () => import('./locales/es'),
 };

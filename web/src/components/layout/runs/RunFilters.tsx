@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import { isActiveRun } from '../../../state/runs';
 import type { RunRecord } from '../../../types';
 import { runDisplayStatus } from '../../../utils/runDisplay';
+import '../../../i18n/locales/en-surfaces/runsDrawer';
 
 export type RunFilter = 'all' | 'running' | 'finished' | 'failed' | 'cancelled' | 'interrupted';
 

@@ -8,6 +8,7 @@ import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
 import { exportErrorMessage, type ExportContent, type ExportOptions, type ExportSpec } from './exportSpecs';
+import '../../i18n/locales/en-surfaces/exportModal';
 
 export interface ExportPreview {
   /** What Download would save; null while there is none for this format and these options. */

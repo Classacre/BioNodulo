@@ -13,6 +13,7 @@ import Dialog from '../ui/Dialog';
 import Icon from '../ui/Icon';
 import { useCommand } from '../../commands/useCommand';
 import RecentWorkflowsList from './RecentWorkflowsList';
+import '../../i18n/locales/en-surfaces/gettingStarted';
 
 interface GettingStartedModalProps {
   onClose: () => void;

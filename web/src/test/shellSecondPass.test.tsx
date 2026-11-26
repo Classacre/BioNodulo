@@ -45,12 +45,12 @@ import { RAIL_WIDTH, shellLayoutAtom } from '../features/layout/shellLayout';
 import { useShellLayout } from '../features/layout/useShellLayout';
 import PanelDock from '../features/panels/PanelDock';
 import type { PanelHostContext } from '../features/panels/panelRegistry';
-import { workflowDocuments } from '../features/workflow/documents';
+import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';
 import { LOCAL_WORKFLOWS_KEY } from '../features/workflow/localWorkflowStore';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { setLanguage } from '../i18n';
-import en from '../i18n/locales/en';
+import en from './englishStrings';
 import es from '../i18n/locales/es';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import {
@@ -209,12 +209,17 @@ describe('a proposal belongs to the workflow it was made for', () => {
     expect(tabsText()).toBe('Variant calling: bwa_1,gatk_1,vcf_1');
   });
 
-  it('finds a tab by the id it had before its draft got a row, and forgets that with the editor', () => {
+  it('finds a tab by the id it had before its draft got a row, also after a reload', () => {
     workflowDocuments.rename('draft-1', 'row-1');
     workflowDocuments.rename('row-1', 'row-2');
     expect(workflowDocuments.currentId('draft-1')).toBe('row-2');
     expect(workflowDocuments.currentId('row-2')).toBe('row-2');
     expect(workflowDocuments.currentId('other')).toBe('other');
+    // A new editor (a reload) reads what this browser kept.
+    workflowDocuments.reset();
+    expect(workflowDocuments.currentId('draft-1')).toBe('row-2');
+    expect(new WorkflowDocuments().currentId('draft-1')).toBe('row-2');
+    localStorage.clear();
     workflowDocuments.reset();
     expect(workflowDocuments.currentId('draft-1')).toBe('draft-1');
   });

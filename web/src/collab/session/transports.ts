@@ -15,6 +15,7 @@ import { createCloudInvite } from '../cloudInvite';
 import { COLLAB_TRANSPORT } from '../config';
 import { buildCloudLandingUrl, buildCollabRoomUrl, CLOUD_HOST, type CollabLinkTarget } from '../shareLinks';
 import { resolveTunnelBase } from '../tunnelBase';
+import '../../i18n/locales/en-surfaces/collab';
 
 /** What the session needs from the editor around it. */
 export interface SessionShell {
