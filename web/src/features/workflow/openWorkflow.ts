@@ -66,10 +66,16 @@ export function workflowSaveKey(wf: Workflow): string {
   return key;
 }
 
-/** A draft worth keeping: anything but an untouched blank workflow. */
+/**
+ * A draft worth keeping: anything but an untouched blank workflow. Comments,
+ * an environment, dependencies and outputs are work too, even in a workflow
+ * without a node.
+ */
 export function isSubstantiveDraft(wf: Workflow): boolean {
+  const holds = (value: object | undefined) => Boolean(value) && Object.keys(value!).length > 0;
   return Boolean(wf.cloudPending || wf.nodes?.length || wf.edges?.length || wf.groups?.length
-    || wf.parameters?.length || wf.description?.trim() || wf.name !== i18n.t('common.untitled'));
+    || wf.parameters?.length || wf.comments?.length || holds(wf.environment) || holds(wf.dependencies)
+    || holds(wf.outputs) || wf.description?.trim() || wf.name !== i18n.t('common.untitled'));
 }
 
 export function createRequestId(): string {

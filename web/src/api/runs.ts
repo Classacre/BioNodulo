@@ -109,8 +109,15 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
     throw err;
   }
   host.ensureOwner();
+  // The website answers "not found" for a row someone deleted: the person is
+  // told that, not the bare refusal.
   const request = (revision?: string) => requestCloudRun(
-    target.id, options?.compute, options?.inputs, options?.parameters, revision);
+    target.id, options?.compute, options?.inputs, options?.parameters, revision).catch((err: unknown) => {
+    if (err instanceof CloudRunSubmissionError && err.status === 404 && !err.outcomeUnknown) {
+      throw new CloudRunSubmissionError(i18n.t('cloudSave.runDeletedMessage'), false, err.workflowId, 404);
+    }
+    throw err;
+  });
   let res: Awaited<ReturnType<typeof request>>;
   try {
     res = await request(target.revision);

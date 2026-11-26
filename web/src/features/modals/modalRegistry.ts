@@ -22,6 +22,7 @@ export const MODALS = {
   openWorkflow: { component: lazy(() => import('../../components/modals/OpenWorkflowModal')) },
   toolAtlas: { component: lazy(() => import('../../components/modals/ToolAtlas')) },
   missingTools: { component: lazy(() => import('../issues/MissingToolsDialog')) },
+  recentlyClosed: { component: lazy(() => import('../workflow/RecentlyClosedDialog')) },
   share: { component: lazy(() => import('../../collab/ShareDialog')) },
   invite: { component: lazy(() => import('../../collab/InviteDialog')) },
   versions: { component: lazy(() => import('../../collab/VersionHistory')) },

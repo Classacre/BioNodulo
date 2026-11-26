@@ -38,7 +38,7 @@ export const APP_MENU: readonly AppMenuSection[] = [
     items: [
       'workflow.new', 'workflow.open', 'workflow.import', 'workflow.export', 'workflow.saveCopy',
       SEPARATOR,
-      'tabs.reopenClosed', 'workflow.duplicateTab', 'workflow.closeTab',
+      'tabs.reopenClosed', 'tabs.recentlyClosed', 'workflow.duplicateTab', 'workflow.closeTab',
       SEPARATOR,
       'workflow.autoName', 'workflow.copyShareUrl',
       SEPARATOR,

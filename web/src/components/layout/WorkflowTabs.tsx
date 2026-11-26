@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Menu, type MenuItem } from '../ui/Menu';
 import {
-  needsAttention, saveStateText, useSavingMark, type TabSave,
+  marksTab, saveStateText, useSavingMark, type TabSave,
 } from '../../features/workflow/saveState';
 import { isUntitledWorkflowName } from '../../utils/workflowNaming';
 
@@ -47,6 +47,7 @@ function saveActions(tab: WorkflowTab): MenuItem[] {
   const args = { id: tab.id };
   switch (tab.save.state) {
     case 'conflict':
+    case 'stale':
       return [
         { key: 'load-latest', commandId: 'workflow.loadLatest', args },
         { key: 'save-mine', commandId: 'workflow.saveMineAsCopy', args },
@@ -304,6 +305,7 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
             { key: 'close-others', label: t('topbar.closeOtherTabs'), disabled: tabs.length < 2, onClick: () => closeMany(tabs.filter(tab => tab.id !== menuTab.id).map(tab => tab.id)) },
             { key: 'sep-reopen', kind: 'separator' },
             { key: 'reopen', commandId: 'tabs.reopenClosed' },
+            { key: 'recently-closed', commandId: 'tabs.recentlyClosed' },
           ]}
         />
       )}
@@ -352,7 +354,7 @@ function WorkflowTabItem({
   onSelect, onClose, onStartRename, onMenu, onFocus, onKeyDown, onDragStart, onDragOver, onDrop, onDragEnd,
 }: TabItemProps) {
   const { t, i18n } = useTranslation();
-  const attention = needsAttention(tab.save.state);
+  const attention = marksTab(tab.save.state);
   const savingMark = useSavingMark(tab.save.state);
   const stateText = saveStateText(tab.save, t, i18n.language);
   const describedBy = `wf-tab-state-${tab.id}`;

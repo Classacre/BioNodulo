@@ -33,11 +33,17 @@ function row(wf: Workflow, updatedAt: string): Workflow {
 function setup(scope: string | null = SCOPE) {
   const documents = new WorkflowDocuments();
   let mounted = true;
+  let current = scope;
   const host: CloudSaveHost & { setRequestId: ReturnType<typeof vi.fn>; onCreated: ReturnType<typeof vi.fn> } = {
-    documents, isMounted: () => mounted, setRequestId: vi.fn(), onCreated: vi.fn(),
+    documents, isMounted: () => mounted, currentScope: () => current, setRequestId: vi.fn(), onCreated: vi.fn(),
   };
   const queue = new CloudSaveQueue(scope, scope ? CONTEXT : null, host);
-  return { documents, host, queue, unmount: () => { mounted = false; } };
+  return {
+    documents, host, queue,
+    unmount: () => { mounted = false; },
+    /** The editor moves to another account or team (or back). */
+    switchScope: (next: string | null) => { current = next; },
+  };
 }
 
 async function settle(milliseconds = 0) {
@@ -351,8 +357,8 @@ describe('CloudSaveQueue', () => {
     expect(queue.getStates()).toEqual({});
   });
 
-  it('writes nothing and changes nothing once it is retired, also for requests already on their way', async () => {
-    const { queue, documents, host } = setup();
+  it('writes nothing and changes nothing while the editor is at another account, also for requests already on their way', async () => {
+    const { queue, documents, host, switchScope } = setup();
     const loaded = workflow('a');
     const draft = workflow('draft', 'Imported');
     queue.trackServerRow(loaded, REV_1);
@@ -365,7 +371,7 @@ describe('CloudSaveQueue', () => {
     await settle(1200);
     const states = queue.getStates();
 
-    queue.retire();
+    switchScope('user-b.team-b');
     expect(queue.alive()).toBe(false);
     saving.resolve({ updatedAt: REV_2 });
     creating.resolve(row({ ...draft, id: 'row-1' }, REV_1));

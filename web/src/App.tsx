@@ -30,7 +30,7 @@ import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { logError } from './state/logging';
 import { bootProgress, bootDone } from './state/bootLoader';
 import { getRecentWorkflows, rememberRecentWorkflow, type RecentWorkflow } from './state/recentWorkflows';
-import { forgetClosedTabs, getClosedTabs } from './features/workflow/closedTabs';
+import { getClosedTabs } from './features/workflow/closedTabs';
 import type { TabCloseHost } from './features/workflow/closeTabs';
 import { SAVED } from './features/workflow/saveState';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
@@ -1065,14 +1065,19 @@ export default function App() {
     workflows: workflowsStateRef.current,
     scope: browserStorageScope,
     t,
+    cloud: editorMode,
     saveStateOf,
     isCloudRow,
-    save: async (wf, state) => {
+    save: async (wf, state, unkept) => {
+      // A local tab that waits for its write is written; anything this
+      // browser cannot keep once closed is kept as a downloaded copy.
       if (!editorMode) {
-        if (state === 'error') await saveLocalCopy(wf);
-        else workflowDocuments.flush();
+        if (state === 'pending') workflowDocuments.flush();
+        else await saveLocalCopy(wf);
       } else if (state === 'conflict' || state === 'gone') {
         await saveAsCopy(wf.id);
+      } else if (unkept && state === 'saved') {
+        await saveLocalCopy(wf);
       } else if (state !== 'signedOut') {
         await saveCloudWorkflowNow(wf);
       }
@@ -1084,12 +1089,13 @@ export default function App() {
     const { closeWorkflowTabs } = await import('./features/workflow/closeTabs');
     await closeWorkflowTabs(ids, tabCloseHost());
   };
-  const reopenClosedTab = (key?: string) => {
-    const closed = getClosedTabs(browserStorageScope);
+  const reopenClosedTab = async (key?: string) => {
+    const scope = browserStorageScope;
+    const closed = getClosedTabs(scope);
     const entry = key ? closed.find(candidate => candidate.key === key) : closed[0];
     if (!entry) return;
-    forgetClosedTabs([entry.key], browserStorageScope);
-    return reopenTabs([entry]);
+    const { takeClosedTabs } = await import('./features/workflow/closedTabWrites');
+    await reopenTabs(takeClosedTabs([entry.key], scope));
   };
 
   const openCommandDialog = (dialog: CommandDialog) => {
@@ -1427,6 +1433,8 @@ export default function App() {
         openRecent: openRecentFromGettingStarted,
         openCloudWorkflow: id => { void openCloudWorkflow(id); },
         newCloudWorkflow: () => { void newCloudWorkflow(); },
+        closedTabScope: browserStorageScope,
+        reopenClosedTab: key => { void reopenClosedTab(key); },
       }}
     />
   );

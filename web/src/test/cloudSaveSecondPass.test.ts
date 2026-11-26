@@ -191,7 +191,7 @@ type Site = ReturnType<typeof fakeWebsite>;
 function editor() {
   const documents = new WorkflowDocuments();
   const onCreated = vi.fn();
-  const host: CloudSaveHost = { documents, isMounted: () => true, setRequestId: vi.fn(), onCreated };
+  const host: CloudSaveHost = { documents, isMounted: () => true, currentScope: () => SCOPE, setRequestId: vi.fn(), onCreated };
   const queue = new CloudSaveQueue(SCOPE, CONTEXT, host);
   const runHost: CloudRunHost = {
     ensureOwner: () => undefined,
@@ -660,7 +660,7 @@ describe('a workflow row that a teammate deleted', () => {
     const parked = first.queue.park();
 
     const documents = first.documents;
-    const host: CloudSaveHost = { documents, isMounted: () => true, setRequestId: vi.fn(), onCreated: vi.fn() };
+    const host: CloudSaveHost = { documents, isMounted: () => true, currentScope: () => SCOPE, setRequestId: vi.fn(), onCreated: vi.fn() };
     const back = new CloudSaveQueue(SCOPE, CONTEXT, host);
     back.restore(parked, [mine]);
     expect(back.isGone('wf')).toBe(true);

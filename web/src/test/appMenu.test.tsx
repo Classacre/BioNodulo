@@ -146,12 +146,13 @@ describe('AppMenu', () => {
     // downloads a copy.
     expect(rowNames(file)).toEqual([
       'New workflow tab', 'Import workflow', 'Export workflow', 'Save a copy…', SEPARATOR,
-      'Reopen closed tab', 'Duplicate current workflow tab', 'Close current workflow tab', SEPARATOR,
+      'Reopen closed tab', 'Recently closed…', 'Duplicate current workflow tab', 'Close current workflow tab', SEPARATOR,
       'Suggest workflow name', 'Copy share URL', SEPARATOR,
       'Settings',
     ]);
-    // Nothing was closed yet, so there is nothing to reopen.
+    // Nothing was closed yet, so there is nothing to reopen or list.
     expect(within(file).getByRole('menuitem', { name: 'Reopen closed tab' })).toBeDisabled();
+    expect(within(file).getByRole('menuitem', { name: 'Recently closed…' })).toBeDisabled();
     const run = await openSection('Run');
     expect(within(run).getByRole('menuitem', { name: 'Run selected nodes' })).toBeInTheDocument();
     expect(within(run).getByRole('menuitem', { name: 'Run on cloud' })).toBeInTheDocument();

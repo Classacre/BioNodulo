@@ -14,6 +14,7 @@ import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxIndexAtom, lightboxOp
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import type { RecentWorkflow } from '../../state/recentWorkflows';
 import type { ObjectInfo, Workflow } from '../../types';
+import type { BrowserStorageScope } from '../../utils/browserStorageScope';
 import { locateNode } from '../issues/locateNode';
 import { closeModal, MODALS, useActiveModal, type ModalArgs, type ModalId, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
@@ -39,6 +40,9 @@ export interface ModalShell {
   openRecent: (entry: RecentWorkflow) => void | Promise<void>;
   openCloudWorkflow: (id: string) => void;
   newCloudWorkflow: () => void;
+  /** The account whose closed workflows "Recently closed" lists, and how one is opened again. */
+  closedTabScope: BrowserStorageScope;
+  reopenClosedTab: (key: string) => void;
 }
 
 // What the spinner says while a modal's code loads.
@@ -147,6 +151,10 @@ function ExclusiveModal({ open, shell }: { open: OpenModal; shell: ModalShell })
     case 'audit': {
       const Modal = MODALS.audit.component;
       return <Modal workflowId={shell.workflow.id ?? ''} isOpen onClose={close} />;
+    }
+    case 'recentlyClosed': {
+      const Modal = MODALS.recentlyClosed.component;
+      return <Modal scope={shell.closedTabScope} onReopen={shell.reopenClosedTab} onClose={close} />;
     }
   }
 }
