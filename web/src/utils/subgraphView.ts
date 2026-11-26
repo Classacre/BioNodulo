@@ -16,7 +16,8 @@
 // real inner nodes only (validation rejects anything else), so the boundary
 // edges the canvas shows are DERIVED from the port entries, never stored.
 
-import type { WorkflowEdge, WorkflowNode } from '../types';
+import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../types';
+import { paramLabel } from './paramLabels';
 
 export interface SubgraphPortView {
   name: string;
@@ -111,6 +112,32 @@ export function getInnerWorkflow(node: WorkflowNode): { nodes: WorkflowNode[]; e
   const raw = node.params?.workflow as { nodes?: WorkflowNode[]; edges?: WorkflowEdge[] } | undefined;
   if (!raw || !Array.isArray(raw.nodes)) return null;
   return { nodes: raw.nodes, edges: Array.isArray(raw.edges) ? raw.edges : [] };
+}
+
+/**
+ * What a subgraph node's ports are called: the name of the inner port each
+ * leads to, as that port's node shows it, and as Issues names it; with the
+ * inner node's title where two ports of one side would read the same. A port
+ * whose inner node is gone keeps its stored name.
+ */
+export function subgraphPortLabels(
+  node: WorkflowNode, key: 'input_ports' | 'output_ports', objectInfo: ObjectInfo,
+): Map<string, string> {
+  const inner = getInnerWorkflow(node);
+  const named = getSubgraphPorts(node, key).map(port => {
+    const target = inner?.nodes.find(candidate => candidate.id === port.innerNodeId);
+    if (!target || !port.innerSlot) return { port, label: port.name, owner: '' };
+    const meta = objectInfo[target.type] ?? target.node_info;
+    const spec = key === 'input_ports'
+      ? meta?.input_types?.required?.[port.innerSlot] ?? meta?.input_types?.optional?.[port.innerSlot]
+      : null;
+    return { port, label: paramLabel(port.innerSlot, spec), owner: target.ui?.title || meta?.display_name || target.type };
+  });
+  const counts = new Map<string, number>();
+  for (const { label } of named) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return new Map(named.map(({ port, label, owner }) => [
+    port.name, (counts.get(label) ?? 0) > 1 && owner ? `${label} (${owner})` : label,
+  ]));
 }
 
 /** Walk the nav path from the root and resolve the level the canvas should show. */

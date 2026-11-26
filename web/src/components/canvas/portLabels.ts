@@ -25,9 +25,9 @@ const PORT_PADDING = 22;
 const COLUMN_GAP = 8;
 const ELLIPSIS = '…';
 
-/** A port's label: a subgraph's ports keep the names of the inner ports they lead to. */
-export function portLabel(g: Pick<GraphNode, 'isSubgraph' | 'meta'>, name: string, direction: 'in' | 'out'): string {
-  if (g.isSubgraph) return name;
+/** A port's label: a subgraph's ports are named after the inner ports they lead to. */
+export function portLabel(g: Pick<GraphNode, 'isSubgraph' | 'meta' | 'inputs' | 'outputs'>, name: string, direction: 'in' | 'out'): string {
+  if (g.isSubgraph) return (direction === 'in' ? g.inputs : g.outputs).find(port => port.name === name)?.label ?? name;
   return paramLabel(name, direction === 'in' ? g.meta?.input_types?.required?.[name] ?? g.meta?.input_types?.optional?.[name] : null);
 }
 
