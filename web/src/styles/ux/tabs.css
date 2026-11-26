@@ -32,9 +32,31 @@
 }
 
 .wf-tab-rename {
-  width: 120px;
+  /* As wide as the name being typed, so its start stays in sight. */
+  field-sizing: content;
+  min-width: 120px;
+  max-width: 320px;
   font-size: 12px;
   padding: 2px 6px;
+}
+
+/* A tab cut at the start of the strip shows no close button: its name is
+   out of sight. A press there opens the tab, which scrolls it into view. */
+.wf-tab[data-cut="start"] .wf-tab-close { visibility: hidden; }
+
+/* A name cut by the edge of the strip fades out instead of ending in a stub. */
+.workflow-tabs-strip[data-fade="start"] {
+  mask-image: linear-gradient(to right, transparent, black 14px);
+}
+.workflow-tabs-strip[data-fade="end"] {
+  mask-image: linear-gradient(to left, transparent, black 14px);
+}
+.workflow-tabs-strip[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent, black 14px, black calc(100% - 14px), transparent);
+}
+.workflow-tabs > .wf-tab-scroll:disabled {
+  opacity: 0.35;
+  pointer-events: none;
 }
 
 /* A save that takes a while: a quiet pulsing dot, not the orange one. */
