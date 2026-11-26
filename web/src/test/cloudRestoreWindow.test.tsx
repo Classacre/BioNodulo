@@ -1,0 +1,289 @@
+// The hosted editor right after sign-in, while it restores the account's tabs,
+// and around a change of account or team: nothing typed in that window is lost
+// on a reload, a tab whose row was deleted keeps even a comment alone, and a
+// change of team that React throws away before it is committed leaves the
+// cloud saves working.
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { Provider, createStore, useAtomValue } from 'jotai';
+import { Suspense, createElement, startTransition, useLayoutEffect, type ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Comment } from '../collab/types';
+import type { Workflow } from '../types';
+
+const website = vi.hoisted(() => ({
+  listCloudWorkflows: vi.fn(),
+  getCloudWorkflow: vi.fn(),
+  createCloudWorkflow: vi.fn(),
+  saveCloudWorkflow: vi.fn(),
+  submitCloudRun: vi.fn(),
+}));
+vi.mock('../api/website', async importOriginal => ({
+  ...(await importOriginal<typeof import('../api/website')>()), ...website,
+}));
+vi.mock('../state/logging', () => ({ logError: vi.fn() }));
+
+import { rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow } from '../api/website';
+import { cloudDraftsKey, CloudSaveQueue, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import { WorkflowDocuments } from '../features/workflow/documents';
+import { normalizeWorkflow, type OpenWorkflow } from '../features/workflow/openWorkflow';
+import { useWorkflow } from '../hooks/workflow/useWorkflow';
+import { cloudConfigAtom } from '../state/appAtoms';
+import { dismissAllNotifications } from '../state/notifications';
+import { writeOpenWorkflows } from '../state/openWorkflows';
+
+const SCOPE = 'user-a.team-a';
+const ACCOUNT_DRAFTS = cloudDraftsKey(SCOPE)!;
+
+function workflow(id: string, name: string, nodeIds: string[] = []): OpenWorkflow {
+  return normalizeWorkflow({
+    id, version: '2.0', app: 'bionodulo', name, description: '',
+    nodes: nodeIds.map(nodeId => ({ id: nodeId, type: 'bwa_mem', position: [0, 0], params: {} })),
+    edges: [], groups: [], outputs: {}, parameters: [],
+  });
+}
+
+function comment(text: string): Comment {
+  return {
+    id: 'c1', workflow_id: 'wf', node_id: null, user_id: 'user-a', user_name: 'A', user_color: '#336699',
+    content: text, parent_id: null, resolved: false, created_at: '2026-11-26T10:00:00Z', updated_at: '2026-11-26T10:00:00Z', replies: [],
+  };
+}
+
+/**
+ * The website's workflow rows as the editor uses them: listing (which can be
+ * held, as a slow answer right after sign-in), reading, creating under a
+ * creation key, and saving, which a deleted row answers with 404.
+ */
+function fakeWebsite(initial: OpenWorkflow | null) {
+  let clock = Date.parse('2026-11-26T10:00:00.000Z');
+  const tick = () => new Date(clock += 1000).toISOString();
+  const stored = (wf: Workflow, id: string): WorkflowRow => ({
+    id, name: (wf.name || 'Untitled').trim(), description: wf.description?.trim() || null,
+    definition: JSON.parse(JSON.stringify(workflowDefinition(wf))) as WorkflowRow['definition'], updatedAt: tick(),
+  });
+  const rows = new Map<string, WorkflowRow>();
+  if (initial) rows.set(initial.id, stored(initial, initial.id));
+  const createdBy = new Map<string, string>();
+  let listHeld: Promise<void> | null = null;
+  website.listCloudWorkflows.mockImplementation(async () => {
+    if (listHeld) await listHeld;
+    return [...rows.values()].map(row => ({ id: row.id, name: row.name, description: row.description }));
+  });
+  website.getCloudWorkflow.mockImplementation(async (id: string) => {
+    const row = rows.get(id);
+    if (!row) throw new WebsiteApiError('Workflow not found', 404);
+    return rowToWorkflow(structuredClone(row));
+  });
+  website.createCloudWorkflow.mockImplementation(async (name: string, options: { clientRequestId: string; workflow: Workflow }) => {
+    let id = createdBy.get(options.clientRequestId);
+    if (!id) {
+      id = `row-${createdBy.size + 1}`;
+      createdBy.set(options.clientRequestId, id);
+      rows.set(id, stored({ ...options.workflow, name }, id));
+    }
+    return rowToWorkflow(structuredClone(rows.get(id)!));
+  });
+  website.saveCloudWorkflow.mockImplementation(async (wf: Workflow) => {
+    const row = rows.get(wf.id!);
+    if (!row) throw new WebsiteApiError('Workflow not found', 404);
+    rows.set(row.id, stored(wf, row.id));
+    return structuredClone(rows.get(row.id)!);
+  });
+  return {
+    rows: () => [...rows.values()],
+    deleteRow(id: string) { rows.delete(id); },
+    /** The team's list is answered only when the returned function is called. */
+    holdList() {
+      let release!: () => void;
+      listHeld = new Promise(resolve => { release = resolve; });
+      return () => { listHeld = null; release(); };
+    },
+  };
+}
+
+const signedOut = {
+  cloudMode: false, editorMode: true, user: null, team: null,
+  plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+};
+const accountA = { user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' } };
+
+function editorStore(signedIn: boolean) {
+  const store = createStore();
+  store.set(cloudConfigAtom, signedIn ? { ...signedOut, ...accountA } : signedOut);
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(Provider, { store }, children);
+  return { store, wrapper };
+}
+
+const storedDrafts = () => (JSON.parse(localStorage.getItem(ACCOUNT_DRAFTS) || '[]') as Workflow[])
+  .map(wf => [wf.name, wf.description, wf.nodes.length]);
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
+  dismissAllNotifications();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  dismissAllNotifications();
+});
+
+describe('edits made while the account\'s tabs are restored after sign-in', () => {
+  const typed = {
+    description: 'typed while the tabs were restored',
+    nodes: [{ id: 'n1', type: 'bwa_mem', position: [0, 0] as [number, number], params: {} }],
+  };
+
+  it('are stored at once, so a reload before the restore answers loses none of them', async () => {
+    const site = fakeWebsite(workflow('shared', 'Shared workflow', ['a']));
+    writeOpenWorkflows(['shared'], SCOPE, 'shared');
+    const { store, wrapper } = editorStore(false);
+    const first = renderHook(() => useWorkflow(), { wrapper });
+    act(() => first.result.current.updateWorkflow(0, { name: 'Made while signed out' }));
+    const answerList = site.holdList();
+    act(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA }));
+    expect(first.result.current.cloudRestored).toBe(false);
+    act(() => first.result.current.updateWorkflow(0, typed));
+    expect(storedDrafts()).toEqual([['Made while signed out', 'typed while the tabs were restored', 1]]);
+    // The page is reloaded before the account's list came back; the next page's list answers.
+    first.unmount();
+    answerList();
+
+    const second = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    await waitFor(() => expect(second.result.current.cloudRestored).toBe(true));
+    const draft = second.result.current.workflows.find(wf => wf.name === 'Made while signed out')!;
+    expect([draft.description, draft.nodes.length]).toEqual(['typed while the tabs were restored', 1]);
+    await waitFor(() => expect(site.rows().map(row => row.name).sort()).toEqual(['Made while signed out', 'Shared workflow']));
+    expect(website.createCloudWorkflow).toHaveBeenCalledOnce();
+  });
+
+  it('in the blank tab the editor starts with are stored next to the drafts already stored, with their creation keys', async () => {
+    const earlier = { ...workflow('earlier', 'Unsaved from last visit', ['e']), cloudRequestId: '123e4567-e89b-42d3-a456-426614174000' };
+    localStorage.setItem(ACCOUNT_DRAFTS, JSON.stringify([earlier]));
+    const site = fakeWebsite(workflow('shared', 'Shared workflow', ['a']));
+    writeOpenWorkflows(['shared'], SCOPE, 'shared');
+    const answerList = site.holdList();
+    const first = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    act(() => first.result.current.updateWorkflow(0, { name: 'Started before the tabs came', ...typed }));
+    const drafts = JSON.parse(localStorage.getItem(ACCOUNT_DRAFTS)!) as Workflow[];
+    expect(drafts.map(wf => wf.name)).toEqual(['Unsaved from last visit', 'Started before the tabs came']);
+    expect(drafts[0].cloudRequestId).toBe(earlier.cloudRequestId);
+    first.unmount();
+    answerList();
+
+    const second = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    await waitFor(() => expect(second.result.current.cloudRestored).toBe(true));
+    expect(second.result.current.workflows.map(wf => wf.name).sort())
+      .toEqual(['Shared workflow', 'Started before the tabs came', 'Unsaved from last visit']);
+    await waitFor(() => expect(website.createCloudWorkflow).toHaveBeenCalledTimes(2));
+    expect(website.createCloudWorkflow.mock.calls.find(call => call[1].workflow.name === 'Unsaved from last visit')![1].clientRequestId)
+      .toBe(earlier.cloudRequestId);
+  });
+
+  it('do not store a tab that was closed meanwhile', async () => {
+    const site = fakeWebsite(null);
+    const { store, wrapper } = editorStore(false);
+    const { result } = renderHook(() => useWorkflow(), { wrapper });
+    act(() => result.current.updateWorkflow(0, { name: 'Made while signed out' }));
+    const answerList = site.holdList();
+    act(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA }));
+    act(() => result.current.addWorkflow(workflow('typed', 'Typed during the restore', ['t'])));
+    act(() => result.current.closeTabs([result.current.workflows[0].id]));
+    act(() => result.current.updateWorkflow(0, { description: 'still typing' }));
+    expect(storedDrafts().map(([name]) => name)).toEqual(['Typed during the restore']);
+    await act(async () => { answerList(); });
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Typed during the restore']);
+  });
+});
+
+describe('a tab whose row a teammate deleted', () => {
+  it('is kept over a reload when it holds nothing but a comment', async () => {
+    const site = fakeWebsite(workflow('wf', 'Untitled'));
+    writeOpenWorkflows(['wf'], SCOPE, 'wf');
+    const first = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    await waitFor(() => expect(first.result.current.activeWorkflow.id).toBe('wf'));
+    site.deleteRow('wf');
+    act(() => first.result.current.updateWorkflow(0, { comments: [comment('check the adapters first')] }));
+    await waitFor(() => expect(first.result.current.saveStateOf('wf')).toBe('gone'), { timeout: 4000 });
+    expect((JSON.parse(localStorage.getItem(ACCOUNT_DRAFTS) || '[]') as Workflow[]).map(wf => wf.comments?.[0]?.content))
+      .toEqual(['check the adapters first']);
+    first.unmount();
+
+    const second = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    await waitFor(() => expect(second.result.current.cloudRestored).toBe(true));
+    expect(second.result.current.workflows.map(wf => wf.comments?.map(item => item.content))).toEqual([['check the adapters first']]);
+  });
+
+  it('is kept over a reload when it holds nothing but an environment', async () => {
+    const site = fakeWebsite(workflow('wf', 'Untitled'));
+    writeOpenWorkflows(['wf'], SCOPE, 'wf');
+    const first = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    await waitFor(() => expect(first.result.current.activeWorkflow.id).toBe('wf'));
+    site.deleteRow('wf');
+    act(() => first.result.current.updateWorkflow(0, { environment: { channels: ['bioconda'] } }));
+    await waitFor(() => expect(first.result.current.saveStateOf('wf')).toBe('gone'), { timeout: 4000 });
+    first.unmount();
+
+    const second = renderHook(() => useWorkflow(), { wrapper: editorStore(true).wrapper });
+    await waitFor(() => expect(second.result.current.cloudRestored).toBe(true));
+    expect(second.result.current.workflows.map(wf => wf.environment)).toEqual([{ channels: ['bioconda'] }]);
+  });
+});
+
+describe('a change of team that is never committed', () => {
+  it('leaves the cloud saves of the account working once it is undone', async () => {
+    fakeWebsite(workflow('wf', 'Team A workflow', ['a']));
+    writeOpenWorkflows(['wf'], SCOPE, 'wf');
+    const { store } = editorStore(true);
+    const editor: { current: ReturnType<typeof useWorkflow> | null } = { current: null };
+    const never = new Promise<never>(() => undefined);
+    // What was committed: a render that is thrown away never reaches the screen.
+    function Editor() {
+      const workflow = useWorkflow();
+      useLayoutEffect(() => { editor.current = workflow; });
+      return null;
+    }
+    // Something else on the page waits for data of team B: React keeps the
+    // committed screen and the render for team B is never committed.
+    function WaitsForTeamB() {
+      const config = useAtomValue(cloudConfigAtom);
+      if (config?.team?.id === 'team-b') throw never;
+      return null;
+    }
+    render(createElement(Provider, { store }, createElement(Editor), createElement(Suspense, { fallback: null }, createElement(WaitsForTeamB))));
+    await waitFor(() => expect(editor.current?.cloudRestored).toBe(true));
+
+    await act(async () => {
+      startTransition(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA, team: { id: 'team-b', name: 'B' } }));
+    });
+    expect(editor.current!.activeWorkflow.name).toBe('Team A workflow');
+    act(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA }));
+    await act(async () => { await Promise.resolve(); });
+
+    act(() => editor.current!.updateWorkflow(0, { name: 'Edited after the switch was undone' }));
+    await waitFor(() => expect(website.saveCloudWorkflow).toHaveBeenCalled(), { timeout: 4000 });
+    expect(website.saveCloudWorkflow.mock.calls.at(-1)![0].name).toBe('Edited after the switch was undone');
+    await waitFor(() => expect(editor.current!.saveStateOf('wf')).toBe('saved'));
+  });
+
+  it('keeps a queue from acting while the editor is at another scope, and lets it act again when the editor comes back', async () => {
+    vi.useFakeTimers();
+    fakeWebsite(workflow('wf', 'Loaded', ['a']));
+    let current: string | null = SCOPE;
+    const host: CloudSaveHost = {
+      documents: new WorkflowDocuments(), isMounted: () => true, currentScope: () => current,
+      setRequestId: vi.fn(), onCreated: vi.fn(),
+    };
+    const queue = new CloudSaveQueue(SCOPE, { expectedUserId: 'user-a', expectedTeamId: 'team-a' }, host);
+    const loaded = workflow('wf', 'Loaded', ['a']);
+    queue.trackServerRow(loaded);
+    current = 'user-a.team-b';
+    queue.sync([{ ...loaded, name: 'while away' }], true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
+    current = SCOPE;
+    queue.sync([{ ...loaded, name: 'back' }], true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(website.saveCloudWorkflow.mock.calls.map(call => call[0].name)).toEqual(['back']);
+  });
+});

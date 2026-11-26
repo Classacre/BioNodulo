@@ -78,6 +78,11 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   );
   const cloudScopeRef = useRef(cloudScope);
   cloudScopeRef.current = cloudScope;
+  // The scope of the newest render, committed or not: a queue of another scope
+  // acts on nothing (CloudSaveQueue.alive), and acts again when that render is
+  // thrown away and the scope comes back before anything was committed.
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   // The tab in which a share-link guest follows a room holds the inviting
   // team's workflow, which that team's editors save: it is not work of this
   // visitor that would be lost.
@@ -114,6 +119,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   const [host] = useState<CloudSaveHost>(() => ({
     documents: workflowDocuments,
     isMounted: () => mounted.current,
+    currentScope: () => scopeRef.current,
     setRequestId: (draftId, requestId) => {
       setWorkflows(prev => prev.map(item => item.id === draftId ? { ...item, cloudRequestId: requestId } : item));
     },
@@ -143,9 +149,6 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   }));
   const [queue, setQueue] = useState(() => new CloudSaveQueue(scope, writeContext, host));
   const scopeChanging = queue.scope !== scope;
-  // Retired during render: its requests and timers can come back before the
-  // effect below has swapped the tabs, and must find it no longer theirs.
-  if (scopeChanging) queue.retire();
   const saveStates = useSyncExternalStore(queue.subscribe, queue.getStates);
 
   useLayoutEffect(() => {
@@ -357,11 +360,30 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   // Keep unresolved cloud drafts and their idempotency keys across reloads.
   // Server-backed tabs are recorded separately in openWorkflows. A tab whose
   // row turned out to be deleted is a draft from that moment, which only its
-  // save state tells.
+  // save state tells. While the tabs that were open last time are still being
+  // restored, the stored drafts are not all in tabs yet: what is made meanwhile
+  // is stored at once next to them, keeping each stored draft's creation key,
+  // so a reload in that window loses nothing and creates no row twice.
   useEffect(() => {
-    if (!editorMode || scopeChanging || !restored) return;
-    writeCloudDrafts(queue.draftKey, workflows.filter(wf => !queue.isServerBacked(wf.id) && isSubstantiveDraft(wf)));
-  }, [workflows, editorMode, restored, scopeChanging, saveStates, queue]);
+    if (!editorMode || scopeChanging) return;
+    const drafts = workflows.filter(wf => !queue.isServerBacked(wf.id) && isSubstantiveDraft(wf));
+    if (restored) {
+      writeCloudDrafts(queue.draftKey, drafts);
+      return;
+    }
+    const made = drafts.filter(wf => !isLocalHistory(wf));
+    if (made.length === 0) return;
+    const stored = readCloudDrafts(queue.draftKey).filter(wf => !queue.wasClosed(wf.id));
+    const storedById = new Map(stored.map(wf => [wf.id, wf]));
+    const madeIds = new Set(made.map(wf => wf.id));
+    writeCloudDrafts(queue.draftKey, [
+      ...stored.filter(wf => !madeIds.has(wf.id)),
+      ...made.map(wf => {
+        const key = storedById.get(wf.id)?.cloudRequestId;
+        return wf.cloudRequestId || !key ? wf : { ...wf, cloudRequestId: key };
+      }),
+    ]);
+  }, [workflows, editorMode, restored, scopeChanging, saveStates, queue, isLocalHistory]);
 
   // Without a known account nothing can be saved to the cloud. What is made
   // then is kept in this browser under a scope of its own, opened again after
