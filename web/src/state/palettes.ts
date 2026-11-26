@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { textColorOn } from '../utils/typeColors';
+import { darkAccentTints, textColorOn } from '../utils/typeColors';
 
 export type PaletteMode = 'light' | 'dark';
 
@@ -448,12 +448,20 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     `color-mix(in srgb, ${c} ${Math.round(a * 100)}%, transparent)`;
   // White or near-black, whichever reads better on the accent fill.
   const accentText = textColorOn(accent);
+  const darkTints = isDark ? darkAccentTints(accent) : null;
+
+  // The steps of a surface lead away from the canvas: darker on a light
+  // palette, lighter on a dark one. A palette that gives its own surface
+  // gets steps of that surface, not the fallback's, which belong to another.
+  const away = isDark ? 'white' : 'black';
+  const surfaceStep = (token: 'surface-2' | 'surface-3', pct: number) =>
+    base[token] ?? (base.surface ? mix(surface, pct, away) : fb[token] ?? mix(surface, pct, away));
 
   const out: Record<PaletteToken, string> = {
     canvas,
     surface,
-    'surface-2': base['surface-2'] ?? fb['surface-2'] ?? mix(surface, 5),
-    'surface-3': base['surface-3'] ?? fb['surface-3'] ?? mix(surface, 12),
+    'surface-2': surfaceStep('surface-2', isDark ? 10 : 4),
+    'surface-3': surfaceStep('surface-3', isDark ? 20 : 9),
     'surface-overlay': base['surface-overlay'] ?? alpha(surface, 0.92),
     'surface-elevated': base['surface-elevated'] ?? mix(surface, 3, 'white'),
     'surface-sunken': base['surface-sunken'] ?? mix(surface, 6, 'black'),
@@ -470,8 +478,10 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     'border-subtle': base['border-subtle'] ?? alpha(text, 0.08),
     divider: base.divider ?? alpha(text, 0.12),
     accent,
-    'accent-light': base['accent-light'] ?? mix(accent, 60, 'white'),
-    'accent-dark': base['accent-dark'] ?? mix(accent, 25, 'black'),
+    // A tint behind accent text and that text: on a dark palette the tint is
+    // dark and the text light, as the built-in dark palettes have them.
+    'accent-light': base['accent-light'] ?? darkTints?.tint ?? mix(accent, 60, isDark ? 'black' : 'white'),
+    'accent-dark': base['accent-dark'] ?? darkTints?.text ?? mix(accent, 25, isDark ? 'white' : 'black'),
     // Under the pointer an accent fill moves away from its text colour, so the
     // text stays as readable as on the plain fill.
     'accent-hover': base['accent-hover'] ?? mix(accent, 12, accentText === '#ffffff' ? 'black' : 'white'),
@@ -523,15 +533,18 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
 }
 
 export function completePalette(palette: ThemePalette): { id: string; name: string; description: string; descriptionKey?: string; preview: string[]; light: Record<PaletteToken, string>; dark: Record<PaletteToken, string>; canvasPattern: CanvasPattern } {
-  const base = BUILT_IN_PALETTES[0];
+  // What a palette leaves out comes from a built-in palette of the same
+  // mode: Light's own dark set repeats its light colours.
+  const lightBase = BUILT_IN_PALETTES.find(p => p.id === 'light');
+  const darkBase = BUILT_IN_PALETTES.find(p => p.id === 'dark');
   return {
     id: palette.id,
     name: palette.name,
     description: palette.description,
     descriptionKey: palette.descriptionKey,
     preview: palette.preview,
-    light: deriveTokens(palette.light, 'light', base?.light),
-    dark: deriveTokens(palette.dark, 'dark', base?.dark),
+    light: deriveTokens(palette.light, 'light', lightBase?.light),
+    dark: deriveTokens(palette.dark, 'dark', darkBase?.dark),
     canvasPattern: palette.canvasPattern ?? 'none',
   };
 }
