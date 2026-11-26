@@ -28,6 +28,10 @@ const es = {
     Escape: 'Esc',
   },
   common: {
+    sizeBytes: '{{size}} B',
+    sizeKB: '{{size}} KB',
+    sizeMB: '{{size}} MB',
+    sizeGB: '{{size}} GB',
     cancel: 'Cancelar',
     close: 'Cerrar',
     confirm: 'Confirmar',
@@ -512,8 +516,6 @@ const es = {
     gpuLabel: 'GPU',
     vramLabel: 'VRAM',
     tempLabel: 'Temp',
-    sizeMB: '{{size}} MB',
-    sizeGB: '{{size}} GB',
   },
   helpMenu: {
     label: 'Ayuda',
@@ -1037,10 +1039,6 @@ const es = {
     uploadResponseMissingPath: 'La respuesta de subida no incluyó ruta',
     missingInputFileForDrop: 'No hay nodo input_file registrado; no se puede crear un nodo para el archivo soltado',
     fileTypeFallback: 'archivo',
-    sizeBytes: '{{size}} B',
-    sizeKB: '{{size}} KB',
-    sizeMB: '{{size}} MB',
-    sizeGB: '{{size}} GB',
   },
   snippets: {
     selectAtLeastOne: 'Selecciona al menos un nodo para guardarlo como fragmento',

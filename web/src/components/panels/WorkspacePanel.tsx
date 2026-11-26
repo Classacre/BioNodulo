@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useAtomValue } from 'jotai';
-import type { TFunction } from 'i18next';
+import { formatBytes } from '../../utils/formatBytes';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { alertDialog } from '../ui';
@@ -532,19 +532,4 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
       )}
     </div>
   );
-}
-
-function formatBytes(bytes: number, t: TFunction, language: string): string {
-  const whole = new Intl.NumberFormat(language, { maximumFractionDigits: 0 });
-  const decimal = new Intl.NumberFormat(language, {
-    maximumFractionDigits: 1,
-    minimumFractionDigits: 1,
-  });
-
-  if (bytes < 1024) return t('workspace.sizeBytes', { size: whole.format(bytes) });
-  if (bytes < 1024 * 1024) return t('workspace.sizeKB', { size: decimal.format(bytes / 1024) });
-  if (bytes < 1024 * 1024 * 1024) {
-    return t('workspace.sizeMB', { size: decimal.format(bytes / (1024 * 1024)) });
-  }
-  return t('workspace.sizeGB', { size: decimal.format(bytes / (1024 * 1024 * 1024)) });
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
+import { formatBytes } from '../../../utils/formatBytes';
 import { apiGet } from '../../../api/client';
 import { useSetting } from '../../../settings/store';
 import {
@@ -74,18 +74,6 @@ export function useSystemStats(available: boolean): { stats: SystemStatsResponse
   }, [enabled]);
 
   return { stats, errored };
-}
-
-function formatBytes(bytes: number, t: TFunction, language: string): string {
-  const integer = new Intl.NumberFormat(language, { maximumFractionDigits: 0 });
-  const decimal = new Intl.NumberFormat(language, {
-    maximumFractionDigits: 1,
-    minimumFractionDigits: 1,
-  });
-  const gb = bytes / (1024 * 1024 * 1024);
-  if (gb >= 1) return t('workflowStats.sizeGB', { size: decimal.format(gb) });
-  const mb = bytes / (1024 * 1024);
-  return t('workflowStats.sizeMB', { size: integer.format(mb) });
 }
 
 type Meter = 'cpu' | 'ram' | 'gpu' | 'vram';

@@ -32,6 +32,10 @@ const en = {
     Escape: 'Escape',
   },
   common: {
+    sizeBytes: '{{size}} B',
+    sizeKB: '{{size}} KB',
+    sizeMB: '{{size}} MB',
+    sizeGB: '{{size}} GB',
     cancel: 'Cancel',
     close: 'Close',
     confirm: 'Confirm',
@@ -459,8 +463,6 @@ const en = {
     gpuLabel: 'GPU',
     vramLabel: 'VRAM',
     tempLabel: 'Temp',
-    sizeMB: '{{size}} MB',
-    sizeGB: '{{size}} GB',
   },
   helpMenu: {
     label: 'Help',
