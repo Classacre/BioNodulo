@@ -28,6 +28,7 @@ export default addSurfaceStrings({
     resolution: 'Resolution',
     generating: 'Generating...',
     defaultFilename: 'workflow',
+    archiveFilename: 'workflows',
     thumbnailAlt: 'Workflow thumbnail preview',
     thumbnailRenderFailed: 'Could not render the workflow thumbnail',
     pngMetadataEmbedFailed: 'Could not embed workflow metadata in the PNG',

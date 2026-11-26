@@ -2419,6 +2419,7 @@ const es = {
     resolution: 'Resolución',
     generating: 'Generando...',
     defaultFilename: 'workflow-sin-titulo',
+    archiveFilename: 'flujos-de-trabajo',
     thumbnailAlt: 'Vista previa de miniatura del flujo de trabajo',
     thumbnailRenderFailed: 'No se pudo renderizar la miniatura del flujo de trabajo',
     pngMetadataEmbedFailed: 'No se pudieron incrustar los metadatos del flujo de trabajo en el PNG',

@@ -9,6 +9,7 @@ import type { Workflow } from '../../types';
 import { saveToFile } from '../../utils';
 import { embedWorkflowInPngDataUrl } from '../../utils/pngMetadata';
 import { renderWorkflowThumbnailPng } from '../../utils/workflowThumbnail';
+import { zipArchive } from '../../utils/zipArchive';
 import '../../i18n/locales/en-surfaces/exportModal';
 
 export type ExportFormatId = 'image' | 'json' | 'snakemake' | 'nextflow' | 'cwl' | 'galaxy' | 'references';
@@ -156,5 +157,25 @@ export function downloadExport(spec: ExportSpec, content: ExportContent, workflo
 export function downloadWorkflowJson(workflow: Workflow): string {
   const filename = `${exportBaseName(workflow)}.json`;
   saveToFile(workflowJson(workflow), filename, 'application/json');
+  return filename;
+}
+
+/**
+ * Downloads several workflows as one ZIP of their JSON files (each named as
+ * its own download would be; a name used twice gets a number) and returns
+ * the archive's name.
+ */
+export function downloadWorkflowsArchive(workflows: readonly Workflow[]): string {
+  const encoder = new TextEncoder();
+  const used = new Set<string>();
+  const files = workflows.map(workflow => {
+    const base = exportBaseName(workflow);
+    let name = `${base}.json`;
+    for (let copy = 2; used.has(name.toLowerCase()); copy += 1) name = `${base} (${copy}).json`;
+    used.add(name.toLowerCase());
+    return { name, data: encoder.encode(workflowJson(workflow)) };
+  });
+  const filename = `${i18n.t('exportModal.archiveFilename')}.zip`;
+  downloadBlob(new Blob([zipArchive(files)], { type: 'application/zip' }), filename);
   return filename;
 }

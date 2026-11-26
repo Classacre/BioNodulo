@@ -49,10 +49,11 @@ function refuseClosedWorkflows() {
 function host(tabs: OpenWorkflow[], scope: BrowserStorageScope, states: Record<string, TabSaveState> = {}, cloud = false) {
   const open = [...tabs];
   const reopened: ClosedTab[][] = [];
-  const value: TabCloseHost & { open: OpenWorkflow[]; reopened: ClosedTab[][]; saved: string[] } = {
+  const value: TabCloseHost & { open: OpenWorkflow[]; reopened: ClosedTab[][]; saved: string[]; archives: string[][] } = {
     open,
     reopened,
     saved: [],
+    archives: [],
     get workflows() { return open; },
     scope,
     t: i18n.t.bind(i18n),
@@ -62,6 +63,11 @@ function host(tabs: OpenWorkflow[], scope: BrowserStorageScope, states: Record<s
     save: async wf => {
       value.saved.push(wf.id);
       states[wf.id] = 'saved';
+    },
+    // A local tab is kept as a downloaded copy, as App.tsx does.
+    keptAsDownload: state => !cloud && state !== 'pending',
+    saveCopies: async workflows => {
+      value.archives.push(workflows.map(wf => wf.id));
     },
     close: ids => {
       for (const id of ids) open.splice(open.findIndex(wf => wf.id === id), 1);
@@ -178,6 +184,18 @@ describe('closing tabs', () => {
     expect(getClosedTabs(scope)).toEqual([]);
   });
 
+  it('takes the Undo of a batch away once one of its tabs is reopened on its own', async () => {
+    const scope = freshScope();
+    const tabs = ['a', 'b', 'c', 'd'].map(id => workflow(id));
+    const editor = host(tabs, scope);
+    await closeWorkflowTabs(['a', 'b', 'c'], editor);
+    expect(getNotificationsSnapshot().map(item => item.title)).toEqual(['Closed 3 tabs']);
+    // Reopened from the File menu, the palette or Recently closed.
+    const [entry] = getClosedTabs(scope).filter(item => item.id === 'b');
+    takeClosedTabs([entry.key], scope);
+    expect(getNotificationsSnapshot()).toEqual([]);
+  });
+
   it('closes a single tab without a toast', async () => {
     const editor = host([workflow('a'), workflow('b')], freshScope());
     await closeWorkflowTabs(['a'], editor);
@@ -228,6 +246,31 @@ describe('closing tabs', () => {
     await closing;
     expect(editor.saved).toEqual(['a']);
     expect(editor.open.map(wf => wf.id)).toEqual(['b']);
+  });
+
+  it('saves the copies of several tabs as one download, then closes them', async () => {
+    const editor = host([workflow('a'), workflow('b'), workflow('c'), workflow('d')], freshScope(), { a: 'error', b: 'error', c: 'error' });
+    refuseClosedWorkflows();
+    const closing = closeWorkflowTabs(['a', 'b', 'c'], editor);
+    await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    expect(getDialogSnapshot()[0].title).toBe('Close 3 workflows?');
+    resolveDialog(getDialogSnapshot()[0].id, 'save');
+    await closing;
+    // One file for the three, not three downloads at once.
+    expect(editor.archives).toEqual([['a', 'b', 'c']]);
+    expect(editor.saved).toEqual([]);
+    expect(editor.open.map(wf => wf.id)).toEqual(['d']);
+  });
+
+  it('keeps every tab of a batch open when its one download could not be made', async () => {
+    const editor = host([workflow('a'), workflow('b'), workflow('c')], freshScope(), { a: 'error', b: 'error' });
+    editor.saveCopies = async () => { throw new Error('download refused'); };
+    refuseClosedWorkflows();
+    const closing = closeWorkflowTabs(['a', 'b'], editor);
+    await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    resolveDialog(getDialogSnapshot()[0].id, 'save');
+    await closing;
+    expect(editor.open.map(wf => wf.id)).toEqual(['a', 'b', 'c']);
   });
 
   it('keeps open a cloud tab whose save did not go through', async () => {
