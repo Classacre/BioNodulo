@@ -11,6 +11,7 @@ import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
 import { useOwnershipEpoch } from '../../hooks/workflow/useOwnedWorkflowHistory';
 import { FullscreenOverlay } from '../ui/FullscreenOverlay';
 import type { CloudRunOutput } from '../../types';
+import '../../i18n/locales/en-surfaces/cloudPreview';
 
 export default function CloudOutputPreviewModal() {
   const { t } = useTranslation();

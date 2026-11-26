@@ -10,6 +10,7 @@ import type { UseClerkAuthResult } from '../../hooks/cloud/useClerkAuth';
 import { useDesktopAuth } from '../../hooks/cloud/useDesktopAuth';
 import { signOutOAuth } from '../../hooks/cloud/desktopOAuth';
 import { isGuestUser } from '../../auth/authStorage';
+import '../../i18n/locales/en-surfaces/account';
 
 interface UserPanelProps {
   onClose: () => void;

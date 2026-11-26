@@ -9,6 +9,7 @@ import { buildToolGraphIndex, graphCoverage, isDeprecated, neighborId, relatedTo
 import { saveToFile } from '../../utils';
 import Dialog from '../ui/Dialog';
 import './ToolAtlas.css';
+import '../../i18n/locales/en-surfaces/toolAtlas';
 
 type AtlasNode = Node<{ label: string; subtitle: string; focus?: boolean }, 'atlas'>;
 function AtlasCard({ data }: NodeProps<AtlasNode>) {

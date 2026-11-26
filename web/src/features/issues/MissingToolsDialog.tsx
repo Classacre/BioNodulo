@@ -7,6 +7,7 @@ import '../../styles/ux/issues.css';
 import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/ui/Dialog';
+import '../../i18n/locales/en-surfaces/issues';
 
 export type MissingToolsChoice = 'install' | 'runAnyway' | 'cancel';
 

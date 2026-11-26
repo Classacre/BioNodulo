@@ -16,6 +16,7 @@ import {
   type KeybindingRecord,
 } from '../../state/keybindings';
 import { Dialog } from './Dialog';
+import '../../i18n/locales/en-surfaces/shortcuts';
 
 export interface KeyboardShortcutsModalProps {
   onClose: () => void;

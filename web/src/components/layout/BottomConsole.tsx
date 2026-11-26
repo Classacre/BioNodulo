@@ -10,6 +10,7 @@ import ConsoleHeader, { type ConsoleTab } from './console/ConsoleHeader';
 import ConsoleLogTree, { newestRunGroupId, useLogTreeState } from './console/ConsoleLogTree';
 import ConsolePreviewGrid, { derivePreviews } from './console/ConsolePreviewGrid';
 import ConsoleReportPanel from './console/ConsoleReportPanel';
+import '../../i18n/locales/en-surfaces/console';
 
 const CONSOLE_HEIGHT_KEY = 'bionodulo.console.height';
 const CONSOLE_MIN_HEIGHT = 120;

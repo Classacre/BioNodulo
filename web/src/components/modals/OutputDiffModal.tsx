@@ -15,6 +15,7 @@ import { logError } from '../../state/logging';
 import { normalizeNodeStatus } from '../../state/runs';
 import type { RunRecord } from '../../types';
 import { runDisplayStatus, runStatusLabel } from '../../utils/runDisplay';
+import '../../i18n/locales/en-surfaces/outputDiff';
 
 interface OutputDiffModalProps {
   runs: RunRecord[]; // recent runs the user can pick from

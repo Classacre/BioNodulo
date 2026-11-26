@@ -7,6 +7,7 @@ import Icon from '../components/ui/Icon';
 import { confirmDialog, promptDialog } from '../components/ui';
 import { apiDelete, apiGet, apiPost } from '../api/client';
 import { logError } from '../state/logging';
+import '../i18n/locales/en-surfaces/collab';
 
 const API_BASE = 'api/collab';
 

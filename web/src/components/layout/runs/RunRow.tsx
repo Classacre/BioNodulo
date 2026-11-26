@@ -15,6 +15,9 @@ import {
 import { formatDuration } from '../../../utils/runTime';
 import RunDetail from './RunDetail';
 import '../../../styles/ux/runs.css';
+import '../../../i18n/locales/en-surfaces/console';
+import '../../../i18n/locales/en-surfaces/runDetail';
+import '../../../i18n/locales/en-surfaces/runsDrawer';
 
 export type QueueMoveDirection = 'up' | 'down';
 

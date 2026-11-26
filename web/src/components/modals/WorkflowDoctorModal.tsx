@@ -13,6 +13,7 @@ import { checkGraph } from '../../features/issues/graphChecks';
 import type { NodeLocation } from '../../features/issues/locateNode';
 import type { Workflow, ObjectInfo } from '../../types';
 import { isDrawingOnly } from '../../utils/drawingOnly';
+import '../../i18n/locales/en-surfaces/doctor';
 
 interface WorkflowDoctorModalProps {
   workflow: Workflow;

@@ -15,6 +15,7 @@ import { isDrawingOnly } from '../../utils/drawingOnly';
 import { isIOPanelNode } from '../../utils/subgraphView';
 import { nodeResultAtomFamily } from '../runFeedback/runResults';
 import { runNodeStateLabel } from '../runs/runDetail';
+import '../../i18n/locales/en-surfaces/inspector';
 
 /**
  * The nodes in the order the engine runs them: a node after every node that

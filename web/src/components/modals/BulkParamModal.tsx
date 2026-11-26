@@ -17,6 +17,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../ui/Dialog';
 import type { WorkflowNode } from '../../types';
+import '../../i18n/locales/en-surfaces/paramBulk';
 
 interface BulkParamModalProps {
   nodes: WorkflowNode[];                            // the selected nodes

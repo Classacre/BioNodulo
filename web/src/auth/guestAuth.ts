@@ -3,6 +3,7 @@ import i18n from '../i18n';
 import { clearToken, getAuthUser, getToken, setAuthUser, tokenExpired, type AuthSession } from './authStorage';
 import { readCollabLinkTarget } from '../collab/shareLinks';
 import { getUserColor } from './userColor';
+import '../i18n/locales/en-surfaces/collab';
 
 interface AuthTokenResponse {
   token?: string;

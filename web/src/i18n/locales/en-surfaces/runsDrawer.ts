@@ -1,0 +1,49 @@
+// The runsDrawer strings that only surfaces loaded on first use show. The
+// modules that show them import this file, so the strings arrive in their
+// chunk, before they first render. The runsDrawer strings of the start-up path
+// are in ../en.ts.
+import { addSurfaceStrings } from '../../surfaceStrings';
+
+export default addSurfaceStrings({
+  runsDrawer: {
+    closeTitle: 'Close runs',
+    filterPlaceholder: 'Filter by name or run ID',
+    filterLabel: 'Filter runs',
+    statusFilterLabel: 'Filter runs by status',
+    activeSection: 'Active',
+    historySection: 'History',
+    empty: 'Runs you start appear here.',
+    filters: {
+      all: 'All',
+      running: 'Running',
+      finished: 'Finished',
+      failed: 'Failed',
+      cancelled: 'Cancelled',
+      interrupted: 'Stopped by restart',
+    },
+    retry: 'Retry',
+    stop: 'Stop',
+    cancel: 'Cancel',
+    moreActions: 'More actions for {{name}}',
+    menu: {
+      openWorkflow: 'Open this workflow in a new tab',
+      runAgain: 'Run again',
+      compare: 'Compare with another run',
+      copyOutputFolder: 'Copy output folder path',
+      copyRunId: 'Copy run ID',
+      delete: 'Delete run',
+    },
+    creditsUsed: '{{credits}} credits used',
+    verifiedOutputsLabel: 'Verified cloud outputs',
+    verifiedOutputs: 'Verified outputs ({{count}})',
+    noCommittedOutputs: 'No committed output files.',
+    preview: 'Preview',
+    previewOutput: 'Preview {{name}}',
+    download: 'Download',
+    downloadOutput: 'Download {{name}}',
+    opening: 'Opening…',
+    outputUnavailable: 'This verified output is no longer available for download.',
+    outputChanged: 'This output changed. Refresh the run before downloading.',
+    downloadFailed: 'Could not download this output.',
+  },
+});

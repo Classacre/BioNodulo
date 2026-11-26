@@ -15,6 +15,7 @@ import { copyText } from '../runs/runDetail';
 import {
   ISSUE_KINDS, issueSourcesAtom, issueSubgraphTitles, issueViewId, issuesAtom, optionalHostTools, type Issue, type IssueKind,
 } from './issuesStore';
+import '../../i18n/locales/en-surfaces/issues';
 
 const SECTION_KEYS: Record<IssueKind, string> = {
   connection: 'issues.sections.connection',

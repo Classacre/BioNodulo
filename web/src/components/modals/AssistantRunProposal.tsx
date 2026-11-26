@@ -33,6 +33,7 @@ import {
   type RunProposalOutcome,
   type RunProposalStep,
 } from '../../utils/aiAssistant';
+import '../../i18n/locales/en-surfaces/aiWorkflow';
 
 interface LiveProposal {
   /** What the workflow the proposal was made for ran as, when it was made. */

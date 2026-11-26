@@ -19,6 +19,7 @@ import {
 import { Switch } from '../components/ui/Switch';
 import type { CustomRowId, SettingRowDefinition } from './schema';
 import { SettingRowFrame, settingLabelId } from './SettingControl';
+import '../i18n/locales/en-surfaces/settings';
 
 /** Collaboration state and actions the shell lends to the Settings panel. */
 export interface CollabRowProps {

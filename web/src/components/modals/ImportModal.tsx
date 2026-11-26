@@ -6,6 +6,7 @@ import { extractWorkflowFromPng } from '../../utils/pngMetadata';
 import { apiPost, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
+import '../../i18n/locales/en-surfaces/importModal';
 
 interface ImportModalProps {
   onImport: (workflow: Workflow) => void;

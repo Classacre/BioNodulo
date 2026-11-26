@@ -11,6 +11,7 @@ import type {
   WorkflowTriggerRecord,
 } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
 import Icon from '../ui/Icon';
+import '../../i18n/locales/en-surfaces/runtimeArtifacts';
 
 interface RuntimeArtifactsPanelProps {
   onClose: () => void;

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Switch } from '../components/ui/Switch';
 import type { NumberSetting, SelectSetting, SettingRow, SettingRowDefinition, StringSetting } from './schema';
 import { useSetting } from './store';
+import '../i18n/locales/en-surfaces/settings';
 
 export const settingLabelId = (key: string) => `setting-label-${key}`;
 export const settingDescriptionId = (key: string) => `setting-desc-${key}`;

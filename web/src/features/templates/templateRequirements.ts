@@ -3,6 +3,7 @@
 
 import type { TFunction } from 'i18next';
 import type { ObjectInfo, TemplateInfo } from '../../types';
+import '../../i18n/locales/en-surfaces/templates';
 
 /** How many names a card lists before it says "+N". */
 export const SHOWN_TOOLS = 3;

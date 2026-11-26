@@ -4,6 +4,7 @@ import type { AuditEntry } from './types';
 import Dialog from '../components/ui/Dialog';
 import { apiGet, apiGetBlob } from '../api/client';
 import { logError } from '../state/logging';
+import '../i18n/locales/en-surfaces/collab';
 
 const API_BASE = 'api/collab';
 const PAGE_SIZE = 50;

@@ -14,6 +14,7 @@ import type { ObjectInfo, RunRecord } from '../../../types';
 import { nodeTitle, type NodeNaming } from '../../../utils/runDisplay';
 import { formatDuration } from '../../../utils/runTime';
 import '../../../styles/ux/runs.css';
+import '../../../i18n/locales/en-surfaces/runDetail';
 
 const STATE_ICONS: Record<RunNodeState, string> = {
   pending: 'clock',

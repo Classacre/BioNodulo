@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import en from '../i18n/locales/en';
+import en from './englishStrings';
 import es from '../i18n/locales/es';
 import {
   DEFAULT_SETTINGS,
