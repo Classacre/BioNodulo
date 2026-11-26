@@ -293,15 +293,14 @@ mod windows {
                 count,
             )
         };
-        rows.iter()
-            .find(|row| {
-                // The port is in network byte order in the low 16 bits; the
-                // address is in network byte order as a whole.
-                let row_port = u16::from_be(row.dwLocalPort as u16);
-                let address = row.dwLocalAddr.to_ne_bytes();
-                row_port == port && (address == LOOPBACK || address == [0, 0, 0, 0])
-            })
-            .map(|row| row.dwOwningPid)
+        // The port is in network byte order in the low 16 bits; the address
+        // is in network byte order as a whole.
+        let on = |address: [u8; 4]| {
+            rows.iter()
+                .find(|row| u16::from_be(row.dwLocalPort as u16) == port && row.dwLocalAddr.to_ne_bytes() == address)
+                .map(|row| row.dwOwningPid)
+        };
+        on(LOOPBACK).or_else(|| on([0, 0, 0, 0]))
     }
 
     fn listening_table() -> Option<Vec<u32>> {

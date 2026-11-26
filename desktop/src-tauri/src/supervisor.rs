@@ -1208,9 +1208,18 @@ mod tests {
     fn startup_state_serialises_for_the_pages() {
         let state = StartupState { stage: "health_wait".into(), rev: 3, ..Default::default() };
         let json = serde_json::to_value(&state).unwrap();
-        for key in ["stage", "label", "done", "elapsed_secs", "error", "notices", "rev", "recent_log"] {
+        for key in ["stage", "label", "done", "elapsed_secs", "error", "notices", "rev", "recent_log", "address"] {
             assert!(json.get(key).is_some(), "{key} missing from {json}");
         }
+    }
+
+    #[test]
+    fn the_startup_state_says_when_the_editor_is_away_from_home() {
+        let away = port::Choice { port: 8189, place: port::Place::Away { home: 8188 } };
+        let state = StartupState { address: Some(away.address()), ..Default::default() };
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["address"], serde_json::json!({ "port": 8189, "home_port": 8188 }));
+        assert_eq!(state.fresh().address, None, "a new attempt chooses again");
     }
 
     fn env_value<'a>(envs: &'a [(String, String)], key: &str) -> Option<&'a str> {
