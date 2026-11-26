@@ -4,7 +4,7 @@ import { CLOSE_UNDO_MS, closeWorkflowTabs, type TabCloseHost } from '../features
 import {
   CLOSED_ROW_MAX_AGE_MS, CLOSED_TAB_CONTENT_KEY, CLOSED_TABS_KEY, MAX_CLOSED_ROWS, getClosedTabs, type ClosedTab,
 } from '../features/workflow/closedTabs';
-import { rememberClosedTabs, takeClosedTabs } from '../features/workflow/closedTabWrites';
+import { ORPHAN_CONTENT_AGE_MS, rememberClosedTabs, takeClosedTabs } from '../features/workflow/closedTabWrites';
 import { workflowDocuments } from '../features/workflow/documents';
 import type { OpenWorkflow } from '../features/workflow/openWorkflow';
 import type { TabSaveState } from '../features/workflow/saveState';
@@ -89,6 +89,31 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   for (const request of getDialogSnapshot()) resolveDialog(request.id, null);
+});
+
+describe('stored workflows the list does not name', () => {
+  it('are removed once they are old enough that no other window is still writing them', () => {
+    const scope = freshScope();
+    const prefix = `${CLOSED_TAB_CONTENT_KEY}${scope.storageSuffix}:`;
+    const now = Date.now();
+    // A page died between writing an entry's workflow and writing the index.
+    localStorage.setItem(`${prefix}wf-old:${now - ORPHAN_CONTENT_AGE_MS - 1000}:1`, JSON.stringify(workflow('wf-old')));
+    // Another window is between those two writes now.
+    localStorage.setItem(`${prefix}wf-new:${now - 1000}:1`, JSON.stringify(workflow('wf-new')));
+    // Another account's leftovers are not this one's to remove.
+    const other = freshScope();
+    localStorage.setItem(`${CLOSED_TAB_CONTENT_KEY}${other.storageSuffix}:wf-x:${now - ORPHAN_CONTENT_AGE_MS - 1000}:1`, '{}');
+
+    const entry: ClosedTab = { key: `a:${now}:9`, id: 'a', name: 'Flow a', index: 0, viewport: null, closedAt: now, content: true, workflow: workflow('a') };
+    rememberClosedTabs([entry], scope);
+
+    const stored = Object.keys(localStorage).filter(key => key.startsWith(CLOSED_TAB_CONTENT_KEY));
+    expect(stored.sort()).toEqual([
+      `${CLOSED_TAB_CONTENT_KEY}${other.storageSuffix}:wf-x:${now - ORPHAN_CONTENT_AGE_MS - 1000}:1`,
+      `${prefix}a:${now}:9`,
+      `${prefix}wf-new:${now - 1000}:1`,
+    ].sort());
+  });
 });
 
 describe('the list of closed tabs', () => {
@@ -282,6 +307,18 @@ describe('closing tabs', () => {
     resolveDialog(getDialogSnapshot()[0].id, 'save');
     await closing;
     expect(editor.open.map(wf => wf.id)).toEqual(['a']);
+  });
+
+  it('keeps open a cloud draft this browser cannot keep once closed when its save stored nothing', async () => {
+    const editor = host([workflow('a'), workflow('b')], freshScope(), { a: 'pending' }, true);
+    // The save queue is not running: the save returns without storing the draft.
+    editor.save = async () => undefined;
+    refuseClosedWorkflows();
+    const closing = closeWorkflowTabs(['a'], editor);
+    await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    resolveDialog(getDialogSnapshot()[0].id, 'save');
+    await closing;
+    expect(editor.open.map(wf => wf.id)).toEqual(['a', 'b']);
   });
 
   it('discards when asked to', async () => {

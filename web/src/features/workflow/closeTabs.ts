@@ -163,9 +163,12 @@ export async function closeWorkflowTabs(ids: readonly string[], host: TabCloseHo
       const outcomes = await Promise.allSettled(
         asking.map(wf => (archive && downloads.has(wf) ? archive : host.save(wf, host.saveStateOf(wf.id), unkept.has(wf.id)))),
       );
-      // A tab whose save did not go through stays open, with its message.
+      // A tab whose save did not go through stays open, with its message:
+      // a copy that could not be made, or a save that left its work
+      // unstored (a cloud save that did not run), also for a tab whose entry
+      // this browser cannot keep, which would otherwise be gone for good.
       const kept = new Set(asking.filter((wf, index) => outcomes[index].status === 'rejected'
-        || (!unkept.has(wf.id) && !isStored(host.saveStateOf(wf.id)))).map(wf => wf.id));
+        || (!downloads.has(wf) && !isStored(host.saveStateOf(wf.id)))).map(wf => wf.id));
       forget(tabs.filter(wf => kept.has(wf.id)));
       tabs = tabs.filter(wf => !kept.has(wf.id));
     }
