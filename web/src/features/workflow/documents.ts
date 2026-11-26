@@ -196,7 +196,19 @@ export class DocumentHistory {
     const known = this.latest();
     if (known.nodes === shown.nodes && known.edges === shown.edges && known.groups === shown.groups
       && known.parameters === shown.parameters) return;
-    if (signature(known) === signature(shown)) return;
+    const knownSignature = this.tip?.step === known ? this.tip.signature : signature(known);
+    const shownSignature = signature(shown);
+    if (knownSignature === shownSignature) {
+      // The same graph in other arrays (a node opened further, which is no
+      // step): the step it stands on takes them, so the next render compares
+      // arrays again instead of the whole graph.
+      if (!this.hasPending) {
+        const kept = { ...shown, viewport: known.viewport };
+        this.snapshots[this.index] = kept;
+        this.tip = { step: kept, signature: shownSignature };
+      }
+      return;
+    }
     this.push(viewport);
     this.workflow = workflow;
     if (this.sameGraph(this.snapshots[this.index], shown)) return;

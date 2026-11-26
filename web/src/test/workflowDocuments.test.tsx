@@ -155,6 +155,15 @@ describe('undo history per open document', () => {
     expect(nodeIds(result.current.open)).toEqual(['theirs']);
   });
 
+  it('takes the same graph in other arrays without a step, and compares arrays again on the next render', () => {
+    const start = workflow('a', [{ ...node('n'), ui: { paramsExpanded: false } }]);
+    const history = new DocumentHistory(start);
+    const opened = { ...start, nodes: [{ ...start.nodes[0], ui: { paramsExpanded: true } }] };
+    history.takeOutside(opened, () => VIEW);
+    expect(history.canUndo).toBe(false);
+    expect(history.latest().nodes).toBe(opened.nodes);
+  });
+
   it('never goes back past the content a tab opened with to the blank it showed before, also after a newer revision', () => {
     const documents = new WorkflowDocuments();
     const { result } = editor(documents, ['a']);
