@@ -26,7 +26,14 @@ from bionodulo.ai.skills import SKILL_TOOLS, plain_name_refusal
 from bionodulo.ai.tool_types import REPO_ROOT, ToolDefinition, ToolParameter
 from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
-from bionodulo.core.credentials import REDACTED, is_pass_name, is_secret_key, redact_error_text, redact_tree
+from bionodulo.core.credentials import (
+    REDACTED,
+    is_pass_name,
+    is_secret_key,
+    redact_error_text,
+    redact_tree,
+    restore_masked,
+)
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, plain_name_problem, run_id_stem, safe_run_dir
 
 logger = logging.getLogger(__name__)
@@ -278,6 +285,83 @@ def _write_new_text_file(target: Path, text: str) -> None:
     except BaseException:
         _discard(temporary)
         raise
+
+
+#: Tools whose answers describe the node catalogue, the literature, skills or this computer, never a workflow or a
+#: run: the model reads them as they are, since masking a schema by name would hide which parameters a node has.
+TOOL_RESULTS_READ_AS_IS = frozenset({
+    "list_available_nodes", "get_node_info", "list_flow_control_nodes", "list_workflow_templates",
+    "list_environments", "get_system_stats", "search_literature", "get_paper", "citation_lookup", "list_skills",
+    "load_skill",
+})
+#: The catalogue schema a workflow node carries describes its parameters; it holds none of their values.
+_NODE_SCHEMA_KEYS = frozenset({"node_info"})
+#: A secret this long is hidden wherever it turns up in a text; a shorter one only where it is a whole value, so a
+#: password "1" does not hide every "1" of a log.
+_SECRET_IN_TEXT_MIN_LENGTH = 8
+
+
+def tool_result_for_model(name: str, result: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """What the model reads of a tool's answer: no value the secret-name rule marks.
+
+    Only the copy sent to the model is masked: the answer itself (the draft the
+    person applies, the step the chat shows) keeps the real values. A secret
+    that is set reads as ``***`` and an empty one as empty, so the model can
+    say whether a value is set without seeing it. A secret of the open
+    workflow, as applied or as this turn drafted it, is hidden too where it
+    turns up elsewhere in the answer: a log line, an error, a title.
+    """
+    if name in TOOL_RESULTS_READ_AS_IS:
+        return result
+    masked = redact_tree(result, keep_empty=True, schema_keys=_NODE_SCHEMA_KEYS)
+    secrets = _secret_values(ctx.applied_workflow) | _secret_values(ctx.workflow)
+    return _hide_values(masked, secrets) if secrets else masked
+
+
+def _secret_values(workflow: Any) -> set[str]:
+    """The non-empty texts the rule masks in a workflow."""
+    found: set[str] = set()
+    _collect_masked_values(workflow, redact_tree(workflow, schema_keys=_NODE_SCHEMA_KEYS), found)
+    return found
+
+
+def _collect_masked_values(original: Any, masked: Any, found: set[str]) -> None:
+    if original == masked:
+        return
+    if masked == REDACTED:
+        _collect_leaf_strings(original, found)
+    elif isinstance(original, dict) and isinstance(masked, dict):
+        for key, item in original.items():
+            _collect_masked_values(item, masked.get(key), found)
+    elif isinstance(original, list) and isinstance(masked, list):
+        for item, hidden in zip(original, masked):
+            _collect_masked_values(item, hidden, found)
+    elif isinstance(original, str) and isinstance(masked, str):
+        # Headers or query parameters as JSON text, with some members masked.
+        try:
+            _collect_masked_values(json.loads(original), json.loads(masked), found)
+        except ValueError:
+            pass
+
+
+def _hide_values(value: Any, secrets: set[str]) -> Any:
+    """``value`` with each text that is one of ``secrets`` masked, and each long one also inside other text."""
+    longest_first = sorted((secret for secret in secrets if len(secret) >= _SECRET_IN_TEXT_MIN_LENGTH),
+                           key=len, reverse=True)
+    inside = re.compile("|".join(map(re.escape, longest_first))) if longest_first else None
+
+    def hide(item: Any) -> Any:
+        if isinstance(item, str):
+            if item in secrets:
+                return REDACTED
+            return inside.sub(REDACTED, item) if inside else item
+        if isinstance(item, dict):
+            return {key: hide(entry) for key, entry in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [hide(entry) for entry in item]
+        return item
+
+    return hide(value)
 
 
 def _get_workflow_summary(ctx: ToolContext, full: bool | None = False, **kwargs: Any) -> dict[str, Any]:
@@ -577,7 +661,8 @@ def _add_node(
     pos = position or [200 + len(nodes) * 30, 200 + len(nodes) * 20]
     node_params = _node_defaults(meta)
     if params:
-        node_params.update(params)
+        # The model reads secrets masked; a mask it copies is no value.
+        node_params.update(restore_masked(params, {}))
     new_node = {
         "id": _new_id(node_type),
         "type": node_type,
@@ -605,7 +690,9 @@ def _update_node(
     if not node:
         return {"error": f"Node '{node_id}' not found"}
     if params:
-        node.setdefault("params", {}).update(params)
+        current = node.setdefault("params", {})
+        # The model reads secrets masked: a mask it writes back keeps the person's value.
+        current.update(restore_masked(params, current))
     if position:
         node["position"] = position
     ctx.workflow = wf

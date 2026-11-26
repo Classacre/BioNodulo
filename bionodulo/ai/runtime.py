@@ -60,6 +60,7 @@ async def run_turn(
     execute: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
     allowed_tools: set[str],
     truncate: Callable[[str], str],
+    for_model: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     on_step: Callable[[ChatStep], Awaitable[None] | None] | None = None,
     max_rounds: int = 12,
     model_timeout: float = 90,
@@ -68,6 +69,8 @@ async def run_turn(
 ) -> ChatResponse:
     """Drive one assistant turn.
 
+    ``for_model`` gives what the model reads of a tool's answer (secrets
+    masked); the steps and the proposed workflow keep the answer itself.
     ``on_step`` receives every step as it happens. For a settled step it may
     return an awaitable, which is awaited before the turn goes on; live
     ``reply_delta`` text is delivered without waiting.
@@ -156,8 +159,9 @@ async def run_turn(
                 if not failed and result.get("mutates") is True and isinstance(workflow, dict):
                     response.proposed_workflow = workflow
                     response.proposed_description = "Review and apply the workflow changes drafted by the assistant."
+                read = for_model(name, result) if for_model else result
                 messages.append({"role": "tool", "tool_call_id": call_id, "name": name,
-                                 "content": truncate(json.dumps(result, default=str))})
+                                 "content": truncate(json.dumps(read, default=str))})
                 fingerprint = name + json.dumps(args, sort_keys=True, default=str)
                 failures[fingerprint] = failures.get(fingerprint, 0) + 1 if failed else 0
                 if failures[fingerprint] >= 3:
