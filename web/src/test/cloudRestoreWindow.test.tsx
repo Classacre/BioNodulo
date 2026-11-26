@@ -347,6 +347,29 @@ describe('the workflow a signed-in share-link guest follows', () => {
   });
 });
 
+describe('the workflow a share-link guest follows, when the guest signs in', () => {
+  it('stays open as the room\'s tab, next to the guest\'s own work, and is not made the account\'s row or draft', async () => {
+    fakeWebsite(null);
+    const { store, wrapper } = editorStore(false);
+    const invite: CloudInviteSession = {
+      workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, runToken: null, name: 'Guest',
+    };
+    store.set(cloudInviteSessionAtom, invite);
+    const { result } = renderHook(() => useWorkflow(), { wrapper });
+    // The join filled the blank tab with the room's workflow; the guest made a workflow of their own next to it.
+    act(() => result.current.updateWorkflow(0, { ...workflow('shared-by-another-team', 'Their workflow', ['a']) }));
+    act(() => { result.current.addWorkflow(workflow('mine', 'Made while signed out', ['m'])); });
+    act(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA }));
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Made while signed out', 'Their workflow']);
+    await waitFor(() => expect(website.createCloudWorkflow).toHaveBeenCalledOnce());
+    expect(website.createCloudWorkflow.mock.calls[0][1].workflow.name).toBe('Made while signed out');
+    expect(result.current.workflows.find(wf => wf.name === 'Their workflow')!.id).toBe('shared-by-another-team');
+    expect(storedDrafts().map(([name]) => name)).not.toContain('Their workflow');
+  });
+});
+
 describe('an assistant change applied to a hosted tab', () => {
   it('is one undo step, and what the undo brings back is saved to the row', async () => {
     const site = fakeWebsite(workflow('wf', 'Team workflow', ['qc']));

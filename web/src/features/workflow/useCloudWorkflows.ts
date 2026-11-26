@@ -189,8 +189,12 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       if (writeCloudDrafts(cloudDraftsKey(scope), [...stored, ...arriving])) clearCloudDrafts(SIGNED_OUT_DRAFTS_KEY);
     }
     const returningIds = new Set(returning?.workflows.map(wf => wf.id));
-    const recovered = returning ? [...returning.workflows, ...arriving.filter(wf => !returningIds.has(wf.id))]
-      : arriving.length ? arriving : [emptyWorkflow()];
+    const own = returning ? [...returning.workflows, ...arriving.filter(wf => !returningIds.has(wf.id))] : arriving;
+    // The room a share-link guest follows stays open when the guest signs
+    // in, as the room's tab, not as a draft of the account.
+    const followed = !previousScope && scope
+      ? workflows.filter(wf => wf.id === guestRoomId && !own.some(item => item.id === wf.id)) : [];
+    const recovered = own.length || followed.length ? [...own, ...followed] : [emptyWorkflow()];
     signedOutDraftsOpened.current = false;
     const next = new CloudSaveQueue(scope, writeContext, host);
     // What a returning session left unsaved waits for a retry; what arrives
@@ -205,7 +209,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     setWorkflows(recovered);
     setActiveIndexState(Math.max(0, Math.min(returning?.activeIndex ?? 0, recovered.length - 1)));
   }, [scopeChanging, editorMode, scope, queue, writeContext, host, workflows, activeIndex, restored, loadError,
-    isLocalHistory, ownTabs, onOwnerChange, setWorkflows, setActiveIndexState]);
+    isLocalHistory, ownTabs, guestRoomId, onOwnerChange, setWorkflows, setActiveIndexState]);
 
   // Cloud load: on first entry to editor mode, open the tabs that were open
   // last time (the deep-linked one focused first).
