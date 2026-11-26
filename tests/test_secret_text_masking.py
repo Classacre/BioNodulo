@@ -491,14 +491,15 @@ class _Download:
 
 class _Connect:
     RETURN_TYPES = ("STRING",)
-    RETURN_NAMES = ("dsn",)
+    # An output named for what it is (dsn) is masked whole by its name; this one is read by the text rules.
+    RETURN_NAMES = ("connection",)
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
         return {"required": {}, "optional": {}, "hidden": {}}
 
     async def run(self, context: Any, **_: Any) -> dict[str, Any]:
-        return {"outputs": {"dsn": "Server=db;User Id=admin;Password=tiger123;"}}
+        return {"outputs": {"connection": "Server=db;User Id=admin;Password=tiger123;"}}
 
 
 class _Registry:
@@ -523,4 +524,4 @@ async def test_run_metadata_keeps_the_checksums_of_a_failure_and_masks_its_passw
     error = nodes["dl"]["error"]
     assert f"expected {MD5_EXPECTED}, got {MD5_GOT}" in error
     assert "--password *** https://ftp.example.org/hg38.fa.gz?release=110" in error
-    assert nodes["db"]["output_summary"]["dsn"] == "Server=db;User Id=admin;Password=***;"
+    assert nodes["db"]["output_summary"]["connection"] == "Server=db;User Id=admin;Password=***;"
