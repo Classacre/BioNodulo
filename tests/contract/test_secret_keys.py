@@ -26,6 +26,7 @@ from bionodulo.contract.secret_keys import (
     SECRET_KEY_EXAMPLES,
     SECRET_KEY_PLURAL_WORDS,
     SECRET_KEY_WORDS,
+    SECRET_KIND_FOLLOWERS,
     TOKEN_COUNT_WORDS,
     TOKEN_CREDENTIAL_WORDS,
     TOKENS_COUNT_WORDS,
@@ -284,7 +285,7 @@ def _corpus_words() -> list[str]:
         secret | {word + "s" for word in secret} | set(ORDINARY_PLURALS) | set(COUNT_NAME_ENDINGS)
         | set(TOKEN_COUNT_WORDS) | set(TOKENS_COUNT_WORDS) | {"pass"} | set(PASS_COUNT_WORDS)
         | set(TOKEN_CREDENTIAL_WORDS) | set(_TIP._SECRET_QUALIFIERS) | set(_OWNER_WORDS)
-        | set(KEY_OWNER_WORDS) | set(KEY_DATA_WORDS) | set(KEY_DATA_FOLLOWERS)
+        | set(KEY_OWNER_WORDS) | set(KEY_DATA_WORDS) | set(KEY_DATA_FOLLOWERS) | set(SECRET_KIND_FOLLOWERS)
         | _RUN_TOGETHER_TOKEN_COUNTS | _RUN_TOGETHER_TOKENS_COUNTS
     )
 
@@ -432,10 +433,42 @@ def _exempt_data_key(name: str) -> bool:
     return not _tip_rule("_".join("x" if index in data else word for index, word in enumerate(words)))
 
 
+# The secret words that are no key: contract rule 8 leaves key, apikey and passkey to rule 7.
+_KIND_WORDS = frozenset(
+    word for word in (*SECRET_KEY_WORDS, *SECRET_KEY_PLURAL_WORDS) if not word.endswith(("key", "keys"))
+)
+
+
+def _exempt_secret_kind(name: str) -> bool:
+    """Exemption 4: a secret word that names the kind of a secret or the name it is stored under.
+
+    Reason: ``auth_mode`` (none, bearer or basic), ``token_type`` ("Bearer"), ``secret_name`` and ``credential_name``
+    (the name a secret is stored under) hold no secret, but every rule so far masked a name with a secret word, so
+    HTTP Request's ``auth_mode`` was masked in every plan and every assistant read. Contract rule 8 reads the word
+    after a secret word that is no key: a kind word (``SECRET_KIND_FOLLOWERS``). The rule is narrow. No other word of
+    the name may end like a secret, also with a provider's key (``x_accesstoken_auth_mode``). And the tip rule must
+    show the name once each such secret word is replaced by a neutral word, so a name the tip masks for a second
+    reason (``auth_mode_password``, ``auth_token_type``, ``token_type_secret``) is not exempt.
+    """
+    words = _name_words(name)
+    kinds = {
+        index for index, word in enumerate(words)
+        if word in _KIND_WORDS and index + 1 < len(words) and words[index + 1] in SECRET_KIND_FOLLOWERS
+    }
+    if not kinds:
+        return False
+    endings = _CONTRACT_ENDINGS + _OWNER_KEY_ENDINGS
+    if any(word.endswith(endings) and word not in _TOKEN_SPELLINGS for index, word in enumerate(words)
+           if index not in kinds):
+        return False
+    return not _tip_rule("_".join("x" if index in kinds else word for index, word in enumerate(words)))
+
+
 _EXEMPTIONS = {
     "singular token count": _exempt_singular_token_count,
     "tip splitter only": _exempt_split_only,
     "data key": _exempt_data_key,
+    "kind of a secret": _exempt_secret_kind,
 }
 
 
@@ -468,8 +501,11 @@ def test_the_exemptions_are_rules_that_cover_only_their_kind() -> None:
     for name in ("x/two_pass", "secret_x/count", "xétwo_pass", "TAG._PASS", "has-n__pass"):
         assert _tip_rule(name) and not is_secret_key(name) and _exempt_split_only(name), name
     for name in ("sort_key", "batchKey", "CELL_TYPE_KEY", "key_col", "key-column-a", "key_name", "key_capt_idx",
-                 "json_sort_key", "key_col_list", "join_key_sort_key"):
+                 "json_sort_key", "key_col_list", "join_key_sort_key", "labels_key", "key_field", "index_key"):
         assert _tip_rule(name) and not is_secret_key(name) and _exempt_data_key(name), name
+    for name in ("auth_mode", "authMode", "token_type", "secret_name", "credential_name", "passwords_kind",
+                 "AUTH_SCHEME"):
+        assert _tip_rule(name) and not is_secret_key(name) and _exempt_secret_kind(name), name
     # Not exempt: a credential word or a second reason of the tip; the current rule masks these.
     for name in ("max_token_db_pass", "credentials_json", "max_client_tokens", "max_client_token", "refresh_token_used",
                  "max_token_privatekey", "max_tokens_privatekey", "github_token", "prompt_token_tokens",
@@ -478,7 +514,8 @@ def test_the_exemptions_are_rules_that_cover_only_their_kind() -> None:
                  "max_tokens_maxtoken_privatekey", "max_tokens_maxtoken_db_pass",
                  "key", "license_key", "new_key", "database_key", "key_sort", "aws_sort_key", "api_key_column",
                  "sort_key_password", "key_col_token", "x_accesskey_sort_key", "sort_key_githubkey", "key_sort_key",
-                 "openai_sort_key", "batch_key_db_pass"):
+                 "openai_sort_key", "batch_key_db_pass", "auth_mode_password", "auth_token_type", "token_type_secret",
+                 "x_accesstoken_auth_mode", "apikey_name", "secret_names", "auth_mode_db_pass"):
         assert _exemption(name) is None and _tip_rule(name) and is_secret_key(name), name
 
 
@@ -526,7 +563,7 @@ def _why_masked_now(name: str) -> str:
         return "keys or tokens after an owner word"
     if any(word in ORDINARY_PLURALS for word in words[1:-1]):
         return "keys or tokens after an owner word, inside"
-    if compact.endswith(SECRET_KEY_ENDINGS):
+    if compact.endswith(_CONTRACT_ENDINGS):
         return "a run-together ending"
     if any(word in SECRET_KEY_WORDS for word in words):
         return "a secret word"
@@ -544,13 +581,18 @@ def test_the_names_masked_now_and_shown_by_the_tip_are_counted_by_kind() -> None
     print(f"\ncurrent masks and tip shows: {len(gained)} names")
     for (source, kind), count in sorted(by_kind.items()):
         print(f"  {source:18} {kind:48} {count}")
-    assert [name for name in gained if corpus[name] == "catalogue"] == []
+    assert [name for name in gained if corpus[name] == "catalogue"] == ["webhook_url"]
+
+
+# The shipped parameters the tip rule showed and the current rule masks, reviewed one by one: a webhook address is
+# itself the credential (contract rule 6, ending "webhookurl").
+BECOME_MASKED = ["notification.webhook_url (STRING)", "workflow_trigger.webhook_url (STRING)"]
 
 
 _SAMPLE_VALUES = {"INT": 3, "FLOAT": 0.5, "BOOLEAN": True}
 
 
-def test_no_parameter_of_the_catalogue_becomes_masked() -> None:
+def test_no_parameter_of_the_catalogue_becomes_masked_but_the_reviewed_ones() -> None:
     """A parameter of any type that the tip rule or the older rule showed stays visible in plans and tool output."""
     newly_masked = sorted(
         f"{node_id}.{name} ({kind})"
@@ -558,7 +600,7 @@ def test_no_parameter_of_the_catalogue_becomes_masked() -> None:
         for value in (_SAMPLE_VALUES.get(kind, "value"),)
         if redact_tree({name: value}) != {name: value} and not (_tip_rule(name) and _base_rule(name))
     )
-    assert newly_masked == []
+    assert newly_masked == BECOME_MASKED
     catalogue = json.loads(_NODE_METADATA.read_text(encoding="utf-8"))
     assert "continuation_tokens" in json.dumps(catalogue["nim_evo2_score"]["input"])
     assert "inherit_secrets" in json.dumps(catalogue["sub_workflow"]["input"])

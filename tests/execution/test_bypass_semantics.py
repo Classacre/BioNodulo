@@ -1125,7 +1125,9 @@ def test_secret_shapes_are_masked_and_ordinary_text_is_kept() -> None:
 async def test_run_metadata_holds_no_secret_from_a_node_output_or_error(tmp_path: Path) -> None:
     class ReadToken:
         RETURN_TYPES = ("STRING", "STRING", "STRING", "STRING", "INT")
-        RETURN_NAMES = ("text", "signed_url", "digest", "label", "count")
+        # An output named for what it is (signed_url) is masked whole by its name; this one is read by
+        # the text rules, which mask the signature in its query.
+        RETURN_NAMES = ("text", "download_url", "digest", "label", "count")
 
         @classmethod
         def INPUT_TYPES(cls) -> dict[str, Any]:
@@ -1135,7 +1137,7 @@ async def test_run_metadata_holds_no_secret_from_a_node_output_or_error(tmp_path
             return {
                 "outputs": {
                     "text": TOKEN,
-                    "signed_url": SIGNED_URL,
+                    "download_url": SIGNED_URL,
                     "digest": f"padding {HEX_KEY} " + "x" * 400,
                     "label": "sample_R1",
                     "count": 3,
@@ -1166,7 +1168,7 @@ async def test_run_metadata_holds_no_secret_from_a_node_output_or_error(tmp_path
     stored = json.loads(stored_text)["nodes"]
     summary = stored["tok"]["output_summary"]
     assert summary["text"] == "***"
-    assert summary["signed_url"] == "https://bucket.s3.amazonaws.com/reads/s1.fastq.gz?***"
+    assert summary["download_url"] == "https://bucket.s3.amazonaws.com/reads/s1.fastq.gz?***"
     assert summary["digest"].startswith("padding *** xxxx") and len(summary["digest"]) == 200
     assert summary["label"] == "sample_R1" and summary["count"] == 3
     assert stored["up"]["status"] == "failed"

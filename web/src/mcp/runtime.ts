@@ -1,6 +1,5 @@
 import type { CloudConfig } from '../state/appAtoms';
 import type { Workflow } from '../types';
-import { contextDraft } from './context';
 import { record, type OpenContext, type WorkbenchHost } from './hostUtils';
 
 export type CloudSurface = 'editor' | 'website';
@@ -174,7 +173,10 @@ export class McpCloudRuntime {
   }
 
   async sendMessage(text: string, workflow?: Workflow): Promise<void> {
-    if (workflow) await this.host.context(record(contextDraft({ workflow, team_id: this.teamId })));
+    if (workflow) {
+      const { contextDraft } = await import('./context');
+      await this.host.context(record(contextDraft({ workflow, team_id: this.teamId })));
+    }
     await this.host.message(text);
   }
   async openLink(url: string): Promise<void> { await this.host.openLink(url); }

@@ -61,6 +61,12 @@ BECOME_SHOWN = {
     ("seqkit_replace", "key_miss_repl", "STRING"),
 }
 
+# Shipped parameters without a word "key" whose classification changed with contract rules 6 and 8, reviewed against
+# what the node does with the value: HTTP Request's auth mode is none, bearer or basic; a webhook address is itself
+# the credential.
+SHOWN_AS_A_KIND = {("http_request", "auth_mode", "STRING")}
+MASKED_AS_AN_ADDRESS = {("notification", "webhook_url", "STRING"), ("workflow_trigger", "webhook_url", "STRING")}
+
 # Shipped parameters with a word "key" that stay masked, and why. A key next to a word on neither list stays a
 # secret (contract rule 7), whatever the node does with it.
 STAY_MASKED = {
@@ -100,8 +106,8 @@ def test_the_parameters_that_select_a_column_by_key_are_shown_and_nothing_else_c
                     and not _shown_by_tip(name, kind)}
     became_masked = {(node, name, kind) for node, name, kind in parameters if not _shown(name, kind)
                      and _shown_by_tip(name, kind)}
-    assert became_shown == BECOME_SHOWN
-    assert became_masked == set()
+    assert became_shown == BECOME_SHOWN | SHOWN_AS_A_KIND
+    assert became_masked == MASKED_AS_AN_ADDRESS
     for parameter, reason in STAY_MASKED.items():
         assert parameter in parameters and not _shown(parameter[1], parameter[2]), (parameter, reason)
     # Every other shipped parameter with a word key or keys is a credential, a true or false, or a plain list.
