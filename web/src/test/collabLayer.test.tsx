@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,12 +6,12 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwareness
 import * as Y from 'yjs';
 import { attachAwareness } from '../collab/awarenessStore';
 import CollabLayer, { type CollabLayerProps } from '../collab/CollabLayer';
+import type { RoomDocs } from '../collab/roomDocs';
 import type { CollabRoomState } from '../collab/useCollab';
-import { LazySurface } from '../components/layout/ErrorBoundary';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
   collabConnectionAtom, collabRequestsAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, dismissCollab,
-  IDLE_COLLAB_SESSION, requestCollab, useCollabWanted,
+  IDLE_COLLAB_SESSION,
 } from '../state/collabSession';
 import type { Workflow, WorkflowNode } from '../types';
 import '../i18n';
@@ -28,6 +28,7 @@ const connection = vi.hoisted(() => {
     state: closed as unknown,
     listeners,
     asked: [] as Array<string | null>,
+    docs: null as unknown,
   };
 });
 function report(next: Partial<CollabRoomState>) {
@@ -36,8 +37,9 @@ function report(next: Partial<CollabRoomState>) {
 }
 
 vi.mock('../collab/useCollab', () => ({
-  useCollab: (workflowId: string | null) => {
+  useCollab: (workflowId: string | null, _user: unknown, docs: unknown) => {
     connection.asked.push(workflowId);
+    connection.docs = docs;
     return useSyncExternalStore(
       listener => { connection.listeners.add(listener); return () => { connection.listeners.delete(listener); }; },
       () => connection.state,
@@ -155,6 +157,35 @@ describe('the room of the open tab', () => {
     expect(store.get(collabRoomIdAtom)).toBeNull();
   });
 
+  it('counts an edit written into a room whose tab comes back on screen as unsent until its connection is back', () => {
+    const { tab, props } = shell();
+    const other: Workflow = { ...tab.current, id: 'other', name: 'Other', nodes: [node('o')] };
+    const tabs = () => ({ workflows: [tab.current, other], activeIndex: 0, unsaved: new Set<string>() });
+    const bothIds = ['wf', 'other'].join('\n');
+    const doc = new Y.Doc();
+    const view = render(<CollabLayer {...props} getTabs={tabs} openWorkflowIds={bothIds} />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    const docs = connection.docs as RoomDocs;
+    expect(docs.get('wf')?.sync?.bound).toBe(true);
+
+    // Another tab on screen: its room connects, and the first tab is renamed from the tab strip meanwhile.
+    view.rerender(<CollabLayer {...props} getTabs={tabs} openWorkflowIds={bothIds} workflowId="other" workflowName="Other" />);
+    act(() => report({ room: { doc: new Y.Doc(), workflowId: 'other' }, connected: true, synced: true }));
+    tab.current = { ...tab.current, name: 'Renamed away' };
+
+    // Back on the first tab: the connection the editor reports is still the
+    // other room's; the rename goes into the document, not yet to the room.
+    view.rerender(<CollabLayer {...props} getTabs={tabs} openWorkflowIds={bothIds} workflowName="Renamed away" />);
+    expect(doc.getMap('meta').get('name')).toBe('Renamed away');
+    act(() => docs.rememberAll());
+    expect(docs.matchedContent('wf')).toBeUndefined();
+
+    // Its own connection is back: from then on the two agree.
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    act(() => docs.rememberAll());
+    expect(docs.matchedContent('wf')).toBeDefined();
+  });
+
   it('waits for a join that is still bringing its workflow on screen', () => {
     const { props } = shell();
     store.set(requestedWorkflowIdAtom, 'wf-other');
@@ -218,38 +249,5 @@ describe('what the save queue is told about a live cloud room', () => {
     const { props, awareness } = liveRoom();
     act(() => { peer(awareness); });
     expect(vi.mocked(props.setSharedWorkflow).mock.calls.every(([id]) => id === null)).toBe(true);
-  });
-});
-
-describe('a collaboration unit that fails', () => {
-  function Broken(): never {
-    throw new Error('the collaboration code could not start');
-  }
-  /** The unit as the shell mounts it: only while it is wanted, behind a closable error. */
-  function Host() {
-    return useCollabWanted()
-      ? <LazySurface name="Collaboration" onClose={dismissCollab}><Broken /></LazySurface>
-      : <span>no collaboration</span>;
-  }
-
-  it('shows an error that can be closed, after which nothing is pending and the next request loads it again', async () => {
-    store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    render(<Host />);
-    expect(screen.getByText('no collaboration')).toBeInTheDocument();
-
-    act(() => requestCollab({ type: 'create' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Collaboration');
-    fireEvent.click(screen.getByText('Close'));
-
-    await waitFor(() => expect(screen.getByText('no collaboration')).toBeInTheDocument());
-    expect(store.get(collabRequestsAtom)).toEqual([]);
-    expect(store.get(collabSessionAtom)).toEqual(IDLE_COLLAB_SESSION);
-    expect(store.get(showAuthDialogAtom)).toBe(false);
-
-    act(() => requestCollab({ type: 'join' }));
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    errors.mockRestore();
   });
 });

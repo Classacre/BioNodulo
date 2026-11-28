@@ -1,7 +1,7 @@
 import type { DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
 import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
-import { lazy, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import EditorShell from './components/layout/EditorShell';
@@ -97,7 +97,7 @@ import { safeValidateHostStatus } from './api/validators';
 import { getLocalTemplateWorkflow } from './localTemplates';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from './state/appAtoms';
 import {
-  collabRoom, collabRoomIdAtom, collabSessionAtom, dismissCollab, useCollabBackendSwitch, useCollabWanted,
+  collabRoom, collabRoomIdAtom, collabSessionAtom, useCollabBackendSwitch, useCollabUnit, useCollabWanted,
 } from './state/collabSession';
 import { focusModeAtom } from './state/layoutAtoms';
 import { batchCountAtom, hostStatusAtom, runSubmittingAtom } from './state/runAtoms';
@@ -109,8 +109,6 @@ import { getMcpRuntime } from './mcp/runtime';
 import { record } from './mcp/hostUtils';
 import type { Workflow, WorkflowNode, TemplateInfo, HostStatus } from './types';
 
-// Collaboration is loaded the first time a session is asked for.
-const CollabLayer = lazy(() => import('./collab/CollabLayer'));
 
 type Comment = NonNullable<Workflow['comments']>[number];
 
@@ -487,6 +485,7 @@ export default function App() {
   // open tab's edits are handed to its room through collabRoom.
   const currentUser = useEditorIdentity(activeWorkflowId);
   const collabWanted = useCollabWanted();
+  const { Unit: CollabLayer, dismiss: dismissCollabUnit } = useCollabUnit();
   const collabSessionOpen = useAtomValue(collabSessionAtom).status !== 'idle';
   const collabSessionActive = useAtomValue(collabRoomIdAtom) === activeWorkflowId;
   useDeepLinkJoin();
@@ -1312,7 +1311,7 @@ export default function App() {
           {editorMode && <CloudLogPersistence storageKey={cloudLogsKey} />}
           {doiUploadRequest && <DoiUploadOverlay request={doiUploadRequest} />}
           {collabWanted && (
-            <LazySurface name={t('settings.section.collaboration')} onClose={dismissCollab}>
+            <LazySurface name={t('settings.section.collaboration')} onClose={dismissCollabUnit}>
               <CollabLayer
                 workflowId={activeWorkflowId}
                 workflowName={activeWorkflow.name}

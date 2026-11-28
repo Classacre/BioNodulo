@@ -3,8 +3,9 @@
 // connection. The collaboration unit (collab/CollabLayer) is loaded when a
 // session is first asked for; it runs the session and writes these atoms.
 
-import { useEffect, useMemo } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useState, type LazyExoticComponent } from 'react';
 import { atom, getDefaultStore, useAtom, useAtomValue } from 'jotai';
+import type CollabLayer from '../collab/CollabLayer';
 import { buildCollabRoomUrl, readCollabLinkTarget, type CollabLinkTarget } from '../collab/shareLinks';
 import { getMcpRuntime } from '../mcp/runtime';
 import { getSetting, setSetting, useSettingsReady } from '../settings/store';
@@ -108,7 +109,8 @@ export function useCollabWanted(): boolean {
 /**
  * Gives up on collaboration for now: what was asked for is dropped and the
  * unit is unloaded. For the unit's own failure to load or render, so that its
- * error can be closed; the next request loads it again.
+ * error can be closed (useCollabUnit then asks for its code again on the next
+ * request).
  */
 export function dismissCollab(): void {
   const store = getDefaultStore();
@@ -117,6 +119,25 @@ export function dismissCollab(): void {
   store.set(showAuthDialogAtom, false);
   store.set(collabLinkDroppedAtom, true);
   store.set(collabLoadedAtom, false);
+}
+
+/**
+ * The collaboration unit, loaded the first time a session is asked for, and
+ * what closing its error does. React keeps a lazy component's rejected import
+ * for good, so once the person has closed the error of a load that failed the
+ * component is made anew: the next request asks for the code again. Where the
+ * browser keeps the failed file as well, that request fails the same way, and
+ * the error's Reload is what brings it.
+ */
+export function useCollabUnit(): { Unit: LazyExoticComponent<typeof CollabLayer>; dismiss: () => void } {
+  const [attempt, setAttempt] = useState(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new attempt is a new lazy component
+  const Unit = useMemo(() => lazy(() => import('../collab/CollabLayer')), [attempt]);
+  const dismiss = useCallback(() => {
+    dismissCollab();
+    setAttempt(count => count + 1);
+  }, []);
+  return { Unit, dismiss };
 }
 
 /**
