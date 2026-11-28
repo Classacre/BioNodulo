@@ -56,29 +56,23 @@ const InviteDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         </>
       }
     >
-      <div style={{ display: 'grid', gap: 12 }}>
-        <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0 }}>
-          {t('collab.inviteDescription')}
-        </p>
-        <label style={{ display: 'grid', gap: 4, fontSize: 12, fontWeight: 600 }}>
+      <div className="auth-dialog-form">
+        <p className="auth-dialog-text">{t('collab.inviteDescription')}</p>
+        <label className="auth-dialog-field">
           {t('collab.inviteEmailLabel')}
           <input
             type="email"
+            className="text-input"
             value={email}
             autoFocus
             placeholder="name@example.com"
             onChange={e => setEmail(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') void submit(); }}
-            style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)' }}
           />
         </label>
-        <label style={{ display: 'grid', gap: 4, fontSize: 12, fontWeight: 600 }}>
+        <label className="auth-dialog-field">
           {t('collab.inviteRoleLabel')}
-          <select
-            value={role}
-            onChange={e => setRole(e.target.value as 'member' | 'admin')}
-            style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)' }}
-          >
+          <select className="select-input" value={role} onChange={e => setRole(e.target.value as 'member' | 'admin')}>
             <option value="member">{t('collab.inviteRoleMember')}</option>
             <option value="admin">{t('collab.inviteRoleAdmin')}</option>
           </select>

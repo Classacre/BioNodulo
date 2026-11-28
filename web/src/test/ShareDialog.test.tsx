@@ -210,4 +210,34 @@ describe('ShareDialog i18n', () => {
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.shareDialog.revoke', revokeError));
     endSession();
   });
+  it('names the people a workflow is shared with as the session knows them, not by their ids', async () => {
+    const { default: ShareDialog } = await import('../collab/ShareDialog');
+    const { setLanguage } = await import('../i18n');
+    const { authUserAtom } = await import('../state/appAtoms');
+    const { collabPresenceAtom } = await import('../state/collabSession');
+    await setLanguage('en');
+    const leave = await inSession();
+    const store = getDefaultStore();
+    store.set(authUserAtom, { id: 'u_b0eb020ba0144b549f2bbc0be3d866bb', name: 'Ada Host', color: '#123456' });
+    store.set(collabPresenceAtom, [{
+      session_id: 's-grace', user_id: 'u_grace', name: 'Grace Guest', color: '#0d9488', role: 'editor', workflow_id: 'workflow-1',
+    }]);
+    apiMocks.apiGet.mockResolvedValue({ shares: [
+      { id: 's1', user_id: 'u_b0eb020ba0144b549f2bbc0be3d866bb', role: 'owner' },
+      { id: 's2', user_id: 'u_grace', role: 'editor' },
+      { id: 's3', user_id: 'u_away_person_1234', role: 'viewer' },
+    ] });
+
+    render(<ShareDialog workflowId="workflow-1" isOpen onClose={() => undefined} />);
+
+    expect(await screen.findByText('Ada Host (You)')).toBeInTheDocument();
+    expect(screen.getByText('Grace Guest')).toBeInTheDocument();
+    expect(screen.getByText('Someone not in the session (u_away_per)')).toBeInTheDocument();
+    expect(screen.queryByText(/u_b0eb020ba0144b549f2bbc0be3d866bb/)).toBeNull();
+    // The role is picked with the app's own select.
+    expect(screen.getByRole('combobox', { name: 'Role' })).not.toHaveAttribute('style');
+    store.set(authUserAtom, null);
+    store.set(collabPresenceAtom, []);
+    leave();
+  });
 });

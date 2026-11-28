@@ -371,6 +371,7 @@ function CollabLayer({
   return (
     <AuthDialog
       isOpen={authDialog.open}
+      purpose={session.pending?.type === 'create' ? 'create' : 'join'}
       cloud={authDialog.cloud}
       onLogin={authDialog.onLogin}
       onLoginWithAccount={authDialog.onLoginWithAccount}
