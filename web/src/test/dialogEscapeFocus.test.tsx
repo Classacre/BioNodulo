@@ -459,10 +459,10 @@ describe('a modal dialog owns Escape and keyboard focus', () => {
       const createLink = screen.getByRole('button', { name: 'Create link' });
 
       await user.click(createLink);
-      const signIn = await screen.findByRole('dialog', { name: 'Join Collaboration' });
+      const signIn = await screen.findByRole('dialog', { name: 'Join collaboration' });
       await flushTimers();
       expect(zIndexOf(signIn)).toBeGreaterThan(zIndexOf(share));
-      const field = screen.getByPlaceholderText('Your name');
+      const field = screen.getByPlaceholderText('For example, Ada');
       expect(field).toHaveFocus();
 
       await user.type(field, 'Ada');
@@ -483,11 +483,11 @@ describe('a modal dialog owns Escape and keyboard focus', () => {
       await flushTimers();
       const createLink = screen.getByRole('button', { name: 'Create link' });
       await user.click(createLink);
-      await screen.findByRole('dialog', { name: 'Join Collaboration' });
+      await screen.findByRole('dialog', { name: 'Join collaboration' });
       await flushTimers();
 
       await user.keyboard('{Escape}');
-      expect(screen.queryByRole('dialog', { name: 'Join Collaboration' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Join collaboration' })).not.toBeInTheDocument();
       expect(screen.getByRole('dialog', { name: 'Share workflow' })).toBeInTheDocument();
       expect(createLink).toHaveFocus();
 
@@ -501,12 +501,12 @@ describe('a modal dialog owns Escape and keyboard focus', () => {
       await flushTimers();
       const createLink = screen.getByRole('button', { name: 'Create link' });
       await user.click(createLink);
-      await screen.findByRole('dialog', { name: 'Join Collaboration' });
+      await screen.findByRole('dialog', { name: 'Join collaboration' });
       await flushTimers();
-      expect(screen.getByPlaceholderText('Your name')).toHaveFocus();
+      expect(screen.getByPlaceholderText('For example, Ada')).toHaveFocus();
 
       await user.keyboard('{Escape}');
-      expect(screen.queryByRole('dialog', { name: 'Join Collaboration' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Join collaboration' })).not.toBeInTheDocument();
       expect(createLink).toHaveFocus();
     });
 
@@ -525,19 +525,19 @@ describe('a modal dialog owns Escape and keyboard focus', () => {
       const opener = screen.getByRole('button', { name: 'Sign in' });
       await user.click(opener);
       await flushTimers();
-      const field = screen.getByPlaceholderText('Your name');
+      const field = screen.getByPlaceholderText('For example, Ada');
       expect(field).toHaveFocus();
       await user.type(field, 'Grace');
       expect(field).toHaveValue('Grace');
 
       await user.keyboard('{Escape}');
-      expect(screen.queryByRole('dialog', { name: 'Join Collaboration' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Join collaboration' })).not.toBeInTheDocument();
       expect(opener).toHaveFocus();
 
       // Opening it again starts with an empty field.
       await user.click(opener);
       await flushTimers();
-      expect(screen.getByPlaceholderText('Your name')).toHaveValue('');
+      expect(screen.getByPlaceholderText('For example, Ada')).toHaveValue('');
     });
 
     it('lets a prompt above it take typing and Escape, then gives focus back', async () => {

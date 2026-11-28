@@ -5,7 +5,9 @@
 // (see useCursorBroadcast in hooks/useCanvasPresence). This is the one component
 // that follows every pointer move of the other participants.
 import { ViewportPortal, useReactFlow } from '@xyflow/react';
+import type { CSSProperties } from 'react';
 import { usePeers } from '../../collab/awarenessStore';
+import { textColorOn } from '../../utils/typeColors';
 
 interface CollabCursorsProps {
   currentUserId: string;
@@ -46,17 +48,17 @@ export default function CollabCursors({ currentUserId }: CollabCursorsProps) {
         <div
           key={`cursor-${u.user.sessionId || u.user.id}`}
           className="collab-cursor"
-          style={{ transform: `translate(${u.cursor!.worldX}px, ${u.cursor!.worldY}px)` }}
+          style={{
+            transform: `translate(${u.cursor!.worldX}px, ${u.cursor!.worldY}px)`,
+            // The person's own colour, and a text colour that reads on it.
+            '--collab-user-color': u.user.color,
+            '--collab-user-ink': textColorOn(u.user.color),
+          } as CSSProperties}
         >
-          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden style={{ display: 'block' }}>
-            <path
-              d="M2 2 L2 14 L5.5 10.5 L8 15.5 L10 14.5 L7.5 9.5 L12 9.5 Z"
-              fill={u.user.color}
-              stroke="#fff"
-              strokeWidth="1"
-            />
+          <svg className="collab-cursor-arrow" width="18" height="18" viewBox="0 0 18 18" aria-hidden>
+            <path d="M2 2 L2 14 L5.5 10.5 L8 15.5 L10 14.5 L7.5 9.5 L12 9.5 Z" />
           </svg>
-          <span className="collab-cursor-label" style={{ background: u.user.color }}>{u.user.name}</span>
+          <span className="collab-cursor-label">{u.user.name}</span>
         </div>
       ))}
     </ViewportPortal>

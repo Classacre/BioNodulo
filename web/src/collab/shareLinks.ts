@@ -30,6 +30,15 @@ export function buildCollabRoomUrl(workflowId: string, inviteToken?: string | nu
   return url.toString();
 }
 
+/**
+ * Whether this page is served on a Cloudflare quick tunnel address: how a
+ * host's collaboration link reaches its guests, and also how some people
+ * publish their own BioNodulo.
+ */
+export function onQuickTunnel(): boolean {
+  return typeof window !== 'undefined' && window.location.hostname.endsWith('.trycloudflare.com');
+}
+
 export function readCollabLinkTarget(): CollabLinkTarget | null {
   if (typeof window === 'undefined') return null;
   return parseCollabLinkTarget(window.location.href);

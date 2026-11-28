@@ -33,7 +33,7 @@ function participant(tab: Workflow, known: Partial<RoomHost> = {}) {
   const state = { tab, fills: 0 };
   const sync = new RoomSync(doc, ROOM, roomHost({ current: tab }, {
     getWorkflow: () => state.tab,
-    applyRemote: partial => { state.tab = { ...state.tab, ...partial }; },
+    applyRemote: change => { state.tab = { ...state.tab, ...change(state.tab) }; },
     onRemoteFill: () => { state.fills += 1; },
     ...known,
   }));
@@ -259,11 +259,18 @@ describe('edits between two participants', () => {
     expect(host.ids()).toEqual(['a']);
   });
 
-  it('deletes a node added and removed here before the canvas was drawn again', () => {
+  it('takes an edit as what it changed in the list drawn: a node added here a moment before stays, and goes once removed from the canvas', () => {
     const { host, guest } = pair(workflow([node('a')]));
     const bridge = guest.sync.bridge!;
+    // Two edits before the canvas is drawn again, both made from the list it shows.
     bridge.onNodesChanged([node('a'), node('brief')]);
-    bridge.onNodesChanged([node('a')]);
+    bridge.onNodesChanged([node('a', { position: [5, 5] })]);
+    expect(host.ids()).toEqual(['a', 'brief']);
+    expect(host.tab.nodes.find(n => n.id === 'a')?.position).toEqual([5, 5]);
+
+    // Drawn, and then removed.
+    guest.state.tab = { ...guest.tab, nodes: [node('a', { position: [5, 5] }), node('brief')] };
+    bridge.onNodesChanged([node('a', { position: [5, 5] })]);
     expect(host.ids()).toEqual(['a']);
   });
 

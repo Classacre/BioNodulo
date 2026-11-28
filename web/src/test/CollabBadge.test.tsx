@@ -10,8 +10,8 @@ import { activeModalAtom } from '../features/modals/modalRegistry';
 import { setLanguage } from '../i18n';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, type CloudConfig } from '../state/appAtoms';
 import {
-  collabConnectionAtom, collabPresenceAtom, collabRequestsAtom, collabSessionAtom, IDLE_COLLAB_SESSION,
-  NO_COLLAB_CONNECTION, type CollabConnection,
+  collabConnectionAtom, collabPresenceAtom, collabRequestsAtom, collabRoom, collabSessionAtom, collabUnansweredAtom,
+  IDLE_COLLAB_SESSION, NO_COLLAB_CONNECTION, type CollabConnection, type CollabRoomSync,
 } from '../state/collabSession';
 
 const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: '' }));
@@ -71,9 +71,44 @@ describe('the collaboration button', () => {
     expect(label()).toHaveTextContent('Offline');
     expect(badge().querySelector('svg')).not.toBeNull();
     expect(screen.queryByText('Local')).not.toBeInTheDocument();
-    // The words take the text colour; the status colour is the dot's.
-    expect(badge().style.color).toBe('');
-    expect(badge().querySelector<HTMLElement>('.collab-badge-dot')!.style.backgroundColor).not.toBe('');
+    // The words take the text colour; the status colour is the dot's, from the stylesheet.
+    expect(badge()).toHaveAttribute('data-tone', 'neutral');
+    expect(badge().getAttribute('style')).toBeNull();
+    expect(badge().querySelector('.collab-badge-dot')!.getAttribute('style')).toBeNull();
+  });
+
+  it('says Signing in, not a red Offline, while the person is asked who they are for a session', () => {
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'authPending', pending: { type: 'create' } });
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    expect(label()).toHaveTextContent('Signing in');
+    expect(badge()).toHaveAttribute('data-tone', 'progress');
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'joining' }));
+    expect(label()).toHaveTextContent('Joining');
+    expect(badge()).toHaveAttribute('data-tone', 'progress');
+  });
+
+  it('says the session ended when its host ended it, until the next one is asked for', () => {
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, endedByHost: true });
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    expect(label()).toHaveTextContent('Session ended');
+    expect(badge()).toHaveAttribute('title', 'Collaboration: The host ended the session');
+    fireEvent.click(badge());
+    expect(screen.getByRole('menuitem', { name: 'Create collaboration link' })).toBeInTheDocument();
+  });
+
+  it('says that a question about the workflow waits for an answer, and asks it again', () => {
+    const askAgain = vi.fn();
+    collabRoom.current = { askAgain } as unknown as CollabRoomSync;
+    inSession({ connected: true, synced: true });
+    store.set(collabUnansweredAtom, ['workflow-1']);
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    expect(label()).toHaveTextContent('Answer needed');
+    expect(badge()).toHaveAttribute('data-tone', 'warning');
+    fireEvent.click(badge());
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Answer the question' }));
+    expect(askAgain).toHaveBeenCalledTimes(1);
+    collabRoom.current = null;
+    store.set(collabUnansweredAtom, []);
   });
 
   it('says Live and how many are in the room once its content has arrived', () => {
@@ -141,7 +176,8 @@ describe('the collaboration menu', () => {
     fireEvent.click(badge());
     expect(screen.getByRole('menu')).toBeInTheDocument();
     expect(screen.getByText('Modo sin conexión activo. Inicia una sala temporal o únete desde un enlace compartido de BioNodulo.')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Comentarios' })).toBeDisabled();
+    // Comments are kept with the workflow, in a session or not.
+    expect(screen.getByRole('menuitem', { name: 'Comentarios' })).toBeEnabled();
     expect(screen.getByRole('menuitem', { name: 'Historial de versiones' })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: 'Registro de auditoría' })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: 'Ajustes de colaboración' })).toBeEnabled();
@@ -169,11 +205,17 @@ describe('the collaboration menu', () => {
     expect(screen.getByText(/workflow=workflow-1&invite=inv/)).toBeInTheDocument();
 
     // The people list opens inside the menu and is filled from the room's presence.
+    // Who is in the workflow on screen needs no workflow name under them.
     fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
     expect(screen.getByRole('menu')).toBeInTheDocument();
     expect(screen.getByText('Ada')).toBeInTheDocument();
     expect(screen.getByText('Me (You)')).toBeInTheDocument();
-    expect(screen.getAllByText('Assembly')).toHaveLength(2);
+    expect(screen.queryByText('Assembly')).toBeNull();
+    // Someone in another workflow is said to be there.
+    act(() => store.set(collabPresenceAtom, [
+      { session_id: 's-kim', user_id: 'kim', name: 'Kim', color: '#0d9488', role: 'editor', workflow_id: 'workflow-2' },
+    ]));
+    expect(screen.getByText('In Workflow workflow-2')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Version history' }));
     expect(store.get(activeModalAtom)?.id).toBe('versions');
@@ -234,9 +276,9 @@ describe('the collaboration menu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Comments' }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
-    // The list's own Close folds it and leaves the menu open.
+    // A second press on "Active users" folds it and leaves the menu open.
     openPeople();
-    fireEvent.click(screen.getByTitle('Close'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
     expect(peopleList()).toBeNull();
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });

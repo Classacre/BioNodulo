@@ -5,7 +5,7 @@
 // connection from there, and hands the open tab's edits to `collabRoom`.
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { apiGet } from '../api/client';
 import { isTunnelGuest, useEditorIdentity } from '../auth/identity';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
@@ -16,7 +16,7 @@ import i18n from '../i18n';
 import { getMcpRuntime } from '../mcp/runtime';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from '../state/appAtoms';
 import {
-  collabConnectionAtom, collabPresenceAtom, collabRoom, collabRoomIdAtom, NO_COLLAB_CONNECTION,
+  collabConnectionAtom, collabPresenceAtom, collabRoom, collabRoomIdAtom, collabUnansweredAtom, NO_COLLAB_CONNECTION, requestCollab,
   type CollabRoomSync,
 } from '../state/collabSession';
 import { logError } from '../state/logging';
@@ -48,8 +48,11 @@ export interface CollabLayerProps {
   getTabs: TabShell['getTabs'];
   /** Changes the tab at a place. */
   updateTab: TabShell['updateTab'];
-  /** Puts what a room holds into the tab at a place: not an edit of this person's. */
-  applyRemoteTab: (index: number, partial: Partial<Workflow>) => void;
+  /**
+   * Puts what a room holds into the tab of that workflow: not an edit of this
+   * person's. `change` is applied to the tab as it is when it lands.
+   */
+  applyRemoteTab: (workflowId: string, change: (tab: Workflow) => Partial<Workflow>) => void;
   /** Adds a blank tab after the last one and shows it. */
   addTab: () => void;
   showTab: (index: number) => void;
@@ -92,9 +95,15 @@ function CollabLayer({
     docs.setOwner(person);
   }, [docs, person]);
 
+  // Who this person is in the room of a workflow (set below, with the rooms' hosts).
+  const roleOf = useRef<(id: string) => RoomRole>(() => 'localHost');
+  // What an invitation handed a joined room's tab, until its room opens: the
+  // state edits made while the room was on its way were made from.
+  const [openedWith] = useState(() => new Map<string, Workflow>());
   const shell = useMemo<SessionShell>(() => ({
     getWorkflow: () => tabOf(workflowIdRef.current)!,
     openRoomTab: (id, room = {}) => {
+      if (room.content && !docs.get(id)?.sync) openedWith.set(id, { ...room.content, id });
       openRoomTab(shellRef.current, id, {
         content: room.content,
         // An open tab of that id is the room's tab only when it holds nothing,
@@ -108,7 +117,8 @@ function CollabLayer({
       if (room.content) shellRef.current.frameWorkflow(id);
     },
     openCloudWorkflow: id => shellRef.current.openCloudWorkflow(id),
-  }), [docs, tabOf]);
+    hostedRooms: () => docs.ids().filter(id => roleOf.current(id) === 'localHost'),
+  }), [docs, openedWith, tabOf]);
   const { session, ready, authDialog } = useCollabSession({ shell, accountSignIn });
 
   const editorMode = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
@@ -120,8 +130,10 @@ function CollabLayer({
   // Nor does a document outlive the session or its tab.
   const sessionActive = session.status === 'active';
   useEffect(() => {
-    if (!sessionActive) docs.dropAll();
-  }, [docs, sessionActive]);
+    if (sessionActive) return;
+    docs.dropAll();
+    openedWith.clear();
+  }, [docs, openedWith, sessionActive]);
   useEffect(() => {
     docs.retain(new Set(openWorkflowIds.split('\n')));
   }, [docs, openWorkflowIds]);
@@ -147,8 +159,12 @@ function CollabLayer({
     && !(requestedWorkflowId && requestedWorkflowId !== workflowId)
   ) ? workflowId : null;
   const {
-    room, localSessionId, connected, connecting, synced, offline, error, reconnectAttempt,
+    room, localSessionId, connected, connecting, synced, offline, error, reconnectAttempt, endedByHost,
   } = useCollab(roomId, identity, docs, person);
+  // The host ended the session: this person's goes too, and the workflow stays in its tab.
+  useEffect(() => {
+    if (endedByHost) requestCollab({ type: 'leave', endedByHost: true });
+  }, [endedByHost]);
 
   const setRoomId = useSetAtom(collabRoomIdAtom);
   useEffect(() => {
@@ -174,10 +190,12 @@ function CollabLayer({
     };
     return {
       getWorkflow: () => tabOf(id),
-      applyRemote: partial => {
-        const index = shellRef.current.getTabs().workflows.findIndex(tab => tab.id === id);
-        if (index >= 0) shellRef.current.applyRemoteTab(index, partial);
+      openedWith: () => {
+        const content = openedWith.get(id) ?? null;
+        openedWith.delete(id);
+        return content;
       },
+      applyRemote: change => shellRef.current.applyRemoteTab(id, change),
       onRemoteFill: () => shellRef.current.frameWorkflow(id),
       role,
       canWrite: () => {
@@ -203,6 +221,11 @@ function CollabLayer({
       noteMatched: content => docs.noteMatched(id, content),
       beforeReplace: () => workflowDocuments.contentReplaced(id, tabOf(id) ?? undefined),
       ask: askRoomQuestion,
+      onUnanswered: waiting => {
+        const store = getDefaultStore();
+        const ids = store.get(collabUnansweredAtom).filter(other => other !== id);
+        store.set(collabUnansweredAtom, waiting ? [...ids, id] : ids);
+      },
       keepCopy: (workflow, of) => {
         const name = workflow.name || i18n.t('common.untitled');
         const copy = {
@@ -218,6 +241,7 @@ function CollabLayer({
       onBound: () => stampRef.current(id),
     };
   });
+  roleOf.current = id => hostOf(id).role();
   const sessionIdRef = useRef(localSessionId);
   sessionIdRef.current = localSessionId;
 
@@ -268,13 +292,26 @@ function CollabLayer({
   useEffect(() => {
     docs.get(roomId)?.sync?.resume();
   }, [docs, roomId]);
+  // Only the room on screen has a connection: a room whose tab leaves the
+  // screen is not connected from then on, so an edit written into its
+  // document on return, before its connection is back, counts as unsent.
   useEffect(() => {
-    docs.get(roomId)?.sync?.noteConnection(connected);
+    const sync = room && room.workflowId === roomId ? docs.get(roomId)?.sync : null;
+    if (!sync) return;
+    sync.noteConnection(connected);
+    return () => sync.noteConnection(false);
   }, [docs, roomId, room, connected]);
-  // A rename reaches the room like any other edit.
+  // A rename reaches the room like any other edit. Only a rename: the name a
+  // tab shows when its room binds is not one (the room has it already, or the
+  // tab has just taken the room's and does not show it yet), and a tab renamed
+  // while another was on screen hands its name over when it comes back.
+  const shownName = useRef<{ workflowId: string; name: string } | null>(null);
   useEffect(() => {
-    if (roomId === workflowId) docs.get(roomId)?.sync?.bridge?.onNameChanged(workflowName);
-  }, [docs, roomId, room, workflowId, workflowName]);
+    const before = shownName.current;
+    shownName.current = { workflowId, name: workflowName };
+    if (roomId !== workflowId || before?.workflowId !== workflowId || before.name === workflowName) return;
+    docs.get(roomId)?.sync?.bridge?.onNameChanged(workflowName);
+  }, [docs, roomId, workflowId, workflowName]);
 
   useEffect(() => {
     if (!roomId) return;
@@ -305,6 +342,7 @@ function CollabLayer({
         target.sync.noteLocalEdit();
       },
       othersPresent: () => getRoster().length > 0,
+      askAgain: () => docs.get(roomId)?.sync?.resume(),
     };
     collabRoom.current = handle;
     return () => {
@@ -333,6 +371,7 @@ function CollabLayer({
   return (
     <AuthDialog
       isOpen={authDialog.open}
+      purpose={session.pending?.type === 'create' ? 'create' : 'join'}
       cloud={authDialog.cloud}
       onLogin={authDialog.onLogin}
       onLoginWithAccount={authDialog.onLoginWithAccount}

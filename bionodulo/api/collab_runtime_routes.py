@@ -29,6 +29,7 @@ from bionodulo.api.schemas import (
     CollabTunnelResponse,
     CreateCollabRoomRequest,
     CreateCollabRoomResponse,
+    EndCollabRoomsRequest,
     JoinCollabRoomRequest,
     JoinCollabRoomResponse,
     ShareWorkflowRequest,
@@ -374,6 +375,43 @@ async def collab_create_room(
         "created_at": created_at,
         "public_url": _same_origin_public_url(_public_base_from_request(request) or _recorded_public_url(request)),
     }
+
+
+# The close code a guest's socket gets when the host ends the session.
+SESSION_ENDED_CLOSE_CODE = 4410
+
+
+@collab_runtime_router.post("/collab/rooms/end")
+async def collab_end_rooms(
+    request: Request,
+    body: EndCollabRoomsRequest,
+) -> dict[str, list[str]]:
+    """The host ends the session of its rooms.
+
+    Everyone else in each room is disconnected with ``SESSION_ENDED_CLOSE_CODE``
+    so their editor says the session ended, and the room's invite links stop
+    working: the next session needs a new link. A room this caller may not
+    share is left alone. The room's content stays as it is.
+    """
+    payload = require_auth_payload(request)
+    _refuse_through_tunnel(request, "Only the host can end collaboration rooms")
+    caller_id = payload["sub"]
+    state = app_state(request)
+    invites = _temporary_invites(request)
+    ended: list[str] = []
+    for raw_id in body.workflow_ids:
+        workflow_id = _validate_workflow_id(raw_id)
+        if not state.permission_checker.can_share(workflow_id, caller_id):
+            continue
+        for token in [token for token, invite in invites.items() if invite.get("workflow_id") == workflow_id]:
+            invites.pop(token, None)
+        for socket in state.presence_manager.sockets_except_user(workflow_id, caller_id):
+            try:
+                await socket.close(code=SESSION_ENDED_CLOSE_CODE, reason="The host ended the session")
+            except Exception:
+                pass
+        ended.append(workflow_id)
+    return {"ended": ended}
 
 
 @collab_runtime_router.post("/collab/rooms/join", response_model=JoinCollabRoomResponse)

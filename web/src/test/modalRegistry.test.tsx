@@ -52,6 +52,7 @@ function shell(overrides: Partial<ModalShell> = {}): ModalShell {
     workflow,
     objectInfo: {},
     updateWorkflow: vi.fn(),
+    editNodes: vi.fn(),
     importWorkflow: vi.fn(),
     applyWorkflow: vi.fn(),
     submitBatch: vi.fn(),
@@ -106,16 +107,19 @@ describe('modal registry', () => {
 
   it('edits the nodes that were selected when the bulk dialog opened, in one update', async () => {
     const updateWorkflow = vi.fn();
-    render(<ModalHost shell={shell({ updateWorkflow })} />);
+    const editNodes = vi.fn();
+    render(<ModalHost shell={shell({ updateWorkflow, editNodes })} />);
     act(() => openModal('bulkParams', { nodeIds: ['a', 'c'] }));
     expect(await screen.findByRole('dialog', { name: 'Bulk stub' })).toHaveTextContent('a,c');
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
-    expect(updateWorkflow).toHaveBeenCalledTimes(1);
-    const next = updateWorkflow.mock.calls[0][0] as Workflow;
-    expect(next.nodes.map(node => node.params.threads)).toEqual([8, 2, 8]);
-    expect(next.nodes.every(node => !('absent' in node.params))).toBe(true);
+    // An edit of the nodes, not a replacement of the workflow.
+    expect(updateWorkflow).not.toHaveBeenCalled();
+    expect(editNodes).toHaveBeenCalledTimes(1);
+    const nodes = editNodes.mock.calls[0][0] as Workflow['nodes'];
+    expect(nodes.map(node => node.params.threads)).toEqual([8, 2, 8]);
+    expect(nodes.every(node => !('absent' in node.params))).toBe(true);
     expect(getNotificationsSnapshot()[0]?.tone).toBe('success');
   });
 });

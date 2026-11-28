@@ -83,6 +83,11 @@ export function attachAwareness(source: Awareness, user: CollabUser): () => void
   };
 }
 
+/** Whether a room is open on screen, so that there is anyone to tell where this person points. */
+export function hasAwareness(): boolean {
+  return awareness !== null;
+}
+
 /** The local participant's name, colour or role changed. */
 export function setLocalUser(user: CollabUser): void {
   awareness?.setLocalStateField('user', user);

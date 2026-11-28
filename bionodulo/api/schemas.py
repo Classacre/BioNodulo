@@ -258,6 +258,12 @@ class CollabTunnelResponse(BaseModel):
     message: str = Field(..., description="Human-readable status detail")
 
 
+class EndCollabRoomsRequest(BaseModel):
+    """Request body for POST /api/collab/rooms/end."""
+
+    workflow_ids: list[str] = Field(..., max_length=200, description="The rooms whose session the host ends")
+
+
 class JoinCollabRoomRequest(BaseModel):
     """Request body for POST /api/collab/rooms/join."""
 

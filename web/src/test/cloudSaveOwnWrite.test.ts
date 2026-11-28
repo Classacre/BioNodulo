@@ -975,10 +975,7 @@ describe('a tab alone in its collaboration room, in the editor', () => {
         const getWorkflow = () => latest.current.workflows.find(open => open.id === id) ?? null;
         const sync = new RoomSync(doc, id, roomHost({ current: null }, {
           getWorkflow,
-          applyRemote: partial => {
-            const index = latest.current.workflows.findIndex(open => open.id === id);
-            if (index >= 0) latest.current.updateWorkflowFromRoom(index, partial);
-          },
+          applyRemote: change => latest.current.updateWorkflowFromRoom(id, change),
           // A team member, whose tab is checked against the saved row.
           role: () => 'cloudMember',
           savedBase: () => rowBase(workflowDocuments, id, getWorkflow()),

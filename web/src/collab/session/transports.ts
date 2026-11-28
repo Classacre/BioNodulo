@@ -34,6 +34,8 @@ export interface SessionShell {
   openRoomTab: (workflowId: string, room?: { content?: Workflow; own?: boolean }) => void;
   /** Opens a team workflow in a tab and shows it; false when it cannot be opened. */
   openCloudWorkflow: (id: string) => Promise<boolean>;
+  /** The rooms of this session that this person hosts. */
+  hostedRooms: () => string[];
 }
 
 /** What an opened room adds to the session. */
@@ -44,7 +46,8 @@ export interface SessionTransport {
   create: (shell: SessionShell, t: TFunction) => Promise<OpenedRoom>;
   /** Joins the room a link names and tells the person. Resolves null when the room cannot be opened. */
   join: (target: CollabLinkTarget, shell: SessionShell, t: TFunction) => Promise<OpenedRoom | null>;
-  leave: () => void;
+  /** The person leaves the session, or (`endedByHost`) its host ended it. */
+  leave: (shell: SessionShell, how: { endedByHost: boolean }) => void;
 }
 
 function roleLabel(t: TFunction, role: string): string {
@@ -117,7 +120,13 @@ export const localRoomTransport: SessionTransport = {
     };
   },
 
-  leave() {
+  leave(shell, { endedByHost }) {
+    // The host ends the session of its rooms: everyone else in them is told,
+    // and their links stop working.
+    const hosted = endedByHost ? [] : shell.hostedRooms();
+    if (hosted.length > 0) {
+      apiPost('/api/collab/rooms/end', { workflow_ids: hosted }).catch((err: unknown) => logError('collab.room.end', err));
+    }
     // A tunnel address adopted from a link is dead once the room is left: the
     // next room on this machine talks to its own backend again.
     setCollabRemoteBase(null);

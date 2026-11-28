@@ -159,6 +159,14 @@ describe('a room on the local transport', () => {
     expect(provider.doc.isDestroyed).toBe(true);
   });
 
+  it('stops when the host ends the session, and says so', async () => {
+    const { result, provider } = await openRoom();
+    act(() => provider.connect());
+    act(() => provider.emit('connection-close', { code: 4410, reason: 'The host ended the session' }));
+    expect(result.current).toMatchObject({ connected: false, connecting: false, endedByHost: true, error: null });
+    expect(provider.shouldConnect).toBe(false);
+  });
+
   it('never hands out the document of the workflow that was on screen before', async () => {
     const { result, rerender, provider } = await openRoom('workflow-1');
     rerender({ id: 'workflow-2' });
@@ -311,6 +319,23 @@ describe('a room on the cloud transport', () => {
     await waitFor(() => expect(result.current.error).toBe('collab.connectionUnauthorized'));
     expect(result.current).toMatchObject({ connected: false, connecting: false });
     expect(provider.shouldConnect).toBe(false);
+  });
+
+  it('asks for the room again once the browser is back online, when it could not be asked offline', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    website.getCollabClientToken.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() => useCollab('workflow-1', user, docs));
+    await waitFor(() => expect(result.current.error).toBe('collab.connectionError'));
+    // Not given up on: the badge reads "offline", not a refusal.
+    expect(result.current.connecting).toBe(true);
+    expect(opened()).toHaveLength(0);
+
+    online.mockReturnValue(true);
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(result.current.room).not.toBeNull());
+    expect(website.getCollabClientToken).toHaveBeenCalledTimes(2);
+    online.mockRestore();
   });
 
   it('keeps trying when a new token could not be fetched because the website is unreachable', async () => {

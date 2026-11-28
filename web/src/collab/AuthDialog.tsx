@@ -9,6 +9,8 @@ import '../i18n/locales/en-surfaces/collab';
 
 interface AuthDialogProps {
   isOpen: boolean;
+  /** What the name is asked for: the person creates a link, or joins a session. */
+  purpose?: 'create' | 'join';
   onLogin: (name: string) => void;
   onClose: () => void;
   /**
@@ -36,7 +38,9 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, ...props }) => (isOpen 
 // Drawn by the shared dialog shell, so it takes its place on the dialog stack:
 // opened from the Share dialog it sits above it, owns Escape and focus until
 // it closes, and gives focus back to what opened it.
-const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({ onLogin, onClose, cloud = false, onLoginWithAccount }) => {
+const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
+  purpose = 'join', onLogin, onClose, cloud = false, onLoginWithAccount,
+}) => {
   const { t } = useTranslation();
   const [name, setName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -60,16 +64,31 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({ onLogin, on
   }, [cloud, onLogin, t]);
   const handleJoin = () => signIn(name.trim() || generateGuestName(), 'join');
   const handleGuest = () => signIn(generateGuestName(), 'guest');
+  const creating = purpose === 'create';
 
   return (
     <Dialog
-      title={t('collab.authJoinTitle')}
+      title={creating ? t('collab.authCreateTitle') : t('collab.authJoinTitle')}
       onClose={onClose}
-      width={380}
-      hideTitle
+      size="sm"
       initialFocus={nameRef}
       className="auth-dialog"
-      style={{ maxWidth: '90vw' }}
+      describedBy="auth-dialog-text"
+      footer={(
+        <>
+          {cloud && onLoginWithAccount && (
+            <button type="button" className="btn auth-dialog-account" onClick={onLoginWithAccount} disabled={isLoading}>
+              {t('collab.authLoginInstead')}
+            </button>
+          )}
+          <button type="button" className="btn" onClick={() => void handleGuest()} disabled={isLoading}>
+            {t('collab.authContinueAsGuest')}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => void handleJoin()} disabled={isLoading}>
+            {isLoading ? t('collab.authJoining') : creating ? t('collab.authCreateAction') : t('collab.authJoinAction')}
+          </button>
+        </>
+      )}
     >
       <div
         className="auth-dialog-form"
@@ -79,9 +98,7 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({ onLogin, on
           void handleJoin();
         }}
       >
-        <h2 className="auth-dialog-title">{t('collab.authJoinTitle')}</h2>
-        <p className="auth-dialog-text">{t('collab.authJoinDescription')}</p>
-
+        <p id="auth-dialog-text" className="auth-dialog-text">{t('collab.authNameDescription')}</p>
         <label className="auth-dialog-field">
           {t('collab.authDisplayNameLabel')}
           <input
@@ -94,24 +111,7 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({ onLogin, on
             disabled={isLoading}
           />
         </label>
-
         {error && <div className="auth-dialog-error" role="alert">{error}</div>}
-
-        <div className="auth-dialog-actions">
-          <button type="button" className="btn btn-primary" onClick={() => void handleJoin()} disabled={isLoading}>
-            {isLoading ? t('collab.authJoining') : t('collab.authJoinAction')}
-          </button>
-          <button type="button" className="btn" onClick={() => void handleGuest()} disabled={isLoading}>
-            {t('collab.authContinueAsGuest')}
-          </button>
-          {cloud && onLoginWithAccount && (
-            <button type="button" className="btn auth-dialog-account" onClick={onLoginWithAccount} disabled={isLoading}>
-              {t('collab.authLoginInstead')}
-            </button>
-          )}
-        </div>
-
-        <div className="auth-dialog-hint">{t('collab.authSecureTokenHint')}</div>
       </div>
     </Dialog>
   );

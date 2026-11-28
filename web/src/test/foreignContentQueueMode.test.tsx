@@ -95,7 +95,7 @@ function mountEditor(start: Workflow, triggerRun: () => void, latestRun?: () => 
   // The room's side, as the collaboration unit binds it.
   const bindRoom = (doc: Y.Doc, id: string, known: Partial<RoomHost> = {}) => new RoomSync(doc, id, roomHost({ current: null }, {
     getWorkflow: () => rendered.current.find(item => item.id === id) ?? null,
-    applyRemote: partial => hook.result.current.updateWorkflowFromRoom(rendered.current.findIndex(item => item.id === id), partial),
+    applyRemote: change => hook.result.current.updateWorkflowFromRoom(id, change),
     ...known,
   }));
   // What the shell does with a draft the assistant made and the person applied.

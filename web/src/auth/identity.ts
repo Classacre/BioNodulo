@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
-import { useAtomValue } from 'jotai';
+import { getDefaultStore, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { authUserAtom } from '../state/appAtoms';
+import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudInviteSessionAtom } from './inviteSession';
 import { getUserColor } from './userColor';
-import { readCollabLinkTarget } from '../collab/shareLinks';
+import { onQuickTunnel, readCollabLinkTarget } from '../collab/shareLinks';
 
 /** Who the person is to the others in a workflow: on cursors, comments and the people list. */
 export interface EditorIdentity {
@@ -36,12 +36,15 @@ export function useEditorIdentity(workflowId: string | null | undefined): Editor
 
 /**
  * Whether this page was served to a guest through a host's collaboration
- * tunnel: its address is a quick tunnel and it was opened with an invitation.
- * (A quick tunnel alone says nothing: people also publish their own BioNodulo
- * through one, and they are its host.) Through its collaboration tunnel a
- * host's backend serves the editor, the node catalogue and the room, and
- * nothing else: no files, settings, runs or assistant.
+ * tunnel. Through that tunnel a host's backend serves the editor, the node
+ * catalogue and the room, and nothing else: no files, settings, runs or
+ * assistant. The host says so in its config, also to a page reloaded without
+ * its invitation; until the config has come (or from a host too old to say),
+ * the address tells: a quick tunnel opened with an invitation. (A quick tunnel
+ * alone says nothing: people also publish their own BioNodulo through one,
+ * and they are its host.)
  */
-export function isTunnelGuest(): boolean {
-  return window.location.hostname.endsWith('.trycloudflare.com') && Boolean(readCollabLinkTarget()?.inviteToken);
+export function isTunnelGuest(config: Pick<CloudConfig, 'tunnelGuest'> | null = getDefaultStore().get(cloudConfigAtom)): boolean {
+  if (typeof config?.tunnelGuest === 'boolean') return config.tunnelGuest;
+  return onQuickTunnel() && Boolean(readCollabLinkTarget()?.inviteToken);
 }

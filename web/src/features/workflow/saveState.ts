@@ -32,8 +32,11 @@ export type TabSaveState = 'saved' | 'pending' | 'saving' | 'error' | 'conflict'
 
 export interface TabSave {
   state: TabSaveState;
-  /** Where the tab is stored: this computer, or its cloud row. */
-  where: 'local' | 'cloud';
+  /**
+   * Where the tab is stored: this computer, its cloud row, or (a workflow a
+   * share link let this person into) the row of the team it belongs to.
+   */
+  where: 'local' | 'cloud' | 'shared';
   /** When what is stored was stored (ms since the epoch), when known. */
   savedAt?: number;
 }
@@ -116,6 +119,7 @@ export function saveStateText(save: TabSave, t: TFunction, language: string, now
     case 'signedOut':
       return t('workflowTabs.save.signedOut');
     default: {
+      if (save.where === 'shared') return t('workflowTabs.save.savedShared');
       if (save.savedAt === undefined) {
         return t(save.where === 'local' ? 'workflowTabs.save.savedLocal' : 'workflowTabs.save.savedCloud');
       }

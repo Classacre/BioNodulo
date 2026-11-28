@@ -139,37 +139,37 @@ export default function VersionHistory({ workflowId, isOpen, onClose, onRestore 
           </button>
         )}
       >
-        {error && <div style={{ padding: '8px 14px', fontSize: 11, color: '#ef4444', background: '#ef444410' }}>{error}</div>}
+        {error && <div className="collab-sheet-error" role="alert">{error}</div>}
 
-        {/* Version list */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
-          {loading && versions.length === 0 && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--muted)' }}>{t('collab.versionHistoryLoading')}</div>}
-          {versions.length === 0 && !loading && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--muted)' }}>{t('collab.versionHistoryEmpty')}</div>}
+        <div className="version-list">
+          {loading && versions.length === 0 && <div className="collab-sheet-empty">{t('collab.versionHistoryLoading')}</div>}
+          {versions.length === 0 && !loading && <div className="collab-sheet-empty">{t('collab.versionHistoryEmpty')}</div>}
           {versions.map((v, idx) => (
-            <div key={v.id} style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                {/* Auto-save icon */}
-                <div style={{ marginTop: 2, fontSize: 12, color: v.auto_save ? '#94a3b8' : '#3b82f6' }} title={v.auto_save ? t('collab.versionHistoryAutoSaved') : t('collab.versionHistoryManualSave')}>
+            <div key={v.id} className="version-row">
+              <div className="version-head">
+                <span
+                  className={`version-kind${v.auto_save ? '' : ' is-manual'}`}
+                  title={v.auto_save ? t('collab.versionHistoryAutoSaved') : t('collab.versionHistoryManualSave')}
+                >
                   <Icon name={v.auto_save ? 'clock' : 'check'} size={12} />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                </span>
+                <div className="version-text">
+                  <div className="version-name">
                     {v.name || (v.auto_save
                       ? t('collab.versionHistoryAutoSaveName', { count: versions.length - idx })
                       : t('collab.versionHistoryVersionName', { count: versions.length - idx }))}
                   </div>
-                  <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 2 }}>
-                    {v.user_name} • {timeAgo(v.created_at, t)} • {t('collab.versionHistoryMeta', { nodes: v.node_count, edges: v.edge_count })}
+                  <div className="version-meta">
+                    {v.user_name} · {timeAgo(v.created_at, t)} · {t('collab.versionHistoryMeta', { nodes: v.node_count, edges: v.edge_count })}
                   </div>
                 </div>
               </div>
-              {/* Actions */}
-              <div style={{ display: 'flex', gap: 4, marginTop: 6, paddingLeft: 20 }}>
-                <button className="btn btn-xs" onClick={() => handleRestore(v.id)} style={{ fontSize: 9, padding: '2px 8px' }}>{t('collab.versionHistoryRestore')}</button>
+              <div className="version-actions">
+                <button type="button" className="btn btn-xs" onClick={() => handleRestore(v.id)}>{t('collab.versionHistoryRestore')}</button>
                 {idx < versions.length - 1 && (
-                  <button className="btn btn-xs" onClick={() => handleDiff(versions[idx + 1], v)} style={{ fontSize: 9, padding: '2px 8px' }}>{t('collab.versionHistoryDiff')}</button>
+                  <button type="button" className="btn btn-xs" onClick={() => handleDiff(versions[idx + 1], v)}>{t('collab.versionHistoryDiff')}</button>
                 )}
-                <button className="btn btn-xs" onClick={() => handleDelete(v.id)} style={{ fontSize: 9, padding: '2px 8px', color: '#ef4444' }}>{t('common.delete')}</button>
+                <button type="button" className="btn btn-xs is-danger" onClick={() => handleDelete(v.id)}>{t('common.delete')}</button>
               </div>
             </div>
           ))}

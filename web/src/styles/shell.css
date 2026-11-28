@@ -745,8 +745,13 @@ body.is-dragging-panel {
 
 @keyframes slideIn { from { transform: translateX(-20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 
+/* How far down the page the docks begin: under the top bar and the tabs.
+   Sheets that should line up with the docks read it. */
+:root { --shell-chrome-top: 76px; }
+
 /* Responsive */
 @media (max-width: 768px) {
+  :root { --shell-chrome-top: 0px; }
   .app-shell { grid-template-rows: auto 32px minmax(0, 1fr); }
   .app-shell > .topbar {
     min-width: 0;

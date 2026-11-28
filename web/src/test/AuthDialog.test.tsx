@@ -38,14 +38,24 @@ describe('AuthDialog i18n', () => {
       />,
     );
 
-    expect(screen.getByRole('heading', { name: 'Unirse a colaboración' })).toBeInTheDocument();
-    expect(screen.getByText('Ingresa tu nombre visible para colaborar en flujos de trabajo en tiempo real.')).toBeInTheDocument();
-    expect(screen.queryByText('Ingresa tu nombre visible para colaborar en workflows en tiempo real.')).not.toBeInTheDocument();
-    expect(screen.getByText('Nombre visible')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Tu nombre')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Unirse a la colaboración' })).toBeInTheDocument();
+    expect(screen.getByText('Las demás personas de la sesión ven este nombre junto a tu puntero y tus comentarios.')).toBeInTheDocument();
+    expect(screen.getByText('Tu nombre')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Por ejemplo, Ada')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Unirse' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continuar como invitado' })).toBeInTheDocument();
-    expect(screen.getByText('Tu sesión está autenticada con un token seguro.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Usar un nombre de invitado' })).toBeInTheDocument();
+    // Nothing is claimed about how the session is secured.
+    expect(screen.queryByText(/token/i)).not.toBeInTheDocument();
+  });
+
+  it('says it is for a new link when the person creates one', async () => {
+    const { default: AuthDialog } = await import('../collab/AuthDialog');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    render(<AuthDialog isOpen purpose="create" onLogin={() => undefined} onClose={() => undefined} />);
+    expect(screen.getByRole('dialog', { name: 'Create collaboration link' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create link' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Join' })).not.toBeInTheDocument();
   });
 
   it('renders known auth token failures from the active locale', async () => {
@@ -119,7 +129,7 @@ describe('AuthDialog i18n', () => {
       />,
     );
 
-    await userEvent.click(screen.getByRole('button', { name: 'Continue as Guest' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Use a guest name' }));
 
     expect(await screen.findByText('guest failed')).toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('collab.auth.guest', guestError);

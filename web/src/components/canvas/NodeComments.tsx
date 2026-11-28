@@ -109,9 +109,11 @@ export default function NodeComments({
           // Two elements: the anchor is positioned by transform, the badge
           // inside it animates. One element cannot do both, because the bounce
           // animates `transform` and would overwrite the placement.
+          // A selected node has its selection toolbar above it: the pin moves
+          // beside the node's header, where the toolbar does not cover it.
           <div
             key={`pin-${entry.nodeId}`}
-            className="collab-comment-anchor"
+            className={`collab-comment-anchor${node.selected ? ' is-beside' : ''}`}
             style={{ transform: `translate(${x}px, ${y}px)` }}
           >
             <button

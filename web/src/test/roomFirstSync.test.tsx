@@ -487,7 +487,7 @@ describe('parameters and comments', () => {
     const tab: TabRef = { current: hostTab };
     const doc = arrived(server);
     const sync = new RoomSync(doc, 'wf', roomHost(tab, {
-      applyRemote: partial => { tab.current = normalizeWorkflow({ ...tab.current!, ...partial }); },
+      applyRemote: change => { tab.current = normalizeWorkflow({ ...tab.current!, ...change(tab.current!) }); },
       countOthers: async () => 0,
     }));
     sync.start(true);
@@ -529,15 +529,15 @@ describe('parameters and comments', () => {
 
     // The guest adds a parameter: it reaches the host's tab.
     const added = [...parameters, { name: 'genome', type: 'STRING', value: 'hg38' }];
-    guest.current = { ...guest.current!, parameters: added };
     guestSync.bridge!.onParametersChanged(added);
+    guest.current = { ...guest.current!, parameters: added };
     syncFrom(guestDoc, hostDoc);
     expect(host.current?.parameters?.map(item => item.name)).toEqual(['threads', 'genome']);
 
     // The host changes one: it reaches the guest's.
     const changed = added.map(item => (item.name === 'threads' ? { ...item, value: 16 } : item));
-    host.current = { ...host.current!, parameters: changed };
     hostSync.bridge!.onParametersChanged(changed);
+    host.current = { ...host.current!, parameters: changed };
     syncFrom(hostDoc, guestDoc);
     expect(guest.current?.parameters?.find(item => item.name === 'threads')?.value).toBe(16);
     hostSync.stop();
@@ -752,6 +752,22 @@ describe('a team member whose saved workflow is newer than its room', () => {
     expect(api.current.activeWorkflow.id).toBe('saved-a');
     expect(roomNodes(doc)).toEqual([['a', { x: 2 }], ['b', {}], ['c', {}]]);
     expect(puts.filter(put => put.nodes.includes('z') && put.nodes.length === 3)).toEqual([]);
+    view.unmount();
+  }, 20000);
+
+  it('hands the revision Load latest takes to the room: its entries are set, the ones it lacks are deleted', async () => {
+    const { api, view, row } = await openCloudEditor(tuesday, R2);
+    const doc = openRoom('saved-a', new Y.Doc());
+    await waitFor(() => expect(roomNodes(doc)).toEqual([['a', { x: 2 }], ['b', {}], ['c', {}]]));
+
+    // Someone saves the row from elsewhere; this person, alone in the room, loads that revision.
+    const wednesday = workflow('saved-a', 'Team workflow', [node('a', { x: 3 }), node('d')]);
+    await website.saveCloudWorkflow(wednesday);
+    expect(row().updatedAt).not.toBe(R2);
+    await act(async () => { await api.current.loadLatest('saved-a'); });
+
+    expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 3 }], ['d', {}]]);
+    expect(roomNodes(doc)).toEqual(tabNodes(api.current.activeWorkflow));
     view.unmount();
   }, 20000);
 });

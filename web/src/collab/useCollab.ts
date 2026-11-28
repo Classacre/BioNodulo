@@ -20,6 +20,8 @@ import '../i18n/locales/en-surfaces/collab';
 
 /** The app's own collaboration socket closes with these when it refuses a participant. */
 const AUTH_CLOSE_CODES = new Set([4401, 4403]);
+/** ... and with this one when the host of the room ended the session. */
+const SESSION_ENDED_CLOSE_CODE = 4410;
 
 /** A room token is renewed this long before it expires. */
 export const TOKEN_RENEW_BEFORE_MS = 5 * 60_000;
@@ -41,6 +43,8 @@ export interface CollabRoomState {
   offline: boolean;
   error: string | null;
   reconnectAttempt: number;
+  /** The host of the room ended the session: nothing reconnects. */
+  endedByHost: boolean;
 }
 
 interface RoomAccess {
@@ -162,6 +166,7 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
   const [offline, setOffline] = useState(() => !navigator.onLine);
   const [error, setError] = useState<string | null>(null);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const [endedByHost, setEndedByHost] = useState(false);
   const localSessionIdRef = useRef<string>(newSessionId());
 
   const awarenessUser = useMemo<CollabUser>(() => ({
@@ -204,6 +209,7 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
     setSynced(false);
     setError(null);
     setReconnectAttempt(0);
+    setEndedByHost(false);
     // Locally the socket is opened with the stored sign-in token; without one
     // there is nothing to connect with. The cloud transport fetches its own.
     if (!workflowId || !hasIdentity) {
@@ -222,6 +228,8 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
     let renewedAt = 0;
     let expiresAt: number | null = null;
     let refusedRenewals = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryWhenOnline: (() => void) | null = null;
 
     const endSession = (message: string) => {
       if (!provider) return;
@@ -273,7 +281,25 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
       }
     };
 
-    const start = async () => {
+    // The website did not answer for the room's access (the network is down,
+    // or the website): asked again once the browser is back online, or after
+    // a while when it says it is online.
+    const startAgainLater = () => {
+      const again = () => {
+        if (retryWhenOnline) window.removeEventListener('online', retryWhenOnline);
+        retryWhenOnline = null;
+        retryTimer = undefined;
+        if (!cancelled) void start();
+      };
+      if (navigator.onLine) {
+        retryTimer = setTimeout(again, RENEW_RETRY_MS);
+        return;
+      }
+      retryWhenOnline = again;
+      window.addEventListener('online', again);
+    };
+
+    const start = async (): Promise<void> => {
       let access: RoomAccess;
       if (COLLAB_TRANSPORT === 'cloud') {
         try {
@@ -281,7 +307,12 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
         } catch (err) {
           logError('collab.token', err);
           if (cancelled) return;
-          if (isRefusal(err)) docs.drop(workflowId);
+          if (!isRefusal(err)) {
+            setError(tRef.current('collab.connectionError'));
+            startAgainLater();
+            return;
+          }
+          docs.drop(workflowId);
           setConnecting(false);
           setError(tRef.current(guestSessionFor(workflowId) ? 'collab.connectionSessionEnded' : 'collab.connectionUnauthorized'));
           return;
@@ -349,6 +380,12 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
         setConnected(false);
         setConnecting(p.shouldConnect);
         setReconnectAttempt(p.wsUnsuccessfulReconnects);
+        if (COLLAB_TRANSPORT === 'local' && event?.code === SESSION_ENDED_CLOSE_CODE) {
+          p.shouldConnect = false;
+          setConnecting(false);
+          setEndedByHost(true);
+          return;
+        }
         if (COLLAB_TRANSPORT === 'local' && event && AUTH_CLOSE_CODES.has(event.code)) {
           endSession(event.reason || tRef.current(event.code === 4403 ? 'collab.connectionForbidden' : 'collab.connectionUnauthorized'));
         }
@@ -371,6 +408,8 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
     return () => {
       cancelled = true;
       if (renewTimer !== undefined) clearTimeout(renewTimer);
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      if (retryWhenOnline) window.removeEventListener('online', retryWhenOnline);
       const closing = provider;
       provider = null;
       if (closing) {
@@ -392,5 +431,6 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
     offline,
     error,
     reconnectAttempt,
+    endedByHost,
   };
 }

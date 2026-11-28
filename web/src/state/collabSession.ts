@@ -3,8 +3,9 @@
 // connection. The collaboration unit (collab/CollabLayer) is loaded when a
 // session is first asked for; it runs the session and writes these atoms.
 
-import { useEffect, useMemo } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useState, type LazyExoticComponent } from 'react';
 import { atom, getDefaultStore, useAtom, useAtomValue } from 'jotai';
+import type CollabLayer from '../collab/CollabLayer';
 import { buildCollabRoomUrl, readCollabLinkTarget, type CollabLinkTarget } from '../collab/shareLinks';
 import { getMcpRuntime } from '../mcp/runtime';
 import { getSetting, setSetting, useSettingsReady } from '../settings/store';
@@ -17,7 +18,8 @@ export type CollabRequest =
   | { type: 'create' }
   /** Without a target the person is asked for a link. */
   | { type: 'join'; target?: CollabLinkTarget }
-  | { type: 'leave' };
+  /** `endedByHost`: the host of the room ended the session, not this person. */
+  | { type: 'leave'; endedByHost?: boolean };
 
 /** A create or join that waits for the person to sign in. */
 export type CollabAuthAction = { type: 'create' } | { type: 'join'; target: CollabLinkTarget };
@@ -36,6 +38,8 @@ export interface CollabSessionState {
   publicBaseUrl: string | null;
   /** The share link made for a cloud workflow, with the workflow it is for. */
   cloudLink: { workflowId: string; link: string } | null;
+  /** The last session ended because its host ended it (shown until the next one is asked for). */
+  endedByHost?: boolean;
 }
 
 export const IDLE_COLLAB_SESSION: CollabSessionState = {
@@ -68,6 +72,9 @@ export const NO_COLLAB_CONNECTION: CollabConnection = {
 };
 
 export const collabConnectionAtom = atom<CollabConnection>(NO_COLLAB_CONNECTION);
+
+/** The workflows whose room asked a question that was closed without an answer. */
+export const collabUnansweredAtom = atom<readonly string[]>([]);
 
 /** Who the backend says is in a room (local transport only; elsewhere the room's own presence is used). */
 export const collabPresenceAtom = atom<LivePresenceUser[]>([]);
@@ -108,7 +115,8 @@ export function useCollabWanted(): boolean {
 /**
  * Gives up on collaboration for now: what was asked for is dropped and the
  * unit is unloaded. For the unit's own failure to load or render, so that its
- * error can be closed; the next request loads it again.
+ * error can be closed (useCollabUnit then asks for its code again on the next
+ * request).
  */
 export function dismissCollab(): void {
   const store = getDefaultStore();
@@ -117,6 +125,25 @@ export function dismissCollab(): void {
   store.set(showAuthDialogAtom, false);
   store.set(collabLinkDroppedAtom, true);
   store.set(collabLoadedAtom, false);
+}
+
+/**
+ * The collaboration unit, loaded the first time a session is asked for, and
+ * what closing its error does. React keeps a lazy component's rejected import
+ * for good, so once the person has closed the error of a load that failed the
+ * component is made anew: the next request asks for the code again. Where the
+ * browser keeps the failed file as well, that request fails the same way, and
+ * the error's Reload is what brings it.
+ */
+export function useCollabUnit(): { Unit: LazyExoticComponent<typeof CollabLayer>; dismiss: () => void } {
+  const [attempt, setAttempt] = useState(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new attempt is a new lazy component
+  const Unit = useMemo(() => lazy(() => import('../collab/CollabLayer')), [attempt]);
+  const dismiss = useCallback(() => {
+    dismissCollab();
+    setAttempt(count => count + 1);
+  }, []);
+  return { Unit, dismiss };
 }
 
 /**
@@ -192,6 +219,8 @@ export interface CollabRoomSync {
   replaceWorkflow: (workflow: Workflow) => void;
   /** Someone else is in the room right now. */
   othersPresent: () => boolean;
+  /** Asks again a question about the room's tab that was closed without an answer. */
+  askAgain: () => void;
 }
 
 /** The room bound to the open tab, or null. Set by the collaboration unit. */

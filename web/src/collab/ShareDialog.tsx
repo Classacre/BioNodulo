@@ -1,11 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { apiGet, apiPost, apiDelete } from '../api/client';
 import { toast } from '../components/ui';
 import Dialog from '../components/ui/Dialog';
+import { authUserAtom } from '../state/appAtoms';
 import { logError } from '../state/logging';
-import { collabSessionAtom, requestCollab, useCollabShare } from '../state/collabSession';
+import { collabPresenceAtom, collabSessionAtom, requestCollab, useCollabShare } from '../state/collabSession';
+import { useRoster } from './awarenessStore';
 import { COLLAB_TRANSPORT } from './config';
 import '../i18n/locales/en-surfaces/collab';
 
@@ -85,6 +87,19 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
     }
   }, [workflowId]);
 
+  // A share names a person by their id; their name is known while they are in
+  // a session with this person (or is this person's own).
+  const presence = useAtomValue(collabPresenceAtom);
+  const roster = useRoster();
+  const me = useAtomValue(authUserAtom);
+  const names = useMemo(() => new Map<string, string>([
+    ...presence.map((person): [string, string] => [person.user_id, person.name]),
+    ...roster.map((person): [string, string] => [person.userId, person.name]),
+    ...(me ? [[me.id, me.name] as [string, string]] : []),
+  ]), [presence, roster, me]);
+  const nameOf = (share: ShareEntry) => share.name || names.get(share.user_id)
+    || t('collab.sharePersonNotHere', { id: share.user_id.slice(0, 10) });
+
   const roomLink = shareLink || (workflowId
     ? `${window.location.origin}${window.location.pathname}?workflow=${encodeURIComponent(workflowId)}`
     : '');
@@ -109,137 +124,80 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
     <Dialog
       title={t('collab.shareDialogTitle')}
       onClose={onClose}
-      width={420}
+      size="sm"
       maxHeight="90vh"
-      style={{ maxWidth: '90vw' }}
-      footer={<button className="btn btn-sm" onClick={onClose}>{t('common.close')}</button>}
+      className="share-dialog"
+      footer={<button type="button" className="btn btn-sm" onClick={onClose}>{t('common.close')}</button>}
     >
-        {!collabEnabled && (
-          <div style={{
-            padding: '9px 10px',
-            borderRadius: 6,
-            border: '1px solid var(--border)',
-            background: 'var(--surface-2)',
-            fontSize: 12,
-            color: 'var(--muted)',
-            marginBottom: 12,
-          }}>
-            {t('collab.shareOfflineNotice')}
-          </div>
-        )}
+      {!collabEnabled && <div className="share-notice">{t('collab.shareOfflineNotice')}</div>}
 
-        {userShares && <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+      {userShares && (
+        <div className="share-invite-row">
           <input
             type="text"
+            className="text-input"
+            aria-label={t('collab.userIdOrEmailPlaceholder')}
             placeholder={t('collab.userIdOrEmailPlaceholder')}
             value={userId}
             onChange={e => setUserId(e.target.value)}
             disabled={!collabEnabled}
-            style={{
-              flex: 1,
-              padding: '6px 10px',
-              borderRadius: 6,
-              border: '1px solid var(--border)',
-              background: 'var(--surface-2)',
-              color: 'var(--text)',
-              fontSize: 13,
-            }}
           />
           <select
+            className="select-input"
+            aria-label={t('collab.shareRoleLabel')}
             value={role}
             onChange={e => setRole(e.target.value as 'editor' | 'viewer')}
             disabled={!collabEnabled}
-            style={{
-              padding: '6px 10px',
-              borderRadius: 6,
-              border: '1px solid var(--border)',
-              background: 'var(--surface-2)',
-              color: 'var(--text)',
-              fontSize: 13,
-            }}
           >
             <option value="editor">{t('collab.shareRoleEditor')}</option>
             <option value="viewer">{t('collab.shareRoleViewer')}</option>
           </select>
-          <button className="btn btn-primary btn-sm" onClick={handleShare} disabled={!collabEnabled || !userId.trim()}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={handleShare} disabled={!collabEnabled || !userId.trim()}>
             {t('collab.invite')}
           </button>
-        </div>}
-
-        <div style={{ marginBottom: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>
-              {t('collab.roomLink')}
-            </div>
-            {linkCreated ? (
-              <button className="btn btn-sm" type="button" onClick={handleCopyLink}>{t('common.copy')}</button>
-            ) : (
-              <button className="btn btn-primary btn-sm" type="button" onClick={handleCreateLink} disabled={creatingLink}>
-                {creatingLink ? t('collab.creatingLink') : t('collab.createLink')}
-              </button>
-            )}
-          </div>
-          <div style={{
-            padding: '7px 8px',
-            border: '1px solid var(--border)',
-            borderRadius: 6,
-            background: 'var(--surface-2)',
-            fontSize: 11,
-            color: 'var(--muted)',
-            wordBreak: 'break-all',
-          }}>
-            {linkCreated ? roomLink : t('collab.createShareLinkHint')}
-          </div>
-          <div style={{ marginTop: 5, fontSize: 11, color: 'var(--muted)' }}>
-            {localShareLink
-              ? t('collab.localLinkWarning')
-              : t('collab.temporaryLinkHint')}
-          </div>
         </div>
+      )}
 
-        {userShares && <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: 'var(--muted)' }}>
-          {t('collab.sharedWith')}
-        </div>}
-        {!userShares ? null : loading ? (
-          <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 0' }}>{t('common.loading')}</div>
-        ) : shares.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 0' }}>{t('collab.noSharesYet')}</div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {shares.map(s => (
-              <div key={s.id} style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '6px 8px',
-                borderRadius: 6,
-                background: 'var(--surface-2)',
-                fontSize: 12,
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontWeight: 500 }}>{s.name || s.user_id}</span>
-                  <span style={{
-                    textTransform: 'uppercase',
-                    fontSize: 10,
-                    fontWeight: 700,
-                    padding: '1px 6px',
-                    borderRadius: 4,
-                    background: s.role === 'editor' ? '#dbeafe' : '#f3f4f6',
-                    color: s.role === 'editor' ? '#2563eb' : '#4b5563',
-                  }}>
-                    {s.role === 'owner' ? t('collab.role.owner') : s.role === 'editor' ? t('collab.shareRoleEditor') : t('collab.shareRoleViewer')}
-                  </span>
-                </div>
-                {/* The person who opened the room is listed too; their access is not a share to take back. */}
-                {s.role !== 'owner' && (
-                  <button className="btn btn-xs" onClick={() => handleRevoke(s.id)} style={{ color: '#ef4444' }}>
-                    {t('collab.revoke')}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+      <div className="share-section">
+        <div className="share-section-head">
+          <div className="share-section-title">{t('collab.roomLink')}</div>
+          {linkCreated ? (
+            <button className="btn btn-sm" type="button" onClick={handleCopyLink}>{t('common.copy')}</button>
+          ) : (
+            <button className="btn btn-primary btn-sm" type="button" onClick={handleCreateLink} disabled={creatingLink}>
+              {creatingLink ? t('collab.creatingLink') : t('collab.createLink')}
+            </button>
+          )}
+        </div>
+        <div className="share-link">{linkCreated ? roomLink : t('collab.createShareLinkHint')}</div>
+        <div className="share-hint">{localShareLink ? t('collab.localLinkWarning') : t('collab.temporaryLinkHint')}</div>
+      </div>
+
+      {userShares && <div className="share-section-title">{t('collab.sharedWith')}</div>}
+      {!userShares ? null : loading ? (
+        <div className="share-hint">{t('common.loading')}</div>
+      ) : shares.length === 0 ? (
+        <div className="share-hint">{t('collab.noSharesYet')}</div>
+      ) : (
+        <div className="share-list">
+          {shares.map(s => (
+            <div key={s.id} className="share-entry">
+              <span className="share-name" title={s.user_id}>
+                {nameOf(s)}{me?.id === s.user_id ? ` ${t('collab.userListYouSuffix')}` : ''}
+              </span>
+              <span className="share-role" data-role={s.role}>
+                {s.role === 'owner' ? t('collab.role.owner') : s.role === 'editor' ? t('collab.shareRoleEditor') : t('collab.shareRoleViewer')}
+              </span>
+              {/* The person who opened the room is listed too; their access is not a share to take back. */}
+              {s.role !== 'owner' && (
+                <button type="button" className="btn btn-xs is-danger" onClick={() => handleRevoke(s.id)}>
+                  {t('collab.revoke')}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </Dialog>
   );
 };

@@ -1,7 +1,7 @@
 import type { DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
 import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
-import { lazy, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import EditorShell from './components/layout/EditorShell';
@@ -97,7 +97,7 @@ import { safeValidateHostStatus } from './api/validators';
 import { getLocalTemplateWorkflow } from './localTemplates';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from './state/appAtoms';
 import {
-  collabRoom, collabRoomIdAtom, collabSessionAtom, dismissCollab, useCollabBackendSwitch, useCollabWanted,
+  collabRoom, collabRoomIdAtom, useCollabBackendSwitch, useCollabUnit, useCollabWanted,
 } from './state/collabSession';
 import { focusModeAtom } from './state/layoutAtoms';
 import { batchCountAtom, hostStatusAtom, runSubmittingAtom } from './state/runAtoms';
@@ -109,8 +109,6 @@ import { getMcpRuntime } from './mcp/runtime';
 import { record } from './mcp/hostUtils';
 import type { Workflow, WorkflowNode, TemplateInfo, HostStatus } from './types';
 
-// Collaboration is loaded the first time a session is asked for.
-const CollabLayer = lazy(() => import('./collab/CollabLayer'));
 
 type Comment = NonNullable<Workflow['comments']>[number];
 
@@ -136,7 +134,7 @@ export default function App() {
   const settingsReady = useSettingsReady();
   const {
     workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, tabSaves, saveStateOf, resolveReport,
-    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reopenTabs,
+    setWorkflow, updateWorkflow, editWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reopenTabs,
     reorderWorkflows, setActiveIndex, isCloudRow,
     openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow, setSharedWorkflow, loadLatest, saveAsCopy,
     cloudSaveStates, retryCloudSave,
@@ -276,7 +274,7 @@ export default function App() {
   // Host-only features run only in a resolved, non-editor config, and never
   // for a guest of someone else's host: that host refuses its event stream,
   // its queue and its status to them.
-  const hostGuest = useMemo(isTunnelGuest, []);
+  const hostGuest = isTunnelGuest(cloudConfig);
   const hostFeaturesEnabled = configResolved && !editorMode && !hostGuest;
   // Optional Clerk sign-in for self-host when a publishable key is configured
   // and we are not in cloud auto-login mode. No-op otherwise.
@@ -487,7 +485,7 @@ export default function App() {
   // open tab's edits are handed to its room through collabRoom.
   const currentUser = useEditorIdentity(activeWorkflowId);
   const collabWanted = useCollabWanted();
-  const collabSessionOpen = useAtomValue(collabSessionAtom).status !== 'idle';
+  const { Unit: CollabLayer, dismiss: dismissCollabUnit } = useCollabUnit();
   const collabSessionActive = useAtomValue(collabRoomIdAtom) === activeWorkflowId;
   useDeepLinkJoin();
 
@@ -516,9 +514,9 @@ export default function App() {
   const workflowComments = useMemo<Comment[]>(() => activeWorkflow.comments ?? [], [activeWorkflow.comments]);
 
   const applyComments = useCallback((next: Comment[]) => {
-    updateWorkflow(activeIndex, { comments: next });
     collabRoom.current?.onCommentsChanged(next);
-  }, [activeIndex, updateWorkflow]);
+    editWorkflow(activeIndex, { comments: next });
+  }, [activeIndex, editWorkflow]);
 
   const handleAddComment = useCallback((content: string, nodeId: string | null, parentId: string | null) => {
     const now = new Date().toISOString();
@@ -601,7 +599,7 @@ export default function App() {
       collabRoom.current?.onEdgesChanged(state.edges);
       collabRoom.current?.onGroupsChanged(state.groups);
       collabRoom.current?.onParametersChanged(state.parameters);
-      updateWorkflow(activeIndex, {
+      editWorkflow(activeIndex, {
         nodes: state.nodes, edges: state.edges, groups: state.groups, parameters: state.parameters,
       });
       if (state.viewport) canvasRef.current?.setViewport(state.viewport);
@@ -642,9 +640,10 @@ export default function App() {
   const [snapToGrid] = useSetting('bionodulo.snapToGrid');
   const [showMinimap] = useSetting('bionodulo.showMinimap');
 
+  // An edit of the canvas, made from the workflow as last drawn.
   const updateActive = useCallback((partial: Partial<Workflow>) => {
-    updateWorkflow(activeIndex, partial);
-  }, [activeIndex, updateWorkflow]);
+    editWorkflow(activeIndex, partial);
+  }, [activeIndex, editWorkflow]);
 
   const handleNodesChange = useCallback((nodes: WorkflowNode[]) => {
     if (!queueHistoryPatch({ nodes })) return;
@@ -957,10 +956,14 @@ export default function App() {
         node_count: entry.nodeCount ?? 0,
       } as TemplateInfo;
       await handleLoadTemplate(template);
-    } else if (collabSessionOpen) {
-      setRequestedWorkflowId(entry.id);
+      return;
     }
-  }, [collabSessionOpen, handleLoadTemplate, setRequestedWorkflowId]);
+    // A workflow opened before is shown when its tab is open. Asking for it as
+    // the room to wait for would close the session's room until a tab of that
+    // id came on screen.
+    const index = workflowsStateRef.current.findIndex(open => open.id === entry.id);
+    if (index >= 0) setActiveIndex(index);
+  }, [handleLoadTemplate, setActiveIndex]);
 
   const handleImport = useCallback((wf: Workflow) => {
     if (browserStorageScopeRef.current !== browserStorageOwnership) return;
@@ -1198,8 +1201,10 @@ export default function App() {
   // Auto-validate and resolve on workflow change. Notes, frames and reroutes
   // only draw and the backend executor already filters them out, so a
   // workflow that contains only those is treated as "empty" for
-  // resolve/validate purposes.
+  // resolve/validate purposes. Someone else's host checks nothing for its
+  // guest: it runs nothing of theirs.
   useEffect(() => {
+    if (hostGuest) return;
     if (!(latestWorkflowRef.current.nodes || []).some(node => !isDrawingOnly(node))) {
       clearResolveReport();
       return;
@@ -1210,13 +1215,13 @@ export default function App() {
       void resolve(workflow);
     }, 2000);
     return () => clearTimeout(timer);
-  }, [workflowResolveKey, validate, resolve, clearResolveReport]);
+  }, [workflowResolveKey, validate, resolve, clearResolveReport, hostGuest]);
 
   const latestRun = useAtomValue(latestRunAtom);
   // A tab in a room, or holding content from a room or the assistant, is run by a press only.
   const queuePause = useQueuePause(activeWorkflow.id);
   const { queueMode, setQueueMode } = useQueueMode({
-    enabled: !editorMode,
+    enabled: !editorMode && !hostGuest,
     contentKey: workflowResolveKey,
     submitting,
     paused: queuePause !== null,
@@ -1311,7 +1316,7 @@ export default function App() {
           {editorMode && <CloudLogPersistence storageKey={cloudLogsKey} />}
           {doiUploadRequest && <DoiUploadOverlay request={doiUploadRequest} />}
           {collabWanted && (
-            <LazySurface name={t('settings.section.collaboration')} onClose={dismissCollab}>
+            <LazySurface name={t('settings.section.collaboration')} onClose={dismissCollabUnit}>
               <CollabLayer
                 workflowId={activeWorkflowId}
                 workflowName={activeWorkflow.name}
@@ -1431,6 +1436,10 @@ export default function App() {
         workflow: activeWorkflow,
         objectInfo,
         updateWorkflow: next => updateWorkflow(activeIndex, next),
+        editNodes: nodes => {
+          collabRoom.current?.onNodesChanged(nodes);
+          editWorkflow(activeIndex, { nodes });
+        },
         importWorkflow: handleImport,
         applyWorkflow: handleApplyWorkflow,
         markExported: markSaved,

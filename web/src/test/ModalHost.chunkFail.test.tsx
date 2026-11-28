@@ -53,7 +53,7 @@ const store = getDefaultStore();
 
 const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'W', description: '', nodes: [], edges: [], groups: [] };
 const shell: ModalShell = {
-  workflow, objectInfo: {}, updateWorkflow: vi.fn(), importWorkflow: vi.fn(),
+  workflow, objectInfo: {}, updateWorkflow: vi.fn(), editNodes: vi.fn(), importWorkflow: vi.fn(),
   applyWorkflow: vi.fn(), submitBatch: vi.fn(), focusNode: vi.fn(), openRecent: vi.fn(), openCloudWorkflow: vi.fn(), newCloudWorkflow: vi.fn(),
 };
 
