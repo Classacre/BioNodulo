@@ -142,7 +142,7 @@ export default function UserList({
                 <button
                   type="button"
                   className="btn btn-icon btn-xs"
-                  aria-label={t('collab.userListManageAccess')}
+                  title={t('collab.userListManageAccess')}
                   aria-expanded={menuFor === itemKey}
                   onClick={() => setMenuFor(menuFor === itemKey ? null : itemKey)}
                 >
