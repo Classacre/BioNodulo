@@ -2,7 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import helper_script
+from bionodulo.core.paths import helper_script, script_folder_made
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.command_node import NodeConfigError
 
@@ -119,7 +119,7 @@ class ModifyLoomNode(CommandNode):
             # it ignores PYTHONSAFEPATH: the script gets a folder made for it that holds
             # nothing else, never the step folder, where another step can write.
             commands.append(
-                'script_folder="$(mktemp -d .modify_loom_import-XXXXXXXX)" && '
+                f"{script_folder_made('modify_loom_import')}"
                 "cat > \"$script_folder/modify_loom_import.py\" <<'PY' && "
                 'PYTHONSAFEPATH=1 python "$script_folder/modify_loom_import.py"\n'
                 f"{cls._import_script_body(inputs)}\nPY"

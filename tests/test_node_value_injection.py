@@ -555,12 +555,14 @@ def test_anndata_manipulate_runs_with_values_as_data(registry: NodeRegistry, tmp
     for function, inputs in _anndata_cases(value).items():
         run_dir = tmp_path / function
         command = _prepared_command(node_class, inputs, run_dir)
+        (script_file,) = (run_dir / "anndata_manipulate").glob(".anndata_manipulate-*/anndata_manipulate.py")
+        script = script_file.read_text(encoding="utf-8")
         ran = _shell(tmp_path, str(command), {"python": f'exec "{python}" "$@"'}, PYTHONPATH=str(stubs))
 
         assert ran.returncode == 0, (function, ran.stderr)
         assert not _markers(tmp_path), function
-        (script_file,) = (run_dir / "anndata_manipulate").glob(".anndata_manipulate-*/anndata_manipulate.py")
-        script = script_file.read_text(encoding="utf-8")
+        # The folder made for the script is gone once the command has ended.
+        assert not script_file.parent.exists()
         assert value not in script
         compile(script, "anndata_manipulate.py", "exec")
         if function != "split_on_obs":

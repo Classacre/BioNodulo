@@ -9,6 +9,8 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import stat
+import tempfile
 import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path, PureWindowsPath
@@ -676,3 +678,75 @@ def scratch_place_refusal(input_name: str, value: object, *, output: object = No
         f"existing scratch folder outside the BioNodulo workspace and the folders BioNodulo owns: "
         f"{printable_name(str(value))!r} {problem}"
     )
+
+
+# Python started by a tool step.
+#
+# For code given with "python -c", on standard input ("python -") and for
+# "python -m", Python puts the working folder first on the module path, and
+# that is the step folder, where another step can leave a module. Isolated mode
+# (-I) leaves the folder out on every version but also drops PYTHONPATH, the
+# user's site-packages and PYTHONUNBUFFERED, so a tool installed with
+# "pip install --user" was no longer found and its log came in bursts. -P and
+# PYTHONSAFEPATH leave out only that folder, but from Python 3.11 on, and the
+# Python of a tool's environment may be older. So the code given to Python
+# takes that first entry off the module path before it imports anything: the
+# entry is added after start-up, and nothing is imported from it before the
+# code runs. With -P or PYTHONSAFEPATH in effect there is no such entry.
+PYTHON_WITHOUT_WORKING_FOLDER = (
+    'import sys\nif not getattr(sys.flags, "safe_path", False):\n    del sys.path[0]\n'
+)
+
+
+def script_folder_made(name: str) -> str:
+    """Shell text that makes ``$script_folder``, a new hidden folder for one script, ending in ``&& ``.
+
+    A script a node writes lies alone in a folder made for it, never in the
+    step folder: Python puts a script's own folder first on the module path.
+    The folder is removed when the shell ends, so a run again in the same step
+    folder does not leave one more behind each time.
+    """
+    return f'script_folder="$(mktemp -d .{name}-XXXXXXXX)" && trap \'rm -rf -- "$script_folder"\' EXIT && '
+
+
+def _real_entry(path: Path, kind: int) -> bool:
+    """Whether *path* is itself a folder (``stat.S_IFDIR``) or a file (``stat.S_IFREG``): no link, no junction."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    if getattr(status, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+        return False
+    return stat.S_IFMT(status.st_mode) == kind
+
+
+def new_script_folder(step: Path, script_name: str) -> Path:
+    """A new folder in *step* for the script *script_name* alone (see :func:`script_folder_made`).
+
+    The folders earlier runs made there for it are removed first, so they do
+    not pile up: only a real folder holding nothing but a regular file of that
+    name, never a link or what a link points to.
+    """
+    stem = Path(script_name).stem
+    for earlier in step.glob(f"{stem}-*"):
+        if not _real_entry(earlier, stat.S_IFDIR):
+            continue
+        try:
+            entries = list(earlier.iterdir())
+            if [entry.name for entry in entries] == [script_name] and _real_entry(entries[0], stat.S_IFREG):
+                entries[0].unlink()
+                earlier.rmdir()
+        except OSError:
+            continue
+    return Path(tempfile.mkdtemp(prefix=f"{stem}-", dir=step))
+
+
+def python_code_start(code: str) -> list[str]:
+    """``python -u -c <code>``, unbuffered, with the working folder taken off the module path first."""
+    return ["python", "-u", "-c", PYTHON_WITHOUT_WORKING_FOLDER + code]
+
+
+def python_module_start(module: str) -> list[str]:
+    """What ``python -u -m <module>`` does, without the working folder on the module path."""
+    # Double quotes only, so the code stays readable when the command is quoted for a shell.
+    return python_code_start(f'import runpy\nrunpy.run_module("{module}", run_name="__main__", alter_sys=True)\n')

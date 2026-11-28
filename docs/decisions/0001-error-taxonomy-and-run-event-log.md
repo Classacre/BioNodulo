@@ -43,9 +43,12 @@ survived, and retry events were unrecoverable.
    value N above 0, the finished runs beyond the N that finished last are
    deleted with their events at start-up and whenever a run finishes (by
    finish time, so a long run started before shorter ones is kept as long as
-   the in-memory history shows it); before the first
+   the in-memory history shows it). A run cancelled while it executes is
+   stored as cancelled at once but is neither deleted nor counted until it has
+   ended. Before the first
    deletion the database is copied once to `runs.db.pre-prune-<YYYYMMDD>.bak`
-   beside it. `bionodulo.queueHistorySize` only bounds how many finished
+   beside it (written under a temporary name and renamed when complete, so a
+   copy cut short is never taken for the backup). `bionodulo.queueHistorySize` only bounds how many finished
    runs are held in memory at start-up and while the server runs; older runs
    stay in `runs.db` and are read from there (`GET /api/runs`,
    `GET /api/runs/{run_id}`, its events and logs).

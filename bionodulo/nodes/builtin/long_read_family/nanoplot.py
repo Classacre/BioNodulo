@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.core.paths import python_code_start
+
 from .adapter import (
     LongReadCommandNode,
     option_value,
@@ -52,8 +54,8 @@ class NanoPlotQCNode(LongReadCommandNode):
     OUTPUT_FILENAMES = ("NanoPlot-report.html", "NanoStats.txt")
     REQUIRED_EXECUTABLES = ["NanoPlot"]
     # "python -c" puts the working folder first on the module path, where another
-    # step can leave a module. -I (isolated mode) leaves it out on every version;
-    # PYTHONSAFEPATH=1 does so from Python 3.11 on.
+    # step can leave a module: PYTHONSAFEPATH=1 leaves it out from Python 3.11 on,
+    # python_code_start's code on every version.
     ENV_VARS = {"PYTHONSAFEPATH": "1"}
     # python-kaleido is pinned to 0.2.1 because nanoplotter imports
     # `kaleido.scopes.plotly`, which kaleido 1.x removed. bioconda's nanoplot
@@ -181,4 +183,4 @@ class NanoPlotQCNode(LongReadCommandNode):
         key, paths = selected
         command.append(cls.INPUT_FLAGS[key])
         command.extend(paths)
-        return ["python", "-I", "-c", _NANOPLOT_DRIVER, *command[1:]]
+        return [*python_code_start(_NANOPLOT_DRIVER), *command[1:]]

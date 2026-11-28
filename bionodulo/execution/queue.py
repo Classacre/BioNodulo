@@ -293,12 +293,14 @@ class RunQueue:
     def _prune_store(self) -> None:
         """Apply the retention setting to the store (nothing is deleted when it is 0).
 
-        Called once a finished run is persisted as finished, so it counts.
+        Called once a finished run is persisted as finished, so it counts. A
+        run cancelled while it executes is stored as cancelled at once but is
+        spared until it has ended, with its whole event log.
         """
         if self._store is None or not self._retention:
             return
         try:
-            removed = self._store.prune(self._retention)
+            removed = self._store.prune(self._retention, executing=tuple(self._running))
         except Exception:
             logger.exception("Failed to prune the run store")
             return
@@ -848,7 +850,7 @@ class RunQueue:
         self._history.clear()
         if self._store is not None:
             try:
-                self._store.clear_terminal()
+                self._store.clear_terminal(executing=tuple(self._running))
             except Exception:
                 logger.exception("Failed to clear terminal runs from store")
         return cleared

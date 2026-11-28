@@ -25,7 +25,6 @@ import logging
 import math
 import os
 import re
-import shlex
 import tempfile
 import time
 import traceback
@@ -293,11 +292,17 @@ class ExecutionContext:
 
         Pass the whole shell command as ONE argument to a shell that itself runs
         inside the prefix, so the operators are interpreted in there.
+
+        The result is an argument list, started without a shell. Joined into
+        one line with POSIX quoting it would go to the platform's shell, which
+        on Windows is cmd.exe: cmd.exe does not read single quotes, so the
+        quoted pixi path was no program name and an "&" inside the command
+        ended the line there.
         """
         if not env_prefix:
             return cmd
         if isinstance(cmd, str):
-            return " ".join(shlex.quote(part) for part in [*env_prefix, "bash", "-c", cmd])
+            return [*env_prefix, "bash", "-c", cmd]
         return env_prefix + list(cmd)
 
     async def run_command(
@@ -326,8 +331,8 @@ class ExecutionContext:
             stderr_path = self.node_dir / "stderr.log"
 
         wrapped_cmd: str | list[str] = self._wrap_with_env_prefix(cmd, self.env_prefix)
-        # A shell command wrapped for an environment is quoted as one argument
-        # of "bash -c". Its secrets are masked before that quoting, which
+        # A shell command wrapped for an environment is shown as one quoted
+        # argument of "bash -c". Its secrets are masked before that quoting, which
         # would hide them from the mask (-u 'a:b c' reads -u '"'"'a:b c'"'"').
         if self.env_prefix and isinstance(cmd, str):
             shown_cmd = display_command([*self.env_prefix, "bash", "-c", shown_cmd or cmd])

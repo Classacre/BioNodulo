@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import tarfile
 import tempfile
 import time
@@ -677,15 +678,44 @@ def _materialise_example_entry(entry: Any, dest: Path, examples_root: Path) -> b
     return made
 
 
+# How long a temporary file of a download stays untouched while that download
+# is still in progress (the downloader waits up to 300 s for each read).
+_DOWNLOAD_IN_PROGRESS_SECONDS = 15 * 60
+
+
+def _download_in_progress(path: Path, entries: set[Path]) -> bool:
+    """Whether *path* is the temporary file of a download of one of *entries* that is still being written.
+
+    Another input node of the same run, another run or another app on the
+    same workspace may be fetching an entry of the same folder right now
+    (bionodulo.manager.example_data._download_url writes ".<name>.download-*.part"
+    and ".<name>.decoded-*.part" beside the entry). Removing that file would
+    fail the other download (on Windows it fails this one: the file is open).
+    One left behind by a download that stopped is removed once it is stale.
+    """
+    name = path.name
+    if not name.endswith(".part") or not any(
+        path.parent == entry.parent and name.startswith((f".{entry.name}.download-", f".{entry.name}.decoded-"))
+        for entry in entries
+    ):
+        return False
+    try:
+        status = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(status.st_mode) and time.time() - status.st_mtime < _DOWNLOAD_IN_PROGRESS_SECONDS
+
+
 def _clear_strays(folder: Path, entries: list[Path]) -> None:
     """Remove from *folder* all but *entries* and the folders that hold them.
 
     Such a folder is handed to a tool whole, so a file this downloader did not
-    put there must not travel with it.
+    put there must not travel with it. A download of one of the entries that
+    another worker has in progress is left alone (:func:`_download_in_progress`).
     """
     keep = set(entries)
     for path in sorted(_tree(folder), key=lambda item: len(item.parts), reverse=True):
-        if path in keep:
+        if path in keep or _download_in_progress(path, keep):
             continue
         if path.is_dir() and not path.is_symlink() and any(kept.is_relative_to(path) for kept in keep):
             continue

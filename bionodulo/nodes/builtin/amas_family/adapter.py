@@ -2,7 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import helper_folder
+from bionodulo.core.paths import helper_folder, python_module_start
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.command_node import NodeConfigError
 
@@ -13,10 +13,10 @@ AMAS_TOOL_DIR = "BIONODULO_AMAS_TOOL_DIR"
 # working folder itself: `python -m` puts the working folder first on the module
 # path, so an input labelled like a module (argparse.py) would be imported as code.
 AMAS_INPUT_DIR = "amas_inputs"
-# Another step can still leave a module in the working folder itself: -I
-# (isolated mode) leaves that folder off the module path on every version,
-# PYTHONSAFEPATH=1 from Python 3.11 on.
-AMAS_MODULE = ["PYTHONSAFEPATH=1", "python", "-I", "-m", "amas.AMAS"]
+# Another step can still leave a module in the working folder itself:
+# PYTHONSAFEPATH=1 leaves that folder off the module path from Python 3.11 on,
+# python_module_start's code on every version.
+AMAS_MODULE = ["PYTHONSAFEPATH=1", *python_module_start("amas.AMAS")]
 
 
 def _plain_file_name(label: str) -> bool:

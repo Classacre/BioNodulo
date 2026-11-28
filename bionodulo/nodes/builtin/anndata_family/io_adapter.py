@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import script_folder_made
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
@@ -56,7 +57,7 @@ class AnnDataExportNode(CommandNode):
         # nothing else, never the step folder, where another step can write.
         return (
             f"mkdir -p {shlex.quote(out)} && cd {shlex.quote(out)} && "
-            'script_folder="$(mktemp -d .anndata_export-XXXXXXXX)" && '
+            f"{script_folder_made('anndata_export')}"
             "cat > \"$script_folder/anndata_export.py\" <<'PY' && "
             'PYTHONSAFEPATH=1 python "$script_folder/anndata_export.py"\n'
             f"{cls._script_body(inputs)}\n"
@@ -250,7 +251,7 @@ class AnnDataImportNode(CommandNode):
         commands = [f"mkdir -p {shlex.quote(out)}", f"cd {shlex.quote(out)}", *cls._stage_commands(inputs)]
         # The script gets a folder made for it that holds nothing else, as in AnnDataExportNode.
         commands.append(
-            'script_folder="$(mktemp -d .anndata_import-XXXXXXXX)" && '
+            f"{script_folder_made('anndata_import')}"
             "cat > \"$script_folder/anndata_import.py\" <<'PY' && "
             'PYTHONSAFEPATH=1 python "$script_folder/anndata_import.py"\n'
             f"{cls._script_body(inputs)}\nPY"

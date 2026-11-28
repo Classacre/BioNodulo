@@ -18,9 +18,14 @@ def hyphy_library(program: str = "hyphy") -> str:
     """Shell text that sets hyphy_library to the library installed with ``program``, or stops the step.
 
     hyphy and HYPHYMPI are built from the same main() and installed side by
-    side, with the library in share/hyphy under the same prefix.
+    side, with the library in share/hyphy under the same prefix. A missing
+    program is named as such first: the library lookup would otherwise send the
+    person to HYPHY_PATH, which cannot help.
     """
     return (
+        f'{{ command -v {program} >/dev/null || '
+        f'{{ echo "HyPhy\'s program {program} was not found on PATH; install HyPhy (the hyphy package)" >&2; '
+        'exit 127; }; } && '
         f'hyphy_library="${{HYPHY_PATH:-$(dirname "$(command -v {program})")/../share/hyphy}}" && '
         '{ case "$hyphy_library" in /*) test -f "$hyphy_library/TemplateBatchFiles/files.lst" ;; *) false ;; esac || '
         '{ echo "HyPhy\'s installed library was not found at $hyphy_library; set HYPHY_PATH to the folder '

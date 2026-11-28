@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import script_folder_made
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
@@ -208,7 +209,7 @@ class AnnDataInspectNode(CommandNode):
         # it ignores PYTHONSAFEPATH: the script gets a folder made for it that holds
         # nothing else, never the step folder, where another step can write.
         commands.append(
-            'script_folder="$(mktemp -d .anndata_inspect-XXXXXXXX)" && '
+            f"{script_folder_made('anndata_inspect')}"
             "cat > \"$script_folder/anndata_inspect.py\" <<'PY' && "
             'PYTHONSAFEPATH=1 python "$script_folder/anndata_inspect.py"\n'
             f"{cls._script_body(inputs)}\nPY"

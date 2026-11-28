@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from bionodulo.core.paths import python_code_start
+
 from .adapter import SyntheticBiologyCommandNode, path_value, validate_bool, validate_choice
 
 
@@ -21,8 +23,8 @@ class SBOLDesignImportNode(SyntheticBiologyCommandNode):
     RETURN_NAMES = ("normalized_sbol", "summary")
     REQUIRED_EXECUTABLES = ["python"]
     # "python -c" puts the working folder first on the module path, where another
-    # step can leave a module. -I (isolated mode) leaves it out on every version;
-    # PYTHONSAFEPATH=1 does so from Python 3.11 on.
+    # step can leave a module: PYTHONSAFEPATH=1 leaves it out from Python 3.11 on,
+    # python_code_start's code on every version.
     ENV_VARS = {"PYTHONSAFEPATH": "1"}
     # setuptools is held below 81 because pysbol3 1.1 hard-requires
     # `pyshacl ~=0.18.1`, and that pyshacl does `import pkg_resources` in
@@ -168,10 +170,7 @@ class SBOLDesignImportNode(SyntheticBiologyCommandNode):
         cls.require_valid_inputs(inputs)
         normalized, summary = cls._output_paths(inputs, Path(str(inputs.get("output", "."))))
         return [
-            "python",
-            "-I",
-            "-c",
-            cls.SCRIPT,
+            *python_code_start(cls.SCRIPT),
             path_value(inputs["sbol_file"]),
             str(normalized),
             str(summary),
