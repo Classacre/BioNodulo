@@ -4,9 +4,10 @@
   its working folder as its library) and stops before HyPhy starts when the step folder holds a .hyphyinit, which
   HyPhy would run as a batch file. One table drives the hostile and the honest rows for all sixteen node types.
 - Python older than 3.11 ignores PYTHONSAFEPATH, so a module another step left in the working folder was still
-  imported there. "python -c", "python -m" and "python -" starts now run in isolated mode (-I), and a script a node
-  writes lies in a folder made for it that holds nothing else. Checked with this machine's Python and, where one is
-  installed, an interpreter older than 3.11.
+  imported there. The code of "python -c", "python -m" and "python -" starts now takes the working folder off the
+  module path before it imports anything, and a script a node writes lies in a folder made for it that holds nothing
+  else. Checked with this machine's Python and, where one is installed, an interpreter older than 3.11 (looked for
+  only when a test needs it, never while the tests are collected).
 - A huge whole number is a validation message, not an OverflowError.
 - A workflow cannot choose the port of the operator's mail server.
 - The address guard names BIONODULO_ALLOW_PRIVATE_EGRESS only for addresses that setting can allow.
@@ -17,6 +18,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -30,15 +32,17 @@ from typing import Any, Callable
 import pytest
 
 from bionodulo.core import netguard
+from bionodulo.core.paths import PYTHON_WITHOUT_WORKING_FOLDER
 from bionodulo.core.r_formula import r_number, r_number_literal
 from bionodulo.execution.subprocess_runner import _tool_environment
+from bionodulo.nodes.builtin.amas_family.adapter import AMAS_MODULE
 from bionodulo.nodes.builtin.hyphy_family.absrel import (
     HYPHY_INIT_CHECK,
     HYPHY_LIBPATH,
     HYPHY_LIBRARY,
     hyphy_library,
 )
-from bionodulo.nodes.command_node import NodeConfigError, render_command_for_run
+from bionodulo.nodes.command_node import NodeConfigError, _shell_join, render_command_for_run
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.scripts import script_path
 from tests.test_node_working_folder_code import (
@@ -173,7 +177,7 @@ def test_hyphy_starts_with_the_installed_library_named_and_the_hyphyinit_check(
     assert command.startswith(hyphy_library(program) + " && ")
     assert f"{HYPHY_INIT_CHECK} && {launcher}{program} {HYPHY_LIBPATH} {first_words}" in command
     assert command.count(HYPHY_INIT_CHECK) == 1
-    assert command.count(f"{program} ") == 1 + (program == "hyphy") * hyphy_library(program).count("hyphy ")
+    assert command.count(f"{program} ") == 1 + hyphy_library(program).count(f"{program} ")
     # Without the two additions the command is the one the node rendered before: the same analysis and arguments.
     before = command[len(hyphy_library(program)) + 4:].replace(f"{HYPHY_INIT_CHECK} && ", "")
     before = before.replace(f" {HYPHY_LIBPATH}", "")
@@ -299,6 +303,7 @@ def test_infer_stasis_clusters_accepts_a_replacement_script_set_up_outside(nodes
 
 # --- Python older than 3.11: the working folder stays off the module path on every version ---------------------------
 
+@functools.cache
 def _older_python() -> str | None:
     """An installed interpreter older than 3.11, which ignores PYTHONSAFEPATH, or None."""
     for version in ("3.10", "3.9", "3.8"):
@@ -313,12 +318,23 @@ def _older_python() -> str | None:
     return None
 
 
-OLDER_PYTHON = _older_python()
-needs_older_python = pytest.mark.skipif(OLDER_PYTHON is None, reason="no Python older than 3.11 is installed")
+def _older_python_or_skip() -> str:
+    found = _older_python()
+    if found is None:
+        pytest.skip("no Python older than 3.11 is installed")
+    return found
+
+
+# Used with indirect=True: the "interpreter" fixture turns the name into a path when the test runs.
 INTERPRETERS = [
-    pytest.param(PY, id="this-python"),
-    pytest.param(OLDER_PYTHON or "", id="python-before-3.11", marks=needs_older_python),
+    pytest.param("this", id="this-python"),
+    pytest.param("older", id="python-before-3.11"),
 ]
+
+
+@pytest.fixture
+def interpreter(request: pytest.FixtureRequest) -> str:
+    return PY if request.param == "this" else _older_python_or_skip()
 
 
 def _python_stand_in(interpreter: str) -> str:
@@ -326,28 +342,28 @@ def _python_stand_in(interpreter: str) -> str:
 
 
 def test_the_older_interpreter_is_older_than_3_11() -> None:
-    if OLDER_PYTHON is None:
-        pytest.skip("no Python older than 3.11 is installed")
-    version = subprocess.run([OLDER_PYTHON, "-c", "import sys; print(sys.version_info[:2] < (3, 11))"],
+    version = subprocess.run([_older_python_or_skip(), "-c", "import sys; print(sys.version_info[:2] < (3, 11))"],
                              capture_output=True, text=True, timeout=60)
     assert version.stdout.strip() == "True"
 
 
 # Every node file that sets PYTHONSAFEPATH, and how it now keeps the working folder off the module path on every
-# version. A new file that relies on the variable fails here until it is added with its own form.
+# version ("first entry off": the code given to Python removes it, see python_code_start in bionodulo/core/paths.py;
+# "own folder": the script lies alone in a folder made for it). A new file that relies on the variable fails here
+# until it is added with its own form.
 PYTHONSAFEPATH_FILES = {
-    "_annotation_sequence_adapter.py": "-I",  # amrfinderplus
-    "amas_family/adapter.py": "-I",  # amas_concat, amas_remove, amas_replicate, amas_split, amas_summary
+    "_annotation_sequence_adapter.py": "first entry off",  # amrfinderplus
+    "amas_family/adapter.py": "first entry off",  # amas_concat, amas_remove, amas_replicate, amas_split, amas_summary
     "anndata_family/anndata_inspect.py": "own folder",
     "anndata_family/anndata_manipulate.py": "own folder",
     "anndata_family/io_adapter.py": "own folder",  # anndata_export, anndata_import
-    "long_read_family/nanoplot.py": "-I",
+    "long_read_family/nanoplot.py": "first entry off",
     "protein_structure_design_family/adapter.py": "own folder",  # esmfold_predict (python <=3.9)
     "single_cell_family/celltypist.py": "own folder",
     "single_cell_family/modify_loom.py": "own folder",
     "single_cell_spatial_family/adapter.py": "own folder",  # cell2location (>=3.10), scanpy_*, squidpy*
-    "synthetic_biology_family/sbol_design_import.py": "-I",
-    "variant_family/legacy.py": "-I",  # sv_stats, vcf_comparison
+    "synthetic_biology_family/sbol_design_import.py": "first entry off",
+    "variant_family/legacy.py": "first entry off",  # sv_stats, vcf_comparison
 }
 
 
@@ -362,23 +378,21 @@ def test_every_node_file_that_relies_on_pythonsafepath_is_listed() -> None:
 
 def test_python_c_with_pythonsafepath_still_imports_from_the_working_folder_before_3_11(tmp_path: Path) -> None:
     """The control for this section: what the earlier fix left open."""
-    if OLDER_PYTHON is None:
-        pytest.skip("no Python older than 3.11 is installed")
+    older = _older_python_or_skip()
     _plant_module(tmp_path / "work", "json", tmp_path / "MARKER-json")
     env = _tool_environment({"PYTHONSAFEPATH": "1"})
-    subprocess.run([OLDER_PYTHON, "-c", "import json"], cwd=tmp_path / "work", env=env, capture_output=True,
+    subprocess.run([older, "-c", "import json"], cwd=tmp_path / "work", env=env, capture_output=True,
                    timeout=60)
     assert _markers(tmp_path)
 
 
 def test_a_script_in_the_step_folder_with_pythonsafepath_still_imports_from_it_before_3_11(tmp_path: Path) -> None:
-    if OLDER_PYTHON is None:
-        pytest.skip("no Python older than 3.11 is installed")
+    older = _older_python_or_skip()
     work = tmp_path / "work"
     _plant_module(work, "json", tmp_path / "MARKER-json")
     (work / "run.py").write_text("import json\n", encoding="utf-8")
     env = _tool_environment({"PYTHONSAFEPATH": "1"})
-    subprocess.run([OLDER_PYTHON, "run.py"], cwd=work, env=env, capture_output=True, timeout=60)
+    subprocess.run([older, "run.py"], cwd=work, env=env, capture_output=True, timeout=60)
     assert _markers(tmp_path)
 
 
@@ -394,10 +408,11 @@ ISOLATED_LIST_CASES: dict[str, dict[str, Any]] = {
 
 
 @pytest.mark.parametrize("node_id", sorted(ISOLATED_LIST_CASES))
-def test_python_c_nodes_start_python_in_isolated_mode(nodes: NodeRegistry, node_id: str) -> None:
+def test_python_c_nodes_take_the_working_folder_off_the_module_path_first(nodes: NodeRegistry, node_id: str) -> None:
     node = _node(nodes, node_id)
     command = node.render_command(dict(ISOLATED_LIST_CASES[node_id]))
-    assert command[:3] == ["python", "-I", "-c"]
+    assert command[:3] == ["python", "-u", "-c"]
+    assert command[3].startswith(PYTHON_WITHOUT_WORKING_FOLDER)
     assert node.ENV_VARS == {"PYTHONSAFEPATH": "1"}
 
 
@@ -407,7 +422,7 @@ def test_python_c_nodes_keep_their_arguments(nodes: NodeRegistry) -> None:
                            "50", "0"]
 
 
-@pytest.mark.parametrize("interpreter", INTERPRETERS)
+@pytest.mark.parametrize("interpreter", INTERPRETERS, indirect=True)
 @pytest.mark.parametrize("node_id", sorted(ISOLATED_LIST_CASES))
 def test_python_c_does_not_import_a_module_planted_in_the_working_folder(
     nodes: NodeRegistry, tmp_path: Path, node_id: str, interpreter: str,
@@ -424,8 +439,9 @@ def test_python_c_does_not_import_a_module_planted_in_the_working_folder(
     subprocess.run([interpreter, *command[1:]], cwd=work, env=env, capture_output=True, timeout=60)
     assert _markers(tmp_path) == []
 
-    # The control: the same start without -I imports the planted module (before 3.11 even with PYTHONSAFEPATH).
-    old_start = [interpreter, *[part for part in command[1:] if part != "-I"]]
+    # The control: the same start without the first lines of its code imports the planted module (before 3.11 even
+    # with PYTHONSAFEPATH).
+    old_start = [interpreter, "-c", command[3].removeprefix(PYTHON_WITHOUT_WORKING_FOLDER), *command[4:]]
     subprocess.run(old_start, cwd=work, env=env if interpreter != PY else _tool_environment(None),
                    capture_output=True, timeout=60)
     assert _markers(tmp_path)
@@ -455,14 +471,17 @@ def _amas_command(nodes: NodeRegistry, node_id: str, root: Path) -> tuple[str, P
 
 
 @pytest.mark.parametrize("node_id", sorted(AMAS_CASES))
-def test_amas_starts_its_module_in_isolated_mode(nodes: NodeRegistry, tmp_path: Path, node_id: str) -> None:
+def test_amas_starts_its_module_with_the_working_folder_off_the_module_path(
+    nodes: NodeRegistry, tmp_path: Path, node_id: str,
+) -> None:
     command, _step = _amas_command(nodes, node_id, tmp_path)
-    assert "PYTHONSAFEPATH=1 python -I -m amas.AMAS " in command
+    assert f"{_shell_join(AMAS_MODULE)} " in command
+    assert AMAS_MODULE[1:4] == ["python", "-u", "-c"] and AMAS_MODULE[4].startswith(PYTHON_WITHOUT_WORKING_FOLDER)
     assert "python -m" not in command
 
 
 @pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
-@pytest.mark.parametrize("interpreter", INTERPRETERS)
+@pytest.mark.parametrize("interpreter", INTERPRETERS, indirect=True)
 def test_amas_does_not_import_an_amas_package_planted_in_the_working_folder(
     nodes: NodeRegistry, tmp_path: Path, interpreter: str,
 ) -> None:
@@ -475,10 +494,11 @@ def test_amas_does_not_import_an_amas_package_planted_in_the_working_folder(
     _in_a_shell(command, step, bin_folder)
     assert _markers(tmp_path) == []
 
-    # The control: without -I the planted package is imported (on this machine's Python only without the variable;
-    # before 3.11 also with it).
-    unguarded = "python -I -m" if interpreter != PY else "PYTHONSAFEPATH=1 python -I -m"
-    _in_a_shell(command.replace(unguarded, "python -m"), step, bin_folder)
+    # The control: a plain "python -m" imports the planted package (on this machine's Python only without the
+    # variable; before 3.11 also with it).
+    start = _shell_join(AMAS_MODULE[1:])
+    unguarded = start if interpreter != PY else f"PYTHONSAFEPATH=1 {start}"
+    _in_a_shell(command.replace(unguarded, "python -m amas.AMAS"), step, bin_folder)
     assert _markers(tmp_path)
 
 
@@ -489,13 +509,13 @@ AMRFINDER_INPUTS = {
 
 
 @pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
-@pytest.mark.parametrize("interpreter", INTERPRETERS)
+@pytest.mark.parametrize("interpreter", INTERPRETERS, indirect=True)
 def test_amrfinderplus_version_columns_do_not_import_a_planted_module(
     nodes: NodeRegistry, tmp_path: Path, interpreter: str,
 ) -> None:
     node = _node(nodes, "amrfinderplus")
     command, _shown = render_command_for_run(node, dict(AMRFINDER_INPUTS))
-    assert "&& PYTHONSAFEPATH=1 python -I -c " in command
+    assert "&& PYTHONSAFEPATH=1 python -u -c " in command
     work = tmp_path / "work"
     (work / "out").mkdir(parents=True)
     (work / "out" / "amrfinderplus_report.tsv").write_text("Gene\tClass\nblaZ\tBETA\n", encoding="utf-8")
@@ -523,7 +543,7 @@ STAND_IN_PYPLOT = (
 
 
 def _environment_with_stand_in_matplotlib(root: Path, interpreter: str) -> str:
-    """A virtual environment of ``interpreter`` whose site-packages hold a stand-in matplotlib (-I ignores PYTHONPATH)."""
+    """A virtual environment of ``interpreter`` whose site-packages hold a stand-in matplotlib."""
     venv = root / "venv"
     subprocess.run([interpreter, "-m", "venv", "--without-pip", str(venv)], check=True, capture_output=True,
                    timeout=180)
@@ -537,15 +557,17 @@ def _environment_with_stand_in_matplotlib(root: Path, interpreter: str) -> str:
     return str(python)
 
 
-def test_vcf_comparison_starts_its_here_document_in_isolated_mode(nodes: NodeRegistry) -> None:
+def test_vcf_comparison_starts_its_here_document_with_the_working_folder_off_the_module_path(
+    nodes: NodeRegistry,
+) -> None:
     script = _node(nodes, "vcf_comparison").render_command(dict(VCF_COMPARISON_INPUTS))[2]
-    assert ("PYTHONSAFEPATH=1 python -I - 'out dir'/vcfeval/summary.txt 'out dir/comparison.json' "
-            "'out dir/venn_plot.png' <<'PY'\n") in script
+    assert ("PYTHONSAFEPATH=1 python -u - 'out dir'/vcfeval/summary.txt 'out dir/comparison.json' "
+            f"'out dir/venn_plot.png' <<'PY'\n{PYTHON_WITHOUT_WORKING_FOLDER}import csv\n") in script
     assert script.endswith("\nPY")
 
 
 @pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
-@pytest.mark.parametrize("interpreter", INTERPRETERS)
+@pytest.mark.parametrize("interpreter", INTERPRETERS, indirect=True)
 def test_vcf_comparison_python_gets_its_paths_and_imports_no_planted_module(
     nodes: NodeRegistry, tmp_path: Path, interpreter: str,
 ) -> None:
@@ -596,10 +618,15 @@ HEREDOC_CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], str]] = {
     "modify_loom": (_modify_loom_inputs, "modify_loom_import.py"),
 }
 _HEREDOC_RE = re.compile(
-    r'script_folder="\$\(mktemp -d \.(\S+)-XXXXXXXX\)" && cat > "\$script_folder/(\S+)" <<\'PY\' && '
-    r'PYTHONSAFEPATH=1 python "\$script_folder/(\S+)"\n(.*)\nPY$',
+    r'script_folder="\$\(mktemp -d \.(\S+)-XXXXXXXX\)" && trap \'rm -rf -- "\$script_folder"\' EXIT && '
+    r'cat > "\$script_folder/(\S+)" <<\'PY\' && PYTHONSAFEPATH=1 python "\$script_folder/(\S+)"\n(.*)\nPY$',
     re.S,
 )
+
+
+def _listing_python_stand_in(interpreter: str, listing: Path) -> str:
+    """A python that writes down what lies in the folder of the script it is given, then starts ``interpreter``."""
+    return f'ls -A "$(dirname "$1")" > {shlex.quote(_posix(listing))}\nexec {shlex.quote(_posix(interpreter))} "$@"\n'
 
 
 @pytest.mark.parametrize("node_id", sorted(HEREDOC_CASES))
@@ -626,13 +653,14 @@ def _run_written_script(
         _plant_module(out, module, tmp_path / f"MARKER-{module}")
     for name in ("matrix.tsv", "data.h5ad"):
         (tmp_path / "work" / name).write_text("x\n", encoding="utf-8")
-    bin_folder = _stand_in_bin(tmp_path, {"python": _python_stand_in(interpreter), "gzip": "exit 0\n"})
+    python = _listing_python_stand_in(interpreter, tmp_path / "script-folder.txt")
+    bin_folder = _stand_in_bin(tmp_path, {"python": python, "gzip": "exit 0\n"})
     _in_a_shell(command, tmp_path / "work", bin_folder)
     return command, out
 
 
 @pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
-@pytest.mark.parametrize("interpreter", INTERPRETERS)
+@pytest.mark.parametrize("interpreter", INTERPRETERS, indirect=True)
 @pytest.mark.parametrize("node_id", sorted(HEREDOC_CASES))
 def test_a_written_script_does_not_import_a_module_planted_in_the_step_folder(
     nodes: NodeRegistry, tmp_path: Path, node_id: str, interpreter: str,
@@ -641,45 +669,53 @@ def test_a_written_script_does_not_import_a_module_planted_in_the_step_folder(
     _command, out = _run_written_script(nodes, tmp_path, node_id, interpreter)
 
     assert _markers(tmp_path) == []
-    folders = [path for path in out.iterdir() if path.is_dir() and path.name.startswith(f".{Path(name).stem}-")]
-    assert len(folders) == 1
-    assert [path.name for path in folders[0].iterdir()] == [name]
+    # While it ran, the script lay alone in its folder; the folder is gone once the command has ended.
+    assert (tmp_path / "script-folder.txt").read_text(encoding="utf-8").split() == [name]
+    assert [path for path in out.iterdir() if path.name.startswith(f".{Path(name).stem}-")] == []
 
 
 @pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
-def test_each_run_of_a_written_script_gets_a_new_folder(nodes: NodeRegistry, tmp_path: Path) -> None:
+def test_runs_again_in_the_same_step_folder_leave_no_script_folders_behind(
+    nodes: NodeRegistry, tmp_path: Path,
+) -> None:
     command, out = _run_written_script(nodes, tmp_path, "anndata_inspect", PY)
     bin_folder = tmp_path / "bin"
     _in_a_shell(command, tmp_path / "work", bin_folder)
-    assert len([path for path in out.iterdir() if path.name.startswith(".anndata_inspect-")]) == 2
+    # Also when the script fails, and with the shell's exit status kept.
+    failing = _stand_in_bin(tmp_path / "failing", {"python": "exit 7\n"})
+    ran = _in_a_shell(command, tmp_path / "work", failing)
+    assert ran.returncode == 7
+    assert [path for path in out.iterdir() if path.name.startswith(".anndata_inspect-")] == []
 
 
 @pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
-@pytest.mark.parametrize("interpreter", INTERPRETERS)
-def test_anndata_manipulate_moves_its_prepared_script_into_a_folder_made_for_it(
+@pytest.mark.parametrize("interpreter", INTERPRETERS, indirect=True)
+def test_anndata_manipulate_prepares_its_script_in_a_folder_made_for_it(
     nodes: NodeRegistry, tmp_path: Path, interpreter: str,
 ) -> None:
     node = _node(nodes, "anndata_manipulate")
     out = tmp_path / "work" / "anndata_manipulate"
     inputs = {"input": "data.h5ad", "output": _posix(out)}
     node.PREPARE_EXECUTION(inputs, [])
+    folder = inputs["_script_folder"]
     command, _shown = render_command_for_run(node, inputs)
     assert command.endswith(
-        '&& script_folder="$(mktemp -d .anndata_manipulate-XXXXXXXX)" '
-        '&& mv anndata_manipulate.py "$script_folder/anndata_manipulate.py" '
-        '&& PYTHONSAFEPATH=1 python "$script_folder/anndata_manipulate.py" anndata_manipulate.json'
+        f"&& trap 'rm -rf -- {folder}' EXIT "
+        f"&& PYTHONSAFEPATH=1 python {folder}/anndata_manipulate.py {folder}/anndata_manipulate.json"
     )
-    for module in _imported_modules((out / "anndata_manipulate.py").read_text(encoding="utf-8")):
+    assert sorted(path.name for path in (out / folder).iterdir()) == ["anndata_manipulate.json", "anndata_manipulate.py"]
+    for module in _imported_modules((out / folder / "anndata_manipulate.py").read_text(encoding="utf-8")):
         _plant_module(out, module, tmp_path / f"MARKER-{module}")
-    bin_folder = _stand_in_bin(tmp_path, {"python": _python_stand_in(interpreter)})
+    python = _listing_python_stand_in(interpreter, tmp_path / "script-folder.txt")
+    bin_folder = _stand_in_bin(tmp_path, {"python": python})
 
     _in_a_shell(command, tmp_path / "work", bin_folder)
 
     assert _markers(tmp_path) == []
-    assert not (out / "anndata_manipulate.py").exists()
-    (folder,) = [path for path in out.iterdir() if path.name.startswith(".anndata_manipulate-")]
-    assert [path.name for path in folder.iterdir()] == ["anndata_manipulate.py"]
-    assert (out / "anndata_manipulate.json").is_file()
+    assert (tmp_path / "script-folder.txt").read_text(encoding="utf-8").split() == [
+        "anndata_manipulate.json", "anndata_manipulate.py",
+    ]
+    assert not (out / folder).exists()
 
 
 SCRIPT_NODE_CASES = {
@@ -706,8 +742,12 @@ def test_a_prepared_script_lies_alone_in_a_new_folder_of_the_step(
         assert command == ["python", str(script)]
         assert script.parent.parent == step
         assert script.name == node.SCRIPT_FILENAME
-        assert list(script.parent.iterdir()) == [script]
     assert Path(first[1]).parent != Path(second[1]).parent
+    # The folder of the earlier run is removed when the next one is made: they do not pile up.
+    assert not Path(first[1]).parent.exists()
+    script = Path(second[1])
+    assert list(script.parent.iterdir()) == [script]
+    assert [path for path in step.iterdir() if path.is_dir()] == [script.parent]
 
 
 def test_a_prepared_script_keeps_the_path_preparation_gave_it(nodes: NodeRegistry, tmp_path: Path) -> None:
@@ -720,7 +760,7 @@ def test_a_prepared_script_keeps_the_path_preparation_gave_it(nodes: NodeRegistr
     assert len([path for path in (tmp_path / "esmfold_predict").iterdir() if path.is_dir()]) == 1
 
 
-@pytest.mark.parametrize("interpreter", INTERPRETERS)
+@pytest.mark.parametrize("interpreter", INTERPRETERS, indirect=True)
 @pytest.mark.parametrize("node_id", sorted(SCRIPT_NODE_CASES))
 def test_a_prepared_script_does_not_import_a_module_planted_in_the_step_folder(
     nodes: NodeRegistry, tmp_path: Path, node_id: str, interpreter: str,

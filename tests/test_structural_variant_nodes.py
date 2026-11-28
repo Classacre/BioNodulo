@@ -189,7 +189,7 @@ def test_sv_stats_renders_embedded_python_command() -> None:
         "output": "/tmp/run/sv_stats",
     })
 
-    assert cmd[:4] == ["python", "-I", "-c", cmd[3]]
+    assert cmd[:4] == ["python", "-u", "-c", cmd[3]]
     script = cmd[3]
     assert "import pysam" in script
     assert "matplotlib.use('Agg')" in script

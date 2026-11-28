@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import script_folder_made
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
@@ -138,7 +139,7 @@ class CellTypistNode(CommandNode):
         # nothing else, never the step folder, where another step can write.
         return (
             f"mkdir -p {shlex.quote(out)} && cd {shlex.quote(out)} && "
-            'script_folder="$(mktemp -d .celltypist_annotate-XXXXXXXX)" && '
+            f"{script_folder_made('celltypist_annotate')}"
             f"cat > \"$script_folder/{SCRIPT_NAME}\" <<'PY' && "
             f'PYTHONSAFEPATH=1 python "$script_folder/{SCRIPT_NAME}"\n'
             f"{cls._script_body(inputs)}\n"

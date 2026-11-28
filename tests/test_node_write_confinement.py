@@ -641,9 +641,11 @@ def test_cat_prepare_refuses_a_taxonomy_folder_that_leaves_its_folder(registry: 
 
 # MLST stages each input under its label (or its own file name) in the working folder.
 
+# A label is given to mlst as one quoted word, so it may hold what a file name may hold; shell syntax in it is text.
 MLST_LABELS_REFUSED = ["../escaped.fna", "sub/x.fna", "/abs/x.fna", "..", ".hidden.fna", "-x.fna", "a\nb.fna",
-                       "$(touch MARKER).fna", " padded.fna"]
-MLST_LABELS_ACCEPTED = ["MRSA 0252.fna", "Acetobacter.fna", "isolate-7.fasta"]
+                       "sub\\x.fna", "C:x.fna", "a|b.fna", "trailing.fna "]
+MLST_LABELS_ACCEPTED = ["MRSA 0252.fna", "Acetobacter.fna", "isolate-7.fasta", "E. coli (MG1655).fna", "S1+S2",
+                        "isolate,1", "O'Brien isolate.fna", "$(touch MARKER).fna", " padded.fna"]
 
 
 @pytest.mark.parametrize("label", MLST_LABELS_REFUSED)

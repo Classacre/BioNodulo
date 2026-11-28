@@ -461,7 +461,13 @@ class AnnotateVCFNode(CommandNode):
         threads = int(inputs.get("threads", 4) or 0)
         if mode == "vcfanno":
             source_dir = Path(str(inputs.get("output", inputs.get("output_dir", ".")))) / "annotation_sources"
-            command = ["set", "-euo", "pipefail", "&&", "vcfanno"]
+            # vcfanno reads an annotation file found under its configured name in its
+            # working folder before it puts -base-path in front (Sources() in its
+            # shared/shared.go), and the configuration names the files by basename. In
+            # the step folder a file of that name left there would be read instead of
+            # the staged one, so vcfanno runs in the folder that holds only what
+            # PREPARE_EXECUTION staged. The engine gives the other paths absolute.
+            command = ["set", "-euo", "pipefail", "&&", "cd", str(source_dir), "&&", "vcfanno"]
             if threads > 0:
                 command.extend(["-p", str(threads)])
             command.extend(

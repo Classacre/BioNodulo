@@ -2,7 +2,7 @@
 # ruff: noqa: E402,F401,F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import file_name_refusal, helper_script
+from bionodulo.core.paths import file_name_refusal, helper_script, python_code_start
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._annotation_sequence_contracts import ToolsIUCCommandContract
 from bionodulo.nodes.command_node import NodeConfigError
@@ -3400,13 +3400,10 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
         cmd.extend([
             "&&",
             # "python -c" puts the working folder first on the module path, where another
-            # step can leave a module. -I (isolated mode) leaves it out on every version;
-            # PYTHONSAFEPATH=1 does so from Python 3.11 on.
+            # step can leave a module: PYTHONSAFEPATH=1 leaves it out from Python 3.11 on,
+            # python_code_start's code on every version.
             "PYTHONSAFEPATH=1",
-            "python",
-            "-I",
-            "-c",
-            cls.VERSION_COLUMNS_SCRIPT,
+            *python_code_start(cls.VERSION_COLUMNS_SCRIPT),
             cls.VERSION,
             database,
             database_name,

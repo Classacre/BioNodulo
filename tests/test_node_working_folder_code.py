@@ -14,8 +14,8 @@ keeps working):
   file named like an imported module was imported. The app's own scripts are now started by their absolute path;
   "python -c", here-documents and written scripts get PYTHONSAFEPATH=1 for that command (Python 3.11 and later).
   The CellTypist script no longer shares its name with the module it imports. (For Python before 3.11, which
-  ignores the variable, these starts also run in isolated mode or from a folder made for the script:
-  tests/test_node_series_leftovers.py.)
+  ignores the variable, "python -c", "python -m" and here-documents take the working folder off the module path in
+  their code first, and a written script lies in a folder made for it: tests/test_node_series_leftovers.py.)
 - HyPhy takes its library of analyses from a folder "res" in its current folder when there is one, and runs a file
   .hyphyinit of its current folder before any analysis. hyphy_absrel and hyphy_strike_ambigs now name the installed
   library with LIBPATH=, stop before HyPhy starts when the step folder holds a .hyphyinit, and strike-ambigs.bf comes
@@ -42,7 +42,12 @@ from typing import Any
 
 import pytest
 
-from bionodulo.core.paths import extension_refusal, helper_script, installed_place_problem
+from bionodulo.core.paths import (
+    PYTHON_WITHOUT_WORKING_FOLDER,
+    extension_refusal,
+    helper_script,
+    installed_place_problem,
+)
 from bionodulo.execution.subprocess_runner import _tool_environment
 from bionodulo.nodes.builtin.codon_design_family import lineardesign_optimize as lineardesign
 from bionodulo.nodes.command_node import NodeConfigError, render_command_for_run
@@ -647,7 +652,8 @@ ENV_CASES: dict[str, dict[str, Any]] = {
 def test_python_c_nodes_set_pythonsafepath_for_their_command_only(registry: NodeRegistry, node_id: str) -> None:
     node = _node(registry, node_id)
     command = node.render_command(ENV_CASES[node_id])
-    assert command[:3] == ["python", "-I", "-c"]
+    assert command[:3] == ["python", "-u", "-c"]
+    assert command[3].startswith(PYTHON_WITHOUT_WORKING_FOLDER)
     assert node.SHELL is False
     assert node.ENV_VARS == {"PYTHONSAFEPATH": "1"}
     assert _tool_environment(dict(node.ENV_VARS))["PYTHONSAFEPATH"] == "1"
@@ -671,8 +677,9 @@ def test_a_module_planted_in_the_working_folder_is_not_imported_by_python_c(
                    timeout=60)
     assert _markers(tmp_path) == []
 
-    # The control: the same process without the variable and without -I imports the planted module.
-    unguarded = [part for part in command[1:] if part != "-I"]
+    # The control: the same process without the variable and without the first lines of the code imports the
+    # planted module.
+    unguarded = ["-c", source.removeprefix(PYTHON_WITHOUT_WORKING_FOLDER), *command[4:]]
     subprocess.run([PY, *unguarded], cwd=work, env=_tool_environment(None), capture_output=True, timeout=60)
     assert _markers(tmp_path)
 
@@ -693,7 +700,7 @@ AMRFINDER_INPUTS = {
 def test_amrfinderplus_version_columns_do_not_import_a_planted_module(registry: NodeRegistry, tmp_path: Path) -> None:
     node = _node(registry, "amrfinderplus")
     command, _shown = render_command_for_run(node, dict(AMRFINDER_INPUTS))
-    assert "&& PYTHONSAFEPATH=1 python -I -c " in command
+    assert "&& PYTHONSAFEPATH=1 python -u -c " in command
     work = tmp_path / "work"
     (work / "out").mkdir(parents=True)
     (work / "out" / "amrfinderplus_report.tsv").write_text("Gene\tClass\nblaZ\tBETA\n", encoding="utf-8")
@@ -707,7 +714,8 @@ def test_amrfinderplus_version_columns_do_not_import_a_planted_module(registry: 
     assert (work / "out" / "amrfinderplus_report.tsv").read_text(encoding="utf-8").splitlines() == [
         "Gene\tClass\tDatabase version\tTool version", f"blaZ\tBETA\tV4\t{node.VERSION}",
     ]
-    _in_a_shell(command.replace("PYTHONSAFEPATH=1 python -I ", "python "), work, bin_folder)
+    unguarded = command.replace("PYTHONSAFEPATH=1 python -u ", "python ").replace(PYTHON_WITHOUT_WORKING_FOLDER, "")
+    _in_a_shell(unguarded, work, bin_folder)
     assert _markers(tmp_path)
 
 
@@ -716,8 +724,8 @@ VCF_COMPARISON_INPUTS = {"vcf_a": "truth.vcf.gz", "vcf_b": "calls.vcf.gz", "refe
 
 def test_vcf_comparison_passes_its_three_paths_to_python_and_runs_nothing_after_it(registry: NodeRegistry) -> None:
     script = _node(registry, "vcf_comparison").render_command(dict(VCF_COMPARISON_INPUTS))[2]
-    assert ("PYTHONSAFEPATH=1 python -I - 'out dir'/vcfeval/summary.txt 'out dir/comparison.json' "
-            "'out dir/venn_plot.png' <<'PY'\n") in script
+    assert ("PYTHONSAFEPATH=1 python -u - 'out dir'/vcfeval/summary.txt 'out dir/comparison.json' "
+            f"'out dir/venn_plot.png' <<'PY'\n{PYTHON_WITHOUT_WORKING_FOLDER}") in script
     assert script.endswith("\nPY")
 
 
@@ -773,8 +781,12 @@ def test_a_written_script_starts_with_pythonsafepath_and_is_not_named_like_its_i
 
 
 def test_anndata_manipulate_starts_its_prepared_script_with_pythonsafepath(registry: NodeRegistry) -> None:
-    command = _node(registry, "anndata_manipulate").render_command({"input": "a.h5ad", "output": "/work/am"})
-    assert command.endswith('&& PYTHONSAFEPATH=1 python "$script_folder/anndata_manipulate.py" anndata_manipulate.json')
+    inputs = {"input": "a.h5ad", "output": "/work/am", "_script_folder": ".anndata_manipulate-abcd1234"}
+    command = _node(registry, "anndata_manipulate").render_command(inputs)
+    assert command.endswith(
+        "&& PYTHONSAFEPATH=1 python .anndata_manipulate-abcd1234/anndata_manipulate.py "
+        ".anndata_manipulate-abcd1234/anndata_manipulate.json"
+    )
 
 
 @pytest.mark.skipif(BASH is None or not SAFEPATH_HONOURED, reason="needs a POSIX shell and Python 3.11 or later")
