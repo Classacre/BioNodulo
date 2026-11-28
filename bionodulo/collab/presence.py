@@ -93,6 +93,14 @@ class PresenceManager:
             users.extend(session.to_dict() for session in sessions.values())
         return users
 
+    def sockets_except_user(self, workflow_id: str, user_id: str) -> list[Any]:
+        """Return the active sockets of everyone else in a workflow."""
+        return [
+            session.socket
+            for session in self._sessions.get(workflow_id, {}).values()
+            if session.user_id != user_id and session.socket is not None
+        ]
+
     def sockets_for_user(self, workflow_id: str, user_id: str) -> list[Any]:
         """Return active sockets for a user in a workflow."""
         return [

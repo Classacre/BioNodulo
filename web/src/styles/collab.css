@@ -122,23 +122,76 @@
 .collab-comment-compose input { flex: 1 1 auto; min-width: 0; height: 24px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; }
 .collab-comment-compose button { flex: 0 0 auto; padding: 2px 10px; border: none; border-radius: 6px; background: var(--accent); color: var(--accent-contrast); font-size: 12px; cursor: pointer; }
 
-/* The collaboration button of the top bar and its menu. */
-.collab-badge { display: flex; align-items: center; gap: 6px; color: var(--text); }
-.collab-badge-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+/* The collaboration button of the top bar and its menu. The state of the
+   session (data-tone) gives the dot its colour and the button a tint of it;
+   the words stay in the text colour. */
+.collab-badge, .collab-menu-status { --collab-state: var(--muted); }
+:is(.collab-badge, .collab-menu-status)[data-tone="accent"],
+:is(.collab-badge, .collab-menu-status)[data-tone="progress"] { --collab-state: var(--accent); }
+:is(.collab-badge, .collab-menu-status)[data-tone="warning"] { --collab-state: var(--warning); }
+:is(.collab-badge, .collab-menu-status)[data-tone="live"] { --collab-state: var(--success); }
+:is(.collab-badge, .collab-menu-status)[data-tone="error"] { --collab-state: var(--danger); }
+.btn.collab-badge {
+  display: flex; align-items: center; gap: 6px; color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--collab-state) 25%, transparent);
+  background: color-mix(in srgb, var(--collab-state) 6%, var(--surface));
+}
+.btn.collab-badge:hover { background: color-mix(in srgb, var(--collab-state) 12%, var(--surface)); }
+.collab-badge-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--collab-state);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--collab-state) 19%, transparent);
+}
 .collab-badge-dot.is-pulsing { animation: pulse 1.5s infinite; }
 .collab-badge-label { font-size: 11px; font-weight: 600; }
-.collab-badge-credits { padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 700; }
-/* The menu never leaves the window: in a short one it scrolls. The people
-   list inside it takes what a 700px window leaves under the other rows, so the
-   whole menu still opens below its button there. */
+.collab-badge-credits {
+  padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 700;
+  background: color-mix(in srgb, var(--collab-state) 13%, transparent);
+}
+/* The menu never leaves the window: in a short one it scrolls. */
 .collab-menu { width: 270px; max-height: calc(100vh - 8px); overflow-y: auto; }
-.collab-user-list { height: min(360px, max(150px, calc(100vh - 450px))); }
 .collab-menu-status { padding: 4px 9px 2px; }
 .collab-menu-status-line { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
-.collab-menu-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; }
+.collab-menu-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--collab-state); }
 .collab-menu-note { padding: 4px 9px 6px; color: var(--muted); font-size: 11px; line-height: 1.4; white-space: normal; }
 .collab-menu-status .collab-menu-note { padding: 4px 0 2px; }
-.collab-menu-link { padding: 4px 9px; color: var(--muted); font-size: 10px; word-break: break-all; user-select: text; }
+/* The room's address on one line, cut in its middle part; the whole address is its tooltip. */
+.collab-menu-link {
+  padding: 4px 9px; color: var(--muted); font-size: 10px; user-select: text;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* The people in the session, inside the menu: as tall as its rows, and at
+   most what leaves the rest of the menu on screen, but never less than two
+   rows, so a second person is never cut in half. */
+.collab-user-list {
+  display: flex; flex-direction: column; gap: 2px;
+  margin: 2px 6px 4px; padding: 4px;
+  border-radius: 8px; background: var(--surface-2);
+  max-height: max(104px, min(360px, calc(100vh - 450px)));
+  overflow-y: auto;
+}
+.collab-user-list-empty { padding: 6px; color: var(--muted); font-size: 12px; }
+.collab-user-list-error { padding: 4px 6px; color: var(--danger); font-size: 11px; }
+.collab-user { display: flex; flex-direction: column; border-radius: 7px; }
+.collab-user.is-here { background: var(--surface); }
+.collab-user-row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px; }
+.collab-user-avatar {
+  flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--collab-user-color, var(--muted));
+  color: var(--accent-contrast); font-size: 10px; font-weight: 700;
+}
+.collab-user-text { flex: 1 1 auto; min-width: 0; }
+.collab-user-name-line { display: flex; align-items: center; gap: 5px; }
+.collab-user-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.collab-user-role {
+  flex: 0 0 auto; padding: 1px 6px; border-radius: 10px; font-size: 10px; font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-2);
+}
+.collab-user-where { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.collab-user-access { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 6px 6px 42px; }
+.collab-user-access .is-danger { color: var(--danger); }
 
 /* Version history, the audit log and the version comparison: lists that fill their dialog edge to edge. */
 .collab-sheet > .modal-subheader { display: flex; justify-content: flex-end; padding: 8px 14px; border-bottom: 1px solid var(--border); }

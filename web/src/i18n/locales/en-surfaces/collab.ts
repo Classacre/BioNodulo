@@ -7,6 +7,8 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 export default addSurfaceStrings({
   collab: {
     cloudCollabOn: 'Live collaboration is on. Invite teammates to edit together.',
+    sessionEndedTitle: 'The host ended the session',
+    sessionEndedMessage: 'The workflow stays open in its tab, as it was. Changes you make now stay on this computer.',
     firstSync: {
       title: 'Two versions of this workflow',
       savedMessage: '"{{name}}" was saved after its last shared session, which still holds unsaved changes. Nobody else is in it now.',

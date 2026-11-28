@@ -42,16 +42,19 @@ export type CollabSessionEvent =
   | { type: 'cancelled' }
   /** The create or join failed; a session that was open stays open. */
   | { type: 'failed' }
-  | { type: 'left' };
+  /** `endedByHost`: the host of the room ended the session. */
+  | { type: 'left'; endedByHost?: boolean };
 
 export function collabSessionReducer(state: CollabSessionState, event: CollabSessionEvent): CollabSessionState {
   switch (event.type) {
     case 'authRequired':
-      return { ...state, status: 'authPending', pending: event.action };
+      return { ...state, status: 'authPending', pending: event.action, endedByHost: undefined };
     case 'authCancelled':
       return state.status === 'authPending' ? IDLE_COLLAB_SESSION : state;
     case 'started':
-      return state.status === 'active' ? { ...state, pending: null } : { ...state, status: 'joining', pending: null };
+      return state.status === 'active'
+        ? { ...state, pending: null }
+        : { ...state, status: 'joining', pending: null, endedByHost: undefined };
     case 'opened': {
       const { type: _type, ...opened } = event;
       return { ...state, ...opened, status: 'active', pending: null };
@@ -61,7 +64,7 @@ export function collabSessionReducer(state: CollabSessionState, event: CollabSes
       // A session that is open stays open: the room that could not be created or joined is another one.
       return state.status === 'joining' ? IDLE_COLLAB_SESSION : state;
     case 'left':
-      return IDLE_COLLAB_SESSION;
+      return event.endedByHost ? { ...IDLE_COLLAB_SESSION, endedByHost: true } : IDLE_COLLAB_SESSION;
   }
 }
 
@@ -184,13 +187,14 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     }
   }, [requireAuth, setAuthUser, setRequestedWorkflowId]);
 
-  const leave = useCallback(() => {
-    const { t: tr, transport: via } = latest.current;
-    dispatch({ type: 'left' });
+  const leave = useCallback((endedByHost = false) => {
+    const { shell: host, t: tr, transport: via } = latest.current;
+    dispatch({ type: 'left', endedByHost });
     setRequestedWorkflowId(null);
     clearCollabLinkParams();
-    via.leave();
-    toast.info(tr('collab.appCollaborationStopped'), { message: tr('collab.appOfflineModeRestored') });
+    via.leave(host, { endedByHost });
+    if (endedByHost) toast.info(tr('collab.sessionEndedTitle'), { message: tr('collab.sessionEndedMessage') });
+    else toast.info(tr('collab.appCollaborationStopped'), { message: tr('collab.appOfflineModeRestored') });
   }, [setRequestedWorkflowId]);
 
   // What the badge, the Share dialog, the settings rows and a desktop link asked for.
@@ -202,7 +206,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     for (const request of queued) {
       if (request.type === 'create') void create();
       else if (request.type === 'join') void join(request.target);
-      else leave();
+      else leave(request.endedByHost);
     }
   }, [requests, create, join, leave]);
 

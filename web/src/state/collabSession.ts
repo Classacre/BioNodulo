@@ -18,7 +18,8 @@ export type CollabRequest =
   | { type: 'create' }
   /** Without a target the person is asked for a link. */
   | { type: 'join'; target?: CollabLinkTarget }
-  | { type: 'leave' };
+  /** `endedByHost`: the host of the room ended the session, not this person. */
+  | { type: 'leave'; endedByHost?: boolean };
 
 /** A create or join that waits for the person to sign in. */
 export type CollabAuthAction = { type: 'create' } | { type: 'join'; target: CollabLinkTarget };
@@ -37,6 +38,8 @@ export interface CollabSessionState {
   publicBaseUrl: string | null;
   /** The share link made for a cloud workflow, with the workflow it is for. */
   cloudLink: { workflowId: string; link: string } | null;
+  /** The last session ended because its host ended it (shown until the next one is asked for). */
+  endedByHost?: boolean;
 }
 
 export const IDLE_COLLAB_SESSION: CollabSessionState = {
@@ -69,6 +72,9 @@ export const NO_COLLAB_CONNECTION: CollabConnection = {
 };
 
 export const collabConnectionAtom = atom<CollabConnection>(NO_COLLAB_CONNECTION);
+
+/** The workflows whose room asked a question that was closed without an answer. */
+export const collabUnansweredAtom = atom<readonly string[]>([]);
 
 /** Who the backend says is in a room (local transport only; elsewhere the room's own presence is used). */
 export const collabPresenceAtom = atom<LivePresenceUser[]>([]);
@@ -213,6 +219,8 @@ export interface CollabRoomSync {
   replaceWorkflow: (workflow: Workflow) => void;
   /** Someone else is in the room right now. */
   othersPresent: () => boolean;
+  /** Asks again a question about the room's tab that was closed without an answer. */
+  askAgain: () => void;
 }
 
 /** The room bound to the open tab, or null. Set by the collaboration unit. */

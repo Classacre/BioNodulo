@@ -232,3 +232,48 @@ def test_open_rooms_still_admit_callers_who_reach_the_app_directly(
 
     assert _shares(app, "wf-open") == {first_id: "owner", second_id: "editor"}
     assert _shares(app, "wf-open-socket") == {third_id: "editor"}
+
+
+# --------------------------------------------------------------------------
+# The host ends the session
+# --------------------------------------------------------------------------
+
+
+def test_ending_a_session_disconnects_the_guests_and_retires_the_link(app_client: tuple[Any, TestClient]) -> None:
+    _app, client = app_client
+    host_token, _host_id = _token(client, "Host")
+    host = _bearer(host_token)
+    invite = _room(client, host, "wf-end")
+    other_invite = _room(client, host, "wf-other")
+    guest_token, _guest_id = _token(client, "Guest", TUNNEL, invite)
+    guest = _bearer(guest_token, TUNNEL)
+    assert _join(client, guest, "wf-end", invite).status_code == 200
+
+    with client.websocket_connect(f"/ws/collab/wf-end?token={guest_token}&client=y-websocket", headers=TUNNEL) as ws:
+        assert ws.receive_bytes()[:2] == bytes([0, 0])
+        # Only the host, and not through the tunnel.
+        assert client.post("/api/collab/rooms/end", headers=guest, json={"workflow_ids": ["wf-end"]}).status_code == 403
+        ended = client.post("/api/collab/rooms/end", headers=host, json={"workflow_ids": ["wf-end"]})
+        assert ended.status_code == 200 and ended.json() == {"ended": ["wf-end"]}
+        with pytest.raises(WebSocketDisconnect) as closed:
+            while True:
+                ws.receive_bytes()
+    assert closed.value.code == 4410
+
+    # The link of that session no longer lets anyone in; another room's link still does.
+    assert _join(client, guest, "wf-end", invite).status_code == 403
+    second_token, _second_id = _token(client, "Second guest", TUNNEL, other_invite)
+    assert _join(client, _bearer(second_token, TUNNEL), "wf-other", other_invite).status_code == 200
+
+
+def test_a_session_is_ended_only_by_who_may_share_the_room(app_client: tuple[Any, TestClient]) -> None:
+    _app, client = app_client
+    host_token, _host_id = _token(client, "Host")
+    invite = _room(client, _bearer(host_token), "wf-mine")
+    stranger_token, _stranger_id = _token(client, "Stranger")
+    stranger = _bearer(stranger_token)
+
+    assert client.post("/api/collab/rooms/end", headers=stranger, json={"workflow_ids": ["wf-mine"]}).json() == {"ended": []}
+    guest_token, _guest_id = _token(client, "Guest", TUNNEL, invite)
+    assert _join(client, _bearer(guest_token, TUNNEL), "wf-mine", invite).status_code == 200
+    assert client.post("/api/collab/rooms/end", headers=stranger, json={"workflow_ids": ["bad id!"]}).status_code == 400

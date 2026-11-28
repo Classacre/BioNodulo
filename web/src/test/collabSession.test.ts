@@ -44,8 +44,9 @@ function workflow(id = 'wf-open'): Workflow {
 function editor(openCloudWorkflow = vi.fn(async () => true)) {
   const state = { tab: workflow() };
   const openRoomTab = vi.fn<SessionShell['openRoomTab']>();
-  const shell: SessionShell = { getWorkflow: () => state.tab, openRoomTab, openCloudWorkflow };
-  return { shell, state, openCloudWorkflow, openRoomTab };
+  const hostedRooms = vi.fn<SessionShell['hostedRooms']>(() => []);
+  const shell: SessionShell = { getWorkflow: () => state.tab, openRoomTab, openCloudWorkflow, hostedRooms };
+  return { shell, state, openCloudWorkflow, openRoomTab, hostedRooms };
 }
 
 const signedIn = { id: 'user-1', name: 'Ada', color: '#123456' };
@@ -80,6 +81,15 @@ describe('the session reducer', () => {
     expect(active).toEqual({
       status: 'active', pending: null, invite: target, joined: null, publicBaseUrl: 'https://a.trycloudflare.com', cloudLink: null,
     });
+    expect(run([{ type: 'left' }], active)).toEqual(IDLE_COLLAB_SESSION);
+  });
+
+  it('remembers, until the next session is asked for, that the host ended the last one', () => {
+    const active = run([{ type: 'started' }, { type: 'opened' }]);
+    const ended = run([{ type: 'left', endedByHost: true }], active);
+    expect(ended).toEqual({ ...IDLE_COLLAB_SESSION, endedByHost: true });
+    expect(run([{ type: 'started' }], ended).endedByHost).toBeUndefined();
+    expect(run([{ type: 'authRequired', action: { type: 'create' } }], ended).endedByHost).toBeUndefined();
     expect(run([{ type: 'left' }], active)).toEqual(IDLE_COLLAB_SESSION);
   });
 
@@ -161,6 +171,22 @@ describe('the local transport', () => {
     const opened = await localRoomTransport.join({ workflowId: 'wf-open', inviteToken: 'inv' }, shell, t);
     expect(openRoomTab).toHaveBeenCalledWith('wf-open', { own: true });
     expect(opened?.joined).toBeNull();
+  });
+});
+
+describe('the end of a session on the local transport', () => {
+  it('ends the rooms the person hosts when they leave, and none when the host ended it', () => {
+    const host = editor();
+    host.hostedRooms.mockReturnValue(['wf-a', 'wf-b']);
+    api.apiPost.mockResolvedValue({ ended: ['wf-a', 'wf-b'] });
+    localRoomTransport.leave(host.shell, { endedByHost: false });
+    expect(api.apiPost).toHaveBeenCalledWith('/api/collab/rooms/end', { workflow_ids: ['wf-a', 'wf-b'] });
+
+    api.apiPost.mockClear();
+    localRoomTransport.leave(host.shell, { endedByHost: true });
+    host.hostedRooms.mockReturnValue([]);
+    localRoomTransport.leave(host.shell, { endedByHost: false });
+    expect(api.apiPost).not.toHaveBeenCalled();
   });
 });
 
@@ -307,6 +333,20 @@ describe('a session in the editor', () => {
     expect(session().status).toBe('active');
     // The room of the workflow that is open is not left waiting for one that never comes.
     expect(store.get(requestedWorkflowIdAtom)).toBe('wf-team');
+  });
+
+  it('tells a guest whose host ended the session, and keeps nothing of the session', async () => {
+    store.set(authUserAtom, signedIn);
+    const host = editor();
+    api.apiPost.mockResolvedValue({ workflow_id: 'wf-room', role: 'editor' });
+    mount(localRoomTransport, host);
+    act(() => requestCollab({ type: 'join', target: { workflowId: 'wf-room', inviteToken: 'inv' } }));
+    await waitFor(() => expect(session().status).toBe('active'));
+    dismissAllNotifications();
+
+    act(() => requestCollab({ type: 'leave', endedByHost: true }));
+    expect(session()).toEqual({ ...IDLE_COLLAB_SESSION, endedByHost: true });
+    expect(toasts()).toEqual([expect.objectContaining({ tone: 'info', title: 'The host ended the session' })]);
   });
 });
 

@@ -189,6 +189,18 @@ describe('the room of the open tab', () => {
     expect(docs.matchedContent('wf')).toBeDefined();
   });
 
+  it("ends this person's session when the host ends it, and leaves the tab as it is", () => {
+    const { tab, props } = shell();
+    const doc = new Y.Doc();
+    render(<CollabLayer {...props} />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    const before = tab.current;
+    act(() => report({ connected: false, endedByHost: true }));
+    expect(store.get(collabSessionAtom)).toEqual({ ...IDLE_COLLAB_SESSION, endedByHost: true });
+    expect(collabRoom.current).toBeNull();
+    expect(tab.current).toBe(before);
+  });
+
   it('waits for a join that is still bringing its workflow on screen', () => {
     const { props } = shell();
     store.set(requestedWorkflowIdAtom, 'wf-other');
