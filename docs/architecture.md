@@ -430,10 +430,13 @@ kept help pages (`reports/node-expansion/generator-inputs.zip`) and compares
 the result with the files in the repository.
 
 The input nodes fetch an address with the guard of the HTTP Request node
-(`bionodulo/core/netguard.py`): loopback, link-local (the cloud metadata
-address), multicast, reserved and, unless `BIONODULO_ALLOW_PRIVATE_EGRESS` is
-set for the app, private addresses are refused before the request and before
-every redirect is followed. ftp is checked the same way: Python's ftplib makes
+(`bionodulo/core/netguard.py`): only a public address is reached. Loopback,
+link-local, multicast, reserved and unspecified addresses and the cloud
+metadata addresses (169.254.169.254, fd00:ec2::254, 100.100.100.200) are always
+refused; private addresses, the shared address space 100.64.0.0/10
+(carrier-grade NAT, Tailscale) and IPv6 site-local addresses are refused unless
+`BIONODULO_ALLOW_PRIVATE_EGRESS` is set for the app. The check runs before the
+request and before every redirect is followed. ftp is checked the same way: Python's ftplib makes
 the data connection of a passive transfer to the address of the control
 connection. Nothing sets the variable; the cloud worker does not. A file or
 folder in the download cache (`<workspace>/.bionodulo/url_cache`) is used only
@@ -455,9 +458,9 @@ in `BIONODULO_SMTP_HOST` is the operator's choice and is not checked, so a
 relay on the machine itself stays usable; its port is the operator's too
 (`BIONODULO_SMTP_PORT`, else 587), and a workflow's `smtp_port` other than that
 or the input's default 587 is refused, so a workflow cannot point the
-operator's relay at another service of that machine. The guard's refusal names
-`BIONODULO_ALLOW_PRIVATE_EGRESS` only for a private address, the only kind the
-setting allows.
+operator's relay at another service of that machine. The guard's refusal names the
+kind of address it refused, and `BIONODULO_ALLOW_PRIVATE_EGRESS` only for the
+kinds the setting allows.
 
 Known limits: the guard resolves a name before the request and the request
 resolves it again, so a name server that answers differently the second time

@@ -415,6 +415,7 @@ class SettingsManager:
             "bionodulo.collab.enabled": False,
         }
         self._settings: dict[str, Any] = {}
+        self._unreadable = False
         if persistent:
             self._load()
 
@@ -424,9 +425,12 @@ class SettingsManager:
         try:
             loaded = json.loads(self._settings_file.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
+            self._unreadable = True
             return
         if isinstance(loaded, dict):
             self._settings = self._flatten_app_settings(loaded)
+        else:
+            self._unreadable = True
 
     @staticmethod
     def _flatten_app_settings(settings: dict[str, Any]) -> dict[str, Any]:
@@ -504,9 +508,19 @@ class SettingsManager:
     def settings_file(self) -> Path:
         return self._settings_file
 
+    @property
+    def file_unreadable(self) -> bool:
+        """Whether a settings file exists that could not be read as settings.
+
+        Its values are not in use; the next save replaces the file.
+        """
+        return self._unreadable
+
 
 MAX_WORKERS_KEY = "bionodulo.execution.maxWorkers"
 MAX_CONCURRENT_RUNS_KEY = "bionodulo.execution.maxConcurrentRuns"
+# Saved at the first start that made the carry-over below, carried or not.
+RUN_CONCURRENCY_CARRIED_KEY = "bionodulo.execution.maxConcurrentRunsCarriedOver"
 RUN_RETENTION_KEY = "bionodulo.execution.runRetention"
 QUEUE_HISTORY_SIZE_KEY = "bionodulo.queueHistorySize"
 DEFAULT_QUEUE_HISTORY_SIZE = 100
@@ -527,18 +541,28 @@ def carry_over_run_concurrency(settings_manager: SettingsManager) -> None:
 
     ``bionodulo.execution.maxWorkers`` used to limit both the runs executing at
     once and the nodes of one run. It now limits only the nodes, and
-    ``bionodulo.execution.maxConcurrentRuns`` (default 1) the runs. A saved
-    maxWorkers other than the default, with no maxConcurrentRuns saved yet,
-    is copied to maxConcurrentRuns. Called at start-up; once maxConcurrentRuns
-    is saved it never runs again.
+    ``bionodulo.execution.maxConcurrentRuns`` (default 1) the runs. At the
+    first start of a version with both settings, a saved maxWorkers other
+    than the default, with no maxConcurrentRuns saved yet, is copied to
+    maxConcurrentRuns. That start is recorded whether or not anything was
+    copied, so a maxWorkers saved later never becomes the run concurrency.
+
+    A settings file that cannot be read is left as it is (it may be the
+    person's to repair), so nothing is recorded until it can be read.
     """
-    if settings_manager.is_set(MAX_CONCURRENT_RUNS_KEY) or not settings_manager.is_set(MAX_WORKERS_KEY):
+    if settings_manager.is_set(RUN_CONCURRENCY_CARRIED_KEY) or settings_manager.file_unreadable:
         return
-    workers = _whole_number(settings_manager.get(MAX_WORKERS_KEY), minimum=1)
-    if workers is None or workers == ExecutionSettings().max_workers:
-        return
-    settings_manager.set(MAX_CONCURRENT_RUNS_KEY, workers)
-    logger.info("Carried bionodulo.execution.maxWorkers=%d over to %s", workers, MAX_CONCURRENT_RUNS_KEY)
+    updates: dict[str, Any] = {RUN_CONCURRENCY_CARRIED_KEY: True}
+    if not settings_manager.is_set(MAX_CONCURRENT_RUNS_KEY) and settings_manager.is_set(MAX_WORKERS_KEY):
+        workers = _whole_number(settings_manager.get(MAX_WORKERS_KEY), minimum=1)
+        if workers is not None and workers != ExecutionSettings().max_workers:
+            updates[MAX_CONCURRENT_RUNS_KEY] = workers
+    settings_manager.set_many(updates)
+    if MAX_CONCURRENT_RUNS_KEY in updates:
+        logger.info(
+            "Carried bionodulo.execution.maxWorkers=%d over to %s", updates[MAX_CONCURRENT_RUNS_KEY],
+            MAX_CONCURRENT_RUNS_KEY,
+        )
 
 
 def apply_execution_settings(settings: Settings, settings_manager: SettingsManager, run_queue: RunQueue) -> None:

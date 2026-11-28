@@ -256,10 +256,11 @@ async def test_a_command_node_logs_its_command_masked_and_runs_it_whole(
 
 
 def test_a_shell_command_run_inside_an_environment_is_masked_as_shown() -> None:
-    # pixi wraps a shell string into one quoted argument of bash -c, whose own
-    # quotes then read '"'"'; the mask still finds the password.
+    # A shell string inside an environment is one argument of bash -c; written
+    # as a POSIX command line its own quotes read '"'"'; the mask still finds
+    # the password.
     command = f"curl -sS -H 'Accept: text/csv; q=0.9' -u {USER} {URL}"
-    wrapped = ExecutionContext._wrap_with_env_prefix(command, ["pixi", "run", "-e", "qc", "--"])
+    wrapped = shlex.join(ExecutionContext._wrap_with_env_prefix(command, ["pixi", "run", "-e", "qc", "--"]))
 
     masked = redact_error_text(wrapped)
 

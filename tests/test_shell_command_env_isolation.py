@@ -13,10 +13,11 @@ which became
 `pixi run -- export` exits 127 (no such binary), and the featureCounts call then
 ran outside the environment. The same shape silently mis-executes any node whose
 command starts with a real binary instead of a shell builtin.
+
+The wrapped command is an argument list started without a shell, so no shell
+outside the environment (cmd.exe on Windows) reads the command at all.
 """
 from __future__ import annotations
-
-import shlex
 
 from bionodulo.execution.executor import ExecutionContext
 
@@ -33,24 +34,14 @@ def test_shell_operators_stay_inside_the_environment() -> None:
     cmd = "export FC_PATH=$(command -v featureCounts) && featureCounts -a ann.gff -o out"
     wrapped = _wrap(cmd, PREFIX)
 
-    assert isinstance(wrapped, str)
-    tokens = shlex.split(wrapped)
     # Everything the node asked for must be a SINGLE argument handed to a shell
     # that itself runs inside the prefix.
-    assert tokens[: len(PREFIX)] == PREFIX
-    assert cmd in tokens, (
-        "the node's shell command must be passed as one quoted argument, not "
-        f"split across the prefix boundary: {wrapped}"
-    )
-    # No shell operator may appear as a bare token after the prefix.
-    assert "&&" not in tokens
+    assert wrapped == [*PREFIX, "bash", "-c", cmd]
 
 
 def test_pipes_and_redirects_also_stay_inside() -> None:
     cmd = "samtools view -h in.bam | grep -v '^@' > out.sam"
-    tokens = shlex.split(_wrap(cmd, PREFIX))
-    assert cmd in tokens
-    assert "|" not in tokens and ">" not in tokens
+    assert _wrap(cmd, PREFIX) == [*PREFIX, "bash", "-c", cmd]
 
 
 def test_argv_commands_are_unchanged() -> None:
