@@ -31,6 +31,16 @@ export interface UseCloudConfigResult {
   syncClerkIdentity: (event: ClerkIdentitySync) => Promise<boolean>;
 }
 
+/**
+ * Without a config the settings keep the mode the page started in: the hosted
+ * editor's build keeps them in this browser and never sends them, and so does
+ * a page that followed an invitation through a quick tunnel, whose host
+ * refuses them. The settings held until the mode was known then go on.
+ */
+function settleSettingsWithoutConfig(): void {
+  setSettingsEditorMode(Boolean(import.meta.env.VITE_EDITOR_API_BASE) || isTunnelGuest(null));
+}
+
 export function useCloudConfig(): UseCloudConfigResult {
   const [cloudConfig, setCloudConfig] = useAtom(cloudConfigAtom);
   const setAuthUserAtom = useSetAtom(authUserAtom);
@@ -116,7 +126,7 @@ export function useCloudConfig(): UseCloudConfigResult {
       .then(cfg => {
         if (cancelled) return;
         if (!cfg) {
-          setSettingsEditorMode(false);
+          settleSettingsWithoutConfig();
           return;
         }
         configRef.current = cfg;
@@ -154,7 +164,7 @@ export function useCloudConfig(): UseCloudConfigResult {
       .catch(err => {
         // /api/config is optional in older backends — degrade to local mode.
         logError('cloud.config.fetch', err);
-        setSettingsEditorMode(false);
+        settleSettingsWithoutConfig();
         if (!cancelled) {
           setCloudConfig({
             cloudMode: false,

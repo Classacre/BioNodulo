@@ -19,7 +19,7 @@ import type { CollabRoomState } from '../collab/useCollab';
 import { roomContentId, workflowToDoc } from '../collab/yjsDoc';
 import { foreignContent, noteForeignContent } from '../features/runs/foreignContent';
 import { workflowDocuments } from '../features/workflow/documents';
-import { LOCAL_WORKFLOWS_KEY } from '../features/workflow/localWorkflowStore';
+import { LOCAL_WORKFLOWS_KEY, LocalWorkflowWriter, readStoredLocalWorkflows } from '../features/workflow/localWorkflowStore';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { rebaseEdit, rebaseList } from '../hooks/workflow/rebaseEdit';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
@@ -473,6 +473,61 @@ describe('undo of an assistant Apply inside a room', () => {
     act(() => api.current!.history.redo());
     expect(api.current!.activeWorkflow.nodes.map(item => item.id)).toEqual(['qc', 'trim']);
     expect(roomIds()).toEqual(['qc', 'trim']);
+    view.unmount();
+  });
+});
+
+describe('a room tab that loads another window\'s newer version', () => {
+  beforeEach(() => {
+    transport.COLLAB_TRANSPORT = 'local';
+    localStorage.clear();
+    workflowDocuments.reset();
+    connection.state = connection.closed;
+    store.set(cloudConfigAtom, localEditor);
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active' });
+    store.set(collabRequestsAtom, []);
+    store.set(authUserAtom, { id: 'user-1', name: 'Ada', color: '#123456' });
+    store.set(showAuthDialogAtom, false);
+    store.set(requestedWorkflowIdAtom, null);
+  });
+  afterEach(() => {
+    act(() => dismissCollab());
+    store.set(cloudConfigAtom, null);
+  });
+
+  it('hands the loaded content to the room: the loaded entries are set, the ones it lacks are deleted', async () => {
+    localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({
+      version: 1, activeIndex: 0, workflows: [workflow('wf', 'Shared', [step('x', 0), step('y', 300)])],
+    }));
+    const api: { current: Editor | null } = { current: null };
+    const view = render(<EditorWithRoom api={api} />);
+    const docs = connection.docs as RoomDocs;
+    const doc = docs.open('wf', () => new Y.Doc());
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    await waitFor(() => expect(docs.get('wf')?.sync?.bound).toBe(true));
+    expect(roomPlaced(doc)).toEqual([['x', [0, 0]], ['y', [300, 0]]]);
+
+    // Another window of the editor, loaded from the same record, stores its own version of the workflow.
+    const other = new LocalWorkflowWriter(() => undefined, readStoredLocalWorkflows(), () => undefined);
+    other.schedule([workflow('wf', 'Shared', [step('x', 0, { threads: 8 }), step('w', 900)])], 0);
+    other.flush();
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: LOCAL_WORKFLOWS_KEY })); });
+    await waitFor(() => expect(api.current!.saveStateOf('wf')).toBe('stale'));
+
+    await act(async () => { await api.current!.loadLatest('wf'); });
+    const tab = api.current!.activeWorkflow;
+    expect(placed(tab.nodes)).toEqual([['w', [900, 0]], ['x', [0, 0]]]);
+    expect(roomPlaced(doc)).toEqual(placed(tab.nodes));
+    expect((doc.getMap('nodes').get('x') as WorkflowNode).params).toEqual({ threads: 8 });
+
+    // A later edit of this person writes only its own change on top of the loaded content.
+    act(() => {
+      const nodes = api.current!.activeWorkflow.nodes.map(item => (item.id === 'w' ? { ...item, position: [900, 50] as [number, number] } : item));
+      collabRoom.current?.onNodesChanged(nodes);
+      api.current!.editWorkflow(api.current!.activeIndex, { nodes });
+    });
+    expect(roomPlaced(doc)).toEqual([['w', [900, 50]], ['x', [0, 0]]]);
+    expect(placed(api.current!.activeWorkflow.nodes)).toEqual(roomPlaced(doc));
     view.unmount();
   });
 });

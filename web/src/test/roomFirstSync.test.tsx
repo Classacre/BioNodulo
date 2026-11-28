@@ -754,6 +754,22 @@ describe('a team member whose saved workflow is newer than its room', () => {
     expect(puts.filter(put => put.nodes.includes('z') && put.nodes.length === 3)).toEqual([]);
     view.unmount();
   }, 20000);
+
+  it('hands the revision Load latest takes to the room: its entries are set, the ones it lacks are deleted', async () => {
+    const { api, view, row } = await openCloudEditor(tuesday, R2);
+    const doc = openRoom('saved-a', new Y.Doc());
+    await waitFor(() => expect(roomNodes(doc)).toEqual([['a', { x: 2 }], ['b', {}], ['c', {}]]));
+
+    // Someone saves the row from elsewhere; this person, alone in the room, loads that revision.
+    const wednesday = workflow('saved-a', 'Team workflow', [node('a', { x: 3 }), node('d')]);
+    await website.saveCloudWorkflow(wednesday);
+    expect(row().updatedAt).not.toBe(R2);
+    await act(async () => { await api.current.loadLatest('saved-a'); });
+
+    expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 3 }], ['d', {}]]);
+    expect(roomNodes(doc)).toEqual(tabNodes(api.current.activeWorkflow));
+    view.unmount();
+  }, 20000);
 });
 
 describe('the room document of a tab', () => {

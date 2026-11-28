@@ -7,7 +7,7 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type Dispatch, type RefObject, type SetStateAction,
 } from 'react';
-import { useAtomValue } from 'jotai';
+import { getDefaultStore, useAtomValue } from 'jotai';
 import {
   cloudWorkflowRevision, createCloudWorkflow, getCloudWorkflow, listCloudWorkflows, rowToWorkflow,
   type CloudWriteContext,
@@ -17,6 +17,7 @@ import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
+import { collabRoom, collabRoomIdAtom } from '../../state/collabSession';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { readOpenWorkflowRecord, readOpenWorkflows, writeOpenWorkflows } from '../../state/openWorkflows';
@@ -493,11 +494,15 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     await queue.create(placeholder);
   }, [editorMode, queue, activeId, setWorkflows, setActiveIndex]);
 
-  /** The row's content replaces the tab's, whatever the tab held. */
+  /**
+   * The row's content replaces the tab's, whatever the tab held. The tab's
+   * open room gets it too: a later edit writes only what it changed.
+   */
   const adopt = useCallback((remote: OpenWorkflow, revision?: string) => {
     workflowDocuments.contentReplaced(remote.id, current.current.find(wf => wf.id === remote.id));
     queue.adopt(remote, revision);
     setWorkflows(previous => previous.map(wf => wf.id === remote.id ? remote : wf));
+    if (getDefaultStore().get(collabRoomIdAtom) === remote.id) collabRoom.current?.replaceWorkflow(remote);
   }, [queue, current, setWorkflows]);
 
   /**

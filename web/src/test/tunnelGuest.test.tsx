@@ -4,6 +4,7 @@
 // invitation) or, before that, from its address, and sends that host nothing
 // it refuses: no settings read or write.
 
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isTunnelGuest } from '../auth/identity';
 
@@ -101,5 +102,74 @@ describe('the settings of a page on a quick tunnel', () => {
     const store = await storeAt('http://127.0.0.1:8188/');
     store.loadServerSettings();
     expect(requests()).toEqual(['GET']);
+  });
+});
+
+describe('the settings of a page whose config does not come', () => {
+  type Store = typeof import('../settings/store');
+  type Config = typeof import('../hooks/cloud/useCloudConfig');
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+  let config: 'fails' | 'empty';
+
+  /** The page at this address: its settings store and the hook that reads /api/config, loaded fresh. */
+  async function pageAt(address: string): Promise<Store> {
+    stubAddress(address);
+    vi.resetModules();
+    const store = await import('../settings/store');
+    const { useCloudConfig } = await import('../hooks/cloud/useCloudConfig') as Config;
+    store.loadServerSettings();
+    renderHook(() => useCloudConfig());
+    await waitFor(() => expect(fetchSpy.mock.calls.some(([url]) => String(url).endsWith('/config'))).toBe(true));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    return store;
+  }
+  // Any request for settings, to the app's backend or to the hosted editor's.
+  const settingsRequests = () => fetchSpy.mock.calls
+    .filter(([url]) => /\/settings$/.test(String(url)))
+    .map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? 'GET'} ${new URL(String(url), 'http://page').pathname}`);
+
+  beforeEach(() => {
+    localStorage.clear();
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith('/config')) {
+        if (config === 'fails') throw new TypeError('Failed to fetch');
+        return new Response('null', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+  });
+  afterEach(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    fetchSpy.mockRestore();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each(['fails', 'empty'] as const)('keeps them in this browser in the hosted editor when the config %s, and sends none', async outcome => {
+    config = outcome;
+    vi.stubEnv('VITE_EDITOR_API_BASE', '/api/editor');
+    const store = await pageAt('https://bionodulo.com/build');
+    store.setSetting('bionodulo.snapToGrid', true);
+    window.dispatchEvent(new Event('pagehide'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(settingsRequests()).toEqual([]);
+    expect(store.getSetting('bionodulo.snapToGrid')).toBe(true);
+  });
+
+  it('keeps them in this browser for a guest who followed an invitation, and sends none', async () => {
+    config = 'fails';
+    const store = await pageAt(`https://quiet-river-1234.trycloudflare.com${invited}`);
+    store.setSetting('bionodulo.snapToGrid', true);
+    window.dispatchEvent(new Event('pagehide'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(settingsRequests()).toEqual([]);
+  });
+
+  it('reads and writes them on the host\'s own quick tunnel page once the config failed, as on any other address', async () => {
+    config = 'fails';
+    const store = await pageAt('https://quiet-river-1234.trycloudflare.com/');
+    store.setSetting('bionodulo.snapToGrid', true);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(settingsRequests()).toEqual(['GET /api/settings', 'POST /api/settings']);
   });
 });

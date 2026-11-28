@@ -1,7 +1,7 @@
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction,
 } from 'react';
-import { useAtomValue } from 'jotai';
+import { getDefaultStore, useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
 import { CloudRunSubmissionError } from '../../api/website';
 import { persistRunOnCloudTarget, RUN_TARGETS_KEY } from '../../features/runs/cloudRunTarget';
@@ -22,6 +22,7 @@ import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudConfigAtom } from '../../state/appAtoms';
+import { collabRoom, collabRoomIdAtom } from '../../state/collabSession';
 import { toast } from '../../state/notifications';
 import { forgetNodeStatusAtoms } from '../../state/runs';
 import type { Workflow } from '../../types';
@@ -400,9 +401,9 @@ export function useWorkflow() {
 
   /**
    * A local tab whose workflow another window of the editor stored a newer
-   * version of takes that version; what the tab held is one Undo away. False
-   * when the other window closed it meanwhile: then this tab's own content is
-   * stored again.
+   * version of takes that version; what the tab held is one Undo away, and the
+   * tab's open room gets it. False when the other window closed it meanwhile:
+   * then this tab's own content is stored again.
    */
   const loadFromOtherWindow = useCallback(async (id: string): Promise<boolean> => {
     const theirs = writer.takeElsewhere(id);
@@ -413,6 +414,7 @@ export function useWorkflow() {
     workflowDocuments.contentReplaced(id, current.current.find(wf => wf.id === id));
     workflowDocuments.markSaved(id, workflowSaveKey(theirs));
     setWorkflows(prev => prev.map(wf => (wf.id === id ? theirs : wf)));
+    if (getDefaultStore().get(collabRoomIdAtom) === id) collabRoom.current?.replaceWorkflow(theirs);
     return true;
   }, [writer]);
 
