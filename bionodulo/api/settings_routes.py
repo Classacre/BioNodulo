@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 
 from bionodulo.api.app_state import app_state
+from bionodulo.api.gates import is_tunnel_request
 from bionodulo.api.schemas import SettingsSaveRequest
 from bionodulo.core.config import apply_execution_settings
 from bionodulo.core.credentials import redact_tree
@@ -23,7 +24,10 @@ async def get_runtime_config(request: Request) -> dict[str, Any]:
     shared-secret gate exempts it. The identity keys are always null here.
     ``apiVersion`` is the run event protocol version; ``capabilities`` says
     whether this backend executes runs and serves collaboration and custom
-    nodes (the shared editor does none of them).
+    nodes (the shared editor does none of them). ``tunnelGuest`` says that the
+    caller came through this app's collaboration tunnel, where only the guest
+    surface answers: the editor then asks for nothing else, also after a
+    reload of a page that no longer carries its invitation.
     """
     state = app_state(request)
     local = not state.cloud_settings.editor_mode
@@ -35,6 +39,7 @@ async def get_runtime_config(request: Request) -> dict[str, Any]:
             "collab": local,
             "customNodes": local,
         },
+        "tunnelGuest": is_tunnel_request(request),
     }
 
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { apiGet, apiPost } from '../api/client';
+import { onQuickTunnel } from '../collab/shareLinks';
 import {
   DEFAULT_SETTINGS,
   SECRET_SETTING_KEYS,
@@ -59,6 +60,11 @@ function loadLocal(): Record<string, unknown> {
 // build-time editor flag so the first mount already knows (the settings GET
 // would otherwise race /api/config); useCloudConfig confirms it at runtime.
 let editorMode = Boolean(import.meta.env.VITE_EDITOR_API_BASE);
+// A page on a quick tunnel address may be a guest of someone else's host,
+// which refuses it the settings: only that host's config says (also for a
+// page reloaded without its invitation), so the backend's copy is asked for
+// once the config has set the mode.
+let modeKnown = !onQuickTunnel();
 
 let values: Record<string, unknown> = loadLocal();
 let ready = false;
@@ -107,7 +113,7 @@ export function getSetting<K extends SettingKey>(key: K): SettingValue<K> {
 }
 
 function send(body: Record<string, unknown>, keepalive: boolean): void {
-  if (editorMode || Object.keys(body).length === 0) return;
+  if (editorMode || !modeKnown || Object.keys(body).length === 0) return;
   unanswered.add(body);
   // Fire-and-forget: the UI already shows the new value and the editor must
   // keep working while the backend is unreachable.
@@ -154,7 +160,8 @@ function queueRemote(partial: Record<string, unknown>): void {
   for (const key of Object.keys(partial)) writtenHere.add(key);
   Object.assign(pending, partial);
   hookPageExit();
-  if (flushTimer) return;
+  // Held until the mode is known: then sent, or dropped for a page whose host keeps none.
+  if (flushTimer || !modeKnown) return;
   sendPending();
   openWriteWindow();
 }
@@ -234,6 +241,10 @@ export function useSetting<K extends SettingKey>(key: K): [SettingValue<K>, (val
 export function loadServerSettings(): void {
   if (fetchStarted) return;
   fetchStarted = true;
+  if (modeKnown) fetchServerSettings();
+}
+
+function fetchServerSettings(): void {
   if (editorMode) {
     markReady();
     return;
@@ -280,14 +291,23 @@ export function useSettingsReady(): boolean {
 }
 
 export function setSettingsEditorMode(value: boolean): void {
-  if (editorMode === value) return;
-  editorMode = value;
-  if (value) {
-    if (flushTimer) clearTimeout(flushTimer);
-    flushTimer = null;
-    pending = {};
+  const waited = !modeKnown;
+  modeKnown = true;
+  if (editorMode !== value) {
+    editorMode = value;
+    if (value) {
+      if (flushTimer) clearTimeout(flushTimer);
+      flushTimer = null;
+      pending = {};
+    }
+    editorModeListeners.forEach(listener => listener());
   }
-  editorModeListeners.forEach(listener => listener());
+  if (!waited) return;
+  if (fetchStarted) fetchServerSettings();
+  if (!editorMode && Object.keys(pending).length > 0 && !flushTimer) {
+    sendPending();
+    openWriteWindow();
+  }
 }
 
 export function useSettingsEditorMode(): boolean {

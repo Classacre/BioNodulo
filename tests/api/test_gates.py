@@ -243,6 +243,9 @@ def test_tunnel_requests_reach_the_guest_surface(tunnel_app: tuple[Any, TestClie
     assert client.get("/api/health", headers=TUNNEL).status_code == 200
     config = client.get("/api/config", headers=TUNNEL)
     assert config.status_code == 200 and config.json()["editorMode"] is False
+    # The page is told it is a guest here, so a reload without its invitation stays one.
+    assert config.json()["tunnelGuest"] is True
+    assert client.get("/api/config").json()["tunnelGuest"] is False
     catalogue = client.get("/api/object_info", headers=TUNNEL)
     assert catalogue.status_code == 200 and catalogue.json()
     node_id = next(iter(catalogue.json()))
@@ -357,8 +360,9 @@ def test_public_config_keeps_its_key_set(isolated_env: Path) -> None:
         config = client.get("/api/config").json()
     assert set(config) == {
         "cloudMode", "editorMode", "user", "team", "plan", "credits", "accountUrl", "clerkPublishableKey", "oauth",
-        "apiVersion", "capabilities",
+        "apiVersion", "capabilities", "tunnelGuest",
     }
     assert config["cloudMode"] is False
+    assert config["tunnelGuest"] is False
     assert config["user"] is config["team"] is config["plan"] is config["credits"] is config["accountUrl"] is None
     assert config["oauth"]["clientId"]

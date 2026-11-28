@@ -22,6 +22,12 @@ export interface CloudConfig {
   /** Clerk OAuth application (public client) for desktop Authorization Code +
    *  PKCE sign-in. Null when the local instance isn't configured for it. */
   oauth: { clientId: string; authorizeUrl: string; tokenUrl: string } | null;
+  /**
+   * The page reached this host through its collaboration tunnel: a guest of
+   * someone else's host, who is served the guest surface only. Absent from a
+   * host too old to say.
+   */
+  tunnelGuest?: boolean;
 }
 
 /** null = not yet fetched. Populated once on boot by useCloudConfig. */

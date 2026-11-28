@@ -16,6 +16,7 @@ import { setAuthUser } from '../../auth/authStorage';
 import { configureWebsiteApi, getCurrentUser } from '../../api/website';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
 import { setSettingsEditorMode } from '../../settings/store';
+import { isTunnelGuest } from '../../auth/identity';
 import { initDesktopOAuth } from './desktopOAuth';
 import { logError } from '../../state/logging';
 import type { ClerkIdentitySync } from './useClerkAuth';
@@ -113,14 +114,20 @@ export function useCloudConfig(): UseCloudConfigResult {
     let cancelled = false;
     takeCloudConfigRequest()
       .then(cfg => {
-        if (cancelled || !cfg) return;
+        if (cancelled) return;
+        if (!cfg) {
+          setSettingsEditorMode(false);
+          return;
+        }
         configRef.current = cfg;
         setCloudConfig(cfg);
         // Desktop OAuth: if we hold a stored refresh token, restore the session
         // (and keep the access token fresh) without re-opening the browser.
         if (cfg.oauth?.clientId) void initDesktopOAuth(cfg.oauth);
         // Confirm settings persistence mode now that runtime config is known.
-        setSettingsEditorMode(Boolean(cfg.editorMode));
+        // A guest of someone else's host keeps its settings in this browser
+        // too: that host refuses them its own.
+        setSettingsEditorMode(Boolean(cfg.editorMode) || isTunnelGuest(cfg));
         // Local/self-host app talking to the cloud account: point website API
         // calls (credits, invites) at the absolute cloud API base + bearer auth.
         // The cloud editor itself is same-origin (editorMode) → keep '/api'.
@@ -147,6 +154,7 @@ export function useCloudConfig(): UseCloudConfigResult {
       .catch(err => {
         // /api/config is optional in older backends — degrade to local mode.
         logError('cloud.config.fetch', err);
+        setSettingsEditorMode(false);
         if (!cancelled) {
           setCloudConfig({
             cloudMode: false,

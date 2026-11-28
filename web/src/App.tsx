@@ -274,7 +274,7 @@ export default function App() {
   // Host-only features run only in a resolved, non-editor config, and never
   // for a guest of someone else's host: that host refuses its event stream,
   // its queue and its status to them.
-  const hostGuest = useMemo(isTunnelGuest, []);
+  const hostGuest = isTunnelGuest(cloudConfig);
   const hostFeaturesEnabled = configResolved && !editorMode && !hostGuest;
   // Optional Clerk sign-in for self-host when a publishable key is configured
   // and we are not in cloud auto-login mode. No-op otherwise.
@@ -1198,8 +1198,10 @@ export default function App() {
   // Auto-validate and resolve on workflow change. Notes, frames and reroutes
   // only draw and the backend executor already filters them out, so a
   // workflow that contains only those is treated as "empty" for
-  // resolve/validate purposes.
+  // resolve/validate purposes. Someone else's host checks nothing for its
+  // guest: it runs nothing of theirs.
   useEffect(() => {
+    if (hostGuest) return;
     if (!(latestWorkflowRef.current.nodes || []).some(node => !isDrawingOnly(node))) {
       clearResolveReport();
       return;
@@ -1210,13 +1212,13 @@ export default function App() {
       void resolve(workflow);
     }, 2000);
     return () => clearTimeout(timer);
-  }, [workflowResolveKey, validate, resolve, clearResolveReport]);
+  }, [workflowResolveKey, validate, resolve, clearResolveReport, hostGuest]);
 
   const latestRun = useAtomValue(latestRunAtom);
   // A tab in a room, or holding content from a room or the assistant, is run by a press only.
   const queuePause = useQueuePause(activeWorkflow.id);
   const { queueMode, setQueueMode } = useQueueMode({
-    enabled: !editorMode,
+    enabled: !editorMode && !hostGuest,
     contentKey: workflowResolveKey,
     submitting,
     paused: queuePause !== null,
